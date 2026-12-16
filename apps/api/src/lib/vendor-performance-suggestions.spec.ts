@@ -220,6 +220,24 @@ describe('missing_docs_link', () => {
     });
     expect(below).toEqual([]);
   });
+
+  it('falls back to views only on the window days the click export has not stored', async () => {
+    await edge();
+    // No stored click, but enough views on days with no stored clicks: views stand in.
+    const fallback = await kinds({
+      pairViews: pairViews(50),
+      pairClicks: new Map([[KEY, 0]]),
+      pairViewsWithoutClicks: new Map([[KEY, SUGGEST_MIN_MECHANISM_VIEWS]]),
+    });
+    expect(fallback).toMatchObject([{ kind: 'missing_docs_link', outbound_clicks: 0 }]);
+    // Views on the stored days do not stand in: those days have a real click count.
+    const stored = await kinds({
+      pairViews: pairViews(50),
+      pairClicks: new Map([[KEY, 0]]),
+      pairViewsWithoutClicks: new Map([[KEY, SUGGEST_MIN_MECHANISM_VIEWS - 1]]),
+    });
+    expect(stored).toEqual([]);
+  });
 });
 
 describe('empty_usefulness', () => {

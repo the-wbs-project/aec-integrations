@@ -1349,6 +1349,8 @@ const SEVERITY: Record<AdminNoteCode, 'info' | 'warn'> = {
   // A total that covers fewer days than the window reads as a fall: `warn`.
   window_partly_measured: 'warn',
   views_exclude_in_app_navigation: 'info',
+  // Click totals over fewer days than the window read as a fall: `warn`.
+  outbound_clicks_partial: 'warn',
 };
 
 /** Build a note. `message` is the untranslated operator fallback; the UI renders

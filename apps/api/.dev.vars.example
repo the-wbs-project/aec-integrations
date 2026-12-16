@@ -350,6 +350,16 @@ INDEXNOW_KEY=
 # Generate a token with e.g. `openssl rand -hex 32`.
 INDEXNOW_RUNNER_TOKEN=
 
+# Bearer token for the outbound-click export's ingest route (AECI-940):
+#   POST /api/internal/outbound-clicks/day
+# The GitHub Actions job (.github/workflows/outbound-clicks-export.yml) presents it.
+# PRODUCTION ONLY, pushed by promote-to-prod.yml from OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION.
+# FAIL-CLOSED: absent → the route 401s. To post a recorded fixture locally, set any value
+# here and the same value in the shell:
+#   OUTBOUND_CLICKS_INGEST_TOKEN=… pnpm --filter @aeci/api ops:outbound-clicks-export -- --site http://localhost:8790 --fixture scripts/fixtures/outbound-clicks-hogql.json
+# Never a PostHog key: the PostHog key lives only in GitHub Actions (ADR 0024).
+OUTBOUND_CLICKS_INGEST_TOKEN=
+
 # Public site base URL (no trailing slash) — SHARED by transactional email (the
 # absolute links in the approved/rejected emails, AECI-240) AND the IndexNow
 # submission (the origin the affected URLs are built against, AECI-236). Local

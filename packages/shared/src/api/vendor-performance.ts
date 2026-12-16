@@ -39,9 +39,11 @@ import {
  * cells a vendor would not see, and adds both. Nothing else differs (§4.3).
  *
  * **Unknown is a state, not zero (§2.3 rule 7).** A day the report cannot measure is
- * `{ day, unavailable: true, reason }`, never a zero day. Outbound clicks have no D1
- * source yet, so every click figure is null and `measurement.outbound_clicks` reads
- * `not_collected` until one exists. A section whose source failed is
+ * `{ day, unavailable: true, reason }`, never a zero day. Outbound clicks come from the
+ * daily PostHog export (`outbound_click_daily`, §3.8). A day the export has not stored
+ * is unavailable for clicks: its click figure is null, never zero. With no stored day
+ * in the window, `measurement.outbound_clicks` reads `not_collected` and every click
+ * figure is null. A section whose source failed is
  * `{ unavailable: 'failed' }` beside a `partial_failure` note.
  *
  * **Every number is a count of rows** after the §2.3 rules. No distinct-visitor figure
@@ -86,6 +88,7 @@ export const VendorNoteCodeSchema = AdminNoteCodeSchema.extract([
   // Delete this line if Chris rules it operator-only.
   'referrer_source_is_unverified',
   'window_partly_measured',
+  'outbound_clicks_partial',
 ]);
 export type VendorNoteCode = z.infer<typeof VendorNoteCodeSchema>;
 
@@ -238,9 +241,14 @@ export const PerformanceWindowSchema = z.object({
 export type PerformanceWindow = z.infer<typeof PerformanceWindowSchema>;
 
 /**
- * Where outbound click counts stand. `not_collected`: no click source exists in D1
- * yet (clicks live in PostHog, which a Worker cannot read, ADR 0024). Every click
- * figure in the response is then null, and the page says "not available yet", never 0.
+ * Where outbound click counts stand. Clicks live in PostHog, which a Worker cannot read
+ * (ADR 0024), so a daily GitHub Actions job copies their daily totals into D1 (§3.8).
+ *
+ * - `available`: at least one day of the window is stored. A window day the export has
+ *   not stored has a null click figure in the series, and the totals cover the stored
+ *   days only, with an `outbound_clicks_partial` note.
+ * - `not_collected`: no day of the window is stored. Every click figure in the response
+ *   is null, and the page says "not available yet", never 0.
  */
 export const OutboundClicksStateSchema = z.enum(['available', 'not_collected']);
 export type OutboundClicksState = z.infer<typeof OutboundClicksStateSchema>;
@@ -264,6 +272,12 @@ export const PerformanceMeasurementSchema = z.object({
   /** When the newest row the report read was written. */
   last_refreshed_at: z.string().datetime(),
   outbound_clicks: OutboundClicksStateSchema,
+  /**
+   * "Outbound clicks collected from": the oldest day the click export has stored, the
+   * dated seam of §2.3 rule 10 for clicks. Null when nothing is stored yet. Days before
+   * it are never zero: they are not collected.
+   */
+  outbound_clicks_from: UtcDaySchema.nullable(),
 });
 export type PerformanceMeasurement = z.infer<typeof PerformanceMeasurementSchema>;
 
@@ -315,7 +329,8 @@ export type PerformanceTotals = z.infer<typeof PerformanceTotalsSchema>;
 
 /**
  * One measured day. `profile_views` is null while a product is picked (not
- * applicable). `outbound_clicks` is null while clicks are not collected.
+ * applicable). `outbound_clicks` is null when the click export has not stored the day,
+ * and on every day while clicks are not collected.
  */
 export const PerformanceSeriesDaySchema = z.object({
   day: UtcDaySchema,
@@ -354,7 +369,7 @@ export const PerformanceProductRowSchema = z.object({
   views: CountSchema,
   /** Views of integration pages naming this product, once per endpoint (§2.3 rule 5). */
   pair_views: CountSchema,
-  /** Delivered clicks from this product's page; null while not collected. */
+  /** Delivered clicks from this product's page over the stored days; null while not collected. */
   outbound_clicks: CountSchema.nullable(),
   previous: z
     .object({
@@ -819,14 +834,18 @@ export const VendorPerformanceResponseSchema = z
     if (notCollected !== 'unavailable' in r.totals.outbound_clicks) {
       issue(['totals', 'outbound_clicks'], 'Clicks are unavailable exactly while not collected');
     }
+    if (!notCollected && r.measurement.outbound_clicks_from === null) {
+      issue(['measurement', 'outbound_clicks_from'], 'Collected clicks have a first stored day');
+    }
     for (const key of ['series', 'previous_series'] as const) {
       r[key].forEach((d, i) => {
         if ('unavailable' in d) return;
         if ((d.profile_views === null) !== picked) {
           issue([key, i, 'profile_views'], 'Null exactly while a product is picked');
         }
-        if ((d.outbound_clicks === null) !== notCollected) {
-          issue([key, i, 'outbound_clicks'], 'Null exactly while clicks are not collected');
+        // While collected, a day the export has not stored is null too (§2.3 rule 7).
+        if (notCollected && d.outbound_clicks !== null) {
+          issue([key, i, 'outbound_clicks'], 'Null on every day while clicks are not collected');
         }
       });
     }

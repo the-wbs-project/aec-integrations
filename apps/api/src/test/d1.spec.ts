@@ -1492,6 +1492,11 @@ describe('connector lane (AECI-714)', () => {
       ['integrations', 'source_product_id', 'CASCADE'],
       ['integrations', 'target_product_id', 'CASCADE'],
       ['licenses', 'assigned_product_id', 'SET NULL'],
+      // AECI-940 (0163): outbound click totals. A recreate NULLs the entity columns and
+      // keeps every row. The raw source key stays, so a re-post fills them again.
+      ['outbound_click_daily', 'pair_product_a_id', 'SET NULL'],
+      ['outbound_click_daily', 'pair_product_b_id', 'SET NULL'],
+      ['outbound_click_daily', 'product_id', 'SET NULL'],
       // AECI-2262 (0148): the derived daily rollup. A recreate empties it; the nightly
       // run and the classification backfill rebuild it from `page_views`.
       ['page_view_product_daily', 'product_id', 'CASCADE'],

@@ -279,6 +279,13 @@ export class PerformanceScope {
         value: formatDay(r.measurement.earliest_available_day, l, true),
       });
     }
+    if (r?.measurement.outbound_clicks_from) {
+      out.push({
+        key: 'clicks',
+        term: $localize`:@@performance.facts.clicksFrom:Clicks collected from`,
+        value: formatDay(r.measurement.outbound_clicks_from, l, true),
+      });
+    }
     if (!r || r.measurement.claimed_at) {
       out.push({
         key: 'claimed',

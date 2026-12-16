@@ -519,6 +519,18 @@ export type Env = {
    */
   INDEXNOW_RUNNER_TOKEN?: string;
   /**
+   * Bearer token gating `POST /api/internal/outbound-clicks/day` (AECI-940), the route
+   * the daily outbound-click export posts PostHog's click totals to
+   * (`.github/workflows/outbound-clicks-export.yml`). Compared constant-time in
+   * `lib/review-auth.ts`. **Production only**: the export reads the production PostHog
+   * project, and staging and demo sit behind Cloudflare Access. `promote-to-prod.yml`
+   * pushes it from the `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION` GitHub secret,
+   * recommended rather than required. Absent → the route answers 401 (fail-closed),
+   * the export goes red, and the `outbound_clicks_stale` data-quality check fires.
+   * Never a PostHog key: ADR 0024 keeps those out of every Worker.
+   */
+  OUTBOUND_CLICKS_INGEST_TOKEN?: string;
+  /**
    * Canonical public site origin (no trailing slash, e.g. `https://www.aecintegrations.com`),
    * SHARED by two features: the absolute URLs submitted to IndexNow on promote
    * (AECI-236) AND the absolute links built in transactional emails (the product

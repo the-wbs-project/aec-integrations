@@ -263,6 +263,7 @@ export async function runExpensiveStatusItems(
     unclaimedLogoReader: createUnclaimedLogoReader(env),
     reviewMirror: createReviewMirrorDriftDeps(env),
     browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+    outboundClicksEnabled: Boolean(env.OUTBOUND_CLICKS_INGEST_TOKEN),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
 

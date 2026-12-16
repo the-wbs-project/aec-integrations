@@ -18,7 +18,13 @@
 // Type-only, so it is erased before drizzle-kit's esbuild pass ever sees it and
 // cannot create a runtime cycle: `lib/job-runs.ts` imports the `jobRuns` table
 // value from here, never the reverse.
-import type { AdminCronJob } from '@aeci/shared';
+import type {
+  AdminCronJob,
+  OutboundClickOrigin,
+  OutboundClickPullSource,
+  OutboundClickPurpose,
+  OutboundClickSourceType,
+} from '@aeci/shared';
 import { relations, sql } from 'drizzle-orm';
 import {
   check,
@@ -5188,6 +5194,105 @@ export const searchConsoleWindowPulls = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.engine, t.host, t.windowEnd] })],
 );
+
+// ===========================================================================
+// Outbound clicks, daily totals from PostHog (AECI-940, DATABASE_SCHEMA.md §9.25,
+// VENDOR_PERFORMANCE_SPEC.md §3.8)
+//
+// Outbound clicks exist only as the consented PostHog event `external_link_clicked`.
+// ADR 0024 keeps every PostHog key out of the Workers, so a GitHub Actions job asks
+// PostHog for daily totals and posts them to `POST /api/internal/outbound-clicks/day`
+// (`lib/outbound-clicks.ts`). Only totals arrive: no person, session, IP or event row.
+//
+// Exempt from the §26.1 audit invariant under ADR 0022's 2026-12-16 amendment, on the
+// 2026-11-24 operator-only route: a reading of an external system, shown only on the
+// admin Insights tab until the vendor handoff (AECI-2499) re-runs the test.
+//
+// The raw event keys (`source_key`, `owner_key`) are the primary key, so a day replaces
+// whole and a retraction never collides two rows. The entity columns beside them are
+// resolved at write time, existence-checked, and `ON DELETE SET NULL`: a retraction
+// detaches the entity and keeps the row, exactly as `search_console_daily` does. A
+// reader credits only through the entity columns.
+//
+// Pruned at 730 days (`OUTBOUND_CLICKS_RETENTION_DAYS`), the privacy policy's two years
+// for product analytics events, by every ingest write (`writeOutboundClickDay` in
+// `lib/outbound-clicks.ts`). The ledger row goes first, so a half-pruned day reads as a gap.
+// ===========================================================================
+
+/**
+ * One day's clicks for one source page, link owner, link origin and link purpose.
+ * `day` is the UTC day of the click. A row always counts at least one click.
+ */
+export const outboundClickDaily = sqliteTable(
+  'outbound_click_daily',
+  {
+    day: text('day').notNull(),
+    /** `product`, `vendor` or `pair`: the kind of page the click came from. */
+    sourceEntityType: text('source_entity_type')
+      .notNull()
+      .$type<OutboundClickSourceType>(),
+    /** The event's `source_entity_id`, lowercased: a uuid, or a canonical pair key `a:b`. */
+    sourceKey: text('source_key').notNull(),
+    /** The event's `owner_vendor_id`, lowercased, or '' when the owner was unknown. */
+    ownerKey: text('owner_key').notNull(),
+    linkOrigin: text('link_origin').notNull().$type<OutboundClickOrigin>(),
+    linkPurpose: text('link_purpose').notNull().$type<OutboundClickPurpose>(),
+    /** The source product page, when it still exists. */
+    productId: text('product_id').references(() => products.id, { onDelete: 'set null' }),
+    /** The source vendor profile page, when it still exists. */
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    /** The source pair page's endpoints, canonical order, each when it still exists. */
+    pairProductAId: text('pair_product_a_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    pairProductBId: text('pair_product_b_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    /** The vendor whose site the link leads to, when known and it still exists. */
+    ownerVendorId: text('owner_vendor_id').references(() => vendors.id, {
+      onDelete: 'set null',
+    }),
+    clicks: integer('clicks').notNull(),
+    pulledAt: text('pulled_at').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.day, t.sourceEntityType, t.sourceKey, t.ownerKey, t.linkOrigin, t.linkPurpose],
+    }),
+    // The per-vendor read, one seek per entity, like `search_console_daily`'s indexes.
+    index('outbound_click_daily_product_idx')
+      .on(t.productId, t.day)
+      .where(sql`"product_id" IS NOT NULL`),
+    index('outbound_click_daily_vendor_idx')
+      .on(t.vendorId, t.day)
+      .where(sql`"vendor_id" IS NOT NULL`),
+    index('outbound_click_daily_pair_a_idx')
+      .on(t.pairProductAId, t.day)
+      .where(sql`"pair_product_a_id" IS NOT NULL`),
+    index('outbound_click_daily_pair_b_idx')
+      .on(t.pairProductBId, t.day)
+      .where(sql`"pair_product_b_id" IS NOT NULL`),
+  ],
+);
+
+/**
+ * The day ledger: one row per UTC day whose totals are stored. A day with no row is
+ * unavailable, never zero (`VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7). A row with
+ * `rows = 0` is a real zero. Written as the last statement of the day's last batch,
+ * after the first batch deleted the day's old rows and old ledger row
+ * (`lib/outbound-clicks.ts`), so a write that stopped part-way reads as a gap.
+ */
+export const outboundClickPulls = sqliteTable('outbound_click_pulls', {
+  day: text('day').primaryKey(),
+  /** `outbound_click_daily` rows stored for the day. 0 is a real answer. */
+  rows: integer('rows').notNull(),
+  /** Sum of the day's `clicks`. */
+  clicks: integer('clicks').notNull(),
+  /** The day's events with no usable ownership properties: counted, never attributed. */
+  unattributed: integer('unattributed').notNull(),
+  pulledAt: text('pulled_at').notNull(),
+  source: text('source').notNull().$type<OutboundClickPullSource>(),
+});
 
 // ===========================================================================
 // Plan-change ranking evidence (AECI-1621, ADR 0056, DATABASE_SCHEMA.md §9.16)

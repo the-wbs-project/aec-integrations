@@ -338,6 +338,8 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
     $localize`:@@admin.notes.windowPartlyMeasured:Traffic records start on ${str(p, 'measured_from')}:MEASURED_FROM:, so these totals cover ${num(p, 'measured_days')}:MEASURED_DAYS: of the ${num(p, 'days')}:DAYS: days in this period.`,
   views_exclude_in_app_navigation: () =>
     $localize`:@@admin.notes.viewsExcludeInAppNavigation:Product and profile views count arrivals only. A click to one of those pages from inside the site is not counted. Integration page views count both.`,
+  outbound_clicks_partial: (p) =>
+    $localize`:@@admin.notes.outboundClicksPartial:Outbound clicks are stored for ${num(p, 'days_collected')}:DAYS_COLLECTED: of the ${num(p, 'days')}:DAYS: days in this period, so the click totals cover those days only. Clicks are collected from ${str(p, 'since')}:SINCE:.`,
 };
 
 /**

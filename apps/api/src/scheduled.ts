@@ -2174,6 +2174,7 @@ async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRu
         enqueueOwnershipSync({ env, ctx, request: req }, vendorIds, 'backfill'),
       ),
       browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+      outboundClicksEnabled: Boolean(env.OUTBOUND_CLICKS_INGEST_TOKEN),
       // AECI-2259: the API-cache drift sample, through the `CachedReads` loopback.
       ...(cachedReadsLoopback(ctx)
         ? { apiCacheDrift: apiCacheDriftDepsFrom(cachedReadsLoopback(ctx)!) }

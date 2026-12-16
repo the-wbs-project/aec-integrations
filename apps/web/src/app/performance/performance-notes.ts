@@ -83,6 +83,13 @@ export function performanceNoteText(
       const days = num(p, 'days');
       return $localize`:@@performance.note.partlyMeasured:Our records start on ${date}:DATE:, so these totals cover ${measured}:MEASURED: of the ${days}:DAYS: days in this period. Days before that are missing, not zero.`;
     }
+    case 'outbound_clicks_partial': {
+      const since = str(p, 'since');
+      const date = since ? formatDay(since, locale, true) : '';
+      const collected = num(p, 'days_collected');
+      const days = num(p, 'days');
+      return $localize`:@@performance.note.clicksPartial:Outbound clicks are collected from ${date}:DATE:, so the click figures cover ${collected}:COLLECTED: of the ${days}:DAYS: days in this period. Days without them are missing, not zero.`;
+    }
     case 'views_exclude_in_app_navigation':
       // Operator only: the vendor payload never carries it, and vendor mode drops it below.
       return $localize`:@@performance.note.inApp:Product and profile views count arrivals only. A click to one of those pages from inside the site is not counted. Integration page views count both.`;

@@ -17,6 +17,8 @@ import {
   connectorEvidencedPairs,
   integrations,
   metricsDaily,
+  outboundClickDaily,
+  outboundClickPulls,
   pageViews,
   products,
   productVendors,
@@ -1169,6 +1171,132 @@ describe('what the public site does not show', () => {
     });
     for (const name of UNLISTED_NAMES) expect(csv).not.toContain(name);
     expect(csv).toMatch(/definition,,,unlisted,/);
+  });
+});
+
+describe('outbound clicks (§3.8)', () => {
+  /** Ledger rows for every day of `[from, to]`: the export stored them. */
+  async function ledgerRange(from: string, to: string) {
+    const days: string[] = [];
+    for (let d = from; d <= to; ) {
+      days.push(d);
+      d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    }
+    await t.db.insert(outboundClickPulls).values(
+      days.map((day) => ({
+        day,
+        rows: 0,
+        clicks: 0,
+        unattributed: 0,
+        pulledAt: '2026-12-15T02:25:00.000Z',
+        source: 'manual' as const,
+      })),
+    );
+  }
+
+  type Click = Partial<typeof outboundClickDaily.$inferInsert> & { day: string; clicks: number };
+  let n = 0;
+  async function click(c: Click) {
+    n += 1;
+    await t.db.insert(outboundClickDaily).values({
+      sourceEntityType: c.pairProductAId ? 'pair' : c.vendorId ? 'vendor' : 'product',
+      sourceKey: `k-${n}`,
+      ownerKey: c.ownerVendorId ?? '',
+      linkOrigin: 'vendor',
+      linkPurpose: 'website',
+      pulledAt: '2026-12-15T02:25:00.000Z',
+      ownerVendorId: V,
+      ...c,
+    });
+  }
+
+  async function seedClicks() {
+    await click({ day: IN, productId: P1, clicks: 3 });
+    await click({ day: PREV, productId: P1, clicks: 2 });
+    await click({ day: IN, vendorId: V, clicks: 1 });
+    // A pair page with an owned endpoint: one click in each §3.2 bucket.
+    const pair = { pairProductAId: P1, pairProductBId: P3 };
+    await click({ day: IN, ...pair, clicks: 2 });
+    await click({ day: IN, ...pair, ownerVendorId: W, linkOrigin: 'aeci', clicks: 1 });
+    await click({ day: IN, ...pair, ownerVendorId: W, clicks: 4 });
+    // W's own product page links to V: not one of V's pages, so not counted.
+    await click({ day: IN, productId: P3, clicks: 5 });
+    await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3 });
+  }
+
+  it('fills the measure, the series, the rows and the comparison from stored days', async () => {
+    await ledgerRange('2026-10-16', '2026-12-14');
+    await seedClicks();
+    const r = await report();
+    expect(r.measurement.outbound_clicks).toBe('available');
+    expect(r.measurement.outbound_clicks_from).toBe('2026-10-16');
+    expect(r.totals.outbound_clicks).toEqual({ current: 6, previous: 2 });
+    const day = (d: string) => r.series.find((x) => x.day === d) as { outbound_clicks: number };
+    expect(day(IN).outbound_clicks).toBe(6);
+    expect(day('2026-11-20').outbound_clicks).toBe(0); // stored, nobody clicked
+    const alpha = r.products.rows.find((p) => p.product.id === P1)!;
+    expect(alpha.outbound_clicks).toBe(3);
+    expect(alpha.previous?.outbound_clicks).toBe(2);
+    expect(r.pairs.rows[0]).toMatchObject({
+      pair_key: `${P1}:${P3}`,
+      outbound_clicks: { to_you: 2, shared: 1, elsewhere: 4 },
+      previous: { outbound_clicks: { to_you: 0, shared: 0, elsewhere: 0 } },
+    });
+    expect(r.notes.map((x) => x.code)).not.toContain('outbound_clicks_partial');
+    // The table endpoints read the same figures.
+    expect((await productsPage()).rows.find((p) => p.product.id === P1)?.outbound_clicks).toBe(3);
+    expect((await pairsPage()).rows[0]?.outbound_clicks).toEqual({
+      to_you: 2,
+      shared: 1,
+      elsewhere: 4,
+    });
+  });
+
+  it('leaves a day the export did not store unavailable, never zero, and notes the partial window', async () => {
+    await ledgerRange('2026-12-01', '2026-12-14');
+    await seedClicks();
+    const r = await report();
+    expect(r.measurement.outbound_clicks).toBe('available');
+    expect(r.measurement.outbound_clicks_from).toBe('2026-12-01');
+    // The previous period is not stored at all: no comparison.
+    expect(r.totals.outbound_clicks).toEqual({ current: 6, previous: null });
+    const day = (d: string) => r.series.find((x) => x.day === d) as { outbound_clicks: unknown };
+    expect(day('2026-11-20').outbound_clicks).toBeNull();
+    expect(day(IN).outbound_clicks).toBe(6);
+    expect(r.products.rows.find((p) => p.product.id === P1)?.previous?.outbound_clicks).toBeNull();
+    expect(r.notes.find((x) => x.code === 'outbound_clicks_partial')).toMatchObject({
+      params: { days_collected: 14, days: 30, since: '2026-12-01' },
+    });
+
+    const { csv } = await exportVendorPerformanceCsv(t.db, {
+      vendorId: V,
+      mode: 'operator',
+      query: {},
+      now: NOW,
+    });
+    expect(csv).toContain('about,,,outbound_clicks_from,,2026-12-01,,');
+    expect(csv).toContain('daily,current,2026-11-20,outbound_clicks,,,,not_collected');
+    expect(csv).toContain(`daily,current,${IN},outbound_clicks,,,6,`);
+  });
+
+  it('reads not collected while no day of the window is stored, and says from when it is', async () => {
+    await ledgerRange('2026-12-15', '2026-12-15');
+    await seedClicks();
+    const r = await report();
+    expect(r.measurement.outbound_clicks).toBe('not_collected');
+    expect(r.measurement.outbound_clicks_from).toBe('2026-12-15');
+    expect(r.totals.outbound_clicks).toEqual({ unavailable: 'not_collected' });
+    expect(r.series.every((d) => !('outbound_clicks' in d) || d.outbound_clicks === null)).toBe(
+      true,
+    );
+  });
+
+  it('applies no floor to clicks in vendor mode: listing counts, like views', async () => {
+    await ledgerRange('2026-10-16', '2026-12-14');
+    await click({ day: IN, productId: P1, clicks: 1 });
+    const r = await report({}, 'vendor');
+    expect(r.totals.outbound_clicks).toEqual({ current: 1, previous: 0 });
+    expect(r.products.rows.find((p) => p.product.id === P1)?.outbound_clicks).toBe(1);
   });
 });
 

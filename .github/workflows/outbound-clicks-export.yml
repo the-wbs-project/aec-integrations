@@ -1,0 +1,107 @@
+# AEC Integrations — the daily outbound click export, PostHog to D1 (AECI-940).
+#
+# Why a runner. Outbound clicks exist only as the consented PostHog event
+# `external_link_clicked`. ADR 0024 keeps every PostHog key out of the Workers, so the
+# API Worker cannot ask PostHog. This job holds a read-only PostHog personal API key as
+# a GitHub Actions secret, asks PostHog for daily totals, and posts them to the Worker.
+# docs/VENDOR_PERFORMANCE_SPEC.md §3.8 is the contract.
+#
+# What it does. `apps/api/scripts/outbound-clicks-export.ts` runs one HogQL query per
+# chunk of up to 31 UTC days. The query groups inside PostHog, so only totals leave it:
+# no person, session, IP address or event row. It keeps the production host only,
+# drops PostHog's internal-user filter and PostHog's bot verdict, and posts each day to
+# POST https://www.aecintegrations.com/api/internal/outbound-clicks/day. The Worker
+# replaces the day whole and writes its ledger row last.
+#
+# When. 02:20 UTC daily, for the 7 complete UTC days before today. Late events land
+# for a day or two, so each day is posted seven times and the last post wins. GitHub
+# delays scheduled runs under load. The liveness entry (`outbound-clicks-export`,
+# heartbeat `aeci.outbound_clicks.ingest`) allows 28 h. The 04:00 UTC data-quality run
+# raises `outbound_clicks_stale` and `outbound_clicks_gaps` (both `error`).
+#
+# Re-runs and the backfill. Dispatch with `from` and `to` (YYYY-MM-DD, UTC, inclusive).
+# Re-posting a day is safe: it replaces the day. The history backfill is one dispatch
+# from 2026-10-10, when clicks first carried their owner (AECI-933).
+#
+# Reading a run:
+#   green   every day in the range was stored.
+#   red     PostHog refused the key or the query, our API refused the token (401), a
+#           day failed after three tries, or the guard tripped (PostHog holds clicks
+#           and the filtered query kept none). The days not stored keep their old
+#           totals or stay a gap. docs/runbooks/alerts.md
+#           "Outbound click export failed or stale".
+#
+# Production only. Staging and demo sit behind Cloudflare Access and hold no ingest
+# token, and PostHog's production project holds production traffic only.
+#
+# Required secrets:
+#   POSTHOG_OUTBOUND_CLICKS_API_KEY           a PostHog personal API key, scope
+#                                             "query read" only, on the production
+#                                             project only. Never in a Worker.
+#   OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION   the same value promote-to-prod.yml pushes
+#                                             to aeci-api-production as
+#                                             OUTBOUND_CLICKS_INGEST_TOKEN
+# Optional variable:
+#   POSTHOG_PROJECT_ID_PROD                   defaults to 354071
+#
+# Setting or rotating the token secret does NOT reach the Worker by itself. Only a
+# promote-to-prod run (or a manual `wrangler secret put`) pushes it. Push it the same
+# day and dispatch this workflow to confirm (the AECI-1568 lesson).
+
+name: outbound-clicks-export
+
+on:
+  schedule:
+    - cron: '20 2 * * *'
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'First UTC day, YYYY-MM-DD. Empty: 7 days before to.'
+        required: false
+        default: ''
+      to:
+        description: 'Last UTC day, YYYY-MM-DD. Empty: yesterday.'
+        required: false
+        default: ''
+
+# Never two at once, and never cancel one in flight: two runs posting the same day
+# race, and the later post wins, which is the right answer only one at a time.
+concurrency:
+  group: outbound-clicks-export
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  PNPM_VERSION: '10.33.0'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  export:
+    name: Export outbound click totals
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install pnpm
+        run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      # The dispatch inputs arrive through env, never interpolated into the script,
+      # and the script refuses anything but a YYYY-MM-DD day.
+      - name: Export
+        env:
+          POSTHOG_OUTBOUND_CLICKS_API_KEY: ${{ secrets.POSTHOG_OUTBOUND_CLICKS_API_KEY }}
+          OUTBOUND_CLICKS_INGEST_TOKEN: ${{ secrets.OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION }}
+          PH_PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID_PROD || '354071' }}
+          EXPORT_FROM: ${{ inputs.from }}
+          EXPORT_TO: ${{ inputs.to }}
+        run: pnpm --filter @aeci/api ops:outbound-clicks-export -- --site https://www.aecintegrations.com

@@ -139,6 +139,7 @@ export type AdminWindow = z.infer<typeof AdminWindowSchema>;
  * | `partial_failure` | AECI-940. A `warn`, **gated**: one section's source failed and the rest of the report stands. `params.section` names it (`crawls`, `sources`, `countries`, `search`, `suggestions`) |
  * | `window_partly_measured` | AECI-940. A `warn`, **gated**: the window starts before the oldest day `page_views` holds (`params.measured_from`), so its totals cover `params.measured_days` of `params.days` days. The previous period is not compared unless all of it is measured |
  * | `views_exclude_in_app_navigation` | AECI-940. An `info`, unconditional on the operator Performance report, operator-only: ingest names no product or vendor on an in-app (SPA) navigation, so product and profile views count arrivals only, while integration-page views count both |
+ * | `outbound_clicks_partial` | AECI-940. A `warn`, **gated**: outbound clicks are collected, but the daily PostHog export has not stored every day of the window, so the click totals cover `params.days_collected` of `params.days` days. `params.since` is the oldest stored day. A previous click figure is compared only when every previous day is stored |
  * | `stub_actions_never_fetched` | `params.never_fetched` of `params.total` stubs on this page carry `actions IS NULL`, which means the per-listing inventory has never been fetched — **not** that the listing has no actions. The inventory is ~73k actions across MindCloud alone and is fetched lazily, so most stubs carry null indefinitely (§9a.3) |
  */
 export const AdminNoteCodeSchema = z.enum([
@@ -218,6 +219,9 @@ export const AdminNoteCodeSchema = z.enum([
   // AECI-940 review — a window reaching before the data, and the SPA attribution gap.
   'window_partly_measured',
   'views_exclude_in_app_navigation',
+  // AECI-940 — outbound clicks from the daily PostHog export: some window days are not
+  // stored, so the click totals cover fewer days than the window.
+  'outbound_clicks_partial',
 ]);
 export type AdminNoteCode = z.infer<typeof AdminNoteCodeSchema>;
 

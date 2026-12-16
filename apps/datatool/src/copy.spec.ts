@@ -289,6 +289,20 @@ describe('copy — full clone, replace/mirror', () => {
            VALUES ('google', ?, 'www.aecintegrations.com', '2026-10-02T00:00:00.000Z')`,
         )
         .run(url);
+      // AECI-940: the outbound click tables, with no entity, so no parent is needed.
+      raw
+        .prepare(
+          `INSERT INTO outbound_click_daily
+             (day, source_entity_type, source_key, owner_key, link_origin, link_purpose, clicks, pulled_at)
+           VALUES ('2026-10-01', 'vendor', ?, '', 'vendor', 'website', 1, '2026-10-02T00:00:00.000Z')`,
+        )
+        .run(tag);
+      raw
+        .prepare(
+          `INSERT INTO outbound_click_pulls (day, rows, clicks, unattributed, pulled_at, source)
+           VALUES ('2026-10-01', 1, 1, 0, '2026-10-02T00:00:00.000Z', 'daily')`,
+        )
+        .run();
       raw
         .prepare(
           `INSERT INTO search_console_window_pulls (engine, host, window_end, window_start, rows, fetched_at, source)
