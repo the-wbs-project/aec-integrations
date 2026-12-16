@@ -204,8 +204,14 @@ therefore told PostHog which product the reader saved. These rules keep the sent
    same `return`. The URL sanitizer reports every `return` (or `next`) value that is a
    bare product page as `/products/:slug`, on whichever page carries it. The dialog
    opened from "Add to my stack" names the product, so its panel carries `ph-no-capture`.
-5. **No automatic capture can see a stack control.** Heatmaps and dead clicks stay with
-   the project setting (production has heatmaps on), except on a product page
+5. **No automatic capture can see a stack control.** Heatmaps and dead clicks are off
+   before consent. They record where a visitor clicked, which is usage data, and the
+   Privacy Policy says that depends on consent. Until AECI-2550 nothing held them back,
+   so the production project's setting sent them for every visitor. `TIER_2_OPERATIONAL_CONFIG`
+   sets both to `false`, and `TIER_3_PRODUCT_ANALYTICS_CONFIG` sets both to `null`, which
+   hands them back to the project setting (posthog-js's `set_config` skips `undefined`,
+   so `null` it must be). After consent they follow the project setting (production
+   has heatmaps on), except on a product page
    (`/products/:slug`) and `/account/stack`. There the `before_send` step
    `scrubPrivatePageCapture` (`posthog-heatmap-scrubber.ts`) drops them. A heatmap
    ignores `ph-no-capture`, so the page is the test. This rests on `posthog-js@1.393.0`

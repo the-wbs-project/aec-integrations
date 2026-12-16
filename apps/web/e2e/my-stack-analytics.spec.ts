@@ -269,3 +269,33 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     }
   });
 });
+
+// AECI-2550: heatmaps and dead clicks are usage data, which the Privacy Policy says
+// depends on consent. The fake project config turns both on, as production's does. Before
+// any consent choice the client runs at Tier 2 and must send neither, on any page.
+test.describe('Heatmaps and dead clicks wait for consent (AECI-2550)', () => {
+  test('a visitor who has not accepted analytics sends no heatmap or dead click', async ({
+    page,
+    context,
+    postHogRequests,
+  }) => {
+    test.setTimeout(60_000);
+    await context.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined });
+    });
+    await page.goto('/about');
+    // The client boots after hydration and reads the project config.
+    await page.waitForTimeout(3_000);
+    await page.mouse.click(400, 500);
+    await page.mouse.move(420, 520);
+    await page.waitForTimeout(HEATMAP_FLUSH_MS);
+    await flushAnalytics(page);
+    const events = postHogRequests.flatMap((r) => postHogEvents(r.text)).map((e) => e.event);
+    // The client ran: the operational slice still sends.
+    expect(events, 'events that reached PostHog').toContain('app_started');
+    expect(events.filter((e) => ['$$heatmap', '$dead_click', '$rageclick'].includes(e))).toEqual(
+      [],
+    );
+  });
+});
