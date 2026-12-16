@@ -110,11 +110,13 @@ export function gscRecrawlEntriesForPromote(
   // URL already existed and only its backing row moved.
   for (const integration of response.integrations) {
     if (integration.sourceSlug && integration.targetSlug) {
+      // Both orientations: each is an indexed page with its own canonical (AECI-340).
       const [context, other] = sortedPairSlugs(integration.sourceSlug, integration.targetSlug);
-      entries.push({
-        url: `${base}/products/${context}/integrations/${other}`,
-        reason: integration.operation === 'created' ? 'pair.created' : 'pair.updated',
-      });
+      const reason = integration.operation === 'created' ? 'pair.created' : 'pair.updated';
+      entries.push(
+        { url: `${base}/products/${context}/integrations/${other}`, reason },
+        { url: `${base}/products/${other}/integrations/${context}`, reason },
+      );
     }
   }
 

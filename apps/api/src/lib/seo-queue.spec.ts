@@ -329,7 +329,9 @@ describe('computeSeoLanes', () => {
     expect(lanes.uncrawled.google).toEqual([]);
   });
 
-  it('matches a pair fetch in either orientation', async () => {
+  // AECI-340: each orientation is its own catalog URL with a self-canonical, so a fetch
+  // of one orientation counts for that orientation only.
+  it('matches a pair fetch to its own orientation only', async () => {
     await t.db.insert(products).values([
       { id: 'pa', slug: 'alpha', name: 'Alpha', createdAt: daysAgo(60) },
       { id: 'pb', slug: 'beta', name: 'Beta', createdAt: daysAgo(60) },
@@ -337,13 +339,12 @@ describe('computeSeoLanes', () => {
     await t.db
       .insert(integrations)
       .values({ id: 'i1', sourceProductId: 'pa', targetProductId: 'pb', createdAt: daysAgo(30) });
-    // The non-canonical orientation, which 301s to /products/alpha/integrations/beta.
     await fetches([{ concretePath: '/products/beta/integrations/alpha', createdAt: daysAgo(1) }]);
 
     const lanes = await computeSeoLanes(t.db, NOW);
-    expect(lanes.uncrawled.google.map((e) => e.path)).not.toContain(
-      '/products/alpha/integrations/beta',
-    );
+    const uncrawled = lanes.uncrawled.google.map((e) => e.path);
+    expect(uncrawled).toContain('/products/alpha/integrations/beta');
+    expect(uncrawled).not.toContain('/products/beta/integrations/alpha');
     expect(lanes.crawled.google).toBe(1);
   });
 
@@ -358,9 +359,16 @@ describe('computeSeoLanes', () => {
       { id: 'i2', sourceProductId: 'pa', targetProductId: 'pc', createdAt: daysAgo(20) },
     ]);
     const lanes = await computeSeoLanes(t.db, NOW);
+    // Both orientations of the unreviewed pair: each is its own page (AECI-340).
     expect(lanes.pairsWithoutReviews).toEqual([
       {
         path: '/products/alpha/integrations/beta',
+        pageType: 'pair',
+        publishedAt: daysAgo(30),
+        lastFetchAt: null,
+      },
+      {
+        path: '/products/beta/integrations/alpha',
         pageType: 'pair',
         publishedAt: daysAgo(30),
         lastFetchAt: null,

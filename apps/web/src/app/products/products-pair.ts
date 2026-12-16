@@ -24,6 +24,7 @@ import { CONTEXT_VERSION_PARAM, OTHER_VERSION_PARAM } from '@aeci/shared/version
 import type { ExternalLinkContext } from '../analytics/analytics';
 import { ExternalLinkTracker } from '../analytics/external-link-tracker';
 import { NotFound } from '../not-found/not-found';
+import { pairIntroText } from './pair-intro';
 import {
   contextDirectionLabel,
   dataObjectCountLabel,
@@ -624,7 +625,9 @@ function writePairViewCookie(mode: PairViewMode): void {
  * yet (or a pair with none) falls back to the Layer-A arrow + the empty heading.
  *
  * Since AECI-1798 (mock-up 12) the page opens on the shared Forest hero band: the
- * statement h1 and the two products as its diagram. The data band below holds the h2,
+ * statement h1 and the two products as its diagram. Since AECI-340 the h1 reads
+ * "{context} integrations with {other}" and a data-derived intro sits under it, so
+ * the pair's two orientations, each indexable, do not read as mirrors. The data band below holds the h2,
  * the toggle and the cards (h3), whose lanes and At a glance strips are h4.
  *
  * A **Basic/Detailed** disclosure toggle sits beside the data h2 (URL `?view=`, default
@@ -639,7 +642,7 @@ function writePairViewCookie(mode: PairViewMode): void {
  *     `RESPONSE_INIT.status = 404` + `setNotFoundMeta`).
  *   - set → the rail + section heading + mechanism cards.
  *
- * No JSON-LD (§9.2 defers integration structured data to Stage 2). Cache tags
+ * JSON-LD is set by the resolver when the page is indexable (AECI-518). Cache tags
  * are written by the SSR runtime (the path matcher emits `route:detail` +
  * `pair:{min}__{max}` + both `product:` tags; the resolver pushes per-mechanism
  * vendor / connector tags).
@@ -714,12 +717,15 @@ function writePairViewCookie(mode: PairViewMode): void {
                this listing" after the cards, or at the end of an empty pair's body. -->
         </div>
 
-        <!-- The h1 keeps its words (ruling 8). The names are Bone at 600, the rest of the
-             statement at 400. The band puts the Statement size on its inner span. -->
+        <!-- AECI-340 (STAGE_1_5_SPEC.md section 11.2): the h1 is framed from the context
+             product, so the pair's two pages answer two questions. Wording ruled by Chris
+             2026-12-16; it replaces ruling 8's "How {A} and {B} exchange data". The names
+             are Bone at 600, the rest at 400. The band puts the Statement size on its
+             inner span. -->
         @if (v.mechanisms.length > 0) {
-          <span heroTitle i18n="@@pair.heading"
-            >How <span class="font-semibold">{{ context.name }}</span> and
-            <span class="font-semibold">{{ other.name }}</span> exchange data</span
+          <span heroTitle i18n="@@pair.heading.directional"
+            ><span class="font-semibold">{{ context.name }}</span> integrations with
+            <span class="font-semibold">{{ other.name }}</span></span
           >
         } @else {
           <!-- AECI-1827: the empty pair (STAGE_1_5_SPEC.md section 11.4). The statement is
@@ -729,6 +735,16 @@ function writePairViewCookie(mode: PairViewMode): void {
             <span [class]="statementName(context.name)">{{ context.name }}</span> and
             <span [class]="statementName(other.name)">{{ other.name }}</span> on record.</span
           >
+        }
+        <!-- AECI-340: the data-derived intro, in the band's default slot under the h1. The
+             resolver's meta description is built from the same sentences (pair-intro.ts). -->
+        @if (intro(); as introText) {
+          <p
+            class="max-w-[36em] text-t-16 leading-normal text-pretty text-(--text-on-brand-secondary) md:text-t-20"
+            data-testid="pair-intro"
+          >
+            {{ introText }}
+          </p>
         }
         <!-- The caveat, in the band's default slot directly under the statement. Its own
              block: content projection matches only a control-flow block with one root. -->
@@ -1554,6 +1570,12 @@ export class ProductsPairPage {
   });
   /** Whether the caveat shows: exactly when the statement does (no mechanism). */
   protected readonly caveatShown = computed(() => this.pair()?.mechanisms.length === 0);
+
+  /** AECI-340: the direction-framed intro of a pair with an integration, or `''`. */
+  protected readonly intro = computed(() => {
+    const pair = this.pair();
+    return pair ? pairIntroText(pair, this.locale) : '';
+  });
 
   /** Resolved pair (or `null` on NOT_FOUND); SSR-hydrated from `TransferState`. */
   private readonly pair = toSignal<PairPageData | null, PairPageData | null>(

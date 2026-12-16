@@ -589,8 +589,8 @@ helper enqueues for all of them (`purgeTags` / `afterVendorWrite` in
   vendor page, the vendor page of every endpoint's vendor (the count is reach since AECI-1897,
   and each of those pages carries a `product:` tag per product it lists, so the two `product:`
   tags reach them), the four taxonomy index pages (per-term
-  integration counts carry the `taxonomy` tag), and the sitemap (the pair URL leaves the
-  list, or returns on restore). `index:home` is deliberately
+  integration counts carry the `taxonomy` tag), and the sitemap (the pair's two URLs leave the
+  list, or return on restore). `index:home` is deliberately
   **not** purged: the home numbers come from `stats_cache`, which only the daily cron
   recomputes, and purging without recomputing would repaint the same stale figures. The
   two endpoints' stored counts are recomputed **inside the retire batch**

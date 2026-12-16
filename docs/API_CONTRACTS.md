@@ -1110,7 +1110,7 @@ true, where an enriched envelope makes every product read pay for the lookup.
 
 **Errors.** A failed build is the standard `500 INTERNAL_ERROR`. There is no new error code. The SSR route turns any non-200 or a missing `X-Sitemap-Base` into its own `500` with `private, no-store`, so a failure is never edge-cached.
 
-**What the build lists.** Products and vendors by slug, the pair pages (live `integrations` plus live `connector_evidenced_pairs`, one URL per unordered product pair), and the taxonomy terms. It applies the AECI-978 retired-slug filter and the AECI-546 trade floor (`isPublishedTrade`). Order is by id or slug, `BINARY`, not by name. The SSR route's own entries are the static pages and the indexable `/docs` and `/legal` pages (`STAGE_1_SPEC.md` §20.1).
+**What the build lists.** Products and vendors by slug, the pair pages (live `integrations` plus live `connector_evidenced_pairs`, both orientations of each unordered product pair since AECI-340, A to Z first), and the taxonomy terms. It applies the AECI-978 retired-slug filter and the AECI-546 trade floor (`isPublishedTrade`). Order is by id or slug, `BINARY`, not by name. The SSR route's own entries are the static pages and the indexable `/docs` and `/legal` pages (`STAGE_1_SPEC.md` §20.1).
 
 ### 6.3 Integrations
 

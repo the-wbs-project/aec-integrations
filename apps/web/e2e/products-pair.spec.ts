@@ -87,8 +87,7 @@ test.describe('product-PAIR page — version selectors (AECI-303)', () => {
     await page.goto(`${path}?context_version=aeci-303-no-such-version`);
     const canonical = page.locator('head link[rel="canonical"]');
     await expect(canonical).toHaveCount(1);
-    // Orientation-normalised and query-stripped: the canonical never carries a
-    // version selection.
+    // Query-stripped: the canonical never carries a version selection.
     await expect(canonical).not.toHaveAttribute('href', /context_version/);
   });
 
@@ -686,5 +685,35 @@ test.describe('product-PAIR page — the empty pair with match cards (AECI-1829)
       );
       expect(serious, serious.map((v) => `${v.id}: ${v.help}`).join('\n')).toHaveLength(0);
     }
+  });
+});
+
+// AECI-340 (STAGE_1_5_SPEC.md §11.2): both orientations of a pair with an integration are
+// indexable, each with a self-referential canonical and its own framing.
+test.describe('product-PAIR page — dual-orientation indexing (AECI-340)', () => {
+  test('each orientation canonicalises to itself and frames its own title and intro', async ({
+    request,
+  }) => {
+    const pair = await findPair(request);
+    test.skip(pair === null, 'no integration in the local catalog to build a pair from');
+
+    const read = async (context: string, other: string) => {
+      const path = `/products/${context}/integrations/${other}`;
+      const res = await request.get(path);
+      expect(res.status()).toBe(200);
+      const html = await res.text();
+      expect(html).not.toMatch(/<meta[^>]+name="robots"[^>]+content="noindex"/);
+      const canonical = /<link[^>]+rel="canonical"[^>]+href="([^"]+)"/.exec(html)?.[1] ?? '';
+      expect(new URL(canonical).pathname).toBe(path);
+      const title = /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? '';
+      const intro = /data-testid="pair-intro"[^>]*>([^<]*)</.exec(html)?.[1]?.trim() ?? '';
+      return { title, intro };
+    };
+
+    const forward = await read(pair!.context, pair!.other);
+    const reverse = await read(pair!.other, pair!.context);
+    expect(forward.title).not.toBe(reverse.title);
+    expect(forward.intro).not.toBe('');
+    expect(forward.intro).not.toBe(reverse.intro);
   });
 });

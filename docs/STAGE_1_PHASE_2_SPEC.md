@@ -435,7 +435,7 @@ Every page sets:
   |---|---|---|---|
   | Product detail | `{name} integrations` | the bare product name | `Connecteam integrations · AEC Integrations` |
   | Vendor detail | `{name} products and integrations` | `{name} integrations` (`@@vendors.detail.meta.titleShort`), then the bare company name | `Autodesk products and integrations · AEC Integrations` |
-  | Product-PAIR | `{context} and {other} integrations` (`@@pair.meta.title`, orientation-framed) | `{context} + {other} integration` (`@@pair.meta.titleShort`), then `{context} + {other}` (`@@pair.meta.titleNames`) | `Revit and Procore integrations · AEC Integrations`; a long pair renders `Arcoro Workforce Management + Procore Project Management` |
+  | Product-PAIR | `{context} integrations with {other}` (`@@pair.meta.title.directional`, orientation-framed since AECI-340) | `{context} + {other} integrations` (`@@pair.meta.titleShort.directional`), then `{context} + {other}` (`@@pair.meta.titleNames`) | `Revit integrations with Procore · AEC Integrations`; a long pair renders `Arcoro Workforce Management + Procore Project Management` |
   | Taxonomy browse | `{term} tools` | the bare term (added by `MetaService`) | `Scheduling tools · AEC Integrations` |
   | Index (`/products`, `/categories`, …) | the facet name | none | `Products · AEC Integrations` |
 
