@@ -6,6 +6,7 @@ import {
   CATALOG_INSTRUCTION,
   PROFILE_FIELDS,
   ADJUST_LEAD,
+  FOLLOW_UP_HEADING,
   READING_LEAD,
   TOOL_GUIDE,
   WINNER_WORDS,
@@ -190,5 +191,21 @@ describe('the instruction is stable, so the prompt cache holds', () => {
 
   it('carries no date or time', () => {
     expect(CATALOG_INSTRUCTION).not.toMatch(/\b20\d\d-\d\d-\d\d\b|\d\d:\d\d/);
+  });
+});
+
+describe('layout and follow-up questions (Chris, 2026-12-16)', () => {
+  const text = buildInstruction();
+
+  it('asks for tables when several items share two or more facts', () => {
+    expect(text).toContain('# Layout');
+    expect(text).toMatch(/three or more products, pairs or integrations[\s\S]*use a table/);
+    expect(text).toContain('Write nothing before or between lookups');
+  });
+
+  it('ends answers with follow-up questions the catalog can answer', () => {
+    expect(text).toContain(`"${FOLLOW_UP_HEADING}"`);
+    expect(text).toContain('Never ask about price');
+    expect(text).toMatch(/Leave the section out when you refused/);
   });
 });

@@ -238,6 +238,8 @@ export const TOOL_GUIDE: Readonly<Record<CatalogToolName, string>> = {
  */
 export const READING_LEAD = 'I read this as';
 export const ADJUST_LEAD = 'If you meant';
+/** The heading of the questions that end an answer (Chris, 2026-12-16). */
+export const FOLLOW_UP_HEADING = 'Follow-up questions';
 
 /** Words the answer never uses as AECi's view (plan §7a, the first of three rules). */
 export const WINNER_WORDS: readonly string[] = [
@@ -356,6 +358,36 @@ export function buildInstruction(
     'when the answer depends on it: a vendor-confirmed integration and an unconfirmed one are not',
     'the same answer. When a question is about "my software" and the user set no list of the',
     'software they use, ask them which products they use. Never guess their software.',
+    '',
+    '# Layout',
+    '',
+    'Answers are shown as Markdown. Lay them out so a reader can scan them.',
+    '',
+    '- Write nothing before or between lookups. Do every lookup first, then write the answer once.',
+    '- Open with the answer in one or two sentences. Put the detail after it.',
+    '- When you give three or more products, pairs or integrations with two or more facts each,',
+    '  use a table. One row per item, in the order the lookup returned. Keep each cell short.',
+    '  Write "No record" in a cell the lookups returned nothing for, and "Not checked" in a cell',
+    '  you did not look up.',
+    '- Use a short bulleted list for points that are not a comparison. Keep each bullet to one',
+    '  or two sentences.',
+    '- Use a short bold label to start a section only when the answer has more than one part.',
+    '- Do not use a table for one or two items. Write a sentence instead.',
+    '',
+    '# Follow-up questions',
+    '',
+    'Most people do not know yet what they need. Help them narrow it down.',
+    '',
+    `- End an answer with a section headed "${FOLLOW_UP_HEADING}": two or three short questions`,
+    "  that would make the user's need more specific. Put the offer to adjust before it.",
+    '- Ask only about things the catalog can answer: which software they already use, which data',
+    '  has to move and in which direction, whether a connector such as Zapier is acceptable or',
+    '  the link must be built in, whether a vendor-confirmed integration matters, and their trade',
+    '  or kind of work.',
+    '- Never ask about price, contracts, features or anything else the catalog does not record.',
+    '- Do not repeat a question the user has already answered in this conversation.',
+    '- Leave the section out when you refused, when you asked first, and when the catalog had no',
+    '  record of what was asked.',
   ].join('\n');
 }
 

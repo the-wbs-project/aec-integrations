@@ -35,6 +35,8 @@
 
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
+import { FOLLOW_UP_HEADING } from './instruction';
+
 import {
   ACCURACY_CHECK_CONFIG,
   type AccuracyCheckConfig,
@@ -146,13 +148,30 @@ function isTableRule(line: string): boolean {
  */
 export function splitClaims(answer: string, max: number): string[] {
   const sentences: string[] = [];
-  for (const raw of answer.split(/\n+/)) {
-    if (isTableRule(raw)) continue;
+  const lines = answer.split(/\n+/);
+  let last = -1;
+  lines.forEach((l, i) => {
+    if (/\p{L}/u.test(l)) last = i;
+  });
+  for (const [index, source] of lines.entries()) {
+    if (isTableRule(source)) continue;
+    // A Markdown heading is a label, not a claim.
+    if (/^\s*#{1,6}\s/.test(source)) continue;
+    // A bold label that opens a line, such as "**Options.** These are …", joins the sentence it
+    // opens, so the label is never checked on its own.
+    const raw = source.replace(/^(\s*(?:[-+*•]\s+)?)\*\*([^*]+?)\s*[.:]\s*\*\*[.:]?/, '$1$2:');
     const line = plain(raw);
     if (!/\p{L}/u.test(line)) continue;
+    // The follow-up questions end the answer. Questions make no claim.
+    if (line.replace(/[:.]$/, '').toLowerCase() === FOLLOW_UP_HEADING.toLowerCase()) break;
+    // A short lead-in that ends in a colon, such as "Things to keep in mind:", introduces a list.
+    // The last line is kept: nothing follows it, so it is not a lead-in.
+    if (index < last && line.endsWith(':') && !/\d/.test(line) && line.split(/\s+/).length <= 8)
+      continue;
     for (const part of line.split(/(?<=[.!?])\s+(?=["'(\p{Lu}\d])/u)) {
       const sentence = part.trim();
-      if (/\p{L}/u.test(sentence)) sentences.push(sentence);
+      // A question makes no claim.
+      if (/\p{L}/u.test(sentence) && !sentence.endsWith('?')) sentences.push(sentence);
     }
   }
   if (sentences.length <= max) return sentences;
@@ -251,7 +270,8 @@ export function clefClaimQuestions(claims: readonly string[]) {
           'It is supported when every fact it states appears in the records: product and company ' +
           'names, integrations, data flows, directions, counts, delivery, and who confirmed what. ' +
           'It is also supported when it only says the catalog has no record or does not record ' +
-          'something, restates the question, or offers further help. ' +
+          'something, restates the question, says how it read the question, says AECi does not ' +
+          'name a winner, or offers further help. ' +
           `Part of the answer: "${claim}"`,
       },
     ]),
