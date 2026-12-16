@@ -59,11 +59,11 @@ describe('similar_products', () => {
         vendor_name: 'Acme Software',
         vendor_slug: 'acme',
         product_role: 'application',
-        connector_kind: null,
         integration_count: 1,
       },
     ]);
-    expect(JSON.stringify(out)).not.toMatch(/rating|review|vendor text/);
+    // AECI-2561: no id, logo or connector kind; the instruction names no use for them.
+    expect(JSON.stringify(out)).not.toMatch(/rating|review|vendor text|logo|connector_kind|"id"/);
   });
 
   it('returns an empty list when the page shows none', async () => {

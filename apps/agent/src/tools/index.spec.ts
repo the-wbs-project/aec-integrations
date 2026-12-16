@@ -119,6 +119,8 @@ async function invokeEveryTool(
     similar_products: { slug: 'zoho' },
     // Zoho (in `crm`) integrates with eSUB and iSqFt; iSqFt is in `estimating`.
     integrations_between_categories: { category: 'crm', partnerCategory: 'estimating' },
+    // `esub` is a real promoted slug, so the partner check in D1 runs too (AECI-2561).
+    integrations_with_partners: { productSlugs: ['zoho', 'isqft'], partnerSlugs: ['esub'] },
   };
 
   const out: { name: string; output: unknown }[] = [];
@@ -134,7 +136,7 @@ async function invokeEveryTool(
 }
 
 describe('catalog tool registry', () => {
-  it('registers exactly the nine Phase A tools, with unique names', () => {
+  it('registers exactly the ten Phase A tools, with unique names', () => {
     // Guards: a duplicate name throws at tool-set assembly inside Flue, which is
     // a runtime failure in the agent rather than a build one.
     const stub = publicApiStub();
@@ -152,6 +154,7 @@ describe('catalog tool registry', () => {
       'resolve_terms',
       'similar_products',
       'integrations_between_categories',
+      'integrations_with_partners',
     ]);
     expect(new Set(names).size).toBe(names.length);
   });

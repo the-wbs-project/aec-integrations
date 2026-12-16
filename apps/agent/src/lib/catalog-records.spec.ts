@@ -12,9 +12,17 @@ import {
   withOutputObserver,
   type CatalogRecord,
 } from './catalog-records';
+import { getPair } from '../tools/get-pair';
+import { getProduct } from '../tools/get-product';
+import { getVendor } from '../tools/get-vendor';
 import { createCatalogTools } from '../tools/index';
 import { makeApiStub } from '../test/api-stub';
 import { seedCatalog } from '../test/catalog-fixture';
+import {
+  typicalPairPayload,
+  typicalProductPayload,
+  typicalVendorPayload,
+} from '../test/payload-fixtures';
 
 /**
  * AECI-2491: the record list and the catalog-use label come from what the
@@ -86,6 +94,62 @@ describe('recordsFromToolResult: lookups with records', () => {
       pair('zoho', 'Zoho', 'esub', 'eSUB'),
       pair('zoho', 'Zoho', 'isqft', 'iSqFt'),
       product('access-coins-evo', 'Access Coins Evo'),
+    ]);
+  });
+
+  it('integrations_with_partners gives each matched product and its pairs, then the rest (AECI-2561)', () => {
+    const output = {
+      found: true,
+      products: [
+        {
+          slug: 'zoho',
+          name: 'Zoho',
+          partner_count: 1,
+          integrations: [{ partner: { slug: 'esub', name: 'eSUB', vendor_name: null } }],
+        },
+      ],
+      without_match: [{ slug: 'isqft', name: 'iSqFt' }],
+    };
+    expect(recordsFromToolResult('integrations_with_partners', output)).toEqual([
+      product('zoho', 'Zoho'),
+      {
+        type: 'integration',
+        name: 'Zoho and eSUB',
+        slug: 'zoho/esub',
+        href: `${SITE_ORIGIN}/products/zoho/integrations/esub`,
+      },
+      product('isqft', 'iSqFt'),
+    ]);
+    expect(recordsFromToolResult('integrations_with_partners', { found: false })).toEqual([]);
+  });
+
+  it('the trimmed entity lookups still give their records (AECI-2561)', async () => {
+    // Guards: the trim must keep what each extractor reads. Run over the real
+    // tools and typical payloads, not hand-written outputs.
+    const stub = makeApiStub((path) => {
+      if (path.includes('/integrations/')) return { status: 200, body: typicalPairPayload() };
+      if (path.startsWith('/api/vendors/')) return { status: 200, body: typicalVendorPayload() };
+      return { status: 200, body: typicalProductPayload() };
+    });
+    const env = { API: stub.fetcher as unknown as Fetcher };
+    expect(
+      recordsFromToolResult('get_product', await getProduct(env, { slug: 'acme-erp' })),
+    ).toEqual([product('acme-erp', 'Acme ERP')]);
+    expect(recordsFromToolResult('get_vendor', await getVendor(env, { slug: 'acme' }))).toEqual([
+      { type: 'vendor', name: 'Acme Software', slug: 'acme', href: `${SITE_ORIGIN}/vendors/acme` },
+    ]);
+    expect(
+      recordsFromToolResult(
+        'get_pair',
+        await getPair(env, { slug: 'acme-erp', otherSlug: 'partner-1' }),
+      ),
+    ).toEqual([
+      {
+        type: 'integration',
+        name: 'Acme ERP and Partner 1',
+        slug: 'acme-erp/partner-1',
+        href: `${SITE_ORIGIN}/products/acme-erp/integrations/partner-1`,
+      },
     ]);
   });
 

@@ -175,7 +175,7 @@ type Extractor = (output: unknown) => CatalogRecord[];
  * tool documents and returns nothing for a "not found" result.
  */
 export const RECORD_EXTRACTORS: Readonly<Record<string, Extractor>> = {
-  // `{ count, total, roles_counted, products: [{ slug, name, vendor_name, product_role }] }`
+  // `{ count, total, next_offset, products: [{ slug, name, vendor_slug, ownership_type, … }] }`
   find_products(output) {
     if (!isObject(output) || !Array.isArray(output.products)) return [];
     return output.products.flatMap((row) => productRef(row) ?? []);
@@ -273,6 +273,31 @@ export const RECORD_EXTRACTORS: Readonly<Record<string, Extractor>> = {
         }),
       ];
     });
+  },
+
+  // `{ found: true, products: [{ slug, name, integrations: [{ partner: { slug, name } }] }],
+  //   without_match: [{ slug, name }] }` (AECI-2561). Each product with a match, then one
+  // integration per listed row, in the result's order; then each product checked
+  // with none, since the lookup returned it too. A refused call carries `found: false`.
+  integrations_with_partners(output) {
+    if (!isObject(output) || output.found !== true) return [];
+    const matched = Array.isArray(output.products) ? output.products : [];
+    const without = Array.isArray(output.without_match) ? output.without_match : [];
+    return [
+      ...matched.flatMap((row) => {
+        const product = productRef(row);
+        if (!product || !isObject(row)) return [];
+        const rows = Array.isArray(row.integrations) ? row.integrations : [];
+        return [
+          product,
+          ...rows.flatMap((integration) => {
+            const partner = isObject(integration) ? productRef(integration.partner) : null;
+            return partner ? [integrationRecord(product, partner)] : [];
+          }),
+        ];
+      }),
+      ...without.flatMap((row) => productRef(row) ?? []),
+    ];
   },
 };
 

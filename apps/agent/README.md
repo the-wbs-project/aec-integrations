@@ -19,7 +19,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | The instruction | `src/lib/instruction.ts` | Built from one list of profile fields and one line per lookup (AECI-2495). See "The instruction". |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
 | Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
-| Nine tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
+| Ten tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
 | Vendor-text rule | `src/lib/vendor-text.ts` | Every free-text field the lookups return, kept or dropped, and why. |
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. No registered tool reads it in Phase A. |
@@ -31,19 +31,20 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | Usage records | `src/lib/usage-record.ts`, `src/lib/usage-observer.ts` | One record per question from Flue's runtime events, sent to PostHog (AECI-2492). |
 | Accuracy check | `src/lib/accuracy-check.ts`, `src/routes/check.ts` | Clef or Sonnet reads the answer against the lookup results, after the answer ends (AECI-2496). See "The accuracy check after the answer". |
 
-The nine tools the agent has:
+The ten tools the agent has:
 
 | Tool | Reads |
 | --- | --- |
-| `find_products` | D1 directly, parameterised SQL, explicit column list. A typed name also matches through the site's Algolia index, which tolerates typos (AECI-2489, `src/lib/algolia.ts`). Algolia only says which slugs match; D1 still applies every filter and the A to Z order. Any Algolia failure leaves the D1 substring match. Returns `total`, the true number of matches, beside the 25-row page (AECI-2554). Without a name or a role it counts applications and hybrids, not connectors, and `roles_counted` says so. A hidden product is left out, as on the site. |
+| `find_products` | D1 directly, parameterised SQL, explicit column list. A typed name also matches through the site's Algolia index, which tolerates typos (AECI-2489, `src/lib/algolia.ts`). Algolia only says which slugs match; D1 still applies every filter and the A to Z order. Any Algolia failure leaves the D1 substring match. Returns `total`, the true number of matches, beside the 25-row page (AECI-2554). `offset` pages through the rest in the same order, and `next_offset` says where the next page starts (AECI-2560). Each row carries the primary vendor's slug and its `ownership_type` and `company_size`, under the §6.23 display rule the product page's vendor line uses (`publicCompanyFact`, with AECi's hides applied). `ownershipType` filters on the value a reader would see. Without a name or a role it counts applications and hybrids, not connectors, and `roles_counted` says so. A hidden product is left out, as on the site. |
 | `count_integrations` | D1 directly. Reads both delivered-tier tables. |
-| `get_product` | The API Worker's `GET /api/products/:slug`, minus vendor-written text. |
-| `get_vendor` | The API Worker's `GET /api/vendors/:slug`, minus vendor-written text. |
-| `get_pair` | The API Worker's `GET /api/products/:slug/integrations/:otherSlug`, minus vendor-written text. |
+| `get_product` | The API Worker's `GET /api/products/:slug`, minus vendor-written text, rebuilt from named fields (AECI-2561): the profile fields the instruction names, and the first 25 partners in the page's order. |
+| `get_vendor` | The API Worker's `GET /api/vendors/:slug`, minus vendor-written text, rebuilt from named fields: website, claim status, the four public company facts' values, and the products. |
+| `get_pair` | The API Worker's `GET /api/products/:slug/integrations/:otherSlug`, minus vendor-written text, rebuilt from named fields: each mechanism's kind, connector and direction, each flow's data object, direction, agreement and attestors, and who maintains the record. |
 | `list_integrations` | The integration rows of `GET /api/products/:slug`, in the product page's order (`src/lib/integration-lanes.ts`, checked against the page's own function in its spec). Filters by partner category, partner trade (read from D1), data object and delivery. Named fields only (AECI-2488). |
 | `resolve_terms` | The `taxonomy_categories`, `taxonomy_trades` and `taxonomy_data_objects` tables. Turns a plain word into slugs; never invents one (AECI-2489). |
 | `integrations_between_categories` | D1 directly. The products in one category that integrate with any product in a second, with partner names, delivery and a true `total` (AECI-2554). Both delivered-tier tables, live rows only, both endpoints promoted, through the same shared predicates as `count_integrations`. Applications and hybrids on both sides by default. Names and slugs only. |
 | `similar_products` | The `related_products` list of `GET /api/products/:slug`: the page's "Similar products", in its order. Named fields only (AECI-2489). |
+| `integrations_with_partners` | The integration rows of `GET /api/products/:slug` for up to 25 products, read six at a time, filtered to partners named by slug or category, and optionally to one data object (AECI-2561). The rows are `list_integrations`' rows, so no new visibility rule. Partner slugs are checked in D1 first. Says which products had no match, which the catalog lacks, and which could not be read. |
 
 `search_catalog` (AI Search over the R2 corpus) is **not registered** since AECI-2487. The corpus copies vendor-written text verbatim, and Phase A answers from structured lookups only (plan question 7). Its code and spec stay in `src/tools/search-catalog.ts` for a later measurement. `src/tools/index.spec.ts` asserts it stays unregistered.
 
@@ -277,7 +278,9 @@ What is dropped:
 | `get_vendor` | `description`, `headquarters`, and the `headquarters` and `parent_company` company facts |
 | `get_pair` | each mechanism's `mechanism_name`, `description`, `pricing_model` and `maturity`, the `version_diff`, and the attestation version labels |
 
-`list_integrations` and `similar_products` read the same product payload but do not filter it. They build each row from named fields, one at a time, and no vendor-written field is among them (AECI-2488, AECI-2489). Their specs feed vendor text in and assert it never comes out. `resolve_terms` reads only AECi's vocabulary terms.
+Since AECI-2561 the three lookups then rebuild their result from named fields, so a field the filter keeps but the model never used (ids, logo URLs, captions, timestamps) does not reach it either. `src/tools/result-size.spec.ts` holds each typical result to a size budget.
+
+`list_integrations`, `integrations_with_partners` and `similar_products` read the same product payload but do not filter it. They build each row from named fields, one at a time, and no vendor-written field is among them (AECI-2488, AECI-2489). Their specs feed vendor text in and assert it never comes out. `resolve_terms` reads only AECi's vocabulary terms.
 
 What is kept, and why, is listed field by field in `TEXT_FIELDS`. Product and company names are kept: the agent cannot answer without them. `src/lib/vendor-text.spec.ts` fails if a payload fixture carries a string field the list does not classify.
 
@@ -303,7 +306,7 @@ How it works:
 
 - **Every catalog tool is wrapped.** The wrapper sees the tool's own return value and takes the records from it. A tool that throws adds nothing.
 - **One extractor per lookup** reads that lookup's documented output. It takes the records the lookup was asked for, not nested references such as the partners inside a `get_product` result. A `get_pair` with no mechanisms gives the two products, because no integration is on record. `count_integrations` returns no name, so its record has `name: null` until another lookup names it.
-- **`list_integrations` gives the product, then one integration per returned row.** `similar_products` gives the product, then its "Similar products" list. Both keep the page's order. `integrations_between_categories` gives each listed product, then one integration per listed partner.
+- **`list_integrations` gives the product, then one integration per returned row.** `similar_products` gives the product, then its "Similar products" list. Both keep the page's order. `integrations_between_categories` gives each listed product, then one integration per listed partner. `integrations_with_partners` gives each product with a match, then one integration per listed row, then each product checked with none.
 - **`resolve_terms` gives taxonomy terms,** typed `category`, `trade` or `data_object`. A category or trade links to its page. A data object has no page on the site, so its `href` is `null` and the test page shows it as plain text.
 - **Flue keeps one part per name per answer, and a later write replaces it.** So every write carries the whole list so far. The list so far lives in persistent state, reset when a message is delivered.
 - **A pair is one record in either order.** `zoho/esub` and `esub/zoho` merge into one integration, and the first sighting's slug and link win (AECI-2495). Without this, `list_integrations` from one side and `get_pair` from the other listed the integration twice.

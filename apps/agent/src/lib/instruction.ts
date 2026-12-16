@@ -36,7 +36,8 @@ export type CatalogToolName =
   | 'list_integrations'
   | 'resolve_terms'
   | 'similar_products'
-  | 'integrations_between_categories';
+  | 'integrations_between_categories'
+  | 'integrations_with_partners';
 
 /**
  * How the model may use one field.
@@ -132,8 +133,10 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
   },
   {
     id: 'vendor.company_facts',
-    description: "the company's founding year, size and ownership type",
-    lookups: ['get_vendor'],
+    description:
+      "the company's founding year, size, ownership type and funding stage. A product row " +
+      "carries its company's size and ownership type",
+    lookups: ['get_vendor', 'find_products', 'get_product'],
     use: 'fact',
   },
   {
@@ -145,7 +148,12 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
   {
     id: 'integration.partners',
     description: 'the products a product integrates with',
-    lookups: ['list_integrations', 'get_product', 'integrations_between_categories'],
+    lookups: [
+      'list_integrations',
+      'get_product',
+      'integrations_between_categories',
+      'integrations_with_partners',
+    ],
     use: 'data_point',
     dataPoint: "how many of the user's own products it integrates with",
   },
@@ -161,7 +169,7 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
     description:
       'who has confirmed an integration: unverified, single_source, owner_confirmed, confirmed ' +
       'or conflict, and per claim on a pair',
-    lookups: ['get_pair', 'list_integrations'],
+    lookups: ['get_pair', 'list_integrations', 'integrations_with_partners'],
     use: 'data_point',
     dataPoint: 'how many of its integrations a vendor has confirmed',
   },
@@ -170,7 +178,7 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
     description:
       'how an integration is delivered: built by the products (native, API, webhook, ' +
       'marketplace app) or through a connector or integrator',
-    lookups: ['count_integrations', 'get_pair', 'list_integrations'],
+    lookups: ['count_integrations', 'get_pair', 'list_integrations', 'integrations_with_partners'],
     use: 'data_point',
     dataPoint: 'how many are built by the vendors, and how many go through a connector',
   },
@@ -179,7 +187,7 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
     description:
       'the data an integration moves, such as RFIs, budgets or cost codes. These are the data ' +
       'flows',
-    lookups: ['get_pair', 'list_integrations', 'resolve_terms'],
+    lookups: ['get_pair', 'list_integrations', 'integrations_with_partners', 'resolve_terms'],
     use: 'data_point',
     dataPoint: 'which data each integration moves',
     featureSource: true,
@@ -187,7 +195,7 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
   {
     id: 'integration.direction',
     description: 'which way the data moves: one way in, one way out, or both',
-    lookups: ['get_pair', 'list_integrations'],
+    lookups: ['get_pair', 'list_integrations', 'integrations_with_partners'],
     use: 'fact',
   },
   {
@@ -211,10 +219,12 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
  */
 export const TOOL_GUIDE: Readonly<Record<CatalogToolName, string>> = {
   find_products:
-    'turns a product name into a slug, and finds and counts products by category, trade or ' +
-    'role. Its list is A to Z by name. Its "total" is the number that match; the list is one ' +
-    'page. Without a name it counts applications and hybrids, not connectors.',
-  get_product: 'the full record for one product.',
+    'turns a product name into a slug, and finds and counts products by category, trade, ' +
+    "role or the company's ownership. Each row has the vendor's slug, ownership and size. Its " +
+    'list is A to Z by name. Its "total" is the number that match; the list is one page, and ' +
+    '"next_offset" is where the next page starts. Without a name it counts applications and ' +
+    'hybrids, not connectors.',
+  get_product: 'the profile of one product.',
   get_vendor: 'the record for one company. Takes a vendor slug, not a company name.',
   count_integrations: 'how many integrations one product has, and how they are delivered.',
   get_pair: 'whether two products integrate, what data moves, which way, and who confirmed it.',
@@ -229,6 +239,9 @@ export const TOOL_GUIDE: Readonly<Record<CatalogToolName, string>> = {
   integrations_between_categories:
     'the products in one category that integrate with any product in another category, such ' +
     'as ERPs that integrate with AI products, with their partners and a true total.',
+  integrations_with_partners:
+    'which of a list of products integrate with any of some partners: partner slugs, a ' +
+    'partner category, or both, optionally for one data object. One call for up to 25 products.',
 };
 
 /**
@@ -374,6 +387,9 @@ export function buildInstruction(
     '  tools" are categories: get the slug from resolve_terms, then use find_products or',
     '  integrations_between_categories. A few products looked up by name are not the answer.',
     '- Answer "how many" from a lookup\'s "total", never from the length of the list it returned.',
+    '- When "truncated" is true and the answer needs every match, read the next pages first:',
+    '  call find_products again with its "next_offset". To check several products against the',
+    '  same partners, make one integrations_with_partners call, not one call per product or pair.',
     '- Lists and counts cover applications and hybrids unless the user asks about connectors.',
     '  Say so when it matters, for example "not counting connectors such as Zapier".',
     '- Ask first only when no reasonable reading exists, or when the answer depends on the',

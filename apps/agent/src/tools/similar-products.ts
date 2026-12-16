@@ -11,6 +11,8 @@
  *
  * Each row is rebuilt from named fields. Nothing vendor-written is among them,
  * and no review count or rating (`src/lib/vendor-text.ts`, plan §9 question 6).
+ * The connector kind is not among them either: the instruction names no use for
+ * it, and `product_role` already says connector (AECI-2561).
  */
 import { defineTool } from '@flue/runtime';
 import * as v from 'valibot';
@@ -29,7 +31,6 @@ export type SimilarProductRow = {
   vendor_name: string | null;
   vendor_slug: string | null;
   product_role: string | null;
-  connector_kind: string | null;
   integration_count: number | null;
 };
 
@@ -51,7 +52,6 @@ type RelatedCard = {
   name?: unknown;
   vendor?: { name?: unknown; slug?: unknown } | null;
   product_role?: unknown;
-  connector_kind?: unknown;
   integration_count?: unknown;
 };
 
@@ -72,7 +72,6 @@ function toRow(card: RelatedCard): SimilarProductRow | null {
     vendor_name: str(card.vendor?.name),
     vendor_slug: str(card.vendor?.slug),
     product_role: str(card.product_role),
-    connector_kind: str(card.connector_kind),
     integration_count: num(card.integration_count),
   };
 }
