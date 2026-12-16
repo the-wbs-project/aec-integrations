@@ -3,7 +3,8 @@
  * §4.4). The Privacy Policy says "neither your list nor your group names are sent to our
  * search provider or our analytics provider".
  *
- * A signed-in reader who accepted analytics saves, moves, removes and undoes on a product
+ * A signed-in reader who accepted analytics saves into a group from the hover list and the
+ * arrow's list, moves it from the "In my stack" menu, removes and undoes on a product
  * page, creates and renames a group on `/account/stack`, presses "Leave me out", and turns
  * the browse filter on. The shared fixture answers every PostHog request and keeps its
  * decoded text (`fixtures.ts`). The test then reads every event:
@@ -81,7 +82,7 @@ test.beforeAll(async () => {
   sessionCookies = await mintSessionCookies(BASE_URL, 'admin');
 });
 
-/** Empty the reader's stack and add one group, so the hero's group picker shows. */
+/** Empty the reader's stack and add one group, so the hero's group menus show. */
 async function resetStack(page: Page): Promise<string[]> {
   const del = await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
   expect(del.ok()).toBe(true);
@@ -147,22 +148,39 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     test.setTimeout(120_000);
     const groups = new Set(await resetStack(page));
 
-    // ── The product page: save, move to a group, remove, undo ──────────────────
+    // ── The product page: save into a group from each menu, move, remove, undo ──
+    // AECI-2565: the group is chosen from the hover list of "Add to my stack" and from
+    // the "In my stack" menu. Both draw group names in an overlay outside the button.
     await page.goto(PRODUCT_PATH);
     const toggle = page.getByTestId('stack-save-button');
     await expect(toggle).toBeVisible();
     await untilHydrated(toggle);
-    await toggle.click();
-    await expect(page.getByTestId('stack-save-status')).toContainText('Saved to your stack.');
-
-    await page.getByTestId('stack-save-group').getByRole('combobox').click();
-    await page.getByRole('option', { name: GROUP_LABEL }).click();
+    await toggle.hover();
+    await page.getByRole('menuitem', { name: `Add to ${GROUP_LABEL}` }).click();
     await expect(page.getByTestId('stack-save-status')).toContainText(`Saved to ${GROUP_LABEL}.`);
 
     await toggle.click();
+    await page.getByRole('menuitemradio', { name: 'Ungrouped' }).click();
+    await expect(page.getByTestId('stack-save-status')).toContainText('Moved to Ungrouped.');
+    await toggle.click();
+    await page.getByRole('menuitemradio', { name: GROUP_LABEL }).click();
+    await expect(page.getByTestId('stack-save-status')).toContainText(`Moved to ${GROUP_LABEL}.`);
+
+    await toggle.click();
+    await page.getByRole('menuitem', { name: 'Remove from my stack' }).click();
     await expect(page.getByTestId('stack-save-status')).toContainText('Removed from your stack.');
     await page.getByTestId('stack-save-undo').click();
     await expect(page.getByTestId('stack-save-status')).toContainText('Back in your stack.');
+
+    // The arrow's list, by keyboard, once the product is out again.
+    await toggle.click();
+    await page.getByRole('menuitem', { name: 'Remove from my stack' }).click();
+    await expect(page.getByTestId('stack-save-status')).toContainText('Removed from your stack.');
+    await page.getByTestId('stack-save-choose-group').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem', { name: `Add to ${GROUP_LABEL}` })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('stack-save-status')).toContainText(`Saved to ${GROUP_LABEL}.`);
     // Past one heatmap flush, so the product page's points reach `before_send` while
     // the reader is still on it, and the check below has something to drop.
     await page.waitForTimeout(HEATMAP_FLUSH_MS);
@@ -224,7 +242,7 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
       ]),
     );
 
-    // Nothing from the product page: not the save, the move, the removal or the undo.
+    // Nothing from the product page: not the saves, the moves, the removal or the undo.
     for (const event of stackEvents) {
       expect(event.properties?.['surface'], event.event).not.toBe('product_page');
       expect(JSON.stringify(event), event.event).not.toContain('/products/');

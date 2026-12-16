@@ -1,14 +1,18 @@
 /**
- * AECI-2218, rebuilt by AECI-2508: "Add to my stack" in the product hero and its status
- * row (`MY_STACK_SPEC.md` §4.5, §6, mock-ups 1a, 1c to 1e).
+ * AECI-2218, rebuilt by AECI-2508 and AECI-2565: "Add to my stack" in the product hero,
+ * its two menus and its status row (`MY_STACK_SPEC.md` §4.5, §6).
  *
  * Pins:
  *  - the first render is one neutral sign-in link, the same for every visitor, so the
  *    cached product page is the same for everyone (§4.5);
  *  - signed out, a press records the save intent for this product only;
- *  - signed in, the toggle (`aria-pressed`) saves, removes from every group, and undoes;
- *  - the save intent is carried out once on return, for the same product only;
- *  - "Add to a group" moves the saved item, and the status line is a polite live region.
+ *  - signed in, a press on "Add to my stack" saves in no group. "In my stack" is a menu
+ *    button and a press never removes. Its menu moves, removes and links to the list;
+ *  - with groups, an arrow opens "Add to <group>" by press or key, and a resting mouse
+ *    opens the same list after a delay, never on focus, closing after a grace;
+ *  - the menu keys: Up, Down, Home, End, Escape back to the trigger, Tab closes;
+ *  - the save intent is carried out once on return, in no group, for the same product
+ *    only, and the status line is a polite live region.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, provideZonelessChangeDetection } from '@angular/core';
@@ -32,6 +36,7 @@ import { StackSaveStatus } from './stack-save-status';
 const PRODUCT_ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
 const GROUP: StackGroup = { id: 'group-1', label: 'Field tools', position: 0 };
+const GROUP_2: StackGroup = { id: 'group-2', label: 'Preconstruction', position: 1 };
 
 function stack(
   items: { productId: string; groupId?: string | null; id?: string }[] = [],
@@ -125,18 +130,57 @@ const q = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-
 /** The announced region's text: the sentence only (AECI-2476). */
 const statusText = (el: HTMLElement) =>
   (q(el, 'stack-save-status')?.textContent ?? '').replace(/\s+/g, ' ').trim();
-/** The visible line: the sentence and the controls beside it, but not the select. */
+/** The visible line: the sentence and the controls beside it. */
 const rowText = (el: HTMLElement) =>
   [...(q(el, 'stack-save-status')?.parentElement?.children ?? [])]
     .map((child) => (child.textContent ?? '').replace(/\s+/g, ' ').trim())
     .join(' ');
 
-describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
+/** The open menu, rendered in the CDK overlay at the end of the document. */
+const menu = () => document.querySelector<HTMLElement>('[role="menu"]');
+const menuItems = () =>
+  [...(menu()?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])].map((i) =>
+    (i.textContent ?? '').replace(/\s+/g, ' ').trim(),
+  );
+const menuItem = (name: string) =>
+  [...(menu()?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])].find(
+    (i) => (i.textContent ?? '').replace(/\s+/g, ' ').trim() === name,
+  ) ?? null;
+
+function key(target: Element, name: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', {
+    key: name,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  target.dispatchEvent(event);
+  return event;
+}
+
+/** jsdom has no `PointerEvent`: a mouse event with the pointer's type. */
+function pointer(target: Element, type: 'pointerenter' | 'pointerleave', pointerType = 'mouse') {
+  const event = new MouseEvent(type, { bubbles: false });
+  Object.defineProperty(event, 'pointerType', { value: pointerType });
+  target.dispatchEvent(event);
+}
+
+/** A device with a mouse, or a touch screen. */
+function stubHover(fine: boolean): void {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({ matches: fine && query.includes('hover: hover'), media: query })),
+  );
+}
+
+describe('StackSaveButton and StackSaveStatus (AECI-2508, AECI-2565)', () => {
   beforeEach(() => {
     TestBed.resetTestingModule();
     localStorage.clear();
   });
   afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
     localStorage.clear();
     document.body.innerHTML = '';
   });
@@ -218,20 +262,22 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     expect(q(el, 'stack-save-button')).toBeNull();
   });
 
-  it('signed in: a toggle, with the 44px status row reserved before any press', async () => {
+  it('signed in, no groups: one button, no arrow, and the 44px status row before any press', async () => {
     const { fixture, el } = setup({});
     await hydrate(fixture);
 
     const button = q(el, 'stack-save-button')!;
     expect(button.textContent?.trim()).toBe('Add to my stack');
-    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(button.hasAttribute('aria-pressed')).toBe(false);
+    expect(button.hasAttribute('aria-haspopup')).toBe(false);
+    expect(q(el, 'stack-save-choose-group')).toBeNull();
     const row = q(el, 'stack-save-status-row')!;
     expect(row.className).toContain('min-h-11');
     expect(q(el, 'stack-save-status')?.getAttribute('role')).toBe('status');
     expect(q(el, 'stack-save-status')?.getAttribute('aria-live')).toBe('polite');
   });
 
-  it('saves on press: "In my stack", pressed, and "Saved to your stack. View my stack"', async () => {
+  it('saves on press: "In my stack" becomes a menu button, and "Saved to your stack. View my stack"', async () => {
     const { fixture, el, api } = setup({});
     await hydrate(fixture);
     q(el, 'stack-save-button')!.click();
@@ -240,17 +286,178 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, null);
     const button = q(el, 'stack-save-button')!;
     expect(button.textContent?.trim()).toBe('In my stack');
-    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(rowText(el)).toBe('Saved to your stack. View my stack');
     expect(q(el, 'stack-save-view')?.getAttribute('href')).toBe('/account/stack');
     // AECI-2476: the live region holds the sentence only. The link sits beside it.
     expect(statusText(el)).toBe('Saved to your stack.');
     expect(q(el, 'stack-save-view')?.closest('[role="status"]')).toBeNull();
-    // No groups, no picker (mock-up 1e).
-    expect(q(el, 'stack-save-group')).toBeNull();
+    // AECI-2565: the status row holds no group control.
+    expect(q(el, 'stack-save-status-row')?.querySelector('[role="combobox"]')).toBeNull();
   });
 
-  it('removes from every group on a second press, and Undo puts each back', async () => {
+  it('"In my stack" opens a menu and never removes on a press', async () => {
+    const { fixture, el, api } = setup({
+      getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }]),
+    });
+    await hydrate(fixture);
+    const button = q(el, 'stack-save-button')!;
+    button.focus();
+    button.click();
+    await hydrate(fixture);
+
+    expect(api.removeStackItem).not.toHaveBeenCalled();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(button.getAttribute('aria-controls')).toBe(menu()?.id);
+    expect(menu()?.getAttribute('aria-labelledby')).toBe(button.id);
+    // No groups: Remove and View only, no "Group" set.
+    expect(menuItems()).toEqual(['Remove from my stack', 'View my stack']);
+    expect(menu()?.querySelector('[role="menuitemradio"]')).toBeNull();
+    expect(document.activeElement).toBe(menuItem('Remove from my stack'));
+    // AECI-2550: the overlay is outside the host, so the menu carries the class itself.
+    expect(menu()?.closest('.ph-no-capture')).not.toBeNull();
+    expect(menuItem('View my stack')?.getAttribute('href')).toBe('/account/stack');
+
+    // A second press closes it.
+    button.click();
+    await hydrate(fixture);
+    expect(menu()).toBeNull();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('with groups, the menu ticks the current group, and choosing another moves it', async () => {
+    const { fixture, el, api } = setup({
+      getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }], [GROUP, GROUP_2]),
+      moveStackItem: async (_id, g) =>
+        stack([{ productId: PRODUCT_ID, groupId: g, id: 'a' }], [GROUP, GROUP_2]),
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+
+    expect(menu()?.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Group');
+    expect(menuItems()).toEqual([
+      'Field tools',
+      'Preconstruction',
+      'Ungrouped',
+      'Remove from my stack',
+      'View my stack',
+    ]);
+    const radios = [...menu()!.querySelectorAll('[role="menuitemradio"]')];
+    expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
+    expect(menu()?.querySelector('[role="separator"]')).not.toBeNull();
+
+    menuItem('Preconstruction')!.click();
+    await hydrate(fixture);
+    expect(api.moveStackItem).toHaveBeenCalledWith('a', GROUP_2.id);
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(q(el, 'stack-save-button'));
+    expect(statusText(el)).toBe('Moved to Preconstruction.');
+
+    // Back to no group: "Moved to Ungrouped."
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+    expect(
+      [...menu()!.querySelectorAll('[role="menuitemradio"]')].map((r) =>
+        r.getAttribute('aria-checked'),
+      ),
+    ).toEqual(['false', 'true', 'false']);
+    menuItem('Ungrouped')!.click();
+    await hydrate(fixture);
+    expect(api.moveStackItem).toHaveBeenLastCalledWith('a', null);
+    expect(statusText(el)).toBe('Moved to Ungrouped.');
+  });
+
+  it('a product in two groups ticks neither, says so, and choosing one leaves it there only', async () => {
+    const { fixture, el, api } = setup({
+      getStack: async () =>
+        stack(
+          [
+            { productId: PRODUCT_ID, groupId: GROUP.id, id: 'a' },
+            { productId: PRODUCT_ID, groupId: null, id: 'b' },
+          ],
+          [GROUP, GROUP_2],
+        ),
+      removeStackItem: async () =>
+        stack([{ productId: PRODUCT_ID, groupId: GROUP.id, id: 'a' }], [GROUP, GROUP_2]),
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+
+    expect(menu()?.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('In 2 groups');
+    expect(menu()?.querySelector('[aria-checked="true"]')).toBeNull();
+
+    menuItem('Field tools')!.click();
+    await hydrate(fixture);
+    // It already sits in Field tools: nothing moves, the other placement goes.
+    expect(api.moveStackItem).not.toHaveBeenCalled();
+    expect(api.removeStackItem).toHaveBeenCalledWith('b');
+    expect(api.removeStackItem).not.toHaveBeenCalledWith('a');
+    expect(statusText(el)).toBe('Moved to Field tools.');
+  });
+
+  it('menu keys: Down and Up wrap, Home and End jump, Escape returns focus, Tab closes', async () => {
+    const { fixture, el } = setup({
+      getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }], [GROUP]),
+    });
+    await hydrate(fixture);
+    const button = q(el, 'stack-save-button')!;
+    button.focus();
+
+    // The down arrow on the closed button opens it on the first item.
+    key(button, 'ArrowDown');
+    await hydrate(fixture);
+    expect(document.activeElement).toBe(menuItem('Field tools'));
+    const at = () => (document.activeElement?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    key(document.activeElement!, 'ArrowDown');
+    expect(at()).toBe('Ungrouped');
+    key(document.activeElement!, 'End');
+    expect(at()).toBe('View my stack');
+    key(document.activeElement!, 'ArrowDown');
+    expect(at()).toBe('Field tools');
+    key(document.activeElement!, 'ArrowUp');
+    expect(at()).toBe('View my stack');
+    key(document.activeElement!, 'Home');
+    expect(at()).toBe('Field tools');
+
+    // Escape: closed, focus back on the trigger.
+    const esc = key(document.activeElement!, 'Escape');
+    await hydrate(fixture);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(button);
+
+    // The up arrow opens it on the last item.
+    key(button, 'ArrowUp');
+    await hydrate(fixture);
+    expect(at()).toBe('View my stack');
+
+    // Tab: closed, and focus is on the trigger, so the Tab moves on from there.
+    const tab = key(document.activeElement!, 'Tab');
+    await hydrate(fixture);
+    expect(tab.defaultPrevented).toBe(false);
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('a key pressed before the menu draws wins over the open that came before it', async () => {
+    const { fixture, el } = setup({
+      getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }]),
+    });
+    await hydrate(fixture);
+    const button = q(el, 'stack-save-button')!;
+    button.focus();
+    // Enter opens on the first item, and the up arrow lands before the menu has drawn.
+    button.click();
+    key(button, 'ArrowUp');
+    await hydrate(fixture);
+    expect(document.activeElement).toBe(menuItem('View my stack'));
+  });
+
+  it('"Remove from my stack" removes from every group, and Undo puts each back', async () => {
     const { fixture, el, api } = setup({
       getStack: async () =>
         stack(
@@ -264,20 +471,25 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
       addStackItem: async (_p, g) => stack([{ productId: PRODUCT_ID, groupId: g }], [GROUP]),
     });
     await hydrate(fixture);
-    expect(q(el, 'stack-save-button')?.getAttribute('aria-pressed')).toBe('true');
-
     q(el, 'stack-save-button')!.click();
     await hydrate(fixture);
+    menuItem('Remove from my stack')!.click();
+    await hydrate(fixture);
+
     expect(api.removeStackItem).toHaveBeenCalledWith('a');
     expect(api.removeStackItem).toHaveBeenCalledWith('b');
-    expect(q(el, 'stack-save-button')?.getAttribute('aria-pressed')).toBe('false');
+    expect(menu()).toBeNull();
+    const button = q(el, 'stack-save-button')!;
+    expect(button.textContent?.trim()).toBe('Add to my stack');
+    // Focus stays on the main button, which is the same element in both states.
+    expect(document.activeElement).toBe(button);
     expect(rowText(el)).toBe('Removed from your stack. Undo');
     expect(statusText(el)).toBe('Removed from your stack.');
     expect(q(el, 'stack-save-undo')?.closest('[role="status"]')).toBeNull();
 
     q(el, 'stack-save-undo')!.focus();
     q(el, 'stack-save-undo')!.click();
-    // AECI-2476: Undo goes away as it acts, so focus is on the toggle at once.
+    // AECI-2476: Undo goes away as it acts, so focus is on the main button at once.
     expect(document.activeElement).toBe(q(el, 'stack-save-button'));
     await hydrate(fixture);
     expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, GROUP.id);
@@ -287,40 +499,193 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     expect(document.activeElement).toBe(q(el, 'stack-save-button'));
   });
 
-  it('offers "Add to a group" once the reader has groups, and moves the saved item', async () => {
-    const { fixture, el, api } = setup({
-      getStack: async () => stack([], [GROUP]),
-      addStackItem: async () => stack([{ productId: PRODUCT_ID, id: 'new' }], [GROUP]),
-      moveStackItem: async () =>
-        stack([{ productId: PRODUCT_ID, groupId: GROUP.id, id: 'new' }], [GROUP]),
+  describe('"Add to my stack" with groups', () => {
+    function withGroups() {
+      return setup({
+        getStack: async () => stack([], [GROUP, GROUP_2]),
+        addStackItem: async (_p, g) =>
+          stack([{ productId: PRODUCT_ID, groupId: g, id: 'new' }], [GROUP, GROUP_2]),
+      });
+    }
+
+    it('a press on the button still saves at once, in no group', async () => {
+      const { fixture, el, api } = withGroups();
+      await hydrate(fixture);
+      q(el, 'stack-save-button')!.click();
+      await hydrate(fixture);
+
+      expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, null);
+      expect(statusText(el)).toBe('Saved to your stack.');
+      // Saved: the arrow goes, and the menu carries the group choice.
+      expect(q(el, 'stack-save-choose-group')).toBeNull();
     });
-    await hydrate(fixture);
-    q(el, 'stack-save-button')!.click();
-    await hydrate(fixture);
 
-    const picker = q(el, 'stack-save-group');
-    expect(picker).not.toBeNull();
-    expect(picker!.querySelector('button')?.textContent?.trim()).toBe('Add to a group');
+    it('the arrow opens "Add to <group>" and "Ungrouped", and a choice saves into it', async () => {
+      const { fixture, el, api } = withGroups();
+      await hydrate(fixture);
+      const arrow = q(el, 'stack-save-choose-group')!;
+      expect(arrow.getAttribute('aria-label')).toBe('Choose a group');
+      expect(arrow.getAttribute('aria-haspopup')).toBe('menu');
+      expect(arrow.getAttribute('aria-expanded')).toBe('false');
 
-    // The listbox opens in a CDK overlay, which jsdom does not drive (`aec-select`
-    // spec). Its `changed` output calls `moveTo`, so call that directly.
-    await fixture.debugElement.injector.get(StackSaveState).moveTo(GROUP.id);
-    await hydrate(fixture);
+      arrow.click();
+      await hydrate(fixture);
+      expect(arrow.getAttribute('aria-expanded')).toBe('true');
+      expect(menu()?.getAttribute('aria-labelledby')).toBe(arrow.id);
+      expect(menuItems()).toEqual(['Add to Field tools', 'Add to Preconstruction', 'Ungrouped']);
+      expect(document.activeElement).toBe(menuItem('Add to Field tools'));
+      expect(menu()?.closest('.ph-no-capture')).not.toBeNull();
 
-    expect(api.moveStackItem).toHaveBeenCalledWith('new', GROUP.id);
-    expect(rowText(el)).toBe('Saved to Field tools. View my stack');
-    // AECI-2476: the select is beside the announced sentence, not in it.
-    expect(statusText(el)).toBe('Saved to Field tools.');
-    expect(q(el, 'stack-save-group')?.closest('[role="status"]')).toBeNull();
+      menuItem('Add to Preconstruction')!.click();
+      await hydrate(fixture);
+      expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, GROUP_2.id);
+      expect(menu()).toBeNull();
+      expect(document.activeElement).toBe(q(el, 'stack-save-button'));
+      expect(q(el, 'stack-save-button')?.textContent?.trim()).toBe('In my stack');
+      expect(rowText(el)).toBe('Saved to Preconstruction. View my stack');
+    });
 
-    // AECI-2476: back to Ungrouped read "Saved to ." with no group name.
-    api.moveStackItem.mockImplementation(async () =>
-      stack([{ productId: PRODUCT_ID, groupId: null, id: 'new' }], [GROUP]),
-    );
-    await fixture.debugElement.injector.get(StackSaveState).moveTo(null);
-    await hydrate(fixture);
-    expect(api.moveStackItem).toHaveBeenLastCalledWith('new', null);
-    expect(statusText(el)).toBe('Saved to your stack.');
+    it('"Ungrouped" in the list saves in no group', async () => {
+      const { fixture, el, api } = withGroups();
+      await hydrate(fixture);
+      q(el, 'stack-save-choose-group')!.click();
+      await hydrate(fixture);
+      menuItem('Ungrouped')!.click();
+      await hydrate(fixture);
+      expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, null);
+      expect(statusText(el)).toBe('Saved to your stack.');
+    });
+
+    it('the arrow opens by the down arrow on its first item and by the up arrow on its last', async () => {
+      const { fixture, el } = withGroups();
+      await hydrate(fixture);
+      const arrow = q(el, 'stack-save-choose-group')!;
+      arrow.focus();
+      key(arrow, 'ArrowDown');
+      await hydrate(fixture);
+      expect(document.activeElement).toBe(menuItem('Add to Field tools'));
+
+      key(document.activeElement!, 'Escape');
+      await hydrate(fixture);
+      expect(menu()).toBeNull();
+      expect(document.activeElement).toBe(arrow);
+
+      key(arrow, 'ArrowUp');
+      await hydrate(fixture);
+      expect(document.activeElement).toBe(menuItem('Ungrouped'));
+    });
+
+    it('focus alone opens nothing', async () => {
+      stubHover(true);
+      const { fixture, el } = withGroups();
+      await hydrate(fixture);
+      q(el, 'stack-save-button')!.focus();
+      q(el, 'stack-save-choose-group')!.focus();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await hydrate(fixture);
+      expect(menu()).toBeNull();
+    });
+
+    it('a resting mouse opens the list after the delay, without moving focus, and it stays while hovered', async () => {
+      stubHover(true);
+      const { fixture, el } = withGroups();
+      await hydrate(fixture);
+      const control = q(el, 'stack-save-control')!;
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      outside.focus();
+
+      vi.useFakeTimers();
+      pointer(control, 'pointerenter');
+      vi.advanceTimersByTime(199);
+      fixture.detectChanges();
+      expect(menu()).toBeNull();
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      expect(menu()).not.toBeNull();
+      expect(q(el, 'stack-save-choose-group')?.getAttribute('aria-expanded')).toBe('true');
+      expect(document.activeElement).toBe(outside);
+
+      // The pointer crosses to the list within the grace: it stays.
+      pointer(control, 'pointerleave');
+      vi.advanceTimersByTime(200);
+      pointer(menu()!.parentElement!, 'pointerenter');
+      vi.advanceTimersByTime(1_000);
+      fixture.detectChanges();
+      expect(menu()).not.toBeNull();
+
+      // It leaves the list: closed after the grace.
+      pointer(menu()!.parentElement!, 'pointerleave');
+      vi.advanceTimersByTime(259);
+      fixture.detectChanges();
+      expect(menu()).not.toBeNull();
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      expect(menu()).toBeNull();
+    });
+
+    it('a pointer that passes over opens nothing', async () => {
+      stubHover(true);
+      const { fixture, el } = withGroups();
+      await hydrate(fixture);
+      const control = q(el, 'stack-save-control')!;
+      vi.useFakeTimers();
+      pointer(control, 'pointerenter');
+      vi.advanceTimersByTime(120);
+      pointer(control, 'pointerleave');
+      vi.advanceTimersByTime(1_000);
+      fixture.detectChanges();
+      expect(menu()).toBeNull();
+    });
+
+    it('Escape closes a hover-opened list and leaves focus where it was', async () => {
+      stubHover(true);
+      const { fixture, el } = withGroups();
+      await hydrate(fixture);
+      const button = q(el, 'stack-save-button')!;
+      button.focus();
+      vi.useFakeTimers();
+      pointer(q(el, 'stack-save-control')!, 'pointerenter');
+      vi.advanceTimersByTime(200);
+      fixture.detectChanges();
+      expect(menu()).not.toBeNull();
+
+      key(document.body, 'Escape');
+      fixture.detectChanges();
+      expect(menu()).toBeNull();
+      expect(document.activeElement).toBe(button);
+    });
+
+    it('a press on the arrow while hover holds the list open moves focus into it', async () => {
+      stubHover(true);
+      const { fixture, el } = withGroups();
+      await hydrate(fixture);
+      vi.useFakeTimers();
+      pointer(q(el, 'stack-save-control')!, 'pointerenter');
+      vi.advanceTimersByTime(200);
+      fixture.detectChanges();
+      q(el, 'stack-save-choose-group')!.click();
+      fixture.detectChanges();
+      expect(menu()).not.toBeNull();
+      expect(document.activeElement).toBe(menuItem('Add to Field tools'));
+      // Press-opened now: the pointer leaving does not close it.
+      pointer(q(el, 'stack-save-control')!, 'pointerleave');
+      vi.advanceTimersByTime(1_000);
+      fixture.detectChanges();
+      expect(menu()).not.toBeNull();
+    });
+
+    it('a touch or a device without hover never opens the list by pointer', async () => {
+      stubHover(false);
+      const { fixture, el } = withGroups();
+      await hydrate(fixture);
+      vi.useFakeTimers();
+      pointer(q(el, 'stack-save-control')!, 'pointerenter', 'mouse');
+      pointer(q(el, 'stack-save-control')!, 'pointerenter', 'touch');
+      vi.advanceTimersByTime(1_000);
+      fixture.detectChanges();
+      expect(menu()).toBeNull();
+    });
   });
 
   it('says so when the stack is full, and when a save fails', async () => {
@@ -337,7 +702,7 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     await hydrate(fixture);
 
     expect(statusText(el)).toContain('Your stack is full. Remove a product to add another.');
-    expect(q(el, 'stack-save-button')?.getAttribute('aria-pressed')).toBe('false');
+    expect(q(el, 'stack-save-button')?.textContent?.trim()).toBe('Add to my stack');
   });
 
   // AECI-2551 (defect 2): an expired session. The line says so and offers sign-in back
@@ -395,6 +760,8 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     await hydrate(fixture);
     q(el, 'stack-save-button')!.click();
     await hydrate(fixture);
+    menuItem('Remove from my stack')!.click();
+    await hydrate(fixture);
     q(el, 'stack-save-undo')!.click();
     await hydrate(fixture);
 
@@ -407,11 +774,10 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     expect(rowText(el)).toBe('Back in your stack. View my stack');
   });
 
-  // AECI-2551 (defect 6): a failed move keeps the group select.
-  it('keeps "Add to a group" when a move fails', async () => {
+  // AECI-2551 (defect 6): a failed move says so, and the menu still offers the move.
+  it('says so when a move fails, and the menu can try again', async () => {
     const { fixture, el } = setup({
-      getStack: async () => stack([], [GROUP]),
-      addStackItem: async () => stack([{ productId: PRODUCT_ID, id: 'new' }], [GROUP]),
+      getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }], [GROUP]),
       moveStackItem: async () => {
         throw httpError(500, 'INTERNAL');
       },
@@ -419,11 +785,14 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     await hydrate(fixture);
     q(el, 'stack-save-button')!.click();
     await hydrate(fixture);
-    await fixture.debugElement.injector.get(StackSaveState).moveTo(GROUP.id);
+    menuItem('Field tools')!.click();
     await hydrate(fixture);
 
     expect(statusText(el)).toBe('Could not save that change. Try again.');
-    expect(q(el, 'stack-save-group')).not.toBeNull();
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+    expect(menuItem('Field tools')?.getAttribute('aria-checked')).toBe('false');
+    expect(menuItem('Ungrouped')?.getAttribute('aria-checked')).toBe('true');
   });
 
   // AECI-2551 (defect 7): another tab already removed it. The removal is done, not failed.
@@ -439,15 +808,20 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     api.getStack.mockImplementation(async () => stack());
     q(el, 'stack-save-button')!.click();
     await hydrate(fixture);
+    menuItem('Remove from my stack')!.click();
+    await hydrate(fixture);
 
     expect(api.getStack).toHaveBeenCalledTimes(2);
     expect(rowText(el)).toBe('Removed from your stack. Undo');
-    expect(q(el, 'stack-save-button')?.getAttribute('aria-pressed')).toBe('false');
+    expect(q(el, 'stack-save-button')?.textContent?.trim()).toBe('Add to my stack');
   });
 
-  it('on return from sign-in, saves the product the intent names, once', async () => {
+  it('on return from sign-in, saves the product the intent names, once, in no group', async () => {
     recordStackSaveIntent(PRODUCT_ID);
-    const { fixture, el, api } = setup({});
+    const { fixture, el, api } = setup({
+      getStack: async () => stack([], [GROUP]),
+      addStackItem: async () => stack([{ productId: PRODUCT_ID }], [GROUP]),
+    });
     await hydrate(fixture);
 
     expect(api.addStackItem).toHaveBeenCalledTimes(1);
