@@ -7,9 +7,9 @@
  *  4. the new link is shown once, after the make;
  *  5. a refused make says why;
  *  6. cancel asks first, then calls the API;
- *  7. "They replied no" opens in the console's form dialog (AECI-2549): it opens on its
- *     title, cannot be dismissed while the write runs, announces once closed, and a
- *     refusal stays in the dialog.
+ *  7. "Make a claim offer", the erasure and "They replied no" open in the console's form
+ *     dialog (AECI-2549): it opens on its title, cannot be dismissed while the write
+ *     runs, announces once closed, and a refusal stays in the dialog.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -100,17 +100,33 @@ const buttonByText = (f: ComponentFixture<unknown>, label: string) =>
     (b) => squash(b.textContent) === label,
   )!;
 
-function type(f: ComponentFixture<unknown>, selector: string, value: string) {
-  const input = el(f).querySelector<HTMLInputElement>(selector)!;
+/** The open form dialog, rendered into the CDK overlay on `document.body` (AECI-2549). */
+const openDialogEl = () =>
+  document.querySelector<HTMLElement>('.cdk-overlay-container [data-testid^="claim-offer-"]');
+const dialogText = () => squash(openDialogEl()?.textContent);
+
+function type(_f: ComponentFixture<unknown>, selector: string, value: string) {
+  const input = openDialogEl()!.querySelector<HTMLInputElement>(selector)!;
   input.value = value;
   input.dispatchEvent(new Event('input'));
 }
 
 async function submitForm(f: ComponentFixture<unknown>) {
-  el(f)
+  openDialogEl()!
     .querySelector('form')!
     .dispatchEvent(new SubmitEvent('submit', { cancelable: true, bubbles: true }));
   await render(f);
+}
+
+/** Press a section opener and wait for its dialog. */
+async function openDialog(f: ComponentFixture<unknown>, label: string): Promise<HTMLElement> {
+  document.body.appendChild(el(f));
+  const opener = buttonByText(f, label);
+  expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+  opener.focus();
+  opener.click();
+  await render(f);
+  return openDialogEl()!;
 }
 
 /** BrnDialog closes after its 100ms close delay. */
@@ -171,21 +187,27 @@ describe('ClaimOffersPanel', () => {
 
   it('refuses a bad address, then sends the body and shows the link once', async () => {
     const { fixture, api } = await setup();
-    buttonByText(fixture, 'Make a claim offer').click();
-    await render(fixture);
+    const announced: string[] = [];
+    fixture.componentInstance.announce.subscribe((m) => announced.push(m));
+    const d = await openDialog(fixture, 'Make a claim offer');
+    // AECI-2549: a dialog on its title, with no form on the page.
+    expect(d.getAttribute('data-testid')).toBe('claim-offer-make-dialog');
+    expect(squash(d.querySelector('h2')!.textContent)).toBe('Make a claim offer');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(el(fixture).querySelector('form')).toBeNull();
     type(fixture, '#detail-offer-email', 'not-an-address');
     await submitForm(fixture);
     expect(api.create).not.toHaveBeenCalled();
-    expect(text(fixture)).toContain('Enter an email address');
+    expect(dialogText()).toContain('Enter an email address');
 
     type(fixture, '#detail-offer-email', ' b@acme.com ');
     type(fixture, '#detail-offer-label', 'wording-b');
-    el(fixture).querySelector<HTMLInputElement>('#detail-offer-mode-queue')!.click();
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-mode-queue')!.click();
     await submitForm(fixture);
     // No basis, no link.
     expect(api.create).not.toHaveBeenCalled();
-    expect(text(fixture)).toContain('Choose why we may email this address.');
-    el(fixture).querySelector<HTMLInputElement>('#detail-offer-basis-group_b')!.click();
+    expect(dialogText()).toContain('Choose why we may email this address.');
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-basis-group_b')!.click();
     await submitForm(fixture);
     expect(api.create).toHaveBeenCalledWith(VENDOR_ID, {
       email: 'b@acme.com',
@@ -193,23 +215,51 @@ describe('ClaimOffersPanel', () => {
       label: 'wording-b',
       basis: 'group_b',
     });
+    // The dialog closes, then the page announces, reloads and focuses the new link.
+    expect(announced).toEqual([]);
+    await closed(fixture);
+    expect(openDialogEl()).toBeNull();
+    expect(announced).toEqual(['Offer made. Copy its link now: it is shown once.']);
+    expect(api.list).toHaveBeenCalledTimes(2);
     const link = el(fixture).querySelector<HTMLInputElement>('#detail-offer-link');
     expect(link?.value).toBe('https://www.aecintegrations.com/claims/offer?token=abc');
     expect(text(fixture)).toContain('It is shown once.');
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('a refused make stays open and focuses its message', async () => {
+    const { fixture, api } = await setup();
+    api.create.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
+    await openDialog(fixture, 'Make a claim offer');
+    type(fixture, '#detail-offer-email', 'b@acme.com');
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-basis-us')!.click();
+    await submitForm(fixture);
+    await render(fixture);
+    await closeDelay();
+    expect(openDialogEl()).not.toBeNull();
+    expect(document.activeElement?.getAttribute('role')).toBe('alert');
+  });
+
+  it('Escape closes the make dialog and returns focus to its opener', async () => {
+    const { fixture } = await setup();
+    const d = await openDialog(fixture, 'Make a claim offer');
+    escape(d.querySelector('input')!);
+    await closed(fixture);
+    expect(openDialogEl()).toBeNull();
+    expect(document.activeElement?.id).toBe('detail-offer-open');
   });
 
   it('needs the parent tick when the company has a parent', async () => {
     const { fixture, api } = await setup(listOf({ parent_company: 'Big Group' }));
-    buttonByText(fixture, 'Make a claim offer').click();
-    await render(fixture);
-    expect(text(fixture)).toContain("This company's parent is Big Group.");
+    await openDialog(fixture, 'Make a claim offer');
+    expect(dialogText()).toContain("This company's parent is Big Group.");
     type(fixture, '#detail-offer-email', 'b@acme.com');
-    el(fixture).querySelector<HTMLInputElement>('#detail-offer-basis-us')!.click();
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-basis-us')!.click();
     await submitForm(fixture);
     expect(api.create).not.toHaveBeenCalled();
-    expect(text(fixture)).toContain('Tick the box to make the offer.');
+    expect(dialogText()).toContain('Tick the box to make the offer.');
 
-    el(fixture).querySelector<HTMLInputElement>('#detail-offer-parent-ack')!.click();
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-parent-ack')!.click();
     await submitForm(fixture);
     expect(api.create).toHaveBeenCalledWith(
       VENDOR_ID,
@@ -225,19 +275,17 @@ describe('ClaimOffersPanel', () => {
         error: { error: { code: 'CLAIM_OFFER_EXISTS', message: 'x' } },
       }),
     );
-    buttonByText(fixture, 'Make a claim offer').click();
-    await render(fixture);
+    await openDialog(fixture, 'Make a claim offer');
     type(fixture, '#detail-offer-email', 'a@acme.com');
-    el(fixture).querySelector<HTMLInputElement>('#detail-offer-basis-us')!.click();
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-basis-us')!.click();
     await submitForm(fixture);
-    expect(text(fixture)).toContain('already has a live offer');
+    expect(dialogText()).toContain('already has a live offer');
   });
 
   it('notes that an owner decides when the company has one', async () => {
     const { fixture } = await setup(listOf({ has_owner: true }));
-    buttonByText(fixture, 'Make a claim offer').click();
-    await render(fixture);
-    expect(text(fixture)).toContain('This company already has an owner.');
+    await openDialog(fixture, 'Make a claim offer');
+    expect(dialogText()).toContain('This company already has an owner.');
   });
 
   it('asks before it cancels, then calls the API', async () => {
@@ -272,19 +320,18 @@ describe('ClaimOffersPanel', () => {
         },
       }),
     );
-    buttonByText(fixture, 'Make a claim offer').click();
-    await render(fixture);
+    await openDialog(fixture, 'Make a claim offer');
     type(fixture, '#detail-offer-email', 'b@acme.com');
-    el(fixture).querySelector<HTMLInputElement>('#detail-offer-basis-us')!.click();
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-basis-us')!.click();
     await submitForm(fixture);
-    expect(text(fixture)).toContain('they unsubscribed from the mailing list');
+    expect(dialogText()).toContain('they unsubscribed from the mailing list');
 
     await submitForm(fixture);
     expect(api.create).toHaveBeenCalledTimes(1);
-    expect(text(fixture)).toContain('Choose "They contacted us first"');
+    expect(dialogText()).toContain('Choose "They contacted us first"');
 
-    el(fixture).querySelector<HTMLInputElement>('#detail-offer-basis-contacted')!.click();
-    const note = el(fixture).querySelector<HTMLTextAreaElement>('#detail-offer-override-note')!;
+    openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-basis-contacted')!.click();
+    const note = openDialogEl()!.querySelector<HTMLTextAreaElement>('#detail-offer-override-note')!;
     note.value = 'Wrote on 7 December asking to claim';
     note.dispatchEvent(new Event('input'));
     await submitForm(fixture);
@@ -373,11 +420,20 @@ describe('ClaimOffersPanel', () => {
 
   it('erases an address on request', async () => {
     const { fixture, api } = await setup();
-    buttonByText(fixture, "Delete an address's invitation data").click();
-    await render(fixture);
+    const announced: string[] = [];
+    fixture.componentInstance.announce.subscribe((m) => announced.push(m));
+    const d = await openDialog(fixture, "Delete an address's invitation data");
+    expect(d.getAttribute('data-testid')).toBe('claim-offer-erase-dialog');
+    expect(squash(d.querySelector('h2')!.textContent)).toBe("Delete an address's invitation data");
     type(fixture, '#detail-erase-email', 'gone@acme.com');
-    buttonByText(fixture, 'Delete it all').click();
+    [...d.querySelectorAll('button')]
+      .find((b) => squash(b.textContent) === 'Delete it all')!
+      .click();
     await render(fixture);
     expect(api.erase).toHaveBeenCalledWith('gone@acme.com');
+    await closed(fixture);
+    expect(openDialogEl()).toBeNull();
+    expect(announced).toEqual(['Deleted 2 claim offers and the opt-out.']);
+    expect(document.activeElement?.id).toBe('detail-erase-open');
   });
 });

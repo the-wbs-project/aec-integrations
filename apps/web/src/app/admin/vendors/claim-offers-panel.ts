@@ -49,6 +49,19 @@ import {
   VENDOR_INLINE_LINK_CLASS,
 } from './vendor-console-classes';
 
+/** What the section's one form dialog shows. */
+type OfferDialog =
+  | { readonly kind: 'make' }
+  | { readonly kind: 'erase' }
+  | { readonly kind: 'optout'; readonly offer: AdminClaimOffer };
+
+/** The dialog's test id per form. */
+const DIALOG_TEST_IDS: Record<OfferDialog['kind'], string> = {
+  make: 'claim-offer-make-dialog',
+  erase: 'claim-offer-erase-dialog',
+  optout: 'claim-offer-optout-dialog',
+};
+
 /** A simple address check, so an obvious typo is caught before the request. */
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LABEL_MAX = 40;
@@ -60,14 +73,13 @@ const LABEL_MAX = 40;
  * and cancels a live one. Counts per label are the measure: opens include mail
  * scanners, so the button press is the first step that counts.
  *
- * Look and focus follow the suspension cost log (`suspension-cost-log.ts`): the console
- * table, the form in place of its secondary opener, a confirm in the row's detail
- * row. Escape is Cancel, except while a request runs. A refused write focuses its
- * message. No live region of its own: `VendorDetail` announces.
- *
- * "They replied no" asks for a note, so it opens in the console's form dialog
- * (AECI-2549, `DESIGN.md` "The Detached-Form Rule") and announces once the dialog has
- * closed. Cancel offer asks for nothing, so its confirm stays in the row's detail row.
+ * The console table, and a confirm in the row's detail row for Cancel offer, which
+ * asks for nothing. "Make a claim offer", the erasure and "They replied no" ask for
+ * entry, so they open in the section's one form dialog (AECI-2549, `DESIGN.md` "The
+ * Detached-Form Rule"). The dialog cannot be dismissed while a request runs, a refused
+ * write stays in it and focuses its message, and a success announces once it has
+ * closed. A new offer's link shows on the page and takes focus then. No live region
+ * of its own: `VendorDetail` announces.
  */
 @Component({
   selector: 'aec-claim-offers-panel',
@@ -80,7 +92,7 @@ export class ClaimOffersPanel {
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private readonly refocus = injectRefocus();
-  private readonly optOutDialog = viewChild.required(AdminFormDialog);
+  private readonly dlg = viewChild.required(AdminFormDialog);
 
   readonly vendorId = input.required<string>();
   readonly idPrefix = input('detail');
@@ -113,8 +125,28 @@ export class ClaimOffersPanel {
   protected readonly data = signal<AdminClaimOffersResponse | null>(null);
   protected readonly loadFailed = signal(false);
 
+  // ── The dialog ─────────────────────────────────────────────────────────────
+  /** What the dialog shows. Kept until `(closed)`, so the reload after a write cannot
+   *  empty the dialog while it closes. */
+  protected readonly dialogFor = signal<OfferDialog | null>(null);
+  protected readonly dialogTestId = computed(
+    () => DIALOG_TEST_IDS[this.dialogFor()?.kind ?? 'make'],
+  );
+  protected readonly dialogTitle = computed(() => {
+    switch (this.dialogFor()?.kind) {
+      case 'erase':
+        return $localize`:@@admin.claimOffers.erase.open:Delete an address's invitation data`;
+      case 'optout':
+        return $localize`:@@admin.claimOffers.optOutConfirm:Record the opt-out`;
+      default:
+        return $localize`:@@admin.claimOffers.open:Make a claim offer`;
+    }
+  });
+  protected readonly dialogBusy = computed(
+    () => this.pending() || this.erasePending() || this.optOutPending(),
+  );
+
   // ── Create ─────────────────────────────────────────────────────────────────
-  protected readonly formOpen = signal(false);
   protected readonly email = signal('');
   protected readonly mode = signal<ClaimOfferMode>('approve');
   protected readonly label = signal('');
@@ -145,17 +177,17 @@ export class ClaimOffersPanel {
   );
 
   // ── Reply opt-out ("They replied no") ──────────────────────────────────────
-  /** The offer the dialog shows. Kept until `(closed)`, so the reload after a write
-   *  cannot empty the dialog while it closes. */
-  protected readonly optingOut = signal<AdminClaimOffer | null>(null);
-  protected readonly optOutTitle = $localize`:@@admin.claimOffers.optOutConfirm:Record the opt-out`;
+  /** The offer the dialog's "They replied no" form is for. */
+  protected readonly optingOut = computed(() => {
+    const open = this.dialogFor();
+    return open?.kind === 'optout' ? open.offer : null;
+  });
   protected readonly optOutNote = signal('');
   protected readonly optOutPending = signal(false);
   protected readonly optOutFailedMessage = signal('');
   protected readonly optOutShowErrors = signal(false);
 
   // ── Erase an address ───────────────────────────────────────────────────────
-  protected readonly eraseOpen = signal(false);
   protected readonly eraseEmail = signal('');
   protected readonly erasePending = signal(false);
   protected readonly eraseFailedMessage = signal('');
@@ -209,6 +241,8 @@ export class ClaimOffersPanel {
     return offer.state !== 'claimed' && offer.state !== 'expired' && offer.state !== 'cancelled';
   }
 
+  /** "Make a claim offer". From the click, never an effect (NG0602). The dialog opens on
+   *  its title (the Title-First Dialog Rule). */
   protected openForm(): void {
     this.email.set('');
     this.mode.set('approve');
@@ -220,18 +254,8 @@ export class ClaimOffersPanel {
     this.showErrors.set(false);
     this.failedMessage.set('');
     this.newLink.set(null);
-    this.formOpen.set(true);
-    this.focusSelector(`[id="${this.idPrefix()}-offer-email"]`);
-  }
-
-  protected closeForm(): void {
-    this.formOpen.set(false);
-    this.focusSelector(`[id="${this.idPrefix()}-offer-open"]`);
-  }
-
-  protected onEscape(event: Event): void {
-    event.stopPropagation();
-    if (!this.pending()) this.closeForm();
+    this.dialogFor.set({ kind: 'make' });
+    this.dlg().open();
   }
 
   protected onInput(
@@ -254,8 +278,14 @@ export class ClaimOffersPanel {
       !this.overrideValid()
     ) {
       this.showErrors.set(true);
+      // The dialog renders in the CDK overlay, outside this host.
       afterNextRender(
-        () => this.host.nativeElement.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+        () =>
+          this.document
+            .querySelector<HTMLElement>(
+              `[data-testid="${DIALOG_TEST_IDS.make}"] [aria-invalid="true"]`,
+            )
+            ?.focus(),
         { injector: this.injector },
       );
       return;
@@ -271,21 +301,19 @@ export class ClaimOffersPanel {
         basis: this.basis()!,
         ...(this.optedOut() ? { opt_out_override_note: this.overrideNote().trim() } : {}),
       });
-      this.formOpen.set(false);
       this.copied.set(false);
       this.newLink.set(res.link);
-      afterNextRender(() => this.linkBox()?.nativeElement.select(), { injector: this.injector });
-      this.announce.emit(
+      this.pending.set(false);
+      this.dlg().finish(
         $localize`:@@admin.claimOffers.announce.created:Offer made. Copy its link now: it is shown once.`,
+        { reload: true },
       );
-      await this.load();
     } catch (err) {
+      this.pending.set(false);
       const sources = this.optedOutSources(err);
       if (sources) this.optedOut.set(sources);
       this.failedMessage.set(this.errorMessage(err));
       afterNextRender(() => this.failedAlert()?.nativeElement.focus(), { injector: this.injector });
-    } finally {
-      this.pending.set(false);
     }
   }
 
@@ -358,23 +386,39 @@ export class ClaimOffersPanel {
     this.optOutShowErrors.set(false);
     this.optOutFailedMessage.set('');
     this.cancellingId.set(null);
-    this.optingOut.set(offer);
-    this.optOutDialog().open();
+    this.dialogFor.set({ kind: 'optout', offer });
+    this.dlg().open();
   }
 
   /**
    * The dialog has closed and the page is visible again: announce, then reload after a
-   * write. The CDK returns focus to "They replied no". The row stays, but a reload can
-   * re-render it, so focus goes back to that button by id, else the make-offer opener.
+   * write. On a cancel the CDK returns focus to the opener. After a new offer, focus goes
+   * to its link, which is selected so it can be copied. After the other writes a reload
+   * can re-render the opener, so focus goes back to it by id.
    */
-  protected async onOptOutClosed(result: AdminFormDialogResult): Promise<void> {
-    const offer = this.optingOut();
-    this.optingOut.set(null);
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const open = this.dialogFor();
+    this.dialogFor.set(null);
+    this.failedMessage.set('');
+    this.eraseFailedMessage.set('');
     this.optOutFailedMessage.set('');
     if (result.message) this.announce.emit(result.message);
-    if (!result.reload || !offer) return;
+    if (!result.reload || !open) return;
     await this.load();
-    this.refocus([`${this.idPrefix()}-offer-optout-${offer.id}`, `${this.idPrefix()}-offer-open`]);
+    const prefix = this.idPrefix();
+    switch (open.kind) {
+      case 'make':
+        // The CDK put focus back on the opener, but the link is the next step: it is
+        // shown once. Focusing the box selects it.
+        afterNextRender(() => this.linkBox()?.nativeElement.focus(), { injector: this.injector });
+        break;
+      case 'erase':
+        this.refocus([`${prefix}-erase-open`]);
+        break;
+      case 'optout':
+        this.refocus([`${prefix}-offer-optout-${open.offer.id}`, `${prefix}-offer-open`]);
+        break;
+    }
   }
 
   protected async confirmOptOut(offer: AdminClaimOffer): Promise<void> {
@@ -393,7 +437,7 @@ export class ClaimOffersPanel {
         claim_offer_id: offer.id,
       });
       this.optOutPending.set(false);
-      this.optOutDialog().finish(
+      this.dlg().finish(
         $localize`:@@admin.claimOffers.announce.optedOut:Opt-out recorded. We will not make another offer to this address.`,
         { reload: true },
       );
@@ -405,50 +449,39 @@ export class ClaimOffersPanel {
     }
   }
 
+  /** The erasure. From the click, never an effect (NG0602). */
   protected openErase(): void {
     this.eraseEmail.set('');
     this.eraseShowErrors.set(false);
     this.eraseFailedMessage.set('');
-    this.eraseOpen.set(true);
-    this.focusSelector(`[id="${this.idPrefix()}-erase-email"]`);
-  }
-
-  protected closeErase(): void {
-    this.eraseOpen.set(false);
-    this.focusSelector(`[id="${this.idPrefix()}-erase-open"]`);
-  }
-
-  protected onEraseEscape(event: Event): void {
-    event.stopPropagation();
-    if (!this.erasePending()) this.closeErase();
+    this.dialogFor.set({ kind: 'erase' });
+    this.dlg().open();
   }
 
   protected async confirmErase(): Promise<void> {
     if (this.erasePending()) return;
     if (!this.eraseEmailValid()) {
       this.eraseShowErrors.set(true);
-      this.focusSelector(`[id="${this.idPrefix()}-erase-email"]`);
+      this.focusDocumentId(`${this.idPrefix()}-erase-email`);
       return;
     }
     this.erasePending.set(true);
     this.eraseFailedMessage.set('');
     try {
       const res = await this.api.erase(this.eraseEmail().trim());
-      this.eraseOpen.set(false);
-      this.announce.emit(
+      this.erasePending.set(false);
+      this.dlg().finish(
         res.offers_deleted === 0 && !res.opt_out_deleted
           ? $localize`:@@admin.claimOffers.announce.eraseNothing:We hold no claim offer or opt-out for that address.`
           : res.opt_out_deleted
             ? $localize`:@@admin.claimOffers.announce.erasedWithOptOut:Deleted ${res.offers_deleted}:count: claim offers and the opt-out.`
             : $localize`:@@admin.claimOffers.announce.erased:Deleted ${res.offers_deleted}:count: claim offers.`,
+        { reload: true },
       );
-      this.focusSelector(`[id="${this.idPrefix()}-erase-open"]`);
-      await this.load();
     } catch (err) {
-      this.eraseFailedMessage.set(this.errorMessage(err));
-      this.focusSelector(`[id="${this.idPrefix()}-erase-failed"]`);
-    } finally {
       this.erasePending.set(false);
+      this.eraseFailedMessage.set(this.errorMessage(err));
+      this.focusDocumentId(`${this.idPrefix()}-erase-failed`);
     }
   }
 
