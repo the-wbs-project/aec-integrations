@@ -2291,7 +2291,7 @@ export const StackProductSchema = z.object({
   id: z.string(),
   name: z.string(),
   slug: z.string().nullable(),     // null when not listed: no link
-  logo_url: z.string().nullable(), // null when not listed
+  logo_url: z.string().nullable(), // null when not listed or unclaimed (AECI-2510)
   vendor_name: z.string().nullable().optional(), // AECI-2501: the primary vendor's company name
   listed: z.boolean(),             // false: "No longer listed" (hidden or not promoted)
 });

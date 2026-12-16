@@ -29,9 +29,10 @@ export function stackRowActionsId(itemId: string): string {
  * - The whole name cell is the link to the product page, at least 56px tall, so it is a
  *   44px target with room to spare. A product that left the catalog has no page, so the
  *   cell is plain text with "No longer listed".
- * - The tile is always the initial. The stack read carries no claim status, so it cannot
- *   tell a claimed logo from an unclaimed one, and an unclaimed listing must never show
- *   its logo off its own page (ADR 0059 floor 3). Mock-ups 3b to 4 draw initials only.
+ * - The tile is the product's logo, or its initial when there is none. The stack read
+ *   withholds an unclaimed or unlisted product's logo (AECI-2510), as every public row
+ *   read does, so an unclaimed listing never shows its logo off its own page (ADR 0059
+ *   floor 3). The tag passes `'server-filtered'` for that reason.
  * - The menu is `RowActionsMenu` (`DESIGN.md` "Row actions menu"): "Move to" each other
  *   group, Ungrouped included once a group exists, then "Remove" in the error colour.
  * - `movedTo` shows "Moved to {group}." on the row after a move (ruling R4). `worksWith`
@@ -70,7 +71,7 @@ export function stackRowActionsId(itemId: string): string {
     <ng-template #cell>
       <aec-logo-or-initial
         [claimStatus]="'server-filtered'"
-        [src]="null"
+        [src]="p.logo_url"
         [name]="p.name"
         size="sm"
       />
