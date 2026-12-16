@@ -281,6 +281,35 @@ test.describe('My stack browse — the phone chip and the empty-stack prompt (AE
     expect(await axeBlocking(page)).toEqual([]);
   });
 
+  // AECI-2517: the signed-in parts of a table row, the "In your stack" mark and an
+  // opened match list with its agreement badges, must still fit a 320px phone.
+  test('at 320px the table view fits its box with the filter on and a match list open', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto('/products?view=table');
+    const decline = page.getByRole('button', { name: 'Decline' });
+    if (await decline.isVisible().catch(() => false)) await decline.click();
+    const filters = page.getByRole('button', { name: /^Filters/ });
+    await filters.click();
+    await page.getByTestId('stack-filter-toggle').check();
+    await filters.click();
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+
+    const table = page.locator('aec-product-table');
+    const first = table.getByTestId('stack-match-list').first();
+    await expect(first).toBeVisible();
+    await first.getByTestId('stack-match-toggle').click();
+    await expect(first.locator('aec-agreement-badge').first()).toBeVisible();
+    const { scrollWidth, clientWidth } = await table.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(scrollWidth, `table ${scrollWidth}px in a ${clientWidth}px box`).toBeLessThanOrEqual(
+      clientWidth,
+    );
+  });
+
   test('an empty stack shows the prompt, in the panel on a wide screen and above the list on a phone', async ({
     page,
   }) => {

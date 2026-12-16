@@ -52,7 +52,9 @@ export type ProductRow = Pick<
  * "Filters" disclosure (`facet-sidebar.ts`). So the columns and the sidebar
  * appear/vanish together: at `md+` the sidebar sits beside a 4-column table;
  * below `md` the table is full-width with two columns (product, integrations)
- * and the vendor surfaces as a muted link under the product name. (A container
+ * and the vendor surfaces as a muted link under the product name. That link
+ * truncates, the name cell wraps anywhere and the two cells take 12px padding,
+ * so the two-column table fits a phone box, 327px at 390 and 257px at 320 (AECI-2517). (A container
  * query against the *table's* width is wrong here — below `md` the full-width
  * table is wide enough that the vendor column would reappear, out of step with
  * the collapsed sidebar.)
@@ -80,7 +82,7 @@ export type ProductRow = Pick<
       'border-b text-(--text-primary) transition-colors hover:bg-(--surface-muted) focus-within:bg-(--surface-muted)',
   },
   template: `
-    <td class="px-4 py-3 align-middle font-semibold">
+    <td class="px-3 py-3 align-middle font-semibold max-md:wrap-anywhere md:px-4">
       <span class="flex min-w-0 items-center gap-3">
         <aec-logo-or-initial
           [claimStatus]="'server-filtered'"
@@ -88,7 +90,7 @@ export type ProductRow = Pick<
           [name]="product().name"
           size="sm"
         />
-        <span class="flex min-w-0 flex-col">
+        <span class="flex min-w-0 flex-1 flex-col">
           <a
             [routerLink]="['/products', product().slug]"
             class="inline-block min-h-6 rounded-mark leading-6 text-(--text-primary) transition-colors hover:text-(--accent-primary) hover:underline hover:underline-offset-3 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
@@ -105,23 +107,32 @@ export type ProductRow = Pick<
                  row and on the muted hover fill alike. A 24px line box, like the
                  name link above it, so the two stacked targets each meet the
                  24px minimum (WCAG 2.5.8). -->
-            <a
-              [routerLink]="['/vendors', v.slug]"
-              class="min-h-6 w-fit truncate rounded-mark text-t-13 leading-6 font-normal text-(--text-secondary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) md:hidden"
-              >{{ v.name }}</a
-            >
+            <!-- AECI-2517: contain-inline-size gives the wrapper no width of its
+                 own, so the vendor name truncates to the cell. Without it the
+                 nowrap name set the name column's minimum width, and the table
+                 grew past a 327px phone box. -->
+            <span class="flex min-w-0 contain-inline-size md:hidden">
+              <a
+                [routerLink]="['/vendors', v.slug]"
+                class="min-h-6 min-w-0 truncate rounded-mark text-t-13 leading-6 font-normal text-(--text-secondary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+                >{{ v.name }}</a
+              >
+            </span>
           }
           <!-- AECI-2509: the reader saved it, under the name and vendor, as on a card
-               (mock-up 5a). Post-hydration only. -->
+               (mock-up 5a). Post-hydration only. Below md the mark may wrap, or its
+               one line would widen the name column past a phone box (AECI-2517). -->
           @if (stackSaved()) {
-            <aec-stack-saved-mark class="mt-1 w-fit font-semibold" />
+            <aec-stack-saved-mark class="mt-1 w-fit font-semibold max-md:whitespace-normal" />
           }
         </span>
       </span>
-      <!-- AECI-2219: the reader's My stack matches, under the name. Post-hydration only. -->
+      <!-- AECI-2219: the reader's My stack matches, under the name. Post-hydration only.
+           Indented to the name from md. Below md it takes the cell's full width, so the
+           agreement badges have room in the narrow name column (AECI-2517). -->
       @if (stackMatches(); as matches) {
         <aec-stack-match-list
-          class="mt-2 ps-11 font-normal"
+          class="mt-2 font-normal md:ps-11"
           [matches]="matches"
           [scope]="stackScope()"
         />
@@ -150,7 +161,7 @@ export type ProductRow = Pick<
         [reviewCount]="product().review_count"
       />
     </td>
-    <td class="px-4 py-3 text-end align-middle">
+    <td class="px-3 py-3 text-end align-middle md:px-4">
       <aec-integration-stat [count]="product().integration_count" variant="inline" />
     </td>
   `,

@@ -89,6 +89,25 @@ test.describe('/products — product index (AECI-58)', () => {
     expect(results.violations, formatViolations(results.violations)).toEqual([]);
   });
 
+  // AECI-2517: below md the table has two columns and must fit its box. The
+  // nowrap vendor line under each name used to set the name column's minimum
+  // width, so the table was 360px in a 327px box and the Integrations column was cut.
+  for (const width of [390, 320]) {
+    test(`at ${width}px the table view fits its box`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/products?view=table');
+      const table = page.locator('aec-product-table');
+      await expect(table.locator('tbody tr').first()).toBeVisible();
+      const { scrollWidth, clientWidth } = await table.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(scrollWidth, `table ${scrollWidth}px in a ${clientWidth}px box`).toBeLessThanOrEqual(
+        clientWidth,
+      );
+    });
+  }
+
   // AECI-2027 merged the sort and view tests. Both loaded /products and only
   // drove the toolbar. The sort runs first, then the view toggle.
   test('the sort dropdown updates ?sort= in the URL and reflects the choice', async ({ page }) => {

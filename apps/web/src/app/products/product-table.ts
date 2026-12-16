@@ -44,7 +44,7 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
     >
       <thead>
         <tr class="border-b">
-          <th scope="col" [class]="thStart" i18n="@@products.index.col.name">Name</th>
+          <th scope="col" [class]="thStart + phonePad" i18n="@@products.index.col.name">Name</th>
           <th
             scope="col"
             [class]="thStart + ' hidden md:table-cell'"
@@ -59,7 +59,9 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
           >
             Product quality
           </th>
-          <th scope="col" [class]="thEnd" i18n="@@products.index.col.integrations">Integrations</th>
+          <th scope="col" [class]="thEnd + phonePad" i18n="@@products.index.col.integrations">
+            Integrations
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -93,4 +95,9 @@ export class ProductTable {
 
   protected readonly thStart = `${TH_CLASS} text-start`;
   protected readonly thEnd = `${TH_CLASS} text-end`;
+  /**
+   * AECI-2517: below md the two visible columns take 12px side padding, as their
+   * cells do in `product-card.ts`, so the table fits a 320px phone.
+   */
+  protected readonly phonePad = ' max-md:px-3';
 }

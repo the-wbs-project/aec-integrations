@@ -101,7 +101,13 @@ const SHOWN = 2;
             @for (match of matches(); track match.product.id) {
               <li class="flex flex-wrap items-center gap-x-2 gap-y-1 text-t-13">
                 <span class="min-w-0 text-(--text-primary)">{{ match.product.name }}</span>
-                <aec-agreement-badge [agreement]="match.agreement ?? 'unverified'" />
+                <!-- wrap-break-word: a label breaks between words. On a phone table
+                     row the cell wraps anywhere, and without this reset the badge
+                     would be squeezed into one letter per line (AECI-2517). -->
+                <aec-agreement-badge
+                  class="wrap-break-word"
+                  [agreement]="match.agreement ?? 'unverified'"
+                />
               </li>
             }
           </ul>
