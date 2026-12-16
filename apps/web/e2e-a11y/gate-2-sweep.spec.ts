@@ -13,11 +13,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page, TestInfo } from '@playwright/test';
 import { test } from '../e2e/fixtures';
-import { attachConsoleCapture, waitForHydrationSettle } from '../e2e/console-capture';
+import { waitForHydrationSettle } from '../e2e/console-capture';
 import { untilHydrated } from '../e2e/hydration';
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
-const MAX_STOPS = 160;
 
 const ROUTES: [string, string][] = [
   ['home', '/'],
@@ -221,554 +220,405 @@ async function tabOnce(page: Page, key = 'Tab'): Promise<Stop & { id: number }> 
   });
 }
 
-/** Tab from the top of the page until the cycle closes or MAX_STOPS. */
-async function walk(page: Page, testInfo: TestInfo, label: string, scope?: string) {
-  await page.evaluate(() => {
-    (document.activeElement as HTMLElement | null)?.blur?.();
-    window.scrollTo(0, 0);
-    const w = window as unknown as { __g2?: Map<Element, number>; __g2prev?: number };
-    w.__g2 = new Map();
-    w.__g2prev = undefined;
-  });
-  const stops: Stop[] = [];
-  let firstId = -1;
-  let closed = false;
-  let traps = 0;
-  for (let i = 0; i < MAX_STOPS; i++) {
-    const s = await tabOnce(page);
-    s.i = i;
-    if (s.desc === 'BODY') {
-      // Focus left the document (end of the cycle in headless Chromium).
-      if (stops.length > 0) {
-        closed = true;
-        break;
-      }
-      continue;
-    }
-    if (firstId === -1) firstId = s.id;
-    else if (s.id === firstId) {
-      closed = true;
-      break;
-    }
-    if (s.sameAsPrev) traps++;
-    stops.push(s);
-    if (traps >= 3) break;
-  }
-  const outOfScope =
-    scope === undefined
-      ? 0
-      : await page.evaluate((sel) => {
-          const root = document.querySelector(sel);
-          const el = document.activeElement;
-          return root && el && !root.contains(el) ? 1 : 0;
-        }, scope);
-  const problems = stops.filter((s) => s.hidden || !s.ring || s.obscured !== 'no');
-  emit(testInfo, 'keys', {
-    label,
-    stops: stops.length,
-    closed,
-    trapSuspect: traps >= 3,
-    hidden: stops.filter((s) => s.hidden).map((s) => s.desc),
-    noRing: stops.filter((s) => !s.hidden && !s.ring).map((s) => s.desc),
-    fullyObscured: stops
-      .filter((s) => s.obscured === 'fully')
-      .map((s) => `${s.desc} by ${s.coveredBy}`),
-    partlyObscured: stops
-      .filter((s) => s.obscured === 'partly')
-      .map((s) => `${s.desc} by ${s.coveredBy}`),
-    outOfScope,
-  });
-  return { stops, problems, closed };
-}
-
-async function structure(page: Page) {
-  return page.evaluate(() => {
-    const h1 = Array.from(document.querySelectorAll('h1')).filter(
-      (h) => (h as HTMLElement).checkVisibility?.() ?? true,
-    ).length;
-    const levels = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-      .filter((h) => (h as HTMLElement).checkVisibility?.() ?? true)
-      .map((h) => Number(h.tagName[1]));
-    const skips: string[] = [];
-    for (let i = 1; i < levels.length; i++) {
-      if (levels[i] > levels[i - 1] + 1) skips.push(`h${levels[i - 1]}->h${levels[i]}`);
-    }
-    const sideways = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-    return { h1, skips: [...new Set(skips)], sideways };
-  });
-}
-
 test.describe.configure({ timeout: 180_000 });
 
-for (const vp of WIDTHS) {
-  test.describe(`gate 2 at ${vp.width}px`, () => {
-    test.use({ viewport: vp, reducedMotion: 'reduce' });
+// Run 2: follow-ups on what run 1 flagged, plus reflow with text spacing at 320.
 
-    for (const [name, path] of ROUTES) {
-      test(`${name} ${path}`, async ({ page }, testInfo) => {
-        await presetConsent(page);
-        const consoleCap = attachConsoleCapture(page);
-        const res = await page.goto(path);
-        await waitForHydrationSettle(page);
-        await loadLazy(page);
-        const status = res?.status() ?? 0;
-        const violations = await axe(page);
-        const struct = await structure(page);
-        emit(testInfo, 'axe', { route: path, width: vp.width, status, violations });
-        emit(testInfo, 'structure', { route: path, width: vp.width, ...struct });
-        await walk(page, testInfo, `${path} @${vp.width}`);
-        emit(testInfo, 'console', {
-          route: path,
-          width: vp.width,
-          errors: consoleCap.errors.slice(0, 5),
-          pageErrors: consoleCap.pageErrors.slice(0, 5),
-        });
-      });
+/** The nearest ancestor (or the element) that paints a ring while it has focus. */
+async function ringSource(page: Page) {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || el === document.body) return { focus: 'BODY', ringOn: null };
+    const paints = (s: CSSStyleDeclaration) =>
+      (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) ||
+      (s.boxShadow !== 'none' && s.boxShadow !== '');
+    let n: HTMLElement | null = el;
+    let depth = 0;
+    while (n && depth < 8) {
+      const s = getComputedStyle(n);
+      if (paints(s)) {
+        return {
+          focus: `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50)}"`,
+          ringOn: `${n.tagName.toLowerCase()}.${(n.getAttribute('class') || '').split(/\s+/).slice(0, 2).join('.')}`,
+          depth,
+          outline: `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}`,
+          offset: s.outlineOffset,
+          focusVisible: el.matches(':focus-visible'),
+        };
+      }
+      n = n.parentElement;
+      depth++;
     }
+    return {
+      focus: el.tagName.toLowerCase(),
+      ringOn: null,
+      focusVisible: el.matches(':focus-visible'),
+    };
   });
 }
 
-// First visit, consent banner up (the gate 1 R1 class).
-for (const path of ['/', '/products/revit', '/vendor-program/list-your-product']) {
-  for (const vp of [
-    { width: 390, height: 844 },
-    { width: 320, height: 640 },
-  ]) {
-    test(`banner first visit ${path} @${vp.width}`, async ({ page }, testInfo) => {
+for (const vp of WIDTHS) {
+  for (const [path, sel] of [
+    ['/products', 'a.after\\:absolute'],
+    ['/categories', 'a.after\\:absolute'],
+    ['/products/revit', 'a.after\\:absolute'],
+    ['/products/fixture-hybrid-via', 'a.after\\:absolute'],
+  ] as const) {
+    test(`card ring ${path} @${vp.width}`, async ({ page }, testInfo) => {
+      await presetConsent(page);
       await page.setViewportSize(vp);
       await page.goto(path);
       await waitForHydrationSettle(page);
-      const violations = await axe(page);
-      emit(testInfo, 'axe', { route: `${path} (banner)`, width: vp.width, violations });
-      await walk(page, testInfo, `${path} banner @${vp.width}`);
+      await loadLazy(page);
+      const out: unknown[] = [];
+      let shots = 0;
+      for (let i = 0; i < 160 && out.length < 3; i++) {
+        await page.keyboard.press('Tab');
+        const isCard = await page.evaluate((s) => !!document.activeElement?.matches(s), sel);
+        if (!isCard) continue;
+        const r = await ringSource(page);
+        out.push(r);
+        if (shots < 1) {
+          const box = await page.evaluate(() => {
+            const el = document.activeElement as HTMLElement;
+            const card = el.closest('[class*="has-focus-visible"]') ?? el.parentElement ?? el;
+            const b = (card as HTMLElement).getBoundingClientRect();
+            return { x: b.x, y: b.y, w: b.width, h: b.height };
+          });
+          const clip = {
+            x: Math.max(0, box.x - 12),
+            y: Math.max(0, box.y - 12),
+            width: Math.min(vp.width - Math.max(0, box.x - 12), box.w + 24),
+            height: Math.max(1, box.h + 24),
+          };
+          await testInfo.attach(`card-ring-${path.replace(/\W+/g, '_')}-${vp.width}.png`, {
+            body: await page.screenshot({ clip }),
+            contentType: 'image/png',
+          });
+          shots++;
+        }
+      }
+      emit(testInfo, 'card-ring', { route: path, width: vp.width, samples: out });
     });
   }
 }
 
-test.describe('interactive patterns by keyboard', () => {
-  test.use({ reducedMotion: 'reduce' });
-
-  test('Browse menu at 1440', async ({ page }, testInfo) => {
-    await presetConsent(page);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/');
-    const nav = page.locator('aec-site-header').getByRole('navigation', { name: 'Primary' });
-    const browse = nav.getByRole('link', { name: 'Browse', exact: true });
-    await untilHydrated(browse);
-    await browse.focus();
-    await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(400);
-    const open = await browse.getAttribute('aria-expanded');
-    const focusIn = await page.evaluate(
-      () => !!document.querySelector('#browse-menu-panel')?.contains(document.activeElement),
-    );
-    const violations = await axe(page);
-    let stops = 0;
-    for (let i = 0; i < 60; i++) {
-      await page.keyboard.press('Tab');
-      const inside = await page.evaluate(
-        () => !!document.querySelector('#browse-menu-panel')?.contains(document.activeElement),
-      );
-      if (!inside) break;
-      stops++;
-    }
-    // Back into the panel, then Escape.
-    await browse.focus();
-    await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(300);
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
-    const afterEsc = await page.evaluate(() => ({
-      focusedBrowse: document.activeElement?.textContent?.trim() === 'Browse',
-      expanded: document
-        .querySelector('aec-site-header [aria-controls="browse-menu-panel"]')
-        ?.getAttribute('aria-expanded'),
-    }));
-    emit(testInfo, 'pattern', {
-      pattern: 'browse-menu',
-      openedByArrowDown: open === 'true',
-      focusMovedIn: focusIn,
-      panelStops: stops,
-      afterEscape: afterEsc,
-      violations,
-    });
-  });
-
-  test('mobile menu at 390', async ({ page }, testInfo) => {
-    await presetConsent(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/');
-    const toggle = page.locator('aec-nav-menu [data-nav-menu-toggle]');
-    await untilHydrated(toggle);
-    await toggle.focus();
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(500);
-    const expanded = await toggle.getAttribute('aria-expanded');
-    const dialog = await page.getByRole('dialog', { name: 'Menu' }).count();
-    const violations = await axe(page);
-    // Expand every section by keyboard, then walk: focus must stay in the menu.
-    const sections = page.locator('#nav-menu-panel button[aria-expanded="false"]');
-    const n = await sections.count();
-    for (let i = 0; i < n; i++) {
-      await page
-        .locator('#nav-menu-panel button[aria-expanded="false"]')
-        .first()
-        .focus()
-        .catch(() => undefined);
-      await page.keyboard.press('Enter');
-    }
-    await page.waitForTimeout(300);
-    const violationsExpanded = await axe(page);
-    let escaped = 0;
-    let stops = 0;
-    for (let i = 0; i < 120; i++) {
-      await page.keyboard.press('Tab');
-      stops++;
-      const inMenu = await page.evaluate(() => {
-        const el = document.activeElement;
-        const panel = document.querySelector('#nav-menu-panel');
-        const t = document.querySelector('aec-nav-menu [data-nav-menu-toggle]');
-        return !!el && (panel?.contains(el) || el === t);
-      });
-      if (!inMenu) escaped++;
-    }
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(400);
-    const afterEsc = await page.evaluate(() => ({
-      focusOnToggle:
-        document.activeElement === document.querySelector('aec-nav-menu [data-nav-menu-toggle]'),
-      expanded: document
-        .querySelector('aec-nav-menu [data-nav-menu-toggle]')
-        ?.getAttribute('aria-expanded'),
-    }));
-    emit(testInfo, 'pattern', {
-      pattern: 'mobile-menu',
-      openedByEnter: expanded === 'true',
-      dialogNamed: dialog,
-      sectionsExpanded: n,
-      tabPresses: stops,
-      focusLeftMenu: escaped,
-      afterEscape: afterEsc,
-      violations,
-      violationsExpanded,
-    });
-  });
-
-  for (const vp of WIDTHS) {
-    test(`section nav on a product page at ${vp.width}`, async ({ page }, testInfo) => {
-      await presetConsent(page);
-      await page.setViewportSize(vp);
-      await page.goto('/products/revit');
-      await waitForHydrationSettle(page);
-      const links = page.locator('aec-section-nav a[href*="#"]');
-      const count = await links.count();
-      const results: Record<string, unknown>[] = [];
-      for (let i = 0; i < Math.min(count, 6); i++) {
-        const link = links.nth(i);
-        if (!(await link.isVisible())) continue;
-        await link.focus();
-        const label = (await link.textContent())?.replace(/\s+/g, ' ').trim();
-        await page.keyboard.press('Enter');
-        await page.waitForTimeout(500);
-        results.push({
-          label,
-          ...(await page.evaluate(() => {
-            const el = document.activeElement as HTMLElement | null;
-            const hash = location.hash.slice(1);
-            const target = hash ? document.getElementById(hash) : null;
-            let targetUnderLayer = false;
-            if (target) {
-              const r = target.getBoundingClientRect();
-              const top = document.elementFromPoint(r.left + 4, Math.max(r.top + 4, 0));
-              let n: Element | null = top;
-              while (n && n !== document.body) {
-                const p = getComputedStyle(n).position;
-                if ((p === 'fixed' || p === 'sticky') && !n.contains(target)) {
-                  targetUnderLayer = true;
-                  break;
-                }
-                n = n.parentElement;
-              }
-            }
-            return {
-              hash,
-              focus: el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}` : 'none',
-              focusInTarget: !!target && !!el && (target === el || target.contains(el)),
-              targetTopUnderStickyLayer: targetUnderLayer,
-            };
-          })),
-        });
-      }
-      emit(testInfo, 'pattern', { pattern: 'section-nav', width: vp.width, count, results });
-    });
-  }
-
-  test('integration filters on a product page at 1440', async ({ page }, testInfo) => {
-    await presetConsent(page);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/products/fixture-long-list');
+for (const vp of [
+  { width: 390, height: 844 },
+  { width: 320, height: 640 },
+]) {
+  test(`banner obscuring on list-your-product @${vp.width}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(vp);
+    await page.goto('/vendor-program/list-your-product');
     await waitForHydrationSettle(page);
-    await loadLazy(page);
-    const controls = page.locator(
-      'aec-integration-filter button, aec-integration-filter input, aec-integration-filter [role="checkbox"], aec-integration-filter [role="radio"]',
-    );
-    const count = await controls.count();
-    const results: Record<string, unknown>[] = [];
-    for (let i = 0; i < Math.min(count, 4); i++) {
-      const c = controls.nth(i);
-      if (!(await c.isVisible())) continue;
-      await c.focus();
-      const before = await c.evaluate((el) => ({
-        pressed: el.getAttribute('aria-pressed'),
-        checked: (el as HTMLInputElement).checked ?? null,
-        ariaChecked: el.getAttribute('aria-checked'),
-        name: (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim(),
-      }));
-      const live = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('[role="status"],[aria-live]'))
-          .map((n) => n.textContent?.replace(/\s+/g, ' ').trim())
-          .join(' | '),
-      );
-      await page.keyboard.press('Space');
-      await page.waitForTimeout(400);
-      const after = await page.evaluate(() => {
-        const el = document.activeElement as HTMLElement | null;
+    await page.waitForTimeout(500);
+    const hits: unknown[] = [];
+    for (let i = 0; i < 60; i++) {
+      const s = await tabOnce(page);
+      if (s.desc === 'BODY') break;
+      if (s.obscured === 'no') continue;
+      const detail = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement;
+        const r = el.getBoundingClientRect();
+        const banner = document.querySelector('aec-consent-banner [role="region"] .aec-popover');
+        const b = banner?.getBoundingClientRect();
+        let scroller: string | null = null;
+        let n = el.parentElement;
+        while (n && n !== document.body) {
+          const st = getComputedStyle(n);
+          if (/(auto|scroll)/.test(st.overflowY) && n.scrollHeight > n.clientHeight) {
+            scroller = `${n.tagName.toLowerCase()}.${(n.getAttribute('class') || '').split(/\s+/).slice(0, 3).join('.')}`;
+            break;
+          }
+          n = n.parentElement;
+        }
         return {
-          focus: el
+          el: `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${(el.textContent || '').trim().slice(0, 30)}"`,
+          elTop: Math.round(r.top),
+          elBottom: Math.round(r.bottom),
+          bannerTop: b ? Math.round(b.top) : null,
+          viewport: window.innerHeight,
+          scrollY: Math.round(window.scrollY),
+          maxScroll: document.documentElement.scrollHeight - window.innerHeight,
+          reserveAttr: document.documentElement.hasAttribute('data-consent-reserve'),
+          reserve: document.documentElement.style.getPropertyValue('--aec-consent-reserve'),
+          scrollMarginBottom: getComputedStyle(el).scrollMarginBottom,
+          scroller,
+        };
+      });
+      hits.push({ ...s, detail });
+      await testInfo.attach(`banner-${vp.width}-${hits.length}.png`, {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+      });
+      // Can the visitor reveal it without moving focus? Try Escape.
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(300);
+      const afterEsc = await page.evaluate(() => ({
+        bannerStill: !!document.querySelector('aec-consent-banner [role="region"]'),
+        focus: document.activeElement?.tagName.toLowerCase(),
+      }));
+      (hits[hits.length - 1] as Record<string, unknown>)['afterEscape'] = afterEsc;
+      if (hits.length >= 3) break;
+    }
+    emit(testInfo, 'banner-obscure', { width: vp.width, hits });
+  });
+}
+
+for (const vp of WIDTHS) {
+  test(`section nav next Tab @${vp.width}`, async ({ page }, testInfo) => {
+    await presetConsent(page);
+    await page.setViewportSize(vp);
+    await page.goto('/products/revit');
+    await waitForHydrationSettle(page);
+    const links = page.locator('aec-section-nav a[href*="#"]');
+    const count = await links.count();
+    const results: unknown[] = [];
+    for (let i = 0; i < count; i++) {
+      const link = links.nth(i);
+      if (!(await link.isVisible())) continue;
+      const label = (await link.innerText()).replace(/\s+/g, ' ').trim();
+      await link.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(500);
+      const hash = await page.evaluate(() => location.hash.slice(1));
+      await page.keyboard.press('Tab');
+      const next = await page.evaluate((h) => {
+        const el = document.activeElement as HTMLElement | null;
+        const target = h ? document.getElementById(h) : null;
+        const after =
+          !!target &&
+          !!el &&
+          !!(
+            target.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING ||
+            target.contains(el)
+          );
+        const inNav = !!el?.closest('aec-section-nav');
+        return {
+          next: el
             ? `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40)}"`
             : 'none',
-          onBody: !el || el === document.body,
-          live: Array.from(document.querySelectorAll('[role="status"],[aria-live]'))
-            .map((n) => n.textContent?.replace(/\s+/g, ' ').trim())
-            .join(' | '),
+          landsAfterTarget: after,
+          inNav,
+          ariaCurrent: document
+            .querySelector('aec-section-nav [aria-current="location"]')
+            ?.textContent?.replace(/\s+/g, ' ')
+            .trim(),
         };
-      });
-      const state = await c
-        .evaluate((el) => ({
-          pressed: el.getAttribute('aria-pressed'),
-          checked: (el as HTMLInputElement).checked ?? null,
-          ariaChecked: el.getAttribute('aria-checked'),
-        }))
-        .catch(() => null);
-      results.push({ before, state, liveChanged: live !== after.live, ...after });
-      // Undo.
-      await c.focus().catch(() => undefined);
-      await page.keyboard.press('Space');
-      await page.waitForTimeout(300);
+      }, hash);
+      results.push({ label, hash, ...next });
     }
-    const violations = await axe(page);
-    emit(testInfo, 'pattern', { pattern: 'integration-filters', count, results, violations });
+    emit(testInfo, 'section-nav-2', { width: vp.width, count, results });
   });
+}
 
-  for (const vp of WIDTHS) {
-    test(`closest matches toggle at ${vp.width}`, async ({ page }, testInfo) => {
-      await presetConsent(page);
-      await page.setViewportSize(vp);
-      await page.goto('/products/revit/integrations/dynamo-for-revit');
-      await waitForHydrationSettle(page);
-      await loadLazy(page);
-      const keeps = page.locator('[data-testid^="pair-matches-keep-"]');
-      const count = await keeps.count();
-      let result: Record<string, unknown> = { reached: false };
-      if (count >= 2) {
-        const second = keeps.nth(1);
-        await untilHydrated(second);
-        await second.focus();
-        await page.keyboard.press('Enter');
-        await page.waitForTimeout(400);
-        result = {
-          reached: true,
-          secondPressed: await second.getAttribute('aria-pressed'),
-          firstPressed: await keeps.nth(0).getAttribute('aria-pressed'),
-          focusStill: await page.evaluate(() =>
-            (document.activeElement?.getAttribute('data-testid') ?? '').startsWith(
-              'pair-matches-keep-',
-            ),
-          ),
-          violations: await axe(page),
-        };
-      }
-      emit(testInfo, 'pattern', { pattern: 'closest-matches', width: vp.width, count, ...result });
-    });
-  }
-
-  test('claim dialog by keyboard at 1440 and 390', async ({ page }, testInfo) => {
+for (const path of ['/products/fixture-long-list', '/products/fixture-hybrid-via']) {
+  test(`integration filters by keyboard ${path}`, async ({ page }, testInfo) => {
     await presetConsent(page);
-    for (const vp of WIDTHS) {
-      await page.setViewportSize(vp);
-      await page.goto('/vendor-program');
-      await waitForHydrationSettle(page);
-      const trigger = page
-        .locator('aec-plan-cards section[aria-labelledby="plan-card-managed"]')
-        .getByRole('link', { name: 'Claim your listing' });
-      await untilHydrated(trigger);
-      const dialog = page.getByRole('dialog');
-      let opened = false;
-      for (let i = 0; i < 5 && !opened; i++) {
-        await trigger.focus();
-        await page.keyboard.press('Enter');
-        opened = await dialog
-          .waitFor({ state: 'visible', timeout: 2000 })
-          .then(() => true)
-          .catch(() => false);
-      }
-      const focusInDialog = await page.evaluate(
-        () => !!document.querySelector('[role="dialog"]')?.contains(document.activeElement),
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(path);
+    await waitForHydrationSettle(page);
+    await loadLazy(page);
+    const panel = page.locator('[data-testid="integrations-filter-panel"]');
+    const present = await panel.count();
+    const results: unknown[] = [];
+    const live = () =>
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll('main [role="status"], main [aria-live]'))
+          .map((n) => (n.textContent || '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean)
+          .join(' | ')
+          .slice(0, 200),
       );
-      const violations = opened ? await axe(page) : [];
-      let left = 0;
-      for (let i = 0; i < 40 && opened; i++) {
-        await page.keyboard.press('Tab');
-        const inside = await page.evaluate(
-          () => !!document.querySelector('[role="dialog"]')?.contains(document.activeElement),
-        );
-        if (!inside) left++;
+    if (present) {
+      const input = panel.locator('input').first();
+      if (await input.count()) {
+        await untilHydrated(input);
+        await input.focus();
+        const before = await live();
+        await page.keyboard.type('zz', { delay: 30 });
+        await page.waitForTimeout(800);
+        results.push({
+          control: 'search',
+          liveBefore: before,
+          liveAfter: await live(),
+          focusStays: await input.evaluate((el) => el === document.activeElement),
+        });
+        await page.keyboard.press('Control+A');
+        await page.keyboard.press('Backspace');
+        await page.waitForTimeout(500);
       }
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(400);
-      const closed = !(await dialog.isVisible().catch(() => false));
-      const focusBack = await trigger.evaluate((el) => el === document.activeElement);
-      emit(testInfo, 'pattern', {
-        pattern: 'claim-dialog',
-        width: vp.width,
-        opened,
-        focusInDialog,
-        focusLeftDialog: left,
-        closedByEscape: closed,
-        focusBackOnTrigger: focusBack,
-        violations,
-      });
-    }
-  });
-
-  test('correction drawer by keyboard at 1440 and 390', async ({ page }, testInfo) => {
-    await presetConsent(page);
-    for (const vp of WIDTHS) {
-      await page.setViewportSize(vp);
-      await page.goto('/products/dynamo-for-revit');
-      await waitForHydrationSettle(page);
-      const trigger = page.getByRole('link', { name: 'Suggest a correction' }).first();
-      await untilHydrated(trigger);
-      const drawer = page.locator('.aec-drawer');
-      let opened = false;
-      for (let i = 0; i < 5 && !opened; i++) {
-        await trigger.focus();
-        await page.keyboard.press('Enter');
-        opened = await drawer
-          .waitFor({ state: 'visible', timeout: 2000 })
-          .then(() => true)
-          .catch(() => false);
-      }
-      const focusIn = await page.evaluate(
-        () => !!document.querySelector('.aec-drawer')?.contains(document.activeElement),
-      );
-      const violations = opened ? await axe(page) : [];
-      let left = 0;
-      for (let i = 0; i < 40 && opened; i++) {
-        await page.keyboard.press('Tab');
-        const inside = await page.evaluate(
-          () => !!document.querySelector('.aec-drawer')?.contains(document.activeElement),
-        );
-        if (!inside) left++;
-      }
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(400);
-      const closed = !(await drawer.isVisible().catch(() => false));
-      const focusBack = await trigger.evaluate((el) => el === document.activeElement);
-      emit(testInfo, 'pattern', {
-        pattern: 'correction-drawer',
-        width: vp.width,
-        opened,
-        focusIn,
-        focusLeftDrawer: left,
-        closedByEscape: closed,
-        focusBackOnTrigger: focusBack,
-        violations,
-      });
-    }
-  });
-
-  // Forms: submit by keyboard with nothing filled. Nothing is sent on an empty form.
-  for (const path of ['/auth/login', '/vendor-program/list-your-product', '/contact']) {
-    for (const vp of WIDTHS) {
-      test(`empty submit by keyboard ${path} @${vp.width}`, async ({ page }, testInfo) => {
-        await presetConsent(page);
-        await page.setViewportSize(vp);
-        await page.goto(path);
-        await waitForHydrationSettle(page);
-        const submit = page.locator('main form button[type="submit"]').first();
-        const has = (await submit.count()) > 0;
-        if (has) {
-          await untilHydrated(submit).catch(() => undefined);
-          await submit.focus();
-          await page.keyboard.press('Enter');
-          await page.waitForTimeout(800);
+      const chips = panel.locator('button');
+      const n = await chips.count();
+      for (let i = 0; i < Math.min(n, 4); i++) {
+        const chip = chips.nth(i);
+        if (!(await chip.isVisible())) continue;
+        await chip.focus();
+        const name = (await chip.innerText()).replace(/\s+/g, ' ').trim();
+        const before = await chip.getAttribute('aria-pressed');
+        const liveBefore = await live();
+        await page.keyboard.press('Space');
+        await page.waitForTimeout(600);
+        results.push({
+          control: name,
+          pressedBefore: before,
+          pressedAfter: await chip.getAttribute('aria-pressed').catch(() => 'gone'),
+          focus: await page.evaluate(() => {
+            const el = document.activeElement as HTMLElement | null;
+            return el && el !== document.body
+              ? `${el.tagName.toLowerCase()} "${(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40)}"`
+              : 'BODY';
+          }),
+          liveBefore,
+          liveAfter: await live(),
+        });
+        if (before !== null) {
+          await chip.focus().catch(() => undefined);
+          await page.keyboard.press('Space');
+          await page.waitForTimeout(300);
         }
-        const state = await page.evaluate(() => {
+      }
+    }
+    emit(testInfo, 'filters', { route: path, present, results, violations: await axe(page) });
+  });
+}
+
+test('sort popup by keyboard on /products', async ({ page }, testInfo) => {
+  await presetConsent(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/products');
+  await waitForHydrationSettle(page);
+  const trigger = page.locator('aec-listing-sort-select').getByRole('combobox');
+  await untilHydrated(trigger);
+  const listbox = page.getByRole('listbox', { name: 'Sort' });
+  const tries: Record<string, unknown> = {};
+  for (const key of ['Enter', 'Space', 'ArrowDown', 'Alt+ArrowDown']) {
+    await trigger.focus();
+    await page.keyboard.press(key);
+    const open = await listbox
+      .waitFor({ state: 'visible', timeout: 1500 })
+      .then(() => true)
+      .catch(() => false);
+    tries[key] = open;
+    if (open) {
+      await page.keyboard.press('Escape');
+      await listbox.waitFor({ state: 'hidden', timeout: 1500 }).catch(() => undefined);
+    }
+  }
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await listbox.waitFor({ state: 'visible', timeout: 1500 }).catch(() => undefined);
+  const active = await page.evaluate(() => ({
+    activeDescendant: document
+      .querySelector('aec-listing-sort-select [role="combobox"]')
+      ?.getAttribute('aria-activedescendant'),
+    focus: document.activeElement?.getAttribute('role'),
+  }));
+  const violationsOpen = await axe(page);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(800);
+  const after = await page.evaluate(() => ({
+    url: location.pathname + location.search,
+    focusOnTrigger:
+      document.activeElement ===
+      document.querySelector('aec-listing-sort-select [role="combobox"]'),
+    value: document
+      .querySelector('aec-listing-sort-select [role="combobox"]')
+      ?.textContent?.replace(/\s+/g, ' ')
+      .trim(),
+  }));
+  emit(testInfo, 'sort', { opensWith: tries, ...active, after, violationsOpen });
+});
+
+for (const vp of WIDTHS) {
+  test(`request form empty submit by keyboard @${vp.width}`, async ({ page }, testInfo) => {
+    await presetConsent(page);
+    await page.setViewportSize(vp);
+    await page.goto('/vendor-program/list-your-product');
+    await waitForHydrationSettle(page);
+    const primary = page.locator('[data-testid="claim-dialog-primary"]');
+    await untilHydrated(primary);
+    const steps: unknown[] = [];
+    for (let i = 0; i < 2; i++) {
+      await primary.focus();
+      const label = (await primary.innerText()).trim();
+      const disabled = await primary.isDisabled();
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(800);
+      steps.push({
+        label,
+        disabled,
+        ...(await page.evaluate(() => {
           const el = document.activeElement as HTMLElement | null;
           const invalid = Array.from(document.querySelectorAll('main [aria-invalid="true"]'));
-          const dangling: string[] = [];
-          for (const f of invalid) {
-            for (const id of (f.getAttribute('aria-describedby') || '').split(/\s+/)) {
-              if (id && !document.getElementById(id)) dangling.push(id);
-            }
-          }
+          const described = invalid.map((f) =>
+            (f.getAttribute('aria-describedby') || '')
+              .split(/\s+/)
+              .filter(Boolean)
+              .map(
+                (id) =>
+                  document.getElementById(id)?.textContent?.replace(/\s+/g, ' ').trim() ??
+                  `MISSING ${id}`,
+              ),
+          );
           return {
             focus: el
               ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} invalid=${el.getAttribute('aria-invalid')}`
               : 'none',
             invalidCount: invalid.length,
             focusIsFirstInvalid: invalid.length > 0 && invalid[0] === el,
-            alerts: document.querySelectorAll('main [role="alert"]').length,
-            danglingDescribedBy: dangling,
+            described: described.slice(0, 4),
+            alerts: Array.from(document.querySelectorAll('main [role="alert"]')).map((a) =>
+              (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+            ),
+            heading: document
+              .querySelector('[data-testid="claim-dialog-body"] h3')
+              ?.textContent?.trim(),
           };
-        });
-        const violations = await axe(page);
-        emit(testInfo, 'pattern', {
-          pattern: 'empty-submit',
-          route: path,
-          width: vp.width,
-          hasSubmit: has,
-          ...state,
-          violations,
-        });
+        })),
       });
     }
-  }
-
-  test('sign-in sent state by keyboard', async ({ page }, testInfo) => {
-    await presetConsent(page);
-    await page.addInitScript(() => {
-      (window as unknown as { __AECI_SUPABASE__: unknown }).__AECI_SUPABASE__ = {
-        url: 'https://stub.supabase.test',
-        anonKey: 'e2e-anon-key',
-      };
-    });
-    await page.route('**/auth/v1/otp**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }),
-    );
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/auth/login');
-    const submit = page.getByRole('button', { name: 'Email me a sign-in link' });
-    await submit.waitFor({ state: 'visible' });
-    await page.waitForFunction(
-      () =>
-        !(
-          Array.from(document.querySelectorAll('button')).find((b) =>
-            b.textContent?.includes('Email me a sign-in link'),
-          ) as HTMLButtonElement | undefined
-        )?.disabled,
-      undefined,
-      { timeout: 15000 },
-    );
-    await page.locator('#login-email').focus();
-    await page.keyboard.type('pm@example.com');
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(1000);
-    const state = await page.evaluate(() => ({
-      focus: `${document.activeElement?.tagName.toLowerCase()} "${document.activeElement?.textContent?.trim().slice(0, 40)}"`,
-    }));
-    const violations = await axe(page);
-    emit(testInfo, 'pattern', { pattern: 'sign-in-sent', ...state, violations });
+    emit(testInfo, 'request-form', { width: vp.width, steps, violations: await axe(page) });
   });
+}
+
+// Reflow at 320, with and without WCAG 1.4.12 text spacing.
+const SPACING = `* { line-height: 1.5 !important; letter-spacing: 0.12em !important;
+  word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }`;
+test.describe('reflow at 320', () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+  for (const [, path] of ROUTES) {
+    test(`reflow ${path}`, async ({ page }, testInfo) => {
+      await presetConsent(page);
+      await page.goto(path);
+      await waitForHydrationSettle(page);
+      await loadLazy(page);
+      const measure = () =>
+        page.evaluate(() => {
+          const sideways =
+            document.documentElement.scrollWidth - document.documentElement.clientWidth;
+          const clipped: string[] = [];
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>('main *'))) {
+            if (!el.checkVisibility?.()) continue;
+            const s = getComputedStyle(el);
+            const hides = s.overflow !== 'visible' || s.webkitLineClamp !== 'none';
+            if (!hides) continue;
+            const text = (el.textContent || '').trim();
+            if (!text || el.children.length > 3) continue;
+            if (el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2) {
+              clipped.push(
+                `${el.tagName.toLowerCase()}.${(el.getAttribute('class') || '').split(/\s+/).slice(0, 2).join('.')} clamp=${s.webkitLineClamp} "${text.slice(0, 30)}"`,
+              );
+            }
+          }
+          return { sideways, clipped: clipped.slice(0, 6), clippedCount: clipped.length };
+        });
+      const plain = await measure();
+      await page.addStyleTag({ content: SPACING });
+      await page.waitForTimeout(200);
+      const spaced = await measure();
+      emit(testInfo, 'reflow', { route: path, plain, spaced });
+    });
+  }
 });
