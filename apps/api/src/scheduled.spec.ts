@@ -204,7 +204,7 @@ import { runGscInspectChunk } from './lib/gsc-inspect-job';
 import { runGoogleSearchIngest, type GoogleSearchIngestResult } from './lib/search-ingest';
 import { runBingSearchIngest, type BingSearchIngestResult } from './lib/search-ingest-bing';
 import { runReconciliationSweep } from './lib/reconciliation-sweep';
-import { normalizeJobMessage, queue, scheduled } from './scheduled';
+import { ENQUEUE_RETRY_BACKOFF_MS, normalizeJobMessage, queue, scheduled } from './scheduled';
 
 // AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
 // their own fixture versions, so the shared upcoming maps are emptied here.
@@ -791,19 +791,93 @@ describe('scheduled (cron producer)', () => {
     );
   });
 
-  it('falls back to an inline run and logs to Datadog when queue.send rejects', async () => {
+  /** Run a cron tick with fake timers, so the enqueue back-off (AECI-2457) does not
+   *  hold the test for a real second. */
+  async function runTickWithFakeTimers(cron: string, env: Env): Promise<void> {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = scheduled(cronController(cron), env, ctx);
+      await vi.runAllTimersAsync();
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('falls back to an inline run and logs to PostHog when queue.send rejects twice', async () => {
     const send = vi.fn().mockRejectedValue(new Error('queue down'));
     const env = makeEnv({ ALGOLIA_SYNC_QUEUE: { send } as never });
 
-    await scheduled(cronController(SYNC_CRON), env, ctx);
+    await runTickWithFakeTimers(SYNC_CRON, env);
 
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2); // the send, then one retry (AECI-2457)
     expect(runDailySync).toHaveBeenCalledTimes(1); // ran inline rather than dropping the tick
     expect(logToPosthog).toHaveBeenCalledWith(
       ctx,
       env,
       expect.anything(),
+      expect.objectContaining({ level: 'warn', message: 'aeci.scheduled.enqueue_retry' }),
+    );
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
       expect.objectContaining({ level: 'error', message: 'aeci.algolia.sync.enqueue_failed' }),
+    );
+  });
+
+  it('retries a refused send once after a back-off and skips the inline run when it lands (AECI-2457)', async () => {
+    const reason = 'Queue is overloaded. Please back off. (10250)';
+    const send = vi.fn().mockRejectedValueOnce(new Error(reason)).mockResolvedValue(undefined);
+    const env = makeEnv({ ALGOLIA_SYNC_QUEUE: { send } as never });
+
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = scheduled(cronController(SYNC_CRON), env, ctx);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(1); // still waiting out the back-off
+      await vi.advanceTimersByTimeAsync(ENQUEUE_RETRY_BACKOFF_MS);
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]?.[0]).toEqual(send.mock.calls[0]?.[0]); // the same message
+    expect(runDailySync).not.toHaveBeenCalled(); // the consumer runs it, not the tick
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
+      expect.objectContaining({
+        level: 'warn',
+        message: 'aeci.scheduled.enqueue_retry',
+        source: 'algolia-sync-cron',
+        job: 'sync',
+        backoffMs: ENQUEUE_RETRY_BACKOFF_MS,
+        reason,
+      }),
+    );
+    expect(logToPosthog).not.toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
+      expect.objectContaining({ level: 'error' }),
+    );
+  });
+
+  it('does not retry a send that lands the first time', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const env = makeEnv({ ALGOLIA_SYNC_QUEUE: { send } as never });
+
+    await scheduled(cronController(SYNC_CRON), env, ctx);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(logToPosthog).not.toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
+      expect.objectContaining({ message: 'aeci.scheduled.enqueue_retry' }),
     );
   });
 
