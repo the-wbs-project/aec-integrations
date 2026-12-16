@@ -29,7 +29,10 @@
  * only as an extra WHERE clause passed to `readProductsPage`. It narrows the set on an
  * authenticated, uncached endpoint and never touches the ORDER BY (§13), so this scan
  * needs no exception for it. `my-stack-matches.spec.ts` pins the order against
- * `GET /api/products`.
+ * `GET /api/products`. The reader's own "Most matches with my stack" order (AECI-2564,
+ * ruled 2026-12-16) is built in the same module (`readStackProductsByMatches`), on the
+ * same authenticated, uncached endpoint, only when the reader picks it. No firewalled
+ * module reads the stack tables for it.
  *
  * The AECI-1621 plan-change evidence ledger joins too. A snapshot records a product's
  * plan beside its positions, so a ranking that read it would read the plan. Its modules

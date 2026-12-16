@@ -306,6 +306,7 @@ describe('FacetSidebar with the stack filter on (AECI-2476)', () => {
       listPath: '/api/account/stack/products',
       facetsPath: STACK_FACETS_URL,
       params: {},
+      listParams: {},
       revision: revision(),
     })),
   };

@@ -9,7 +9,7 @@ import {
 } from '../../shared/facets/filter-row';
 import { StackBrowseFilter } from './stack-browse-filter';
 
-/** Per-instance radio group name. Deterministic per render. */
+/** Per-instance ids and radio group name. Deterministic per render. */
 let nextScopeName = 0;
 
 /**
@@ -18,8 +18,14 @@ let nextScopeName = 0;
  *
  * Drawn with the panel's own row parts (`shared/facets/filter-row.ts`), so it reads as
  * one more filter group. A checkbox turns the filter on. When the reader has groups,
- * a radio list under it picks what to match against: the whole stack or one group.
- * The choice applies to the match count on each row as well, with the filter on or off.
+ * "Match against" lists them as checkboxes (AECI-2564), each a group with a listed
+ * product. None ticked is the whole stack, which a hint under the legend says. There
+ * is no "My whole stack" box: it would be a box that unticks the others, which a
+ * checkbox list never does, and it would say the same as ticking nothing.
+ *
+ * With two or more ticked, two radios follow: "Works with any of these" (the default)
+ * and "Works with all of these". They go away, and back to "any", below two. The
+ * choice applies to the match count on each row as well, with the filter on or off.
  *
  * Renders nothing until a signed-in reader's list has loaded after hydration, so the
  * server HTML never holds it. With a listed product saved it shows the filter. With
@@ -50,36 +56,76 @@ let nextScopeName = 0;
         </label>
 
         @if (filter.scopeOptions().length > 0) {
-          <fieldset class="mt-2 min-w-0 border-0 p-0 ps-8" data-testid="stack-filter-scope">
+          <fieldset
+            class="mt-2 min-w-0 border-0 p-0 ps-8"
+            [attr.aria-describedby]="hintId"
+            data-testid="stack-filter-scope"
+          >
             <legend
-              class="mb-1 p-0 text-t-13 text-(--text-secondary)"
+              class="mb-0.5 p-0 text-t-13 text-(--text-secondary)"
               i18n="@@myStack.filter.scope"
             >
               Match against
             </legend>
-            <label [class]="rowClass">
-              <input
-                type="radio"
-                [class]="inputClass"
-                [name]="scopeName"
-                value=""
-                [checked]="filter.groupId() === null"
-                (change)="filter.setGroup(null)"
-              />
-              <span [class]="labelClass" i18n="@@myStack.filter.scope.all">My whole stack</span>
-            </label>
+            <p
+              [id]="hintId"
+              class="mb-1 text-t-13 text-(--text-secondary)"
+              data-testid="stack-filter-scope-hint"
+              i18n="@@myStack.filter.scope.hint"
+            >
+              Leave all unticked to match your whole stack.
+            </p>
             @for (option of filter.scopeOptions(); track option.id) {
-              <label [class]="rowClass">
+              <label [class]="rowClass" [attr.title]="option.label">
                 <input
-                  type="radio"
+                  type="checkbox"
                   [class]="inputClass"
-                  [name]="scopeName"
                   [value]="option.id"
-                  [checked]="filter.groupId() === option.id"
-                  (change)="filter.setGroup(option.id)"
+                  [checked]="filter.groupIds().includes(option.id)"
+                  (change)="onGroup(option.id, $event)"
+                  data-testid="stack-filter-group"
                 />
                 <span [class]="labelClass">{{ option.label }}</span>
               </label>
+            }
+
+            @if (filter.groupIds().length >= 2) {
+              <fieldset
+                class="mt-2 min-w-0 border-0 border-t border-(--border-default) p-0 pt-2"
+                data-testid="stack-filter-match"
+              >
+                <legend class="sr-only" i18n="@@myStack.filter.match.legend">
+                  How to match the ticked groups
+                </legend>
+                <label [class]="rowClass">
+                  <input
+                    type="radio"
+                    [class]="inputClass"
+                    [name]="matchName"
+                    value="any"
+                    [checked]="filter.match() === 'any'"
+                    (change)="filter.setMatch('any')"
+                    data-testid="stack-filter-match-any"
+                  />
+                  <span [class]="labelClass" i18n="@@myStack.filter.match.any"
+                    >Works with any of these</span
+                  >
+                </label>
+                <label [class]="rowClass">
+                  <input
+                    type="radio"
+                    [class]="inputClass"
+                    [name]="matchName"
+                    value="all"
+                    [checked]="filter.match() === 'all'"
+                    (change)="filter.setMatch('all')"
+                    data-testid="stack-filter-match-all"
+                  />
+                  <span [class]="labelClass" i18n="@@myStack.filter.match.all"
+                    >Works with all of these</span
+                  >
+                </label>
+              </fieldset>
             }
           </fieldset>
         }
@@ -108,7 +154,9 @@ export class StackBrowseFilterControl {
   protected readonly rowClass = FILTER_ROW_CLASS;
   protected readonly inputClass = FILTER_INPUT_CLASS;
   protected readonly labelClass = FILTER_LABEL_CLASS;
-  protected readonly scopeName = `aec-stack-filter-scope-${nextScopeName++}`;
+  private readonly uid = nextScopeName++;
+  protected readonly hintId = `aec-stack-filter-scope-hint-${this.uid}`;
+  protected readonly matchName = `aec-stack-filter-match-${this.uid}`;
 
   protected readonly hostClass = computed(() =>
     !this.filter.available() && this.filter.emptyPrompt()
@@ -118,5 +166,9 @@ export class StackBrowseFilterControl {
 
   protected onToggle(event: Event): void {
     this.filter.setEnabled((event.target as HTMLInputElement).checked);
+  }
+
+  protected onGroup(groupId: string, event: Event): void {
+    this.filter.setGroupTicked(groupId, (event.target as HTMLInputElement).checked);
   }
 }

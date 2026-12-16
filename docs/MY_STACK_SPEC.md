@@ -169,9 +169,10 @@ Rate limits follow `docs/waf-rate-limits.md` §6: writes only, after the guard. 
   location or a deal. Use neutral examples such as "Preconstruction" or "Field tools".
 - A label never leaves the account. It appears in no total, report, email, notification, analytics event,
   audit row or log line. "Download my stack" is the one place it leaves the page, to its own owner.
-- The filter and the match count can apply to the whole stack or to one group. The group is chosen by its
-  id, never by its label. The filter's API call may carry the group id (`group_id`, §13). A label never
-  goes in a URL, an API call or a response other than the owner's own read and download.
+- The filter and the match count can apply to the whole stack, to one group or to several (AECI-2564).
+  A group is chosen by its id, never by its label. The filter's API call may carry the group ids
+  (`group_ids`, §13). A label never goes in a URL, an API call or a response other than the owner's own
+  read and download.
 
 ## 6. Step A: the first-save notice and the totals control (Q55, rulings 37 and 57)
 
@@ -599,7 +600,8 @@ Text added after it is a material change and needs the notice and the `legal-acc
 ## 13. Browse behaviour (step A)
 
 - **Filter.** "Works with my stack" shows only products that integrate with at least one product in the
-  stack, or in the chosen group. It changes which products appear, never their order.
+  stack, or in the ticked groups. It changes which products appear, never their order. The one thing
+  that orders by the stack is the reader's own "Most matches with my stack" sort (ruling 14).
 - **Match count.** Each row shows how many stack products it integrates with and names them, each with its
   integration's verification state, so a reader can check the number (plan finding 5.2).
 - **Who sees the filter.** Only a signed-in reader with at least one saved product. A signed-out reader, or
@@ -622,29 +624,50 @@ Text added after it is a material change and needs the notice and the `legal-acc
   run in the browser alone (§4.5 keeps the stack out of Algolia).
   - `GET /api/account/stack/matches?product_ids=` takes up to 100 product ids from the loaded page. For
     each, it names the stack products it integrates with, each with its agreement state from
-    `computeAgreement`. It takes no group. The page scopes the count to a group from its own read.
+    `computeAgreement`. It takes no group. The page scopes the count to the ticked groups from its own
+    read.
   - `GET /api/account/stack/products` takes the same params and returns the same shape as
     `GET /api/products`, with the same paging, sort and facet filters, through the same query builder. It
-    keeps only the products that match the stack, or one group's products when `group_id` names one of the
-    reader's groups.
+    keeps only the products that match the stack. `group_ids` (1 to 20 of the reader's group ids,
+    comma-separated) narrows it to those groups. `group_match=any`, the default, keeps a product that
+    works with any of them. `group_match=all` keeps one that works with at least one product in each
+    ticked group that holds a listed product. A ticked group with no listed product is left out of
+    "all", so one empty group never empties the list. An id that is not the caller's answers
+    `404 NOT_FOUND` with `field: 'group_ids'`, the same as an id that does not exist (AECI-2564).
+  - `stack_sort=matches` on the same read orders by the number of distinct stack products in scope each
+    product works with, highest first, then by name (`textAsc`), then `id ASC`. It replaces `sort`. The
+    count runs once per page as two CTEs (common table expressions, named subqueries) over the live
+    edges, not per row (ruling 14).
   - A third read, `GET /api/account/stack/products/facets` (AECI-2219), gives the sidebar's counts
     while the filter is on. It runs the public facets builder with the same stack clause, so each
-    count is what the filtered list shows under that term.
+    count is what the filtered list shows under that term. It takes `group_ids` and `group_match`, not
+    `stack_sort`.
   - None of the responses carries a group label. `API_CONTRACTS.md` §6.8a has the shapes.
 - **Rulings (Chris, 2026-11-26).** The filter's on/off state is not in the page URL. `/search` is out of
   v1: the filter runs on the browse pages only.
 - **How the pages show it (AECI-2219).** `/products` and the four taxonomy term pages.
   - "Works with my stack" is the first group of the filter panel, a checkbox drawn like the other
-    filter rows. When the reader has groups, a radio list under it picks "My whole stack" or one
-    group, by the reader's own label. The choice also scopes the match count.
+    filter rows. When the reader has groups that hold a listed product, "Match against" lists them as
+    checkboxes, by the reader's own label, under the hint "Leave all unticked to match your whole
+    stack." Nothing ticked is the whole stack. One ticked is that group. With two or more ticked, two
+    radios appear: "Works with any of these" (the default) and "Works with all of these". They
+    disappear, and the choice goes back to "any", when fewer than two are ticked. There is no
+    "Ungrouped" box and no "My whole stack" box: the hint carries the whole-stack case. The choice
+    also scopes the match count (AECI-2564, ruling 14).
+  - While the filter is on, the sort menu gains "Most matches with my stack" (ruling 14). It is in
+    memory only, like the filter. It is never in the URL, and `?sort=stack_matches` in a URL is
+    ignored. A reload clears it. Turning the filter off drops it, and the list goes back to the
+    URL's sort. Choosing any other sort drops it too. Featured cards hide under it. It is not offered
+    while the filter is off, to a signed-out reader, or in the server HTML.
   - With the filter on, the list reads `GET /api/account/stack/products` through the same paged
     list as `GET /api/products`, with the same paging, sort and filters. The sidebar counts read
     the facets twin. "Clear filters" turns the filter off with the rest.
-  - The on/off state and the group live in the browser tab's memory (`StackBrowseFilter`). They
+  - The on/off state, the ticked groups, "any" or "all" and the stack sort live in the browser tab's
+    memory (`StackBrowseFilter`). They
     follow the reader between the browse pages and survive Back. A reload starts with the filter
     off. They are never in the URL, storage, a cookie or a server render.
-  - Each row shows "Works with N products in your stack", or "in this group", with the filter on or
-    off, and names each matched product with `aec-agreement-badge`. A match with no flow to agree
+  - Each row shows "Works with N products in your stack", "in this group" with one group ticked, or
+    "in these groups" with several, with the filter on or off, and names each matched product with `aec-agreement-badge`. A match with no flow to agree
     on (`agreement: null`) shows "Listed by AEC Integrations". A row with no match shows nothing.
   - Everything appears after hydration. The server HTML and the edge cache are the same for every
     reader (`CACHE_STRATEGY.md` §6.1).
@@ -655,7 +678,10 @@ Text added after it is a material change and needs the notice and the `legal-acc
   data. No new request, and nothing moves into the server render.
   - A count line above the list while the filter is on: "42 products work with your stack", or
     "1 product works with your stack". With a group chosen it names the group: "12 products work
-    with Field tools". The number is the total the filtered list already returns. It is a polite live
+    with Field tools". With several ticked it names them: "with Field tools or Office" under "any",
+    "with both Field tools and Office" under "all", and for three or more "with all of A, B, and C".
+    Past three it names the first three and "1 more group" or "N more groups". The number is the
+    total the filtered list already returns. It is a polite live
     region, so a change is announced once the list answers. It stays empty until the filtered list
     first answers, so the public total never shows under it. It hides at zero (AECI-2509).
   - Two zero-results messages. With only the stack filter on: "No listed product has a recorded
@@ -666,7 +692,11 @@ Text added after it is a material change and needs the notice and the `legal-acc
     clears every filter in the URL but the page's own term and keeps the stack filter. Sort and view
     are kept. Each button moves focus to the filter's checkbox, or on a phone to the "Filters" button.
     With a group chosen, each message names the group as the count line does: "No listed product has
-    a recorded integration with Field tools yet." (AECI-2476).
+    a recorded integration with Field tools yet." (AECI-2476). Several ticked groups are named the same
+    way as on the count line. When "all" empties the list, the stack-only message also offers "Match
+    any of these groups", which switches to "any" and moves focus to its radio (AECI-2564).
+  - A ticked group deleted in another tab answers `404`. The page reads the stack again, the group
+    drops out of the ticked set, and the list reads again with what is left (AECI-2564).
   - A change to the products in scope while the filter is on, on any page, reads the filtered list,
     its total and the sidebar counts again. That holds on a Back to the browse page too: a list kept
     for Back from before the change is never shown after it. A move between groups that leaves the
@@ -683,8 +713,31 @@ Text added after it is a material change and needs the notice and the `legal-acc
     panel from the `md` breakpoint up, and above the list below it. It never shows while the tier's
     switch is off.
   - On a phone, a "Works with my stack" chip above the list while the filter is on. Its close button
-    turns the filter off and moves focus to the "Filters" button (mock-up 5e).
+    turns the filter off and moves focus to the "Filters" button (mock-up 5e). The chip does not name
+    the ticked groups. The count line above the list already does.
   - The ordering rule does not change: the filter, the marks and the counts never move a product.
+    The reader's own "Most matches with my stack" sort is the one exception, and only for that reader
+    (ruling 14).
+- **Most matches is a reader's sort, not a ranking change (ruling 14).** It orders one signed-in
+  reader's filtered list by their own saved products. Nobody else sees it. It is not in the cached
+  HTML, Algolia, or any public list. It reads nothing a vendor can pay for, so "No pay-for-placement"
+  holds. It lives in `apps/api/src/lib/my-stack-matches.ts`, outside the ranking firewall's modules.
+- **D1 read cost (AECI-2564).** Measured `rows_read` on a local D1 sized like production (527 products,
+  2,233 integrations, 1,560 evidenced pairs). The whole-stack list is unchanged. The new reads:
+
+  | Read | 40 items, 5 groups | 200 items, 20 groups |
+  |---|---|---|
+  | List, whole stack (unchanged) | 7,705 | 34,705 |
+  | List, one group (unchanged) | 1,776 | 3,617 |
+  | List, two groups, any | 3,076 | 5,541 |
+  | List, two groups, all | 2,937 | 6,472 |
+  | List, every group, all | 5,883 | 18,880 |
+  | Most matches, whole stack | 7,724 | 35,231 |
+  | Most matches, two groups, all | 4,219 | 8,886 |
+  | Facets, two groups, all | 8,384 | 18,691 |
+
+  The most-matches page costs about what the plain list costs. Some statements on a dense stack were
+  already above the 5,000-row budget of AECI-2475 before this change.
 
 ## 14. Issue map
 
@@ -721,6 +774,12 @@ Chris ruled on 2026-12-10, when he signed off the UI mock-ups (`docs/design/mock
 | 11 | Which first-save notice | Option B: two sentences, the totals control, "Privacy details" and "Got it". It stays until closed (§6) |
 | 12 | Does a signed-out reader see "Add to my stack" | Yes. It opens the sign-in dialog, and the product is saved on return (§6) |
 | 13 | Two groups with the same label | Refused, ignoring case, by the page and the API (§6, `409 STACK_GROUP_DUPLICATE`) |
+
+Chris ruled on 2026-12-16, after his first staging test (AECI-2564):
+
+| # | Question | Ruling |
+|---|---|---|
+| 14 | Can a reader match several groups, and order by the stack | Yes. "Match against" becomes checkboxes, with "any" (the default) or "all" once two are ticked. While the filter is on, the sort gains "Most matches with my stack", ordered on the server, ties by name then id. It is in memory only, never in the URL, and gone after a reload. It is a reader's own sort, not a ranking change (§13) |
 
 Step A has no open question.
 

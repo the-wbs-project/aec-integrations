@@ -166,9 +166,10 @@ export type ClaimDialogStep = 'find' | 'you' | 'comments' | 'done';
 /** Where a My stack action happened (AECI-2218): the product page's hero, or `/account/stack`. */
 export type StackSurface = 'product_page' | 'stack_page';
 
-/** What "Works with my stack" matches against (`stack_filter_changed.scope`, AECI-2219).
- *  Never which group. */
-export type StackFilterScope = 'stack' | 'group';
+/** What "Works with my stack" matches against (`stack_filter_changed.scope`, AECI-2219):
+ *  the whole stack, one group, or several (AECI-2564). Never which, nor how many, nor
+ *  "any" or "all". */
+export type StackFilterScope = 'stack' | 'group' | 'groups';
 
 /** The kind of edit on `/account/stack` (`stack_edited.change`, AECI-2218). */
 export type StackEditChange =
