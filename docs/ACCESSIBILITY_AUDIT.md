@@ -620,8 +620,8 @@ Patterns, all by keyboard alone:
 
 **Gate 1 items, as measured now:** P3 is fixed. Home no longer scrolls sideways at 320 with text
 spacing. P2 persists: `/audiences` clips 21 descriptions plain and 33 with spacing,
-`/phases` 2 and 5. P1, P5, P6 and P8 were not re-measured, because the review form, the routed
-claim page and the found-product claim path need a session or a claim. P4 and P7 were not
+`/phases` 2 and 5. P1 and P6 were not re-measured, because the review form, the routed claim
+page and the found-product claim path need a session or a claim. P4, P5, P7 and P8 were not
 re-measured. No axe rule fired for any of them on the pages scanned.
 
 ### 14.4 Earlier lane results
