@@ -538,3 +538,113 @@ and the raw per-surface JSON.
 | `fixture-long-list`, list open, height capped | local, 1440px and 390px | yes | 0 |
 | `procore`, list closed and open | production `312c6ace`, 390px | yes, 23 entries | 0 |
 | `autodesk-construction-cloud`, list closed and open | production `312c6ace`, 390px | yes, 26 entries | 0 |
+
+## 14. Accessibility gate 2 (AECI-1819, 2026-12-16)
+
+**Scope:** the redesigned public pages on `main` at **`2cdd5ba`**, 37 routes. The list is the
+`apps/web/scripts/baseline-screenshots.mjs` set, all six `/legal/*` pages, `/auth/login`, a 404,
+and the two product pages gate 1 could not reach (`fixture-hybrid-via` and `fixture-long-list`).
+**Procedure:** the method in `.claude/agents/accessibility-auditor.md`, run by hand in this session.
+No browser could be installed in the agent workspace. So a temporary spec ran three times on the
+`a11y-nightly` lane through a manual dispatch: runs `49740032343`, `49742126679` and
+`49743966919`. That is Chromium in the Playwright image against `dev:bound`, on the CI seed, with
+every outside request aborted. The spec printed findings and asserted nothing. It was deleted
+before this entry merged. Tags: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` and
+`best-practice`. **Not a screen-reader run:** see §14.5.
+
+### 14.1 Verdict
+
+**The axe and keyboard halves of the gate pass. The screen-reader half was not run.** axe ran 80
+scans: 37 routes at 1440 by 900 and 390 by 844, plus the first-visit banner on three pages at 390
+and 320. It found no violation of any impact. Every page has one `h1` and no skipped heading
+level. No page scrolls sideways at 390 or at 320 with default spacing. Every Tab walk closed its
+cycle with no trap and no focus on a hidden element.
+
+Five new findings are moderate or minor. None is an axe error or `serious` violation. They are in
+§14.3. Nothing was fixed in this change.
+
+### 14.2 Coverage, per surface
+
+"Keys" is a real `Tab` walk at 1440 and 390. "Structure" is one `h1` and no skipped level.
+"Reflow 320" is no sideways scroll at 320px, with and without the 1.4.12 text-spacing override.
+
+| Surface | axe | Keys | Structure | Reflow 320 | States checked |
+|---|---|---|---|---|---|
+| Home `/` | ✅ | ✅ | ✅ | ✅ | default, first-visit banner |
+| `/products` | ✅ | ✅ | ✅ | ✅ (G5) | default, sort popup (G4) |
+| `/categories`, `/audiences`, `/phases`, `/trades` and a term page each | ✅ | ✅ | ✅ | ✅ (P2) | default |
+| `/search` | ✅ | ✅ | ✅ | ✅ | default |
+| Product: `revit`, `dynamo-for-revit`, `pyrevit` | ✅ | ✅ | ✅ | ✅ | default, section nav, first-visit banner on `revit` |
+| Product, many (`fixture-long-list`) | ✅ | ✅ | ✅ | ✅ | default, filter search, direction chips |
+| Product, hybrid (`fixture-hybrid-via`) | ✅ | ✅ | ✅ | ✅ | default, filter search, direction chips |
+| Pair, with and without an integration | ✅ | ✅ | ✅ | ✅ | default |
+| Vendor `/vendors/autodesk` | ✅ | ✅ | ✅ | ✅ | default |
+| `/about`, `/methodology`, `/updates`, `/roadmap` | ✅ | ✅ | ✅ | ✅ | default |
+| `/contact` | ✅ | ✅ | ✅ | ❌ G2 | default. The page has no form, only mail links. |
+| `/vendor-program` | ✅ | ✅ | ✅ | ✅ | claim dialog open at 1440 and 390 |
+| `/vendor-program/list-your-product` | ✅ | ✅ (G1) | ✅ | ✅ | empty Continue at 1440 and 390, first-visit banner at 390 and 320 |
+| `/docs`, a section, an article | ✅ | ✅ | ✅ | ✅ | default |
+| `/legal/terms`, `/review-guidelines`, `/listing-accuracy`, `/vendor-terms`, `/managed-plan-agreement` | ✅ | ✅ | ✅ | ✅ | default |
+| `/legal/privacy` | ✅ | ✅ | ✅ | ❌ G3 | default |
+| `/auth/login` | ✅ | ✅ | ✅ | ✅ | empty submit, "Check your email" with the code request stubbed |
+| 404 | ✅ | ✅ | ✅ | ✅ | default |
+| Header, Browse menu (1440) | ✅ | ✅ | ✅ | n/a | open |
+| Mobile menu (390) | ✅ | ✅ | ✅ | ✅ | open, all four sections expanded |
+| Claim dialog, correction drawer | ✅ | ✅ | ✅ | ✅ | open; finder results **not tested** |
+| `/account`, `/welcome`, review form, routed claim and correction pages | not tested | not tested | not tested | not tested | need a session or a claim |
+
+Patterns, all by keyboard alone:
+
+| Pattern | Result |
+|---|---|
+| Browse menu | ArrowDown opens it and moves focus in. 27 stops. Escape closes it and returns focus to Browse. |
+| Mobile menu | Enter opens a dialog named "Menu". 120 Tabs never left it. Escape returns focus to the toggle. |
+| Claim dialog and correction drawer | Each opens by keyboard with focus inside. 40 Tabs never left it. Escape closes it and returns focus to the trigger. |
+| Card links | The ring draws on the card, a 3px outline at a 3px offset. The link itself has no outline by design. |
+| Product section nav | Enter on a section link moves the next Tab into that section. `aria-current="location"` follows. |
+| Integration filters | The search box keeps focus. The polite count line updates, for example "Showing 4 of 14". Direction chips toggle `aria-pressed` on Space and keep focus. |
+| Closest-matches toggle | Enter flips `aria-pressed`. Focus stays. |
+| `/products` sort popup | Enter, Space and ArrowDown open it. `aria-activedescendant` tracks the option. Enter selects, the URL gains `?sort=name`, and focus returns. Alt+ArrowDown does not open it (G4). |
+| Form errors | `/auth/login` and list-your-product move focus to the first bad field. Each bad field is `aria-invalid` with a described error. list-your-product shows seven at once. Continue stays enabled. |
+| Sent states | "Check your email" takes focus on its heading. |
+
+### 14.3 Open findings (moderate and minor)
+
+| # | Surface | Finding | Why it matters | What to do |
+|---|---|---|---|---|
+| **G1** | list-your-product, first visit, 390 and 320 | The consent banner covers the bottom of the focused field. At 390, the LinkedIn, legal name and country fields end 5px under the banner. At 320, four fields end 3 to 5px under it, and the country button 26px of its 44px. Two runs gave the same pixels, and the page was still after 400ms. Run 1 once saw the Back button fully hidden at 320. Runs 2 and 3 did not repeat it. | 2.4.11 (AA) still passes, because no control is fully hidden. 2.4.12 (AAA) fails. Gate 1's R1 fix measured 0 partly hidden stops, so the margin has drifted. | Find why the margin does not hold on these fields. The reserve is the banner region's full height, padding included, so `scroll-margin-bottom` should clear it. The cause is not found yet. Then add a partly-hidden case at 320 to the R1 guard in `e2e/accessibility.spec.ts`. |
+| **G2** | `/contact` at 320 with text spacing | The page is 8px wider than the screen. The source is the two contact cards ("Email us", "Corrections to a listing"). | 1.4.10 and 1.4.12 (AA) at the 400% zoom width. | Let the card text wrap, for example `min-w-0` on the cards' flex column. |
+| **G3** | `/legal/privacy` at 320 with text spacing | The page is 22px wider than the screen. The source is the link text `myaccount.google.com/permissions`, which cannot break. | 1.4.10 and 1.4.12 (AA). | A style fix, `overflow-wrap: anywhere` on prose links, changes layout only. It still touches a legal page, so it waits for the owner. No legal text was changed here. |
+| **G4** | `/products` sort popup | Alt+ArrowDown does not open the combobox. Enter, Space and ArrowDown do. | The ARIA combobox pattern lists Alt+ArrowDown. Some screen-reader users expect it. No WCAG failure. | Add the key in the same handler. Minor. |
+| **G5** | `/products` at 320 | Product names truncate with an ellipsis: 52 of the names on the page plain, 86 with text spacing. Product summaries clamp to two lines. | The P2 class. The full name is on the product page, one link away. | The same decision as P2. |
+
+**Gate 1 items, as measured now:** P3 is fixed. Home is now 3px narrower than the screen at 320
+with text spacing. P2 persists: `/audiences` clips 21 descriptions plain and 33 with spacing,
+`/phases` 2 and 5. P1, P5, P6 and P8 were not re-measured, because the review form, the routed
+claim page and the found-product claim path need a session or a claim. P4 and P7 were not
+re-measured. No axe rule fired for any of them on the pages scanned.
+
+### 14.4 Earlier lane results
+
+The two scheduled `a11y-nightly` runs on 2026-12-16 (`49730424665`, `49730450920`) also showed no
+critical or `serious` violation on a public page. Their only findings were four moderate
+`landmark-unique` hits on admin pages, which this gate does not cover.
+
+### 14.5 Not covered, and what a human must still do
+
+1. **No screen reader ran.** The workspace is Linux with no screen reader, so no VoiceOver or NVDA
+   speech was observed. AECI-1687 holds the human pass. The checks listed in §11.6 items 2 and 3
+   still apply, plus the hybrid product's filter count line.
+2. **`npx impeccable detect`** did not run. It needs a browser in the workspace.
+3. **Safari and Firefox keyboard passes.** This run was Chromium only.
+4. **`/account`, `/welcome`, the review form and the routed claim and correction pages** need a
+   session or a claim.
+5. **The claim finder's results list** was not reached.
+
+**The `/accessibility` statement (hidden until AECI-1687).** Nothing found here makes a sentence
+in it false. G2 and G3 are 2.1 AA reflow failures, but only with the text-spacing override at
+320px. The statement only says we aim for 2.1 AA, and that some pages may still have barriers.
+The legal runbook's barrier procedure is for a report from a user, so it does not apply. The
+sentence at risk is the same as in §11.6: "Before major releases we also work through a manual
+keyboard and screen-reader checklist." The keyboard half is now done. The screen-reader half is
+not. Publish only after it has run.
