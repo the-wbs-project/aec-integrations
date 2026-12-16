@@ -2003,6 +2003,13 @@ error. The `before_send` hook runs `dropInjectedScriptExceptions` from `posthog-
 `$exception` event only when every exception in it matches a listed injected-script
 pattern. Add a pattern only for an error proven to come from injected code.
 
+The list also drops CefSharp's binding error, from embedded-Chrome automation such as
+mail link scanners (AECI-2458). It is a rejected promise whose value is exactly
+`Object Not Found Matching Id:N, MethodName:x, ParamCount:N`. posthog-js reports it
+twice: as an `Error` with that value, and as an `UnhandledRejection` prefixed
+`Non-Error promise rejection captured with value: `. The pattern is anchored at both
+ends and allows only that prefix, so any other text keeps the event.
+
 **A masked cross-origin "Script error." is logged, not reported.** A browser hides the
 detail of an error thrown by a script from another origin. `window.onerror` gets an
 `ErrorEvent` that says only "Script error.", with no file, line or stack. Our one

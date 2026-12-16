@@ -66,6 +66,42 @@ describe('dropInjectedScriptExceptions', () => {
   });
 });
 
+describe('dropInjectedScriptExceptions: the CefSharp scanner signature (AECI-2458)', () => {
+  // The two shapes seen in production, read from PostHog on 2026-12-16.
+  const SCANNER = 'Object Not Found Matching Id:2, MethodName:update, ParamCount:4';
+  const SCANNER_REJECTION = `Non-Error promise rejection captured with value: ${SCANNER}`;
+
+  it('drops the Error copy', () => {
+    expect(dropInjectedScriptExceptions(exceptionEvent([SCANNER]))).toBeNull();
+  });
+
+  it('drops the UnhandledRejection copy that posthog-js prefixes', () => {
+    expect(dropInjectedScriptExceptions(exceptionEvent([SCANNER_REJECTION]))).toBeNull();
+  });
+
+  it('drops any id, method name and parameter count', () => {
+    const other = 'Object Not Found Matching Id:13, MethodName:invokeCallback, ParamCount:0';
+    expect(dropInjectedScriptExceptions(exceptionEvent([other]))).toBeNull();
+  });
+
+  it.each([
+    ['extra text after the signature', `${SCANNER} (retrying)`],
+    ['extra text before the signature', `Uncaught ${SCANNER}`],
+    ['a different prefix', `Unhandled rejection: ${SCANNER}`],
+    ['a non-numeric id', 'Object Not Found Matching Id:abc, MethodName:update, ParamCount:4'],
+    ['a missing field', 'Object Not Found Matching Id:2, MethodName:update'],
+    ['different wording', 'Object not found matching id 2'],
+  ])('keeps a near miss: %s', (_label, value) => {
+    const event = exceptionEvent([value]);
+    expect(dropInjectedScriptExceptions(event)).toBe(event);
+  });
+
+  it('keeps an event that mixes the signature with a real error', () => {
+    const event = exceptionEvent([SCANNER, "Cannot read properties of undefined (reading 'slug')"]);
+    expect(dropInjectedScriptExceptions(event)).toBe(event);
+  });
+});
+
 function maskedExceptionEvent(list: unknown[]): CaptureResult {
   return {
     uuid: 'u',
