@@ -651,3 +651,87 @@ test.describe('the header row lays out the same before the account block arrives
     });
   }
 });
+
+/**
+ * AECI-2442. At `lg` the home pair finder card is centred against the left column.
+ * On a slow connection the browser painted it from part of its HTML, 242px tall,
+ * and it then grew and re-centred 113px upward (0.0175 at 1280px). Its height now
+ * has a floor equal to its final height. This test serves `/` cut off just after
+ * the card's title and again just after its first field, and the card must sit
+ * where it does with the whole page. Scripts are off and the full stylesheet is
+ * blocked, as in the AECI-2511 test above. The column is a fixed 416px at every
+ * `lg` width, so the floor holds at each width here. The test also checks that the
+ * floor adds no empty space under the button, so it is not a visible change.
+ */
+async function heroCard(
+  browser: Browser,
+  baseURL: string,
+  width: number,
+  body: string,
+): Promise<{ card: string; spaceUnderButton: number | null }> {
+  const context = await browser.newContext({
+    viewport: { width, height: 900 },
+    javaScriptEnabled: false,
+  });
+  const page = await context.newPage();
+  await page.route(STYLESHEET, (route) => route.abort());
+  const served = body.replace('<head>', '<head><style>html { overflow-y: scroll; }</style>');
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: served }),
+  );
+  await page.goto(`${baseURL}/`, { waitUntil: 'load' });
+  await page.evaluate(() => document.fonts.ready);
+  const measured = await page.evaluate(() => {
+    const title = document.getElementById('hero-pair-title');
+    const card = title?.parentElement;
+    if (!card) return null;
+    const box = card.getBoundingClientRect();
+    const button = card.querySelector('button[type="submit"]');
+    let spaceUnderButton: number | null = null;
+    if (button) {
+      const style = getComputedStyle(card);
+      const inner =
+        box.bottom - parseFloat(style.paddingBottom) - parseFloat(style.borderBottomWidth);
+      spaceUnderButton = Math.round((inner - button.getBoundingClientRect().bottom) * 10) / 10;
+    }
+    return {
+      card: [box.x, box.y, box.width, box.height].map((n) => Math.round(n)).join(','),
+      spaceUnderButton,
+    };
+  });
+  await context.close();
+  return measured ?? { card: 'missing', spaceUnderButton: null };
+}
+
+test.describe('the home pair finder card holds its place while its HTML streams (AECI-2442)', () => {
+  for (const width of [1440, 1280, 1024]) {
+    test(`/ at ${width}px`, async ({ browser, baseURL, request }) => {
+      const html = await (await request.get('/')).text();
+      expect(html, 'the server HTML has a bare head tag').toContain('<head>');
+      const titleAt = html.indexOf('id="hero-pair-title"');
+      expect(titleAt, 'the server HTML has the pair finder title').toBeGreaterThan(0);
+      const afterTitle = html.indexOf('</h2>', titleAt) + '</h2>'.length;
+      const firstFieldAt = html.indexOf('<aec-search-autocomplete', afterTitle);
+      const afterFirstField =
+        html.indexOf('</aec-search-autocomplete>', firstFieldAt) +
+        '</aec-search-autocomplete>'.length;
+      expect(firstFieldAt, 'the pair finder has its first field').toBeGreaterThan(afterTitle);
+
+      const whole = await heroCard(browser, baseURL!, width, html);
+      expect(whole.card, 'the pair finder card renders').not.toBe('missing');
+      expect(whole.spaceUnderButton, 'the floor adds no space under the button').not.toBeNull();
+      expect(Math.abs(whole.spaceUnderButton!), 'space under the button, px').toBeLessThan(1);
+      const cutAfterTitle = await heroCard(browser, baseURL!, width, html.slice(0, afterTitle));
+      const cutAfterField = await heroCard(
+        browser,
+        baseURL!,
+        width,
+        html.slice(0, afterFirstField),
+      );
+      expect(cutAfterTitle.card, 'the card, cut after its title').toBe(whole.card);
+      expect(cutAfterField.card, 'the card, cut after its first field').toBe(whole.card);
+    });
+  }
+});
