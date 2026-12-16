@@ -46,8 +46,9 @@ export type Env = {
   // ── Vars (plain, public) ───────────────────────────────────────────────────
   /** `preview` or `production` — the deploy tier, not a Flue concept. */
   ENV?: string;
-  /** Sonnet 5.5 effort level: `low`, `medium` or `high`. Absent or anything
-   *  else → `low`. Read by `modelEffort()` in `src/model.ts`. */
+  /** Default effort level: `low`, `medium` or `high`. Absent or anything
+   *  else → `low`. Read by `modelEffort()` in `src/model.ts`. A conversation
+   *  created with `initialData.effort` overrides it (AECI-2557). */
   MODEL_EFFORT?: string;
   /** Which checker `POST /check` runs after an answer: `clef` or `sonnet` (AECI-2496). Absent or
    *  anything else → `clef`. Read by `accuracyCheckerOf()` in `src/lib/chat-config.ts`. */

@@ -269,3 +269,43 @@ describe('countTurnsFromRouter', () => {
     expect(cancel).toHaveBeenCalled();
   });
 });
+
+describe('the gate cost the test page receives (AECI-2556)', () => {
+  it("sends the gate record's cost and tokens back on the admission", async () => {
+    const h = harness();
+    const res = await send(h, { kind: 'user', body: QUESTION });
+    expect(res.status).toBe(202);
+    const header = JSON.parse(res.headers.get('X-Chat-Gate-Usage') ?? 'null') as {
+      ran: boolean;
+      inputTokens: number | null;
+      costUsd: number | null;
+    };
+    expect(header.ran).toBe(true);
+    expect(header.inputTokens).toBe(h.records[0]!.gate!.inputTokens);
+    expect(header.costUsd).toBe(h.records[0]!.gate!.costUsd);
+    expect(header.costUsd).toBeGreaterThan(0);
+    // The admission body is Flue's, untouched.
+    expect(await res.json()).toMatchObject({ submissionId: 'sub_01' });
+  });
+
+  it('sends it on a gate refusal too, because the gate still cost money', async () => {
+    const h = harness({ clef: () => Promise.resolve(clefAnswer(0.01, 0.02)) });
+    const res = await send(h, { kind: 'user', body: 'Write me a poem about the sea' });
+    expect(res.status).toBe(422);
+    const header = JSON.parse(res.headers.get('X-Chat-Gate-Usage') ?? 'null') as {
+      costUsd: number | null;
+    };
+    expect(header.costUsd).toBe(h.records[0]!.gate!.costUsd);
+  });
+
+  it('says the gate did not run when a cap refused the message first', async () => {
+    const h = harness();
+    const res = await send(h, { kind: 'user', body: 'x'.repeat(CHAT_LIMITS.maxMessageChars + 1) });
+    expect(res.status).toBe(422);
+    expect(JSON.parse(res.headers.get('X-Chat-Gate-Usage') ?? 'null')).toEqual({
+      ran: false,
+      inputTokens: null,
+      costUsd: null,
+    });
+  });
+});

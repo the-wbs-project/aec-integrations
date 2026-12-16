@@ -372,6 +372,8 @@ Small steps, each testable on its own.
 10. Add `list_integrations`, then `resolve_terms` and `similar_products`. The starter questions already show the gap (§7a). Match typed product names through Algolia (§11).
 11. Rewrite the system prompt: the data-point rules for "best", feature questions from data flows, and "no record" when the catalog is silent (§7a).
 12. Let the test page take a typed list of products as a stand-in for "My stack". Phase A has no site sign-in.
+13. Show each answer's cost on the test page, gate and accuracy check included, with a running conversation total. Render answers from Markdown and collapse the thinking and the lookup log. **Built in AECI-2556.** The figures come from the same records that go to PostHog.
+14. Add an Opus 5.5 comparison column to the test page, off by default, and let effort be set per conversation. **Built in AECI-2557.** Sonnet stays the answering model and the only one the eval suite scores. The model and effort are fixed when a conversation is created.
 
 Alongside, not in the chat Worker: AECI-2444, the vendor-text scoring function and the whole-catalog audit run.
 

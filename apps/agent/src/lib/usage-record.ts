@@ -72,8 +72,13 @@ export type QuestionUsageRecord = {
   readonly latencyMs: number;
   /** `null` when no answer text streamed. */
   readonly timeToFirstTokenMs: number | null;
-  /** The model Flue asked for on the first turn. */
+  /** The model Flue asked for on the first turn. The binding id, so Sonnet and Opus differ. */
   readonly model: string | null;
+  /**
+   * The effort level of the first turn (`low`, `medium` or `high`). `null` when Flue sent none.
+   * Optional only so records built before AECI-2557 (the eval suite's saved sources) still type.
+   */
+  readonly effort?: string | null;
   /** Model calls, compaction included. */
   readonly modelCalls: number;
   readonly tokens: TokenCounts;
@@ -151,6 +156,7 @@ export type UsageAccumulator = {
   outcome: QuestionUsageRecord['outcome'] | null;
   errorType: string | null;
   model: string | null;
+  effort: string | null;
   modelCalls: number;
   tokens: TokenCounts;
   costUsd: CostUsd;
@@ -172,6 +178,7 @@ export function startUsage(submissionId: string): UsageAccumulator {
     outcome: null,
     errorType: null,
     model: null,
+    effort: null,
     modelCalls: 0,
     tokens: zero(),
     costUsd: zero(),
@@ -199,6 +206,8 @@ export function foldUsage(acc: UsageAccumulator, event: FlueEvent): UsageAccumul
     case 'turn': {
       acc.modelCalls += 1;
       acc.model ??= event.request.requestedModel;
+      // Compaction turns carry no reasoning level, so the first one that does is the answer's.
+      acc.effort ??= event.request.reasoningLevel ?? null;
       const usage = event.response.usage;
       if (usage) {
         acc.tokens.input += finite(usage.input);
@@ -260,6 +269,7 @@ export function finishUsage(acc: UsageAccumulator): QuestionUsageRecord | null {
     latencyMs: acc.settledAt - acc.firstAt,
     timeToFirstTokenMs: acc.firstTextAt === null ? null : acc.firstTextAt - acc.firstAt,
     model: acc.model,
+    effort: acc.effort,
     modelCalls: acc.modelCalls,
     tokens: { ...acc.tokens },
     costUsd: { ...acc.costUsd },
@@ -292,6 +302,12 @@ export function buildUsageRecord(
  */
 export function createUsageCollector(options: { maxOpen?: number } = {}): {
   push(event: FlueEvent): QuestionUsageRecord | null;
+  /**
+   * The open submission of one conversation, newest first, or `undefined`. Read by the agent's
+   * `useResponseFinish` hook to put the answer's cost on the page (AECI-2556). See
+   * {@link answerUsageOf}.
+   */
+  peek(conversationId: string): UsageAccumulator | undefined;
   readonly openCount: number;
 } {
   const maxOpen = options.maxOpen ?? 32;
@@ -327,9 +343,73 @@ export function createUsageCollector(options: { maxOpen?: number } = {}): {
       }
       return record;
     },
+    peek(conversationId) {
+      let found: UsageAccumulator | undefined;
+      // Map order is insertion order, so the last match is the newest open submission.
+      for (const acc of open.values()) if (acc.conversationId === conversationId) found = acc;
+      return found;
+    },
     get openCount() {
       return open.size;
     },
+  };
+}
+
+// ── The figures the test page shows (AECI-2556) ───────────────────────────────────────────
+
+/**
+ * One answer's model usage, as the test page receives it in the response message's metadata
+ * (`metadata.usage`). Built by {@link answerUsageOf} from the same accumulator the PostHog
+ * record is finished from, so the page and `chat_question_settled` show the same tokens and cost.
+ */
+export type AnswerUsage = {
+  readonly submissionId: string;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelCalls: number;
+  readonly tokens: TokenCounts;
+  readonly costUsd: CostUsd;
+};
+
+/**
+ * Pure: the page's copy of an accumulator's model usage.
+ *
+ * Read at the response's true end (`useResponseFinish`), after the last model call. Every `turn`
+ * event of the response has already been folded by then: Flue emits it synchronously as the
+ * model call completes, and subscribers run synchronously on emit. Nothing after that point
+ * adds tokens, so the record finished at `submission_settled` carries the same numbers.
+ */
+export function answerUsageOf(acc: UsageAccumulator): AnswerUsage {
+  return {
+    submissionId: acc.submissionId,
+    model: acc.model,
+    effort: acc.effort,
+    modelCalls: acc.modelCalls,
+    tokens: { ...acc.tokens },
+    costUsd: { ...acc.costUsd },
+  };
+}
+
+/**
+ * The gate's share of one message, as the guard sends it to the page in the
+ * {@link GATE_USAGE_HEADER} response header. Built from the same `GateResult` as the
+ * `chat_message_gated` record. `null` cost means the gate did not run or Clef reported no usage.
+ */
+export type GateUsage = {
+  readonly ran: boolean;
+  readonly inputTokens: number | null;
+  readonly costUsd: number | null;
+};
+
+/** Response header on the guarded `POST /agents/catalog/:id`, admitted or refused. JSON. */
+export const GATE_USAGE_HEADER = 'X-Chat-Gate-Usage';
+
+/** Pure: the header's value. Numbers and a boolean only, so it is plain ASCII. */
+export function gateUsageOf(gate: GateResult | null): GateUsage {
+  return {
+    ran: gate !== null,
+    inputTokens: gate?.inputTokens ?? null,
+    costUsd: gate?.costUsd ?? null,
   };
 }
 
@@ -411,6 +491,7 @@ export function questionEventProperties(record: QuestionUsageRecord) {
     latency_ms: record.latencyMs,
     time_to_first_token_ms: record.timeToFirstTokenMs,
     model: record.model,
+    effort: record.effort ?? null,
     model_calls: record.modelCalls,
     input_tokens: record.tokens.input,
     output_tokens: record.tokens.output,

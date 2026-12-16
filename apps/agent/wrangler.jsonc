@@ -72,8 +72,9 @@
   ],
   "vars": {
     "ENV": "preview",
-    // Sonnet 5.5 effort: low, medium or high (src/model.ts). Plan question
-    // 12: start at low, measure medium.
+    // Default effort: low, medium or high (src/model.ts). Plan question
+    // 12: start at low, measure medium. A conversation's initialData.effort
+    // overrides it (AECI-2557).
     "MODEL_EFFORT": "low",
     // AECI-2496: which model checks an answer after it ends, `clef` or
     // `sonnet` (src/lib/chat-config.ts). Plan question 13a: measure both.
@@ -160,7 +161,8 @@
       "preview_urls": false,
       "vars": {
         "ENV": "production",
-        // Sonnet 5.5 effort: low, medium or high (src/model.ts).
+        // Default effort: low, medium or high (src/model.ts). A conversation's
+        // initialData.effort overrides it (AECI-2557).
         "MODEL_EFFORT": "low",
         // AECI-2496: the after-answer checker, `clef` or `sonnet`.
         "ACCURACY_CHECKER": "clef",

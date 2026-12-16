@@ -21,6 +21,35 @@ import { readSourceWithoutComments } from '../test/source-scan';
  * List validation, resolution, and how the list reaches the agent.
  */
 
+describe('CatalogInitialDataSchema: model and effort (AECI-2557)', () => {
+  it.each(['sonnet', 'opus'])('accepts model %s', (model) => {
+    expect(v.is(CatalogInitialDataSchema, { model })).toBe(true);
+  });
+
+  it.each(['low', 'medium', 'high'])('accepts effort %s', (effort) => {
+    expect(v.is(CatalogInitialDataSchema, { effort })).toBe(true);
+  });
+
+  it.each([
+    'haiku',
+    'Opus',
+    'anthropic/claude-opus-5.5',
+    'cloudflare/anthropic/claude-opus-5.5',
+    '',
+  ])('rejects model %j: the allow-list is exactly sonnet and opus', (model) => {
+    expect(v.is(CatalogInitialDataSchema, { model })).toBe(false);
+  });
+
+  it.each(['off', 'xhigh', 'max', 'LOW', ''])('rejects effort %j', (effort) => {
+    expect(v.is(CatalogInitialDataSchema, { effort })).toBe(false);
+  });
+
+  it('carries a model, an effort and a list together', () => {
+    const data = { model: 'opus', effort: 'medium', stack: [{ slug: 'procore', name: 'Procore' }] };
+    expect(v.parse(CatalogInitialDataSchema, data)).toEqual(data);
+  });
+});
+
 describe('CatalogInitialDataSchema: the list the agent receives', () => {
   it('accepts no initialData at all, so a plain curl still creates a conversation', () => {
     expect(v.is(CatalogInitialDataSchema, undefined)).toBe(true);

@@ -8,7 +8,8 @@ import { Hono } from 'hono';
 // assets are served AHEAD of the Worker, which would put an ungated page on a
 // Worker whose whole point is that nothing on it is public. `vite.config.ts`
 // sets `publicDir: false` so this file has exactly one delivery path.
-import chatPage from '../public/index.html?raw';
+import chatRender from '../public/chat-render.js?raw';
+import chatPageSource from '../public/index.html?raw';
 import { requireAccess, type AccessVariables } from './access';
 import { CatalogClaude } from './agents/catalog';
 import type { Env } from './env';
@@ -49,6 +50,21 @@ import { stackRoutes } from './routes/stack';
  * prevent, and it would do so with nothing logged.
  */
 const AI_GATEWAY_ID = 'aeci-agent-spike';
+
+/**
+ * The page's helpers (`public/chat-render.js`: the Markdown renderer and the cost sums,
+ * AECI-2556), inlined at the marker so the page makes no second request. A `<script src>` would
+ * not carry the bearer token the page uses in local development. A missing marker throws at
+ * module load rather than serve a page without its renderer.
+ */
+const CHAT_RENDER_MARKER = '<!-- CHAT_RENDER -->';
+if (!chatPageSource.includes(CHAT_RENDER_MARKER)) {
+  throw new Error('[agent] public/index.html has no CHAT_RENDER marker.');
+}
+const chatPage = chatPageSource.replace(
+  CHAT_RENDER_MARKER,
+  () => `<script>\n${chatRender}</script>`,
+);
 
 setProvider(
   catalogModelProvider({

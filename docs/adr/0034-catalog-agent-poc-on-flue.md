@@ -122,3 +122,13 @@ The "Why Unified Billing" section still holds for one model: no Anthropic key, n
 - **Jev is removed.** It was never called, it screened only `search_catalog`, and save-time screening (plan §5a, AECI-2444) replaces it. `TYPESAFE_API_KEY` is gone.
 - **`search_catalog` is not registered.** Its corpus copies vendor text verbatim. The code stays for a later measurement. The AI Search choice above still describes that code, not the Phase A agent.
 
+
+## Amendment (2026-12-16): Opus 5.5 as a test-page comparison, cost on the page (AECI-2556, AECI-2557)
+
+The 2026-12-10 "one model" amendment still holds for answering. Sonnet 5.5 answers, and the eval suite scores Sonnet only. Opus 5.5 is added as a comparison on the internal test page, nothing more.
+
+- **The model is chosen per conversation, through `initialData`.** The allow-list is exactly `sonnet` and `opus`. Absent means Sonnet. Flue records `initialData` once, so a conversation cannot change model. Effort can be set the same way, from `low`, `medium` or `high`. Absent means the `MODEL_EFFORT` var.
+- **One agent export, no new Durable Object class.** A second export would add a class, a storage migration and a mount. The `initialData` route needs none of them.
+- **The Opus binding id is `anthropic/claude-opus-5.5`,** from Cloudflare's model page, read 2026-12-16. pi-ai's catalog spells it `claude-opus-5-5`. The same alias as Sonnet's is added. Not verified by a live call.
+- **The usage record names the model and the effort,** so PostHog can split cost by model.
+- **The page's cost comes from the records that go to PostHog.** The answer's usage reaches the page through Flue's `useResponseFinish` hook, as response metadata. The gate's cost rides a response header. The check's cost is on its result. The page only adds them up. Mechanism: `apps/agent/README.md`, "Usage records".

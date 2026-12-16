@@ -4,10 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { GATE_CONFIG } from './chat-config';
 import type { GateResult } from './gate';
 import {
+  answerUsageOf,
   buildUsageRecord,
   checkEventProperties,
   createUsageCollector,
   gateEventProperties,
+  gateUsageOf,
+  GATE_USAGE_HEADER,
   questionCostUsd,
   questionEventProperties,
   rollUpConversation,
@@ -86,6 +89,7 @@ function recordedQuestion(submissionId = SUB): FlueEvent[] {
           providerName: 'cloudflare',
           requestedModel: 'anthropic/claude-sonnet-5.5',
           api: 'x',
+          reasoningLevel: 'low',
         },
         response: {
           usage: usage(12000, 150, 0, 11000),
@@ -161,6 +165,7 @@ describe('buildUsageRecord', () => {
       latencyMs: 2600,
       timeToFirstTokenMs: 1700,
       model: 'anthropic/claude-sonnet-5.5',
+      effort: 'low',
       modelCalls: 2,
       tokens: { input: 13500, output: 750, cacheRead: 11000, cacheWrite: 11000, total: 36250 },
       tools: [{ name: 'find_products', durationMs: 190, isError: false }],
@@ -251,6 +256,112 @@ describe('createUsageCollector', () => {
       collector.push(ev(0, { type: 'submission_queued', submissionId: id, kind: 'direct' }, id));
     }
     expect(collector.openCount).toBe(2);
+  });
+});
+
+describe('the figures the test page receives (AECI-2556)', () => {
+  it('peeks the open answer of one conversation, and forgets it once it settles', () => {
+    const collector = createUsageCollector();
+    const events = recordedQuestion();
+    for (const e of events.slice(0, -1)) collector.push(e);
+    expect(collector.peek(CONVERSATION)?.submissionId).toBe(SUB);
+    expect(collector.peek('another-conversation')).toBeUndefined();
+    collector.push(events.at(-1)!);
+    expect(collector.peek(CONVERSATION)).toBeUndefined();
+  });
+
+  it('gives the page the same tokens and cost the PostHog record carries', () => {
+    // The page reads at the response's true end, before `submission_settled`. The record is
+    // finished at `submission_settled`. Both come from one accumulator.
+    const collector = createUsageCollector();
+    const events = recordedQuestion();
+    for (const e of events.slice(0, -1)) collector.push(e);
+    const page = answerUsageOf(collector.peek(CONVERSATION)!);
+    const record = collector.push(events.at(-1)!)!;
+    const posthog = questionEventProperties(record);
+
+    expect(page).toEqual({
+      submissionId: SUB,
+      model: 'anthropic/claude-sonnet-5.5',
+      effort: 'low',
+      modelCalls: 2,
+      tokens: record.tokens,
+      costUsd: record.costUsd,
+    });
+    expect(page.costUsd.total).toBe(posthog.cost_usd);
+    expect(page.tokens.input).toBe(posthog.input_tokens);
+    expect(page.tokens.output).toBe(posthog.output_tokens);
+    expect(page.tokens.cacheRead).toBe(posthog.cache_read_tokens);
+    expect(page.tokens.cacheWrite).toBe(posthog.cache_write_tokens);
+    expect(page.model).toBe(posthog.model);
+    expect(page.effort).toBe(posthog.effort);
+  });
+
+  it('is a copy, so later folds do not change what the page was given', () => {
+    const collector = createUsageCollector();
+    const events = recordedQuestion();
+    for (const e of events.slice(0, 6)) collector.push(e);
+    const page = answerUsageOf(collector.peek(CONVERSATION)!);
+    const before = page.costUsd.total;
+    for (const e of events.slice(6)) collector.push(e);
+    expect(page.costUsd.total).toBe(before);
+  });
+
+  it('carries no text', () => {
+    const collector = createUsageCollector();
+    for (const e of recordedQuestion().slice(0, -1)) collector.push(e);
+    const serialised = JSON.stringify(answerUsageOf(collector.peek(CONVERSATION)!));
+    for (const text of [QUESTION, ANSWER, 'Procore …', TOOL_ARGS.query]) {
+      expect(serialised).not.toContain(text);
+    }
+  });
+
+  it('gives the gate header the same cost as the gate record', () => {
+    expect(GATE_USAGE_HEADER).toBe('X-Chat-Gate-Usage');
+    const gate = gateResult(0.0000152);
+    expect(gateUsageOf(gate)).toEqual({ ran: true, inputTokens: 400, costUsd: 0.0000152 });
+    expect(gateUsageOf(gate).costUsd).toBe(
+      gateEventProperties({
+        conversationId: CONVERSATION,
+        submissionId: SUB,
+        outcome: 'admitted',
+        refusalReason: null,
+        httpStatus: 202,
+        messageChars: 10,
+        priorTurns: 0,
+        gate,
+      }).gate_cost_usd,
+    );
+    expect(gateUsageOf(null)).toEqual({ ran: false, inputTokens: null, costUsd: null });
+  });
+});
+
+describe('the model and effort on the record (AECI-2557)', () => {
+  it('names Opus and its effort when the conversation runs on Opus', () => {
+    const events = recordedQuestion().map((e) =>
+      e.type === 'turn'
+        ? ({
+            ...e,
+            request: {
+              ...e.request,
+              requestedModel: 'anthropic/claude-opus-5.5',
+              reasoningLevel: 'medium',
+            },
+          } as FlueEvent)
+        : e,
+    );
+    const props = questionEventProperties(buildUsageRecord(SUB, events)!);
+    expect(props.model).toBe('anthropic/claude-opus-5.5');
+    expect(props.effort).toBe('medium');
+  });
+
+  it('sends a null effort when Flue sent no reasoning level', () => {
+    const events = recordedQuestion().map((e) =>
+      e.type === 'turn'
+        ? ({ ...e, request: { ...e.request, reasoningLevel: undefined } } as FlueEvent)
+        : e,
+    );
+    expect(questionEventProperties(buildUsageRecord(SUB, events)!).effort).toBeNull();
   });
 });
 

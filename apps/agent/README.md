@@ -25,7 +25,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. No registered tool reads it in Phase A. |
 | Record list and catalog-use label | `src/lib/catalog-records.ts` | Built from what the lookups returned, never from the model's text. |
 | Software list (stand-in for My stack) | `src/lib/stack.ts`, `src/routes/stack.ts` | Typed names resolved to slugs, fixed when a conversation is created. |
-| Test chat page | `public/index.html` | Internal tool. Served by the Worker at `GET /`. |
+| Test chat page | `public/index.html`, `public/chat-render.js` | Internal tool. Served by the Worker at `GET /`. The second file is its Markdown renderer and cost sums, inlined into it (AECI-2556). |
 | Chat guard | `src/lib/chat-guard.ts`, `src/lib/gate.ts` | Input caps and the Clef-flash topic gate, in front of the agent mount (AECI-2490). |
 | Chat limits | `src/lib/chat-config.ts` | Every cap, gate threshold and price the guard uses. Nothing else holds one. |
 | Usage records | `src/lib/usage-record.ts`, `src/lib/usage-observer.ts` | One record per question from Flue's runtime events, sent to PostHog (AECI-2492). |
@@ -52,7 +52,13 @@ The eight tools the agent has:
 
 | Mount | Agent function | Model specifier |
 | --- | --- | --- |
-| `/agents/catalog` | `CatalogClaude` | `cloudflare/anthropic/claude-sonnet-5.5` |
+| `/agents/catalog` | `CatalogClaude` | `cloudflare/anthropic/claude-sonnet-5.5` (default) or `cloudflare/anthropic/claude-opus-5.5` |
+
+**Sonnet 5.5 answers.** Opus 5.5 is a comparison column on the test page only (AECI-2557). A conversation picks its model when it is created, through `initialData.model`: `sonnet` or `opus`, nothing else. Absent means Sonnet. The eval suite sends no model, so it scores Sonnet. Flue records `initialData` once, so a conversation cannot switch model mid-way. `src/agents/catalog.spec.ts` proves that on the real agent with a fake model.
+
+One export serves both models, so there is still one Durable Object class and no new migration. A second export would be a second class, a storage migration and a second mount, for no gain.
+
+Opus 5.5 costs $4 in, $20 out, $0.20 cache read and $5 cache write per million tokens, twice Sonnet. A question asked to both columns costs about three times a Sonnet-only one.
 
 The call goes through the `AI` binding. It reaches Anthropic through **Cloudflare AI Gateway Unified Billing**, on the named gateway `aeci-agent-spike` pinned in `src/app.ts`.
 
@@ -75,12 +81,14 @@ The old rule here, "dashes, never dots", was wrong for this path. Two catalogs d
 
 Flue passes the resolved model's id verbatim to `env.AI.run()`. It also treats `-` and `.` between digits as the same id. So either spelling would resolve to the dashed entry, and the binding would receive dashes. `src/model.ts` adds the dashed entry's metadata under the dotted id, so the dotted id resolves exactly and reaches `env.AI.run()`.
 
-**Not verified live.** No call has been made through the binding. If the binding wants dashes after all, set `BINDING_MODEL_ID` to `CATALOG_MODEL_ID` in `src/model.ts`. `src/model.spec.ts` pins both strings and the cost.
+Opus 5.5 follows the same rule. Cloudflare's model page (`developers.cloudflare.com/ai/models/anthropic/claude-opus-5.5/`, read 2026-12-16) gives `anthropic/claude-opus-5.5` for the Workers AI binding. pi-ai 1.9.0's gateway catalog lists `claude-opus-5-5`. `src/model.ts` adds the alias for both models and throws at load if either catalog entry is missing.
+
+**Not verified live.** No call has been made through the binding. If the binding wants dashes after all, set `BINDING_MODEL_ID` to `CATALOG_MODEL_ID` in `src/model.ts`, and the Opus pair the same way. `src/model.spec.ts` pins the strings and the cost.
 
 ### Prompt caching and effort
 
 - **Caching is on.** Flue's binding provider defaults to `cacheRetention: "none"`, which sends no cache markers. `src/model.ts` sets `"short"`, the 5-minute cache. The last tool and the last user message carry a marker. The system prompt is cached as part of that prefix. `src/model.spec.ts` asserts the markers on the request.
-- **Effort is a var.** `MODEL_EFFORT` in `wrangler.jsonc` takes `low`, `medium` or `high`, and starts at `low` (plan question 12). Anything else falls back to `low`. Sonnet 5.5 has no "off" setting.
+- **Effort is a var, and a conversation may override it.** `MODEL_EFFORT` in `wrangler.jsonc` takes `low`, `medium` or `high`, and starts at `low` (plan question 12). Anything else falls back to `low`. A conversation created with `initialData.effort` (`low`, `medium` or `high`, nothing else) runs at that effort instead (AECI-2557). Neither model has an "off" setting.
 - **Flue 2.3.1 is required.** Flue 2.1.0 did not know Sonnet 5.5 and resolved it with zero cost and no context window.
 
 ---
@@ -181,15 +189,27 @@ Two PostHog events make one question's record. They are split because the guard 
 | Event | Sent from | Holds |
 | --- | --- | --- |
 | `chat_message_gated` | The guard, in the router Worker, via `ctx.waitUntil` | Gate scores and decision, cap results, message length, Clef tokens and cost, the `submission_id` Flue admitted it under. |
-| `chat_question_settled` | A Flue `observe()` subscriber, in the agent's Durable Object | Tokens in and out, cache reads and writes, cost, model calls, each lookup with its time, total latency, time to first token. |
+| `chat_question_settled` | A Flue `observe()` subscriber, in the agent's Durable Object | The model and effort, tokens in and out, cache reads and writes, cost, model calls, each lookup with its time, total latency, time to first token. |
 
 Join them on `submission_id`. A refused message has only the first. `conversation_id` on both is the id in the chat URL. Property lists: `docs/ANALYTICS.md` §4.
 
-**Where the numbers come from.** Each `turn` event's `response.usage` gives tokens and cost. Flue computes cost from its model catalog rates (`src/model.spec.ts` pins Sonnet 5.5's), so it is list price, not the gateway bill. Tool timings come from each `tool` event. Latency runs from the submission's first event to `submission_settled`. Time to first token runs to its first `text_delta`.
+**Where the numbers come from.** Each `turn` event's `response.usage` gives tokens and cost. Its `request` gives the model id the binding received (`model`, so PostHog splits cost by Sonnet and Opus) and the effort (`reasoningLevel`, recorded as `effort`). Flue computes cost from its model catalog rates (`src/model.spec.ts` pins Sonnet 5.5's), so it is list price, not the gateway bill. Tool timings come from each `tool` event. Latency runs from the submission's first event to `submission_settled`. Time to first token runs to its first `text_delta`.
 
 **No text, by construction.** The record copies named numbers and codes only. It never copies a message, a text delta, a tool's arguments or result, or an error message. `src/lib/usage-record.spec.ts` asserts it.
 
 **A failed send never breaks an answer.** The send runs after the submission settles. Flue holds the subscriber's returned promise and hands it to the Durable Object's `waitUntil`. A failure is one `console.warn`. No `POSTHOG_PROJECT_KEY` means no send. The response body is always released.
+
+**The same numbers on the test page** (AECI-2556). The page shows each answer's cost and a running conversation total. Every figure comes from a record that also goes to PostHog. The page only adds them up.
+
+| Part | How it reaches the page | Same as |
+| --- | --- | --- |
+| The answer's tokens and cost | `metadata.usage` on the answer message, in a `message-metadata` chunk of the stream | `chat_question_settled` |
+| The gate | The `X-Chat-Gate-Usage` header on the send, `{ ran, inputTokens, costUsd }`, on a 202 and on a 422 | `chat_message_gated` |
+| The accuracy check | `costUsd` on each `POST /check` result | `chat_answer_checked` |
+
+The answer's figure uses Flue's `useResponseFinish` hook, the documented way to put agent data on a response message. The hook runs once, at the response's true end, after the last model call. It reads the open entry for its conversation from the same collector the PostHog subscriber folds into (`currentAnswerUsage()` in `src/lib/usage-observer.ts`). The PostHog record is finished from that entry a moment later, at `submission_settled`. No model call happens between the two, so the numbers match. `src/agents/catalog.spec.ts` and `src/lib/usage-record.spec.ts` assert it.
+
+If the Durable Object was evicted in the middle of an answer, the collector lost the earlier turns. The page then shows no answer cost, or a partial one, and so does the PostHog record. Neither is the gateway bill: both are list price.
 
 **PostHog projects.** Both blocks report to the dev project, `aec-integrations-dev`, the production block included. Phase A is an internal tool, so its records stay out of the production project (ruling on PR #1785). This differs from apps/api and apps/web on purpose.
 
@@ -270,12 +290,13 @@ The **Jev relevance filter** that used to screen `search_catalog` passages is re
 
 **Our code decides whether an answer used the catalog, not the model** (AECI-2491, plan §0 item 6 and §5b). The Worker knows which lookups ran and what they returned. The model's text is never read for this. The logic is in `src/lib/catalog-records.ts`.
 
-Each answer carries two things the model never sees:
+Each answer carries three things the model never sees:
 
 | What | Channel | On the wire | On `handle.read()` |
 | --- | --- | --- | --- |
 | The record list: type, name, slug and page link of every record the lookups returned | A `useDataWriter` part named `catalogRecords` | A `data-part` chunk | `reply.data.catalogRecords` |
 | The catalog-use label: lookups run, lookups failed, `fromCatalog` | `useResponseFinish` metadata under `catalogUse` | A `message-metadata` chunk | `reply.metadata.catalogUse` |
+| The answer's model, effort, tokens and cost (AECI-2556) | `useResponseFinish` metadata under `usage` | A `message-metadata` chunk | `reply.metadata.usage` |
 
 How it works:
 
@@ -525,7 +546,7 @@ Open `https://aeci-agent.thewbsproject.workers.dev/` in a browser on the Access 
 
 ## The test chat page
 
-One static file, `public/index.html`. No build step, no framework, no npm dependency, and no import of anything in `apps/web`.
+Two static files, `public/index.html` and its helpers `public/chat-render.js`. No build step, no framework, no npm dependency, and no import of anything in `apps/web`. `src/app.ts` inlines the helpers into the page at a marker, so the page makes no second request: a `<script src>` would not carry the bearer token used in local development.
 
 **It is an internal test tool, so the rules that govern `apps/web` do not apply to it.** No `i18n` attributes, no Tailwind, no design system, no design checklist, no `/impeccable` pass. Basic keyboard access and visible focus states are there because they are cheap. There is no ARIA beyond what the native elements give.
 
@@ -544,7 +565,15 @@ SSE is read with `fetch` and a hand-written frame parser rather than `EventSourc
 
 It reads two more things from the same stream: the `catalogRecords` data part and the `catalogUse` metadata. It shows the records under the answer, with links to the production pages. It shows "Not from the catalog" when no lookup completed. See "What each answer carries besides its text".
 
-The page has two settings: the token and the software list. The list is matched with `POST /stack/resolve` before the first message and sent once, as `initialData`, on the send that creates the conversation. Changing it starts a new conversation, and the page says so. There is one mount and one model, and "New conversation" starts a fresh conversation id.
+**Answers are rendered from Markdown** (AECI-2556): tables, bold, italic, lists, headings, inline code, fenced code and links. `public/chat-render.js` escapes the model's text first, then writes its own tags, so no markup the model writes survives. Only `http` and `https` links become links, and they open in a new tab with `rel="noopener noreferrer"`. `src/lib/chat-render.spec.ts` runs it under Node.
+
+**Thinking and the lookup log are collapsed** behind one "Show thinking and N lookups" toggle per answer. The records list stays visible.
+
+**Each answer shows its cost** in dollars, with the answer's input, output, cache-read and cache-write tokens, the gate's cost and the accuracy check's cost. Each column shows a running total. A refused message adds its gate cost. See "Usage records" for where each figure comes from.
+
+The page has four settings: the token, the software list, the effort and the Opus switch. The list is matched with `POST /stack/resolve` before the first message and sent once, as `initialData`, on the send that creates the conversation. The model (`sonnet` or `opus`) and the effort go in the same `initialData`. Changing any of them starts a new conversation, and the page says so. "New conversation" starts fresh conversation ids.
+
+**The Opus switch is off by default** (AECI-2557). On, it adds an Opus 5.5 column beside Sonnet. Each question goes to both, at once. Each column is its own conversation with its own history, its own gate check, its own accuracy check and its own totals.
 
 After a completed answer the page calls `POST /check` without waiting on it, and shows the result under the answer. See "The accuracy check after the answer".
 
