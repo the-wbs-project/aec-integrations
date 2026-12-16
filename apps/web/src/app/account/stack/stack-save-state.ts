@@ -4,7 +4,11 @@ import type { StackItem } from '@aeci/shared';
 
 import { AuthService } from '../../auth/auth.service';
 import { MyStackStore } from './my-stack-store';
-import { recordStackSaveIntent, takeStackSaveIntent } from './stack-save-intent';
+import {
+  clearStackSaveIntent,
+  recordStackSaveIntent,
+  takeStackSaveIntent,
+} from './stack-save-intent';
 
 /**
  * Who the hero's My stack controls are for.
@@ -111,13 +115,18 @@ export class StackSaveState {
   }
 
   /**
-   * Signed out: remember the press, then the link goes to sign-in. The button passes
+   * Signed out: remember the press, then the sign-in dialog opens (AECI-2477). The button passes
    * its own product id, so a press is recorded from hydration on, even before
    * {@link reconcile} has run. A press before hydration is a plain link: it goes to
    * sign-in and records nothing, as with no script (§6).
    */
   recordIntent(productId: string): void {
     recordStackSaveIntent(productId);
+  }
+
+  /** The reader cancelled the sign-in dialog: forget the intent (AECI-2477). */
+  clearIntent(): void {
+    clearStackSaveIntent();
   }
 
   /** The toggle: save, or remove from every group. */

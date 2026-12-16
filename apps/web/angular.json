@@ -275,6 +275,12 @@
                 // raise this line, check that no resolver is imported statically in
                 // `app.routes.ts` again. The zod check above passed: the chunk with
                 // `ZodBase64URL` is not named in `index.csr.html`.
+                //
+                // AECI-2477 (2026-12-15) needs no raise. `ng build` measured
+                // 799.08 kB at `25df36f4` and 802.00 kB with this change. The growth
+                // is the eager sign-in dialog trigger, service and host in the app
+                // shell and header. The dialog, the form and Supabase load on the
+                // first open: their chunk is not named in `index.csr.html`.
                 {
                   "type": "initial",
                   "maximumWarning": "500kB",

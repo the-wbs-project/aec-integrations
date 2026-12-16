@@ -231,9 +231,11 @@ Q34). There is no write block, and nothing is refused because a Terms version is
 exists: the tick box at `/auth/terms`, shown only at the first sign-in after a version that
 reduces rights (counsel Q63, ruling 53, 2026-11-19, step 6).
 
-1. **The line.** `/auth/login` always shows one line beside the sign-in buttons: "By signing in,
-   you agree to our Terms of Service and Privacy Policy." Both names link to `/legal/terms` and
-   `/legal/privacy`. The text is `SIGN_IN_TERMS_LINE` (`packages/shared/src/api/agreements.ts`).
+1. **The line.** `/auth/login` and the sign-in dialog (§3.1d) always show one line beside the
+   sign-in buttons: "By signing in, you agree to our Terms of Service and Privacy Policy." Both
+   names link to `/legal/terms` and `/legal/privacy`. The text is `SIGN_IN_TERMS_LINE`
+   (`packages/shared/src/api/agreements.ts`). Both render it from one template,
+   `apps/web/src/app/auth/sign-in-form.html`, and both specs pin it to the constant.
 2. **The write.** `POST /api/auth/profile/ensure` (seam #1 above) records the acceptance once
    the profile exists, through `recordSignInTermsAcceptance` (`lib/reader-legal-acceptance.ts`).
    It writes one `terms_acceptances` row (`DATABASE_SCHEMA.md` §8.6k) and its `terms.accepted`
@@ -285,8 +287,8 @@ The `GET /api/account` self-heal does not record an acceptance. Only a completed
 
 ### 3.1c Sign-in methods (AECI-2251, AECI-2252)
 
-`/auth/login` offers four ways in, in this order: Microsoft, LinkedIn, Google, then an emailed magic
-link. All four end at the same `/auth/callback` exchange, the same profile ensure (§3.1a) and the same
+`/auth/login` and the sign-in dialog (§3.1d) offer four ways in, in this order: Microsoft, LinkedIn,
+Google, then an emailed magic link. All four end at the same `/auth/callback` exchange, the same profile ensure (§3.1a) and the same
 Terms acceptance (§3.1b). The Supabase provider ids are `azure`, `linkedin_oidc` and `google`.
 
 1. **The callback `method` word.** The login page puts `method=google|microsoft|linkedin` on the
@@ -320,6 +322,26 @@ Terms acceptance (§3.1b). The Supabase provider ids are `azure`, `linkedin_oidc
      trusted by Chris's ruling of 2026-12-07; this is a named residual risk (ADR 0061).
    - **A login planted before the account was confirmed** survives the confirmation. The seat-grant
      sign-in check (§3.2, AECI-2405) catches it. Readers are not covered yet.
+
+### 3.1d The sign-in dialog and the sign-in page (AECI-2477)
+
+Every in-page sign-in prompt opens a dialog over the page the reader is on. `/auth/login` stays.
+
+1. **Which prompts open the dialog.** The header and mobile-menu "Sign in", the product page's
+   "Sign in to review", and the signed-out "Add to my stack". Each is a plain `href` to
+   `/auth/login?return=<path>` with the `aecSignInDialogTrigger` directive, so with no script,
+   before hydration, on a modified click or on an `/auth/*` page the link is followed.
+2. **What stays on the page.** Direct visits, emailed links and their `/auth/callback` errors,
+   the silent resume (AECI-954), the SSR anon gate, the guard and resolver redirects
+   (`login-redirect.ts`), `/account` "Sign in again", the review form's expired-session prompt,
+   the claim offer, the seat invite and the `/auth/terms` 401 path.
+3. **The same sign-in.** The dialog renders `SignInForm`, the page's form, with the trigger's
+   `?return=` narrowed by `safeReturnPath`. Every method still ends at `/auth/callback`, so the
+   profile ensure, the Terms acceptance and box (§3.1b) and `/welcome` run unchanged.
+4. **Cache.** The server renders only the links, the same as before. The dialog is `@defer`-loaded
+   on first open by `SignInDialogHost` in the app shell, so cached HTML stays visitor-neutral.
+5. **Intent.** "Add to my stack" records its save intent on the press and clears it when the dialog
+   closes before any method started (`docs/MY_STACK_SPEC.md` §6).
 
 ### 3.2 Role exclusivity & the vendor grant
 

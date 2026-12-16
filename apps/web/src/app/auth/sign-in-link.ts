@@ -18,7 +18,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map } from 'rxjs';
 
-import { signInQueryParams } from './return-path';
+import { signInHref, signInQueryParams } from './return-path';
 
 export function injectSignInQueryParams(): Signal<Record<string, string>> {
   const router = inject(Router);
@@ -31,6 +31,16 @@ export function injectSignInQueryParams(): Signal<Record<string, string>> {
     { initialValue: router.url },
   );
   return computed(() => signInQueryParams(isBrowser ? url() : pathOnly(url())));
+}
+
+/**
+ * The same return address as a plain `/auth/login?return=…` href (AECI-2477), for a
+ * "Sign in" link that opens the sign-in dialog. Same cache rule: the server renders
+ * the path alone.
+ */
+export function injectSignInHref(): Signal<string> {
+  const params = injectSignInQueryParams();
+  return computed(() => signInHref(params()['return'] ?? null));
 }
 
 /** `url` without its query string or fragment. */
