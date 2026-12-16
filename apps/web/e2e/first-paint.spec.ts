@@ -573,3 +573,80 @@ test.describe('the header does not move while the page streams in (AECI-2006)', 
     });
   }
 });
+
+/**
+ * AECI-2511. A slow connection paints the server HTML in parts. Where the stream
+ * breaks depends on how the gzip stream splits, so the AECI-2006 test above only
+ * catches a break between the nav and the account block when the byte counts
+ * line up. This test makes the break itself: it serves `/` cut off just after
+ * the inline nav, and again just inside the account block, and the row must lay
+ * out as it does with the whole page. Scripts are off and the full stylesheet is
+ * blocked in every run, so only the cut differs: the critical CSS is what a slow
+ * visitor paints with.
+ */
+const HEADER_ROW_PARTS = {
+  wordmark: 'aec-site-header aec-brand-logo',
+  search: 'aec-site-header aec-search-autocomplete',
+  nav: 'aec-site-header nav[aria-label="Primary"]',
+} as const;
+
+async function headerRow(
+  browser: Browser,
+  baseURL: string,
+  width: number,
+  body: string | null,
+): Promise<Record<string, string>> {
+  const context = await browser.newContext({
+    viewport: { width, height: 900 },
+    javaScriptEnabled: false,
+  });
+  const page = await context.newPage();
+  await page.route(STYLESHEET, (route) => route.abort());
+  if (body !== null) {
+    await page.route(
+      (url) => url.pathname === '/',
+      (route) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body }),
+    );
+  }
+  await page.goto(`${baseURL}/`, { waitUntil: 'load' });
+  // A cut page is too short to scroll, and a classic scrollbar narrows the row by
+  // 15px. Every run keeps one, so only the cut differs.
+  await page.addStyleTag({ content: 'html { overflow-y: scroll; }' });
+  await page.evaluate(() => document.fonts.ready);
+  const boxes: Record<string, string> = {};
+  for (const [name, selector] of Object.entries(HEADER_ROW_PARTS)) {
+    const box = await page.locator(selector).first().boundingBox();
+    boxes[name] = box
+      ? [box.x, box.y, box.width, box.height].map((n) => Math.round(n)).join(',')
+      : 'missing';
+  }
+  await context.close();
+  return boxes;
+}
+
+test.describe('the header row lays out the same before the account block arrives (AECI-2511)', () => {
+  for (const width of [1440, 1280, 1024]) {
+    test(`/ at ${width}px`, async ({ browser, baseURL, request }) => {
+      const html = await (await request.get('/')).text();
+      const navAt = html.indexOf('aria-label="Primary"');
+      expect(navAt, 'the server HTML has the inline nav').toBeGreaterThan(0);
+      const afterNav = html.indexOf('</nav>', navAt) + '</nav>'.length;
+      const accountOpen = html.indexOf('<div', afterNav);
+      const accountTag = html.slice(accountOpen, html.indexOf('>', accountOpen) + 1);
+      expect(accountTag, 'the account block follows the nav').toContain('md:flex');
+      const insideAccount = accountOpen + accountTag.length;
+
+      const whole = await headerRow(browser, baseURL!, width, null);
+      expect(whole['nav'], 'the inline nav renders').not.toBe('missing');
+      const cutAfterNav = await headerRow(browser, baseURL!, width, html.slice(0, afterNav));
+      const cutInsideAccount = await headerRow(
+        browser,
+        baseURL!,
+        width,
+        html.slice(0, insideAccount),
+      );
+      expect(cutAfterNav, 'the row, cut after the nav').toEqual(whole);
+      expect(cutInsideAccount, 'the row, cut inside the account block').toEqual(whole);
+    });
+  }
+});
