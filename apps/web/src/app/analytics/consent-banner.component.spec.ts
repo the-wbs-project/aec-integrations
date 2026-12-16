@@ -10,7 +10,7 @@ import { Router, provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConsentService, type ConsentState } from './consent';
-import { ConsentBanner, bannerHeldOn, fontsSettled } from './consent-banner';
+import { ConsentBanner, bannerHeldOn, fontsSettled, keepClearOfBanner } from './consent-banner';
 
 @Component({ template: '' })
 class Blank {}
@@ -153,6 +153,98 @@ describe('ConsentBanner', () => {
       await hydrate(fixture);
       fixture.destroy();
       expect(root.hasAttribute('data-consent-reserve')).toBe(false);
+    });
+
+    // AECI-1819: Chrome skips the margin when the focused control is already in the
+    // viewport, or when a blurred field's error pushes it down after the focus scroll.
+    describe('keepClearOfBanner', () => {
+      let host: HTMLElement;
+      let scrollBy: { mock: { calls: unknown[][] } };
+      beforeEach(() => {
+        host = document.createElement('div');
+        document.body.appendChild(host);
+        scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => undefined);
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(640);
+        root.style.setProperty('--aec-consent-reserve', '200px');
+      });
+      afterEach(() => host.remove());
+
+      /** A focused input whose box spans `top` to `bottom` in the viewport. */
+      function focusable(top: number, bottom: number, parent: HTMLElement = host) {
+        const input = document.createElement('input');
+        input.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+        parent.appendChild(input);
+        input.focus();
+        return input;
+      }
+
+      // 640 viewport, 200 reserve and an 8px gap leave 432px above the banner.
+      it('scrolls the window just far enough to clear the banner', () => {
+        const input = focusable(400, 450);
+        keepClearOfBanner(input, document);
+        expect(scrollBy).toHaveBeenCalledWith({ top: 18, behavior: 'instant' });
+      });
+
+      it('never scrolls the top of the control above its scroll-margin-top', () => {
+        const input = focusable(90, 450);
+        input.style.scrollMarginTop = '80px';
+        keepClearOfBanner(input, document);
+        expect(scrollBy).toHaveBeenCalledWith({ top: 10, behavior: 'instant' });
+      });
+
+      it('leaves a region taller than the clear space alone, such as main after the skip link', () => {
+        keepClearOfBanner(focusable(10, 500), document);
+        expect(scrollBy).not.toHaveBeenCalled();
+      });
+
+      it('moves nothing when the control is already clear', () => {
+        keepClearOfBanner(focusable(300, 420), document);
+        expect(scrollBy).not.toHaveBeenCalled();
+      });
+
+      it('moves nothing when no reserve is published', () => {
+        root.style.removeProperty('--aec-consent-reserve');
+        keepClearOfBanner(focusable(400, 450), document);
+        expect(scrollBy).not.toHaveBeenCalled();
+      });
+
+      it('leaves a control that no longer has focus alone', () => {
+        const input = focusable(400, 450);
+        input.blur();
+        keepClearOfBanner(input, document);
+        expect(scrollBy).not.toHaveBeenCalled();
+      });
+
+      it('leaves a modal, the CDK overlay and the banner itself alone', () => {
+        const modal = document.createElement('div');
+        modal.setAttribute('aria-modal', 'true');
+        const overlay = document.createElement('div');
+        overlay.className = 'cdk-overlay-container';
+        const banner = document.createElement('aec-consent-banner');
+        for (const box of [modal, overlay, banner]) {
+          host.appendChild(box);
+          keepClearOfBanner(focusable(400, 450, box), document);
+        }
+        expect(scrollBy).not.toHaveBeenCalled();
+      });
+
+      it('runs on focus while the banner shows, and not once the visitor decides', async () => {
+        withLayout();
+        const { fixture, el } = create('unknown');
+        await hydrate(fixture);
+        // The banner publishes its own reserve, 120px here, so 512px stay clear above it.
+        focusable(500, 540);
+        expect(scrollBy).toHaveBeenCalledTimes(1);
+
+        (el.querySelector('#consent-accept') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        await settle();
+        const calls = scrollBy.mock.calls.length;
+        root.style.setProperty('--aec-consent-reserve', '200px');
+        focusable(500, 540);
+        expect(scrollBy).toHaveBeenCalledTimes(calls);
+      });
     });
   });
 
