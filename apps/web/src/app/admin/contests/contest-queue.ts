@@ -8,6 +8,7 @@ import {
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -30,6 +31,12 @@ import {
   contestStatusLabel,
 } from '../../vendor/components/vendor-contest-labels';
 import { AdminSummaryStore } from '../admin-summary.store';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { CONSOLE_FILTER } from '../console/console-filter';
 import { CONSOLE_LABEL_CLASS, CONSOLE_TABLE } from '../console/console-table';
 import { AdminDangerAction } from '../console/danger-action';
@@ -103,14 +110,24 @@ const QUEUE_PAGE_SIZE = 100;
  * ── THE TABLE (AECI-2102, mock-up 14) ───────────────────────────────────────
  * One console table row per change request: the integration, the field, who
  * filed it, when, and its status. The values, the reason, the appeal and the
- * decision sit in the row's expanded detail. After a decision removes a row,
- * focus moves to the disclosure of the row that took its place, or to the queue
- * heading when none is left. A failed decision moves focus to the row's alert.
+ * decision openers sit in the row's expanded detail.
+ *
+ * ── THE DIALOG (AECI-2549) ──────────────────────────────────────────────────
+ * Accept, Decline and the two appeal answers open in the section's one
+ * `AdminFormDialog` (`DESIGN.md` "The Detached-Form Rule"), outside the rows, so
+ * a reload cannot destroy it mid-write. Decline is the shared danger form in its
+ * `embedded` mode. The dialog keeps a snapshot of its row until `(closed)`. A
+ * refusal stays in the dialog and focuses its alert. Once a decision closes the
+ * dialog, the page's region announces, the row goes, and focus moves to the
+ * disclosure of the row that took its place, or to the queue heading when none is
+ * left. A lost race closes the dialog and reloads the list.
  */
 @Component({
   selector: 'aec-contest-queue',
   imports: [
     AdminDangerAction,
+    AdminDialogBody,
+    AdminFormDialog,
     AdminPairRights,
     AdminDisclosureButton,
     AecButton,
@@ -129,6 +146,8 @@ export class ContestQueue {
   private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
 
   protected readonly t = CONSOLE_TABLE;
   protected readonly f = CONSOLE_FILTER;
@@ -209,11 +228,31 @@ export class ContestQueue {
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
 
-  /** Id of the contest whose decision is in flight (disables its buttons). */
+  /** Id of the contest whose decision is in flight. The dialog cannot close meanwhile. */
   protected readonly pendingActionId = signal<string | null>(null);
-  /** The contest and decision whose form is open, one at a time. */
-  protected readonly formOpenId = signal<string | null>(null);
-  protected readonly formMode = signal<ContestDecision | null>(null);
+  /** The row and decision the dialog shows. A snapshot, kept until `(closed)`, so the
+   *  dialog's content does not vanish while it closes. */
+  protected readonly dialogFor = signal<{
+    readonly row: AdminContest;
+    readonly mode: ContestDecision | ContestProtestDecision;
+  } | null>(null);
+  /** The contest a decision removed, dropped once the dialog has closed. */
+  private decidedId: string | null = null;
+  /** The dialog's title, by the decision it records. */
+  protected readonly dialogTitle = computed(() => {
+    switch (this.dialogFor()?.mode) {
+      case 'accept':
+        return $localize`:@@admin.contests.dialog.accept:Accept the change request`;
+      case 'decline':
+        return $localize`:@@admin.contests.dialog.decline:Decline the change request`;
+      case 'uphold':
+        return $localize`:@@admin.contests.dialog.uphold:Agree with the submitter`;
+      case 'reject':
+        return $localize`:@@admin.contests.dialog.reject:Agree with the owner`;
+      default:
+        return '';
+    }
+  });
   /** The decision note. Shown to the submitting vendor, and on accept also copied
    *  into the Linear issue. */
   protected readonly formText = signal('');
@@ -249,11 +288,10 @@ export class ContestQueue {
   protected readonly sourceForcedId = signal<string | null>(null);
   /** Why the source field is refused: empty, or not an https link. */
   protected readonly sourceProblem = signal<'missing' | 'invalid' | null>(null);
-  /** Id and message of the contest whose last decision failed (inline alert). */
-  protected readonly failedActionId = signal<string | null>(null);
-  protected readonly failedActionMessage = signal('');
-  /** The one polite live region. Rows vanish on success, so the outcome is
-   *  announced here, and it stays visible so a sighted operator sees it too. */
+  /** The dialog's refusal for the last decision, shown inside it. */
+  protected readonly formError = signal<string | null>(null);
+  /** The page's one polite live region. Rows vanish on success, so the outcome is
+   *  announced here once the dialog has closed. */
   protected readonly liveMessage = signal('');
 
   protected readonly statusFilter = signal<ContestStatus>('open');
@@ -332,29 +370,24 @@ export class ContestQueue {
   protected setStatus(status: ContestStatus): void {
     if (this.statusFilter() === status) return;
     this.statusFilter.set(status);
-    this.closeForm();
     void this.load();
   }
 
   protected setView(view: 'contests' | 'protests'): void {
     if (this.view() === view) return;
     this.view.set(view);
-    this.closeForm();
-    this.closeProtestForm();
     void this.load();
   }
 
   protected setProtestFilter(status: ContestProtestStatus): void {
     if (this.protestFilter() === status) return;
     this.protestFilter.set(status);
-    this.closeProtestForm();
     void this.load();
   }
 
   protected setRoute(route: ContestRoute): void {
     if (this.routeFilter() === route) return;
     this.routeFilter.set(route);
-    this.closeForm();
     void this.load();
   }
 
@@ -463,57 +496,61 @@ export class ContestQueue {
     return c.accept_source_required || this.sourceForcedId() === c.id;
   }
 
-  protected openForm(id: string, mode: ContestDecision): void {
-    this.failedActionId.set(null);
-    this.noteMissing.set(false);
-    this.formText.set('');
-    this.internalNote.set('');
-    this.sourceUrl.set('');
-    this.sourceProblem.set(null);
-    this.formMode.set(mode);
-    this.formOpenId.set(id);
-    // The opener disables itself, so move focus into the form it opened. Only
-    // Accept opens here: Decline is the danger form, which focuses its own field.
-    this.focusAfterRender(`contest-note-${id}`);
+  /**
+   * A row's opener: open the dialog on this decision. Runs in the click handler,
+   * never an effect (NG0602). The dialog opens on its title.
+   */
+  protected openDialog(row: AdminContest, mode: ContestDecision | ContestProtestDecision): void {
+    if (this.pendingActionId()) return;
+    this.resetForm();
+    this.decidedId = null;
+    this.dialogFor.set({ row, mode });
+    this.dialog().open();
   }
 
-  /** The decline form opened or closed (its opener, Cancel or Escape). It shares
-   *  the one-form-at-a-time state with Accept. The danger form starts each open
-   *  clean, focuses its own field and ignores a close while the request runs. */
-  protected onDeclineOpen(id: string, open: boolean): void {
-    if (open) {
-      this.closeForm();
-      this.failedActionId.set(null);
-      this.formMode.set('decline');
-      this.formOpenId.set(id);
-    } else if (this.formOpenId() === id && this.formMode() === 'decline') {
-      this.closeForm();
+  /** The id of a row's opener for a decision. */
+  protected openerId(id: string, mode: ContestDecision | ContestProtestDecision): string {
+    return mode === 'accept' || mode === 'decline'
+      ? `contest-${id}-${mode}-open`
+      : `contest-${id}-protest-${mode}-open`;
+  }
+
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). The region
+   * announces, a decided row goes and focus moves by the queues' one rule. After a
+   * lost race the list reloads first. A Cancel leaves focus on the opener, which
+   * the CDK restores.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const open = this.dialogFor();
+    const decided = this.decidedId;
+    this.decidedId = null;
+    this.dialogFor.set(null);
+    this.resetForm();
+    if (result.message) this.liveMessage.set(result.message);
+    if (decided) {
+      this.removeRow(decided);
+      return;
     }
+    if (result.reload) await this.load();
+    if (!open) return;
+    const id = open.row.id;
+    // A stale accept comes back with Accept disabled, so focus goes to Decline.
+    const opener =
+      open.mode === 'accept' ? `contest-${id}-decline-open` : this.openerId(id, open.mode);
+    this.refocus([opener, 'admin-contests-heading']);
   }
 
-  /** Decline is blocked while this row's accept form is open or its request runs,
-   *  as the opener was before. Its own open form keeps the opener live. */
-  protected declineBlocked(id: string): boolean {
-    if (this.formOpenId() === id && this.formMode() === 'decline') return false;
-    return this.pendingActionId() === id || this.formOpenId() === id;
-  }
-
-  /** Cancel or Escape in the accept form: close it and return focus to its opener. */
-  protected dismissForm(id: string): void {
-    if (this.pendingActionId() === id) return;
-    const mode = this.formMode();
-    this.closeForm();
-    if (mode) this.focusAfterRender(`contest-${id}-${mode}-open`);
-  }
-
-  protected closeForm(): void {
-    this.formOpenId.set(null);
-    this.formMode.set(null);
+  /** Every dialog opens on a clean form. */
+  private resetForm(): void {
+    this.formError.set(null);
     this.formText.set('');
     this.internalNote.set('');
     this.noteMissing.set(false);
     this.sourceUrl.set('');
     this.sourceProblem.set(null);
+    this.protestNote.set('');
+    this.protestNoteMissing.set(false);
   }
 
   protected onSourceInput(event: Event): void {
@@ -559,22 +596,22 @@ export class ContestQueue {
       ...(sourceUrl ? { sourceUrl } : {}),
     };
     const wasCounted = !!row && this.isActionable(row);
-    this.failedActionId.set(null);
+    // The danger form's contract: clear the error and go busy, both synchronously.
+    this.formError.set(null);
     this.pendingActionId.set(id);
     try {
       await this.api.decide(id, input);
-      this.closeForm();
-      this.removeRow(id);
       if (wasCounted) this.summaryStore.decrement('contests');
-      this.liveMessage.set(
+      this.decidedId = id;
+      this.pendingActionId.set(null);
+      this.dialog().finish(
         decision === 'accept'
           ? $localize`:@@admin.contests.announce.accepted2:Contest accepted. A review issue is being filed in Linear.`
           : $localize`:@@admin.contests.announce.declined:Contest declined. The vendor that filed it can see your note.`,
       );
     } catch (err) {
-      this.handleDecisionError(id, err);
-    } finally {
       this.pendingActionId.set(null);
+      this.handleDecisionError(id, decision, err);
     }
   }
 
@@ -583,13 +620,9 @@ export class ContestQueue {
    * row shows the state that won. `409 CONTEST_ROUTED_TO_OWNER`: the owner decides
    * this row. Anything else is a retryable failure.
    */
-  private handleDecisionError(id: string, err: unknown): void {
+  private handleDecisionError(id: string, decision: ContestDecision, err: unknown): void {
     const code = apiErrorCode(err);
-    if (
-      code === 'VALIDATION_FAILED' &&
-      apiErrorField(err) === 'note' &&
-      this.formMode() === 'accept'
-    ) {
+    if (code === 'VALIDATION_FAILED' && apiErrorField(err) === 'note' && decision === 'accept') {
       // AECI-1191: the row was claimed after the list loaded, so the accept now
       // changes a vendor-held value. Keep the form open and ask for the note.
       this.noteForcedId.set(id);
@@ -599,7 +632,7 @@ export class ContestQueue {
     if (
       code === 'VALIDATION_FAILED' &&
       apiErrorField(err) === 'sourceUrl' &&
-      this.formMode() === 'accept'
+      decision === 'accept'
     ) {
       // AECI-1628: the row was claimed after the list loaded, so the accept is now
       // recorded as AECi's correction. Keep the form open and ask for the source.
@@ -608,48 +641,57 @@ export class ContestQueue {
       return;
     }
     if (code === 'CONTEST_NOT_OPEN') {
-      this.closeForm();
-      this.liveMessage.set(
+      this.dialog().finish(
         $localize`:@@admin.contests.announce.alreadyDecided:Already decided. That contest was closed before your decision reached it, so the list has been reloaded.`,
+        { reload: true },
       );
-      void this.load();
       return;
     }
-    this.failedActionId.set(id);
     if (code === 'CONTEST_VALUE_STALE') {
       // The value moved since this list loaded. Reload so the row shows the live
       // value and the stale note, and say why nothing changed.
-      this.closeForm();
-      this.liveMessage.set(
+      this.dialog().finish(
         $localize`:@@admin.contests.announce.stale:Not accepted. The value on the integration changed after this contest was filed, so accepting would overwrite it. The list has been reloaded to show the current value.`,
+        { reload: true },
       );
-      void this.load();
       return;
     }
     if (code === 'FIELD_LOCKED_BY_AECI') {
       // AECI-1237 (§11d.5): the field carries an AECi lock. Accepting would write
       // the column the lock holds, so the lock is lifted first, on the vendor page.
-      this.failedActionMessage.set(
+      this.fail(
+        id,
+        decision,
         $localize`:@@admin.contests.action.locked:This field carries an AEC Integrations lock. Lift it under Field corrections on the vendor page, then decide again. Nothing was changed.`,
       );
-      this.focusAfterRender(`contest-${id}-failed`);
       return;
     }
     if (code === 'CONTEST_ROUTED_TO_OWNER') {
-      this.failedActionMessage.set(
+      this.fail(
+        id,
+        decision,
         $localize`:@@admin.contests.action.routedToOwner:The integration's owner decides this contest, not AEC Integrations. Nothing was changed.`,
       );
-      this.focusAfterRender(`contest-${id}-failed`);
       return;
     }
-    this.failedActionMessage.set(
+    this.fail(
+      id,
+      decision,
       $localize`:@@admin.contests.action.failed:Something went wrong. Please try again.`,
     );
-    this.focusAfterRender(`contest-${id}-failed`);
   }
 
-  /** Focus an element by id once the next render lands. A failed decision uses it:
-   *  the disabled button dropped focus, so it moves to the alert. */
+  /**
+   * Show a refusal in the open dialog. The danger form (Decline) focuses its own
+   * alert. The accept form's alert takes focus here: the disabled confirm dropped it.
+   * The dialog renders in the CDK overlay, so the id is looked up on the document.
+   */
+  private fail(id: string, decision: ContestDecision, message: string): void {
+    this.formError.set(message);
+    if (decision === 'accept') this.focusAfterRender(`contest-${id}-failed`);
+  }
+
+  /** Focus an element by id once the next render lands. */
   private focusAfterRender(elementId: string): void {
     afterNextRender(
       { write: () => this.document.getElementById(elementId)?.focus() },
@@ -669,8 +711,6 @@ export class ContestQueue {
 
   // ── Protests (AECI-1009) ─────────────────────────────────────────────────
 
-  protected readonly protestFormOpenId = signal<string | null>(null);
-  protected readonly protestMode = signal<ContestProtestDecision | null>(null);
   protected readonly protestNote = signal('');
   protected readonly protestNoteMissing = signal(false);
 
@@ -686,31 +726,6 @@ export class ContestQueue {
     );
   }
 
-  protected openProtestForm(id: string, mode: ContestProtestDecision): void {
-    this.failedActionId.set(null);
-    this.protestNote.set('');
-    this.protestNoteMissing.set(false);
-    this.protestMode.set(mode);
-    this.protestFormOpenId.set(id);
-    // The opener disables itself, so move focus into the form it opened.
-    this.focusAfterRender(`protest-note-${id}`);
-  }
-
-  /** Cancel or Escape in the appeal form: close it and return focus to its opener. */
-  protected dismissProtestForm(id: string): void {
-    if (this.pendingActionId() === id) return;
-    const mode = this.protestMode();
-    this.closeProtestForm();
-    if (mode) this.focusAfterRender(`contest-${id}-protest-${mode}-open`);
-  }
-
-  protected closeProtestForm(): void {
-    this.protestFormOpenId.set(null);
-    this.protestMode.set(null);
-    this.protestNote.set('');
-    this.protestNoteMissing.set(false);
-  }
-
   protected onProtestNote(event: Event): void {
     this.protestNote.set((event.target as HTMLTextAreaElement).value);
     if (this.protestNoteMissing()) this.protestNoteMissing.set(false);
@@ -723,34 +738,31 @@ export class ContestQueue {
       this.protestNoteMissing.set(true);
       return;
     }
-    this.failedActionId.set(null);
+    this.formError.set(null);
     this.pendingActionId.set(id);
     try {
       await this.api.decideProtest(id, { decision, note });
-      this.closeProtestForm();
-      this.removeRow(id);
       this.summaryStore.decrement('contests');
-      this.liveMessage.set(
+      this.decidedId = id;
+      this.pendingActionId.set(null);
+      this.dialog().finish(
         decision === 'uphold'
           ? $localize`:@@admin.contests.protest.announce.upheld:Recorded: AEC Integrations agrees with the submitter. Both vendors can see your note. The listing did not change.`
           : $localize`:@@admin.contests.protest.announce.rejected:Recorded: AEC Integrations agrees with the owner. Both vendors can see your note, and the submitter cannot contest this field again for 90 days unless its value changes.`,
       );
     } catch (err) {
+      this.pendingActionId.set(null);
       if (apiErrorCode(err) === 'PROTEST_NOT_OPEN') {
-        this.closeProtestForm();
-        this.liveMessage.set(
+        this.dialog().finish(
           $localize`:@@admin.contests.protest.announce.notOpen:Already decided or withdrawn. The list has been reloaded.`,
+          { reload: true },
         );
-        void this.load();
       } else {
-        this.failedActionId.set(id);
-        this.failedActionMessage.set(
+        this.formError.set(
           $localize`:@@admin.contests.protest.failed:Something went wrong. Please try again.`,
         );
         this.focusAfterRender(`contest-${id}-protest-failed`);
       }
-    } finally {
-      this.pendingActionId.set(null);
     }
   }
 
