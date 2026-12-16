@@ -595,8 +595,9 @@ function emptyDraft(): Draft {
                           </button>
                         }
                         <button
+                          aecButton
+                          variant="ghost"
                           type="button"
-                          [class]="quietActionClass + ' cursor-pointer'"
                           [disabled]="saving()"
                           (click)="onKeepOwnModule()"
                           data-testid="create-own-module-keep"
@@ -640,8 +641,9 @@ function emptyDraft(): Draft {
                           {{ usePlatformLabel(prompt.platform.name) }}
                         </button>
                         <button
+                          aecButton
+                          variant="ghost"
                           type="button"
-                          [class]="quietActionClass + ' cursor-pointer'"
                           [disabled]="saving()"
                           (click)="onKeepOtherModule()"
                           data-testid="create-other-module-keep"
