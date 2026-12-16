@@ -236,6 +236,38 @@ and neither feeds a dashboard. PostHog stays the alerting and metrics plane (ADR
 - **Most reads carry no region.** Drizzle reads through `.raw()`, which returns no `meta`, so `sql_duration_ms` and `served_by_region` appear on the finish line for `run`, `all` and `batch` only. Traces carry them for every call.
 - **Unknown.** We have not seen a stalled request in traces yet. We do not know whether a cancelled request keeps its spans or its console lines. Check this at the next stall.
 
+### Not a pipe: Workers Issues trial on staging (AECI-1172, 2026-12-16)
+
+Cloudflare Workers Issues groups a Worker's failures into issues: uncaught exceptions, failed
+invocations, 5xx responses and logged stack traces. Each issue keeps its occurrences, with the
+stack trace, nearby logs and traces, the Worker version and request details. It needs no SDK.
+Source: [Workers Issues](https://developers.cloudflare.com/workers/observability/issues/), open
+beta, free during the beta.
+
+The trial asks one question. Does it catch errors that PostHog misses? PostHog alerts run hourly
+and only on metrics we emit, so a new exception class can go unseen until it moves one.
+
+|             |                                                                                                                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source      | `observability.issues.enabled: true` in the `staging` block of `apps/api/wrangler.jsonc` and `apps/web/wrangler.jsonc`. Needs wrangler 4.134 or later; we run 4.170 |
+| Tiers       | Staging only. Local dev, demo and production carry no `issues` key. `apps/web/src/workers-issues-trial.spec.ts` pins this                                      |
+| Retention   | Occurrence details 7 days. An issue's summary stays listed after its occurrences expire                                                                         |
+| Read with   | The Issues page of Workers Observability in the dashboard, for `aeci-api-staging` and `aeci-web-staging`. It sees only traffic after the deploy that switched it on |
+| Runs        | Two weeks from the first staging deploy that carries the key, then a findings table on AECI-1172                                                                |
+
+- **Read-only. No alert channel.** Add no automation, webhook or notification in the Issues
+  dashboard. PostHog stays the only alerting plane (ADR 0024). This is the trial's constraint.
+- **For each issue, record whether PostHog already surfaced it.** Check the PostHog Logs explorer,
+  error tracking and the committed alerts in the dev project (525793), where staging reports.
+- **Staging traffic is internal.** Staging sits behind Cloudflare Access, so every request is an
+  operator or a CI service token (`docs/access.md`). The trial therefore holds no visitor data.
+- **Production is a separate decision.** We have not checked which request details an occurrence
+  stores. If it keeps the raw IP headers that `invocation_logs` stores, turning Issues on in
+  production would break the Privacy Policy's "Debugging record". Check that first
+  (`docs/LEGAL_IMPACT_REVIEW.md` §3).
+- **Ending the trial.** Either delete the key from both staging blocks and the spec, or file the
+  ADR 0024 amendment issue that the findings support. A deploy without the key turns Issues off.
+
 ### Not a pipe: on-demand profiling of a deployed Worker (2026-11-24)
 
 Cloudflare can capture a CPU or heap profile of a deployed Worker on request. Use it when a
