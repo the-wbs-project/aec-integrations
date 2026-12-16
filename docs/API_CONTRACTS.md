@@ -2429,7 +2429,7 @@ export type PageViewPayload = z.infer<typeof PageViewPayloadSchema>;
 
 **The write goes through a queue (AECI-2260).** The request path does no D1 I/O. In `ctx.waitUntil()` it computes everything that needs the raw request: the classifications, the UA hash, the dedupe keys, the Turnstile siteverify, the session's verified user id and the raw envelope. Then it puts one message on `PAGE_VIEW_QUEUE` (`aeci-page-view-ingest-{env}`). The consumer, `apps/api/src/lib/page-view-ingest.ts`, takes up to 25 messages at a time with one consumer running. For each batch it does one dedupe probe, the entity, pair, session and owner reads (memoised per batch) and every insert in one `db.batch`, then the raw envelope. A failed batch commits nothing and is retried with backoff: 10 s doubling to 5 minutes, 20 retries. After that it goes to `aeci-page-view-ingest-dlq-{env}`, where it is kept for a replay. A row's `created_at` is the capture time carried in the message, never the insert time. A privacy-signal message is minimised before it is queued: its row arrives with every raw input already NULL, and it carries no envelope, no `ref_token`, no user id and an hour-rounded capture time. The one D1 read left on the request path is the role read for a signed-in privacy request, so that its message carries only the two role flags. With no queue bound (unit tests), or when the send fails, the same consumer code runs inline on a one-message batch.
 
-**Enrichment** (DATABASE_SCHEMA §9.1 columns): `cf_country`, `cf_colo`, `cf_asn`, `cf_as_organization`, `cf_bot_score`, `cf_verified_bot_category` from Cloudflare request context; `cf_ray` from the eyeball request's `cf-ray` header (AECI-1301); `user_agent_hash` = SHA-256 of the `User-Agent` (the raw UA is **never** stored); `locale` = the served locale (`en-US` today); and the entity columns resolved from `(entity_type, entity_id)` when the body sends them — `entity_id` is the entity's own UUID, existence-checked before storing so a stale/spoofed id becomes null rather than an FK error. **An `arrival` row with no `entity_type` is resolved from its `path` (AECI-1297).** The gateway writes arrivals on cache hits, where no resolver runs, so it sends only `{ route, path }`. The API parses `path` with `parseLandingPath` (`@aeci/shared`) and does one slug lookup in `products`, `vendors` or the matching taxonomy table. An unknown slug stores null ids and keeps the row. There is no `slug_redirects` lookup, because a retired slug 301s and the gateway never writes a 301. A pair page resolves through the pair columns below. An explicit `entity_type` in the body still wins, and `spa` rows are unchanged. **No raw IP is ever persisted** in D1 or anywhere else (§14.2 privacy). The raw store described below holds the IP only as a monthly-keyed hash.
+**Enrichment** (DATABASE_SCHEMA §9.1 columns): `cf_country`, `cf_colo`, `cf_asn`, `cf_as_organization`, `cf_bot_score`, `cf_verified_bot_category` from Cloudflare request context; `cf_ray` from the eyeball request's `cf-ray` header (AECI-1301); `user_agent_hash` = SHA-256 of the `User-Agent` (the raw UA is **never** stored); `locale` = the served locale (`en-US` today); and the entity columns resolved from `(entity_type, entity_id)` when the body sends them — `entity_id` is the entity's own UUID, existence-checked before storing so a stale/spoofed id becomes null rather than an FK error. **An `arrival` row with no `entity_type` is resolved from its `path` (AECI-1297).** The gateway writes arrivals on cache hits, where no resolver runs, so it sends only `{ route, path }`. The API parses `path` with `parseLandingPath` (`@aeci/shared`) and does one slug lookup in `products`, `vendors` or the matching taxonomy table. An unknown slug stores null ids and keeps the row. There is no `slug_redirects` lookup, because a retired slug 301s and the gateway never writes a 301. A pair page resolves through the pair columns below. An explicit `entity_type` in the body still wins. **A `spa` row on `/products/<slug>` or `/vendors/<slug>` is resolved the same way (AECI-940, ruled 2026-12-16).** The browser tracker sends `{ route, navigation: 'spa' }` with `route` already the concrete path, so ingest parses it and does the same one slug lookup, memoised per distinct path per batch. Only products and vendors: a taxonomy page reached in-app stores no term, because the ruling covers product and profile views. SPA rows written before AECI-940 store no id; `scripts/ops/2026-12-spa-entity-backfill/` fills them. **No raw IP is ever persisted** in D1 or anywhere else (§14.2 privacy). The raw store described below holds the IP only as a monthly-keyed hash.
 
 **AECI-585 (`ADMIN_PANEL_SPEC.md` §7.3) widened what a row records**, and every part of it is write-time-only — nothing here is recoverable from a row that lacks it:
 
@@ -2451,7 +2451,7 @@ It is deliberately **not** a payload field and **not** a header. A client-settab
 
 - the row's `vendor_id` is that vendor, or
 - any `product_vendors` row (primary or not) ties that vendor to `product_id` or to either pair endpoint (`pair_product_a_id` / `pair_product_b_id`), or
-- the row stored no entity id, as with an SPA hop whose payload carries only `route` and `navigation`, and the concrete path is `/products/<slug>` or `/vendors/<slug>` for an entity that vendor owns.
+- the row stored no entity id and the concrete path is `/products/<slug>` or `/vendors/<slug>` for an entity that vendor owns. Until AECI-940 that was every SPA hop, whose payload carries only `route` and `navigation`. Since AECI-940 (ruled 2026-12-16) ingest resolves the SPA hop's id by the same slug, so the first two cases answer it with the same result.
 
 Every other case stores `false`: anonymous, any non-vendor role, a site admin, a `vendor_admin` whose `vendor_id` is NULL, an unverifiable token, and a D1 error. The AECI-689 expiry grace applies to this flag as it does to `is_operator`. The row is written either way, and the vendor id is never stored. Rows from before migration `0068` are `NULL`, read as not an owner visit, and are not backfilled. Signed-out self-visits cannot be detected. The read side is `NOT_OWNER_VISIT`, used by the vendor performance report and deliberately not by `NOT_INTERNAL`.
 
@@ -4251,12 +4251,14 @@ hide beside it. `rows` is then the window's counted views, a figure the vendor a
 operator gets the same table with exact counts and `small_sample: true` (a default pending Chris's
 ruling).
 
-**In-app navigation, as built.** Ingest names no product or vendor on an in-app (SPA) navigation:
-the browser beacon sends only the route, and `resolveEntity` in `page-view-ingest.ts` resolves the
-entity from the path for arrivals only. It does derive the pair ids from the path for every row.
-So `product_views` and `profile_views` count arrivals only, while `pair_views` counts arrivals and
-SPA hops. The operator payload says so with the operator-only `views_exclude_in_app_navigation`
-note. The fix is an ingest change and waits for Chris (`VENDOR_PERFORMANCE_SPEC.md` §4.4).
+**In-app navigation (ruled 2026-12-16).** `product_views` and `profile_views` count in-app (SPA)
+views as well as arrivals. The browser beacon sends only the route, which is the concrete path, and
+`resolveEntity` in `page-view-ingest.ts` resolves the product or vendor from it by slug, as it does
+for an arrival. Before AECI-940 it did that for arrivals only, so earlier SPA rows name no entity
+unless `scripts/ops/2026-12-spa-entity-backfill/` has run. `pair_views` always counted both. Both
+payloads carry `in_app_navigation_counted_from` with `params.since` when the window's previous
+period starts before `SPA_ENTITY_ATTRIBUTION_STARTS_AT`, a day set at deploy
+(`VENDOR_PERFORMANCE_SPEC.md` §4.4). `sources` still count arrivals only.
 
 **The two tables.** The summary returns the first `TABLE_FIRST_ROWS` (10) rows of each table by
 views. Each "Show 25 more" asks the table endpoint for `offset` = rows held and `limit` = 25.
@@ -4330,7 +4332,7 @@ operator.
 | `partial_failure` | `warn` | Gated. `params.section` |
 | `referrer_source_is_unverified` | `info` | Unconditional with a source breakdown. In the vendor subset by default, pending Chris's ruling |
 | `window_partly_measured` | `warn` | Gated. The window starts before `earliest_available_day`. `params.measured_from`, `params.measured_days`, `params.days` |
-| `views_exclude_in_app_navigation` | `info` | Operator only, unconditional. Product and profile views count arrivals only |
+| `in_app_navigation_counted_from` | `info` | Gated. Both floor modes. The window's previous period starts before in-app navigation counted toward product and profile views. `params.since`. Replaced the operator-only `views_exclude_in_app_navigation` (ruled 2026-12-16) |
 
 **Suggestions.** `PerformanceSuggestionSchema`, a union on `kind`. The three rules of
 `VENDOR_PERFORMANCE_SPEC.md` §5.2 item 6, from `apps/api/src/lib/vendor-performance-suggestions.ts`.

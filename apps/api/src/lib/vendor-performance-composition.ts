@@ -47,6 +47,7 @@ import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
 import {
   VIEW_DAY,
   entityRowsJoin,
+  inAppNavigationNote,
   measuredFromOf,
   readMeasurement,
   readScope,
@@ -205,11 +206,10 @@ export async function readVendorPerformanceComposition(
       'classification_is_heuristic',
       'Automation classes are a heuristic judgement about requests, not a verdict.',
     ),
-    note(
-      'views_exclude_in_app_navigation',
-      'Ingest names no product or vendor on an in-app navigation, so in-app rows here are integration pages only.',
-    ),
   ];
+  // This walk reads the current window only, so the seam is tested against its start.
+  const inApp = inAppNavigationNote(w.from);
+  if (inApp) notes.push(inApp);
   // Counts days with counted views, unlike `unclassified_days`, which counts calendar
   // days. The note says so, so the two are never read as one figure.
   if (totals.unclassified_day > 0) {

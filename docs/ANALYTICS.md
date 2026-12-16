@@ -1083,6 +1083,15 @@ re-hydrates the stored ranking (AECI-2379).
 classification backfill rebuilds each day it classifies. Between rebuilds, a late row and a new
 operator anchor reach the raw read first and the rollup the next night.
 
+**In-app navigation counts (AECI-940, ruled 2026-12-16).** From the AECI-940 deploy, an in-app
+(SPA) view of a product or vendor page carries its `product_id` or `vendor_id`, resolved at ingest
+by the slug in its path, as an arrival's is. Before it, ingest named the product on arrivals only,
+so this rollup, "Most viewed" and trending counted an in-app view of a product page for nobody.
+Pair-page views were never affected. Per-product counts therefore rise from the deploy day with no
+change in traffic, and `POST_LAUNCH_MONITORING.md` §3d dates it per tier. The SPA backfill in
+`scripts/ops/2026-12-spa-entity-backfill/` fills older rows. The nightly rebuild then picks them up
+for the last 32 days, and its README says how to rebuild older days.
+
 **What still reads raw.** The per-day series, the digest, the `/admin/traffic` panels and vendor
 performance (AECI-2262's later slices). Distinct visitors and the ASN and country filters stay live
 reads bounded to the window (Chris, 2026-11-29).

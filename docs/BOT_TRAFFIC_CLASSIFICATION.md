@@ -453,6 +453,7 @@ The full procedure is `docs/POST_LAUNCH_MONITORING.md` §3c. A rule input is any
 | 2026-11-23 | Deferred: whether `interacted` may outweigh a bot label set only by the `DATACENTER_ASNS` list (AECI-2013). It is read at day 14 of production capture. Until then the override never reads a stored `is_bot`, so those rows stay where they are. | Chris |
 | 2026-12-10 | Collect crawler purpose before the vendor Performance page is built, because purpose cannot be recovered for rows whose label merged the assistant fetchers (AECI-762, `tc-2026.12.1`). It applies from the deploy forward. | Chris |
 | 2026-12-14 | The Chrome 158 Mac residential-proxy crawler (hash `29474569`, AECI-2533) is challenged at the edge, not reclassified. Its HTTP/2, blank-referrer page requests get a Managed Challenge (`waf-rate-limits.md` §2d). Its rows that still arrive stay Unresolved, so the 2026-11-07 ruling and the classifier are unchanged. Approved straight to Managed Challenge, with no Log week. | Chris |
+| 2026-12-16 | In-app navigation counts toward product and profile views (AECI-940). Ingest now names the product or vendor on a `browser-spa` row from the slug in its path, as it does for an arrival. No class, signal or classifier input reads those columns, so nothing is reclassified and the version does not change. The readers that filter on the classes count those rows from the deploy forward, and the vendor Performance report dates the change with `in_app_navigation_counted_from`, which replaced the operator-only note. | Chris |
 
 ### 2.14 Source index
 

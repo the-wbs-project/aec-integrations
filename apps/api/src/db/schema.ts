@@ -4305,6 +4305,10 @@ export const pageViews = sqliteTable(
     path: text('path').notNull(),
     concretePath: text('concrete_path'),
 
+    // The product or vendor the page is about. From an explicit `entity_type`, or by
+    // slug from the concrete path: an arrival's since AECI-1297, an in-app (SPA)
+    // view's since AECI-940 (2026-12-16). SPA rows before that hold NULL here, which
+    // `scripts/ops/2026-12-spa-entity-backfill/` can fill.
     productId: text('product_id').references(() => products.id),
     vendorId: text('vendor_id').references(() => vendors.id),
 
@@ -4447,8 +4451,8 @@ export const pageViews = sqliteTable(
     // session half comes from the same check as `is_operator` above
     // (`lib/operator-session.ts`); the ownership half is `lib/owner-visit.ts`: the
     // row's vendor, any `product_vendors` row for its product or for either pair
-    // endpoint, or, for an SPA hop that stores no entity id, the `/products/:slug` or
-    // `/vendors/:slug` in its path.
+    // endpoint, or, for a row that stores no entity id, the `/products/:slug` or
+    // `/vendors/:slug` in its path (every SPA hop before AECI-940, 2026-12-16).
     //
     // It is `is_operator`'s shape, not D7's `profile_role`: one boolean whose only
     // consumer is an exclusion predicate (`NOT_OWNER_VISIT`,

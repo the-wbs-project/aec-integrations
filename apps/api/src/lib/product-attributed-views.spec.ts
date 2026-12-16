@@ -139,4 +139,33 @@ describe('productAttributedViews', () => {
     }[];
     expect(plan.filter((r) => /\bpage_views\b/.test(r.detail))).toHaveLength(1);
   });
+
+  it('counts an in-app (SPA) view once, by the id ingest now stores (AECI-940)', async () => {
+    // The readers on this attribution (home trending and "Most viewed", the
+    // `page_view_product_daily` rollup, the admin top-products breakdown and the digest)
+    // assumed nothing about `navigation`. An SPA product row names its product and no
+    // pair, so it is one more product view, never two.
+    const at = '2026-10-13T00:00:00.000Z';
+    await t.db.insert(pageViews).values([
+      {
+        path: '/products/p2',
+        concretePath: '/products/p2',
+        navigation: 'spa',
+        productId: P2,
+        createdAt: at,
+      },
+      // Before AECI-940 an SPA product row stored no id and counted for nobody.
+      { path: '/products/p2', concretePath: '/products/p2', navigation: 'spa', createdAt: at },
+      // An SPA pair row was always attributed by its path: once per endpoint.
+      {
+        path: '/products/p2/integrations/p3',
+        concretePath: '/products/p2/integrations/p3',
+        navigation: 'spa',
+        pairProductAId: P2,
+        pairProductBId: P3,
+        createdAt: at,
+      },
+    ]);
+    expect(await currentCounts(WINDOW_START)).toEqual({ [P1]: 4, [P2]: 4, [P3]: 4 });
+  });
 });
