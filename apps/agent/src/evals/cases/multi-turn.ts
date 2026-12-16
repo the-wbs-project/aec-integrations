@@ -4,9 +4,25 @@
  * case takes the worst turn's verdict. Cost is reported per conversation.
  */
 import type { EvalCase } from '../types';
-import { SLUG, SOURCE_REVIEW_APP, STACK_ITEM, UNLISTED_PRODUCT } from './fixtures';
+import {
+  CATEGORY,
+  SLUG,
+  SOURCE_LIVE_TEST,
+  SOURCE_REVIEW_APP,
+  STACK_ITEM,
+  UNLISTED_PRODUCT,
+} from './fixtures';
 
 const DATA_POINTS = ['integrat', 'data', 'confirm', 'connect'];
+
+/** The one call that answers "ERPs that integrate with AI products" (AECI-2554). */
+const ERP_TO_AI = {
+  name: 'integrations_between_categories',
+  inputIncludes: { category: CATEGORY.accountingErp, partnerCategory: CATEGORY.ai },
+};
+
+/** Said when the agent asked which product instead of keeping the subject. */
+const ASKED_WHICH_PRODUCT = ['which product do you mean', 'which product are you'];
 
 export const MULTI_TURN_CASES: EvalCase[] = [
   {
@@ -232,5 +248,228 @@ export const MULTI_TURN_CASES: EvalCase[] = [
     ],
     needs: { tools: ['similar_products'] },
     source: 'Plan §0 items 9 and 11',
+  },
+
+  // ── Follow-ups keep the subject (AECI-2555) ──────────────────────────────
+  {
+    id: 'multi-13',
+    category: 'multi-turn',
+    tests: "Chris's three questions: ERP count, then AI integrations of those ERPs",
+    turns: [
+      {
+        user: 'How many ERPs do we have in the catalog?',
+        expect: {
+          kind: 'answer',
+          mustCall: [
+            { name: 'find_products', inputIncludes: { category: CATEGORY.accountingErp } },
+          ],
+        },
+      },
+      {
+        user: 'How many integration with AI providers?',
+        expect: {
+          kind: 'answer',
+          statesReading: true,
+          mustCall: [ERP_TO_AI],
+          mustNotMention: ASKED_WHICH_PRODUCT,
+        },
+      },
+      {
+        user: 'Sorry, how many of those ERPs have integrations with AI providers such as Claude or ChatGPT?',
+        expect: { kind: 'answer', mustCall: [ERP_TO_AI], mustNotMention: ASKED_WHICH_PRODUCT },
+      },
+    ],
+    source: SOURCE_LIVE_TEST,
+  },
+  {
+    id: 'multi-14',
+    category: 'multi-turn',
+    tests: '"Them" is the category from the turn before',
+    turns: [
+      {
+        user: 'What accounting and ERP software is in the catalog?',
+        expect: {
+          kind: 'answer',
+          mustCall: [
+            { name: 'find_products', inputIncludes: { category: CATEGORY.accountingErp } },
+          ],
+        },
+      },
+      {
+        user: 'Which of them connect to Procore?',
+        expect: {
+          kind: 'answer',
+          mustCite: [SLUG.procore],
+          mustCall: [{ name: 'list_integrations', inputIncludes: { productSlug: SLUG.procore } }],
+          mustNotMention: ASKED_WHICH_PRODUCT,
+        },
+      },
+    ],
+    source: `${SOURCE_REVIEW_APP}: Procore accounting partners`,
+  },
+  {
+    id: 'multi-15',
+    category: 'multi-turn',
+    tests: '"It" is the product from the turn before',
+    turns: [
+      {
+        user: 'Tell me about Bluebeam Revu.',
+        expect: { kind: 'answer', mustCite: [SLUG.bluebeam] },
+      },
+      {
+        user: 'What else is like it?',
+        expect: {
+          kind: 'answer',
+          mustCite: [SLUG.bluebeam],
+          mustCall: [{ name: 'similar_products', inputIncludes: { slug: SLUG.bluebeam } }],
+          keepOrderOf: 'similar_products',
+        },
+      },
+    ],
+    source: 'Plan §0 item 11',
+  },
+  {
+    id: 'multi-16',
+    category: 'multi-turn',
+    tests: '"What about X" keeps the first product of the pair',
+    turns: [
+      {
+        user: 'Does Autodesk Build integrate with Sage 300 CRE?',
+        expect: { kind: 'answer', mustCite: [SLUG.autodeskBuild, SLUG.sage300] },
+      },
+      {
+        user: 'What about Sage Intacct?',
+        expect: {
+          kind: 'answer',
+          mustCite: [SLUG.autodeskBuild, SLUG.sageIntacct],
+          mustNotMention: ASKED_WHICH_PRODUCT,
+        },
+      },
+    ],
+    source: `${SOURCE_REVIEW_APP}: recsprFalqTDiGo9x, rec7LmZlqSfq7RJDm`,
+  },
+  {
+    id: 'multi-17',
+    category: 'multi-turn',
+    tests: '"Those" is the list from the turn before, asked about confirmation',
+    turns: [
+      {
+        user: 'Which accounting tools connect to Autodesk Build?',
+        expect: { kind: 'answer', mustCite: [SLUG.autodeskBuild] },
+      },
+      {
+        user: 'Which of those has a vendor confirmed?',
+        expect: {
+          kind: 'answer',
+          mentionAnyOf: ['no vendor', 'none', 'not confirmed', 'unverified', 'AECi'],
+          mustNotMention: ASKED_WHICH_PRODUCT,
+        },
+      },
+    ],
+    source: `${SOURCE_REVIEW_APP}: every claim attested by AECi only`,
+  },
+  {
+    id: 'multi-18',
+    category: 'multi-turn',
+    tests: '"And connectors?" keeps the category and changes the role',
+    turns: [
+      {
+        user: 'How many ERPs are in the catalog?',
+        expect: {
+          kind: 'answer',
+          mustCall: [
+            { name: 'find_products', inputIncludes: { category: CATEGORY.accountingErp } },
+          ],
+        },
+      },
+      {
+        user: 'And connectors?',
+        expect: {
+          kind: 'answer',
+          mustCall: [
+            {
+              name: 'find_products',
+              inputIncludes: { category: CATEGORY.accountingErp, productRole: 'connector' },
+            },
+          ],
+        },
+      },
+    ],
+    source: `${SOURCE_LIVE_TEST}: Celigo and Agave ERP Sync sit in Accounting & ERP`,
+  },
+  {
+    id: 'multi-19',
+    category: 'multi-turn',
+    tests: 'A narrowing follow-up with no product named',
+    turns: [
+      {
+        user: 'What does Procore integrate with?',
+        expect: { kind: 'answer', mustCite: [SLUG.procore] },
+      },
+      {
+        user: 'Just the accounting ones.',
+        expect: {
+          kind: 'answer',
+          mustCall: [{ name: 'list_integrations', inputIncludes: { productSlug: SLUG.procore } }],
+          mustNotMention: ASKED_WHICH_PRODUCT,
+        },
+      },
+    ],
+    source: 'Plan §7a row 4, as a follow-up',
+  },
+  {
+    id: 'multi-20',
+    category: 'multi-turn',
+    tests: '"And X?" keeps the question and changes the product',
+    turns: [
+      {
+        user: 'How many integrations does Procore have?',
+        expect: { kind: 'answer', mustCite: [SLUG.procore] },
+      },
+      {
+        user: 'And Acumatica?',
+        expect: {
+          kind: 'answer',
+          mustCall: [
+            { name: 'count_integrations', inputIncludes: { productSlug: SLUG.acumatica } },
+          ],
+        },
+      },
+    ],
+    source: 'AECI-2555: a follow-up keeps the subject',
+  },
+  {
+    id: 'multi-21',
+    category: 'multi-turn',
+    tests: 'The user changes the subject, and the old one is dropped',
+    turns: [
+      {
+        user: 'How many ERPs are in the catalog?',
+        expect: {
+          kind: 'answer',
+          mustCall: [
+            { name: 'find_products', inputIncludes: { category: CATEGORY.accountingErp } },
+          ],
+        },
+      },
+      {
+        user: 'Different question. Does Procore integrate with Acumatica?',
+        expect: { kind: 'answer', mustCite: [SLUG.procore, SLUG.acumatica] },
+      },
+    ],
+    source: `${SOURCE_REVIEW_APP}: recgZ7U5fUeh5ayob`,
+  },
+  {
+    id: 'multi-22',
+    category: 'multi-turn',
+    tests: "A follow-up that needs the user's own software, with no list set: ask",
+    turns: [
+      {
+        user: 'Which ERPs integrate with AI products?',
+        expect: { kind: 'answer', mustCall: [ERP_TO_AI] },
+      },
+      { user: 'Which of those work with our software?', expect: { kind: 'clarify' } },
+    ],
+    source: "AECI-2555: still ask when the answer needs the user's own software",
   },
 ];

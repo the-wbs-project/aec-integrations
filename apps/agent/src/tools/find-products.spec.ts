@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { findProducts, MAX_ROWS, runFindProducts } from './find-products';
-import { seedCatalog } from '../test/catalog-fixture';
+import {
+  DEFAULT_ROLES,
+  findProducts,
+  findProductsPage,
+  MAX_ROWS,
+  rolesFor,
+  runFindProducts,
+} from './find-products';
+import { IDS, seedCatalog } from '../test/catalog-fixture';
 
 describe('find_products', () => {
   it('returns the short row shape for every promoted product', async () => {
@@ -28,7 +35,7 @@ describe('find_products', () => {
     // iSqFt / openBIM sort after Zoho. NOCASE also makes the two ADP rows EQUAL,
     // so the trailing `id ASC` is what stops a capped page dropping one.
     const t = await seedCatalog();
-    const rows = await findProducts(t.db, {});
+    const rows = await findProducts(t.db, { productRole: 'all' });
     expect(rows.map((r) => r.name)).toEqual([
       'Access Coins Evo',
       'ADP Workforce Now',
@@ -120,6 +127,122 @@ describe('find_products', () => {
     const { readSourceWithoutComments } = await import('../test/source-scan');
     const src = readSourceWithoutComments(new URL('./find-products.ts', import.meta.url));
     expect(src).not.toMatch(/SELECT\s+\*/i);
+  });
+});
+
+describe('find_products totals and roles (AECI-2554)', () => {
+  it('returns the true total alongside a smaller page', async () => {
+    // Guards: Chris's "How many ERPs?" test. The page stopped at 25 and the
+    // model could only report the page size. The total is counted before LIMIT.
+    const t = await seedCatalog();
+    const page = await findProductsPage(t.db, { productRole: 'all', limit: 2 });
+    expect(page.rows).toHaveLength(2);
+    expect(page.total).toBe(8);
+    const out = await runFindProducts({ DB: t.db }, { productRole: 'all', limit: 2 });
+    expect(out).toMatchObject({ count: 2, total: 8, truncated: true });
+    expect(out.note).toContain('first 2 of 8');
+    t.dispose();
+  });
+
+  it('counts a product with two primary vendors once', async () => {
+    // Guards: `product_vendors.is_primary` has no unique index. A JOIN on it
+    // listed a co-owned product twice and the window counted it twice.
+    const t = await seedCatalog();
+    t.raw
+      .prepare(
+        `INSERT INTO vendors (id, slug, company_name, promotion_status, created_at, updated_at)
+         VALUES ('v-beta', 'beta', 'Beta Corp', 'promoted', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run();
+    t.raw
+      .prepare(
+        `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at)
+         VALUES (?, 'v-beta', 1, '2026-01-01T00:00:00.000Z')`,
+      )
+      .run(IDS.zoho);
+    const out = await runFindProducts({ DB: t.db }, { name: 'zoho' });
+    expect(out.total).toBe(1);
+    expect(out.products).toHaveLength(1);
+    // A to Z by company name: Acme Software before Beta Corp.
+    expect(out.products[0]!.vendor_name).toBe('Acme Software');
+    t.dispose();
+  });
+
+  it('reports a total of 0 and no note when nothing matches', async () => {
+    const t = await seedCatalog();
+    const out = await runFindProducts({ DB: t.db }, { name: 'no-such-product' });
+    expect(out).toMatchObject({ count: 0, total: 0, truncated: false, products: [] });
+    expect(out.note).toBeUndefined();
+    t.dispose();
+  });
+
+  it('keeps the window total out of the row shape', async () => {
+    const t = await seedCatalog();
+    const page = await findProductsPage(t.db, {});
+    for (const row of page.rows) expect(Object.keys(row)).not.toContain('total_count');
+    t.dispose();
+  });
+
+  it('counts applications and hybrids by default, not connectors', async () => {
+    // Guards: "Accounting & ERP" holds Celigo and Agave ERP Sync. A count of
+    // ERPs must not count a connector. openBIM is a hybrid and stays in.
+    const t = await seedCatalog();
+    const out = await runFindProducts({ DB: t.db }, {});
+    expect(out.roles_counted).toEqual(['application', 'hybrid']);
+    expect(out.products.map((p) => p.slug)).not.toContain('agave-erp-sync');
+    expect(out.products.map((p) => p.slug)).toContain('openbim');
+    expect(out.total).toBe(7);
+    t.dispose();
+  });
+
+  it('counts every role when asked for "all", and one role when named', async () => {
+    const t = await seedCatalog();
+    const all = await runFindProducts({ DB: t.db }, { productRole: 'all' });
+    expect(all.roles_counted).toEqual(['application', 'connector', 'hybrid']);
+    expect(all.total).toBe(8);
+    const connectors = await runFindProducts({ DB: t.db }, { productRole: 'connector' });
+    expect(connectors.roles_counted).toEqual(['connector']);
+    expect(connectors.products.map((p) => p.slug)).toEqual(['agave-erp-sync']);
+    t.dispose();
+  });
+
+  it('matches every role on a typed name, so a connector still resolves', async () => {
+    // Guards: find_products is also the name-to-slug resolver, and the stack
+    // resolver uses it. "Agave" must find the connector.
+    const t = await seedCatalog();
+    const out = await runFindProducts({ DB: t.db }, { name: 'agave' });
+    expect(out.roles_counted).toEqual(['application', 'connector', 'hybrid']);
+    expect(out.products.map((p) => p.slug)).toEqual(['agave-erp-sync']);
+    t.dispose();
+  });
+
+  it('resolves the role choice in one place', () => {
+    expect(rolesFor(undefined, false)).toEqual([...DEFAULT_ROLES]);
+    expect(rolesFor(undefined, true)).toEqual(['application', 'connector', 'hybrid']);
+    expect(rolesFor('hybrid', true)).toEqual(['hybrid']);
+    expect(rolesFor('all', false)).toEqual(['application', 'connector', 'hybrid']);
+  });
+
+  it('leaves out a hidden product, from the rows and the total', async () => {
+    // Guards: AECI-1238. A hidden listing is not on the public site, so the
+    // total must not count it (the rule count_integrations already applies).
+    const t = await seedCatalog();
+    t.raw
+      .prepare(`UPDATE products SET hidden_at = '2026-01-02T00:00:00.000Z' WHERE id = ?`)
+      .run(IDS.zoho);
+    const out = await runFindProducts({ DB: t.db }, {});
+    expect(out.products.map((p) => p.slug)).not.toContain('zoho');
+    expect(out.total).toBe(6);
+    t.dispose();
+  });
+
+  it('says a guessed category or trade slug is unknown, not a false 0', async () => {
+    const t = await seedCatalog();
+    const out = await runFindProducts({ DB: t.db }, { category: 'erp', trade: 'roofing' });
+    expect(out.unknown_filters).toEqual([{ facet: 'category', slug: 'erp' }]);
+    expect(out.total).toBe(0);
+    expect(out.note).toContain('resolve_terms');
+    t.dispose();
   });
 });
 

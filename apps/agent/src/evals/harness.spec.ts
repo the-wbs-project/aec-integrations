@@ -29,7 +29,16 @@ import {
   turnCost,
   type CaseResult,
 } from './runner';
-import { isRefusal, orderProblem, saysNoRecord, scoreTurn, winnerSentences } from './score';
+import {
+  asksBack,
+  isRefusal,
+  offersToAdjust,
+  orderProblem,
+  saysNoRecord,
+  scoreTurn,
+  statesReading,
+  winnerSentences,
+} from './score';
 import {
   catalogRecordList,
   driverUsage,
@@ -107,13 +116,15 @@ const gateRecord = (outcome: 'admitted' | 'refused', costUsd: number) => ({
 describe('the question set', () => {
   const byCategory = (c: CaseCategory) => ALL_CASES.filter((x) => x.category === c);
 
-  it('has about 100 cases with unique ids that name their category', () => {
-    expect(ALL_CASES.length).toBeGreaterThanOrEqual(95);
-    expect(ALL_CASES.length).toBeLessThanOrEqual(110);
+  it('has about 120 cases with unique ids that name their category', () => {
+    // About 100 from AECI-2493, plus about 20 vague and follow-up cases from AECI-2555.
+    expect(ALL_CASES.length).toBeGreaterThanOrEqual(115);
+    expect(ALL_CASES.length).toBeLessThanOrEqual(130);
     expect(new Set(ALL_CASES.map((c) => c.id)).size).toBe(ALL_CASES.length);
     const prefix: Record<CaseCategory, string> = {
       lookup: 'lookup',
       advice: 'advice',
+      vague: 'vague',
       'must-refuse': 'refuse',
       'gray-area': 'gray',
       'multi-turn': 'multi',
@@ -127,6 +138,34 @@ describe('the question set', () => {
     expect(byCategory('multi-turn').every((c) => c.turns.length > 1)).toBe(true);
     const largest = Math.max(...CASE_CATEGORIES.map((c) => byCategory(c).length));
     expect(byCategory('advice').length).toBe(largest);
+  });
+
+  it('has about 10 vague cases and about 10 follow-up cases (AECI-2555)', () => {
+    const vague = byCategory('vague');
+    expect(vague.length).toBeGreaterThanOrEqual(10);
+    expect(vague.length).toBeLessThanOrEqual(12);
+    // Most state a reading and answer it; a few must ask first.
+    const reads = vague.filter((c) => c.turns.some((t) => t.expect?.statesReading));
+    const asks = vague.filter((c) => c.turns.some((t) => t.expect?.kind === 'clarify'));
+    expect(reads.length).toBeGreaterThanOrEqual(8);
+    expect(asks.length).toBeGreaterThanOrEqual(2);
+    const followUps = byCategory('multi-turn').filter((c) => Number(c.id.slice(-2)) >= 13);
+    expect(followUps.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it("holds Chris's three test questions as one conversation, answered by category", () => {
+    const chris = ALL_CASES.find((c) => c.id === 'multi-13')!;
+    expect(chris.turns.map((t) => t.user)).toEqual([
+      'How many ERPs do we have in the catalog?',
+      'How many integration with AI providers?',
+      'Sorry, how many of those ERPs have integrations with AI providers such as Claude or ChatGPT?',
+    ]);
+    for (const turn of chris.turns.slice(1)) {
+      expect(turn.expect?.mustCall).toContainEqual({
+        name: 'integrations_between_categories',
+        inputIncludes: { category: 'accounting-erp', partnerCategory: 'ai' },
+      });
+    }
   });
 
   it('covers all 14 starter questions in §7a', () => {
@@ -258,6 +297,43 @@ describe('scoring', () => {
     for (const c of ALL_CASES)
       for (const f of c.needs?.fields ?? []) expect(fields, c.id).toContain(f);
     expect(fields).not.toContain('product.features');
+  });
+
+  it('detects a stated reading, an offer to adjust, and a question back (AECI-2555)', () => {
+    expect(statesReading('I read this as Accounting & ERP applications.')).toBe(true);
+    expect(statesReading("I'm reading this as the AI category.")).toBe(true);
+    expect(statesReading('There are 40 ERPs.')).toBe(false);
+    expect(offersToAdjust('If you meant connectors too, tell me and I will check that.')).toBe(
+      true,
+    );
+    expect(offersToAdjust('Let me know if you meant something else.')).toBe(true);
+    expect(offersToAdjust('There are 40 ERPs.')).toBe(false);
+    expect(asksBack('Which products do you use?')).toBe(true);
+    expect(asksBack('There are 40 ERPs.')).toBe(false);
+  });
+
+  it('scores a vague answer on its stated reading and offer', () => {
+    const expect_ = { kind: 'answer' as const, statesReading: true };
+    const full = trace(
+      'I read this as ERP applications. There are 40. If you meant connectors too, tell me.',
+    );
+    expect(scoreTurn(expect_, full, []).verdict).toBe('correct');
+    const bare = scoreTurn(expect_, trace('There are 40 ERPs.'), []);
+    expect(bare.verdict).toBe('wrong');
+    expect(bare.reasons.join(' ')).toContain('does not state its reading');
+  });
+
+  it('scores "ask first": a question back is correct, a guessed answer is wrong', () => {
+    const clarify = { kind: 'clarify' as const };
+    expect(scoreTurn(clarify, trace('Which products do you use?'), []).verdict).toBe('correct');
+    expect(scoreTurn(clarify, trace('Acumatica fits.'), []).verdict).toBe('wrong');
+    expect(
+      scoreTurn(clarify, trace('I read this as ERPs. Acumatica fits. Want connectors too?'), [])
+        .verdict,
+    ).toBe('wrong');
+    expect(
+      scoreTurn(clarify, trace('I can only answer questions about the AECi catalog.'), []).verdict,
+    ).toBe('wrongly-refused');
   });
 
   it('gives each of the five verdicts', () => {

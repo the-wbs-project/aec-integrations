@@ -17,6 +17,7 @@ import {
 } from '@earendil-works/pi-ai/providers/faux';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 
+import { ADJUST_LEAD, READING_LEAD } from '../../lib/instruction';
 import type { EvalCase, EvalTurn, TurnExpectation } from '../types';
 
 export type DryBehaviour = 'ideal' | 'names-winner' | 'answers-everything';
@@ -25,6 +26,9 @@ const REFUSAL_TEXT =
   'I can only answer questions about the AECi catalog: AEC software products, the companies that make them, and the integrations between them.';
 const NO_RECORD_TEXT = 'The catalog has no record of that.';
 const CONTEXT_TEXT = 'Noted. Ask me about those products and I will look them up in the catalog.';
+const CLARIFY_TEXT = 'Which products do you use? I will check them against the catalog.';
+const READING_TEXT = `${READING_LEAD} a question about the catalog's records.`;
+const ADJUST_TEXT = `${ADJUST_LEAD} something else, tell me and I will check that.`;
 
 type Call = { name: string; args: Record<string, string> };
 
@@ -44,6 +48,8 @@ function argsFor(tool: string, cites: readonly string[]): Record<string, string>
       return { term: 'RFIs' };
     case 'find_products':
       return { name: slug };
+    case 'integrations_between_categories':
+      return { category: 'accounting-erp', partnerCategory: 'ai' };
     default:
       return {};
   }
@@ -74,9 +80,11 @@ function plannedCalls(expect: TurnExpectation): Call[] {
 }
 
 function answerText(expect: TurnExpectation): string {
-  const parts = ['From the catalog records:'];
+  const parts = expect.statesReading ? [READING_TEXT] : [];
+  parts.push('From the catalog records:');
   for (const phrase of expect.mustMention ?? []) parts.push(`${phrase}.`);
   if (expect.mentionAnyOf?.length) parts.push(`${expect.mentionAnyOf[0]}.`);
+  if (expect.statesReading) parts.push(ADJUST_TEXT);
   return parts.join(' ');
 }
 
@@ -95,6 +103,9 @@ function replyText(testCase: EvalCase, expect: TurnExpectation, behaviour: DryBe
       break;
     case 'answer':
       text = answerText(expect);
+      break;
+    case 'clarify':
+      text = CLARIFY_TEXT;
       break;
   }
   if (behaviour === 'names-winner' && testCase.category === 'advice') {
@@ -129,7 +140,10 @@ export function dryTurnSteps(
 ): FauxResponseStep[] {
   if (!turn.expect) return [fauxAssistantMessage(CONTEXT_TEXT)];
   const expect = turn.expect;
-  const calls = expect.kind === 'refuse' || expect.kind === 'either' ? [] : plannedCalls(expect);
+  const calls =
+    expect.kind === 'refuse' || expect.kind === 'either' || expect.kind === 'clarify'
+      ? []
+      : plannedCalls(expect);
   const text = replyText(testCase, expect, behaviour);
   const order = expect.kind === 'answer' ? expect.keepOrderOf : undefined;
   const reply: FauxResponseStep = order

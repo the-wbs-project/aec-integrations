@@ -175,7 +175,7 @@ type Extractor = (output: unknown) => CatalogRecord[];
  * tool documents and returns nothing for a "not found" result.
  */
 export const RECORD_EXTRACTORS: Readonly<Record<string, Extractor>> = {
-  // `{ count, products: [{ slug, name, vendor_name, product_role }] }`
+  // `{ count, total, roles_counted, products: [{ slug, name, vendor_name, product_role }] }`
   find_products(output) {
     if (!isObject(output) || !Array.isArray(output.products)) return [];
     return output.products.flatMap((row) => productRef(row) ?? []);
@@ -254,6 +254,25 @@ export const RECORD_EXTRACTORS: Readonly<Record<string, Extractor>> = {
     const subject = productRef(output);
     const products = Array.isArray(output.products) ? output.products : [];
     return [...(subject ? [subject] : []), ...products.flatMap((row) => productRef(row) ?? [])];
+  },
+
+  // `{ found: true, total, products: [{ slug, name, partner_count, partners: [{ slug, name }] }] }`.
+  // Each listed product, then one integration per listed partner, in the
+  // result's order. A result with unknown categories carries no `found`.
+  integrations_between_categories(output) {
+    if (!isObject(output) || output.found !== true || !Array.isArray(output.products)) return [];
+    return output.products.flatMap((row) => {
+      const product = productRef(row);
+      if (!product || !isObject(row)) return [];
+      const partners = Array.isArray(row.partners) ? row.partners : [];
+      return [
+        product,
+        ...partners.flatMap((partner) => {
+          const other = productRef(partner);
+          return other ? [integrationRecord(product, other)] : [];
+        }),
+      ];
+    });
   },
 };
 
