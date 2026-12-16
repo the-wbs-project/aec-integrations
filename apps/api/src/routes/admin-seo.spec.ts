@@ -7,6 +7,7 @@
  * `requireAdmin()` guard (401 and 403).
  */
 import {
+  SearchConsolePullsResponseSchema,
   SeoFunnelResponseSchema,
   SeoQueueResponseSchema,
   SeoTrendResponseSchema,
@@ -17,11 +18,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import {
   gscRecrawlQueue,
   integrations,
+  jobRuns,
   metricsDaily,
   pageViews,
   products,
   profiles,
   recrawlSubmissions,
+  searchConsolePulls,
+  searchConsoleWindowPulls,
 } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
@@ -32,6 +36,7 @@ import { fakeExecutionContext } from '../test/helpers';
 import {
   createAdminSeoFunnelHandler,
   createAdminSeoQueueHandler,
+  createAdminSeoSearchConsolePullsHandler,
   createAdminSeoTrendHandler,
   isoWeekMonday,
 } from './admin-seo';
@@ -67,6 +72,10 @@ function app() {
   a.get('/api/admin/seo/queue', createAdminSeoQueueHandler(t.factory, clock));
   a.get('/api/admin/seo/trend', createAdminSeoTrendHandler(t.factory, clock));
   a.get('/api/admin/seo/funnel', createAdminSeoFunnelHandler(t.factory, clock));
+  a.get(
+    '/api/admin/seo/search-console-pulls',
+    createAdminSeoSearchConsolePullsHandler(t.factory, clock),
+  );
   return a;
 }
 
@@ -452,6 +461,95 @@ describe('GET /api/admin/seo/funnel', () => {
   });
 });
 
+describe('GET /api/admin/seo/search-console-pulls (AECI-936)', () => {
+  // NOW is 2026-11-24: Pacific day 2026-11-24, weekly range 2026-11-08 to 2026-11-21.
+  const pull = (day: string) => ({
+    engine: 'google' as const,
+    host: 'www.aecintegrations.com',
+    day,
+    rows: 2,
+    truncated: false,
+    fetchedAt: '2026-11-22T22:05:00.000Z',
+    source: 'weekly' as const,
+  });
+
+  it('answers 200 with every day empty and no gap on a tier that never pulled', async () => {
+    const res = await get('/api/admin/seo/search-console-pulls');
+    expect(res.status).toBe(200);
+    const body = SearchConsolePullsResponseSchema.parse(await res.json());
+    expect(body.floor).toBe('2026-07-05');
+    expect(body.weekly).toEqual({ start: '2026-11-08', end: '2026-11-21' });
+    expect(body.newest_pulled_day).toBeNull();
+    expect(body.gaps).toEqual([]);
+    expect(body.days.every((d) => !d.pulled)).toBe(true);
+    expect(body.freshness).toEqual({ fetched_at: null, note: 'search_console_not_connected' });
+    expect(body.repull_all_command).toContain('--all --apply --allow-production');
+  });
+
+  it('lists each day and window with its ledger state, the gaps with their commands, and the runs', async () => {
+    await t.db
+      .insert(searchConsolePulls)
+      .values([pull('2026-07-05'), pull('2026-07-06'), pull('2026-07-08')]);
+    await t.db.insert(searchConsoleWindowPulls).values({
+      engine: 'google',
+      host: 'www.aecintegrations.com',
+      windowEnd: '2026-08-01',
+      windowStart: '2026-07-05',
+      rows: 7,
+      truncated: true,
+      fetchedAt: '2026-11-22T22:06:00.000Z',
+      source: 'repull',
+    });
+    await t.db.insert(jobRuns).values({
+      job: 'search-console-pages',
+      startedAt: '2026-11-22T22:00:03.000Z',
+      finishedAt: '2026-11-22T22:04:00.000Z',
+      outcome: 'failed',
+      detail: { runId: 'repull-9', chunk: 2, trigger: 'manual', reason: 'did not finish clean' },
+    });
+
+    const body = SearchConsolePullsResponseSchema.parse(
+      await (await get('/api/admin/seo/search-console-pulls')).json(),
+    );
+    expect(body.newest_pulled_day).toBe('2026-07-08');
+    expect(body.days.slice(0, 4)).toEqual([
+      expect.objectContaining({ day: '2026-07-05', pulled: true, rows: 2, source: 'weekly' }),
+      expect.objectContaining({ day: '2026-07-06', pulled: true }),
+      expect.objectContaining({ day: '2026-07-07', pulled: false, rows: null, fetched_at: null }),
+      expect.objectContaining({ day: '2026-07-08', pulled: true }),
+    ]);
+    expect(body.windows[0]).toEqual({
+      window_end: '2026-08-01',
+      window_start: '2026-07-05',
+      pulled: true,
+      rows: 7,
+      truncated: true,
+      fetched_at: '2026-11-22T22:06:00.000Z',
+      source: 'repull',
+    });
+    expect(body.gaps).toEqual([
+      {
+        kind: 'days',
+        from: '2026-07-07',
+        through: '2026-07-07',
+        repull_command:
+          'pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-07-07 --through 2026-07-07 --apply --allow-production',
+      },
+    ]);
+    expect(body.runs).toEqual([
+      {
+        started_at: '2026-11-22T22:00:03.000Z',
+        finished_at: '2026-11-22T22:04:00.000Z',
+        outcome: 'failed',
+        run_id: 'repull-9',
+        chunk: 2,
+        trigger: 'manual',
+        reason: 'did not finish clean',
+      },
+    ]);
+  });
+});
+
 describe('/api/admin/seo/* — authorization', () => {
   const SUPABASE_URL = 'https://test-project.supabase.co';
   const AUTHZ_ENV = { ENV: 'staging', SUPABASE_URL, PUBLIC_SITE_URL: BASE } as Env;
@@ -468,6 +566,11 @@ describe('/api/admin/seo/* — authorization', () => {
     a.get('/api/admin/seo/queue', guard, createAdminSeoQueueHandler(t.factory));
     a.get('/api/admin/seo/trend', guard, createAdminSeoTrendHandler(t.factory));
     a.get('/api/admin/seo/funnel', guard, createAdminSeoFunnelHandler(t.factory));
+    a.get(
+      '/api/admin/seo/search-console-pulls',
+      guard,
+      createAdminSeoSearchConsolePullsHandler(t.factory),
+    );
     return a;
   }
 
@@ -479,15 +582,17 @@ describe('/api/admin/seo/* — authorization', () => {
       fakeExecutionContext(),
     );
 
-  it.each(['/api/admin/seo/queue', '/api/admin/seo/trend', '/api/admin/seo/funnel'])(
-    '401s, 403s and admits on %s',
-    async (path) => {
-      expect((await call(path)).status).toBe(401);
-      await t.db.insert(profiles).values({ id: USER, role: 'reviewer' }).onConflictDoNothing();
-      const userToken = await jwks.mintToken({ sub: USER, supabaseUrl: SUPABASE_URL });
-      expect((await call(path, userToken)).status).toBe(403);
-      const adminToken = await jwks.mintToken({ sub: ADMIN, supabaseUrl: SUPABASE_URL });
-      expect((await call(path, adminToken)).status).toBe(200);
-    },
-  );
+  it.each([
+    '/api/admin/seo/queue',
+    '/api/admin/seo/trend',
+    '/api/admin/seo/funnel',
+    '/api/admin/seo/search-console-pulls',
+  ])('401s, 403s and admits on %s', async (path) => {
+    expect((await call(path)).status).toBe(401);
+    await t.db.insert(profiles).values({ id: USER, role: 'reviewer' }).onConflictDoNothing();
+    const userToken = await jwks.mintToken({ sub: USER, supabaseUrl: SUPABASE_URL });
+    expect((await call(path, userToken)).status).toBe(403);
+    const adminToken = await jwks.mintToken({ sub: ADMIN, supabaseUrl: SUPABASE_URL });
+    expect((await call(path, adminToken)).status).toBe(200);
+  });
 });

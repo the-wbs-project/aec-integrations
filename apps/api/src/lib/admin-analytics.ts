@@ -1348,7 +1348,9 @@ const SEVERITY: Record<AdminNoteCode, 'info' | 'warn'> = {
   partial_failure: 'warn',
   // A total that covers fewer days than the window reads as a fall: `warn`.
   window_partly_measured: 'warn',
-  views_exclude_in_app_navigation: 'info',
+  // A dated seam, like `pair_attribution_starts_at` and the classifier version seam:
+  // it explains a change in what was counted, and the figures on each side stand.
+  in_app_navigation_counted_from: 'info',
 };
 
 /** Build a note. `message` is the untranslated operator fallback; the UI renders

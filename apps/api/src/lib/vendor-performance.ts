@@ -170,6 +170,33 @@ import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
  */
 export const PAIR_ATTRIBUTION_STARTS_AT = '2026-10-09';
 
+/**
+ * The first UTC day on which an in-app (SPA) view of a product or vendor page carries
+ * its `product_id` or `vendor_id` (AECI-940, Chris's ruling of 2026-12-16). Before it
+ * ingest named the entity on arrivals only, so product and profile views on earlier
+ * days count only visits that opened the page directly, and the report says so with
+ * `in_app_navigation_counted_from`. Integration-page views are not affected: their
+ * pair ids were always derived from the path.
+ *
+ * SET AT DEPLOY. Write the UTC day the AECI-940 ingest change reached production,
+ * from the `DEPLOYED_AT` that deploy passed to `wrangler deploy`. If the
+ * `scripts/ops/2026-12-spa-entity-backfill/` backfill later runs on production, move
+ * it back to the first day that backfill filled (its README says how). One value for
+ * every tier: staging and demo deploy first, so on those tiers the note names a day a
+ * little later than their own change. While it is `null` the report states no seam,
+ * and `vendor-performance.spec.ts` fails CI after `SPA_ENTITY_ATTRIBUTION_SET_BY`, so a
+ * forgotten placeholder cannot outlive the deploy.
+ *
+ * A constant, not a date read from the data. The read would be "the first SPA row
+ * with an entity id", which no index serves: every report would walk the SPA rows of
+ * `page_views`. It could also be moved by one forged beacon that named an entity
+ * before the change, and the backfill would move it on purpose with no record.
+ */
+export const SPA_ENTITY_ATTRIBUTION_STARTS_AT: string | null = null;
+
+/** The last UTC day `SPA_ENTITY_ATTRIBUTION_STARTS_AT` may stay `null`. */
+export const SPA_ENTITY_ATTRIBUTION_SET_BY = '2027-01-15';
+
 /** The key a source or country cell takes when the row stored none. */
 export const UNKNOWN_BREAKDOWN_KEY = 'unknown';
 
@@ -1658,6 +1685,24 @@ interface NoteFacts {
   countries: FlooredBreakdown;
 }
 
+/**
+ * The in-app navigation seam (AECI-940, ruled 2026-12-16), for a span that starts on
+ * `firstDay`. Null when the span starts on or after the seam, or while the seam is
+ * not set ({@link SPA_ENTITY_ATTRIBUTION_STARTS_AT}). Shown to the operator and the
+ * vendor alike. `since` is a parameter so the specs can fix the seam.
+ */
+export function inAppNavigationNote(
+  firstDay: string,
+  since: string | null = SPA_ENTITY_ATTRIBUTION_STARTS_AT,
+): VendorNote | null {
+  if (since === null || firstDay >= since) return null;
+  return vnote(
+    'in_app_navigation_counted_from',
+    `Product and profile views count visits that moved to the page from inside the site from ${since}. Before that day they count only visits that opened the page directly, so earlier figures are lower. Integration page views always counted both.`,
+    { since },
+  );
+}
+
 function buildNotes(f: NoteFacts): VendorNote[] {
   const notes: VendorNote[] = [
     vnote(
@@ -1665,15 +1710,9 @@ function buildNotes(f: NoteFacts): VendorNote[] {
       'Views leave out requests classed as automation. The classes are a heuristic judgement about requests.',
     ),
   ];
-  // Operator-only until Chris rules on the ingest fix (VENDOR_PERFORMANCE_SPEC.md §4.4).
-  if (f.mode === 'operator') {
-    notes.push(
-      vnote(
-        'views_exclude_in_app_navigation',
-        'Product and profile views count arrivals only: ingest names no product or vendor on an in-app navigation. Integration page views count both.',
-      ),
-    );
-  }
+  // The seam is read over both periods, because the page compares them (§2.3 rule 10).
+  const inApp = inAppNavigationNote(f.w.prevFrom);
+  if (inApp) notes.push(inApp);
   if (f.w.from < f.measuredFrom) {
     const unmeasured = daysInWindow(f.w.from, f.w.to).filter((d) => d < f.measuredFrom).length;
     notes.push(

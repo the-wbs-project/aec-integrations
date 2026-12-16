@@ -377,6 +377,10 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
       'browser_evidence_coverage',
       // AECI-762 — no AI crawler row for three closed days on a tier that had them.
       'ai_crawler_rows_absent',
+      // AECI-936 — the Google per-page pull: no Sunday run, stale data, a hole.
+      'search_console_pull_missed',
+      'search_console_stale',
+      'search_console_gaps',
       // AECI-1060 — the weekly outbound dead-link check; empty until it has run.
       'outbound_links_dead',
       'outbound_links_unverifiable',

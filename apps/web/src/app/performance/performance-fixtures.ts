@@ -526,6 +526,12 @@ interface Window {
   previous: { from: string; to: string };
 }
 
+/**
+ * The fixture's stand-in for `SPA_ENTITY_ATTRIBUTION_STARTS_AT`: inside the default
+ * window, so the preview shows the seam note the way a report spanning the change does.
+ */
+export const FIXTURE_IN_APP_NAVIGATION_SINCE = '2026-11-20';
+
 function windowFor(world: FixtureWorld, query: PerformanceQuery): Window {
   const to = query.to ?? addDays(world.today, -1);
   const from = query.from ?? addDays(to, -(DEFAULT_WINDOW_DAYS - 1));
@@ -825,11 +831,14 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       },
     });
   }
-  if (mode === 'operator') {
+  // AECI-940, ruled 2026-12-16: both modes carry the in-app navigation seam, like the
+  // reader, when the window or its previous period starts before it.
+  if (win.previous.from < FIXTURE_IN_APP_NAVIGATION_SINCE) {
     notes.push({
-      code: 'views_exclude_in_app_navigation',
+      code: 'in_app_navigation_counted_from',
       severity: 'info',
-      message: 'Product and profile views count arrivals only.',
+      message: 'Product and profile views count in-app visits from the seam on.',
+      params: { since: FIXTURE_IN_APP_NAVIGATION_SINCE },
     });
   }
   const degradedDays = current.filter((d) => 'unavailable' in d && d.reason === 'degraded').length;

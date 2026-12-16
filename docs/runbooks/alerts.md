@@ -89,6 +89,8 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 |---|---|---|
 | `[AECi] Scheduled job failed: <job>` email | The Worker, after the last retry of any cron | [A scheduled job failed](#a-scheduled-job-failed), then the job's own runbook |
 | A cron's heartbeat is missing or stale | The CI liveness sweep, every 3 h, fails red in GitHub Actions | [Cron runs missing or stuck in flight on `/admin/system`](#cron-runs-missing-or-stuck-in-flight-on-adminsystem) |
+| `[AECi] Scheduled job failed: search-console-pages` email | The Worker, the same day, on any run short of clean | [Search console pages partial or failed](#search-console-pages-partial-or-failed), then [Re-pull Search Console days or windows](#re-pull-search-console-days-or-windows) |
+| `search_console_pull_missed`, `search_console_stale` or `search_console_gaps` in the ERROR data-quality alert | The 04:00 UTC data-quality run | [Search console pull missed](#search-console-pull-missed), [Search console stale](#search-console-stale), [Search console gaps](#search-console-gaps) |
 | "Logpush job disabled" email | Cloudflare | [Logpush job disabled](#logpush-job-disabled) |
 | Promote strand audit fails red | GitHub Actions, daily | `docs/runbooks/catalog.md` "Promote strand audit is red" |
 | Stripe reconcile changed subscriptions email | The Worker, daily | `docs/runbooks/subscriptions.md` "Stripe reconcile changed subscriptions" |
@@ -1338,6 +1340,9 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > **`ai_crawler_rows_absent` means AI crawlers stopped reaching the site.** It has its own entry
 > below: [AI crawler rows absent](#ai-crawler-rows-absent).
 
+> **`search_console_pull_missed`, `search_console_stale` and `search_console_gaps` watch the Google
+> per-page pull.** Each has its own entry below. Each line prints the re-pull command.
+
 **First checks**
 
 1. **Which check?** The ERROR alert is split `by {check}`. WARN findings are on the dashboard tile
@@ -1465,6 +1470,59 @@ counts went quiet with no error (`VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 4). Loo
 
 **Repair.** Nothing restores the missing crawls. Fix the cause, then note the gap in the health
 report.
+
+### Search console pull missed
+
+**Check:** `search_console_pull_missed`, severity `error` (AECI-936). It pages through the
+`data-quality-error` alert and is in the daily digest.
+
+**What it measures.** Whether `job_runs` has a `search-console-pages` row that started after the
+newest Sunday 22:00 UTC tick at least two hours old. Any run counts, an operator re-pull included.
+A tier where the job never ran passes with "nothing to measure". It sees one missed Sunday on the
+Monday 04:00 UTC run. The CI liveness sweep watches the same job, but only after 14.25 days.
+All three Search Console checks are skipped on a tier that cannot run the pull: no
+`GSC_SA_KEY_JSON`, `INDEXNOW_KEY` or `PUBLIC_SITE_URL`. So staging, demo and local never raise
+them.
+
+**What a firing means.** The Sunday tick did not enqueue the job, or the queue never ran it. Look at
+the `search-ingest` row on `/admin/system` for the same Sunday. If it ran, the enqueue of
+`search_console_pages` failed. If neither ran, the cron did not fire: follow "Cron runs missing or
+stuck in flight on `/admin/system`" below.
+
+**Repair.** Run the weekly range the finding prints. Steps: "Re-pull Search Console days or
+windows" above.
+
+### Search console stale
+
+**Check:** `search_console_stale`, severity `error` (AECI-936). It pages through the
+`data-quality-error` alert and is in the daily digest.
+
+**What it measures.** Whether the newest `search_console_pulls.fetched_at` for Google is older than
+`SEARCH_CONSOLE_STALE_DAYS`. A tier that never pulled passes with "nothing to measure". The vendor
+Performance page shows the same staleness note to vendors (`VENDOR_PERFORMANCE_SPEC.md` §4.4).
+
+**What a firing means.** No run wrote a day for that long. Either the job stopped, which
+`search_console_pull_missed` also says, or every run since failed, which the failure emails say.
+Read the newest `search-console-pages` rows on `/admin/system`.
+
+**Repair.** Fix the cause, then run the weekly range the finding prints.
+
+### Search console gaps
+
+**Check:** `search_console_gaps`, severity `error` (AECI-936). It pages through the
+`data-quality-error` alert and is in the daily digest.
+
+**What it measures.** Every day from the floor to the newest pulled day with no
+`search_console_pulls` row, and every 28-day query window that ends there with no
+`search_console_window_pulls` row. Days after the newest pulled day are the not-yet-final edge, so
+they do not count. A tier that never pulled passes with "nothing to measure".
+
+**What a firing means.** A run deleted a day and crashed before its ledger row, a call failed and
+nothing pulled the day since, or the backfill has not reached it. Each line names a range and its
+re-pull command.
+
+**Repair.** Run each printed command, or `--all`. Steps: "Re-pull Search Console days or windows"
+above.
 
 ## Cron runs missing or stuck in flight on `/admin/system`
 
@@ -2658,10 +2716,25 @@ trace, treat the key as leaked: delete it in BWT and rotate it (`docs/environmen
 
 ## Search console pages partial or failed
 
-**Signal:** `aeci.search_console_pages.run{outcome:partial}` or `{outcome:failed}` for the
-`search-console-pages` job (AECI-936). It has no trigger of its own. The Sunday 22:00 UTC
-`search-ingest` tick enqueues it beside that job, in one `sendBatch`. `outcome:failed` also sends
-the `cron-job-failed-alert` email. Each point is tagged `phase:weekly` or `phase:backfill`.
+**Signal:** the `cron-job-failed-alert` email for `search-console-pages`, the same day. Also
+`aeci.search_console_pages.run{outcome:partial}` or `{outcome:failed}` (AECI-936). The job has no
+trigger of its own. The Sunday 22:00 UTC `search-ingest` tick enqueues it beside that job, in one
+`sendBatch`. Each point is tagged `phase:weekly`, `phase:backfill` or `phase:repull`.
+
+**Chris ruled on 2026-12-16 that no failure of this job is silent.** A run that did not finish clean
+records `job_runs.outcome = failed`, so `withJobRun` sends the email. That covers a failed Google
+call, a day or window Google answered empty though it holds rows, a weekly day the budget left
+behind, a refused key, a refused enqueue and a capped chain. The heartbeat keeps the chunk's own
+`partial`. The email's reason has three parts:
+
+```
+search-console-pages did not finish clean: <causes>. Not written: day 2026-12-08, window 2026-12-12. Re-pull: pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-08 --through 2026-12-08 --window-from 2026-12-12 --window-through 2026-12-12 --apply --allow-production See docs/runbooks/alerts.md "Re-pull Search Console days or windows".
+```
+
+**What to do.** Read the causes, fix the cause if it is ours, then run the printed command. Its steps
+are in "Re-pull Search Console days or windows" below. A day or window that was not written keeps its
+old rows, or has no ledger row and reads as a gap. Either way the next day's `search_console_gaps`
+check names any hole still open.
 
 **What the job does.** It reads Google's Search Analytics per page, one call per day, with the same
 service account as `search-ingest`. It writes `search_console_daily`, the ledger
@@ -2671,43 +2744,85 @@ The weekly message re-pulls the newest 14 complete days. If any older day since 
 ledger row, it chains backfill messages on the reconcile queue, 28 days each. Every message writes
 its own `job_runs` row. A run's rows share `detail.runId`, and `detail.chunk` counts the messages.
 
-**`outcome:partial`: usually do nothing.** A call failed and the day or window it asked for was not
-written. A day that was not written has no ledger row, so it reads as a gap and the next Sunday's
-run pulls it again. Read `detail.results[].failures`:
+**The causes,** from `detail.results[].failures` and `detail.reason`:
 
-| Failure | What it means | What to do |
+| Cause | What it means | What to do |
 |---|---|---|
-| `quota` (`reason: quota`) | Google answered 429. The message stopped starting calls and the chain ended | Nothing. The next Sunday resumes from the ledger |
-| `transient` | A 5xx, a dropped connection or a timeout, after the retries | Nothing, unless it repeats on two Sundays running |
+| `quota` | Google answered 429. The message stopped starting calls and the chain ended | Wait a day, then run the printed command |
+| `transient` | A 5xx, a dropped connection or a timeout, after the retries | Run the printed command. If it fails again, wait a day |
 | `rejected` | Another 4xx. The request shape is wrong | File an issue with the `job_runs` row. Google may have changed the API |
-| `token` `transient` (`reason: token_transient`) | Google's token endpoint failed after the retries. Nothing was written and the chain did not start | Nothing, unless it repeats |
-| `final_days` | The call that tells which weekly days are final failed. Empty weekly days were not written, so they stay gaps | Nothing. They are pulled again next week, and by the backfill after that |
+| `token=transient` (`token_transient`) | Google's token endpoint failed after the retries. Nothing was written | Run the printed command, which names the weekly range |
+| `final_days=…` | The call that tells which weekly days are final failed. Empty weekly days were not written | Run the printed command |
+| `emptied` | Google answered empty for a final day or window that holds rows. The old rows were kept | Compare with the Search Console UI for that day. Re-pull once Google shows data again. If Google really shows nothing, file an issue: the guard keeps the old rows until a person decides |
+| `deferred` | The weekly message ran out of its row or time budget before the day. The weekly range does not chain | Run the printed command |
+| `chain_capped` | A run sent 30 messages and stopped. Sixteen months of history is 18 messages, so the chain is not converging | Read the run's `job_runs` rows for a day that fails in every chunk. Re-pull the rest |
+| `chain_enqueue_failed` | The next message could not be sent | Check the reconcile queue in the Cloudflare dashboard, then run the printed command |
+| `token_http_4xx` or `google_refused_credential` | Google refused the key. `search-ingest` and `gsc-inspect` fail the same way | Follow steps 1 to 3 of "gsc-inspect halted on quota or failed" above, then run `--all` |
 
-**`outcome:failed`: check the cause in `detail.reason`.**
+**A D1 error** (`aeci.search_console_pages.crashed`). The queue retries the message, and the last
+attempt sends the email. A pull deletes the day or window, then writes its rows, then the ledger
+row last. A crash between those leaves a day with no ledger row. `search_console_gaps` names it the
+next morning.
 
-- `token_http_4xx` or `google_refused_credential`: Google refused the key. `search-ingest` and
-  `gsc-inspect` use the same key and fail the same way. Follow steps 1 to 3 of "gsc-inspect halted
-  on quota or failed" above.
-- `chain_enqueue_failed`: the next backfill message could not be sent
-  (`aeci.search_console_pages.chain_enqueue_failed`). Nothing is lost. The ledger holds the place,
-  and the next Sunday's run resumes from it. If it repeats, check the reconcile queue in the
-  Cloudflare dashboard.
-- A D1 error (`aeci.search_console_pages.crashed`). The queue retries the message. A pull replaces
-  its day or window whole, and the ledger row commits after all its rows, so a retry is safe. A day
-  or window the crash interrupted has no ledger row, so it reads as a gap until the retry or the
-  next Sunday pulls it again.
-
-**Deferred days and windows are normal.** A message stops starting new days at 200,000 Google rows
-(`SCP_ROW_BUDGET`) or after 5 minutes (`SCP_TIME_BUDGET_MS`). It passes the rest to the next chained
-message. `detail.results[].days.deferred` and `.windows.deferred` count them. Many deferred messages in
-a row mean Google is slow. The run still ends at the chain cap.
-
-**`aeci.search_console_pages.chain_capped`** (warn). A run sent 30 backfill messages and stopped.
-Sixteen months of history is 18 messages, so this means the chain is not converging. Read the
-run's `job_runs` rows for a day that fails in every chunk, and file an issue.
+**Deferred days in the backfill and a re-pull are normal.** A message stops starting new days at
+200,000 Google rows (`SCP_ROW_BUDGET`) or after 5 minutes (`SCP_TIME_BUDGET_MS`). It passes the rest
+to the next chained message. `detail.results[].days.deferred` and `.windows.deferred` count them.
 
 **`outcome:skipped` is the correct state outside production.** It needs `GSC_SA_KEY_JSON`,
 `INDEXNOW_KEY` and `PUBLIC_SITE_URL`, the same signal as `search-ingest`.
+
+## Re-pull Search Console days or windows
+
+Not an alert on its own. Every Search Console alert above and below points here. Chris accepted
+delete-and-replace on 2026-12-16 on the condition that a hole can be fixed with one action. This is
+that action (ADR 0022, AECI-936 amendment).
+
+**How it works.** `ops:search-console-repull` sends one `search_console_pages` message with a
+`repull` range onto `aeci-reconcile-{env}`. The Worker runs it through the cron's own code with
+`phase: repull`. Every day and window in the range is pulled again, ledgered or not, and replaced
+whole. The ledger row is written last. The message chains the rest of the range, 28 days a message,
+up to 30 messages. Each message writes a `job_runs` row with the printed `runId` and
+`trigger: manual`.
+
+**It is safe to run twice, and safe beside the Sunday run.** A re-pull replaces whole days, so a
+second run leaves what the first did. The reconcile queue runs one message at a time
+(`max_concurrency: 1`), so a re-pull and the Sunday run never interleave. A day either holds one
+run's rows and its ledger row, or no ledger row.
+
+**1. Find what to pull.** Use the command the alert printed. Or read the gaps. Sign in to the site
+as an admin, then open this URL in the same browser. `gaps` lists each hole with its
+`repull_command`. `days` and `windows` give every day and window since the floor with its ledger
+state. `runs` gives the newest ten runs.
+
+```
+https://www.aecintegrations.com/api/admin/seo/search-console-pulls
+```
+
+**2. Dry run.** Run it from the repo root. It prints the message it would send and sends nothing.
+These forms are for a day range, one window, a window range, and everything since the floor.
+
+```bash
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-01 --through 2026-12-07
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --window 2026-11-28
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --window-from 2026-08-01 --window-through 2026-12-12
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --all
+```
+
+**3. Apply.** The shell needs `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Queues
+Edit. The script finds the queue id by name. Add `--apply --allow-production` to the same command.
+
+```bash
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-01 --through 2026-12-07 --apply --allow-production
+```
+
+**4. Watch it.** Open `/admin/system` and read the `search-console-pages` row, or the `runs` list
+from step 1. A clean run reads `outcome: ok` on every message of the `runId`. A run that fails sends
+the same email with what is still missing. When it ends, read step 1 again. `gaps` should be empty.
+
+**Limits.** A range is clamped to the floor and to the newest complete day. A day or window inside
+the newest 14 days is asked with the final-days call first. A window that ends after Google's
+newest final day is skipped. An empty answer for a day that holds rows keeps the old rows and
+reports `emptied`.
 
 ## Backfill traffic classifications
 

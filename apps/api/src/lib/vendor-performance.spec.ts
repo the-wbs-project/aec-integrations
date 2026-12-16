@@ -7,6 +7,7 @@ import {
   type FlooredBreakdown,
   PerformancePairsPageSchema,
   PerformanceProductsPageSchema,
+  VendorNoteCodeSchema,
   VendorPerformanceResponseSchema,
   type VendorPerformanceResponse,
 } from '@aeci/shared';
@@ -29,7 +30,10 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { automationClassFilterForWindow } from './admin-classification';
 import {
   PAIR_ATTRIBUTION_STARTS_AT,
+  SPA_ENTITY_ATTRIBUTION_SET_BY,
+  SPA_ENTITY_ATTRIBUTION_STARTS_AT,
   crawlsWalkQuery,
+  inAppNavigationNote,
   flooredBreakdown,
   readVendorPerformance,
   readVendorPerformancePairs,
@@ -180,9 +184,11 @@ async function pairsPage(
 const pairPage = { path: '/products/:a/integrations/:b' };
 
 /**
- * In-app navigations as ingest really stores them (`page-view-ingest.ts`
- * `resolveEntity`): the browser beacon sends `{ route, navigation: 'spa' }`, so no
- * product or vendor id is resolved, while the pair ids come from the path for every row.
+ * In-app navigations (`navigation = 'spa'`). The browser beacon sends
+ * `{ route, navigation: 'spa' }`. Since AECI-940 (ruled 2026-12-16) ingest resolves a
+ * product or vendor page's id from that path (`resolveEntity` in `page-view-ingest.ts`),
+ * so a test that means a current SPA row adds the id. Without it the row is one written
+ * before the change. The pair ids always came from the path.
  */
 const spa = { navigation: 'spa' as const, writerProvenance: 'browser-spa' };
 const spaProductPage = { ...spa, path: '/products/alpha', concretePath: '/products/alpha' };
@@ -823,24 +829,83 @@ describe('partial failure', () => {
   });
 });
 
-describe('in-app navigation (SPA) as ingest stores it', () => {
-  it('counts SPA hops on pair pages but not on product or profile pages, and says so', async () => {
+describe('in-app navigation (SPA), AECI-940', () => {
+  it('counts SPA views of product and profile pages once they carry their ids', async () => {
     await views(2, IN, { productId: P1 }); // arrivals
     await views(1, IN, { path: '/vendors/:slug', vendorId: V });
-    await views(4, IN, spaProductPage); // no product id: counts for nobody
-    await views(3, IN, spaVendorPage); // no vendor id: counts for nobody
+    // As ingest writes them since AECI-940: the id resolved from the concrete path.
+    await views(4, IN, { ...spaProductPage, productId: P1, referrerSource: 'Direct' });
+    await views(3, IN, { ...spaVendorPage, vendorId: V, referrerSource: 'Direct' });
     await views(5, IN, { ...spaPairPage, pairProductAId: P1, pairProductBId: P3 });
+    // Written before AECI-940: no id, so it counts for nobody until the backfill.
+    await views(6, IN, spaProductPage);
     const r = await report();
-    // Today's behaviour, pinned: product and profile views are arrivals only.
-    expect(r.totals.product_views.current).toBe(2);
-    expect(r.totals.profile_views).toEqual({ current: 1, previous: 0 });
+    expect(r.totals.product_views.current).toBe(6);
+    expect(r.totals.profile_views).toEqual({ current: 4, previous: 0 });
     expect(r.totals.pair_views.current).toBe(5);
-    expect(r.notes.find((n) => n.code === 'views_exclude_in_app_navigation')).toMatchObject({
-      severity: 'info',
+    // Once each: an SPA product row has no pair ids, so it is never a pair view too.
+    expect(r.products.rows.find((p) => p.product.id === P1)).toMatchObject({
+      views: 6,
+      pair_views: 5,
     });
-    // Operator-only: the vendor payload never carries it.
-    const v = await report({}, 'vendor');
-    expect(v.notes.map((n) => n.code)).not.toContain('views_exclude_in_app_navigation');
+    const day = r.series.find((d) => d.day === IN);
+    expect(day && !('unavailable' in day) && [day.profile_views, day.product_views]).toEqual([
+      4, 6,
+    ]);
+  });
+
+  it('keeps sources to arrivals, while countries count every view', async () => {
+    await views(10, IN, { productId: P1, referrerSource: 'Google', cfCountry: 'US' });
+    await views(10, IN, {
+      ...spaProductPage,
+      productId: P1,
+      referrerSource: 'Direct',
+      cfCountry: 'US',
+    });
+    const r = await report();
+    if (!('cells' in r.sources) || !('cells' in r.countries)) throw new Error('withheld');
+    // The SPA rows' same-origin referrer reads Direct. Sources leave them out.
+    expect(r.sources.cells.map((c) => [c.key, c.count])).toEqual([['Google', 10]]);
+    expect(r.countries.cells.map((c) => [c.key, c.count])).toEqual([['US', 20]]);
+  });
+
+  it('states no seam while SPA_ENTITY_ATTRIBUTION_STARTS_AT is unset', async () => {
+    await views(2, IN, { productId: P1 });
+    for (const mode of ['operator', 'vendor'] as const) {
+      const r = await report({}, mode);
+      expect(r.notes.map((n) => n.code)).not.toContain('in_app_navigation_counted_from');
+      expect(r.notes.map((n) => n.code)).not.toContain('views_exclude_in_app_navigation');
+    }
+  });
+
+  it('dates the seam for a span that starts before it, in either mode', () => {
+    // The default window's previous period starts 2026-10-16.
+    const note = inAppNavigationNote('2026-10-16', '2026-12-17');
+    expect(note).toMatchObject({
+      code: 'in_app_navigation_counted_from',
+      severity: 'info',
+      params: { since: '2026-12-17' },
+    });
+    expect(note?.message).toContain('from 2026-12-17');
+    // Both payloads accept it: it is in the vendor subset.
+    expect(VendorNoteCodeSchema.safeParse(note?.code).success).toBe(true);
+    expect(inAppNavigationNote('2026-12-17', '2026-12-17')).toBeNull();
+    expect(inAppNavigationNote('2026-10-16', null)).toBeNull();
+  });
+
+  it('fails CI if the seam is still a placeholder after its set-by day', () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (SPA_ENTITY_ATTRIBUTION_STARTS_AT === null) {
+      // SET AT DEPLOY: write the production deploy day into the constant.
+      expect(
+        today <= SPA_ENTITY_ATTRIBUTION_SET_BY,
+        `SPA_ENTITY_ATTRIBUTION_STARTS_AT is still null after ${SPA_ENTITY_ATTRIBUTION_SET_BY}`,
+      ).toBe(true);
+    } else {
+      expect(SPA_ENTITY_ATTRIBUTION_STARTS_AT).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      // The ruling is dated 2026-12-16, so the change cannot have shipped before it.
+      expect(SPA_ENTITY_ATTRIBUTION_STARTS_AT >= '2026-12-16').toBe(true);
+    }
   });
 });
 

@@ -29,9 +29,6 @@ const SHOWN_IN_SECTION = new Set<VendorNote['code']>([
   'search_console_stale',
 ]);
 
-/** Codes only the operator reads (`OperatorOnlyNoteCodeSchema` in the contract). */
-const OPERATOR_ONLY = new Set<VendorNote['code']>(['views_exclude_in_app_navigation']);
-
 /** Prose for one note, in the reader's words (§4.4). `message` is the untranslated fallback. */
 export function performanceNoteText(
   note: VendorNote,
@@ -83,9 +80,12 @@ export function performanceNoteText(
       const days = num(p, 'days');
       return $localize`:@@performance.note.partlyMeasured:Our records start on ${date}:DATE:, so these totals cover ${measured}:MEASURED: of the ${days}:DAYS: days in this period. Days before that are missing, not zero.`;
     }
-    case 'views_exclude_in_app_navigation':
-      // Operator only: the vendor payload never carries it, and vendor mode drops it below.
-      return $localize`:@@performance.note.inApp:Product and profile views count arrivals only. A click to one of those pages from inside the site is not counted. Integration page views count both.`;
+    case 'in_app_navigation_counted_from': {
+      // AECI-940, ruled 2026-12-16. Both modes: the vendor reads the same seam.
+      const since = str(p, 'since');
+      const date = since ? formatDay(since, locale, true) : '';
+      return $localize`:@@performance.note.inAppSince:Product and profile views count visits that moved to the page from inside the site from ${date}:DATE:. Before that date they count only visits that opened the page directly, so earlier figures are lower. Integration page views always counted both.`;
+    }
     case 'referrer_source_is_unverified':
       return $localize`:@@performance.note.referrer:A visitor's browser reports where it came from. We cannot check that report, so a source shown here is the one the browser claimed.`;
     case 'partial_failure':
@@ -145,8 +145,6 @@ export class PerformanceNotes {
   protected readonly rendered = computed(() =>
     this.notes()
       .filter((n) => !SHOWN_IN_SECTION.has(n.code))
-      // An operator-only code never renders in vendor mode, whatever the payload holds.
-      .filter((n) => this.mode() === 'operator' || !OPERATOR_ONLY.has(n.code))
       .map((n, i) => ({
         key: `${n.code}-${i}`,
         code: n.code,

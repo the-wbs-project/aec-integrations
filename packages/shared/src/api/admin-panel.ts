@@ -138,7 +138,7 @@ export type AdminWindow = z.infer<typeof AdminWindowSchema>;
  * | `small_group_suppressed` | AECI-940. An `info`, **gated**: a referrer-source or country table hides a cell from a vendor: a cell below the §2.4 floor of 5, or one hidden beside it (`planSuppression`). The vendor view shows a hidden cell as its key alone. The operator view shows the exact count and marks it |
  * | `partial_failure` | AECI-940. A `warn`, **gated**: one section's source failed and the rest of the report stands. `params.section` names it (`crawls`, `sources`, `countries`, `search`, `suggestions`) |
  * | `window_partly_measured` | AECI-940. A `warn`, **gated**: the window starts before the oldest day `page_views` holds (`params.measured_from`), so its totals cover `params.measured_days` of `params.days` days. The previous period is not compared unless all of it is measured |
- * | `views_exclude_in_app_navigation` | AECI-940. An `info`, unconditional on the operator Performance report, operator-only: ingest names no product or vendor on an in-app (SPA) navigation, so product and profile views count arrivals only, while integration-page views count both |
+ * | `in_app_navigation_counted_from` | AECI-940. An `info`, **gated**: the Performance window or its previous period starts before ingest named the product or vendor on an in-app (SPA) navigation (`SPA_ENTITY_ATTRIBUTION_STARTS_AT`, ruled 2026-12-16). Product and profile views before `params.since` count only visits that opened the page directly. Integration-page views always counted both. Shown to the operator and the vendor. It replaced the operator-only `views_exclude_in_app_navigation` |
  * | `stub_actions_never_fetched` | `params.never_fetched` of `params.total` stubs on this page carry `actions IS NULL`, which means the per-listing inventory has never been fetched — **not** that the listing has no actions. The inventory is ~73k actions across MindCloud alone and is fetched lazily, so most stubs carry null indefinitely (§9a.3) |
  */
 export const AdminNoteCodeSchema = z.enum([
@@ -215,9 +215,10 @@ export const AdminNoteCodeSchema = z.enum([
   'pair_attribution_starts_at',
   'small_group_suppressed',
   'partial_failure',
-  // AECI-940 review — a window reaching before the data, and the SPA attribution gap.
+  // AECI-940 review — a window reaching before the data, and the day in-app (SPA)
+  // navigation began to count toward product and profile views (ruled 2026-12-16).
   'window_partly_measured',
-  'views_exclude_in_app_navigation',
+  'in_app_navigation_counted_from',
 ]);
 export type AdminNoteCode = z.infer<typeof AdminNoteCodeSchema>;
 
