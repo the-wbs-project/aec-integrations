@@ -144,6 +144,14 @@ jobs:
     name: Pre-promotion checks
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    # AECI-2514: the four deploy credentials (CLOUDFLARE_API_TOKEN, REVIEW_APP_TOKEN,
+    # ADMIN_PURGE_TOKEN, CF_ACCESS_CLIENT_SECRET) are environment secrets, not repo
+    # secrets, so a pushed branch cannot read them. This job needs only the Access
+    # service token (to read the upstream tier's version), which lives in the
+    # `promote-checks` environment: main-only branch rule, no reviewer. The other
+    # three are checked by the deploy job's own preflight, inside its environment.
+    environment:
+      name: promote-checks
     permissions:
       contents: read
     # The commit this run ships. Every later job reads it from here, never from
@@ -212,11 +220,12 @@ jobs:
       # apps/api/src/env.ts + docs/environments.md §Secrets.
       - name: Preflight — required secrets present (demo)
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # AECI-2514: CLOUDFLARE_API_TOKEN, REVIEW_APP_TOKEN and ADMIN_PURGE_TOKEN
+          # are `demo` environment secrets. This job cannot read them, so
+          # deploy-demo-workers checks them first, before any mutation.
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          REVIEW_APP_TOKEN: ${{ secrets.REVIEW_APP_TOKEN }}
           ALGOLIA_APP_ID: ${{ secrets.ALGOLIA_APP_ID }}
           ALGOLIA_ADMIN_KEY: ${{ secrets.ALGOLIA_ADMIN_KEY }}
           ALGOLIA_SEARCH_KEY: ${{ secrets.ALGOLIA_SEARCH_KEY }}
@@ -247,9 +256,6 @@ jobs:
           # Worker below. Must be MAPPED here, not just named in
           # RECOMMENDED_SECRETS — require-secrets.sh checks the VALUE, so an
           # unmapped name false-warns "not set" on every promote.
-          # `POST /admin/purge` bearer for the SSR Worker (AECI-56). No
-          # CF_PURGE_API_TOKEN — WC-10 (AECI-324) retired the zone HTTP purge.
-          ADMIN_PURGE_TOKEN: ${{ secrets.ADMIN_PURGE_TOKEN }}
           # Zone id for the AECI-262 WAF firewall-event poll (NOT for purging).
           CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
           # WAF→PostHog poll token (AECI-262). Mapped here so the VALUE check is
@@ -261,7 +267,7 @@ jobs:
           # so the deploy fails without it. Mapped so the VALUE check is real.
           TURNSTILE_SECRET_KEY_DEMO: ${{ secrets.TURNSTILE_SECRET_KEY_DEMO }}
           ENV_LABEL: demo
-          REQUIRED_SECRETS: 'CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TURNSTILE_SECRET_KEY_DEMO'
+          REQUIRED_SECRETS: 'CLOUDFLARE_ACCOUNT_ID TURNSTILE_SECRET_KEY_DEMO'
           # AECI-262: CF_ANALYTICS_API_TOKEN (single shared, un-suffixed) backs the
           # hourly WAF firewall-event poll — recommended/fail-safe (absent → the poll
           # no-ops outcome:skipped_no_creds). AECI-530: SUPABASE_SERVICE_ROLE_KEY
@@ -269,7 +275,7 @@ jobs:
           # seams on the API Worker — recommended, never REQUIRED, because every seam
           # degrades rather than failing closed. CF_PURGE_API_TOKEN is absent by
           # design (WC-10 / AECI-324 retired the zone HTTP purge transport).
-          RECOMMENDED_SECRETS: 'CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET REVIEW_APP_TOKEN ALGOLIA_APP_ID ALGOLIA_ADMIN_KEY ALGOLIA_SEARCH_KEY SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ANTHROPIC_API_KEY_PRODUCTION RESEND_API_KEY ADMIN_PURGE_TOKEN CF_ZONE_ID CF_ANALYTICS_API_TOKEN PEERINGDB_API_KEY RESEND_WEBHOOK_SECRET_DEMO REVIEW_APP_OWNERSHIP_URL_DEMO REVIEW_APP_OWNERSHIP_TOKEN_DEMO STRIPE_SECRET_KEY_DEMO STRIPE_WEBHOOK_SECRET_DEMO'
+          RECOMMENDED_SECRETS: 'CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET ALGOLIA_APP_ID ALGOLIA_ADMIN_KEY ALGOLIA_SEARCH_KEY SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ANTHROPIC_API_KEY_PRODUCTION RESEND_API_KEY CF_ZONE_ID CF_ANALYTICS_API_TOKEN PEERINGDB_API_KEY RESEND_WEBHOOK_SECRET_DEMO REVIEW_APP_OWNERSHIP_URL_DEMO REVIEW_APP_OWNERSHIP_TOKEN_DEMO STRIPE_SECRET_KEY_DEMO STRIPE_WEBHOOK_SECRET_DEMO'
         run: bash scripts/require-secrets.sh
 
       # Assert STAGING (the immediate upstream tier) is at the SHA on BOTH the API
@@ -498,6 +504,21 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.pre-promotion-checks.outputs.sha }}
+
+      # AECI-2514: these secrets live in the `demo` GH Environment, so only this
+      # job can read them. It runs before any queue, D1 or deploy
+      # step, so a missing one mutates nothing. Same lists as before AECI-2514.
+      - name: Preflight — environment secrets present (demo)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          REVIEW_APP_TOKEN: ${{ secrets.REVIEW_APP_TOKEN }}
+          ADMIN_PURGE_TOKEN: ${{ secrets.ADMIN_PURGE_TOKEN }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          ALGOLIA_SEARCH_KEY: ${{ secrets.ALGOLIA_SEARCH_KEY }}
+          ENV_LABEL: demo
+          REQUIRED_SECRETS: 'CLOUDFLARE_API_TOKEN'
+          RECOMMENDED_SECRETS: 'REVIEW_APP_TOKEN ADMIN_PURGE_TOKEN CF_ACCESS_CLIENT_SECRET ALGOLIA_SEARCH_KEY'
+        run: bash scripts/require-secrets.sh
 
       - name: Install pnpm
         run: npm install -g pnpm@${{ env.PNPM_VERSION }}

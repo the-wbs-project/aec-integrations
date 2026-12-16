@@ -1292,8 +1292,29 @@ To make a recommended secret blocking, move its name from `RECOMMENDED_SECRETS` 
 | `staging-refresh` | None | `refresh-staging.yml` (AECI-77) | Idempotent button — Chris triggers, action runs. |
 | `demo` | None, by decision (AECI-1239) | `promote-to-demo.yml` | Main-only branch rule. Demo is a showcase, so the dispatch is the confirmation (AECI-879). Add a reviewer here to gate it. |
 | `production` | Chris (`chris-walton`) | `promote-to-prod.yml` (AECI-78) | The approval gate. Main-only branch rule. Self-review allowed, since Chris dispatches and approves the same run. Admin bypass stays on: it needs an explicit click, so it is still a deliberate act. Set by AECI-1239 on 2026-10-14. |
+| `promote-checks` | None | `pre-promotion-checks` in both promote workflows (AECI-2514) | Holds `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` for reading the upstream tier's version. Main-only branch rule. |
+| `ops-readonly` | None | `reconcile-counts.yml`, `promote-strand-audit.yml` (AECI-2514) | Holds a `CLOUDFLARE_API_TOKEN` with D1 Read only. Main-only branch rule. Each scheduled run records a deployment here. |
 
 Check the live rules with `gh api repos/the-wbs-project/aec-integrations/environments/production --jq '.protection_rules'`. Before AECI-1239 the `production` environment carried only the branch rule, so promotes deployed with no pause.
+
+### Environment-scoped secrets (AECI-2514)
+
+A repository secret is readable by a workflow on any pushed branch. An environment secret is readable only by a job that names the environment, and the environment's branch rule decides which branches may run that job. So the four deploy credentials live in environments, not at repository level.
+
+| Secret | `staging` | `staging-refresh` | `demo` | `production` | `promote-checks` | `ops-readonly` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | deploy token | deploy token | deploy token | deploy token | | D1 Read token |
+| `REVIEW_APP_TOKEN` | yes | | yes | yes | | |
+| `ADMIN_PURGE_TOKEN` | yes | | yes | yes | | |
+| `CF_ACCESS_CLIENT_SECRET` | yes | yes | yes | yes | yes | |
+
+Rules that keep this sound:
+
+- Every environment in the table must carry a deployment-branch rule that allows `main` only. Without it, a branch can name the environment and read its secrets.
+- Create an environment in the dashboard, with its rule, before a workflow names it. A workflow that names a missing environment creates it with no rules.
+- An environment secret overrides a repository secret of the same name. A repository copy left behind keeps the old exposure, so delete it once the environments hold theirs.
+- The `pre-promotion-checks` jobs no longer see `CLOUDFLARE_API_TOKEN`, `REVIEW_APP_TOKEN` or `ADMIN_PURGE_TOKEN`. Each deploy job checks them in its first step, before any queue, D1 or deploy step. For production that check now runs after the approval.
+- `ALGOLIA_SEARCH_KEY` follows the same override. Each tier's environment holds its own query-only key, and the repository copy is the staging key, which `lighthouse.yml` reads.
 
 ## Repository variables (GitHub UI: Settings → Secrets and variables → Actions → Variables)
 

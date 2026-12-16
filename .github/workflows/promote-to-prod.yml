@@ -134,6 +134,14 @@ jobs:
     name: Pre-promotion checks
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    # AECI-2514: the four deploy credentials (CLOUDFLARE_API_TOKEN, REVIEW_APP_TOKEN,
+    # ADMIN_PURGE_TOKEN, CF_ACCESS_CLIENT_SECRET) are environment secrets, not repo
+    # secrets, so a pushed branch cannot read them. This job needs only the Access
+    # service token (to read the upstream tier's version), which lives in the
+    # `promote-checks` environment: main-only branch rule, no reviewer. The other
+    # three are checked by the deploy job's own preflight, inside its environment.
+    environment:
+      name: promote-checks
     permissions:
       contents: read
     # The commit this run ships. deploy-prod-workers reads it from here, never
@@ -204,12 +212,12 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Preflight — required secrets present (production)
         env:
-          REVIEW_APP_TOKEN: ${{ secrets.REVIEW_APP_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # AECI-2514: REVIEW_APP_TOKEN, CLOUDFLARE_API_TOKEN and ADMIN_PURGE_TOKEN
+          # are `production` environment secrets. This job cannot read them, so
+          # deploy-prod-workers checks them first, before any mutation.
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          ADMIN_PURGE_TOKEN: ${{ secrets.ADMIN_PURGE_TOKEN }}
           # Every secret named in REQUIRED_SECRETS or RECOMMENDED_SECRETS must be
           # MAPPED here too: require-secrets.sh checks the VALUE, so an unmapped
           # name always reads empty and false-warns "not set" on every promote.
@@ -283,7 +291,7 @@ jobs:
           # endpoint is registered, so an absent secret is a broken delivery record
           # (/admin/email cannot say whether an email arrived), not a pending provision.
           # Staging and demo stay warn-only: their endpoints are not registered.
-          REQUIRED_SECRETS: 'REVIEW_APP_TOKEN CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET ALGOLIA_APP_ID ALGOLIA_ADMIN_KEY ALGOLIA_SEARCH_KEY LINEAR_API_KEY REVIEW_APP_OWNERSHIP_URL_PRODUCTION REVIEW_APP_OWNERSHIP_TOKEN_PRODUCTION RESEND_WEBHOOK_SECRET_PRODUCTION TURNSTILE_SECRET_KEY_PRODUCTION'
+          REQUIRED_SECRETS: 'CLOUDFLARE_ACCOUNT_ID CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET ALGOLIA_APP_ID ALGOLIA_ADMIN_KEY ALGOLIA_SEARCH_KEY LINEAR_API_KEY REVIEW_APP_OWNERSHIP_URL_PRODUCTION REVIEW_APP_OWNERSHIP_TOKEN_PRODUCTION RESEND_WEBHOOK_SECRET_PRODUCTION TURNSTILE_SECRET_KEY_PRODUCTION'
           # AECI-193 / ADR 0017: SUPABASE_ANON_KEY is the SINGLE shared auth
           # project's key (un-suffixed; identical for every env). Recommended
           # (warn-and-skip), though without it the login page reports sign-in
@@ -317,7 +325,7 @@ jobs:
           # It gates the IndexNow runner's internal routes, which fail CLOSED (401),
           # and the runner going red plus the missing aeci.indexnow.batch heartbeat
           # make its absence loud. It must never block a promote.
-          RECOMMENDED_SECRETS: 'ADMIN_PURGE_TOKEN CF_ZONE_ID SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ANTHROPIC_API_KEY_PRODUCTION RESEND_API_KEY INDEXNOW_KEY_PRODUCTION INDEXNOW_RUNNER_TOKEN_PRODUCTION CF_ANALYTICS_API_TOKEN PEERINGDB_API_KEY LINEAR_WEBHOOK_SIGNING_SECRET GSC_SA_KEY_JSON_PRODUCTION BWT_API_KEY_PRODUCTION STRIPE_SECRET_KEY_PRODUCTION STRIPE_WEBHOOK_SECRET_PRODUCTION'
+          RECOMMENDED_SECRETS: 'CF_ZONE_ID SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ANTHROPIC_API_KEY_PRODUCTION RESEND_API_KEY INDEXNOW_KEY_PRODUCTION INDEXNOW_RUNNER_TOKEN_PRODUCTION CF_ANALYTICS_API_TOKEN PEERINGDB_API_KEY LINEAR_WEBHOOK_SIGNING_SECRET GSC_SA_KEY_JSON_PRODUCTION BWT_API_KEY_PRODUCTION STRIPE_SECRET_KEY_PRODUCTION STRIPE_WEBHOOK_SECRET_PRODUCTION'
         run: bash scripts/require-secrets.sh
 
       # -----------------------------------------------------------------------
@@ -393,6 +401,21 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.pre-promotion-checks.outputs.sha }}
+
+      # AECI-2514: these secrets live in the `production` GH Environment, so only this
+      # job can read them. It runs after the approval and before
+      # any queue, D1 or deploy step, so a missing one still mutates nothing.
+      - name: Preflight — environment secrets present (production)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          REVIEW_APP_TOKEN: ${{ secrets.REVIEW_APP_TOKEN }}
+          ADMIN_PURGE_TOKEN: ${{ secrets.ADMIN_PURGE_TOKEN }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          ALGOLIA_SEARCH_KEY: ${{ secrets.ALGOLIA_SEARCH_KEY }}
+          ENV_LABEL: production
+          REQUIRED_SECRETS: 'CLOUDFLARE_API_TOKEN REVIEW_APP_TOKEN CF_ACCESS_CLIENT_SECRET ALGOLIA_SEARCH_KEY'
+          RECOMMENDED_SECRETS: 'ADMIN_PURGE_TOKEN'
+        run: bash scripts/require-secrets.sh
 
       - name: Install pnpm
         run: npm install -g pnpm@${{ env.PNPM_VERSION }}
