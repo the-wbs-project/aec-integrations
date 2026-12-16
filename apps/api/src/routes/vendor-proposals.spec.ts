@@ -33,6 +33,7 @@ vi.mock('../posthog', async (importOriginal) => ({
 
 import {
   auditLog,
+  listingHides,
   productAudiences,
   productCategories,
   productDataObjects,
@@ -52,9 +53,11 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import { syncIndexTargets } from '../lib/algolia-sync';
+import { PRODUCT_HIDDEN_ACTION } from '../lib/listing-hide';
 import { resetAlgoliaWriteGuardWarning } from '../lib/algolia-write-guard';
 import type { AuthzVariables } from '../lib/authz';
 import type { DbFactory } from '../lib/handler-utils';
+import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import { wrappedFactory } from '../test/racing-factory';
@@ -688,6 +691,44 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
     expect(status).toBe(409);
     expect(body.error.code).toBe(ApiErrorCode.VENDOR_NOT_OWNED);
     expect((await proposalRow(id)).decision).toBeNull();
+  });
+
+  it('forwards the product.hidden row under the hidden partner, as stored (AECI-2548)', async () => {
+    const id = await propose('p:recOpenRoads', { name: 'OpenRoads' });
+    const HIDE = u(70);
+    const HIDDEN_AT = '2026-11-01T00:00:00.000Z';
+    await t.db.insert(listingHides).values({
+      id: HIDE,
+      entityType: 'vendor',
+      entityId: PARTNER,
+      kind: 'complaint_under_review',
+      reason: 'A complaint is under review.',
+      receivedAt: '2026-10-31',
+      sourceUrl: 'https://example.test/complaint',
+      setAt: HIDDEN_AT,
+    });
+    await t.db
+      .update(vendors)
+      .set({ hiddenAt: HIDDEN_AT, hiddenHideId: HIDE })
+      .where(eq(vendors.id, PARTNER));
+    vi.mocked(logBatchToPosthog).mockClear();
+
+    const { status } = await accept(id);
+    expect(status).toBe(200);
+
+    const [stored] = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, PRODUCT_HIDDEN_ACTION));
+    expect(stored!.vendorId).toBe(PARTNER);
+    const events = vi.mocked(logBatchToPosthog).mock.calls.flatMap((args) => args[3]);
+    const hidden = events.filter((e) => e.action === PRODUCT_HIDDEN_ACTION);
+    expect(hidden).toEqual([expect.objectContaining({ vendor_id: PARTNER })]);
+    expect(hidden[0]!.vendor_tier).toBeUndefined();
+    // The caller's own rows still carry the caller.
+    expect(events.find((e) => e.action === PROPOSAL_ACCEPTED_ACTION)).toMatchObject({
+      vendor_id: OWNED,
+    });
   });
 
   it('refuses when a linked vendor is gone, rather than create a half-linked product', async () => {

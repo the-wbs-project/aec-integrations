@@ -2428,6 +2428,10 @@ vendor X" one indexed query, and "what plan X was on when it happened" a filter.
     `submitterVendorId` stay in `metadata`. A co-owned product names its primary owner
     (`lib/audit-vendor.ts`);
   - on a `notification.sent` row, the **recipient**. This is the old `metadata.vendorId` meaning.
+  - on the `product.hidden` row of a portal create (a vendor's product create or proposal accept
+    into a hidden company), the **hidden company** the product went in under. On an accept that
+    can be another linked company. `vendorAuditEntry` leaves both this row and `notification.sent`
+    as built, so the PostHog forward carries the same vendor as the row (AECI-2548).
 - **`product_id`** is set when the row is about one product: a product edit or version, a review
   reply, a connector mapping, the tombstones of a product retraction. An integration row is about
   two products and leaves it NULL. One exception: `integration.connector_moved` (AECI-2090) names
