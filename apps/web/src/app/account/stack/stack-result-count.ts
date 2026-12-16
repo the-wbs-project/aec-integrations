@@ -3,6 +3,7 @@ import {
   Component,
   type Signal,
   computed,
+  effect,
   inject,
   input,
   linkedSignal,
@@ -25,9 +26,14 @@ export interface StackCountSource {
  * a change refetches (a group, a facet, a sort), the last answer stays, so the line
  * does not blink; the list dims at the same time. Call in a field initializer after
  * `createPaginatedIndex`.
+ *
+ * It also watches the list for a `404` while the filter is on (AECI-2564): a ticked
+ * group deleted in another tab, or the switch gone off. The filter re-reads the
+ * reader's list, the gone group drops out, and the list reads again without it.
  */
 export function createStackResultCount(source: StackCountSource): Signal<number | null> {
   const filter = inject(StackBrowseFilter);
+  effect(() => filter.recoverFromMissing(source.error()));
   const count = linkedSignal<
     { active: boolean; reloading: boolean; failed: boolean; total: number | null },
     number | null
@@ -51,7 +57,9 @@ export function createStackResultCount(source: StackCountSource): Signal<number 
 /**
  * `aec-stack-result-count`: "42 products work with your stack" above the list while
  * "Works with my stack" is on (AECI-2509, `MY_STACK_SPEC.md` §13, mock-up 5a). With
- * a group chosen it names the group, the reader's own label on their own screen.
+ * groups ticked it names them (`StackBrowseFilter.scopePhrase`, AECI-2564): "12
+ * products work with Field tools", "with Field tools or Office" ("any"), "with both
+ * Field tools and Office" ("all"). The labels are the reader's own, on their own screen.
  * Hidden at zero, where the zero-results message speaks instead.
  *
  * A polite live region, so a change of filter is announced once the list answers.
@@ -71,7 +79,7 @@ export function createStackResultCount(source: StackCountSource): Signal<number 
     >
       @if (shown()) {
         @let n = count() ?? 0;
-        @if (filter.groupLabel(); as label) {
+        @if (filter.scopePhrase(); as label) {
           <ng-container i18n="@@myStack.browse.countGroup">{n, plural,
             =1 {1 product works with {{ label }}}
             other {{{ n }} products work with {{ label }}}

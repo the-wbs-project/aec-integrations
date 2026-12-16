@@ -1,10 +1,23 @@
 import { isPlatformBrowser } from '@angular/common';
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { Injectable, PLATFORM_ID, computed, inject, linkedSignal, signal } from '@angular/core';
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import {
+  Injectable,
+  LOCALE_ID,
+  PLATFORM_ID,
+  computed,
+  inject,
+  linkedSignal,
+  signal,
+} from '@angular/core';
 
 import { firstValueFrom } from 'rxjs';
 
-import { STACK_MATCHES_MAX_IDS, type StackMatch, type StackMatchesResponse } from '@aeci/shared';
+import {
+  STACK_MATCHES_MAX_IDS,
+  type StackGroupMatch,
+  type StackMatch,
+  type StackMatchesResponse,
+} from '@aeci/shared';
 
 import { Analytics, type StackFilterScope } from '../../analytics/analytics';
 import { AuthService } from '../../auth/auth.service';
@@ -22,8 +35,18 @@ export interface StackBrowseRequest {
   readonly listPath: string;
   /** `GET /api/account/stack/products/facets`, in place of `GET /api/products/facets`. */
   readonly facetsPath: string;
-  /** `{ group_id }` when one group is chosen, else empty. Never a label (§5). */
+  /**
+   * The scope, for the list and the counts: `{ group_ids }` when groups are ticked, plus
+   * `group_match: 'all'` when two or more are and "all" is chosen. Empty for the whole
+   * stack. Never a label (§5).
+   */
   readonly params: Readonly<Record<string, string>>;
+  /**
+   * For the list only: `{ stack_sort: 'matches' }` while "Most matches with my stack" is
+   * the sort (AECI-2564), else empty. An order never changes a count, so the sidebar's
+   * counts never read it.
+   */
+  readonly listParams: Readonly<Record<string, string>>;
   /**
    * How many times the products in scope have changed in this tab. Never sent: it only
    * tells the list and the counts to read again, and keys the Back restore, so a list
@@ -34,6 +57,16 @@ export interface StackBrowseRequest {
 
 const STACK_LIST_PATH = '/api/account/stack/products';
 const STACK_FACETS_PATH = '/api/account/stack/products/facets';
+
+/**
+ * The sort control's value for "Most matches with my stack" (AECI-2564). The toolbar's
+ * own key only: it is never a `?sort=` value, and a URL carrying it is not one of the
+ * page's sorts, so the page falls back to its default (`PRODUCT_VALID_SORTS`).
+ */
+export const STACK_MATCHES_SORT = 'stack_matches';
+
+/** How many ticked groups a scope phrase names before it says "and N more groups". */
+const NAMED_GROUPS = 3;
 
 /**
  * `StackBrowseFilter`: "Works with my stack" and the match count on the browse pages
@@ -47,10 +80,17 @@ const STACK_FACETS_PATH = '/api/account/stack/products/facets';
  * 2026-11-26).
  *
  * ── STATE ─────────────────────────────────────────────────────────────────
- * The on/off state and the chosen group live in this root service, in memory, for
- * the browser tab. They are never in the page URL (§15 ruling 7), never in storage,
- * and never on the server. They follow the reader from `/products` to a taxonomy page
- * and back, so Back to a filtered list shows it filtered. A reload starts off.
+ * The on/off state, the ticked groups, "any" or "all", and the "Most matches with my
+ * stack" sort (AECI-2564) live in this root service, in memory, for the browser tab.
+ * They are never in the page URL (§15 ruling 7), never in storage, and never on the
+ * server. They follow the reader from `/products` to a taxonomy page and back, so Back
+ * to a filtered list shows it filtered. A reload starts off.
+ *
+ * ── SCOPE (AECI-2564) ─────────────────────────────────────────────────────
+ * No group ticked is the whole stack. One is that group. Two or more match "any" of
+ * them (the default) or "all" of them. "All" goes back to "any" whenever fewer than
+ * two are ticked. A ticked group that is deleted, or loses its last listed product,
+ * drops out of the scope by itself: it is no longer one of {@link scopeOptions}.
  *
  * ── CACHE NEUTRAL ─────────────────────────────────────────────────────────
  * Browser only. During SSR the store never loads, so {@link available} is false, the
@@ -58,8 +98,9 @@ const STACK_FACETS_PATH = '/api/account/stack/products/facets';
  * (`CACHE_STRATEGY.md` §6.1). Everything here appears after hydration.
  *
  * ── PRIVACY ───────────────────────────────────────────────────────────────
- * The group goes to the API by id only. Analytics get on/off, whole stack or one
- * group, and the list's counts: never a product id, a group id or a label (§4.4, §5).
+ * The groups go to the API by id only. Analytics get on/off, whole stack, one group or
+ * several, and the list's counts: never a product id, a group id, a label, "any" or
+ * "all", or the sort (§4.4, §5).
  */
 @Injectable({ providedIn: 'root' })
 export class StackBrowseFilter {
@@ -71,8 +112,13 @@ export class StackBrowseFilter {
   private readonly analytics = inject(Analytics);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
 
+  private readonly locale = inject(LOCALE_ID);
+
   private readonly wanted = signal(false);
-  private readonly wantedGroup = signal<string | null>(null);
+  /** The ticked group ids, as the reader ticked them. May name a deleted group. */
+  private readonly wantedGroups = signal<readonly string[]>([]);
+  private readonly wantedSort = signal(false);
+  private readonly wantedMatch = signal<StackGroupMatch>('any');
 
   /** True when the filter and the match count may show (§13). */
   readonly available = computed(() => this.store.hasStack());
@@ -94,15 +140,10 @@ export class StackBrowseFilter {
     this.store.availability() === 'ready' ? this.store.listedProductIds() : null,
   );
 
-  /** The chosen group's own label, for the count line, or `null` for the whole stack. */
-  readonly groupLabel = computed<string | null>(() => {
-    const id = this.groupId();
-    return id === null ? null : (this.scopeOptions().find((o) => o.id === id)?.label ?? null);
-  });
-
   /**
    * The groups the reader can scope to, in their own order: each with at least one
-   * listed product, because a group of only unlisted products matches nothing.
+   * listed product, because a group of only unlisted products matches nothing. So an
+   * empty group is never offered, and "all" can never be emptied by one.
    */
   readonly scopeOptions = computed<readonly StackScopeOption[]>(() => {
     const withListed = new Set(
@@ -117,25 +158,83 @@ export class StackBrowseFilter {
       .map((group) => ({ id: group.id, label: group.label }));
   });
 
-  /** The chosen group's id, or `null` for the whole stack. A deleted group falls back. */
-  readonly groupId = computed<string | null>(() => {
-    const id = this.wantedGroup();
-    return id !== null && this.scopeOptions().some((o) => o.id === id) ? id : null;
+  /** The ticked groups that are still offered, in the reader's own order. */
+  private readonly tickedOptions = computed<readonly StackScopeOption[]>(() => {
+    const ticked = new Set(this.wantedGroups());
+    return this.scopeOptions().filter((option) => ticked.has(option.id));
   });
 
-  readonly scope = computed<StackFilterScope>(() => (this.groupId() === null ? 'stack' : 'group'));
+  /** The ticked group ids in the reader's order. Empty for the whole stack. */
+  readonly groupIds = computed<readonly string[]>(
+    () => this.tickedOptions().map((option) => option.id),
+    { equal: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]) },
+  );
+
+  /**
+   * "Any" or "all" of the ticked groups: "any" with fewer than two. The choice goes
+   * back to "any" each time the ticked count crosses two ({@link setGroupTicked}), so
+   * it shows as "any" whenever a second group is ticked.
+   */
+  readonly match = computed<StackGroupMatch>(() =>
+    this.groupIds().length >= 2 ? this.wantedMatch() : 'any',
+  );
+
+  /** Whole stack, one group or several: the row line's wording and analytics. */
+  readonly scope = computed<StackFilterScope>(() => {
+    const n = this.groupIds().length;
+    return n === 0 ? 'stack' : n === 1 ? 'group' : 'groups';
+  });
+
+  /**
+   * The scope in words, for the count line and the zero-results message, or `null` for
+   * the whole stack ("your stack"). One group is its label. Several are joined in the
+   * reader's language: "Field tools or Office" for "any", "both Field tools and
+   * Office" or "all of A, B, and C" for "all". Past three it names three and says how
+   * many more. The labels are the reader's own, on their own screen.
+   */
+  readonly scopePhrase = computed<string | null>(() => {
+    const labels = this.tickedOptions().map((option) => option.label);
+    if (labels.length === 0) return null;
+    if (labels.length === 1) return labels[0]!;
+    const all = this.match() === 'all';
+    if (all && labels.length === 2) {
+      return $localize`:@@myStack.scope.both:both ${labels[0]}:FIRST: and ${labels[1]}:SECOND:`;
+    }
+    const named = labels.slice(0, NAMED_GROUPS);
+    const more = labels.length - named.length;
+    if (more === 1) named.push($localize`:@@myStack.scope.oneMore:1 more group`);
+    if (more > 1) named.push($localize`:@@myStack.scope.more:${more}:COUNT: more groups`);
+    const list = new Intl.ListFormat(this.locale, {
+      style: 'long',
+      type: all ? 'conjunction' : 'disjunction',
+    }).format(named);
+    return all ? $localize`:@@myStack.scope.allOf:all of ${list}:LIST:` : list;
+  });
 
   /** True while the filter is on and can apply. */
   readonly active = computed(() => this.available() && this.wanted());
 
-  /** The listed product ids the match count counts: the whole stack, or one group's. */
+  /**
+   * True while "Most matches with my stack" is the sort (AECI-2564). Only with the
+   * filter on: off, the page's sort is the URL's again.
+   */
+  readonly sortByMatches = computed(() => this.active() && this.wantedSort());
+
+  /**
+   * The listed product ids the match count counts: the whole stack, or the union of the
+   * ticked groups. With "all" too: a row's list names every product it works with in
+   * the ticked groups, and the server keeps only rows with one in each.
+   */
   readonly scopeProductIds = computed<ReadonlySet<string>>(() => {
-    const groupId = this.groupId();
-    if (groupId === null) return this.store.listedProductIds();
+    const groupIds = new Set(this.groupIds());
+    if (groupIds.size === 0) return this.store.listedProductIds();
     return new Set(
       this.store
         .items()
-        .filter((item) => item.product.listed && item.group_id === groupId)
+        .filter(
+          (item) =>
+            item.product.listed && item.group_id !== null && groupIds.has(item.group_id),
+        )
         .map((item) => item.product.id),
     );
   });
@@ -164,12 +263,17 @@ export class StackBrowseFilter {
   /** The stack endpoints while the filter is on, else `null` (the public API). */
   readonly request = computed<StackBrowseRequest | null>(() => {
     if (!this.active()) return null;
-    const groupId = this.groupId();
-    const params: Record<string, string> = groupId === null ? {} : { group_id: groupId };
+    const groupIds = this.groupIds();
+    const params: Record<string, string> = {};
+    if (groupIds.length > 0) params['group_ids'] = groupIds.join(',');
+    if (groupIds.length >= 2 && this.match() === 'all') params['group_match'] = 'all';
+    const listParams: Record<string, string> = {};
+    if (this.sortByMatches()) listParams['stack_sort'] = 'matches';
     return {
       listPath: STACK_LIST_PATH,
       facetsPath: STACK_FACETS_PATH,
       params,
+      listParams,
       revision: this.revision(),
     };
   });
@@ -208,14 +312,49 @@ export class StackBrowseFilter {
   setEnabled(enabled: boolean): void {
     if (this.wanted() === enabled) return;
     this.wanted.set(enabled);
+    // The sort belongs to the filter: off, the page's sort is the URL's again, and on
+    // again it starts from the URL's too.
+    if (!enabled) this.wantedSort.set(false);
     this.track();
   }
 
-  setGroup(groupId: string | null): void {
-    if (this.groupId() === groupId) return;
-    this.wantedGroup.set(groupId);
+  /** Tick or untick one group (AECI-2564). */
+  setGroupTicked(groupId: string, ticked: boolean): void {
+    const now = this.groupIds();
+    if (now.includes(groupId) === ticked) return;
+    const next = ticked ? [...now, groupId] : now.filter((id) => id !== groupId);
+    // Crossing two, either way, starts the choice over at "any". A group deleted
+    // elsewhere can leave one ticked without passing here, so the way back up resets too.
+    if ((now.length >= 2) !== (next.length >= 2)) this.wantedMatch.set('any');
+    this.wantedGroups.set(next);
     this.track();
   }
+
+  /** "Any" or "all" of the ticked groups. Only with two or more ticked. */
+  setMatch(match: StackGroupMatch): void {
+    if (this.groupIds().length < 2) return;
+    this.wantedMatch.set(match);
+  }
+
+  /** Turn "Most matches with my stack" on or off. Only while the filter is on. */
+  setSortByMatches(on: boolean): void {
+    if (on && !this.active()) return;
+    this.wantedSort.set(on);
+  }
+
+  /**
+   * The filtered list or its counts answered `404`: a ticked group is gone (deleted in
+   * another tab), or the tier's switch went off. Read the list again, once per failure,
+   * so the gone group drops out of the scope and the list reads again without it, or
+   * the feature hides (AECI-2564).
+   */
+  recoverFromMissing(error: unknown): void {
+    if (!this.active() || !(error instanceof HttpErrorResponse) || error.status !== 404) return;
+    if (this.recovered.has(error)) return;
+    this.recovered.add(error);
+    void this.store.load(true);
+  }
+  private readonly recovered = new WeakSet<object>();
 
   /**
    * The matches for these page products, scoped to the chosen group, or `null` while
