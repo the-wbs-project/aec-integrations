@@ -176,6 +176,15 @@ async function hydrate(fixture: ReturnType<typeof setup>['fixture']): Promise<vo
   fixture.detectChanges();
 }
 
+/** The page text without the hero intro (AECI-340). The intro summarises the cards in
+ *  prose ("connects to Revit through 1 integration: Marketplace app"), so word-count and
+ *  absence checks about the cards themselves read the rest of the page. */
+function textOutsideIntro(el: HTMLElement): string {
+  const copy = el.cloneNode(true) as HTMLElement;
+  copy.querySelector('[data-testid="pair-intro"]')?.remove();
+  return copy.textContent ?? '';
+}
+
 const PAIR_VIEW_COOKIE = 'aeci_pair_view';
 function setViewCookie(mode: 'basic' | 'detailed'): void {
   document.cookie = `${PAIR_VIEW_COOKIE}=${mode}; path=/`;
@@ -196,7 +205,9 @@ describe('ProductsPairPage', () => {
   it('renders the rail, heading, and a mechanism card', () => {
     const { el } = setup(buildPair());
 
-    expect(el.querySelector('h1')?.textContent).toContain('How Procore and Revit exchange data');
+    expect(el.querySelector('h1')?.textContent?.replace(/\s+/g, ' ')).toContain(
+      'Procore integrations with Revit',
+    );
     // Both endpoints appear (rail + breadcrumb).
     expect(el.textContent).toContain('Procore');
     expect(el.textContent).toContain('Revit');
@@ -881,7 +892,7 @@ describe('ProductsPairPage', () => {
 
       expect(el.textContent).toContain('Offered by');
       expect(el.querySelector('a[href="/vendors/agave"]')).toBeTruthy();
-      expect(el.textContent).not.toContain('through');
+      expect(textOutsideIntro(el)).not.toContain('through');
       expect(el.querySelector('a[href="/products/agave-erp-sync"]')).toBeNull();
     });
 
@@ -1199,7 +1210,7 @@ describe('ProductsPairPage: plain wording and At a glance (AECI-1142)', () => {
 
   it('moves the kind and byline into the facts instead of repeating them', () => {
     const { el } = setup(withFacts());
-    const text = el.textContent ?? '';
+    const text = textOutsideIntro(el);
     expect(text.split('Marketplace app').length - 1).toBe(1);
     expect(text.split('Offered by').length - 1).toBe(1);
     // The card states its own date, so the header marker keeps attribution only.
@@ -2038,17 +2049,37 @@ describe('ProductsPairPage: the mock-up 12 layout (AECI-1798)', () => {
 
   const ARROWS = /[→←⇄↔]/;
 
-  it('renders one h1 in the hero band, with the same words as before', () => {
+  it('renders one h1 in the hero band, framed from the context product (AECI-340)', () => {
     const { el } = setup(buildPair());
     const h1s = el.querySelectorAll('h1');
     expect(h1s).toHaveLength(1);
     expect(h1s[0]!.closest('aec-hero-band')).toBeTruthy();
     expect(h1s[0]!.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      'How Procore and Revit exchange data',
+      'Procore integrations with Revit',
     );
     // The Statement size sits on the band's inner span, not on the h1 (the unlayered
     // h1 rule beats a size utility).
     expect(h1s[0]!.querySelector('span')!.className).toContain('text-t-statement');
+  });
+
+  it('renders the data-derived intro under the h1, framed from the context product (AECI-340)', () => {
+    const { el } = setup(
+      buildPairWithClaims([
+        claim('models', 'Models', 'outbound'),
+        claim('rfis', 'RFIs', 'inbound'),
+      ]),
+    );
+    const intro = el.querySelector('[data-testid="pair-intro"]');
+    expect(intro?.closest('aec-hero-band')).toBeTruthy();
+    const text = intro?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    expect(text).toContain('Procore connects to Revit through 1 integration');
+    expect(text).toContain('Procore sends 1 type of data to Revit.');
+    expect(text).toContain('Procore receives 1 type of data from Revit.');
+  });
+
+  it('renders no intro on an empty pair', () => {
+    const { el } = setup(buildPair({ mechanisms: [] }));
+    expect(el.querySelector('[data-testid="pair-intro"]')).toBeNull();
   });
 
   it('nests the headings h2, h3, h4: data heading, card title, lane and At a glance', () => {
@@ -2062,7 +2093,7 @@ describe('ProductsPairPage: the mock-up 12 layout (AECI-1798)', () => {
       .filter((h) => !h.closest('aec-mailing-list-signup'))
       .map((h) => `${h.tagName}:${h.textContent?.replace(/\s+/g, ' ').trim()}`);
     expect(levels).toEqual([
-      'H1:How Procore and Revit exchange data',
+      'H1:Procore integrations with Revit',
       'H2:2 types of data shared',
       'H3:Procore + Autodesk Construction Cloud',
       'H4:At a glance',

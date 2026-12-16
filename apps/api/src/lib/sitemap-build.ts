@@ -10,7 +10,7 @@
  * it between its own static and docs entries (`apps/web/src/server/sitemap.ts`).
  *
  * The URL set itself, with every rule that decides it (the visibility filter, the
- * pair dedupe, the retired-slug rule and the trade gate), lives in
+ * pair orientations, the retired-slug rule and the trade gate), lives in
  * `listCatalogUrls` (`./catalog-urls`) since AECI-818, because the search console
  * computes its lanes over the same set. This module only renders it.
  */

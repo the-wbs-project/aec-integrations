@@ -3304,7 +3304,7 @@ matches all of these:
 | `is_bot` | `= 1`, as a literal | Implies the WHERE of the partial index `page_views_crawl_path_idx` (migration `0134`, AECI-818), which serves the read. `page_views_bot_idx` would range-scan nearly every bot row |
 | `bot_name` | `= 'Googlebot'` for the Google lane, `= 'Bingbot'` for the Bing lane | The ingest-time label from `NAMED_BOTS`. No other crawler counts: not Applebot, not AI crawlers, not SEO tools, and not `Datacenter (Google)` or `Datacenter (Microsoft)`, which are ASN verdicts, not search crawlers |
 | `cf_verified_bot_category` | `IS NOT NULL` | Cloudflare verified the bot (`isEdgeVerified`). Anyone can send a Googlebot user agent |
-| `concrete_path` | equals the URL's path. A pair URL also matches its other orientation | `path` is a route pattern and cannot name a URL. A NULL `concrete_path` never matches any URL |
+| `concrete_path` | equals the URL's path. Since AECI-340 each orientation of a pair is its own URL in the set, so a fetch of one orientation counts for that one only. The catalog's pair count doubles on that deploy, so the lane trends break there | `path` is a route pattern and cannot name a URL. A NULL `concrete_path` never matches any URL |
 | `created_at` | inside the lane's window | The window is per lane, below |
 
 Two limits of this predicate, stated rather than hidden:

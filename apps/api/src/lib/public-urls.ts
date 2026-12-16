@@ -75,12 +75,13 @@ export function vendorUrl(base: string, slug: string): string {
 }
 
 /**
- * `/products/{context}/integrations/{other}` — an integration-PAIR page.
+ * `/products/{context}/integrations/{other}` — an integration-PAIR page, in its
+ * DEFAULT orientation: `context` is the alphabetically-first of the two slugs
+ * (`defaultIntegrationContext`). Use it where one link to the pair is wanted.
  *
- * `context` is the alphabetically-first of the two slugs. The other orientation
- * 301-redirects to it, so emitting the unsorted form would queue a URL that
- * redirects — wasted on IndexNow and actively harmful in Search Console, which
- * reports a redirect as "not indexed" and spends the quota anyway.
+ * Search-engine submissions want {@link pairUrls} instead: since AECI-340 both
+ * orientations of a pair with an integration are indexable pages with their own
+ * canonical (`STAGE_1_5_SPEC.md` §11.2), so a change to the pair changes both.
  *
  * There is deliberately no `/integrations/{id}` form: that route has 301'd to the
  * pair page since AECI-298.
@@ -88,6 +89,19 @@ export function vendorUrl(base: string, slug: string): string {
 export function pairUrl(base: string, slugA: string, slugB: string): string {
   const [context, other] = sortedPairSlugs(slugA, slugB);
   return `${base}/products/${context}/integrations/${other}`;
+}
+
+/**
+ * Both orientations of a pair page, the default ({@link pairUrl}) first (AECI-340).
+ * Each is an indexable page with a self-canonical, so a re-crawl submission for a
+ * changed pair lists both.
+ */
+export function pairUrls(base: string, slugA: string, slugB: string): [string, string] {
+  const [context, other] = sortedPairSlugs(slugA, slugB);
+  return [
+    `${base}/products/${context}/integrations/${other}`,
+    `${base}/products/${other}/integrations/${context}`,
+  ];
 }
 
 /** `/trades/{slug}` — a trade browse page. Publication-gated: only emit this for

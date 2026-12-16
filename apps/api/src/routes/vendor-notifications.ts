@@ -244,7 +244,8 @@ function productRef(value: unknown): NotificationProductRef | null {
  * Tolerant by design: these rows are historical records that outlive the code
  * that wrote them, so a future detector id or a shape change must degrade to
  * "skip this row" rather than 500 a dashboard tab. `pair_path` is rebuilt from the
- * stored slugs through the same alphabetical rule the pair route canonicalises to.
+ * stored slugs through the same alphabetical rule as the pair's default orientation
+ * (`defaultIntegrationContext`).
  */
 function toVendorNotification(row: {
   id: string;

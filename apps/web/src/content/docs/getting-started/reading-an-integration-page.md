@@ -3,10 +3,10 @@ title: Reading an integration page
 description: What each part of an integration page tells you, from the two products at the top to the agreement label on each type of data.
 section: getting-started
 order: 2
-last_updated: December 7, 2026
+last_updated: December 16, 2026
 ---
 
-Every pair of products that work together has one integration page. Its heading reads "How (one product) and (the other) exchange data". You reach it from the Integrations section of either product's page.
+Every pair of products that work together has an integration page from each product's side. From the first product's side, its heading reads "(first product) integrations with (the other)". Under the heading, one short paragraph sums up the page from that side: how many integrations connect the two products, of which kinds, and how many types of data the first product sends, receives and syncs both ways. You reach the page from the Integrations section of either product's page.
 
 If the two products connect in more than one way, each way has its own card on the same page.
 
