@@ -508,7 +508,7 @@
           </thead>
           @for (seat of seats(); track seat.user_id) {
           <tbody>
-            <tr [class]="revokeConfirmId() === seat.user_id ? t.rowOpen : t.row">
+            <tr [class]="revokeSeat()?.user_id === seat.user_id ? t.rowOpen : t.row">
               <th scope="row" [class]="t.rowHead">
                 <span>{{ seatName(seat) }}</span>
                 @if (seatHasName(seat)) {
@@ -568,16 +568,16 @@
                   >
                     Open user page
                   </a>
-                  <!-- The opener is a secondary button; the danger confirm is in the form. -->
+                  <!-- The opener is a secondary button. It opens the seat dialog below the
+                       table, where the danger confirm is (AECI-2549). -->
                   <button
                     aecButton
                     variant="secondary"
                     compact
                     type="button"
+                    aria-haspopup="dialog"
                     [id]="seatRevokeTriggerId(seat.user_id)"
-                    [attr.aria-expanded]="revokeConfirmId() === seat.user_id"
-                    (click)="askRevoke(seat.user_id)"
-                    [disabled]="revokePendingId() === seat.user_id"
+                    (click)="askRevoke(seat)"
                     i18n="@@admin.vendors.detail.seats.remove"
                   >
                     Remove seat
@@ -585,137 +585,53 @@
                 </div>
               </td>
             </tr>
-
-            <!--
-              The two-step confirm is a detail row directly under its seat, so it
-              stays adjacent to the row it acts on in both the visual and the
-              accessibility tree.
-            -->
-            @if (revokeConfirmId() === seat.user_id) {
-            <tr [class]="t.detailRow">
-              <td colspan="5" [class]="t.detailCell">
-                <div [class]="t.detailInner">
-                  <form
-                    method="dialog"
-                    novalidate
-                    [class]="formClass"
-                    (aecSubmit)="confirmRevoke(seat)"
-                    (keydown.escape)="onRevokeEscape()"
-                  >
-                    <p [class]="noticeClass" i18n="@@admin.vendors.detail.seats.confirmCopy">
-                      Remove this seat? They lose portal access immediately and keep their AECi
-                      account. Only a fresh grant restores it. There is no undo on this screen.
-                    </p>
-                    <div [class]="fieldClass">
-                      <label
-                        [attr.for]="'seat-revoke-reason-' + seat.user_id"
-                        [class]="fieldLabelClass"
-                        i18n="@@admin.vendors.detail.seats.reason.vendorLabel"
-                      >
-                        Reason shown to the vendor (required)
-                      </label>
-                      <p
-                        [id]="'seat-revoke-reason-help-' + seat.user_id"
-                        [class]="hintClass"
-                        i18n="@@admin.vendors.detail.seats.reason.vendorHelp"
-                      >
-                        The vendor's other seats read this in their portal messages. If this is the
-                        last seat, nobody is told. It is recorded in the audit trail with your name.
-                      </p>
-                      <textarea
-                        #revokeReasonInput
-                        [id]="'seat-revoke-reason-' + seat.user_id"
-                        rows="2"
-                        [attr.maxlength]="reasonMax"
-                        required
-                        [disabled]="revokePendingId() === seat.user_id"
-                        [attr.aria-describedby]="
-                          revokeReasonError()
-                            ? 'seat-revoke-reason-help-' + seat.user_id + ' seat-revoke-reason-error-' + seat.user_id
-                            : 'seat-revoke-reason-help-' + seat.user_id
-                        "
-                        [attr.aria-invalid]="revokeReasonError() ? 'true' : null"
-                        [value]="revokeReason()"
-                        (input)="onRevokeReasonInput($event)"
-                        [class]="inputClass"
-                        class="min-h-20 resize-y"
-                      ></textarea>
-                      @if (revokeReasonError()) {
-                      <p
-                        [id]="'seat-revoke-reason-error-' + seat.user_id"
-                        role="alert"
-                        [class]="errorClass"
-                        i18n="@@admin.vendors.detail.seats.reason.vendorRequired"
-                      >
-                        Enter a reason for the vendor. Its other seats read it in their portal
-                        messages.
-                      </p>
-                      }
-                    </div>
-                    <div [class]="fieldClass">
-                      <label
-                        [attr.for]="'seat-revoke-note-' + seat.user_id"
-                        [class]="fieldLabelClass"
-                        i18n="@@admin.vendors.detail.seats.note.label"
-                      >
-                        Internal note (optional, never shown to the vendor)
-                      </label>
-                      <textarea
-                        [id]="'seat-revoke-note-' + seat.user_id"
-                        rows="2"
-                        [attr.maxlength]="reasonMax"
-                        [disabled]="revokePendingId() === seat.user_id"
-                        [value]="revokeInternalNote()"
-                        (input)="onRevokeNoteInput($event)"
-                        [class]="inputClass"
-                        class="min-h-20 resize-y"
-                      ></textarea>
-                    </div>
-                    @if (revokeFailedMessage()) {
-                    <p
-                      [id]="'seat-revoke-failed-' + seat.user_id"
-                      tabindex="-1"
-                      [class]="failedClass"
-                      role="alert"
-                    >
-                      {{ revokeFailedMessage() }}
-                    </p>
-                    }
-                    <div [class]="actionsClass">
-                      <button
-                        aecButton
-                        variant="danger"
-                        compact
-                        type="submit"
-                        [disabled]="revokePendingId() === seat.user_id"
-                      >
-                        @if (revokePendingId() === seat.user_id) {
-                        <span i18n="@@admin.vendors.detail.seats.working">Working…</span>
-                        } @else {
-                        <span i18n="@@admin.vendors.detail.seats.confirm">Confirm removal</span>
-                        }
-                      </button>
-                      <button
-                        aecButton
-                        variant="ghost"
-                        type="button"
-                        (click)="cancelRevoke()"
-                        [disabled]="revokePendingId() === seat.user_id"
-                        i18n="@@admin.vendors.detail.seats.cancel"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              </td>
-            </tr>
-            }
           </tbody>
           }
         </table>
       </div>
-      } @if (v.pending_invites && v.pending_invites.length > 0) {
+      }
+
+      <!--
+        AECI-2549: Remove seat opens in the console's form dialog, one instance outside
+        the roster, so dropping the removed row cannot destroy it mid-write. The body is
+        the shared danger form in its embedded mode (ADMIN_PANEL_SPEC.md §5.0d).
+      -->
+      <aec-admin-form-dialog
+        #seatDlg
+        [dialogTitle]="seatDialogTitle"
+        [subtitle]="seatDialogSubtitle()"
+        [subtitleDetail]="seatDialogDetail()"
+        [busy]="revokePendingId() !== null"
+        testId="seat-revoke-dialog"
+        (closed)="onRevokeClosed($event)"
+      >
+        <ng-template aecAdminDialogBody>
+          @if (revokeSeat(); as seat) {
+          <aec-admin-danger-action
+            embedded
+            [open]="true"
+            [openerLabel]="seatRevokeText.opener"
+            [confirmLabel]="seatRevokeText.confirm"
+            [busyLabel]="seatRevokeText.busy"
+            [warning]="seatRevokeText.warning"
+            [reasonLabel]="seatRevokeText.reasonLabel"
+            [reasonHelp]="seatRevokeText.reasonHelp"
+            [reasonRequired]="seatRevokeText.reasonRequired"
+            [maxLength]="reasonMax"
+            [noteLabel]="seatRevokeText.noteLabel"
+            [noteMaxLength]="reasonMax"
+            [cancelLabel]="seatRevokeText.cancel"
+            [error]="revokeFailedMessage() || null"
+            [busy]="revokePendingId() === seat.user_id"
+            [(note)]="revokeInternalNote"
+            (confirmed)="confirmRevoke(seat, $event)"
+            (cancelled)="seatDlg.close()"
+            data-testid="seat-revoke-form"
+          />
+          }
+        </ng-template>
+      </aec-admin-form-dialog>
+      @if (v.pending_invites && v.pending_invites.length > 0) {
       <div class="mt-6">
         <p [class]="labelClass" i18n="@@admin.vendors.detail.invites">Pending invites</p>
         <div

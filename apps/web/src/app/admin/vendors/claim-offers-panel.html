@@ -1,6 +1,8 @@
 <!-- AECI-2428: claim offers on the vendor page. The list is the console table, a cancel
      opens in the offer's detail row, and the make form opens in place of its secondary
-     opener. The link of a new offer is shown once, here, and never again. -->
+     opener. "They replied no" asks for a note, so it opens in the console's form dialog
+     at the end of this file (AECI-2549). The link of a new offer is shown once, here,
+     and never again. -->
 <p [class]="captionClass" class="max-w-[42rem]" i18n="@@admin.claimOffers.intro">
   A claim offer is a link for one email address at this company. Its holder signs in with that
   address and sends the claim form, without the confirmation email. An offer lasts {{ offerDays }}
@@ -172,9 +174,8 @@
             type="button"
             class="ms-2"
             [id]="idPrefix() + '-offer-optout-' + offer.id"
-            [attr.aria-expanded]="optingOutId() === offer.id"
-            [disabled]="optOutPending()"
-            (click)="askOptOut(offer.id)"
+            aria-haspopup="dialog"
+            (click)="askOptOut(offer)"
             i18n="@@admin.claimOffers.optOut"
           >
             They replied no
@@ -226,85 +227,6 @@
                   i18n="@@admin.claimOffers.keep"
                 >
                   Keep it
-                </button>
-              </div>
-            </form>
-          </div>
-        </td>
-      </tr>
-      } @if (optingOutId() === offer.id) {
-      <tr [class]="t.detailRow">
-        <td colspan="5" [class]="t.detailCell">
-          <div [class]="t.detailInner">
-            <form
-              method="dialog"
-              novalidate
-              class="grid max-w-[36rem] gap-3"
-              [attr.aria-busy]="optOutPending() ? 'true' : null"
-              (aecSubmit)="confirmOptOut(offer)"
-              (keydown.escape)="onOptOutEscape($event)"
-            >
-              <p i18n="@@admin.claimOffers.optOutBody">
-                Record that {{ offer.email }} asked us not to email them again. We will refuse any
-                new offer to this address, at every company. A live offer is cancelled now.
-              </p>
-              <div [class]="fieldClass">
-                <label
-                  [class]="labelClass"
-                  [attr.for]="idPrefix() + '-offer-optout-note-' + offer.id"
-                  i18n="@@admin.claimOffers.optOutNote"
-                >
-                  What did they say? (required)
-                </label>
-                <textarea
-                  rows="2"
-                  [class]="inputClass"
-                  class="min-h-20 resize-y"
-                  [attr.id]="idPrefix() + '-offer-optout-note-' + offer.id"
-                  maxlength="1000"
-                  aria-required="true"
-                  [attr.aria-invalid]="optOutShowErrors() && !optOutNote().trim() ? 'true' : null"
-                  [attr.aria-describedby]="optOutShowErrors() && !optOutNote().trim() ? idPrefix() + '-offer-optout-note-error' : null"
-                  [value]="optOutNote()"
-                  (input)="onInput('optOutNote', $event)"
-                ></textarea>
-                @if (optOutShowErrors() && !optOutNote().trim()) {
-                <p
-                  [class]="errorClass"
-                  [attr.id]="idPrefix() + '-offer-optout-note-error'"
-                  i18n="@@admin.claimOffers.optOutNoteError"
-                >
-                  Say what they asked, for example "Replied no on 7 December".
-                </p>
-                }
-              </div>
-              @if (optOutFailedMessage()) {
-              <p
-                tabindex="-1"
-                [attr.id]="idPrefix() + '-offer-optout-failed'"
-                [class]="failedClass"
-                role="alert"
-              >
-                {{ optOutFailedMessage() }}
-              </p>
-              }
-              <div [class]="actionsClass">
-                <button aecButton compact type="submit" [disabled]="optOutPending()">
-                  @if (optOutPending()) {
-                  <span i18n="@@admin.claimOffers.optOutPending">Recording…</span>
-                  } @else {
-                  <span i18n="@@admin.claimOffers.optOutConfirm">Record the opt-out</span>
-                  }
-                </button>
-                <button
-                  aecButton
-                  variant="ghost"
-                  type="button"
-                  [disabled]="optOutPending()"
-                  (click)="closeOptOut()"
-                  i18n="@@admin.claimOffers.optOutCancel"
-                >
-                  Cancel
                 </button>
               </div>
             </form>
@@ -665,3 +587,90 @@
 } } @else {
 <p [class]="captionClass" role="status" i18n="@@admin.claimOffers.loading">Loading offers…</p>
 }
+
+<!-- AECI-2549: "They replied no" in the console's form dialog, one instance outside the
+     list so the reload after a write cannot destroy it. -->
+<aec-admin-form-dialog
+  #dlg
+  [dialogTitle]="optOutTitle"
+  [subtitle]="optingOut()?.email ?? null"
+  [busy]="optOutPending()"
+  testId="claim-offer-optout-dialog"
+  (closed)="onOptOutClosed($event)"
+>
+  <ng-template aecAdminDialogBody>
+    @if (optingOut(); as offer) {
+    <form
+      method="dialog"
+      novalidate
+      class="grid max-w-[36rem] gap-3"
+      [attr.aria-busy]="optOutPending() ? 'true' : null"
+      (aecSubmit)="confirmOptOut(offer)"
+    >
+      <p i18n="@@admin.claimOffers.optOutBody">
+        Record that {{ offer.email }} asked us not to email them again. We will refuse any new offer
+        to this address, at every company. A live offer is cancelled now.
+      </p>
+      <div [class]="fieldClass">
+        <label
+          [class]="labelClass"
+          [attr.for]="idPrefix() + '-offer-optout-note-' + offer.id"
+          i18n="@@admin.claimOffers.optOutNote"
+        >
+          What did they say? (required)
+        </label>
+        <textarea
+          rows="2"
+          [class]="inputClass"
+          class="min-h-20 resize-y"
+          [attr.id]="idPrefix() + '-offer-optout-note-' + offer.id"
+          maxlength="1000"
+          aria-required="true"
+          [attr.aria-invalid]="optOutShowErrors() && !optOutNote().trim() ? 'true' : null"
+          [attr.aria-describedby]="optOutShowErrors() && !optOutNote().trim() ? idPrefix() + '-offer-optout-note-error' : null"
+          [value]="optOutNote()"
+          (input)="onInput('optOutNote', $event)"
+        ></textarea>
+        @if (optOutShowErrors() && !optOutNote().trim()) {
+        <p
+          [class]="errorClass"
+          [attr.id]="idPrefix() + '-offer-optout-note-error'"
+          i18n="@@admin.claimOffers.optOutNoteError"
+        >
+          Say what they asked, for example "Replied no on 7 December".
+        </p>
+        }
+      </div>
+      @if (optOutFailedMessage()) {
+      <p
+        tabindex="-1"
+        [attr.id]="idPrefix() + '-offer-optout-failed'"
+        [class]="failedClass"
+        role="alert"
+      >
+        {{ optOutFailedMessage() }}
+      </p>
+      }
+      <div [class]="actionsClass">
+        <button aecButton compact type="submit" [disabled]="optOutPending()">
+          @if (optOutPending()) {
+          <span i18n="@@admin.claimOffers.optOutPending">Recording…</span>
+          } @else {
+          <span i18n="@@admin.claimOffers.optOutConfirm">Record the opt-out</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="optOutPending()"
+          (click)="dlg.close()"
+          i18n="@@admin.claimOffers.optOutCancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    }
+  </ng-template>
+</aec-admin-form-dialog>

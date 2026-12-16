@@ -6,13 +6,16 @@
  *  3. a vendor with a parent company needs the tick, and the body carries it;
  *  4. the new link is shown once, after the make;
  *  5. a refused make says why;
- *  6. cancel asks first, then calls the API.
+ *  6. cancel asks first, then calls the API;
+ *  7. "They replied no" opens in the console's form dialog (AECI-2549): it opens on its
+ *     title, cannot be dismissed while the write runs, announces once closed, and a
+ *     refusal stays in the dialog.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminClaimOffer, AdminClaimOffersResponse } from '@aeci/shared';
 
@@ -110,8 +113,52 @@ async function submitForm(f: ComponentFixture<unknown>) {
   await render(f);
 }
 
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+
+/** The dialog renders into the CDK overlay on `document.body`. */
+const optOutDialog = () =>
+  document.querySelector<HTMLElement>('[data-testid="claim-offer-optout-dialog"]');
+
+const dialogButton = (label: string) =>
+  [...optOutDialog()!.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => squash(b.textContent) === label,
+  )!;
+
+function typeNote(value: string): void {
+  const note = optOutDialog()!.querySelector<HTMLTextAreaElement>(
+    `#detail-offer-optout-note-${OFFER_ID}`,
+  )!;
+  note.value = value;
+  note.dispatchEvent(new Event('input'));
+}
+
+async function openOptOut(f: ComponentFixture<unknown>): Promise<HTMLElement> {
+  document.body.appendChild(el(f));
+  const opener = buttonByText(f, 'They replied no');
+  expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+  opener.focus();
+  opener.click();
+  await render(f);
+  return optOutDialog()!;
+}
+
+async function closed(f: ComponentFixture<unknown>): Promise<void> {
+  await closeDelay();
+  await render(f);
+  await render(f);
+}
+
+const escape = (target: EventTarget) =>
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+  );
+
 describe('ClaimOffersPanel', () => {
   beforeEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
 
   it('lists each offer with its state and the counts per label', async () => {
     const { fixture, api } = await setup();
@@ -252,23 +299,76 @@ describe('ClaimOffersPanel', () => {
 
   it('records "They replied no" with a note', async () => {
     const { fixture, api } = await setup();
-    buttonByText(fixture, 'They replied no').click();
-    await render(fixture);
-    buttonByText(fixture, 'Record the opt-out').click();
+    const announced: string[] = [];
+    fixture.componentInstance.announce.subscribe((m) => announced.push(m));
+    const d = await openOptOut(fixture);
+    expect(squash(d.querySelector('h2')!.textContent)).toBe('Record the opt-out');
+    expect(d.textContent).toContain('a@acme.com');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    // No form under the row.
+    expect(el(fixture).querySelector(`#detail-offer-optout-note-${OFFER_ID}`)).toBeNull();
+    dialogButton('Record the opt-out').click();
     await render(fixture);
     expect(api.recordOptOut).not.toHaveBeenCalled();
-    const note = el(fixture).querySelector<HTMLTextAreaElement>(
-      `#detail-offer-optout-note-${OFFER_ID}`,
-    )!;
-    note.value = 'Replied no';
-    note.dispatchEvent(new Event('input'));
-    buttonByText(fixture, 'Record the opt-out').click();
+    expect(d.textContent).toContain('Say what they asked');
+    typeNote('Replied no');
+    dialogButton('Record the opt-out').click();
     await render(fixture);
     expect(api.recordOptOut).toHaveBeenCalledWith({
       email: 'a@acme.com',
       note: 'Replied no',
       claim_offer_id: OFFER_ID,
     });
+    // The page's region speaks once the dialog has closed, then the list reloads.
+    expect(announced).toEqual([]);
+    await closed(fixture);
+    expect(optOutDialog()).toBeNull();
+    expect(announced).toEqual([
+      'Opt-out recorded. We will not make another offer to this address.',
+    ]);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(document.activeElement?.id).toBe(`detail-offer-optout-${OFFER_ID}`);
+  });
+
+  it('"They replied no" cannot be dismissed while it records', async () => {
+    const { fixture, api } = await setup();
+    let resolve!: (v: unknown) => void;
+    api.recordOptOut.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const d = await openOptOut(fixture);
+    typeNote('Replied no');
+    dialogButton('Record the opt-out').click();
+    await render(fixture);
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    escape(d.querySelector('textarea')!);
+    await closed(fixture);
+    expect(optOutDialog()).not.toBeNull();
+    resolve({ created: true, offer_cancelled: true });
+    await render(fixture);
+    await closed(fixture);
+    expect(optOutDialog()).toBeNull();
+  });
+
+  it('a refused "They replied no" stays open and focuses its message', async () => {
+    const { fixture, api } = await setup();
+    api.recordOptOut.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
+    await openOptOut(fixture);
+    typeNote('Replied no');
+    dialogButton('Record the opt-out').click();
+    await render(fixture);
+    await render(fixture);
+    await closeDelay();
+    expect(optOutDialog()).not.toBeNull();
+    expect(document.activeElement?.id).toBe('detail-offer-optout-failed');
+    expect(squash(document.activeElement?.textContent)).toContain('Something went wrong');
+  });
+
+  it('Escape closes "They replied no" and returns focus to its button', async () => {
+    const { fixture } = await setup();
+    const d = await openOptOut(fixture);
+    escape(d.querySelector('textarea')!);
+    await closed(fixture);
+    expect(optOutDialog()).toBeNull();
+    expect(document.activeElement?.id).toBe(`detail-offer-optout-${OFFER_ID}`);
   });
 
   it('erases an address on request', async () => {

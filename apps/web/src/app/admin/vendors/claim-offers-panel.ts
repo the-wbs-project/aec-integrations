@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import {
   Component,
   ElementRef,
@@ -35,6 +35,12 @@ import {
 } from '../../shared/form-field/form-field-classes';
 import { CONSOLE_NEUTRAL_BOX_CLASS, CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 import { CONSOLE_CAPTION_CLASS, CONSOLE_TABLE } from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
 import {
   VENDOR_ACTIONS_CLASS,
@@ -58,16 +64,23 @@ const LABEL_MAX = 40;
  * table, the form in place of its secondary opener, a confirm in the row's detail
  * row. Escape is Cancel, except while a request runs. A refused write focuses its
  * message. No live region of its own: `VendorDetail` announces.
+ *
+ * "They replied no" asks for a note, so it opens in the console's form dialog
+ * (AECI-2549, `DESIGN.md` "The Detached-Form Rule") and announces once the dialog has
+ * closed. Cancel offer asks for nothing, so its confirm stays in the row's detail row.
  */
 @Component({
   selector: 'aec-claim-offers-panel',
-  imports: [AecButton, AecFormSubmit, DatePipe, RouterLink],
+  imports: [AecButton, AecFormSubmit, AdminDialogBody, AdminFormDialog, DatePipe, RouterLink],
   templateUrl: './claim-offers-panel.html',
 })
 export class ClaimOffersPanel {
   private readonly api = inject(ClaimOffersApi);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly optOutDialog = viewChild.required(AdminFormDialog);
 
   readonly vendorId = input.required<string>();
   readonly idPrefix = input('detail');
@@ -132,7 +145,10 @@ export class ClaimOffersPanel {
   );
 
   // ── Reply opt-out ("They replied no") ──────────────────────────────────────
-  protected readonly optingOutId = signal<string | null>(null);
+  /** The offer the dialog shows. Kept until `(closed)`, so the reload after a write
+   *  cannot empty the dialog while it closes. */
+  protected readonly optingOut = signal<AdminClaimOffer | null>(null);
+  protected readonly optOutTitle = $localize`:@@admin.claimOffers.optOutConfirm:Record the opt-out`;
   protected readonly optOutNote = signal('');
   protected readonly optOutPending = signal(false);
   protected readonly optOutFailedMessage = signal('');
@@ -335,31 +351,37 @@ export class ClaimOffersPanel {
     }
   }
 
-  protected askOptOut(offerId: string): void {
+  /** "They replied no". From the click, never an effect (NG0602). The dialog opens on
+   *  its title (the Title-First Dialog Rule). */
+  protected askOptOut(offer: AdminClaimOffer): void {
     this.optOutNote.set('');
     this.optOutShowErrors.set(false);
     this.optOutFailedMessage.set('');
     this.cancellingId.set(null);
-    this.optingOutId.set(offerId);
-    this.focusSelector(`[id="${this.idPrefix()}-offer-optout-note-${offerId}"]`);
+    this.optingOut.set(offer);
+    this.optOutDialog().open();
   }
 
-  protected closeOptOut(): void {
-    const id = this.optingOutId();
-    this.optingOutId.set(null);
-    if (id) this.focusSelector(`[id="${this.idPrefix()}-offer-optout-${id}"]`);
-  }
-
-  protected onOptOutEscape(event: Event): void {
-    event.stopPropagation();
-    if (!this.optOutPending()) this.closeOptOut();
+  /**
+   * The dialog has closed and the page is visible again: announce, then reload after a
+   * write. The CDK returns focus to "They replied no". The row stays, but a reload can
+   * re-render it, so focus goes back to that button by id, else the make-offer opener.
+   */
+  protected async onOptOutClosed(result: AdminFormDialogResult): Promise<void> {
+    const offer = this.optingOut();
+    this.optingOut.set(null);
+    this.optOutFailedMessage.set('');
+    if (result.message) this.announce.emit(result.message);
+    if (!result.reload || !offer) return;
+    await this.load();
+    this.refocus([`${this.idPrefix()}-offer-optout-${offer.id}`, `${this.idPrefix()}-offer-open`]);
   }
 
   protected async confirmOptOut(offer: AdminClaimOffer): Promise<void> {
     if (this.optOutPending()) return;
     if (!this.optOutNote().trim()) {
       this.optOutShowErrors.set(true);
-      this.focusSelector(`[id="${this.idPrefix()}-offer-optout-note-${offer.id}"]`);
+      this.focusDocumentId(`${this.idPrefix()}-offer-optout-note-${offer.id}`);
       return;
     }
     this.optOutPending.set(true);
@@ -370,16 +392,16 @@ export class ClaimOffersPanel {
         note: this.optOutNote().trim(),
         claim_offer_id: offer.id,
       });
-      this.optingOutId.set(null);
-      this.announce.emit(
-        $localize`:@@admin.claimOffers.announce.optedOut:Opt-out recorded. We will not make another offer to this address.`,
-      );
-      await this.load();
-    } catch (err) {
-      this.optOutFailedMessage.set(this.errorMessage(err));
-      this.focusSelector(`[id="${this.idPrefix()}-offer-optout-failed"]`);
-    } finally {
       this.optOutPending.set(false);
+      this.optOutDialog().finish(
+        $localize`:@@admin.claimOffers.announce.optedOut:Opt-out recorded. We will not make another offer to this address.`,
+        { reload: true },
+      );
+    } catch (err) {
+      this.optOutPending.set(false);
+      this.optOutFailedMessage.set(this.errorMessage(err));
+      // The dialog renders in the CDK overlay, outside this host: look the id up on the document.
+      this.focusDocumentId(`${this.idPrefix()}-offer-optout-failed`);
     }
   }
 
@@ -453,6 +475,10 @@ export class ClaimOffersPanel {
       default:
         return source;
     }
+  }
+
+  private focusDocumentId(id: string): void {
+    afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
   }
 
   private focusSelector(selector: string): void {

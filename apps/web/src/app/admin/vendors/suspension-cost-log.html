@@ -1,7 +1,7 @@
 <!-- AECI-2124: a part of the vendor page's Suspension panel. The log is the console table,
-     a void opens in the entry's detail row, and the add form opens in place of its
-     secondary opener. Both confirms are primary: a logged cost can be voided, and a void
-     gives back to the vendor what the entry would have deducted. -->
+     a void opens in the console's form dialog (AECI-2549), and the add form opens in
+     place of its secondary opener. Both confirms are primary: a logged cost can be voided,
+     and a void gives back to the vendor what the entry would have deducted. -->
 @if (!readOnly()) {
 <p [class]="captionClass" class="max-w-[42rem]" i18n="@@admin.vendors.suspension.cost.rule">
   Write each entry at the time, by task, and only for costs the breach caused. Staff time counts at
@@ -47,7 +47,7 @@
     </thead>
     <tbody>
       @for (entry of entries(); track entry.id) {
-      <tr [class]="voidingId() === entry.id ? t.rowOpen : t.row" [attr.data-entry]="entry.id">
+      <tr [class]="voiding()?.id === entry.id ? t.rowOpen : t.row" [attr.data-entry]="entry.id">
         <td [class]="t.nowrap">{{ entry.work_date }}</td>
         <td [class]="t.cell">
           <span [class]="t.sub">{{ kindLabel(entry.kind) }}</span>
@@ -80,9 +80,8 @@
             compact
             type="button"
             [id]="idPrefix() + '-void-open-' + entry.id"
-            [attr.aria-expanded]="voidingId() === entry.id"
-            [disabled]="voidPending()"
-            (click)="askVoid(entry.id)"
+            aria-haspopup="dialog"
+            (click)="askVoid(entry)"
             i18n="@@admin.vendors.suspension.cost.void"
           >
             Void
@@ -90,77 +89,7 @@
           }
         </td>
       </tr>
-      @if (voidingId() === entry.id) {
-      <tr [class]="t.detailRow">
-        <td colspan="6" [class]="t.detailCell">
-          <div [class]="t.detailInner">
-            <form
-              method="dialog"
-              novalidate
-              [class]="voidFormClass"
-              [attr.aria-busy]="voidPending() ? 'true' : null"
-              (aecSubmit)="confirmVoid(entry.id)"
-              (keydown.escape)="onVoidEscape($event)"
-            >
-              <div [class]="fieldClass">
-                <label
-                  [class]="labelClass"
-                  [attr.for]="idPrefix() + '-void-reason-' + entry.id"
-                  i18n="@@admin.vendors.suspension.cost.voidReason"
-                >
-                  Why are you voiding this entry? (required)
-                </label>
-                <textarea
-                  rows="2"
-                  [class]="inputClass"
-                  class="min-h-20 resize-y"
-                  [attr.id]="idPrefix() + '-void-reason-' + entry.id"
-                  [attr.maxlength]="reasonMax"
-                  [attr.aria-invalid]="voidReasonError() ? 'true' : null"
-                  [attr.aria-describedby]="voidReasonError() ? idPrefix() + '-void-reason-error' : null"
-                  aria-required="true"
-                  [value]="voidReason()"
-                  (input)="onVoidReasonInput($event)"
-                ></textarea>
-                @if (voidReasonError()) {
-                <p
-                  [class]="errorClass"
-                  [attr.id]="idPrefix() + '-void-reason-error'"
-                  i18n="@@admin.vendors.suspension.cost.voidReasonError"
-                >
-                  Write a reason before voiding the entry.
-                </p>
-                }
-              </div>
-              @if (voidFailedMessage()) {
-              <p #voidFailedAlert tabindex="-1" [class]="failedClass" role="alert">
-                {{ voidFailedMessage() }}
-              </p>
-              }
-              <div [class]="actionsClass">
-                <button aecButton compact type="submit" [disabled]="voidPending()">
-                  @if (voidPending()) {
-                  <span i18n="@@admin.vendors.suspension.cost.voidPending">Voiding…</span>
-                  } @else {
-                  <span i18n="@@admin.vendors.suspension.cost.voidConfirm">Void this entry</span>
-                  }
-                </button>
-                <button
-                  aecButton
-                  variant="ghost"
-                  type="button"
-                  [disabled]="voidPending()"
-                  (click)="cancelVoid()"
-                  i18n="@@admin.vendors.suspension.cost.voidCancel"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </td>
-      </tr>
-      } }
+      }
     </tbody>
   </table>
 </div>
@@ -335,4 +264,83 @@
     </button>
   </div>
 </form>
-} }
+} } @if (!readOnly()) {
+<!-- AECI-2549: the void's dialog, one instance outside the table, so the re-read after
+     a write cannot destroy it. Title-First, and not dismissable while the void runs. -->
+<aec-admin-form-dialog
+  #dlg
+  [dialogTitle]="voidTitle"
+  [subtitle]="voiding()?.description ?? null"
+  [subtitleDetail]="voidDetail()"
+  [busy]="voidPending()"
+  testId="cost-void-dialog"
+  (closed)="onVoidClosed($event)"
+>
+  <ng-template aecAdminDialogBody>
+    @if (voiding(); as v) {
+    <form
+      method="dialog"
+      novalidate
+      [class]="voidFormClass"
+      [attr.aria-busy]="voidPending() ? 'true' : null"
+      (aecSubmit)="confirmVoid(v.id)"
+    >
+      <div [class]="fieldClass">
+        <label
+          [class]="labelClass"
+          [attr.for]="idPrefix() + '-void-reason-' + v.id"
+          i18n="@@admin.vendors.suspension.cost.voidReason"
+        >
+          Why are you voiding this entry? (required)
+        </label>
+        <textarea
+          rows="2"
+          [class]="inputClass"
+          class="min-h-20 resize-y"
+          [attr.id]="idPrefix() + '-void-reason-' + v.id"
+          [attr.maxlength]="reasonMax"
+          [attr.aria-invalid]="voidReasonError() ? 'true' : null"
+          [attr.aria-describedby]="voidReasonError() ? idPrefix() + '-void-reason-error' : null"
+          aria-required="true"
+          [value]="voidReason()"
+          (input)="onVoidReasonInput($event)"
+        ></textarea>
+        @if (voidReasonError()) {
+        <p
+          [class]="errorClass"
+          [attr.id]="idPrefix() + '-void-reason-error'"
+          i18n="@@admin.vendors.suspension.cost.voidReasonError"
+        >
+          Write a reason before voiding the entry.
+        </p>
+        }
+      </div>
+      @if (voidFailedMessage()) {
+      <p #voidFailedAlert tabindex="-1" [class]="failedClass" role="alert">
+        {{ voidFailedMessage() }}
+      </p>
+      }
+      <div [class]="actionsClass">
+        <button aecButton compact type="submit" [disabled]="voidPending()">
+          @if (voidPending()) {
+          <span i18n="@@admin.vendors.suspension.cost.voidPending">Voiding…</span>
+          } @else {
+          <span i18n="@@admin.vendors.suspension.cost.voidConfirm">Void this entry</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="voidPending()"
+          (click)="dlg.close()"
+          i18n="@@admin.vendors.suspension.cost.voidCancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    }
+  </ng-template>
+</aec-admin-form-dialog>
+}

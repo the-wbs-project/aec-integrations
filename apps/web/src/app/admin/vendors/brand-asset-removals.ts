@@ -5,6 +5,7 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
+  computed,
   inject,
   output,
   signal,
@@ -24,6 +25,12 @@ import {
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
 import { CONSOLE_CAPTION_CLASS, CONSOLE_TABLE } from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import {
   VENDOR_ACTIONS_CLASS,
   VENDOR_FIELD_CLASS,
@@ -45,8 +52,10 @@ type HoldAction = 'hold' | 'lift';
  * vendor-set logos the daily job has not yet removed.
  *
  * A hold delays a removal, and never past `limit_at`. Both dates come from the API, so
- * this screen computes nothing. Hold and lift confirm inline, the way "Return records"
- * does on the vendor page: the reason field is the confirmation.
+ * this screen computes nothing. Hold and Lift hold open the console's form dialog
+ * (AECI-2549, `DESIGN.md` "The Detached-Form Rule"): the reason field is the
+ * confirmation. The dialog closes on success, then the section announces, reloads and
+ * returns focus to the row's button, which keeps one id as it flips between the two.
  *
  * It sits above the vendor table because that table scroll-pages, so anything under it
  * is out of reach. The API returns the whole pending set, so the section has no paging.
@@ -54,13 +63,15 @@ type HoldAction = 'hold' | 'lift';
  */
 @Component({
   selector: 'aec-brand-asset-removals',
-  imports: [AecButton, AecFormSubmit, DatePipe, RouterLink],
+  imports: [AecButton, AecFormSubmit, AdminDialogBody, AdminFormDialog, DatePipe, RouterLink],
   templateUrl: './brand-asset-removals.html',
 })
 export class BrandAssetRemovals {
   private readonly api = inject(AdminVendorsApi);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
+  private readonly refocus = injectRefocus();
+  private readonly dlg = viewChild.required(AdminFormDialog);
 
   // AECI-2112: the console recipe (mock-up 14) and the queues' form pieces.
   protected readonly t = CONSOLE_TABLE;
@@ -85,8 +96,17 @@ export class BrandAssetRemovals {
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
 
-  /** The one row with its reason form open. */
+  /** The row and action the dialog shows. Kept until `(closed)`, so the form does not
+   *  vanish while the dialog closes. */
   protected readonly acting = signal<{ vendorId: string; action: HoldAction } | null>(null);
+  protected readonly dialogRow = computed(
+    () => this.rows().find((r) => r.vendor_id === this.acting()?.vendorId) ?? null,
+  );
+  protected readonly dialogTitle = computed(() =>
+    this.acting()?.action === 'lift'
+      ? $localize`:@@admin.brandAssets.form.confirmLift:Lift the hold`
+      : $localize`:@@admin.brandAssets.form.confirmHold:Hold the removal`,
+  );
   protected readonly reason = signal('');
   protected readonly internalNote = signal('');
   protected readonly reasonError = signal(false);
@@ -142,13 +162,15 @@ export class BrandAssetRemovals {
     return $localize`:@@admin.brandAssets.action.liftLabel:Lift the hold for ${company}:COMPANY:`;
   }
 
+  /** A row's Hold or Lift hold. From the click, never an effect (NG0602). The dialog
+   *  opens on its title (the Title-First Dialog Rule). */
   protected open(vendorId: string, action: HoldAction): void {
     this.acting.set({ vendorId, action });
     this.reason.set('');
     this.internalNote.set('');
     this.reasonError.set(false);
     this.failedMessage.set('');
-    afterNextRender(() => this.reasonInput()?.nativeElement.focus(), { injector: this.injector });
+    this.dlg().open();
   }
 
   /** The row's Hold or Lift hold button. One id in both states (AECI-2112). */
@@ -156,12 +178,19 @@ export class BrandAssetRemovals {
     return 'brand-asset-trigger-' + vendorId;
   }
 
-  /** Cancel and Escape close the form and give focus back to its opener. */
-  protected cancel(): void {
+  /**
+   * The dialog has closed and the page is visible again: announce, reload after a
+   * write, and put focus back. The CDK returns focus to the opener on a cancel. A write
+   * re-renders the row's button, so focus goes to the one id it keeps, else the heading.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
     const acting = this.acting();
-    if (!acting || this.pending()) return;
     this.acting.set(null);
-    this.focusAfterRender(this.triggerId(acting.vendorId));
+    this.failedMessage.set('');
+    if (result.message) this.announce.emit(result.message);
+    if (!result.reload || !acting) return;
+    await this.load();
+    this.refocus([this.triggerId(acting.vendorId), 'admin-brand-assets-heading']);
   }
 
   private focusAfterRender(id: string): void {
@@ -189,23 +218,24 @@ export class BrandAssetRemovals {
     this.pending.set(true);
     this.failedMessage.set('');
     try {
+      let message: string;
       if (acting.action === 'hold') {
         await this.api.holdBrandAssets(acting.vendorId, reason, this.internalNote());
-        this.announce.emit($localize`:@@admin.brandAssets.announce.held:Removal held.`);
+        message = $localize`:@@admin.brandAssets.announce.held:Removal held.`;
       } else {
         await this.api.liftBrandAssetHold(acting.vendorId, reason, this.internalNote());
-        this.announce.emit($localize`:@@admin.brandAssets.announce.lifted:Hold lifted.`);
+        message = $localize`:@@admin.brandAssets.announce.lifted:Hold lifted.`;
       }
-      this.acting.set(null);
-      await this.load();
-      // The row stays, its button flipped between Hold and Lift hold under one id.
-      this.focusAfterRender(this.triggerId(acting.vendorId));
-    } catch (err) {
-      this.failedMessage.set(messageForError(err));
-      // The disabled confirm drops focus: move it to the refusal (AECI-1994).
-      this.focusAfterRender('brand-asset-failed-' + acting.vendorId);
-    } finally {
+      // The row stays, its button flipped between Hold and Lift hold under one id. The
+      // list reloads once the dialog has closed.
       this.pending.set(false);
+      this.dlg().finish(message, { reload: true });
+    } catch (err) {
+      this.pending.set(false);
+      this.failedMessage.set(messageForError(err));
+      // The disabled confirm drops focus: move it to the refusal (AECI-1994). The
+      // dialog renders in the CDK overlay, so the id is looked up on the document.
+      this.focusAfterRender('brand-asset-failed-' + acting.vendorId);
     }
   }
 }
