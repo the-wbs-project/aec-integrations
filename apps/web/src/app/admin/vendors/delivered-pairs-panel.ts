@@ -2,14 +2,12 @@ import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
   ElementRef,
-  Injector,
-  afterNextRender,
   computed,
   inject,
   input,
   output,
   signal,
-  viewChildren,
+  viewChild,
   type OnInit,
 } from '@angular/core';
 
@@ -19,6 +17,12 @@ import { compareText } from '@aeci/shared/text-sort';
 import { AecButton } from '../../shared/button/button';
 import { FIELD_INPUT_CLASS, FIELD_LABEL_CLASS } from '../../shared/form-field/form-field-classes';
 
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  injectRefocus,
+  type AdminFormDialogResult,
+} from '../console/admin-form-dialog';
 import { AdminVendorsApi } from './admin-vendors-api';
 
 type LoadState = 'loading' | 'loaded' | 'failed';
@@ -33,17 +37,21 @@ const NO_OWNER = '__none__';
  * owner and the claim state, from `GET /api/admin/products/:id/delivered-pairs`. It
  * needs no catalogue row, unlike `/admin/connectors`.
  *
- * Each row's **Change owner** sets `built_by_vendor_id` through
+ * Each row's **Change owner** opens a second `AdminFormDialog`, stacked on the host's
+ * (AECI-2549), that sets `built_by_vendor_id` through
  * `PUT /api/admin/integrations/:id/owner`, with a required reason. The server reuses the
  * owner contest accept's writer, so a reassignment of a claimed pair clears its claim.
- * The response's pair replaces the row in place.
+ * The response's pair replaces the row in place. The CDK sends Escape to the top dialog
+ * only, so Escape or Cancel closes the owner dialog and focus returns to the row's
+ * button. While the save runs, the owner dialog stops Escape and `busyChange` keeps the
+ * host's dialog open too. A lost race closes the owner dialog and reloads the list.
  *
- * Host-owned chrome: announcements go out through {@link announce}, and the page's one
- * live region speaks them, as `ConnectorKindControl` does.
+ * Host-owned chrome: once the owner dialog has closed, its sentence goes out through
+ * {@link announce}, and the host dialog's region speaks it, as `ConnectorKindControl`'s does.
  */
 @Component({
   selector: 'aec-delivered-pairs-panel',
-  imports: [AecButton],
+  imports: [AdminDialogBody, AdminFormDialog, AecButton],
   template: `
     <!-- AECI-2202: the host dialog's title names the list, so the panel has no heading. -->
     <div class="space-y-3">
@@ -88,107 +96,19 @@ const NO_OWNER = '__none__';
                     <span aria-hidden="true"> · </span>
                     {{ liveLabel(pair) }}
                   </p>
-                  @if (editingId() === pair.id) {
-                    <form
-                      method="dialog"
-                      class="mt-2 max-w-xl space-y-3"
-                      [attr.aria-label]="formLabel(pair)"
-                      (submit)="save($event, pair)"
-                      novalidate
-                    >
-                      <p
-                        class="text-xs text-(--text-secondary)"
-                        i18n="@@admin.deliveredPairs.form.help"
-                      >
-                        A new owner on a claimed pair clears its claim, and promote can write the
-                        row again. On an unclaimed pair the next promote may write the owner back,
-                        unless the review app records the same owner.
-                      </p>
-                      <div class="space-y-1">
-                        <label
-                          [for]="fieldId(pair, 'owner')"
-                          [class]="labelClass"
-                          i18n="@@admin.deliveredPairs.form.owner"
-                          >Owner</label
-                        >
-                        <select
-                          [id]="fieldId(pair, 'owner')"
-                          [class]="inputClass"
-                          (change)="pickedOwner.set(selectValue($event))"
-                        >
-                          <option
-                            [value]="noOwner"
-                            [selected]="pickedOwner() === noOwner"
-                            i18n="@@admin.deliveredPairs.form.noOwner"
-                          >
-                            No owner
-                          </option>
-                          @for (choice of choicesFor(pair); track choice.id) {
-                            <option [value]="choice.id" [selected]="pickedOwner() === choice.id">
-                              {{ choice.name }}
-                            </option>
-                          }
-                        </select>
-                      </div>
-                      <div class="space-y-1">
-                        <label
-                          [for]="fieldId(pair, 'reason')"
-                          [class]="labelClass"
-                          i18n="@@admin.deliveredPairs.form.reasonShown"
-                          >Reason (required, shown to the current owner of a claimed pair)</label
-                        >
-                        <textarea
-                          #reasonField
-                          [id]="fieldId(pair, 'reason')"
-                          rows="2"
-                          maxlength="1000"
-                          [class]="inputClass"
-                          [value]="reason()"
-                          [attr.aria-invalid]="formError() ? 'true' : null"
-                          (input)="reason.set(textValue($event))"
-                        ></textarea>
-                      </div>
-                      @if (formError(); as message) {
-                        <p role="alert" class="text-xs font-medium text-(--text-primary)">
-                          {{ message }}
-                        </p>
-                      }
-                      <div class="flex flex-wrap gap-2">
-                        <button aecButton compact type="submit" [disabled]="saving()">
-                          @if (saving()) {
-                            <span i18n="@@admin.deliveredPairs.form.saving">Saving…</span>
-                          } @else {
-                            <span i18n="@@admin.deliveredPairs.form.save">Save owner</span>
-                          }
-                        </button>
-                        <button
-                          type="button"
-                          aecButton
-                          variant="secondary"
-                          compact
-                          [disabled]="saving()"
-                          (click)="cancel(pair)"
-                          i18n="@@admin.deliveredPairs.form.cancel"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  } @else {
-                    <button
-                      #changeTrigger
-                      type="button"
-                      [attr.data-change-for]="pair.id"
-                      [attr.aria-label]="changeLabel(pair)"
-                      aecButton
-                      variant="secondary"
-                      compact
-                      (click)="edit(pair)"
-                      i18n="@@admin.deliveredPairs.change"
-                    >
-                      Change owner
-                    </button>
-                  }
+                  <!-- AECI-2549: opens the stacked owner dialog below. -->
+                  <button
+                    type="button"
+                    [id]="fieldId(pair, 'change')"
+                    [attr.aria-label]="changeLabel(pair)"
+                    aecButton
+                    variant="secondary"
+                    compact
+                    (click)="edit(pair)"
+                    i18n="@@admin.deliveredPairs.change"
+                  >
+                    Change owner
+                  </button>
                 </li>
               }
             </ul>
@@ -196,11 +116,112 @@ const NO_OWNER = '__none__';
         }
       }
     </div>
+
+    <!-- AECI-2549: the owner form, in a second dialog stacked on the Products tab's
+         (DESIGN.md "The Detached-Form Rule"). One per panel, outside the list, so a
+         reload cannot destroy it mid-write. The CDK sends Escape to the top dialog
+         only, and this one stops it while the save runs. -->
+    <aec-admin-form-dialog
+      #ownerDlg
+      i18n-dialogTitle="@@admin.deliveredPairs.dialog.title"
+      dialogTitle="Change owner"
+      [subtitle]="editingTitle()"
+      [busy]="saving()"
+      testId="delivered-pair-owner-dialog"
+      (closed)="onDialogClosed($event)"
+    >
+      <ng-template aecAdminDialogBody>
+        @if (editing(); as pair) {
+          <form
+            method="dialog"
+            class="space-y-3"
+            [attr.aria-label]="formLabel(pair)"
+            (submit)="save($event, pair)"
+            novalidate
+          >
+            <p class="text-xs text-(--text-secondary)" i18n="@@admin.deliveredPairs.form.help">
+              A new owner on a claimed pair clears its claim, and promote can write the row again.
+              On an unclaimed pair the next promote may write the owner back, unless the review app
+              records the same owner.
+            </p>
+            <div class="space-y-1">
+              <label
+                [for]="fieldId(pair, 'owner')"
+                [class]="labelClass"
+                i18n="@@admin.deliveredPairs.form.owner"
+                >Owner</label
+              >
+              <select
+                [id]="fieldId(pair, 'owner')"
+                [class]="inputClass"
+                (change)="pickedOwner.set(selectValue($event))"
+              >
+                <option
+                  [value]="noOwner"
+                  [selected]="pickedOwner() === noOwner"
+                  i18n="@@admin.deliveredPairs.form.noOwner"
+                >
+                  No owner
+                </option>
+                @for (choice of choicesFor(pair); track choice.id) {
+                  <option [value]="choice.id" [selected]="pickedOwner() === choice.id">
+                    {{ choice.name }}
+                  </option>
+                }
+              </select>
+            </div>
+            <div class="space-y-1">
+              <label
+                [for]="fieldId(pair, 'reason')"
+                [class]="labelClass"
+                i18n="@@admin.deliveredPairs.form.reasonShown"
+                >Reason (required, shown to the current owner of a claimed pair)</label
+              >
+              <textarea
+                #reasonField
+                [id]="fieldId(pair, 'reason')"
+                rows="2"
+                maxlength="1000"
+                [class]="inputClass"
+                [value]="reason()"
+                [attr.aria-invalid]="formError() ? 'true' : null"
+                (input)="reason.set(textValue($event))"
+              ></textarea>
+            </div>
+            @if (formError(); as message) {
+              <p role="alert" class="text-xs font-medium text-(--text-primary)">
+                {{ message }}
+              </p>
+            }
+            <div class="flex flex-wrap gap-2">
+              <button aecButton compact type="submit" [disabled]="saving()">
+                @if (saving()) {
+                  <span i18n="@@admin.deliveredPairs.form.saving">Saving…</span>
+                } @else {
+                  <span i18n="@@admin.deliveredPairs.form.save">Save owner</span>
+                }
+              </button>
+              <button
+                type="button"
+                aecButton
+                variant="secondary"
+                compact
+                [disabled]="saving()"
+                (click)="ownerDlg.close()"
+                i18n="@@admin.deliveredPairs.form.cancel"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        }
+      </ng-template>
+    </aec-admin-form-dialog>
   `,
 })
 export class DeliveredPairsPanel implements OnInit {
   private readonly api = inject(AdminVendorsApi);
-  private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
 
   readonly productId = input.required<string>();
   readonly announce = output<string>();
@@ -208,13 +229,20 @@ export class DeliveredPairsPanel implements OnInit {
    *  so the write's result is never emitted from a destroyed component. */
   readonly busyChange = output<boolean>();
 
-  private readonly reasonFields = viewChildren<ElementRef<HTMLTextAreaElement>>('reasonField');
-  private readonly changeTriggers = viewChildren<ElementRef<HTMLButtonElement>>('changeTrigger');
+  private readonly reasonField = viewChild<ElementRef<HTMLTextAreaElement>>('reasonField');
+  private readonly ownerDialog = viewChild.required(AdminFormDialog);
 
   protected readonly state = signal<LoadState>('loading');
   private readonly data = signal<AdminDeliveredPairsResponse | null>(null);
   protected readonly pairs = computed(() => this.data()?.pairs ?? []);
-  protected readonly editingId = signal<string | null>(null);
+  /** The pair the owner dialog shows. A snapshot from the opener's click, kept until
+   *  `(closed)`, so a reload cannot swap the form under the operator. */
+  protected readonly editing = signal<AdminDeliveredPair | null>(null);
+  /** The owner dialog's subtitle names the pair. */
+  protected readonly editingTitle = computed(() => {
+    const pair = this.editing();
+    return pair ? this.title(pair) : null;
+  });
   protected readonly pickedOwner = signal(NO_OWNER);
   protected readonly reason = signal('');
   protected readonly saving = signal(false);
@@ -304,19 +332,25 @@ export class DeliveredPairsPanel implements OnInit {
     return (event.target as HTMLTextAreaElement).value;
   }
 
+  /** A row's Change owner: open the stacked dialog. Runs in the click (NG0602). */
   protected edit(pair: AdminDeliveredPair): void {
-    this.editingId.set(pair.id);
+    this.editing.set(pair);
     this.pickedOwner.set(pair.owner?.id ?? NO_OWNER);
     this.reason.set('');
     this.formError.set(null);
-    afterNextRender(() => this.reasonFields()[0]?.nativeElement.focus(), {
-      injector: this.injector,
-    });
+    this.ownerDialog().open();
   }
 
-  protected cancel(pair: AdminDeliveredPair): void {
-    this.editingId.set(null);
-    this.focusTrigger(pair.id);
+  /** The owner dialog has closed and the host's dialog is visible again: its region
+   *  says what the save did. A lost race reloads the list first. Focus returns to the
+   *  row's button through the CDK; `refocus` covers a reload that re-rendered it. */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const pair = this.editing();
+    this.editing.set(null);
+    this.formError.set(null);
+    if (result.message) this.announce.emit(result.message);
+    if (result.reload) await this.load();
+    if (pair) this.refocus([this.fieldId(pair, 'change')]);
   }
 
   protected async save(event: Event, pair: AdminDeliveredPair): Promise<void> {
@@ -327,18 +361,18 @@ export class DeliveredPairsPanel implements OnInit {
       this.formError.set(
         $localize`:@@admin.deliveredPairs.error.reason:Add a reason. It is kept in the audit log.`,
       );
-      this.reasonFields()[0]?.nativeElement.focus();
+      this.reasonField()?.nativeElement.focus();
       return;
     }
     const picked = this.pickedOwner();
-    this.saving.set(true);
-    this.busyChange.emit(true);
+    this.setSaving(true);
     this.formError.set(null);
     try {
       const result = await this.api.setIntegrationOwner(pair.id, {
         owner_vendor_id: picked === NO_OWNER ? null : picked,
         reason,
       });
+      this.setSaving(false);
       this.data.update((current) =>
         current
           ? {
@@ -349,39 +383,31 @@ export class DeliveredPairsPanel implements OnInit {
       );
       const name = this.title(result.pair);
       const owner = result.pair.owner?.name;
-      this.announce.emit(
+      this.ownerDialog().finish(
         !result.changed
           ? $localize`:@@admin.deliveredPairs.announce.unchanged:${name}:PAIR: already had that owner. Nothing changed.`
           : owner
             ? $localize`:@@admin.deliveredPairs.announce.saved:Owner of ${name}:PAIR: saved: ${owner}:OWNER:.`
             : $localize`:@@admin.deliveredPairs.announce.cleared:${name}:PAIR: now has no owner on file.`,
       );
-      this.editingId.set(null);
-      this.focusTrigger(pair.id);
     } catch (err) {
-      const code = errorCode(err);
-      if (code === 'INTEGRATION_CHANGED_WHILE_SAVING') {
-        this.formError.set(
+      this.setSaving(false);
+      if (errorCode(err) === 'INTEGRATION_CHANGED_WHILE_SAVING') {
+        this.ownerDialog().finish(
           $localize`:@@admin.deliveredPairs.error.changed:The pair changed while you were saving. Nothing was written. The list is reloaded.`,
+          { reload: true },
         );
-        void this.load();
       } else {
         this.formError.set(messageForError(err));
       }
-    } finally {
-      this.saving.set(false);
-      this.busyChange.emit(false);
     }
   }
 
-  private focusTrigger(id: string): void {
-    afterNextRender(
-      () =>
-        this.changeTriggers()
-          .find((el) => el.nativeElement.dataset['changeFor'] === id)
-          ?.nativeElement.focus(),
-      { injector: this.injector },
-    );
+  /** Both dialogs wait for the save: this one through `busy`, the host's through
+   *  `busyChange`. Cleared before `finish()`, so the dialog may close. */
+  private setSaving(value: boolean): void {
+    this.saving.set(value);
+    this.busyChange.emit(value);
   }
 
   /** The Label role (AECI-2083 admin recipe). */

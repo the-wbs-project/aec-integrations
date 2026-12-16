@@ -265,7 +265,7 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     });
   });
 
-  test('a claim row opens, moves focus into Reject, and Escape returns it', async ({
+  test('a claim row opens, Reject opens its dialog, and Escape returns focus', async ({
     page,
     context,
   }) => {
@@ -277,9 +277,13 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await page.locator(`#claim-${CLAIM_OPEN_ID}-reject`).click();
-    await expect(page.locator(`#claim-reason-${CLAIM_OPEN_ID}`)).toBeFocused();
+    // AECI-2549: the queue's Reject dialog opens on its title, named for the claim.
+    const dialog = page.locator('[data-testid="claim-reject-dialog"]');
+    await expect(dialog.getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(dialog).toContainText('Claim on Procore by Sam Rivera');
+    await expect(dialog.locator(`#claim-reason-${CLAIM_OPEN_ID}`)).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.locator(`#claim-reason-${CLAIM_OPEN_ID}`)).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
     await expect(page.locator(`#claim-${CLAIM_OPEN_ID}-reject`)).toBeFocused();
   });
 });

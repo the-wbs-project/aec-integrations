@@ -389,14 +389,19 @@
                       >Confirmed</aec-chip
                     >
                     } @if (mappingsEditable()) {
-                    <aec-mapping-edit-control
-                      class="basis-full"
-                      [mapping]="m"
-                      [listing]="s.label || s.slug"
-                      [idPrefix]="'map-' + m.id"
-                      (changed)="onMappingChanged($event)"
-                      (announce)="onAnnounce($event)"
-                    />
+                    <!-- AECI-2549: Edit opens the page's mapping dialog below. -->
+                    <button
+                      aecButton
+                      variant="secondary"
+                      compact
+                      [id]="'map-' + m.id + '-edit'"
+                      (click)="openMappingEdit(m, s.label || s.slug)"
+                    >
+                      <span i18n="@@admin.connectors.mapping.edit">Edit</span>
+                      <span class="sr-only" i18n="@@admin.connectors.mapping.editFor">
+                        mapping for {{ s.label || s.slug }}</span
+                      >
+                    </button>
                     }
                   </li>
                   }
@@ -690,4 +695,31 @@
     </section>
   </div>
   }
+
+  <!-- AECI-2549: the page's one mapping dialog, outside the table, so a refilter or
+       a reload cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #mappingDlg
+    i18n-dialogTitle="@@admin.connectors.mapping.dialogTitle"
+    dialogTitle="Edit mapping"
+    [subtitle]="mappingEdit()?.listing ?? null"
+    [busy]="mappingBusy()"
+    testId="mapping-edit-dialog"
+    (closed)="onMappingDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (mappingEdit(); as e) {
+      <aec-mapping-edit-control
+        [mapping]="e.mapping"
+        [listing]="e.listing"
+        [idPrefix]="'map-' + e.mapping.id"
+        (busyChange)="mappingBusy.set($event)"
+        (changed)="onMappingChanged($event)"
+        (saved)="mappingDlg.finish($event)"
+        (cancelled)="mappingDlg.close()"
+        (announce)="mappingDlg.say($event)"
+      />
+      }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>

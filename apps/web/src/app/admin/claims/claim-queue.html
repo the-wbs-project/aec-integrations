@@ -423,8 +423,9 @@
                     Decision
                   </p>
 
-                  <!-- AECI-1947: the flags, Grant and Reject, their forms and the failure
-                       message are one component, shared with /admin/claims/:id. -->
+                  <!-- AECI-1947: the flags, Grant and Reject, Grant's confirm and the failure
+                       message are one component, shared with /admin/claims/:id. Reject
+                       opens the section's dialog below (AECI-2549). -->
                   <aec-claim-decision
                     [claim]="r"
                     [describedBy]="'claim-' + r.id + '-target'"
@@ -432,7 +433,7 @@
                     [error]="failedActionId() === r.id ? failedActionMessage() : null"
                     (formOpened)="failedActionId.set(null)"
                     (approve)="confirmApprove(r.id)"
-                    (reject)="confirmReject(r.id, $event)"
+                    (rejectOpened)="openReject(r.id)"
                   />
 
                   <!-- Where to go next. Links, not buttons: neither decides the claim.
@@ -475,4 +476,28 @@
     </table>
   </div>
   }
+
+  <!-- AECI-2549: the section's one Reject dialog, outside the rows, so the rejected
+       row's removal or a reload cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #rejectDlg
+    i18n-dialogTitle="@@admin.claims.reject.dialogTitle"
+    dialogTitle="Reject claim"
+    [subtitle]="rejectSubtitle()"
+    [busy]="pendingActionId() !== null"
+    testId="claim-reject-dialog"
+    (closed)="onRejectClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (rejectClaim(); as r) {
+      <aec-claim-reject-panel
+        [claimId]="r.id"
+        [busy]="pendingActionId() === r.id"
+        [error]="rejectError()"
+        (cancelled)="rejectDlg.close()"
+        (confirmed)="confirmReject(r.id, $event)"
+      />
+      }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>
