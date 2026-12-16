@@ -14,6 +14,12 @@ import { signInQueryParams } from '../../auth/return-path';
  * `/auth/login?return=<this page>` (`signInQueryParams`), so the reader comes back to
  * where they were. It is a link, not an automatic redirect, so the reader reads why.
  *
+ * It is a plain `/auth/login` link, not the sign-in dialog (AECI-2477). An ended session
+ * is the expired-session pattern, and `docs/AUTH_AND_RLS.md` §3.1d keeps every one of
+ * those on the page, as `/account` "Sign in again" and the review form's prompt are.
+ * The header turns to "Sign in" at the same moment, and that one opens the dialog. Both
+ * come back to this page, and the intent saves the product either way.
+ *
  * On the product page the hero records the save intent first, as the signed-out
  * button does, so a save the session cut short completes on the way back.
  *

@@ -75,6 +75,17 @@ describe('SignInDialog', () => {
     );
   });
 
+  // AECI-2550: opened from "Add to my stack" the panel names the product being saved,
+  // so it is private to analytics, as every My stack control is. Other prompts are not.
+  it('marks the panel private to analytics only for the stack prompt', async () => {
+    await open({ prompt: 'stack', product: 'Revit' });
+    expect(panel()!.classList.contains('ph-no-capture')).toBe(true);
+    document.querySelector('.cdk-overlay-container')?.remove();
+    TestBed.resetTestingModule();
+    await open({ prompt: 'review', returnPath: '/products/revit/review' });
+    expect(panel()!.classList.contains('ph-no-capture')).toBe(false);
+  });
+
   it('titles the review prompt', async () => {
     await open({ prompt: 'review', returnPath: '/products/revit/review' });
     expect(text(panel()!.querySelector('h2'))).toBe('Sign in to leave a review');

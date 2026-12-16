@@ -195,9 +195,15 @@ therefore told PostHog which product the reader saved. These rules keep the sent
 3. **Every stack event goes through `Analytics.captureStack`, and its name starts with
    `stack_`.** The scrubber keys on the name. `posthog-stack-scrubber.spec.ts` reads the
    source and fails when a `stack*` method, or My stack code, skips that path.
-4. **The sign-in return path of a signed-out save is a template.** Only "Add to my stack"
-   sends `/auth/login?return=/products/<slug>`. The URL sanitizer reports that `return`
-   (or `next`) value as `/products/:slug`.
+4. **A return path to a product page is a template.** A signed-out "Add to my stack"
+   opens the sign-in dialog over the product page (AECI-2477). The dialog sends no event
+   and does not change the address. Its methods come back through
+   `/auth/callback?return=/products/<slug>`. With no script the button is a link to
+   `/auth/login?return=/products/<slug>`, and so is the product page's "Sign in again"
+   after a session ended (AECI-2551). The header "Sign in" on a product page sends the
+   same `return`. The URL sanitizer reports every `return` (or `next`) value that is a
+   bare product page as `/products/:slug`, on whichever page carries it. The dialog
+   opened from "Add to my stack" names the product, so its panel carries `ph-no-capture`.
 5. **No automatic capture can see a stack control.** On a tier where My stack is on,
    heatmaps and dead clicks are pinned off in the client (`MY_STACK_PRIVACY_CONFIG` in
    `posthog-sdk.ts`), so the project setting cannot turn them on. A heatmap ignores
@@ -215,10 +221,10 @@ and its `product_viewed` are ordinary browsing, which the policy covers under "U
 analytics data". They say the reader looked at the product, not that it is on a list.
 
 **Residual inference, open for a ruling (AECI-2550).** Two navigation sequences still
-hint at a list. First, a signed-out save goes to sign-in and comes back to the product
-page. The sign-in page view no longer names the product, but the next page view does.
-Someone who knows that only the save button returns to a bare product page can infer the
-reader meant to save it. Second, a click on a product from `/account/stack` is a page
+hint at a list. First, a signed-out save goes through sign-in and comes back to the
+product page. The callback page view no longer names the product, but the next page view
+does. The header "Sign in" on a product page makes the same sequence, so the sequence
+alone does not say the reader pressed "Add to my stack". Second, a click on a product from `/account/stack` is a page
 view of that product right after the stack page. Rows there link to products on the list
 and to products that work with it. Neither sequence carries a list action or a count.
 
