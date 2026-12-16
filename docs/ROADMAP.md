@@ -83,6 +83,8 @@ Internal engineering with no date. That covers CI, developer experience, data ar
 
 **Parked: the Trust ladder.** The epic AECI-1329 "Trust ladder (parked)" sits in Platform. It holds the unbuilt `STAGE_3_SPEC.md` §2.1 rungs and `evidence_tier`. No project schedules it. It is parked pending Chris's ruling: schedule it as its own project, or leave it parked.
 
+**Parked: the vendor API and MCP server.** The epic AECI-2337 sits in Platform. It plans a public vendor API and an MCP server as siblings of the portal routes over one shared backend. Ruled 2026-12-16: it is the last thing we build, so the full API is built once against a finished product. The shared backend and the API come first and are the prerequisite for the MCP server. Until Chris says to start it is planning only. It is internal and appears on no roadmap an end user sees.
+
 **Governing docs.** `docs/CICD_PLAN.md`, `docs/TESTING_STRATEGY.md`, `docs/ACCESSIBILITY_AUDIT.md`, `docs/STAGE_3_SPEC.md` §2.1, §2.4 and §2.5.
 
 ---

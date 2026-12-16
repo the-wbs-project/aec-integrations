@@ -55,7 +55,8 @@ import { Component, computed, inject, viewChild } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 
 import { SessionStatus } from '../auth/session-status';
-import { injectSignInQueryParams } from '../auth/sign-in-link';
+import { SignInDialogTrigger } from '../auth/sign-in-dialog/sign-in-dialog-trigger';
+import { injectSignInHref } from '../auth/sign-in-link';
 import { SearchAutocomplete } from '../search/search-autocomplete';
 import type { AutocompleteSuggestion } from '../search/autocomplete-mapping';
 import { navigateToSearchQuery, navigateToSuggestion } from './search-submit';
@@ -83,6 +84,7 @@ import { UserMenu } from './user-menu';
     BrowseMenu,
     SearchAutocomplete,
     UserMenu,
+    SignInDialogTrigger,
   ],
   // A global listener, not a field's: the shortcut works from anywhere. Document
   // listeners are never replayed, so it needs no replay guard.
@@ -141,9 +143,17 @@ import { UserMenu } from './user-menu';
           aec-nav-menu's lg:hidden and the search pill's lg:block. A mismatch
           renders two Primary nav landmarks (or none), or leaves a band with no
           search.
+
+          AECI-2511: the nav keeps the account block's place at its end edge
+          (lg:me-24 xl:me-28), and the account block pulls back over it by the
+          same amount. On a slow connection the browser paints the row before
+          the account block has arrived. Without the reserve the nav painted at
+          the row's end, then moved left when the block landed: 112px at xl.
+          The reserve is the block's 80px plus the row's gap (16px at lg, 32px
+          at xl). It moves with HEADER_ITEM_WIDTH.signIn and the row's gaps.
         -->
         <nav
-          class="hidden items-center gap-1 lg:ms-auto lg:flex"
+          class="hidden items-center gap-1 lg:ms-auto lg:me-24 lg:flex xl:me-28"
           i18n-aria-label="@@app.nav.primary.aria"
           aria-label="Primary"
         >
@@ -167,9 +177,13 @@ import { UserMenu } from './user-menu';
         </nav>
         <!-- While the mobile menu is open this group is inert behind it. It is
              hidden with "invisible" so its space is kept and nothing shifts
-             (AECI-1775, decision C); it returns on close. -->
+             (AECI-1775, decision C); it returns on close.
+             From lg it is always Sign in's 80px, end-aligned, and its negative
+             start margin takes back the nav's reserve (AECI-2511). So the nav
+             sits in the same place before the group arrives, while it is still
+             empty, and after the account menu replaces Sign in. -->
         <div
-          [class]="'ms-auto hidden items-center gap-3 md:flex lg:ms-0'"
+          [class]="'ms-auto hidden items-center gap-3 md:flex lg:-ms-24 lg:w-[5rem] lg:shrink-0 lg:justify-end xl:-ms-28'"
           [class.invisible]="navMenuOpen()"
         >
           <!-- Auth affordance. Neutral "Sign in" is the SSR/pre-hydration
@@ -188,9 +202,10 @@ import { UserMenu } from './user-menu';
               <span aria-hidden="true" class="block h-11 w-11 shrink-0"></span>
             }
           } @else {
+            <!-- AECI-2477: opens the sign-in dialog; the href is the no-JS fallback. -->
             <a
-              routerLink="/auth/login"
-              [queryParams]="signInParams()"
+              [attr.href]="signInHref()"
+              aecSignInDialogTrigger="header"
               [class]="signInClass"
               i18n="@@app.header.signIn"
             >
@@ -222,8 +237,8 @@ export class SiteHeader {
   protected readonly navMenu = viewChild(NavMenu);
   protected readonly navMenuOpen = computed(() => this.navMenu()?.expanded() ?? false);
   protected readonly session = inject(SessionStatus);
-  /** `?return=<this page>` so signing in lands back here, not on `/`. */
-  protected readonly signInParams = injectSignInQueryParams();
+  /** `/auth/login?return=<this page>` so signing in lands back here, not on `/`. */
+  protected readonly signInHref = injectSignInHref();
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
 

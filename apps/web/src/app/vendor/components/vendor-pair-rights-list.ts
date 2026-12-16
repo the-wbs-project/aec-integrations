@@ -1,14 +1,22 @@
 import { DatePipe } from '@angular/common';
 import {
   Component,
-  ElementRef,
+  Injector,
   afterNextRender,
   computed,
   inject,
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
+import {
+  BrnDialog,
+  BrnDialogClose,
+  BrnDialogContent,
+  BrnDialogDescription,
+  BrnDialogTitle,
+} from '@spartan-ng/brain/dialog';
 
 import {
   OBJECTION_GROUNDS,
@@ -29,7 +37,7 @@ import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
-import { CloseOnEscape } from '../shared/close-on-escape';
+import { AecIcon } from '../../shared/icon/icon';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { objectionGroundLabel, removalEndReasonLabel, removalReasonText } from './removal-labels';
@@ -46,9 +54,11 @@ import { VendorPairProtest } from './vendor-pair-protest';
  *   vendor's statement, "{vendor} gave this reason" (since AECI-2192 the fixed reason's
  *   label; an older removal's own words "in its own words"). There
  *   is no Restore: only that vendor's withdraw, or AEC Integrations, ends it. "Object to
- *   this removal" opens an inline form with the three grounds of ruling 66, a required
- *   explanation and, for "plainly false", a required https link. An open or decided
- *   objection shows its outcome and AECi's note.
+ *   this removal" opens a dialog (AECI-2247, `DESIGN.md` "The Detached-Form Rule") with
+ *   the three grounds of ruling 66, a required explanation and, for "plainly false", a
+ *   required https link. The dialog lives outside the lists, so a re-read cannot destroy
+ *   it, and it announces once it has closed (AECI-2126). An open or decided objection
+ *   shows its outcome and AECi's note.
  * - **Reports you sent**: existence and data flow reports, with Withdraw while open and,
  *   after a decline, "Ask AEC Integrations to review it" (advice only).
  * - **Reports you received**: data flow reports on the owner's pairs, with Accept and
@@ -64,7 +74,17 @@ import { VendorPairProtest } from './vendor-pair-protest';
  */
 @Component({
   selector: 'aec-vendor-pair-rights-list',
-  imports: [AecButton, CloseOnEscape, DatePipe, VendorPairProtest],
+  imports: [
+    AecButton,
+    AecIcon,
+    BrnDialog,
+    BrnDialogClose,
+    BrnDialogContent,
+    BrnDialogDescription,
+    BrnDialogTitle,
+    DatePipe,
+    VendorPairProtest,
+  ],
   host: { class: 'block' },
   template: `
     @if (hasAny()) {
@@ -168,120 +188,13 @@ import { VendorPairProtest } from './vendor-pair-protest';
                         variant="secondary"
                         compact
                         class="mt-2"
-                        [attr.aria-expanded]="objectingId() === v.id"
-                        [attr.aria-controls]="'objection-form-' + v.id"
+                        aria-haspopup="dialog"
                         [attr.data-objection-trigger]="v.id"
-                        (click)="toggleObjection(v)"
+                        (click)="openObjection(v)"
                         i18n="@@vendor.pairRights.objection.trigger"
                       >
                         Object to this removal
                       </button>
-                    }
-                    @if (objectingId() === v.id) {
-                      <form
-                        [id]="'objection-form-' + v.id"
-                        aecCloseOnEscape
-                        [escapeBusy]="busy()"
-                        (escapeCancel)="closeObjection()"
-                        method="dialog"
-                        novalidate
-                        class="mt-3 max-w-2xl space-y-4"
-                        (submit)="$event.preventDefault(); submitObjection(v)"
-                      >
-                        <p
-                          class="max-w-prose text-(--text-primary)"
-                          i18n="@@vendor.pairRights.objection.explain.v2"
-                        >
-                          AEC Integrations looks at an objection on three grounds only. We do not
-                          decide whether {{ v.vendor_name ?? unknownVendor }} should support the
-                          integration. We answer within five business days of receiving it. If we
-                          agree, the integration returns on every page, and we tell both companies
-                          why. If we do not agree, we tell you why. The integration stays off the
-                          site while we look.
-                        </p>
-                        <fieldset class="m-0 max-w-2xl space-y-2 border-0 p-0">
-                          <legend [class]="labelClass" i18n="@@vendor.pairRights.objection.ground">
-                            Your ground (required)
-                          </legend>
-                          @for (g of grounds; track g) {
-                            <label [class]="choiceCardClass">
-                              <input
-                                type="radio"
-                                [class]="choiceInputClass"
-                                [attr.name]="'objection-ground-' + v.id"
-                                [value]="g"
-                                [checked]="ground() === g"
-                                [attr.aria-invalid]="objectionError() && !ground() ? 'true' : null"
-                                (change)="ground.set(g)"
-                              />
-                              {{ groundLabel(g) }}
-                            </label>
-                          }
-                        </fieldset>
-                        <div class="space-y-2">
-                          <label
-                            [class]="labelClass"
-                            [for]="'objection-explain-' + v.id"
-                            i18n="@@vendor.pairRights.objection.explanationLabel"
-                            >What shows it (required)</label
-                          >
-                          <textarea
-                            [id]="'objection-explain-' + v.id"
-                            [class]="inputClass"
-                            class="min-h-24 resize-y py-3"
-                            rows="3"
-                            maxlength="2000"
-                            required
-                            [value]="explanation()"
-                            (input)="explanation.set(valueOf($event))"
-                          ></textarea>
-                        </div>
-                        @if (ground() === 'reason_plainly_false') {
-                          <div class="space-y-2">
-                            <label
-                              [class]="labelClass"
-                              [for]="'objection-link-' + v.id"
-                              i18n="@@vendor.pairRights.objection.linkLabel"
-                              >Link to their own public page that shows they support it
-                              (required)</label
-                            >
-                            <input
-                              [id]="'objection-link-' + v.id"
-                              type="url"
-                              inputmode="url"
-                              autocomplete="off"
-                              placeholder="https://"
-                              [class]="inputClass"
-                              [value]="sourceUrl()"
-                              (input)="sourceUrl.set(valueOf($event))"
-                            />
-                          </div>
-                        }
-                        @if (objectionError(); as message) {
-                          <p role="alert" [class]="errorClass">{{ message }}</p>
-                        }
-                        <div class="flex flex-wrap gap-2">
-                          <button
-                            type="submit"
-                            aecButton
-                            compact
-                            [disabled]="busy()"
-                            i18n="@@vendor.pairRights.objection.send"
-                          >
-                            Send the objection
-                          </button>
-                          <button
-                            type="button"
-                            aecButton
-                            variant="secondary"
-                            compact
-                            (click)="closeObjection()"
-                            i18n="@@vendor.pairRights.objection.cancel"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </form>
                     }
                   } @else {
                     <p class="text-(--text-secondary)">{{ endedText(v) }}</p>
@@ -386,11 +299,150 @@ import { VendorPairProtest } from './vendor-pair-protest';
         }
       </section>
     }
+
+    <brn-dialog
+      [role]="'alertdialog'"
+      [autoFocus]="'first-heading'"
+      [disableClose]="objectionBusy()"
+      (closed)="onObjectionClosed()"
+    >
+      <ng-template brnDialogContent>
+        @if (objecting(); as v) {
+          <div class="aec-dialog max-h-[85vh] w-[min(92vw,34rem)] overflow-y-auto p-6 md:p-8">
+            <div class="flex items-start justify-between gap-4">
+              <h2
+                brnDialogTitle
+                tabindex="-1"
+                class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+                i18n="@@vendor.pairRights.objection.title"
+              >
+                Object to this removal
+              </h2>
+              <button
+                aecButton
+                variant="ghost"
+                iconOnly
+                brnDialogClose
+                type="button"
+                [disabled]="objectionBusy()"
+                class="-me-3 -mt-2 shrink-0"
+                i18n-aria-label="@@vendor.pairRights.objection.close"
+                aria-label="Close"
+              >
+                <aec-icon name="x" decorative />
+              </button>
+            </div>
+            <div
+              brnDialogDescription
+              class="mt-2 space-y-2 text-sm leading-relaxed text-(--text-secondary)"
+            >
+              <p class="font-medium text-(--text-primary)">{{ pairName(v.pair) }}</p>
+              <p class="max-w-prose" i18n="@@vendor.pairRights.objection.explain.v2">
+                AEC Integrations looks at an objection on three grounds only. We do not decide
+                whether {{ v.vendor_name ?? unknownVendor }} should support the integration. We
+                answer within five business days of receiving it. If we agree, the integration
+                returns on every page, and we tell both companies why. If we do not agree, we tell
+                you why. The integration stays off the site while we look.
+              </p>
+            </div>
+
+            <form
+              method="dialog"
+              novalidate
+              class="mt-6 space-y-4"
+              (submit)="$event.preventDefault(); submitObjection(v)"
+            >
+              <fieldset class="m-0 space-y-2 border-0 p-0">
+                <legend [class]="labelClass" i18n="@@vendor.pairRights.objection.ground">
+                  Your ground (required)
+                </legend>
+                @for (g of grounds; track g) {
+                  <label [class]="choiceCardClass">
+                    <input
+                      type="radio"
+                      [class]="choiceInputClass"
+                      [attr.name]="'objection-ground-' + v.id"
+                      [value]="g"
+                      [checked]="ground() === g"
+                      [attr.aria-invalid]="objectionError() && !ground() ? 'true' : null"
+                      (change)="ground.set(g)"
+                    />
+                    {{ groundLabel(g) }}
+                  </label>
+                }
+              </fieldset>
+              <div class="space-y-2 pt-2">
+                <label
+                  [class]="labelClass"
+                  [for]="'objection-explain-' + v.id"
+                  i18n="@@vendor.pairRights.objection.explanationLabel"
+                  >What shows it (required)</label
+                >
+                <textarea
+                  [id]="'objection-explain-' + v.id"
+                  [class]="inputClass"
+                  class="min-h-24 resize-y py-3"
+                  rows="3"
+                  maxlength="2000"
+                  required
+                  [value]="explanation()"
+                  (input)="explanation.set(valueOf($event))"
+                ></textarea>
+              </div>
+              @if (ground() === 'reason_plainly_false') {
+                <div class="space-y-2">
+                  <label
+                    [class]="labelClass"
+                    [for]="'objection-link-' + v.id"
+                    i18n="@@vendor.pairRights.objection.linkLabel"
+                    >Link to their own public page that shows they support it (required)</label
+                  >
+                  <input
+                    [id]="'objection-link-' + v.id"
+                    type="url"
+                    inputmode="url"
+                    autocomplete="off"
+                    placeholder="https://"
+                    [class]="inputClass"
+                    [value]="sourceUrl()"
+                    (input)="sourceUrl.set(valueOf($event))"
+                  />
+                </div>
+              }
+              @if (objectionError(); as message) {
+                <p role="alert" [class]="errorClass">{{ message }}</p>
+              }
+              <div class="flex flex-wrap justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  aecButton
+                  variant="secondary"
+                  brnDialogClose
+                  [disabled]="objectionBusy()"
+                  i18n="@@vendor.pairRights.objection.cancel"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  aecButton
+                  [disabled]="objectionBusy()"
+                  i18n="@@vendor.pairRights.objection.send"
+                >
+                  Send the objection
+                </button>
+              </div>
+            </form>
+          </div>
+        }
+      </ng-template>
+    </brn-dialog>
   `,
 })
 export class VendorPairRightsList {
   private readonly api = inject(VendorApi);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly objectionDialog = viewChild(BrnDialog);
   private readonly announcer = inject(VendorPortalAnnouncer);
 
   /** Narrow every list to this pair (AECI-2045, the owned row's page). */
@@ -467,12 +519,17 @@ export class VendorPairRightsList {
   protected readonly choiceCardClass = CHOICE_CARD_CLASS;
   protected readonly choiceInputClass = CHOICE_INPUT_CLASS;
 
-  /** The removal whose objection form is open, if any. */
-  protected readonly objectingId = signal<string | null>(null);
+  /** The removal the objection dialog is for, if any. */
+  protected readonly objecting = signal<SyncServicePairVeto | null>(null);
   protected readonly ground = signal<ObjectionGround | null>(null);
   protected readonly explanation = signal('');
   protected readonly sourceUrl = signal('');
   protected readonly objectionError = signal<string | null>(null);
+  protected readonly objectionBusy = signal(false);
+  /** The sentence to announce once the dialog has closed (AECI-2126). */
+  private pendingObjectionAnnouncement = '';
+  /** Re-read both lists once the dialog has closed. */
+  private reloadAfterObjection = false;
 
   /** A form control's value, from its event. */
   protected valueOf(event: Event): string {
@@ -498,29 +555,45 @@ export class VendorPairRightsList {
     }
   }
 
-  protected toggleObjection(v: SyncServicePairVeto): void {
-    if (this.objectingId() === v.id) return this.closeObjection();
+  /** Opens the objection dialog with a clean draft. Called from a click only (NG0602). */
+  protected openObjection(v: SyncServicePairVeto): void {
+    this.resetObjection();
+    this.objecting.set(v);
+    this.objectionDialog()?.open();
+  }
+
+  /** Escape, the backdrop, Cancel, the close button, or a send that landed. The CDK
+   *  returns focus to the "Object to this removal" button that opened it. */
+  protected onObjectionClosed(): void {
+    const pending = this.pendingObjectionAnnouncement;
+    const reload = this.reloadAfterObjection;
+    this.resetObjection();
+    this.objecting.set(null);
+    if (pending) this.announcer.announce(pending);
+    if (reload) void this.load();
+  }
+
+  private resetObjection(): void {
     this.ground.set(null);
     this.explanation.set('');
     this.sourceUrl.set('');
     this.objectionError.set(null);
-    this.objectingId.set(v.id);
+    this.objectionBusy.set(false);
+    this.pendingObjectionAnnouncement = '';
+    this.reloadAfterObjection = false;
   }
 
-  /** Cancel or Escape: close the form and return focus to the "Object to this removal"
-   *  button that opened it (AECI-2191). */
-  protected closeObjection(): void {
-    if (this.busy()) return;
-    const id = this.objectingId();
-    this.objectingId.set(null);
-    this.objectionError.set(null);
-    if (id === null) return;
-    this.host.nativeElement
-      .querySelector<HTMLButtonElement>(`[data-objection-trigger="${id}"]`)
-      ?.focus();
+  /** Close after the render that lifts `disableClose` (the logo dialog's rule), then
+   *  announce `sentence` and re-read the lists. */
+  private closeObjection(sentence: string): void {
+    this.objectionBusy.set(false);
+    this.pendingObjectionAnnouncement = sentence;
+    this.reloadAfterObjection = true;
+    afterNextRender(() => this.objectionDialog()?.close(), { injector: this.injector });
   }
 
   protected async submitObjection(v: SyncServicePairVeto): Promise<void> {
+    if (this.objectionBusy()) return;
     const ground = this.ground();
     const explanation = this.explanation().trim();
     const link = this.sourceUrl().trim();
@@ -539,7 +612,7 @@ export class VendorPairRightsList {
         $localize`:@@vendor.pairRights.objection.err.link:Add an https link to their own public page.`,
       );
     }
-    this.busy.set(true);
+    this.objectionBusy.set(true);
     this.objectionError.set(null);
     try {
       await this.api.fileVetoObjection(v.id, {
@@ -547,22 +620,26 @@ export class VendorPairRightsList {
         explanation,
         ...(ground === 'reason_plainly_false' ? { source_url: link } : {}),
       });
-      this.objectingId.set(null);
-      this.announcer.announce(
+      this.closeObjection(
         $localize`:@@vendor.pairRights.objection.sent.v2:Objection sent to AEC Integrations. We answer within five business days. The integration stays off the site while we look.`,
       );
     } catch (e) {
       const code = (e as { error?: { error?: { code?: string } } }).error?.error?.code;
+      if (code === 'VETO_OBJECTION_DUPLICATE') {
+        // The row moved: close, say why, and re-read so the row shows the open objection.
+        return this.closeObjection(
+          $localize`:@@vendor.pairRights.objection.err.duplicate:An objection to this removal is already with AEC Integrations.`,
+        );
+      }
+      if (code === 'VETO_NOT_IN_FORCE') {
+        return this.closeObjection(
+          $localize`:@@vendor.pairRights.objection.err.ended:This removal has ended. The list is reloaded.`,
+        );
+      }
+      this.objectionBusy.set(false);
       this.objectionError.set(
-        code === 'VETO_OBJECTION_DUPLICATE'
-          ? $localize`:@@vendor.pairRights.objection.err.duplicate:An objection to this removal is already with AEC Integrations.`
-          : code === 'VETO_NOT_IN_FORCE'
-            ? $localize`:@@vendor.pairRights.objection.err.ended:This removal has ended. The list is reloaded.`
-            : $localize`:@@vendor.pairRights.objection.err.generic:That did not go through. Try again.`,
+        $localize`:@@vendor.pairRights.objection.err.generic:That did not go through. Try again.`,
       );
-    } finally {
-      this.busy.set(false);
-      await this.load();
     }
   }
 

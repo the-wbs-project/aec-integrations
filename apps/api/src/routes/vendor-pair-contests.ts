@@ -75,6 +75,8 @@ import {
   PAIR_CONTEST_ENTITY_TYPE,
   pairContestWireRows,
   fromPairFrame,
+  reportOwnerStillHolds,
+  reportOwnerStillHoldsSql,
   toPairFrame,
   type PairContestRow,
 } from '../lib/sync-service-pair-contests';
@@ -547,6 +549,13 @@ export function createWithdrawPairContestHandler(
  * pair, on a data flow report routed to it. An accept writes the owner's answer in the
  * same batch, through the owner's own flow logic (`planOwnerFlowChange`): No on the
  * flow, or the flow moved to the proposed direction. A decline writes nothing else.
+ *
+ * AECI-2558 (ruled 2026-12-16): only the CURRENT owner decides. `owner_vendor_id` is
+ * the owner the report was routed to. When that vendor no longer owns the row or no
+ * longer holds its claim, the report is not its to decide: the same `404` anyone else
+ * gets. The ownership-ending paths move such a report to AECi in their own batch
+ * (`reroutePairReportsToAeciStatements`). This check covers a report those paths
+ * missed, and the guarded UPDATE holds it at commit.
  */
 export function createDecidePairContestHandler(
   dbFor: DbFactory = getDb,
@@ -561,6 +570,9 @@ export function createDecidePairContestHandler(
     }
     const payload = await parseJsonBody(c, DecidePairContestSchema);
     if (row.status !== 'open') throw notOpenError();
+    if (!(await reportOwnerStillHolds(db, row, vendorId))) {
+      throw notFoundError('pair_contest', { id: row.id });
+    }
     const now = new Date().toISOString();
     const actor = { actorId: session.userId, actorType: auditActorType(session) };
     const accepted = payload.decision === 'accept';
@@ -582,8 +594,28 @@ export function createDecidePairContestHandler(
           eq(syncServicePairContests.status, 'open'),
           eq(syncServicePairContests.routedTo, 'owner'),
           eq(syncServicePairContests.ownerVendorId, vendorId),
+          // AECI-2558: the decider still owns the row and holds its claim at commit.
+          reportOwnerStillHoldsSql(row, vendorId),
         ),
       );
+    // A lost race names what changed: the report decided or moved meanwhile, or the
+    // decider's ownership ended (the same `404` the handler's own read gives).
+    const decisionRace = async (): Promise<ApiError> => {
+      const now2 = await loadRow(db, row.id);
+      if (now2.status !== 'open') return notOpenError();
+      if (
+        now2.routedTo !== 'owner' ||
+        now2.ownerVendorId !== vendorId ||
+        !(await reportOwnerStillHolds(db, now2, vendorId))
+      ) {
+        return notFoundError('pair_contest', { id: row.id });
+      }
+      return new ApiError(
+        409,
+        ApiErrorCode.PAIR_CONTEST_CHANGED,
+        'The integration changed while you were deciding. Reload and try again.',
+      );
+    };
     const audits: AuditLogEntry[] = [
       {
         ...actor,
@@ -629,7 +661,7 @@ export function createDecidePairContestHandler(
         db,
         [update, pairContestChangedSentinel(db), ...workflow],
         audits,
-        notOpenError,
+        decisionRace,
       );
     } else {
       // The owner gate, again, now: owner, Sync Service, claimed, live. A row returned
@@ -643,16 +675,7 @@ export function createDecidePairContestHandler(
       await commitOwnerFlowWrite(c, db, claim.target, plan.changes, plan.extras, {
         prefix: [update, pairContestChangedSentinel(db), ...workflow],
         audits,
-        onRace: async () => {
-          const now2 = await loadRow(db, row.id);
-          return now2.status !== 'open'
-            ? notOpenError()
-            : new ApiError(
-                409,
-                ApiErrorCode.PAIR_CONTEST_CHANGED,
-                'The integration changed while you were deciding. Reload and try again.',
-              );
-        },
+        onRace: decisionRace,
       });
     }
     const body = await contestBody(db, row.id, 'received');

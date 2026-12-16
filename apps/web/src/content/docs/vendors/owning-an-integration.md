@@ -3,7 +3,7 @@ title: Owning an integration
 description: How the company that offers an integration claims it, edits it, adds its links, moves it to another product, retires it, and adds new ones.
 section: vendors
 order: 8
-last_updated: December 10, 2026
+last_updated: December 16, 2026
 ---
 
 An integration belongs to the company that offers it: whoever a customer buys it from or gets it from. The public integration page names that company on its "Offered by" line. AEC Integrations recorded most integrations from public sources to start the catalog. This page is for the company that owns one.
@@ -176,6 +176,11 @@ When you choose the other product, we check for integrations already on record f
 - **Ask to be recorded as the owner.** Nobody is on file as its owner, and it is live. Its page lets you ask us to record your company. If it is retired, you see **Open it** instead. Only AEC Integrations can restore it.
 
 You can still add yours. The list never stops you.
+
+Either product may be a module, a product that is part of a platform. If it is, the second step names the platform and asks which record the integration is for. An integration filed on the platform also shows on the module's page, under "Through" and the platform's name, when its data matches what the module holds. [Extensions and modules](/docs/getting-started/extensions-and-modules) explains how. Each choice is advice, and nothing stops you from keeping the module:
+
+- When your product is a module, **Add it on (platform) instead** opens the platform's Integrations tab with the form open and the same other product chosen. It shows only when your company holds the platform. **Keep (module)** files it on your product as before.
+- When the other product is a module, **Use (platform) instead** makes the platform the other product. **Keep (module)** leaves your choice as it is.
 
 The new integration is owned by your company and claimed from the moment you add it. It goes live without review, its public page says "Added by the vendor", and the company that makes the other product is told. Both products must already be listed. You cannot add one that is delivered through a connector here. A Sync Service adds the integrations it delivers from its own product's tab. See [For connector vendors](/docs/vendors/connector-vendors).
 

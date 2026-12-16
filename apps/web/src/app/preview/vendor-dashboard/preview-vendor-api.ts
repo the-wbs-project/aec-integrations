@@ -792,6 +792,13 @@ const PREVIEW_CATALOGUE: readonly ProductListItem[] = [
   ['00000000-0000-4000-8000-000000005304', 'procurepro', 'ProcurePro', 'ProcurePro'],
   ['00000000-0000-4000-8000-000000005305', 'bluebeam-revu', 'Bluebeam Revu', 'Bluebeam'],
   ['00000000-0000-4000-8000-000000005306', 'sage-intacct', 'Sage Intacct', 'Sage'],
+  // AECI-2454: a module of Procore, so picking it shows the module prompt.
+  [
+    '00000000-0000-4000-8000-000000005307',
+    'procore-project-financials',
+    'Procore Project Financials',
+    'Procore Technologies',
+  ],
 ].map(([id, slug, name, vendor], index) => ({
   id: id!,
   slug: slug!,
@@ -2740,6 +2747,14 @@ export class PreviewVendorApi extends VendorApi {
     const found = PREVIEW_CATALOGUE.find((p) => p.slug === slug);
     if (!found) throw apiError(404, 'NOT_FOUND', 'Product not found');
     return clone(found);
+  }
+
+  /** The platform a catalogue product is a module of (AECI-2454): Procore Project
+   *  Financials is part of Procore. Every other product is none. */
+  override async getProductPlatform(slug: string): Promise<ProductListItem | null> {
+    await this.getProduct(slug);
+    if (slug !== 'procore-project-financials') return null;
+    return clone(PREVIEW_CATALOGUE.find((p) => p.slug === 'procore')!);
   }
 
   /** The vendor's requests, one per status (AECI-1377). */

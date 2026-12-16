@@ -1027,8 +1027,8 @@ The steps are the ones above, with these differences.
   doubt, ask counsel before publishing: a publish cannot be undone, and the 30-day banner
   (`notices.json`) is separate.
 - **Set `requires_acceptance` to Yes only for a Terms change that reduces a reader's rights.**
-  Signing in is the acceptance (ruling of 2026-11-13): the login page always says "By signing
-  in, you agree to our Terms of Service and Privacy Policy." A version with Yes needs more
+  Signing in is the acceptance (ruling of 2026-11-13): the login page and the sign-in dialog
+  always say "By signing in, you agree to our Terms of Service and Privacy Policy." A version with Yes needs more
   (counsel Q63, ruling 53, built 2026-11-19). At each account holder's first sign-in after it
   takes effect, `/auth/terms` shows one unticked box, "I have read and accept the updated Terms
   of Service." The version applies to that account only once they tick it, never on continued

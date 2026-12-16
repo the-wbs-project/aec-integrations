@@ -4584,9 +4584,19 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
   };
 }
 
+/** How long `enqueueOrRun` waits before its one retry of a refused `queue.send`
+ *  (AECI-2457). Short, because the cron tick is waiting on it; long enough for a
+ *  queue's "overloaded" back-off signal to clear. */
+export const ENQUEUE_RETRY_BACKOFF_MS = 1_000;
+
+function errorReason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** Run a job, or — preferably — enqueue it. On a deployed tier a queue-backed job's
  *  binding is present, so we `send` a message and return immediately; the `queue`
- *  consumer below does the work (ADR 0013). Every other path runs the job inline,
+ *  consumer below does the work (ADR 0013). A refused send is retried once after
+ *  {@link ENQUEUE_RETRY_BACKOFF_MS} (AECI-2457). Every other path runs the job inline,
  *  so a tick is never silently dropped, and logs which path it took (AECI-1423):
  *  - queue-less by design: an info line, on every tier.
  *  - binding absent on a deployed tier: an error to PostHog, because a binding is missing.
@@ -4601,21 +4611,38 @@ async function enqueueOrRun(env: Env, ctx: ExecutionContext, job: ScheduledJob):
       trigger: 'cron',
       enqueuedAt: new Date().toISOString(),
     };
+    const log = enqueueFailureLog(job);
     try {
       await queue.send(message);
       return;
-    } catch (error) {
-      // `queue.send` can reject (transient queue error / throttling, or a
-      // deleted/missing queue). Don't let it escape as an opaque failed-cron
-      // with no detail — log loudly (as the job impls do) and fall through to
-      // an inline run so the scheduled tick is never silently dropped.
-      const log = enqueueFailureLog(job);
+    } catch (firstError) {
+      // AECI-2457: a refused send is most often Cloudflare's back-off signal
+      // ("Queue is overloaded", 10250). Wait a moment and send once more before
+      // giving up on the queue, because the inline run below has no retries.
       logToPosthog(ctx, env, cronRequest(log.path), {
-        level: 'error',
-        message: log.message,
+        level: 'warn',
+        message: 'aeci.scheduled.enqueue_retry',
         source: log.source,
-        reason: error instanceof Error ? error.message : String(error),
+        job,
+        backoffMs: ENQUEUE_RETRY_BACKOFF_MS,
+        reason: errorReason(firstError),
       });
+      await new Promise((resolve) => setTimeout(resolve, ENQUEUE_RETRY_BACKOFF_MS));
+      try {
+        await queue.send(message);
+        return;
+      } catch (error) {
+        // `queue.send` can reject (transient queue error / throttling, or a
+        // deleted/missing queue). Don't let it escape as an opaque failed-cron
+        // with no detail — log loudly (as the job impls do) and fall through to
+        // an inline run so the scheduled tick is never silently dropped.
+        logToPosthog(ctx, env, cronRequest(log.path), {
+          level: 'error',
+          message: log.message,
+          source: log.source,
+          reason: errorReason(error),
+        });
+      }
     }
   } else if (isDeployedTier(env)) {
     // A queue-backed job with no binding on staging, demo or production: the env's

@@ -325,7 +325,7 @@ export const ApiErrorCode = {
   // `connector_evidenced_pairs` was opened or closed after the plan read and before the
   // batch. The batch rolls back; re-push and the move closes the threads as they stand.
   THREAD_CHANGED_DURING_PROMOTE: 'THREAD_CHANGED_DURING_PROMOTE',
-  // AECI-2439: a connector mapping or surface a page planned to replace on its natural
+  // AECI-2439: a connector mapping, surface or (AECI-2440) reach claim a page planned to replace on its natural
   // key was moved or changed by another write after the plan read and before the batch.
   // The replacement sentinel rolls the page back; re-send it and the page re-plans.
   CONNECTOR_ROW_CHANGED_DURING_PROMOTE: 'CONNECTOR_ROW_CHANGED_DURING_PROMOTE',

@@ -4,6 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter, skip } from 'rxjs';
 
+import { SignInDialogHost } from './auth/sign-in-dialog/sign-in-dialog-host';
 import { ConsentBanner } from './analytics/consent-banner';
 import { AppUpdateService } from './core/app-update/app-update.service';
 import { UpdateBanner } from './core/app-update/update-banner';
@@ -33,6 +34,7 @@ import { WaitlistWelcome } from './waitlist/waitlist-welcome';
     ConsentBanner,
     UpdateBanner,
     WaitlistWelcome,
+    SignInDialogHost,
   ],
   template: `
     <div class="flex min-h-screen flex-col bg-(--surface-base) text-(--text-primary)">
@@ -54,6 +56,8 @@ import { WaitlistWelcome } from './waitlist/waitlist-welcome';
       }
       <aec-consent-banner />
       <aec-update-banner />
+      <!-- AECI-2477: the one sign-in dialog. Empty in SSR; @defer-loaded on first open. -->
+      <aec-sign-in-dialog-host />
     </div>
   `,
   styles: [':host { display: block; min-height: 100vh; }'],

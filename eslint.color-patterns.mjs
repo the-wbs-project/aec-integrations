@@ -148,16 +148,17 @@ export const NAMED_COLOR_CLASS = String.raw`(^|[\s:"'\x60])(?:bg|text|border|rin
  *    their documented `/* #HEX *\/` cross-references, and the eight
  *    `--chart-series-*` values that `DESIGN.md` keeps outside `@theme inline`
  *    on purpose so they can never become Tailwind utilities.
- *  - `login.html` carries the Google "G" mark. Its four fills are fixed by the
- *    Sign-in-with-Google branding guidelines; recoloring them to `currentColor`
- *    would violate the terms. The reasoning is already recorded beside the
- *    assertion in `login.component.spec.ts`.
+ *  - `sign-in-form.html` carries the Google "G", Microsoft and LinkedIn marks,
+ *    shared by `/auth/login` and the sign-in dialog (AECI-2477; `login.html` until
+ *    then). Their fills are fixed by each provider's branding guidelines;
+ *    recoloring them to `currentColor` would violate the terms. The reasoning is
+ *    already recorded beside the assertion in `login.component.spec.ts`.
  *
  * Test files need no entry: the ESLint half sits in the `ignores: TEST_FILES`
  * block, and the scanner does not read `.ts` at all.
  */
 export const COLOR_LITERAL_ALLOW = {
-  hex: ['apps/web/src/styles.css', 'apps/web/src/app/auth/login.html'],
+  hex: ['apps/web/src/styles.css', 'apps/web/src/app/auth/sign-in-form.html'],
   colorFunction: ['apps/web/src/styles.css'],
 };
 

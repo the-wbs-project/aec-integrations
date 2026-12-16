@@ -1286,6 +1286,19 @@ export class VendorApi {
     );
   }
 
+  /** The platform a product is a module of, from the public `GET /api/products/:slug`
+   *  (`STAGE_1_5_SPEC.md` §14.9), or `null`. The create form's module prompt reads it
+   *  when the vendor picks the other product (AECI-2454, §4.7.5). The public read
+   *  leaves out a platform AECi hid. */
+  async getProductPlatform(slug: string): Promise<ProductListItem | null> {
+    const detail = await firstValueFrom(
+      this.http.get<{ module_of?: ProductListItem | null }>(
+        `/api/products/${encodeURIComponent(slug)}`,
+      ),
+    );
+    return detail?.module_of ?? null;
+  }
+
   // ─── Product requests (AECI-1377, §4.7.6) ──────────────────────────────────
 
   /** `POST /api/vendor/product-requests` — ask AECi to add the other product of an

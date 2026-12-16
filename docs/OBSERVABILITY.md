@@ -715,6 +715,14 @@ Triage is in `docs/runbooks/alerts.md` §"Cron runs missing or stuck in flight o
 AECI-1423 all twelve queue-less jobs warned "(local)" on every deployed tick, which would have hid
 this case.
 
+**A refused send is retried once (AECI-2457).** When `queue.send` rejects, `enqueueOrRun` logs
+`aeci.scheduled.enqueue_retry` at level `warn`, waits `ENQUEUE_RETRY_BACKOFF_MS` (1 second), and
+sends the same message again. The line carries the job's `source`, `job`, `backoffMs` and the first
+error as `reason`. If the retry lands, the queue consumer runs the job as usual. If it is refused
+too, the job's own `.enqueue_failed` error is logged and the job runs inline, without the queue's
+retries. The retry exists because Cloudflare's "Queue is overloaded" (10250) is a back-off signal:
+one refused the sitemap rebuild send on 2026-12-08 18:22 UTC.
+
 ## D1 query cost (AECI-2264)
 
 On 2026-11-27 the taxonomy counts read twelve times the catalog per request, and nothing watched query cost until D1 overloaded (AECI-2253). Two halves watch it now.
@@ -1999,6 +2007,13 @@ provider. Its frame points at our page URL, line 1, so PostHog files it as an in
 error. The `before_send` hook runs `dropInjectedScriptExceptions` from `posthog-exception-filter.ts` first. It drops an
 `$exception` event only when every exception in it matches a listed injected-script
 pattern. Add a pattern only for an error proven to come from injected code.
+
+The list also drops CefSharp's binding error, from embedded-Chrome automation such as
+mail link scanners (AECI-2458). It is a rejected promise whose value is exactly
+`Object Not Found Matching Id:N, MethodName:x, ParamCount:N`. posthog-js reports it
+twice: as an `Error` with that value, and as an `UnhandledRejection` prefixed
+`Non-Error promise rejection captured with value: `. The pattern is anchored at both
+ends and allows only that prefix, so any other text keeps the event.
 
 **A masked cross-origin "Script error." is logged, not reported.** A browser hides the
 detail of an error thrown by a script from another origin. `window.onerror` gets an

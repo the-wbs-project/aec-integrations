@@ -60,6 +60,13 @@ const LISTING_HIDE_RACE_TOKEN = 'listing-hide-race';
 /** `metadata.source` on every audit row a hide or restore writes. */
 export const LISTING_HIDE_AUDIT_SOURCE = 'admin-moderation';
 
+/**
+ * The action on a product's hide row. A portal create's row (`prepareHiddenProductInsert`)
+ * names the hidden company it went in under, which need not be the acting vendor, so
+ * `vendorAuditEntry` leaves it as built (AECI-2548).
+ */
+export const PRODUCT_HIDDEN_ACTION = 'product.hidden';
+
 export type ListingHideMode = 'hide' | 'restore';
 
 type Actor = { actorId: string | null; actorType: AuditLogEntry['actorType'] };
@@ -620,7 +627,7 @@ export function buildHideBatch(db: Db, input: HideBatchInput): ListingBatch {
     audits.push(
       {
         ...actor,
-        action: 'product.hidden',
+        action: PRODUCT_HIDDEN_ACTION,
         entityType: 'product',
         entityId: product.id,
         ...stamp,
@@ -757,7 +764,7 @@ export function buildRestoreBatch(db: Db, input: RestoreBatchInput): ListingBatc
       );
       audits.push({
         ...actor,
-        action: 'product.hidden',
+        action: PRODUCT_HIDDEN_ACTION,
         entityType: 'product',
         entityId: product.id,
         ...stamp,
@@ -847,7 +854,7 @@ export function hiddenProductInsertPlan(
   const hideId = crypto.randomUUID();
   const audit: AuditLogEntry = {
     ...input.actor,
-    action: 'product.hidden',
+    action: PRODUCT_HIDDEN_ACTION,
     entityType: 'product',
     entityId: input.productId,
     productId: input.productId,

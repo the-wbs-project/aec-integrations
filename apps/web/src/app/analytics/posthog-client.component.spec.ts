@@ -161,6 +161,33 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(out).toBeNull();
   });
 
+  it('wires before_send to drop the CefSharp scanner rejection, Error and UnhandledRejection copies (AECI-2458)', async () => {
+    await createPostHogClient();
+    const beforeSend = lastInitConfig()['before_send'] as (cr: unknown) => unknown;
+    const signature = 'Object Not Found Matching Id:2, MethodName:update, ParamCount:4';
+    for (const value of [
+      signature,
+      `Non-Error promise rejection captured with value: ${signature}`,
+    ]) {
+      const out = beforeSend({
+        event: '$exception',
+        properties: { $exception_list: [{ type: 'Error', value }], $exception_values: [value] },
+      });
+      expect(out).toBeNull();
+    }
+  });
+
+  it('wires before_send to keep a near miss of the CefSharp signature', async () => {
+    await createPostHogClient();
+    const beforeSend = lastInitConfig()['before_send'] as (cr: unknown) => unknown;
+    const value = 'Object Not Found Matching Id:2, MethodName:update, ParamCount:4 in widget';
+    const event = {
+      event: '$exception',
+      properties: { $exception_list: [{ type: 'Error', value }], $exception_values: [value] },
+    };
+    expect(beforeSend(event)).not.toBeNull();
+  });
+
   it('wires before_send to drop autocapture\'s masked "Script error."', async () => {
     await createPostHogClient();
     const beforeSend = lastInitConfig()['before_send'] as (cr: unknown) => unknown;
