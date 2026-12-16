@@ -10,6 +10,7 @@ import {
   output,
   signal,
   viewChild,
+  type OnInit,
 } from '@angular/core';
 
 import {
@@ -57,16 +58,23 @@ import {
  * that saving stamps the operator as the decider, because that is what makes a
  * `mapped` row publishable on the public reach line.
  *
- * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
- * No heading and no live region, the `ManagedByControl` contract: the host owns its
- * single `role="status"` region and announcements go out through {@link announce}.
+ * ── THE BODY OF THE HOST'S DIALOG (AECI-2549) ──────────────────────────────
+ * The form, and nothing that opens it. `/admin/connectors/:id` keeps one Edit button
+ * per mapping and one `aec-admin-form-dialog` outside the table, whose subtitle names
+ * the listing; this is that dialog's body (DESIGN.md "The Detached-Form Rule"). The
+ * dialog recreates it on every open, so it seeds its fields from `mapping` once.
+ *
+ * The host owns the chrome: `busyChange` keeps the dialog open while the PATCH runs,
+ * `saved` hands over the sentence the host's `finish()` speaks, `cancelled` closes it,
+ * and `announce` carries the product search's counts to the dialog's region. A
+ * refusal stays here, in a `role="alert"` under the buttons, and the dialog stays open.
  */
 @Component({
   selector: 'aec-mapping-edit-control',
   imports: [AecButton, AecFormSubmit, AecSelect, ProductCombobox],
   templateUrl: './mapping-edit-control.html',
 })
-export class MappingEditControl {
+export class MappingEditControl implements OnInit {
   private readonly api = inject(MappingEditApi);
   private readonly injector = inject(Injector);
 
@@ -82,9 +90,15 @@ export class MappingEditControl {
 
   /** The committed row. Emitted rather than refetched: the PATCH returns it. */
   readonly changed = output<ConnectorStubMappingEditResponse>();
+  /** The save landed: what the host's dialog says as it closes. */
+  readonly saved = output<string>();
+  /** The product search's counts, for the dialog's live region. */
   readonly announce = output<string>();
+  /** Cancel. The host closes the dialog. */
+  readonly cancelled = output<void>();
+  /** The PATCH is in flight: the host's dialog cannot be dismissed. */
+  readonly busyChange = output<boolean>();
 
-  protected readonly open = signal(false);
   protected readonly pending = signal(false);
   protected readonly failedMessage = signal('');
 
@@ -115,19 +129,29 @@ export class MappingEditControl {
     })),
   ];
 
-  protected openForm(): void {
+  /** Seed the fields from the row the dialog opened on. */
+  ngOnInit(): void {
     const m = this.mapping();
     this.status.set(m.status);
     this.product.set(m.product);
     this.confidence.set(m.confidence);
     this.evidenceUrl.set(m.evidence_url ?? '');
-    this.failedMessage.set('');
-    this.open.set(true);
   }
 
-  protected closeForm(): void {
-    this.open.set(false);
-    this.failedMessage.set('');
+  protected cancel(): void {
+    if (this.pending()) return;
+    this.cancelled.emit();
+  }
+
+  /**
+   * Escape on an open list (the product search's or a select's) closes that list
+   * only. The CDK closes the dialog from a listener on the document, so the event
+   * stops here. The list's own handler has already run.
+   */
+  protected onEscape(event: Event): void {
+    const target = event.target as HTMLElement | null;
+    if (target?.getAttribute('aria-expanded') !== 'true') return;
+    event.stopPropagation();
   }
 
   protected onStatusChange(value: string | null): void {
@@ -172,22 +196,28 @@ export class MappingEditControl {
     };
 
     this.failedMessage.set('');
-    this.pending.set(true);
+    this.setPending(true);
     try {
       const result = await this.api.updateMapping(this.mapping().id, body);
+      this.setPending(false);
       this.changed.emit(result);
-      this.closeForm();
       const listing = this.listing();
-      this.announce.emit(
+      this.saved.emit(
         result.changed
           ? $localize`:@@admin.connectors.mapping.announce.saved:Mapping for ${listing}:LISTING: saved.`
           : $localize`:@@admin.connectors.mapping.announce.unchanged:Nothing changed on the mapping for ${listing}:LISTING:.`,
       );
     } catch (err) {
+      this.setPending(false);
       this.failedMessage.set(messageForError(err));
-    } finally {
-      this.pending.set(false);
     }
+  }
+
+  /** Set before the PATCH and cleared before any output, so the host's dialog is
+   *  closable again by the time `saved` asks it to finish. */
+  private setPending(value: boolean): void {
+    this.pending.set(value);
+    this.busyChange.emit(value);
   }
 }
 

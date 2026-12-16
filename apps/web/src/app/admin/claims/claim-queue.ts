@@ -7,6 +7,7 @@ import {
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -21,12 +22,18 @@ import type { AdminClaim, ListVendorClaimsQuery, ModerateClaimInput } from '@aec
 import { AdminClaimsApi } from './admin-claims-api';
 import { ClaimDecision } from './claim-decision';
 import { claimModerationFailure } from './claim-moderation-error';
+import { ClaimRejectPanel } from './claim-reject-panel';
 import { claimantAccountLabel } from './claimant-account-label';
 import { DomainMatchSignal } from './domain-match-signal';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { productRolesLabel } from '../product-roles/product-roles-label';
 import { seatLabel } from '../seat-label';
 import { ownedIntegrationsLabel } from '../product-roles/owned-integrations-label';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+} from '../console/admin-form-dialog';
 import { CONSOLE_FILTER } from '../console/console-filter';
 import {
   CONSOLE_CAPTION_CLASS,
@@ -73,7 +80,8 @@ type StatusFilter = 'open' | 'in_review' | 'resolved' | 'rejected';
  * Approve triggers the AECI-519 grant (`PATCH …/:id {action:'approve'}`). Since
  * AECI-1367 every approval lands on Free, so the form asks for nothing: AECI-1215's
  * plan radios and the Managed arrangement note are gone, and "Confirm grant" is
- * enabled at once. Reject runs the reject path. A successful action drops the row. **Approve returns 503
+ * enabled at once. Reject opens the queue's one Reject dialog (AECI-2549), whose
+ * optional internal note is the reject path's only field. A successful action drops the row. **Approve returns 503
  * wherever `SUPABASE_SERVICE_ROLE_KEY` is absent — local dev, since
  * AECI-530 CI-pushes it on staging/demo/production** — surfaced as an inline
  * "grant unavailable" message (reject still works). A 409 is
@@ -113,11 +121,14 @@ type StatusFilter = 'open' | 'in_review' | 'resolved' | 'rejected';
 @Component({
   selector: 'aec-claim-queue',
   imports: [
+    AdminDialogBody,
     AdminDisclosureButton,
+    AdminFormDialog,
     AecButton,
     Chip,
     AecIcon,
     ClaimDecision,
+    ClaimRejectPanel,
     DatePipe,
     DomainMatchSignal,
     NewTabIcon,
@@ -130,6 +141,7 @@ export class ClaimQueue {
   private readonly summaryStore = inject(AdminSummaryStore);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly rejectDialog = viewChild.required(AdminFormDialog);
 
   // AECI-2111: the console recipe (`admin/console/`) and the queues' shared
   // detail-row classes (`admin/reviews/queue-classes.ts`, AECI-2102).
@@ -170,6 +182,23 @@ export class ClaimQueue {
   protected readonly failedActionMessage = signal('');
   /** Polite live-region message — the row vanishes on success, so announce it. */
   protected readonly liveMessage = signal('');
+
+  /** AECI-2549: the claim the Reject dialog shows. Kept until `(closed)`, so the
+   *  dialog's content does not vanish while it closes. */
+  private readonly rejectId = signal<string | null>(null);
+  protected readonly rejectClaim = computed(
+    () => this.claims().find((c) => c.id === this.rejectId()) ?? null,
+  );
+  /** The dialog's subtitle names the claim, as its row's disclosure does. */
+  protected readonly rejectSubtitle = computed(() => {
+    const claim = this.rejectClaim();
+    return claim ? this.rowLabel(claim) : null;
+  });
+  /** The Reject dialog's refusal. */
+  protected readonly rejectError = signal<string | null>(null);
+  /** The rejected row, dropped once the dialog has closed. `decrement` is false
+   *  after a lost race: whoever decided it first already ticked the badge down. */
+  private removeOnClose: { id: string; decrement: boolean } | null = null;
 
   protected readonly statusFilter = signal<StatusFilter>('open');
 
@@ -332,9 +361,10 @@ export class ClaimQueue {
   }
 
   // ── Moderation actions ─────────────────────────────────────────────────────
-  // AECI-1947: the openers, the confirm step and the reject note are
-  // `<aec-claim-decision>`, shared with `/admin/claims/:id`. The queue keeps the
-  // PATCH and what follows it: drop the row, tick the badge down, announce.
+  // AECI-1947: the openers and Grant's confirm step are `<aec-claim-decision>`,
+  // shared with `/admin/claims/:id`. The reject note is the queue's one dialog
+  // (AECI-2549). The queue keeps the PATCH and what follows it: drop the row, tick
+  // the badge down, announce.
 
   /** Every approval lands on Free (AECI-1367), so the body names no plan. */
   protected async confirmApprove(id: string): Promise<void> {
@@ -345,20 +375,66 @@ export class ClaimQueue {
     );
   }
 
-  /** `reason` is the trimmed internal note, empty when none was given. */
-  protected async confirmReject(id: string, reason: string): Promise<void> {
-    await this.moderate(
-      id,
-      { action: 'reject', ...(reason ? { reason } : {}) },
-      $localize`:@@admin.claims.announce.rejected:Claim rejected.`,
-    );
+  /** Reject opens the queue's dialog. Runs in the opener's click, never an effect. */
+  protected openReject(id: string): void {
+    this.rejectId.set(id);
+    this.rejectError.set(null);
+    this.failedActionId.set(null);
+    this.removeOnClose = null;
+    this.rejectDialog().open();
   }
 
-  /** Shared approve/reject path: PATCH, then drop the moderated row (it leaves the
-   *  `open` view), decrement the nav badge and announce. A refusal is read by the
-   *  shared `claimModerationFailure`: "already decided" drops the row WITHOUT
+  /**
+   * The Reject dialog's confirm. `reason` is the trimmed internal note, empty when
+   * none was given. On success, or when the claim was already decided, the dialog
+   * closes and `onRejectClosed` drops the row and announces. Any other refusal keeps
+   * the dialog open with the message inside it.
+   */
+  protected async confirmReject(id: string, reason: string): Promise<void> {
+    if (this.pendingActionId()) return;
+    // Read before anything changes: the badge counts `open` claims only.
+    const wasOpen = this.claims().find((c) => c.id === id)?.status === 'open';
+    this.rejectError.set(null);
+    this.pendingActionId.set(id);
+    try {
+      await this.api.moderate(id, { action: 'reject', ...(reason ? { reason } : {}) });
+      this.pendingActionId.set(null);
+      this.removeOnClose = { id, decrement: wasOpen };
+      this.rejectDialog().finish($localize`:@@admin.claims.announce.rejected:Claim rejected.`);
+    } catch (err) {
+      this.pendingActionId.set(null);
+      const failure = claimModerationFailure(err);
+      if (failure.kind === 'alreadyDecided') {
+        this.removeOnClose = { id, decrement: false };
+        this.rejectDialog().finish(
+          $localize`:@@admin.claims.announce.alreadyModerated:That claim was already moderated.`,
+        );
+      } else {
+        this.rejectError.set(failure.message);
+      }
+    }
+  }
+
+  /** The Reject dialog has closed, so the page is visible again (AECI-2126). A
+   *  rejected row drops now, which moves focus by the queues' one rule, and the
+   *  region announces. Cancel leaves focus on Reject, where the CDK returned it. */
+  protected onRejectClosed(result: AdminFormDialogResult): void {
+    const removal = this.removeOnClose;
+    this.removeOnClose = null;
+    this.rejectId.set(null);
+    this.rejectError.set(null);
+    if (removal) {
+      this.removeRow(removal.id);
+      if (removal.decrement) this.summaryStore.decrement('claims');
+    }
+    if (result.message) this.liveMessage.set(result.message);
+  }
+
+  /** The approve path: PATCH, then drop the moderated row (it leaves the `open`
+   *  view), decrement the nav badge and announce. A refusal is read by the shared
+   *  `claimModerationFailure`: "already decided" drops the row WITHOUT
    *  decrementing, since whoever decided it first already did; anything else keeps
-   *  the row and its form, and shows the message. */
+   *  the row and its confirm, and shows the message. */
   private async moderate(
     id: string,
     input: ModerateClaimInput,

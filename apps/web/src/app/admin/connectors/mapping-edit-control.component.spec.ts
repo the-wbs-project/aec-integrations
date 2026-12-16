@@ -12,6 +12,9 @@
  *     conflict 409.
  *  4. **Host-owned chrome**: no live region of its own. The product picker's
  *     result count goes out through `announce` too (AECI-1244).
+ *  5. **The body of the host's dialog** (AECI-2549): no opener of its own, the form
+ *     renders prefilled, `busyChange` brackets the PATCH, `saved` carries the
+ *     sentence the dialog speaks as it closes, and Cancel asks the host to close.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
@@ -57,6 +60,9 @@ function settle(): Promise<void> {
       listing="Procore"
       idPrefix="t"
       (changed)="changes.push($event)"
+      (saved)="saved.push($event)"
+      (busyChange)="busy.push($event)"
+      (cancelled)="cancels = cancels + 1"
       (announce)="announced.set($event)"
     />
   `,
@@ -65,6 +71,9 @@ class TestHost {
   readonly mapping = MAPPING;
   readonly announced = signal('');
   readonly changes: ConnectorStubMappingEditResponse[] = [];
+  readonly saved: string[] = [];
+  readonly busy: boolean[] = [];
+  cancels = 0;
 }
 
 const okResponse = (
@@ -126,11 +135,10 @@ describe('MappingEditControl', () => {
     document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.remove());
   });
 
-  it('opens a form prefilled from the row, with no live region of its own', async () => {
-    const { el, refresh } = await setup({});
-    clickByText(el, 'Edit');
-    await refresh();
+  it('renders the form prefilled from the row, with no opener and no live region', async () => {
+    const { el } = await setup({});
     expect(el.querySelector('form')).not.toBeNull();
+    expect(clickableByText(el, 'Edit')).toBeUndefined();
     expect(el.textContent).toContain('Procore');
     expect(el.querySelector('[role="status"]')).toBeNull();
     expect(el.textContent).toContain('Saving records AECi as the decider');
@@ -140,8 +148,6 @@ describe('MappingEditControl', () => {
     const updateMapping = vi.fn(async () => okResponse({ product: AUTODESK }));
     const searchProducts = vi.fn(async () => ({ data: [AUTODESK] }));
     const { el, host, refresh } = await setup({ updateMapping, searchProducts });
-    clickByText(el, 'Edit');
-    await refresh();
     clickByText(el, 'Change');
     await refresh();
 
@@ -175,15 +181,43 @@ describe('MappingEditControl', () => {
       evidenceUrl: null,
     });
     expect(host.changes).toHaveLength(1);
-    expect(host.announced()).toContain('saved');
-    expect(el.querySelector('form')).toBeNull();
+    // The dialog speaks the save as it closes; the PATCH was bracketed by busy.
+    expect(host.saved).toEqual(['Mapping for Procore saved.']);
+    expect(host.busy).toEqual([true, false]);
+  });
+
+  it('Cancel asks the host to close; a refusal stays in the form and clears busy', async () => {
+    const updateMapping = vi.fn(async () => {
+      throw new HttpErrorResponse({ status: 500 });
+    });
+    const { el, host, refresh } = await setup({ updateMapping });
+    submitForm(el);
+    await refresh();
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('Something went wrong');
+    expect(host.busy).toEqual([true, false]);
+    expect(host.saved).toEqual([]);
+    clickByText(el, 'Cancel');
+    expect(host.cancels).toBe(1);
+  });
+
+  it('stops Escape on an open list, so only the list closes, not the dialog', async () => {
+    const { el } = await setup({});
+    const form = el.querySelector('form')!;
+    const trigger = el.querySelector<HTMLElement>('#t-status-trigger, [aria-expanded]')!;
+    const outside = vi.fn();
+    document.addEventListener('keydown', outside);
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(outside).not.toHaveBeenCalled();
+    trigger.setAttribute('aria-expanded', 'false');
+    form.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(outside).toHaveBeenCalledTimes(1);
+    document.removeEventListener('keydown', outside);
   });
 
   it('sends productId: null on a listing-level decision', async () => {
     const updateMapping = vi.fn(async () => okResponse({ status: 'no_record', product: null }));
     const { el, control, refresh } = await setup({ updateMapping });
-    clickByText(el, 'Edit');
-    await refresh();
     (control as unknown as { onStatusChange(v: string): void }).onStatusChange('no_record');
     await refresh();
     // A decision names no product, so the picker is gone.
@@ -200,8 +234,6 @@ describe('MappingEditControl', () => {
   it('refuses a matched status with no product before sending anything', async () => {
     const updateMapping = vi.fn();
     const { el, refresh } = await setup({ updateMapping });
-    clickByText(el, 'Edit');
-    await refresh();
     clickByText(el, 'Change');
     await refresh();
     submitForm(el);
@@ -218,8 +250,6 @@ describe('MappingEditControl', () => {
       });
     });
     const { el, refresh } = await setup({ updateMapping });
-    clickByText(el, 'Edit');
-    await refresh();
     submitForm(el);
     await refresh();
     expect(el.querySelector('[role="alert"]')?.textContent).toContain(
@@ -235,8 +265,6 @@ describe('MappingEditControl', () => {
       });
     });
     const { el, refresh } = await setup({ updateMapping });
-    clickByText(el, 'Edit');
-    await refresh();
     submitForm(el);
     await refresh();
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('already has that mapping');
