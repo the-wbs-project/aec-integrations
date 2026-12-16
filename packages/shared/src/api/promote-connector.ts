@@ -496,18 +496,27 @@ export interface PromoteConnectorPageResponse {
 }
 
 /**
- * One stored row replaced on its natural key (AECI-2439). Only mappings and surfaces
- * are ever replaced. Stubs and pairs are never hard-deleted review-side, and deleting
- * one would cascade its mappings, pairs and reach claims, so a clash on theirs still
- * fails the page.
+ * One stored row replaced on its natural key. Mappings and surfaces since AECI-2439,
+ * reach claims since AECI-2440. Stubs and pairs are never hard-deleted review-side, and
+ * deleting one would cascade its mappings, pairs and reach claims, so a clash on theirs
+ * still fails the page.
  */
 export interface PromoteConnectorReplaced {
-  entity: 'mapping' | 'surface';
+  entity: 'mapping' | 'surface' | 'claim';
   /** The stored row this page deleted. */
   id: string;
   /** The incoming row that now holds the key. */
   replacedBy: string;
   /** The natural key, spelled out: `stubId` + `productId` (or `status` for a
-   *  stub-level decision) for a mapping, `surfaceRole` for a surface. */
-  key: { stubId?: string; productId?: string | null; status?: string; surfaceRole?: string };
+   *  stub-level decision) for a mapping, `surfaceRole` for a surface, and
+   *  `connectorPairId` + `dataObjectId` + `direction` for a claim. */
+  key: {
+    stubId?: string;
+    productId?: string | null;
+    status?: string;
+    surfaceRole?: string;
+    connectorPairId?: string;
+    dataObjectId?: string;
+    direction?: string;
+  };
 }

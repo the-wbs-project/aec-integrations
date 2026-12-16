@@ -774,6 +774,7 @@ and surfaces. This means:
 - **order does not matter**, though sending stub pages before pair/mapping pages avoids skips.
   That includes a re-created mapping or surface arriving pages before the delete of its stale
   twin: since AECI-2439 the new row replaces the old one (see "Natural-key replacement" below).
+  Since AECI-2440 the same holds for a re-created reach claim, unless a guard below keeps the old one.
 
 **Since AECI-892 (2026-09-14) a page that changes anything also purges edge cache — and the wire
 shape is unchanged.** §13.7's endpoint reach line is the first public surface reading these tables,
@@ -982,8 +983,23 @@ that still counts in `deleted`.
 - **Stubs and pairs are never replaced.** You never hard-delete them, and deleting one would
   cascade its mappings, pairs and reach claims. A clash on `(catalog, slug)` or on a pair's stub
   pair still fails the page.
-- **Claims are unchanged.** A second record id on a held identity is still skipped as
-  `kind: "claim"`.
+- **Reach claims are replaced too, with two guards (AECI-2440, ruled 2026-12-16).** A claim's
+  natural key is `(connectorPairId, dataObject, direction)`, which `claims_identity_key` holds to
+  one row. When an incoming claim takes the identity of a stored claim of a different id, AECi
+  deletes the stored claim in the same batch and writes yours. Its attestations go with it. It
+  is named in `replaced[]` with `entity: "claim"`, and the incoming claim counts as `updated`.
+  The stored claim is **not** replaced, and your claim is still skipped with the "claim identity
+  is unique" reason, when:
+  - the stored claim is vendor-origin, because promote never deletes a vendor's claim;
+  - the stored claim has an **open** private thread, because a re-key does not close a live
+    conversation;
+  - your page re-asserts the stored claim, or a second claim on your page asserts the identity.
+
+  A stored claim whose threads are all closed is replaced. Those threads are detached first, as
+  a `deleted.claims` delete detaches them. If a thread opens on it between AECi's plan and its
+  commit, the page fails with `THREAD_CHANGED_DURING_PROMOTE`. If another write changes the
+  stored claim in that window, the page fails with `CONNECTOR_ROW_CHANGED_DURING_PROMOTE`. Either
+  way nothing is written; re-send the page with a new `jobId`.
 
 ### Response
 
@@ -1015,8 +1031,9 @@ everything, and that is the proof the page was a true no-op.
 
 **`replaced[]`** appears only when the page replaced a stored row on its natural key (see
 "Natural-key replacement" above). Each entry is
-`{ "entity": "mapping" | "surface", "id": "<stored id deleted>", "replacedBy": "<your id>", "key": { … } }`.
-The `key` holds `stubId` plus `productId` (or `status` for a stub-level decision), or `surfaceRole`.
+`{ "entity": "mapping" | "surface" | "claim", "id": "<stored id deleted>", "replacedBy": "<your id>", "key": { … } }`.
+The `key` holds `stubId` plus `productId` (or `status` for a stub-level decision), or `surfaceRole`,
+or for a claim `connectorPairId`, `dataObjectId` (AECi's resolved term id) and `direction`.
 
 **Always inspect `skipped[]`.** On a full-mirror sync a `complete` job that dropped 200
 mappings looks identical to one that dropped none. The four structural connector kinds are
@@ -1030,7 +1047,9 @@ carried yet, which self-heals on the next sync. The other five are terminal and 
 catalogue (which is how a claim is stopped from writing around a vendor-managed freeze, since a
 claim carries no `catalog_id` of its own), the `data_object` missed the closed vocabulary, the
 identity is already held by another record, or the claim or attestation is vendor-authored and
-promote may not touch it. **Re-sending a page will not clear any of those five.** Read the reason
+promote may not touch it. Since AECI-2440 the identity reason only fires when the record holding
+it is vendor-origin, has an open private thread, or is re-asserted on the same page; any other
+holder is replaced. **Re-sending a page will not clear any of those five.** Read the reason
 constant, not just the count.
 
 ### One refusal that is NOT a skip: a vendor-managed catalogue (AECI-720)
@@ -2494,9 +2513,9 @@ Synchronous rejections use the standard AECi envelope:
 | `VENDOR_RETURNED_DURING_PROMOTE` | The vendor a new product was being proposed to stopped owning its records (the admin "Return records to AECi") after AECi planned the proposal and before it committed (§4a, AECI-1416). The whole batch rolled back | Re-push with a **new `jobId`**. The vendor is AECi's again, so the product is created normally. |
 | `PRODUCT_PROPOSED_DURING_PROMOTE` | Another promote stored a proposal for the same new product `ref` after AECi planned this one and before it committed (§4a, AECI-1416). The unique index on `product_proposals.ref` aborted the whole batch | Re-push with a **new `jobId`**. The re-push reports the product as already sent, with the stored `proposalId`, and commits the rest. |
 | `CONTEST_CHANGED_DURING_PROMOTE` | A contest on an edge this bundle moves between `integrations` and `connector_evidenced_pairs` was filed, withdrawn or decided after AECi planned the move and before it committed (§3.4a, AECI-1110). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push re-anchors the contests as they now stand. |
-| `THREAD_CHANGED_DURING_PROMOTE` | A private thread on an edge this bundle moves into `connector_evidenced_pairs` or makes connector-powered in place, or on a claim this push or page deletes, opened or closed after AECi planned the batch and before it committed (§3.4a, §3a, AECI-1536, AECI-1541). The whole batch rolled back | Re-push (or re-send the page) with a **new `jobId`**. The re-push closes the threads as they now stand. |
+| `THREAD_CHANGED_DURING_PROMOTE` | A private thread on an edge this bundle moves into `connector_evidenced_pairs` or makes connector-powered in place, or on a claim this push or page deletes or (AECI-2440) replaces on its natural key, opened or closed after AECi planned the batch and before it committed (§3.4a, §3a, AECI-1536, AECI-1541). The whole batch rolled back | Re-push (or re-send the page) with a **new `jobId`**. The re-push closes the threads as they now stand. |
 | `MODULE_LINK_CHANGED_DURING_PROMOTE` | The platform your `moduleOf` names became a module, or the product gained a module, after AECi planned the link and before it committed (AECI-2343, `STAGE_1_5_SPEC.md` §14.6). The nesting sentinel rolled the whole batch back | Re-push with a **new `jobId`**. The re-push refuses the link into `skipped[]` with `kind: "module"` |
-| `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` | A connector mapping or surface your page replaces on its natural key was moved by another write after AECi planned the page and before it committed (AECI-2439). The replacement sentinel rolled the whole batch back | Re-send the page with a **new `jobId`**. It re-plans against the rows as they now stand |
+| `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` | A connector mapping, surface or reach claim your page replaces on its natural key was moved by another write after AECi planned the page and before it committed (AECI-2439, claims AECI-2440). The replacement sentinel rolled the whole batch back | Re-send the page with a **new `jobId`**. It re-plans against the rows as they now stand |
 | `VENDOR_OWNED_TWIN_CREATED_DURING_PROMOTE` | A vendor created or claimed a strong-match twin of an integration this bundle was about to insert, de-route or update, after AECi planned the write and before it committed (§4c). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports that edge as `VENDOR_OWNED_TWIN` in `skipped[]` and commits the rest, unless the edge is an UPDATE of a row that already matched the new vendor row, which the re-push writes (§4c). |
 | `INTERNAL_ERROR` | Unexpected server fault during the commit | Retry with a **new `jobId`**. The commit is a single atomic batch, so a failed job wrote nothing. Escalate if it repeats. |
 

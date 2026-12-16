@@ -261,7 +261,7 @@ export async function runConnectorCatalogIngest(
           'A private thread on a claim this page deletes changed while the promote was running. Nothing was written; re-send the page.',
         );
       }
-      // AECI-2439: a row this page replaces on its natural key was moved by another write
+      // AECI-2439 / AECI-2440: a row this page replaces on its natural key was moved by another write
       // after the plan read, so its guarded DELETE missed and the sentinel aborted.
       if (isSentinelAbort(err) && (await anyReplacedRowRemains(db, plan.replaced))) {
         throw new ApiError(

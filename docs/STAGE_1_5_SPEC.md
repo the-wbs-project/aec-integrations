@@ -2706,7 +2706,9 @@ mapping when it deletes and re-creates one, and it pages deletions after every i
 AppXchange and Kroo Connector were blocked from 2026-09-15 by exactly that: the new row tripped the
 unique index on the stale one, a page earlier than its delete. Promote now replaces a same-catalogue
 mapping or surface on its natural key and reports it in `replaced[]`
-(`REVIEW_APP_PROMOTE_API.md` §3a). Stubs and pairs are never replaced.
+(`REVIEW_APP_PROMOTE_API.md` §3a). Stubs and pairs are never replaced. Since AECI-2440 (ruled
+2026-12-16) a reach claim is replaced the same way on `(pair, data object, direction)`, except
+when the stored claim is vendor-origin or has an open private thread.
 
 ### 13.11 What AECI-722 landed (2026-08-31)
 

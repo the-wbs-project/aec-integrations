@@ -1620,3 +1620,195 @@ describe('natural-key replacement across pages (AECI-2439)', () => {
     t.dispose();
   });
 });
+
+describe('reach-claim natural-key replacement across pages (AECI-2440)', () => {
+  // The production shape: the review app deleted claim X and re-created the same
+  // (pair, dataObject, direction) as Y. Y rides page 0. The delete of X rides page 1.
+  const X = CLAIM_ID;
+  const Y = 'recClaimRfisNewY';
+
+  async function seedX() {
+    const t = await makeTestDb();
+    await seedProducts(t);
+    await seedDataObjects(t);
+    await commit(t, await planConnectorCatalogPage(t.db, claimPage()));
+    return t;
+  }
+
+  const yPage = () =>
+    claimPage({
+      claims: [
+        {
+          id: Y,
+          connectorPairId: PAIR_ID,
+          dataObject: 'RFIs',
+          direction: 'a_to_b',
+          attestations: [{ source: 'aeci', asserted: true }],
+        },
+      ],
+    });
+
+  async function seedThread(t: TestDb, closedAt: string | null) {
+    await t.db.insert(vendors).values([
+      { id: VENDOR_ID, slug: 'procore', companyName: 'Procore' },
+      { id: 'rec-other-vendor', slug: 'bentley', companyName: 'Bentley' },
+    ]);
+    await t.db.insert(claimThreads).values({
+      id: 'th1',
+      claimId: X,
+      vendorAId: VENDOR_ID,
+      vendorBId: 'rec-other-vendor',
+      ...(closedAt ? { closedAt, closedReason: 'retired' } : {}),
+    });
+  }
+
+  it('lets Y replace X when the delete of X rides a later page', async () => {
+    const t = await seedX();
+    const page0 = await commit(t, await planConnectorCatalogPage(t.db, yPage()));
+
+    expect(page0.skipped).toEqual([]);
+    expect(page0.replaced).toEqual([
+      {
+        entity: 'claim',
+        id: X,
+        replacedBy: Y,
+        key: { connectorPairId: PAIR_ID, dataObjectId: RFIS_ID, direction: 'a_to_b' },
+      },
+    ]);
+    expect(page0.counts.claims).toMatchObject({ created: 0, updated: 1, deleted: 0, skipped: 0 });
+    const rows = await t.db.select().from(claims);
+    expect(rows.map((r) => r.id)).toEqual([Y]);
+    // X's attestation cascaded with it; Y carries its own.
+    expect((await t.db.select().from(attestations)).map((a) => a.claimId)).toEqual([Y]);
+    // Never silent: the summary audit row names the replaced claim.
+    expect(page0.audits[0]?.metadata).toMatchObject({ replaced: page0.replaced });
+
+    // The later page's delete of X is now a no-op that writes nothing.
+    const page1 = await planConnectorCatalogPage(
+      t.db,
+      claimPage({ claims: [], deleted: { surfaces: [], mappings: [], claims: [X] } }),
+    );
+    expect(page1.statements).toHaveLength(0);
+    expect(page1.replaced).toEqual([]);
+    t.dispose();
+  });
+
+  it('re-sending the same page after a replacement writes nothing', async () => {
+    const t = await seedX();
+    await commit(t, await planConnectorCatalogPage(t.db, yPage()));
+    const again = await planConnectorCatalogPage(t.db, yPage());
+    expect(again.statements).toHaveLength(0);
+    expect(again.replaced).toEqual([]);
+    expect(again.counts.claims).toMatchObject({ unchanged: 1, updated: 0 });
+    t.dispose();
+  });
+
+  it('keeps the skip when the twin is vendor-origin', async () => {
+    const t = await seedX();
+    await t.db.insert(vendors).values({ id: VENDOR_ID, slug: 'procore', companyName: 'Procore' });
+    await t.db
+      .update(claims)
+      .set({ origin: 'vendor', createdByVendorId: VENDOR_ID })
+      .where(eq(claims.id, X));
+
+    const plan = await commit(t, await planConnectorCatalogPage(t.db, yPage()));
+    expect(plan.skipped).toEqual([{ ref: Y, kind: 'claim', reason: SKIP_CLAIM_IDENTITY_TAKEN }]);
+    expect(plan.replaced).toEqual([]);
+    expect((await t.db.select().from(claims)).map((r) => r.id)).toEqual([X]);
+    t.dispose();
+  });
+
+  it('keeps the skip when the twin has an open private thread', async () => {
+    const t = await seedX();
+    await seedThread(t, null);
+
+    const plan = await commit(t, await planConnectorCatalogPage(t.db, yPage()));
+    expect(plan.skipped).toEqual([{ ref: Y, kind: 'claim', reason: SKIP_CLAIM_IDENTITY_TAKEN }]);
+    expect(plan.replaced).toEqual([]);
+    expect((await t.db.select().from(claims)).map((r) => r.id)).toEqual([X]);
+    const [thread] = await t.db.select().from(claimThreads);
+    expect(thread).toMatchObject({ claimId: X, closedAt: null });
+    t.dispose();
+  });
+
+  it('replaces a twin whose only thread is closed, detaching that thread', async () => {
+    const t = await seedX();
+    await seedThread(t, '2026-12-01T00:00:00.000Z');
+
+    const plan = await commit(t, await planConnectorCatalogPage(t.db, yPage()));
+    expect(plan.skipped).toEqual([]);
+    expect(plan.replaced.map((r) => r.id)).toEqual([X]);
+    expect((await t.db.select().from(claims)).map((r) => r.id)).toEqual([Y]);
+    const [thread] = await t.db.select().from(claimThreads);
+    // Detached with its anchor snapshot, and its own close reason kept.
+    expect(thread).toMatchObject({
+      claimId: null,
+      closedReason: 'retired',
+      anchorSnapshot: { anchorId: PAIR_ID, dataObjectId: RFIS_ID },
+    });
+    // No new close, so no `thread.closed` row.
+    expect(plan.audits.map((a) => a.action)).toEqual(['connector_catalog.synced']);
+    t.dispose();
+  });
+
+  it('aborts the page when a thread opens on the twin between plan and commit', async () => {
+    const t = await seedX();
+    const plan = await planConnectorCatalogPage(t.db, yPage());
+    expect(plan.replaced.map((r) => r.id)).toEqual([X]);
+    await seedThread(t, null);
+
+    const failure = await commit(t, plan).catch((e: unknown) => e);
+    expect(isSentinelAbort(failure)).toBe(true);
+    expect((await t.db.select().from(claims)).map((r) => r.id)).toEqual([X]);
+    t.dispose();
+  });
+
+  it('aborts the page when the twin changes between plan and commit', async () => {
+    const t = await seedX();
+    const plan = await planConnectorCatalogPage(t.db, yPage());
+    expect(plan.replaced.map((r) => r.id)).toEqual([X]);
+
+    // Another write re-terms X after the plan read. The guarded DELETE now misses it.
+    await t.db.update(claims).set({ dataObjectId: SUBMITTALS_ID }).where(eq(claims.id, X));
+
+    const failure = await commit(t, plan).catch((e: unknown) => e);
+    expect(isSentinelAbort(failure)).toBe(true);
+    expect(await anyReplacedRowRemains(t.db, plan.replaced)).toBe(true);
+    const rows = await t.db.select().from(claims);
+    expect(rows.map((r) => [r.id, r.dataObjectId])).toEqual([[X, SUBMITTALS_ID]]);
+    t.dispose();
+  });
+
+  it('keeps the skip when the same page re-asserts the twin', async () => {
+    const t = await seedX();
+    // X stays on the page with its own identity unchanged, so the review app still
+    // asserts it, and Y is the duplicate.
+    const plan = await commit(
+      t,
+      await planConnectorCatalogPage(
+        t.db,
+        claimPage({
+          claims: [
+            {
+              id: X,
+              connectorPairId: PAIR_ID,
+              dataObject: 'RFIs',
+              direction: 'a_to_b',
+              attestations: [{ source: 'aeci', asserted: true }],
+            },
+            {
+              id: Y,
+              connectorPairId: PAIR_ID,
+              dataObject: 'RFIs',
+              direction: 'a_to_b',
+              attestations: [{ source: 'aeci', asserted: true }],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(plan.skipped).toEqual([{ ref: Y, kind: 'claim', reason: SKIP_CLAIM_IDENTITY_TAKEN }]);
+    expect(plan.replaced).toEqual([]);
+    t.dispose();
+  });
+});
