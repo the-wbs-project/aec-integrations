@@ -35,6 +35,7 @@ import {
   type CreateVendorIntegrationInput,
   type IntegrationEditField,
   type PossibleDuplicateIntegration,
+  type ProductListItem,
 } from '@aeci/shared';
 
 import { directionHeading } from '../../products/pair-direction-labels';
@@ -548,6 +549,108 @@ function emptyDraft(): Draft {
                       </button>
                     </div>
                   </div>
+
+                  <!-- AECI-2454 (§4.7.5): a module on either side asks which record the
+                       integration is for. It advises: nothing here blocks the submit. -->
+                  @if (ownModulePrompt(); as prompt) {
+                    <div
+                      [class]="dupesClass + ' px-4 py-3'"
+                      role="group"
+                      aria-labelledby="vendor-create-own-module-title"
+                      data-testid="create-own-module"
+                    >
+                      <p
+                        id="vendor-create-own-module-title"
+                        class="text-sm font-semibold text-(--text-primary)"
+                        data-testid="create-own-module-title"
+                      >
+                        {{ moduleTitle(prompt.module.name, prompt.platform.name) }}
+                      </p>
+                      <p
+                        class="mt-1 max-w-prose text-sm text-(--text-secondary)"
+                        data-testid="create-own-module-body"
+                      >
+                        {{ ownModuleBody(prompt.module.name, prompt.platform.name) }}
+                      </p>
+                      <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                        @if (ownPlatformLink(); as link) {
+                          <a
+                            [routerLink]="link.path"
+                            [queryParams]="link.queryParams"
+                            [class]="rowActionClass"
+                            data-testid="create-own-module-platform"
+                            >{{ addOnPlatformLabel(prompt.platform.name) }}</a
+                          >
+                        } @else if (prompt.held && contextProductId() === null) {
+                          <button
+                            aecButton
+                            variant="secondary"
+                            compact
+                            type="button"
+                            [disabled]="saving() || claimingId() !== null"
+                            (click)="onUseOwnPlatform()"
+                            data-testid="create-own-module-platform"
+                          >
+                            {{ addOnPlatformLabel(prompt.platform.name) }}
+                          </button>
+                        }
+                        <button
+                          type="button"
+                          [class]="quietActionClass + ' cursor-pointer'"
+                          [disabled]="saving()"
+                          (click)="onKeepOwnModule()"
+                          data-testid="create-own-module-keep"
+                        >
+                          {{ keepLabel(prompt.module.name) }}
+                        </button>
+                      </div>
+                    </div>
+                  }
+
+                  @if (otherModulePrompt(); as prompt) {
+                    <div
+                      [class]="dupesClass + ' px-4 py-3'"
+                      role="group"
+                      aria-labelledby="vendor-create-other-module-title"
+                      data-testid="create-other-module"
+                    >
+                      <p
+                        id="vendor-create-other-module-title"
+                        class="text-sm font-semibold text-(--text-primary)"
+                        data-testid="create-other-module-title"
+                      >
+                        {{ moduleTitle(prompt.module.name, prompt.platform.name) }}
+                      </p>
+                      <p
+                        class="mt-1 max-w-prose text-sm text-(--text-secondary)"
+                        data-testid="create-other-module-body"
+                      >
+                        {{ otherModuleBody(prompt.module.name, prompt.platform.name) }}
+                      </p>
+                      <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <button
+                          aecButton
+                          variant="secondary"
+                          compact
+                          type="button"
+                          [disabled]="saving() || claimingId() !== null"
+                          (click)="onUseOtherPlatform()"
+                          data-testid="create-other-module-platform"
+                        >
+                          {{ usePlatformLabel(prompt.platform.name) }}
+                        </button>
+                        <button
+                          type="button"
+                          [class]="quietActionClass + ' cursor-pointer'"
+                          [disabled]="saving()"
+                          (click)="onKeepOtherModule()"
+                          data-testid="create-other-module-keep"
+                        >
+                          {{ keepLabel(prompt.module.name) }}
+                        </button>
+                      </div>
+                    </div>
+                  }
 
                   @if (check().state === 'loading') {
                     <p
@@ -1073,11 +1176,24 @@ export class VendorIntegrationCreate implements OnInit {
   protected readonly receipt = signal<{ name: string } | null>(null);
   /** Bumped whenever the vendor acts, so a slow deep-link read never overrides them. */
   private deepLinkSeq = 0;
+  /** The module prompt's last announcement, so a re-render does not repeat it. */
+  private announcedModule = '';
 
   /** The public product search, A to Z (AECI-1244). */
   protected readonly search: ProductComboboxSearch = (query) => this.api.searchProducts(query);
 
   protected readonly result = signal<CreateResult | null>(null);
+
+  // ── The module prompt (AECI-2454, §4.7.5) ────────────────────────────────
+  /** The other product's platform, read when it is picked. `null` until read, and on a failure. */
+  private readonly otherPlatform = signal<{ id: string; platform: ProductListItem | null } | null>(
+    null,
+  );
+  /** Bumped on every pick, so a slow answer for an earlier pick is dropped. */
+  private platformSeq = 0;
+  /** The pair for which the vendor kept its own module, or kept the other module. */
+  private readonly keptOwn = signal<string | null>(null);
+  private readonly keptOther = signal<string | null>(null);
 
   // ── The pre-create duplicate check (AECI-1953) ───────────────────────────
   protected readonly check = signal<DuplicateCheck>({ state: 'idle' });
@@ -1200,6 +1316,23 @@ export class VendorIntegrationCreate implements OnInit {
       const key = this.pairKey();
       untracked(() => void this.checkDuplicates(key));
     });
+    // AECI-2454: a pick reads its platform. A new card's first sentence is announced.
+    effect(() => {
+      const other = this.counterpart();
+      untracked(() => void this.readOtherPlatform(other));
+    });
+    effect(() => {
+      const own = this.ownModulePrompt();
+      const other = this.otherModulePrompt();
+      untracked(() => {
+        const lines = [own, other]
+          .filter((p) => p !== null)
+          .map((p) => this.moduleTitle(p.module.name, p.platform.name));
+        const text = lines.join(' ');
+        if (text && text !== this.announcedModule) this.announcer.announce(text);
+        this.announcedModule = text;
+      });
+    });
     afterNextRender(() => {
       if (!this.deepLink()) return;
       this.route.queryParamMap
@@ -1276,6 +1409,8 @@ export class VendorIntegrationCreate implements OnInit {
     this.attempted.set(false);
     this.saveNotice.set(null);
     this.counterpart.set(null);
+    this.keptOwn.set(null);
+    this.keptOther.set(null);
     this.resetSearch();
     this.mode.set('search');
     this.receipt.set(null);
@@ -1601,6 +1736,121 @@ export class VendorIntegrationCreate implements OnInit {
   protected linkTo(id: string, ownSlug: string | null = this.ownSlug()): readonly string[] | null {
     const build = this.integrationLink();
     return build && ownSlug ? build(id, ownSlug) : null;
+  }
+
+  /**
+   * The card shown when your product is a module (AECI-2454). It advises and never
+   * blocks the submit. Not shown when the other product is the platform itself, or
+   * after Keep for this pair.
+   */
+  protected readonly ownModulePrompt = computed(() => {
+    const ownId = this.ownProductId();
+    const own = this.ownProducts().find((p) => p.id === ownId);
+    const platform = own?.module_of ?? null;
+    const key = this.pairKey();
+    if (!own || !platform || key === null) return null;
+    if (this.counterpart()?.id === platform.id || this.keptOwn() === key) return null;
+    const held = this.ownProducts().some((p) => p.id === platform.id);
+    return { module: own, platform, held };
+  });
+
+  /** Where "Add it on {platform} instead" goes inside a product tab: the platform's
+   *  Integrations tab, with the form open on the same other product (§4.7.6's deep
+   *  link). Routed, `..` pops one URL segment and `products/:productSlug` is one route
+   *  of two, so three reach the portal root, in ONE command (as the requests list). */
+  protected readonly ownPlatformLink = computed(() => {
+    const prompt = this.ownModulePrompt();
+    if (!prompt?.held || this.contextProductId() === null) return null;
+    const tab = ['products', prompt.platform.slug, 'integrations'];
+    const other = this.counterpart();
+    return {
+      path: this.deepLink() ? ['../../..', ...tab] : tab,
+      queryParams: other ? { create: 'open', counterpart: other.slug } : { create: 'open' },
+    };
+  });
+
+  /** The card shown when the other product is a module (AECI-2454). Not shown when
+   *  its platform is your own product: that pair is the platform and its module. */
+  protected readonly otherModulePrompt = computed(() => {
+    const other = this.counterpart();
+    const read = this.otherPlatform();
+    const key = this.pairKey();
+    if (!other || !read || read.id !== other.id || !read.platform || key === null) return null;
+    if (read.platform.id === this.ownProductId() || this.keptOther() === key) return null;
+    return { module: other, platform: read.platform };
+  });
+
+  protected moduleTitle(module: string, platform: string): string {
+    return $localize`:@@vendor.integrationCreate.module.title:${module}:MODULE: is part of ${platform}:PLATFORM:.`;
+  }
+
+  protected ownModuleBody(module: string, platform: string): string {
+    return $localize`:@@vendor.integrationCreate.module.ownBody:An integration filed on ${platform}:PLATFORM: also shows on the ${module}:MODULE: page, under "Through ${platform}:PLATFORM_LANE:", when its data matches what ${module}:MODULE_DATA: holds. Which record is this integration for?`;
+  }
+
+  protected otherModuleBody(module: string, platform: string): string {
+    return $localize`:@@vendor.integrationCreate.module.otherBody:An integration with ${platform}:PLATFORM: also shows on the ${module}:MODULE: page, under "Through ${platform}:PLATFORM_LANE:", when its data matches what ${module}:MODULE_DATA: holds. Which product is this integration with?`;
+  }
+
+  protected addOnPlatformLabel(platform: string): string {
+    return $localize`:@@vendor.integrationCreate.module.addOnPlatform:Add it on ${platform}:PLATFORM: instead`;
+  }
+
+  protected usePlatformLabel(platform: string): string {
+    return $localize`:@@vendor.integrationCreate.module.usePlatform:Use ${platform}:PLATFORM: instead`;
+  }
+
+  protected keepLabel(module: string): string {
+    return $localize`:@@vendor.integrationCreate.module.keep:Keep ${module}:MODULE:`;
+  }
+
+  /** "Add it on {platform} instead" where the form has a product `<select>`. */
+  protected onUseOwnPlatform(): void {
+    const prompt = this.ownModulePrompt();
+    if (!prompt?.held) return;
+    this.onOwnProduct(prompt.platform.id);
+    this.focusStep();
+  }
+
+  protected onKeepOwnModule(): void {
+    this.keptOwn.set(this.pairKey());
+    this.focusStep();
+  }
+
+  /** "Use {platform} instead": the platform becomes the other product. The pair
+   *  changes, so the duplicate check runs again. */
+  protected onUseOtherPlatform(): void {
+    const prompt = this.otherModulePrompt();
+    if (!prompt) return;
+    const platform = prompt.platform;
+    this.deepLinkSeq++;
+    this.counterpart.set({
+      id: platform.id,
+      slug: platform.slug,
+      name: platform.name,
+      logo_url: platform.logo_url,
+      vendor: platform.vendor,
+    });
+    this.focusStep();
+  }
+
+  protected onKeepOtherModule(): void {
+    this.keptOther.set(this.pairKey());
+    this.focusStep();
+  }
+
+  /** Read the picked product's platform. Fails open: no card. */
+  private async readOtherPlatform(other: ProductComboboxItem | null): Promise<void> {
+    const seq = ++this.platformSeq;
+    this.otherPlatform.set(null);
+    if (other === null) return;
+    try {
+      const platform = await this.api.getProductPlatform(other.slug);
+      if (seq !== this.platformSeq) return;
+      this.otherPlatform.set({ id: other.id, platform });
+    } catch {
+      // Fail open: no card, and the create runs as before.
+    }
   }
 
   private readonly ownSlug = computed(() => {
