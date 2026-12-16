@@ -5,6 +5,8 @@ import {
   buildInstruction,
   CATALOG_INSTRUCTION,
   PROFILE_FIELDS,
+  ADJUST_LEAD,
+  READING_LEAD,
   TOOL_GUIDE,
   WINNER_WORDS,
   type ProfileField,
@@ -131,6 +133,52 @@ describe('the rules the instruction carries', () => {
   });
 
   it('says the catalog has no record when the lookups return nothing', () => {
+    expect(CATALOG_INSTRUCTION).toContain('"The catalog has no record of …"');
+  });
+});
+
+describe('vague questions and follow-ups (AECI-2555)', () => {
+  // The rule as one block, so the tests read the instruction's own words.
+  const section = CATALOG_INSTRUCTION.slice(
+    CATALOG_INSTRUCTION.indexOf('# Vague questions and follow-ups'),
+    CATALOG_INSTRUCTION.indexOf('# How to answer'),
+  );
+
+  it('states its reading in one sentence, answers it, and offers to adjust', () => {
+    expect(section).toContain('open with one sentence that states it');
+    expect(section).toContain(`"${READING_LEAD} …"`);
+    expect(section).toContain('Then answer that reading from the lookups.');
+    expect(section).toContain(`"${ADJUST_LEAD} …, tell me and I will check that."`);
+  });
+
+  it("keeps the previous turn's subject in a follow-up unless the user changes it", () => {
+    expect(section).toContain('A follow-up keeps the subject of the previous turn.');
+    expect(section).toContain('unless the user names a new one');
+  });
+
+  it('prefers a category lookup to guessed product names', () => {
+    expect(section).toContain('"AI providers"');
+    expect(section).toContain('integrations_between_categories');
+    expect(section).toContain('A few products looked up by name are not the answer.');
+  });
+
+  it('answers "how many" from the total, and says connectors are left out', () => {
+    expect(section).toContain('Answer "how many" from a lookup\'s "total"');
+    expect(section).toContain(
+      'cover applications and hybrids unless the user asks about connectors',
+    );
+  });
+
+  it("still asks when there is no reading, or the answer needs the user's own software", () => {
+    expect(section).toContain('Ask first only when no reasonable reading exists');
+    expect(section).toContain('depends on the\n  software the user uses');
+  });
+
+  it('keeps the settled rules: no winner words, data flows only, "no record"', () => {
+    // Guards: the new section must not loosen plan §0 items 9 and 10.
+    for (const word of WINNER_WORDS)
+      expect(section.toLowerCase()).not.toMatch(new RegExp(`\\b${word}\\b`));
+    expect(CATALOG_INSTRUCTION).toContain('Answer a feature question from data flows only');
     expect(CATALOG_INSTRUCTION).toContain('"The catalog has no record of …"');
   });
 });

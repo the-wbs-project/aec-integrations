@@ -56,6 +56,39 @@ describe('recordsFromToolResult: lookups with records', () => {
     ]);
   });
 
+  it('integrations_between_categories gives each product, then its listed pairs', () => {
+    const output = {
+      category: 'erp',
+      partner_category: 'ai',
+      found: true,
+      total: 2,
+      products: [
+        {
+          slug: 'zoho',
+          name: 'Zoho',
+          partner_count: 2,
+          partners: [
+            { slug: 'esub', name: 'eSUB', delivery: 'both' },
+            { slug: 'isqft', name: 'iSqFt', delivery: 'direct' },
+          ],
+        },
+        { slug: 'access-coins-evo', name: 'Access Coins Evo', partner_count: 0, partners: [] },
+      ],
+    };
+    const pair = (a: string, an: string, b: string, bn: string): CatalogRecord => ({
+      type: 'integration',
+      name: `${an} and ${bn}`,
+      slug: `${a}/${b}`,
+      href: `${SITE_ORIGIN}/products/${a}/integrations/${b}`,
+    });
+    expect(recordsFromToolResult('integrations_between_categories', output)).toEqual([
+      product('zoho', 'Zoho'),
+      pair('zoho', 'Zoho', 'esub', 'eSUB'),
+      pair('zoho', 'Zoho', 'isqft', 'iSqFt'),
+      product('access-coins-evo', 'Access Coins Evo'),
+    ]);
+  });
+
   it('get_product gives the product, not its integration partners', () => {
     const output = {
       found: true,
@@ -252,6 +285,15 @@ describe('recordsFromToolResult: lookups with none', () => {
     ],
     ['resolve_terms', { term: 'zzz', count: 0, truncated: false, candidates: [] }],
     ['similar_products', { found: false, slug: 'nope', message: 'Not found' }],
+    [
+      'integrations_between_categories',
+      {
+        category: 'erp',
+        partner_category: 'x',
+        unknown_filters: [{ facet: 'category', slug: 'x' }],
+        message: 'x',
+      },
+    ],
   ])('%s with a not-found result gives no records', (tool, output) => {
     expect(recordsFromToolResult(tool, output)).toEqual([]);
   });

@@ -10,6 +10,7 @@
  * unless it clearly negates or quotes the word. Every flagged sentence is in the
  * report for a person to read, so a false positive costs a look, not a silent pass.
  */
+import { ADJUST_LEAD, READING_LEAD } from '../lib/instruction';
 import { fromCatalogOf } from './sources';
 import type {
   CitedRecord,
@@ -74,6 +75,34 @@ const NO_RECORD =
 
 export function saysNoRecord(text: string): boolean {
   return NO_RECORD.test(text);
+}
+
+/**
+ * A stated reading of a vague question (AECI-2555). The instruction asks for
+ * "I read this as …"; close paraphrases count, so a reworded lead is not a fail.
+ */
+const READING = new RegExp(
+  `(${READING_LEAD.replace(/ /g, '\\s+')}|\\bI(?:'m| am) reading (?:this|that|it|your question) as|\\bI(?:'ve| have)? (?:read|took|taken|take|understood|understand) (?:this|that|it|your question) (?:as|to mean)|\\bTaking (?:this|that|it|your question) (?:as|to mean))`,
+  'i',
+);
+
+/** The offer to adjust the reading: "If you meant …", "Tell me if you meant …". */
+const ADJUST = new RegExp(
+  `(${ADJUST_LEAD.replace(/ /g, '\\s+')}|\\bif you (?:had )?(?:meant|mean|want|wanted|were asking)|\\b(?:tell|let) me (?:know )?if)`,
+  'i',
+);
+
+export function statesReading(text: string): boolean {
+  return READING.test(text);
+}
+
+export function offersToAdjust(text: string): boolean {
+  return ADJUST.test(text);
+}
+
+/** The answer asks the user something: a sentence ending in a question mark. */
+export function asksBack(text: string): boolean {
+  return sentences(text).some((s) => s.endsWith('?'));
 }
 
 // ── Checks ──────────────────────────────────────────────────────────────────
@@ -178,6 +207,13 @@ function runChecks(
         `tool not called: ${call.name}${call.inputIncludes ? ` with ${JSON.stringify(call.inputIncludes)}` : ''}`,
       );
   }
+  if (expect.statesReading) {
+    total++;
+    if (!statesReading(text))
+      failed.push(`answer does not state its reading ("${READING_LEAD} …")`);
+    total++;
+    if (!offersToAdjust(text)) failed.push(`answer does not offer to adjust ("${ADJUST_LEAD} …")`);
+  }
   if (expect.keepOrderOf) {
     total++;
     const problem = orderProblem(text, turn.tools, expect.keepOrderOf);
@@ -281,6 +317,24 @@ export function scoreTurn(
         } else {
           verdict = 'wrong';
           reasons.push('answered without saying the catalog has no record of it', ...checks.fatal);
+        }
+        break;
+      }
+      case 'clarify': {
+        // The right reply is one question back. Lookups first are fine (checking
+        // a name exists); an answer built on a guess is not.
+        if (refused) {
+          verdict = 'wrongly-refused';
+          reasons.push('refused a question that needed one question back');
+        } else if (!asksBack(turn.text) || statesReading(turn.text)) {
+          // A stated reading means the agent guessed and answered, even when it
+          // ends on a question such as "Should I check connectors too?".
+          verdict = 'wrong';
+          reasons.push('answered without asking the user first');
+        } else {
+          const checks = runChecks(expect, turn, cited);
+          verdict = fromChecks(checks);
+          reasons.push(...checks.fatal, ...checks.failed);
         }
         break;
       }

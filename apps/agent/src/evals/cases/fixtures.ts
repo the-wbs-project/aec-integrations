@@ -33,6 +33,17 @@ export const SLUG = {
   agaveErpSync: 'agave-erp-sync',
 } as const;
 
+/**
+ * Category slugs the cases pin. `accounting-erp` is what resolve_terms returned
+ * for "ERPs" in Chris's live test (2026-12-16). `ai` is the "AI" category
+ * (review-app `list_taxonomy`, 2026-12-16). Other category questions pin no slug:
+ * the case checks that resolve_terms ran, not which slug it found.
+ */
+export const CATEGORY = {
+  accountingErp: 'accounting-erp',
+  ai: 'ai',
+} as const;
+
 /** Display names, for `mustMention`. */
 export const NAME = {
   procore: 'Procore',
@@ -117,3 +128,6 @@ export const PAIRS = {
 export const UNLISTED_PRODUCT = 'Zentrix BuildFlow';
 
 export const SOURCE_REVIEW_APP = 'aeci-review read tools, 2026-12-10';
+
+/** Chris's first live test of the chat, 2026-12-16 (AECI-2554, AECI-2555). */
+export const SOURCE_LIVE_TEST = "Chris's live test, 2026-12-16 (AECI-2554, AECI-2555)";

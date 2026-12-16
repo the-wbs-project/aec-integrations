@@ -35,7 +35,8 @@ export type CatalogToolName =
   | 'get_pair'
   | 'list_integrations'
   | 'resolve_terms'
-  | 'similar_products';
+  | 'similar_products'
+  | 'integrations_between_categories';
 
 /**
  * How the model may use one field.
@@ -79,14 +80,16 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
   },
   {
     id: 'product.product_role',
-    description: 'application, connector (such as Zapier) or hybrid',
+    description:
+      'application, connector (such as Zapier) or hybrid. Lists and counts cover applications ' +
+      'and hybrids unless a role is asked for',
     lookups: ['find_products', 'get_product'],
     use: 'fact',
   },
   {
     id: 'product.categories',
     description: 'the kinds of software it is, such as estimating or accounting',
-    lookups: ['get_product'],
+    lookups: ['get_product', 'find_products', 'integrations_between_categories'],
     use: 'fact',
   },
   {
@@ -142,7 +145,7 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
   {
     id: 'integration.partners',
     description: 'the products a product integrates with',
-    lookups: ['list_integrations', 'get_product'],
+    lookups: ['list_integrations', 'get_product', 'integrations_between_categories'],
     use: 'data_point',
     dataPoint: "how many of the user's own products it integrates with",
   },
@@ -208,8 +211,9 @@ export const PROFILE_FIELDS: readonly ProfileField[] = [
  */
 export const TOOL_GUIDE: Readonly<Record<CatalogToolName, string>> = {
   find_products:
-    'turns a product name into a slug, and finds products by category, trade or role. ' +
-    'Its list is A to Z by name.',
+    'turns a product name into a slug, and finds and counts products by category, trade or ' +
+    'role. Its list is A to Z by name. Its "total" is the number that match; the list is one ' +
+    'page. Without a name it counts applications and hybrids, not connectors.',
   get_product: 'the full record for one product.',
   get_vendor: 'the record for one company. Takes a vendor slug, not a company name.',
   count_integrations: 'how many integrations one product has, and how they are delivered.',
@@ -222,7 +226,18 @@ export const TOOL_GUIDE: Readonly<Record<CatalogToolName, string>> = {
     'Never invent a slug.',
   similar_products:
     'the alternatives to one product: its page\'s "Similar products", in the page\'s order.',
+  integrations_between_categories:
+    'the products in one category that integrate with any product in another category, such ' +
+    'as ERPs that integrate with AI products, with their partners and a true total.',
 };
+
+/**
+ * The words that open a stated reading of a vague question, and that open the
+ * offer to adjust it (AECI-2555). The eval suite's detectors read these, so
+ * the instruction and the scorer agree on the phrase.
+ */
+export const READING_LEAD = 'I read this as';
+export const ADJUST_LEAD = 'If you meant';
 
 /** Words the answer never uses as AECi's view (plan §7a, the first of three rules). */
 export const WINNER_WORDS: readonly string[] = [
@@ -315,6 +330,25 @@ export function buildInstruction(
     'used, then answer from the integrations that move it. When the feature maps to no data',
     'object, say "The catalog does not record <the feature> yet." Never read the "How teams use',
     'it" points for features, and never answer a feature question from memory.',
+    '',
+    '# Vague questions and follow-ups',
+    '',
+    'Most questions are vague. A question back feels like a dead end, so answer when you can.',
+    '',
+    '- When a question has a reasonable reading, open with one sentence that states it, in the',
+    `  form "${READING_LEAD} …". Then answer that reading from the lookups. End with one short`,
+    `  offer to adjust, such as "${ADJUST_LEAD} …, tell me and I will check that."`,
+    '- A follow-up keeps the subject of the previous turn. "Those", "them", "what about" and "and',
+    '  with" refer to the products, category or pair you just answered about. Keep that subject',
+    '  unless the user names a new one.',
+    '- Prefer a category to product names you thought of. "AI providers", "ERPs" and "estimating',
+    '  tools" are categories: get the slug from resolve_terms, then use find_products or',
+    '  integrations_between_categories. A few products looked up by name are not the answer.',
+    '- Answer "how many" from a lookup\'s "total", never from the length of the list it returned.',
+    '- Lists and counts cover applications and hybrids unless the user asks about connectors.',
+    '  Say so when it matters, for example "not counting connectors such as Zapier".',
+    '- Ask first only when no reasonable reading exists, or when the answer depends on the',
+    '  software the user uses and they have not said which. Then ask one short question.',
     '',
     '# How to answer',
     '',

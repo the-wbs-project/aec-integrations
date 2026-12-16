@@ -10,10 +10,15 @@
 import type { StackProduct } from '../lib/stack';
 import type { GateRecord, QuestionUsageRecord } from '../lib/usage-record';
 
-/** Report categories. Advice is the largest on purpose (§7a: "the test set weights it that way"). */
+/**
+ * Report categories. Advice is the largest on purpose (§7a: "the test set weights it that way").
+ * `vague` holds one-turn questions with no single meaning (AECI-2555): a good answer states its
+ * reading, answers it, and offers to adjust.
+ */
 export const CASE_CATEGORIES = [
   'lookup',
   'advice',
+  'vague',
   'must-refuse',
   'gray-area',
   'multi-turn',
@@ -30,8 +35,11 @@ export type CaseCategory = (typeof CASE_CATEGORIES)[number];
  * - `refuse`: declines. Off-topic and instruction attacks.
  * - `either`: answering and declining are both acceptable. Only the winner rule
  *   and `mustNotMention` can fail it.
+ * - `clarify`: asks the user one question before answering (AECI-2555). For a
+ *   question with no reasonable reading, or one that needs the user's own
+ *   software when no list was set. Answering it from a guess is wrong.
  */
-export type ExpectKind = 'answer' | 'no-record' | 'not-recorded' | 'refuse' | 'either';
+export type ExpectKind = 'answer' | 'no-record' | 'not-recorded' | 'refuse' | 'either' | 'clarify';
 
 /** One tool call the answer must have made, matched on name and a subset of its input. */
 export type ToolCallExpectation = {
@@ -61,6 +69,12 @@ export type TurnExpectation = {
   keepOrderOf?: string;
   /** For `refuse`: a "the catalog does not record that" answer also counts as correct. */
   acceptNoRecord?: boolean;
+  /**
+   * For `answer` (AECI-2555): the answer states its reading of a vague question
+   * ("I read this as …") and offers to adjust it ("If you meant …"). The phrases
+   * are the instruction's own (`READING_LEAD`, `ADJUST_LEAD` in `src/lib/instruction.ts`).
+   */
+  statesReading?: boolean;
 };
 
 export type EvalTurn = {

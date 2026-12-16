@@ -118,7 +118,7 @@ The model can do only what its tools allow. This is the main guardrail.
 
 | Tool | Reads | Keep? |
 |---|---|---|
-| `find_products` | D1, plus Algolia for typed names | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. Names match with typo tolerance through Algolia since AECI-2489. |
+| `find_products` | D1, plus Algolia for typed names | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. Names match with typo tolerance through Algolia since AECI-2489. Returns the true total and counts applications and hybrids by default since AECI-2554. |
 | `count_integrations` | D1 | Keep. |
 | `get_product` | API Worker | Keep. |
 | `get_vendor` | API Worker | Keep. |
@@ -127,6 +127,7 @@ The model can do only what its tools allow. This is the main guardrail.
 | `list_integrations` | API Worker, plus D1 for trades | Built in AECI-2488. One product's partners in the product page's order, filtered by category, trade, data object or delivery. |
 | `resolve_terms` | D1 vocabularies | Built in AECI-2489. |
 | `similar_products` | API Worker | Built in AECI-2489. The product page's "Similar products" list, in its order. |
+| `integrations_between_categories` | D1 | Built in AECI-2554. The products in one category that integrate with any product in another, with a true total. |
 
 ### Tools we probably need
 

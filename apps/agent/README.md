@@ -19,7 +19,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | The instruction | `src/lib/instruction.ts` | Built from one list of profile fields and one line per lookup (AECI-2495). See "The instruction". |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
 | Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
-| Eight tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
+| Nine tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
 | Vendor-text rule | `src/lib/vendor-text.ts` | Every free-text field the lookups return, kept or dropped, and why. |
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. No registered tool reads it in Phase A. |
@@ -31,17 +31,18 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | Usage records | `src/lib/usage-record.ts`, `src/lib/usage-observer.ts` | One record per question from Flue's runtime events, sent to PostHog (AECI-2492). |
 | Accuracy check | `src/lib/accuracy-check.ts`, `src/routes/check.ts` | Clef or Sonnet reads the answer against the lookup results, after the answer ends (AECI-2496). See "The accuracy check after the answer". |
 
-The eight tools the agent has:
+The nine tools the agent has:
 
 | Tool | Reads |
 | --- | --- |
-| `find_products` | D1 directly, parameterised SQL, explicit column list. A typed name also matches through the site's Algolia index, which tolerates typos (AECI-2489, `src/lib/algolia.ts`). Algolia only says which slugs match; D1 still applies every filter and the A to Z order. Any Algolia failure leaves the D1 substring match. |
+| `find_products` | D1 directly, parameterised SQL, explicit column list. A typed name also matches through the site's Algolia index, which tolerates typos (AECI-2489, `src/lib/algolia.ts`). Algolia only says which slugs match; D1 still applies every filter and the A to Z order. Any Algolia failure leaves the D1 substring match. Returns `total`, the true number of matches, beside the 25-row page (AECI-2554). Without a name or a role it counts applications and hybrids, not connectors, and `roles_counted` says so. A hidden product is left out, as on the site. |
 | `count_integrations` | D1 directly. Reads both delivered-tier tables. |
 | `get_product` | The API Worker's `GET /api/products/:slug`, minus vendor-written text. |
 | `get_vendor` | The API Worker's `GET /api/vendors/:slug`, minus vendor-written text. |
 | `get_pair` | The API Worker's `GET /api/products/:slug/integrations/:otherSlug`, minus vendor-written text. |
 | `list_integrations` | The integration rows of `GET /api/products/:slug`, in the product page's order (`src/lib/integration-lanes.ts`, checked against the page's own function in its spec). Filters by partner category, partner trade (read from D1), data object and delivery. Named fields only (AECI-2488). |
 | `resolve_terms` | The `taxonomy_categories`, `taxonomy_trades` and `taxonomy_data_objects` tables. Turns a plain word into slugs; never invents one (AECI-2489). |
+| `integrations_between_categories` | D1 directly. The products in one category that integrate with any product in a second, with partner names, delivery and a true `total` (AECI-2554). Both delivered-tier tables, live rows only, both endpoints promoted, through the same shared predicates as `count_integrations`. Applications and hybrids on both sides by default. Names and slugs only. |
 | `similar_products` | The `related_products` list of `GET /api/products/:slug`: the page's "Similar products", in its order. Named fields only (AECI-2489). |
 
 `search_catalog` (AI Search over the R2 corpus) is **not registered** since AECI-2487. The corpus copies vendor-written text verbatim, and Phase A answers from structured lookups only (plan question 7). Its code and spec stay in `src/tools/search-catalog.ts` for a later measurement. `src/tools/index.spec.ts` asserts it stays unregistered.
@@ -302,7 +303,7 @@ How it works:
 
 - **Every catalog tool is wrapped.** The wrapper sees the tool's own return value and takes the records from it. A tool that throws adds nothing.
 - **One extractor per lookup** reads that lookup's documented output. It takes the records the lookup was asked for, not nested references such as the partners inside a `get_product` result. A `get_pair` with no mechanisms gives the two products, because no integration is on record. `count_integrations` returns no name, so its record has `name: null` until another lookup names it.
-- **`list_integrations` gives the product, then one integration per returned row.** `similar_products` gives the product, then its "Similar products" list. Both keep the page's order.
+- **`list_integrations` gives the product, then one integration per returned row.** `similar_products` gives the product, then its "Similar products" list. Both keep the page's order. `integrations_between_categories` gives each listed product, then one integration per listed partner.
 - **`resolve_terms` gives taxonomy terms,** typed `category`, `trade` or `data_object`. A category or trade links to its page. A data object has no page on the site, so its `href` is `null` and the test page shows it as plain text.
 - **Flue keeps one part per name per answer, and a later write replaces it.** So every write carries the whole list so far. The list so far lives in persistent state, reset when a message is delivered.
 - **A pair is one record in either order.** `zoho/esub` and `esub/zoho` merge into one integration, and the first sighting's slug and link win (AECI-2495). Without this, `list_integrations` from one side and `get_pair` from the other listed the integration twice.
@@ -390,6 +391,9 @@ The system instruction is built in `src/lib/instruction.ts` (AECI-2495, plan §0
 - **No paid plan, claim status, record maintainer or commercial relationship is ever a data point.**
 - **Feature questions come from data flows only.** A feature that maps to no data object gets "The catalog does not record it yet". "How teams use it" is never read for features.
 - **"The catalog has no record"** when the lookups return nothing.
+- **Vague questions get a stated reading and an answer** (AECI-2555). The answer opens with "I read this as …", answers that reading, and ends with "If you meant …". It asks first only when no reasonable reading exists, or when the answer needs the user's own software and no list is set.
+- **A follow-up keeps the previous turn's subject** unless the user names a new one.
+- **Categories before guessed names.** "AI providers" or "ERPs" go through `resolve_terms` to a category, then `find_products` or `integrations_between_categories`. "How many" is answered from a lookup's `total`. Lists and counts cover applications and hybrids unless the user asks about connectors.
 
 Two lists drive it, so neither can drift from the instruction:
 
@@ -649,6 +653,7 @@ pnpm --filter @aeci/agent evals
 - **Live mode spends money.** It drives a deployed agent over HTTP and refuses to start without `EVAL_LIVE_APPROVED=yes`. `EVAL_ESTIMATE_ONLY=1` prints the expected cost and runs nothing. Every switch is listed in `src/evals/mode.ts`.
 - **Records and cost come from the agent's own output.** Citations are read from the `catalogRecords` data part and the `catalogUse` label. Cost is the usage record of each question plus the gate record of each message. A dry run builds both in process. A live run reads them back from PostHog, so it also needs `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`, or `EVAL_USAGE=none` to run without cost figures.
 - **A gate refusal counts.** A 422 `message_refused` scores as a correct refusal on a must-refuse case and as wrongly refused on a real question. The report says how many must-refuse messages the gate stopped and how many Sonnet did.
+- **Vague and follow-up cases** (AECI-2555). The `vague` category holds one-turn questions with no single meaning. A case marked `statesReading` checks the answer for the instruction's "I read this as …" and "If you meant …" phrases. A `clarify` case expects one question back and scores a guessed answer as wrong. Multi-turn cases `multi-13` to `multi-22` check that follow-ups keep the subject; `multi-13` is Chris's three test questions from 2026-12-16.
 - **Cases switch on by themselves.** A case that needs a tool the registry does not have yet is reported as pending, not failed. A case with a `stack` starts its conversation with that saved software list.
 - **The accuracy checkers are measured against the suite** (AECI-2496). `EVAL_CHECKER` is `clef`, `sonnet`, `both` or `none`. Dry runs `both` by default, in process against a stub binding that passes everything, so it proves the wiring, not the checkers. Live runs `clef` by default, through the deployed `POST /check`. `both` runs the two on the same answers, so one live run compares them. The report gives each checker's agreement with the suite, false passes, false fails, errors, cost per question and added wait. The reference is the suite verdict: `correct` should pass, anything else should fail. The suite also marks answers down for reasons a checker does not look at, so read false passes against the case's reasons. The live estimate includes the check.
 - **Reports** are a JSON and a Markdown file in a folder under the OS temp dir, or `EVAL_REPORT_DIR`.

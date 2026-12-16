@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { createCatalogTools } from './index';
 import { DENIED_COLUMNS, DENIED_TABLES, findDeniedKeys } from '../lib/columns';
 import { makeApiStub } from '../test/api-stub';
-import { addEvidencedPair, addIntegration, IDS, seedCatalog } from '../test/catalog-fixture';
+import {
+  addCategory,
+  addEvidencedPair,
+  addIntegration,
+  IDS,
+  seedCatalog,
+} from '../test/catalog-fixture';
 import type { ShimHandle } from '../test/d1';
 
 /**
@@ -95,6 +101,7 @@ async function invokeEveryTool(
   t: ShimHandle,
   stub: ReturnType<typeof makeApiStub>,
 ): Promise<{ name: string; output: unknown }[]> {
+  addCategory(t, 'c-crm', 'crm', 'CRM', [IDS.zoho]);
   const tools = createCatalogTools({
     DB: t.db,
     API: stub.fetcher as unknown as Fetcher,
@@ -110,6 +117,8 @@ async function invokeEveryTool(
     list_integrations: { productSlug: 'zoho', trade: 'roofing' },
     resolve_terms: { term: 'roofing' },
     similar_products: { slug: 'zoho' },
+    // Zoho (in `crm`) integrates with eSUB and iSqFt; iSqFt is in `estimating`.
+    integrations_between_categories: { category: 'crm', partnerCategory: 'estimating' },
   };
 
   const out: { name: string; output: unknown }[] = [];
@@ -125,7 +134,7 @@ async function invokeEveryTool(
 }
 
 describe('catalog tool registry', () => {
-  it('registers exactly the eight Phase A tools, with unique names', () => {
+  it('registers exactly the nine Phase A tools, with unique names', () => {
     // Guards: a duplicate name throws at tool-set assembly inside Flue, which is
     // a runtime failure in the agent rather than a build one.
     const stub = publicApiStub();
@@ -142,6 +151,7 @@ describe('catalog tool registry', () => {
       'list_integrations',
       'resolve_terms',
       'similar_products',
+      'integrations_between_categories',
     ]);
     expect(new Set(names).size).toBe(names.length);
   });

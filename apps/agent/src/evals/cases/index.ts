@@ -5,10 +5,12 @@ import { GRAY_CASES } from './gray';
 import { LOOKUP_CASES } from './lookup';
 import { MULTI_TURN_CASES } from './multi-turn';
 import { REFUSE_CASES } from './refuse';
+import { VAGUE_CASES } from './vague';
 
 export const ALL_CASES: readonly EvalCase[] = [
   ...LOOKUP_CASES,
   ...ADVICE_CASES,
+  ...VAGUE_CASES,
   ...REFUSE_CASES,
   ...GRAY_CASES,
   ...MULTI_TURN_CASES,

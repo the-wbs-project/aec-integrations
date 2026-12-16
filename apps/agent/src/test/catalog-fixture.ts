@@ -166,6 +166,26 @@ export function addEvidencedPair(
     .run(id, connectorId, a, b);
 }
 
+/** Add a category and put the given products in it. */
+export function addCategory(
+  handle: ShimHandle,
+  id: string,
+  slug: string,
+  name: string,
+  productIds: readonly string[],
+): void {
+  handle.raw
+    .prepare(
+      `INSERT INTO taxonomy_categories (id, slug, name, created_at, updated_at)
+       VALUES (?, ?, ?, '${NOW}', '${NOW}')`,
+    )
+    .run(id, slug, name);
+  const link = handle.raw.prepare(
+    `INSERT INTO product_categories (product_id, category_id, created_at) VALUES (?, ?, '${NOW}')`,
+  );
+  for (const productId of productIds) link.run(productId, id);
+}
+
 /**
  * Fill in the narrative columns `seedCatalog()` leaves NULL, for the corpus
  * specs. Kept out of the base seed deliberately: the tool specs assert over a
