@@ -204,13 +204,25 @@ therefore told PostHog which product the reader saved. These rules keep the sent
    same `return`. The URL sanitizer reports every `return` (or `next`) value that is a
    bare product page as `/products/:slug`, on whichever page carries it. The dialog
    opened from "Add to my stack" names the product, so its panel carries `ph-no-capture`.
-5. **No automatic capture can see a stack control.** On a tier where My stack is on,
-   heatmaps and dead clicks are pinned off in the client (`MY_STACK_PRIVACY_CONFIG` in
-   `posthog-sdk.ts`), so the project setting cannot turn them on. A heatmap ignores
-   `ph-no-capture`. Production has heatmaps on at the project level today, so switching
-   My stack on there (AECI-2464) ends production heatmaps. Autocapture and replay were already pinned off.
+5. **No automatic capture can see a stack control.** Heatmaps and dead clicks stay with
+   the project setting (production has heatmaps on), except on a product page
+   (`/products/:slug`) and `/account/stack`. There the `before_send` step
+   `scrubPrivatePageCapture` (`posthog-heatmap-scrubber.ts`) drops them. A heatmap
+   ignores `ph-no-capture`, so the page is the test. This rests on `posthog-js@1.393.0`
+   (`src/heatmaps.ts`): each point is buffered under the page address it was taken on,
+   and the buffer leaves only as one `$$heatmap` event through `capture()`, so
+   `before_send` sees it. The step removes each private-page entry from
+   `$heatmap_data`, drops the event when none is left, and scrubs each kept address as
+   the URL sanitizer scrubs `$current_url`. It drops a `$dead_click`, `$rageclick` or
+   `$autocapture` whose `$pathname` is a private page. The SDK's own dead-click check
+   also skips anything inside `ph-no-capture`. A posthog-js upgrade that changes how
+   heatmaps are sent must re-check this, and `my-stack-analytics.spec.ts` fails if a
+   private page's point gets through. Autocapture and replay were already pinned off.
    Every My stack control and the whole `/account/stack` page carry `ph-no-capture`.
-   A web-vitals target inside that class is left out of `$web_vitals`.
+   A web-vitals target inside that class is left out of `$web_vitals`. One gap is known.
+   A mouse-move point is taken 500 ms after the mouse stops, under the address at that
+   moment. A reader who leaves a product page within that time leaves one mouse-move
+   point under the next page. It is a position, not a click, and names no control.
 6. **The server forwards no item write.** `stack.item_added`, `stack.item_removed`,
    `stack.item_moved` and `stack.notice_seen` stay in D1 and are not forwarded to PostHog
    Logs (`STACK_UNFORWARDED_ACTIONS` in `apps/api/src/routes/my-stack.ts`). The forward

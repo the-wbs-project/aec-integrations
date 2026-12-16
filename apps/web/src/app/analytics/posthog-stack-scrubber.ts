@@ -47,7 +47,7 @@ const ALLOWED: readonly { readonly pattern: RegExp; readonly template: string | 
 ];
 
 /** Strips an optional locale prefix such as `/fr-CA`, should one ever ship. */
-function withoutLocale(pathname: string): string {
+export function withoutLocale(pathname: string): string {
   const match = /^\/[a-z]{2}(?:-[A-Z]{2})?(\/.*)$/.exec(pathname);
   return match ? match[1] : pathname;
 }

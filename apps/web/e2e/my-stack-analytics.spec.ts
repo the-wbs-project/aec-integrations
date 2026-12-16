@@ -11,7 +11,10 @@
  *  - no `stack_*` event comes from a product page, and none carries a product address;
  *  - no `stack_*` event carries the product's id, slug or name;
  *  - no request at all carries a group name or a group id;
- *  - no heatmap, autocapture, dead-click or replay event is sent;
+ *  - no heatmap point, dead click, rage click or autocapture comes from a product page or
+ *    `/account/stack`. The fake project config turns heatmaps and dead clicks on, as
+ *    production's project has them, and heatmaps still reach PostHog from other pages;
+ *  - no autocapture or replay event is sent at all;
  *  - no web-vitals target on a product page points at a stack control.
  *
  * The ordinary page view of the product page is allowed. It is browsing, which the policy
@@ -40,8 +43,12 @@ const RENAMED_LABEL = 'Estimating shelf two';
 const WRITE_HEADERS = { origin: BASE_URL };
 const CONSENT_STORAGE_KEY = 'aeci_analytics_consent';
 
-/** Events PostHog's own capture would send if it were on. None may appear. */
-const AUTOMATIC_EVENTS = ['$$heatmap', '$autocapture', '$rageclick', '$dead_click', '$snapshot'];
+/** Events PostHog's own capture would send if it were on. Autocapture and replay are off. */
+const AUTOMATIC_EVENTS = ['$autocapture', '$snapshot'];
+/** Click events that name their page. None may come from a private page. */
+const CLICK_EVENTS = ['$rageclick', '$dead_click'];
+/** The pages with a My stack control that could pair a reader with a product. */
+const PRIVATE_PAGE = /\/products\/fixture-procore\/?(?:[?#]|$)|\/account\/stack\/?(?:[?#]|$)/;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -50,7 +57,12 @@ test.describe.configure({ mode: 'serial' });
 // Playwright's headless Chromium shows all three, so without this the SDK sends nothing
 // and the check would run against nothing. The init script in `beforeEach` hides the
 // other two.
+//
+// AECI-2550: the fake project config turns heatmaps and dead clicks on, as production's
+// PostHog project has them. The client no longer pins them off, so this is what a reader
+// on production gets, and `before_send` must keep them off the two private pages.
 test.use({
+  postHogRemoteConfig: { heatmaps: true, captureDeadClicks: true },
   userAgent:
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
 });
@@ -88,6 +100,9 @@ async function groupIds(page: Page): Promise<string[]> {
   if (!res.ok()) return [];
   return ((await res.json()) as { groups: { id: string }[] }).groups.map((g) => g.id);
 }
+
+/** posthog-js's heatmap flush interval (`DEFAULT_FLUSH_INTERVAL`), plus a margin. */
+const HEATMAP_FLUSH_MS = 6_000;
 
 /** posthog-js sends its queue every few seconds and on leaving a page. */
 async function flushAnalytics(page: Page): Promise<void> {
@@ -148,6 +163,9 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     await expect(page.getByTestId('stack-save-status')).toContainText('Removed from your stack.');
     await page.getByTestId('stack-save-undo').click();
     await expect(page.getByTestId('stack-save-status')).toContainText('Back in your stack.');
+    // Past one heatmap flush, so the product page's points reach `before_send` while
+    // the reader is still on it, and the check below has something to drop.
+    await page.waitForTimeout(HEATMAP_FLUSH_MS);
     await flushAnalytics(page);
 
     // ── The stack page: a new group, a rename, and "Leave me out" ───────────────
@@ -182,6 +200,10 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     await untilHydrated(filter);
     await filter.check();
     await expect(page.getByTestId('stack-result-count')).toBeVisible();
+    // posthog-js sends heatmap points every 5 seconds (`src/heatmaps.ts`), then its
+    // queue sends them. Wait past both, so the browse page's points arrive and prove
+    // heatmaps ran.
+    await page.waitForTimeout(HEATMAP_FLUSH_MS);
     await flushAnalytics(page);
     // Leaving the page sends what is still queued.
     await page.goto('/about');
@@ -217,10 +239,25 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
       expect(everything, `a PostHog request holds ${secret}`).not.toContain(secret);
     }
 
-    // No automatic capture of clicks, the screen or element text.
+    // No autocapture of element text, and no replay.
     expect(events.filter((e) => AUTOMATIC_EVENTS.includes(e.event)).map((e) => e.event)).toEqual(
       [],
     );
+
+    // Heatmaps ran, so the check below ran against real points: the browse page and the
+    // stack page were clicked, and only the browse page's points may arrive.
+    const heatmaps = events.filter((e) => e.event === '$$heatmap');
+    const heatmapPages = heatmaps.flatMap((e) =>
+      Object.keys((e.properties?.['$heatmap_data'] as Record<string, unknown> | undefined) ?? {}),
+    );
+    expect(heatmapPages, `heatmap pages. ${seen}`).toEqual(
+      expect.arrayContaining([expect.stringMatching(/\/products\/?$/)]),
+    );
+    // No heatmap point, dead click or rage click from a product page or the stack page.
+    for (const page of heatmapPages) expect(page).not.toMatch(PRIVATE_PAGE);
+    for (const event of events.filter((e) => CLICK_EVENTS.includes(e.event))) {
+      expect(pathOf(event), event.event).not.toMatch(PRIVATE_PAGE);
+    }
 
     // On the product page, the only events are ordinary browsing ones, and a web-vitals
     // target never points at a stack control.

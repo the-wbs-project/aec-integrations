@@ -50,6 +50,8 @@ import {
 interface Sink {
   readonly typed: Map<string, string>;
   readonly analytics: { line: string; text: string }[];
+  /** The PostHog project config the fake answers with (`postHogRemoteConfig`). */
+  readonly remoteConfig: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -98,7 +100,7 @@ async function guardContext(context: BrowserContext, baseURL: string | undefined
       line: `${request.method()} ${url.origin}${url.pathname}`,
       text: postHogRequestText(request.url(), request.postDataBuffer()),
     });
-    const answer = postHogAnswer(url);
+    const answer = postHogAnswer(url, current?.remoteConfig);
     return route.fulfill({ status: 200, contentType: answer.contentType, body: answer.body });
   });
 }
@@ -110,9 +112,19 @@ export interface PostHogRequest {
 }
 
 export const test = base.extend<
-  { _outsideHosts: void; _axeCapture: void; postHogRequests: readonly PostHogRequest[] },
+  {
+    _outsideHosts: void;
+    _axeCapture: void;
+    postHogRequests: readonly PostHogRequest[];
+    postHogRemoteConfig: Readonly<Record<string, unknown>>;
+  },
   { _guardedBrowser: void }
 >({
+  // AECI-2550: the PostHog project config the fake answers with. Empty, as the non-prod
+  // project is close to. A spec sets it with `test.use()`, for example `{ heatmaps: true }`
+  // to run heatmaps as production's project does.
+  postHogRemoteConfig: [{}, { option: true }],
+
   // Every context in the worker, the default one included, comes from
   // `browser.newContext()`; `browser.newPage()` calls it too. Wrapping it here is
   // what reaches the contexts a spec makes for itself.
@@ -132,10 +144,8 @@ export const test = base.extend<
   ],
 
   _outsideHosts: [
-    // Playwright reads a fixture's dependencies from this pattern; this one has none.
-    // eslint-disable-next-line no-empty-pattern
-    async ({}, use) => {
-      const sink: Sink = { typed: new Map(), analytics: [] };
+    async ({ postHogRemoteConfig }, use) => {
+      const sink: Sink = { typed: new Map(), analytics: [], remoteConfig: postHogRemoteConfig };
       current = sink;
       await use();
       current = null;

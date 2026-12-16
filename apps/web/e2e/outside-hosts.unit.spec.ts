@@ -81,6 +81,17 @@ describe('postHogAnswer', () => {
   });
 });
 
+describe('postHogAnswer with a project config (AECI-2550)', () => {
+  it("answers the project config with the spec's setting, and nothing else changes", () => {
+    const config = { heatmaps: true, captureDeadClicks: true };
+    const url = new URL('https://us-assets.i.posthog.com/array/phc_x/config');
+    expect(JSON.parse(postHogAnswer(url, config).body)).toEqual(config);
+    expect(JSON.parse(postHogAnswer(new URL('https://us.i.posthog.com/e/'), config).body)).toEqual({
+      status: 1,
+    });
+  });
+});
+
 describe('postHogRequestText', () => {
   it('decodes the URL, a gzip body and a base64 data field', () => {
     const typed = 'Jane Example';

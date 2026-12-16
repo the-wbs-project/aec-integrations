@@ -75,16 +75,29 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(lastInitConfig()['disable_session_recording']).toBe(true);
   });
 
-  // AECI-2550: a heatmap or dead click is the click position on an address. Left to the
-  // project setting, a click on "Add to my stack" on a product page would reach PostHog.
-  it('pins heatmaps and dead-click capture OFF where My stack is on', async () => {
+  // AECI-2550: a heatmap or dead click is the click position on an address. Pinning
+  // both off site-wide ended them everywhere. They stay with the project setting, and
+  // `before_send` drops them on a product page and `/account/stack`
+  // (`posthog-heatmap-scrubber.ts`), where a click on a My stack control could pair the
+  // reader with a product. The pipeline itself is pinned below.
+  it('leaves heatmaps and dead clicks to the project setting where My stack is on', async () => {
     const g = globalThis as { __AECI_MY_STACK__?: unknown };
     g.__AECI_MY_STACK__ = { enabled: true };
     try {
       await createPostHogClient();
       const cfg = lastInitConfig();
-      expect(cfg['capture_heatmaps']).toBe(false);
-      expect(cfg['capture_dead_clicks']).toBe(false);
+      expect(cfg).not.toHaveProperty('capture_heatmaps');
+      expect(cfg).not.toHaveProperty('capture_dead_clicks');
+      const beforeSend = cfg['before_send'] as (e: unknown) => unknown;
+      const heatmap = {
+        event: '$$heatmap',
+        properties: {
+          $heatmap_data: {
+            'https://www.aecintegrations.com/products/revit': [{ x: 1, y: 2, type: 'click' }],
+          },
+        },
+      };
+      expect(beforeSend(heatmap)).toBeNull();
     } finally {
       delete g.__AECI_MY_STACK__;
     }

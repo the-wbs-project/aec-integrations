@@ -128,7 +128,7 @@ These rules are the "real access controls".
    save on `/products/<slug>` named the product. A My stack event is therefore sent only from a page that
    shows no single product (`/account/stack`, `/account`, `/products`, a taxonomy browse page), with its
    address reduced to a route template. A save, removal, move or undo in the product hero sends no event.
-   On a tier with My stack on, heatmaps and dead clicks are pinned off in the client, every stack control and the stack page carry `ph-no-capture`,
+   No heatmap point, dead click, rage click or autocapture event from a product page or `/account/stack` is sent (other pages keep heatmaps), every stack control and the stack page carry `ph-no-capture`,
    and a web-vitals target inside one is dropped. On the server, item writes and the notice stamp are not
    forwarded to PostHog Logs. Their D1 audit rows are unchanged. A product page view by a signed-in reader
    still reaches PostHog, as browsing. `docs/ANALYTICS.md` §4 "My stack events and the page address" is the

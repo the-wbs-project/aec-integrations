@@ -46,8 +46,15 @@ export function outsideOriginPattern(baseURL: string | undefined): RegExp {
   return new RegExp(`^https?://(?!(?:${local})(?::\\d+)?(?:[/?#]|$))`, 'i');
 }
 
-/** An empty answer for each PostHog endpoint the client calls. */
-export function postHogAnswer(url: URL): { contentType: string; body: string } {
+/**
+ * An empty answer for each PostHog endpoint the client calls. `remoteConfig` fills the
+ * project config (`/array/<key>/config`), for a spec that needs a project setting on,
+ * such as `heatmaps` (AECI-2550). It is empty by default.
+ */
+export function postHogAnswer(
+  url: URL,
+  remoteConfig: Readonly<Record<string, unknown>> = {},
+): { contentType: string; body: string } {
   if (url.pathname.endsWith('.js')) return { contentType: 'application/javascript', body: '' };
   if (url.pathname.includes('/flags') || url.pathname.includes('/decide')) {
     return {
@@ -59,7 +66,9 @@ export function postHogAnswer(url: URL): { contentType: string; body: string } {
       }),
     };
   }
-  if (url.pathname.includes('/config')) return { contentType: 'application/json', body: '{}' };
+  if (url.pathname.includes('/config')) {
+    return { contentType: 'application/json', body: JSON.stringify(remoteConfig) };
+  }
   return { contentType: 'application/json', body: JSON.stringify({ status: 1 }) };
 }
 
