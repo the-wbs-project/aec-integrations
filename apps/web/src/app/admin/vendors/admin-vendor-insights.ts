@@ -66,7 +66,7 @@ export function performanceQueryFromParams(get: (key: string) => string | null):
         [liveRegion]="false"
         (announce)="announce.emit($event)"
       />
-      <!-- PENDING RULING 2026-12-15: remove this line with the panel if declined. -->
+      <!-- Operator only. Ruled 2026-12-16: the composition panel is kept. -->
       <aec-admin-vendor-composition class="mt-6" [vendorId]="id" [query]="query()" />
     }
   `,

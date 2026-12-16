@@ -198,7 +198,7 @@ Rules that must hold:
 - AS714 Apple, AS22616 Zscaler, AS208323 Tor exits, mixed consumer networks and tier-1 transit are excluded on purpose.
 - `scripts/ops/backfill-page-view-bots.sql` must mirror the map. A spec fails CI on drift.
 - One label, one purpose (AECI-762). `bot_purpose` is `botPurposeOf(bot_name)`, stored at ingest: `index`, `training`, `assistant_fetch`, `preview` or `other`, and NULL when `is_bot = 0`. Datacenter labels read `other`, except the LinkedIn and Telegram link previewers, which read `preview`. A new `NAMED_BOTS` label needs a purpose, and a spec fails CI without one. The classifier does not read `bot_purpose`.
-- `AhrefsBot` and `SemrushBot` read `bot_purpose = 'other'` (Chris, 2026-12-15). They crawl for SEO-tool customers, so a vendor must not see them counted as search indexing. The classifier's own map still gives them `purpose_indexing` (see **Purpose** below). The two differ on purpose: that map is a rule input, and moving it would change reason codes and need a new version. `MJ12bot`, `DotBot` and `DataForSeoBot` still read `index` in both.
+- `AhrefsBot` and `SemrushBot` read `bot_purpose = 'other'` (Chris, 2026-12-15). They crawl for SEO-tool customers, so a vendor must not see them counted as search indexing. The classifier's own map still gives them `purpose_indexing` (see **Purpose** below). The two differ on purpose: that map is a rule input, and moving it would change reason codes and need a new version. `MJ12bot`, `DotBot` and `DataForSeoBot` read `bot_purpose = 'other'` too (Chris, 2026-12-16), and the bot-purpose backfill writes the same. The classifier map still gives all five `purpose_indexing`, for the same reason.
 - From `tc-2026.12.1`, `OAI-SearchBot (OpenAI)` and `ChatGPT-User (OpenAI)` replace `OpenAI`. `Perplexity-User` leaves `PerplexityBot`. `DuckAssistBot` leaves `DuckDuckBot`. `Meta-ExternalAgent (Meta)` and `Facebook (link preview)` replace `Meta`. `Claude-SearchBot (Anthropic)`, `MistralAI-User` and `CCBot (Common Crawl)` are new. Before, Claude-SearchBot and CCBot read `Other bot`, and MistralAI-User read as a person, because its user agent has no "bot" token.
 - `RETIRED_NAMED_BOT_LABELS` keeps `OpenAI` and `Meta` known to the classifier, so stored rows with them stay `ua_self_declared`. Six labels mixed purposes on stored rows (`LEGACY_MERGED_LABELS`): `OpenAI`, `Meta`, `PerplexityBot`, `ClaudeBot (Anthropic)`, `DuckDuckBot` and `Googlebot`. The one-time backfill in `scripts/ops/2026-12-page-view-bot-purpose-backfill/` leaves their `bot_purpose` NULL.
 
@@ -352,7 +352,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 |---|---|---|
 | `days_unclassified` | `info` | Some window days have no stored classes. Their views count unfiltered |
 | `search_console_not_connected` | `info` | Per-URL search data for an engine is not flowing |
-| `search_console_stale` | `warn` | An engine's last per-URL pull is older than 7 days |
+| `search_console_stale` | `warn` | An engine's last per-URL pull is older than `SEARCH_CONSOLE_STALE_DAYS` (8 days, ruled 2026-12-16) |
 | `pair_attribution_starts_at` | `info` | The window starts before integration-page views were attributed to both products (AECI-929) |
 | `small_group_suppressed` | `info` | A referrer-source or country cell is below the floor of 5 |
 | `partial_failure` | `warn` | One section's source failed. The rest of the report stands |
@@ -362,12 +362,12 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | Group | Named `bot_name` labels | Status |
 |---|---|---|
 | `search_indexing` | `Googlebot`, `Bingbot` | Ruled 2026-12-15 |
-| `ai_search_indexing` | `OAI-SearchBot (OpenAI)`, `Claude-SearchBot (Anthropic)`, `PerplexityBot` | Pending Chris's ruling of 2026-12-15, including whether this group exists or folds into Other |
-| `ai_training` | `GPTBot (OpenAI)`, `ClaudeBot (Anthropic)` | Pending Chris's ruling of 2026-12-15 |
-| `assistant_fetch` | `ChatGPT-User (OpenAI)`, `Claude-User (Anthropic)`, `Perplexity-User` | Pending Chris's ruling of 2026-12-15 |
+| `ai_search_indexing` | `OAI-SearchBot (OpenAI)`, `Claude-SearchBot (Anthropic)`, `PerplexityBot` | Ruled 2026-12-16: a fourth named group |
+| `ai_training` | `GPTBot (OpenAI)`, `ClaudeBot (Anthropic)` | Ruled 2026-12-16 |
+| `assistant_fetch` | `ChatGPT-User (OpenAI)`, `Claude-User (Anthropic)`, `Perplexity-User` | Ruled 2026-12-16 |
 | `other` | Every other label, and NULL | Always last |
 
-The list names fewer crawlers than either purpose map, on purpose. A stored `index` row from `Applebot` counts as Other. `AhrefsBot` and `SemrushBot` count as Other too. The retired merged labels `OpenAI` and `Meta` are not named, so their rows count as Other, which is the recommended default pending the same ruling. There is no preview or social group. `crawl-display-groups.spec.ts` fails when a listed label is not one `bot-classification.ts` writes, so a label rename cannot silently drop a crawler into Other.
+The list names fewer crawlers than either purpose map, on purpose. A stored `index` row from `Applebot` counts as Other. `AhrefsBot`, `SemrushBot`, `MJ12bot`, `DotBot` and `DataForSeoBot` count as Other too. The retired merged labels `OpenAI` and `Meta` are not named, so their rows count as Other (ruled 2026-12-16). There is no preview or social group (ruled 2026-12-16). `crawl-display-groups.spec.ts` fails when a listed label is not one `bot-classification.ts` writes, so a label rename cannot silently drop a crawler into Other.
 
 **As-built 2026-12-03 (AECI-2364).** The 05:00 digest no longer prints the class lines, the top
 products and sources tables or the three Unresolved lists, so the "Digest" rows above describe the

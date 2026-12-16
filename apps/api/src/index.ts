@@ -1371,7 +1371,7 @@ authAdmin.get(
   requireAdmin(),
   createAdminVendorPerformanceExportHandler(),
 );
-// Operator only, PENDING RULING 2026-12-15: what the counted views are made of.
+// Operator only, ruled 2026-12-16 (kept): what the counted views are made of.
 authAdmin.get(
   '/api/admin/vendors/:id/performance/composition',
   requireAdmin(),

@@ -4160,12 +4160,12 @@ accepted nothing". Plus the shared 401/403. Handler:
 
 #### `GET /api/admin/vendors/:id/performance` and its four siblings (AECI-940)
 
-**Built: all five.** `/composition` is a proposal, PENDING RULING 2026-12-15, with no panel
-reading it yet. The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
+**Built: all five.** `/composition` is kept (ruled 2026-12-16), and the admin Insights tab
+reads it. The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
 and its zod-free constants are in `vendor-performance-rules.ts`. The one reader is
 `apps/api/src/lib/vendor-performance.ts`; the handlers are
 `apps/api/src/routes/admin-vendor-performance.ts`. Semantics: `VENDOR_PERFORMANCE_SPEC.md` §2 and §4, with the §1.1
-rulings of 2026-12-10 and 2026-12-15. The vendor twins under `/api/vendor/performance` wait for
+rulings of 2026-12-10, 2026-12-15 and 2026-12-16. The vendor twins under `/api/vendor/performance` wait for
 the handoff (AECI-2499). They take the same queries and return the same payloads with
 `floor_mode: 'vendor'`.
 
@@ -4205,13 +4205,15 @@ hidden cell follows them as `{ key, count: null }`, ordered by key with `compare
 carries no flag and no position by size, so a vendor cannot tell a floored cell from a
 complementary one.
 
-The rule is `planSuppression` in `vendor-performance-rules.ts`, a default pending Chris's ruling
-(`SECONDARY_SUPPRESSION`, `MIN_HIDDEN_CELLS`, `MIN_HIDDEN_SUM`). The floored cells are hidden. Then
-the smallest shown cells join them, one at a time, until at least 2 cells are hidden and they sum
-to at least 10. If that would hide every cell, the table is withheld as `small_sample`. A vendor
-can know the hidden sum, because a headline can equal the table's sum. With at least two hidden
-cells summing to 10 or more, under a smallest shown cell of 5 or more, no hidden cell has only one
-possible value. The rules spec checks that over every small table. The schema refuses a vendor
+The rule is `planSuppression` in `vendor-performance-rules.ts`, ruled 2026-12-16 (rule N:
+`SECONDARY_SUPPRESSION`, `MIN_HIDDEN_CELLS` 2, `MIN_HIDDEN_SUM` = `SMALL_GROUP_FLOOR`). The floored
+cells are hidden. Then the smallest shown cells join them, one at a time, until at least 2 cells
+are hidden and they sum to at least 5. If that would hide every cell, the table is withheld as
+`small_sample`. A vendor can know the hidden sum, because a headline can equal the table's sum.
+A hidden cell is then pinned to one value only when every hidden cell is 1 (the sum equals the
+number hidden). Otherwise it keeps two or more possible values, and a value below 5 is always
+among them, so the vendor learns no more than "fewer than 5". The rules spec checks that over
+every table of up to six small cells (`VENDOR_PERFORMANCE_SPEC.md` §2.4). The schema refuses a vendor
 response with a flag or a count on a hidden cell, a hidden cell before a shown one, hidden cells
 out of key order, or one hidden cell. It refuses an operator response whose marked cells fail the
 rule unless `small_sample` is set.
@@ -4222,9 +4224,12 @@ exists, `measurement.outbound_clicks` is `not_collected`, `totals.outbound_click
 `{ unavailable: 'not_collected' }`, and every other click figure is `null`. While a product is
 picked, `totals.profile_views` is `{ not_applicable: true }` and each day's `profile_views` is
 `null`. A section whose source failed is `{ unavailable: 'failed' }`, beside a `partial_failure`
-note. A breakdown with fewer than `SMALL_SAMPLE_VIEWS` (20) rows is
-`{ unavailable: 'small_sample', rows }`. Each search engine is its figures or
-`{ unavailable: 'not_connected' | 'failed' }`. Stale figures carry `stale: true`.
+note. A withheld vendor breakdown is `{ unavailable: 'small_sample', rows, cause }`. `cause` is
+`too_few_views` below `SMALL_SAMPLE_VIEWS` (20, ruled 2026-12-16 for now), else
+`protects_small_groups`. An operator table flagged `small_sample: true` carries the same value as
+`withheld_cause`. Each search engine is its figures or
+`{ unavailable: 'not_connected' | 'failed' }`. Stale figures carry `stale: true`: the last pull is older than `SEARCH_CONSOLE_STALE_DAYS` (8,
+ruled 2026-12-16).
 
 As built: `measurement.started_at` is the oldest day `page_views` still holds, the same for
 every vendor. `measurement.earliest_available_day` is the later of it and the retention's oldest
@@ -4245,11 +4250,11 @@ without a product its total equals `totals.profile_views + product_views + pair_
 the §2.4 subtraction case, and the complementary cell closes it. `sources` counts counted
 arrivals only (`navigation` is not `spa`), because an SPA hop's same-origin referrer reads as
 Direct. A row with no stored source or country is the cell `unknown`. A table is withheld from a
-vendor as `{ unavailable: 'small_sample', rows }` when the window has fewer than
-`SMALL_SAMPLE_VIEWS` counted views, or when it has exactly one floored cell and no other cell to
-hide beside it. `rows` is then the window's counted views, a figure the vendor already sees. The
-operator gets the same table with exact counts and `small_sample: true` (a default pending Chris's
-ruling).
+vendor as `{ unavailable: 'small_sample', rows, cause }` when the window has fewer than
+`SMALL_SAMPLE_VIEWS` counted views (`too_few_views`), or when `planSuppression` would hide every
+cell (`protects_small_groups`). `rows` is then the window's counted views, a figure the vendor
+already sees. The operator gets the same table with exact counts, `small_sample: true` and
+`withheld_cause`.
 
 **In-app navigation (ruled 2026-12-16).** `product_views` and `profile_views` count in-app (SPA)
 views as well as arrivals. The browser beacon sends only the route, which is the concrete path, and
@@ -4271,10 +4276,14 @@ views. Each "Show 25 more" asks the table endpoint for `offset` = rows held and 
 | `limit` | 1 to 100. Default 25 |
 | `q` | A name search, 1 to 100 characters after trimming. A pair matches when either product does |
 | `zero` | `exclude` (default) lists rows with activity. `only` lists rows without |
+| `unlisted` | `exclude` (default) lists only what the public site shows. `include` adds the rows off the public site that had activity |
 
-A page is `{ rows, total, zero_activity, offset, limit }`. `total` counts rows with activity that
-match `q`, for the heading's "10 of 100". `zero_activity` counts rows without activity that match
-`q`, for the folded line. A row has no activity when its view and click counts are all zero.
+A page is `{ floor_mode, rows, total, zero_activity, unlisted, offset, limit }`. `floor_mode` is
+the report's. `total` counts rows with activity that match `q`, for the heading's "10 of 100",
+with the unlisted ones only under `unlisted=include`. `zero_activity` counts listed rows without
+activity that match `q`, for the folded line. `unlisted` counts the rows off the public site with
+activity that match `q`, for "Show N not on the public site". A row has no activity when its view
+and click counts are all zero (ruled 2026-12-16).
 Crawls do not count as activity. Sorting runs in memory over the whole list, because the counts
 are computed per request. A name sort uses `compareText` from `@aeci/shared/text-sort`, the
 in-memory twin of `textAsc` / `textDesc`. A pair's name is its two product names A to Z
@@ -4292,13 +4301,22 @@ exists, with `via` the connector, and null otherwise. The reader does not comput
 `buildable` yet. A pair-page view with only one product resolved counts in the totals and the
 product's `pair_views`, and has no Integrations row.
 
-**Only what the public site shows (PENDING RULING 2026-12-15).** A pair is not listed when it has
-a catalog edge that fails the public pair page's live test (`liveIntegrationOn`,
+**Only what the public site shows (ruled 2026-12-16, P and Q).** By default a pair is not listed
+when it has a catalog edge that fails the public pair page's live test (`liveIntegrationOn`,
 `liveEvidencedPairOn`) and no edge that passes it: retired, vetoed by an endpoint vendor, or
-touching a hidden product as an endpoint or connector. A pair with a hidden product is never
-listed. A hidden owned product has no Products row, is not in `scope.products`, and as the
-`product` filter it is a 404. The views of all of these still count in the totals, so the rows can
-sum to less. `total`, `zero_activity`, the CSV and the suggestions all leave them out.
+touching a hidden product as an endpoint or connector. A hidden owned product is not in
+`scope.products`, and as the `product` filter it is a 404. The views of all of these still count
+in the totals, so the rows can sum to less. `zero_activity`, the summary's first pages and the
+suggestions never list them.
+
+With `unlisted=include` the table endpoints list those with activity, each carrying `unlisted`.
+An operator row's `unlisted` is `{ reasons }`, one or more of `retired`, `vetoed`,
+`product_hidden`. A vendor row's is `{}`. Its `relation` is `{ tier: null, via: null }`. The
+vendor-mode boundary: a vendor gets a row only when every cause is its own (an integration it
+built and retired, a pair only it vetoed, its own hidden product). A row hidden by another party
+is left out of its rows and its `unlisted` count. The schema refuses a vendor row with
+`reasons`, an operator unlisted row without them, a page whose `floor_mode` differs from the
+report's, and an unlisted row in the summary.
 
 **Why offset and limit, not `PageQuerySchema`.** This is the second ruled exception to §3.1. The
 page shows rows 1 to 10, then 11 to 35, then 36 to 60. Those boundaries are not pages of one fixed
@@ -4336,7 +4354,9 @@ operator.
 
 **Suggestions.** `PerformanceSuggestionSchema`, a union on `kind`. The three rules of
 `VENDOR_PERFORMANCE_SPEC.md` §5.2 item 6, from `apps/api/src/lib/vendor-performance-suggestions.ts`.
-Every threshold is a constant in `vendor-performance-rules.ts`, PENDING RULING 2026-12-15.
+Every threshold is a constant in `vendor-performance-rules.ts`. The view thresholds are ruled
+2026-12-16 at 5, for now. `SUGGEST_MIN_MECHANISM_CLICKS` and the kind order are PENDING RULING
+2026-12-15.
 
 | `kind` | Fields | Fires when |
 |---|---|---|
@@ -4356,8 +4376,10 @@ it as plain text. A failed read leaves `suggestions: []` beside a `partial_failu
 lowercase letters, digits and dashes in the name. `Cache-Control: private, no-store`,
 `X-Content-Type-Options: nosniff`. Errors are the summary's: 400, 404. It is written from the
 summary's own read (`readPerformanceReport`), so its numbers equal the JSON for the same query.
-Never paged: every product and pair, rows with no activity included. One header row, then rows of
-eight columns:
+Never paged: every product and pair, rows with no activity included. It takes `unlisted` as the
+tables do. With `include`, each row off the public site is preceded by a `public_site` row marked
+`not_listed` (operator `not_listed:<reasons>`), and the `unlisted_rows` about row says
+`included`. One header row, then rows of eight columns:
 
 | Column | Holds |
 |---|---|
@@ -4368,7 +4390,7 @@ eight columns:
 | `key` | The product id, `pair_key`, crawl group, source, country or engine |
 | `label` | A name, a message, a definition, or an `about` value |
 | `value` | The count. Empty when the report has no figure |
-| `marker` | Why `value` is empty, or the floor marker: `before_measurement`, `degraded`, `not_collected`, `not_applicable`, `not_measured`, `failed`, `hidden`, `withheld_small_sample`, `below_floor`, `complementary`, `stale` |
+| `marker` | Why `value` is empty, or the floor marker: `before_measurement`, `degraded`, `not_collected`, `not_applicable`, `not_measured`, `failed`, `hidden`, `withheld_small_sample` (too few views), `withheld_small_groups` (to protect small groups), `below_floor`, `complementary`, `stale`, `not_listed` |
 
 The `about`, `note` and `definition` rows come first, so the file reads on its own. `daily` has
 one row per day per measure. A zero `value` is a measured zero. Cells go through `toCsv`
@@ -4377,7 +4399,7 @@ The vendor-mode file (`exportVendorPerformanceCsv` with `mode: 'vendor'`, for th
 the vendor payload: hidden cells empty and marked `hidden`, no source or country total, no
 `other_crawler` rows.
 
-**Composition (operator only, PENDING RULING 2026-12-15).**
+**Composition (operator only, kept, ruled 2026-12-16).**
 `VendorPerformanceCompositionResponseSchema`, current window only, the summary's query.
 
 | Field | Holds |

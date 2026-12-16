@@ -9,12 +9,24 @@ import {
   effect,
   inject,
   input,
+  output,
   untracked,
 } from '@angular/core';
 
-import { TABLE_STEP_ROWS, defaultTableDir } from '@aeci/shared/api/vendor-performance-rules';
+import type { UnlistedMark } from '@aeci/shared/api/vendor-performance';
+import {
+  TABLE_STEP_ROWS,
+  type UnlistedReason,
+  defaultTableDir,
+} from '@aeci/shared/api/vendor-performance-rules';
 
-import { PERF_FOOT, PERF_LINK_BUTTON, PERF_SEARCH_INPUT, PERF_TABLE } from './performance-classes';
+import {
+  PERF_FOOT,
+  PERF_LINK_BUTTON,
+  PERF_SEARCH_INPUT,
+  PERF_TABLE,
+  PERF_UNLISTED_BADGE,
+} from './performance-classes';
 import { type PerformanceChange, changeOf, formatCount } from './performance-format';
 import { PerformanceLive } from './performance-live';
 import {
@@ -52,11 +64,17 @@ export abstract class PerformanceTableBase<K extends PerformanceTableKind> {
   readonly clicksCollected = input(true);
   /** The window spans a classifier change: no change column comparison (§2.3 rule 10). */
   readonly seam = input(false);
+  /** Operator mode shows why an unlisted row is off the public site. */
+  readonly mode = input<'operator' | 'vendor'>('vendor');
+  /** The "not on the public site" toggle changed: the page asks the CSV to match. */
+  readonly unlistedShown = output<boolean>();
 
   protected readonly t = PERF_TABLE;
   protected readonly foot = PERF_FOOT;
   protected readonly linkButton = PERF_LINK_BUTTON;
   protected readonly searchInput = PERF_SEARCH_INPUT;
+  protected readonly unlistedBadge = PERF_UNLISTED_BADGE;
+  protected readonly notListedText = $localize`:@@performance.unlisted.mark:Not on the public site`;
 
   /** "Showing 35 of 100 products". */
   protected abstract showingText(shown: number, total: number): string;
@@ -100,6 +118,37 @@ export abstract class PerformanceTableBase<K extends PerformanceTableKind> {
         { injector: this.injector },
       );
     });
+  }
+
+  /** "Show 3 not on the public site", or "Hide the 3 not on the public site" while on. */
+  protected readonly unlistedToggleText = computed(() => {
+    const n = this.fmt(this.state.unlisted());
+    return this.state.showUnlisted()
+      ? $localize`:@@performance.unlisted.hide:Hide the ${n}:COUNT: not on the public site`
+      : $localize`:@@performance.unlisted.show:Show ${n}:COUNT: not on the public site`;
+  });
+
+  protected toggleUnlisted(): void {
+    const on = !this.state.showUnlisted();
+    this.state.setShowUnlisted(on);
+    this.unlistedShown.emit(on);
+  }
+
+  /** Operator mode only: why the row is off the public site. A vendor row has no reason. */
+  protected unlistedReasonText(mark: UnlistedMark | undefined): string | null {
+    if (this.mode() !== 'operator' || !mark || !('reasons' in mark)) return null;
+    return mark.reasons.map((r) => this.reasonLabel(r)).join(', ');
+  }
+
+  private reasonLabel(reason: UnlistedReason): string {
+    switch (reason) {
+      case 'retired':
+        return $localize`:@@performance.unlisted.retired:Retired`;
+      case 'vetoed':
+        return $localize`:@@performance.unlisted.vetoed:Vetoed`;
+      default:
+        return $localize`:@@performance.unlisted.productHidden:Product hidden`;
+    }
   }
 
   protected fmt(n: number): string {

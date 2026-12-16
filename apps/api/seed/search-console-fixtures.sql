@@ -22,8 +22,10 @@
 --   * The pull ledger has a day with zero rows (2026-11-04), which is the
 --     "zero impressions, but pulled" state, and nothing for 2026-11-05, which is
 --     "never pulled".
---   * The window ledger has the 2026-11-03 window with its two URL rows, and a
---     2026-10-27 window with zero rows: pulled, and Google named no query.
+--   * The window ledger has the 2026-10-31 window with its two URL rows, and a
+--     2026-10-24 window with zero rows: pulled, and Google named no query. Both are
+--     real window ends (every 7 days from 2026-08-01, `windowEndsThrough`), so the
+--     gap read counts them.
 --
 -- Idempotent: INSERT OR REPLACE on each table's primary key.
 -- =============================================================================
@@ -89,11 +91,11 @@ INSERT OR REPLACE INTO "search_console_query_windows"
    "named_impressions", "top_queries", "truncated", "product_id", "vendor_id",
    "pair_product_a_id", "pair_product_b_id", "fetched_at")
 VALUES
-  ('google', 'www.aecintegrations.com', 'https://www.aecintegrations.com/products/revit', '2026-11-03', '2026-10-07',
+  ('google', 'www.aecintegrations.com', 'https://www.aecintegrations.com/products/revit', '2026-10-31', '2026-10-04',
    23, 14, 310,
    '[{"query":"revit integrations","clicks":6,"impressions":88,"position":6.2},{"query":"revit procore sync","clicks":4,"impressions":61,"position":7.5},{"query":"revit api connectors","clicks":2,"impressions":40,"position":9.8},{"query":"bim software integrations","clicks":1,"impressions":72,"position":14.1},{"query":"revit to estimating software","clicks":1,"impressions":49,"position":11.0}]',
    0, (SELECT "id" FROM "products" WHERE "slug" = 'revit'), NULL, NULL, NULL, '2026-11-08T22:05:00.000Z'),
-  ('google', 'www.aecintegrations.com', 'https://www.aecintegrations.com/vendors/procore', '2026-11-03', '2026-10-07',
+  ('google', 'www.aecintegrations.com', 'https://www.aecintegrations.com/vendors/procore', '2026-10-31', '2026-10-04',
    4, 2, 51,
    '[{"query":"procore partners","clicks":2,"impressions":30,"position":10.4},{"query":"procore app marketplace alternatives","clicks":0,"impressions":21,"position":18.9}]',
    0, NULL, (SELECT "id" FROM "vendors" WHERE "slug" = 'procore'), NULL, NULL, '2026-11-08T22:05:00.000Z');
@@ -101,5 +103,5 @@ VALUES
 INSERT OR REPLACE INTO "search_console_window_pulls"
   ("engine", "host", "window_end", "window_start", "rows", "truncated", "fetched_at", "source")
 VALUES
-  ('google', 'www.aecintegrations.com', '2026-11-03', '2026-10-07', 2, 0, '2026-11-08T22:05:00.000Z', 'weekly'),
-  ('google', 'www.aecintegrations.com', '2026-10-27', '2026-09-30', 0, 0, '2026-11-08T22:05:00.000Z', 'weekly');
+  ('google', 'www.aecintegrations.com', '2026-10-31', '2026-10-04', 2, 0, '2026-11-08T22:05:00.000Z', 'weekly'),
+  ('google', 'www.aecintegrations.com', '2026-10-24', '2026-09-27', 0, 0, '2026-11-08T22:05:00.000Z', 'weekly');

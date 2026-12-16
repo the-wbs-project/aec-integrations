@@ -36,7 +36,7 @@ describe('CRAWL_DISPLAY_ALLOW_LIST', () => {
     expect(unknown).toEqual([]);
   });
 
-  it('names no retired merged label, so their stored rows count as Other', () => {
+  it('names no retired merged label, so their stored rows count as Other (ruled 2026-12-16, ruling L)', () => {
     for (const label of RETIRED_NAMED_BOT_LABELS) {
       expect(Object.hasOwn(CRAWL_DISPLAY_ALLOW_LIST, label)).toBe(false);
       expect(crawlDisplayGroupOf(label)).toBe('other');
@@ -58,6 +58,10 @@ describe('CRAWL_DISPLAY_ALLOW_LIST', () => {
     for (const label of [
       'AhrefsBot',
       'SemrushBot',
+      // Ruled 2026-12-16 (ruling K).
+      'MJ12bot',
+      'DotBot',
+      'DataForSeoBot',
       'Facebook (link preview)',
       'LinkedIn (link preview)',
       'Telegram (link preview)',
@@ -75,7 +79,7 @@ describe('CRAWL_DISPLAY_ALLOW_LIST', () => {
     expect(crawlDisplayGroupOf('Applebot')).toBe('other');
   });
 
-  it('puts the default AI lists in their proposed groups (PENDING RULING 2026-12-15)', () => {
+  it('puts the AI lists in their ruled groups (ruled 2026-12-16, ruling J)', () => {
     expect(crawlDisplayLabels('ai_training')).toEqual(['GPTBot (OpenAI)', 'ClaudeBot (Anthropic)']);
     expect(crawlDisplayLabels('assistant_fetch')).toEqual([
       'ChatGPT-User (OpenAI)',

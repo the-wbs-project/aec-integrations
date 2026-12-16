@@ -41,6 +41,11 @@ export const PERF_OPERATOR_BOX =
 export const PERF_MARK =
   'ms-2 inline-block rounded-mark border border-dashed border-(--text-secondary) px-1.5 text-t-12 font-semibold whitespace-nowrap text-(--text-primary)';
 
+/** The "Not on the public site" badge on an unlisted row, both modes. Solid, not the
+ *  operator's dashed marker, because a vendor sees it too. Text, never colour alone. */
+export const PERF_UNLISTED_BADGE =
+  'inline-block rounded-mark border border-(--border-strong) bg-(--surface-sunken) px-1.5 text-t-12 font-semibold whitespace-nowrap text-(--text-primary)';
+
 /** A loading block. */
 export const PERF_SKELETON = 'block rounded-mark bg-(--surface-sunken) motion-safe:animate-pulse';
 

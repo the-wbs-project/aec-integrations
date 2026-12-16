@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { AdminNoteCodeSchema } from './admin-panel';
 import {
   FlooredCellSchema,
+  PerformanceProductsPageSchema,
   VendorNoteCodeSchema,
   VendorPerformanceCompositionResponseSchema,
   VendorPerformancePairsQuerySchema,
@@ -26,6 +27,8 @@ import {
   defaultTableDir,
   isBelowFloor,
   MAX_WINDOW_DAYS,
+  MIN_HIDDEN_CELLS,
+  MIN_HIDDEN_SUM,
   planSuppression,
   SMALL_GROUP_FLOOR,
   TABLE_FIRST_ROWS,
@@ -90,8 +93,10 @@ function operatorResponse(): VendorPerformanceResponse {
           previous: null,
         },
       ],
+      floor_mode: 'operator',
       total: 1,
       zero_activity: 0,
+      unlisted: 0,
       offset: 0,
       limit: TABLE_FIRST_ROWS,
     },
@@ -109,8 +114,10 @@ function operatorResponse(): VendorPerformanceResponse {
           previous: null,
         },
       ],
+      floor_mode: 'operator',
       total: 1,
       zero_activity: 4,
+      unlisted: 2,
       offset: 0,
       limit: TABLE_FIRST_ROWS,
     },
@@ -133,7 +140,7 @@ function operatorResponse(): VendorPerformanceResponse {
       ],
       total: 30,
     },
-    countries: { unavailable: 'small_sample', rows: 12 },
+    countries: { unavailable: 'small_sample', rows: 12, cause: 'too_few_views' },
     search: { google: { unavailable: 'not_connected' }, bing: { unavailable: 'failed' } },
     suggestions: [
       {
@@ -157,6 +164,8 @@ function vendorResponse(): VendorPerformanceResponse {
   return {
     ...rest,
     floor_mode: 'vendor',
+    products: { ...rest.products, floor_mode: 'vendor' },
+    pairs: { ...rest.pairs, floor_mode: 'vendor' },
     sources: {
       // Hidden cells last, by key, with no flag.
       cells: [
@@ -300,14 +309,28 @@ describe('VendorPerformanceResponseSchema', () => {
       { key: 'chatgpt.com', count: 3, below_floor: true, complementary: false },
     ];
     expect(issues({ ...r, sources: { cells: one, total: 23 } })).toContain(rule);
-    // Two hidden cells summing to 9, under the 10 the rule asks for.
+    // Two hidden cells summing to one under MIN_HIDDEN_SUM (rule N, read, never hard-coded).
+    // Under the ruled sum (the floor) only floored cells can fall short: any complementary
+    // cell is at least the floor on its own.
+    const comp = MIN_HIDDEN_SUM - 3 - 1;
     const light = [
       { key: 'google', count: 20, below_floor: false, complementary: false },
-      { key: 'linkedin.com', count: 6, below_floor: false, complementary: true },
       { key: 'chatgpt.com', count: 3, below_floor: true, complementary: false },
+      { key: 'linkedin.com', count: comp, below_floor: isBelowFloor(comp), complementary: false },
     ];
-    expect(issues({ ...r, sources: { cells: light, total: 29 } })).toContain(rule);
-    expect(issues({ ...r, sources: { cells: light, total: 29, small_sample: true } })).toEqual([]);
+    const total = 23 + comp;
+    expect(issues({ ...r, sources: { cells: light, total } })).toContain(rule);
+    expect(
+      issues({
+        ...r,
+        sources: {
+          cells: light,
+          total,
+          small_sample: true,
+          withheld_cause: 'protects_small_groups',
+        },
+      }),
+    ).toEqual([]);
   });
 
   it('refuses a complementary cell with nothing to protect', () => {
@@ -401,7 +424,24 @@ describe('AECI-940 reader states', () => {
     expect(issues({ ...r, sources: lone })).toContain(
       'The cells a vendor would not see fail the suppression rule; the table is withheld from it',
     );
-    expect(issues({ ...r, sources: { ...lone, small_sample: true } })).toEqual([]);
+    expect(
+      issues({
+        ...r,
+        sources: { ...lone, small_sample: true, withheld_cause: 'protects_small_groups' },
+      }),
+    ).toEqual([]);
+    // The cause rides with the flag, never alone.
+    expect(issues({ ...r, sources: { ...lone, small_sample: true } }).length).toBeGreaterThan(0);
+  });
+
+  it('says why a table is withheld from a vendor, one cause per message', () => {
+    const v = vendorResponse();
+    for (const cause of ['too_few_views', 'protects_small_groups'] as const) {
+      expect(issues({ ...v, countries: { unavailable: 'small_sample', rows: 40, cause } })).toEqual(
+        [],
+      );
+    }
+    expect(issues({ ...v, countries: { unavailable: 'small_sample', rows: 40 } })).not.toEqual([]);
   });
 
   it('carries the in-app navigation seam to a vendor and refuses the retired code', () => {
@@ -429,9 +469,74 @@ describe('AECI-940 reader states', () => {
         sources: {
           cells: [{ key: 'google', count: 20, below_floor: false, complementary: false }],
           small_sample: true,
+          withheld_cause: 'too_few_views',
         },
       }),
     ).toContain('A vendor never sees a small-sample table; it is withheld');
+  });
+
+  // Ruled 2026-12-16, P and Q: the "not on the public site" toggle.
+  const unlistedRow = (unlisted: unknown) => ({
+    product: P2,
+    views: 4,
+    pair_views: 0,
+    outbound_clicks: null,
+    previous: null,
+    unlisted,
+  });
+  const page = (floor_mode: 'operator' | 'vendor', rows: unknown[]) => ({
+    floor_mode,
+    rows,
+    total: rows.length,
+    zero_activity: 0,
+    unlisted: rows.length,
+    offset: 0,
+    limit: 25,
+  });
+
+  it('carries the reason on an operator unlisted row and refuses it on a vendor row', () => {
+    const reasons = { reasons: ['product_hidden'] };
+    expect(
+      PerformanceProductsPageSchema.safeParse(page('operator', [unlistedRow(reasons)])).success,
+    ).toBe(true);
+    expect(PerformanceProductsPageSchema.safeParse(page('vendor', [unlistedRow({})])).success).toBe(
+      true,
+    );
+    // The leaking shape: a reason in a vendor page.
+    const leak = PerformanceProductsPageSchema.safeParse(page('vendor', [unlistedRow(reasons)]));
+    expect(leak.success).toBe(false);
+    expect(leak.error?.issues.map((i) => i.message)).toContain(
+      'A vendor row never carries the reason it is unlisted',
+    );
+    // An operator row must say why.
+    expect(
+      PerformanceProductsPageSchema.safeParse(page('operator', [unlistedRow({})])).success,
+    ).toBe(false);
+    // No other key, and no empty reason list.
+    expect(
+      PerformanceProductsPageSchema.safeParse(page('vendor', [unlistedRow({ by: 'aeci' })]))
+        .success,
+    ).toBe(false);
+    expect(
+      PerformanceProductsPageSchema.safeParse(page('operator', [unlistedRow({ reasons: [] })]))
+        .success,
+    ).toBe(false);
+    expect(
+      PerformanceProductsPageSchema.safeParse(
+        page('operator', [unlistedRow({ reasons: ['spam'] })]),
+      ).success,
+    ).toBe(false);
+  });
+
+  it('lists no unlisted row in the summary, and pins each table page to the report mode', () => {
+    const o = operatorResponse();
+    const marked = { ...o.products.rows[0]!, unlisted: { reasons: ['product_hidden'] } };
+    expect(issues({ ...o, products: { ...o.products, rows: [marked] } })).toContain(
+      'The summary lists no unlisted row',
+    );
+    expect(issues({ ...o, pairs: { ...o.pairs, floor_mode: 'vendor' } })).toContain(
+      'A table page carries the report floor mode',
+    );
   });
 
   it('fails the crawl totals exactly when the crawl section fails', () => {
@@ -503,7 +608,13 @@ describe('table queries', () => {
       offset: 0,
       limit: TABLE_STEP_ROWS,
       zero: 'exclude',
+      unlisted: 'exclude',
     });
+    // The toggle (ruled 2026-12-16): off unless asked, and only the two words.
+    expect(VendorPerformancePairsQuerySchema.parse({ unlisted: 'include' }).unlisted).toBe(
+      'include',
+    );
+    expect(VendorPerformancePairsQuerySchema.safeParse({ unlisted: 'all' }).success).toBe(false);
     const next = VendorPerformancePairsQuerySchema.parse({
       offset: '10',
       limit: '25',
@@ -526,7 +637,7 @@ describe('table queries', () => {
   });
 });
 
-describe('VendorPerformanceCompositionResponseSchema (PENDING RULING 2026-12-15)', () => {
+describe('VendorPerformanceCompositionResponseSchema (ruled 2026-12-16)', () => {
   function composition() {
     return {
       floor_mode: 'operator' as const,
@@ -649,13 +760,13 @@ describe('suggestions', () => {
 });
 
 /**
- * True when a vendor can work out a hidden cell. What it may know, at worst: the hidden
+ * The counts a vendor cannot rule out for one hidden cell. What it may know, at worst: the hidden
  * cells' count `k` and sum `sum` (a headline can equal the table's sum), that each
  * counts 1 to `max` (the smallest shown cell), and that at least one is below the
  * floor. Hidden cells carry no flag and sit in key order, so they are interchangeable:
  * one is pinned exactly when a single value fits any of them.
  */
-function derivable(k: number, sum: number, max: number): boolean {
+function possibleValues(k: number, sum: number, max: number): number[] {
   // fits(j, s, low): j cells in [1, max] sum to s, and `low` says one must be below 5.
   const memo = new Map<string, boolean>();
   const fits = (j: number, s: number, low: boolean): boolean => {
@@ -674,12 +785,20 @@ function derivable(k: number, sum: number, max: number): boolean {
   for (let v = 1; v <= Math.min(max, sum); v += 1) {
     if (fits(k - 1, sum - v, !isBelowFloor(v))) values.push(v);
   }
-  return values.length <= 1;
+  return values;
+}
+
+/** True when a vendor who knows `k`, `sum` and `max` can name one hidden cell's count. */
+function derivable(k: number, sum: number, max: number): boolean {
+  return possibleValues(k, sum, max).length <= 1;
 }
 
 describe('vendor-performance-rules', () => {
   it('holds the ruled and default values', () => {
     expect(SMALL_GROUP_FLOOR).toBe(5);
+    // Rule N, ruled 2026-12-16: the hidden sum is the floor itself.
+    expect(MIN_HIDDEN_CELLS).toBe(2);
+    expect(MIN_HIDDEN_SUM).toBe(SMALL_GROUP_FLOOR);
     expect(TABLE_FIRST_ROWS).toBe(10);
     expect(TABLE_STEP_ROWS).toBe(25);
     expect(MAX_WINDOW_DAYS).toBe(400);
@@ -693,39 +812,71 @@ describe('vendor-performance-rules', () => {
     expect(defaultTableDir('views')).toBe('desc');
   });
 
-  it('hides at least two cells summing to at least 10, adding the smallest shown cells', () => {
-    expect(planSuppression([100, 20, 8])).toEqual({
-      belowFloor: [],
-      complementary: [],
-      withhold: false,
-    });
-    // One floored cell: the smallest shown cells join it until the sum reaches 10.
-    expect(planSuppression([100, 20, 6, 5, 3])).toEqual({
-      belowFloor: [4],
-      complementary: [3, 2],
-      withhold: false,
-    });
-    // Two floored cells summing to 9: one more joins them.
-    expect(planSuppression([100, 5, 4, 4, 1])).toEqual({
-      belowFloor: [2, 3, 4],
-      complementary: [1],
-      withhold: false,
-    });
-    // Hiding enough hides everything: withheld.
-    expect(planSuppression([4, 3]).withhold).toBe(true);
-    expect(planSuppression([100, 1, 1]).withhold).toBe(true);
-  });
-
-  it('never leaves a vendor a hidden cell it can work out, over every small table', () => {
-    // Every descending table of up to four cells of 1..12, plus a large first cell.
+  /**
+   * The rule N thresholds (ruled 2026-12-16) live in `MIN_HIDDEN_CELLS` and
+   * `MIN_HIDDEN_SUM`, so this test reads the constants and checks the rule's shape over every small table:
+   * nothing hidden without a floored cell; else at least `MIN_HIDDEN_CELLS` hidden summing
+   * to at least `MIN_HIDDEN_SUM`, made of the floored cells plus the smallest shown cells,
+   * with no extra cell beyond the one that met both; else the table is withheld.
+   */
+  it('hides at least MIN_HIDDEN_CELLS cells summing to at least MIN_HIDDEN_SUM, adding the smallest shown cells', () => {
     const tables: number[][] = [];
     const grow = (t: number[]) => {
-      if (t.length > 0) tables.push([60, ...t]);
+      if (t.length > 0) tables.push([100, ...t]);
       if (t.length === 4) return;
       for (let n = 1; n <= (t.at(-1) ?? 12); n += 1) grow([...t, n]);
     };
     grow([]);
+    for (const counts of tables) {
+      const plan = planSuppression(counts);
+      const floored = counts.flatMap((n, i) => (isBelowFloor(n) ? [i] : []));
+      expect(plan.belowFloor).toEqual(floored);
+      if (floored.length === 0) {
+        expect(plan).toEqual({ belowFloor: [], complementary: [], withhold: false });
+        continue;
+      }
+      // Complementary cells are the smallest shown cells, smallest first.
+      const shownSmallestFirst = counts
+        .map((n, i) => [n, i] as const)
+        .filter(([n]) => !isBelowFloor(n))
+        .reverse()
+        .map(([, i]) => i);
+      expect(plan.complementary).toEqual(shownSmallestFirst.slice(0, plan.complementary.length));
+      const hidden = [...plan.belowFloor, ...plan.complementary];
+      const sum = hidden.reduce((a, i) => a + counts[i]!, 0);
+      const meets = hidden.length >= MIN_HIDDEN_CELLS && sum >= MIN_HIDDEN_SUM;
+      expect(plan.withhold).toBe(!meets || hidden.length === counts.length);
+      if (meets && plan.complementary.length > 0) {
+        // Minimal: without the last cell added, the thresholds were not yet met.
+        const before = hidden.slice(0, -1);
+        const beforeSum = before.reduce((a, i) => a + counts[i]!, 0);
+        expect(before.length >= MIN_HIDDEN_CELLS && beforeSum >= MIN_HIDDEN_SUM).toBe(false);
+      }
+    }
+    // Hiding enough hides everything: withheld.
+    expect(planSuppression([4, 3]).withhold).toBe(true);
+  });
+
+  /**
+   * Rule N, ruled 2026-12-16: at least MIN_HIDDEN_CELLS hidden, summing to at least the
+   * floor. Under the earlier sum of 10 this test asserted that no hidden cell was ever
+   * derivable. That was never true in general: k hidden cells of 1 summing to k pin every
+   * one of them, at ten cells under the old rule and at five under the new one. The old
+   * test only reached four small cells, so it never met the case. The property that
+   * holds, checked here over six small cells: a hidden count is pinned exactly when every
+   * hidden cell is 1, and a pinned or narrowed cell is always below the floor.
+   */
+  it('pins a hidden cell only when every hidden cell is 1, over every small table', () => {
+    // Every descending table of up to six cells of 1..12, plus a large first cell.
+    const tables: number[][] = [];
+    const grow = (t: number[]) => {
+      if (t.length > 0) tables.push([60, ...t]);
+      if (t.length === 6) return;
+      for (let n = 1; n <= (t.at(-1) ?? 12); n += 1) grow([...t, n]);
+    };
+    grow([]);
     let checked = 0;
+    let pinned = 0;
     for (const counts of tables) {
       const plan = planSuppression(counts);
       if (plan.withhold) continue;
@@ -733,15 +884,43 @@ describe('vendor-performance-rules', () => {
       if (hiddenIdx.length === 0) continue;
       const shown = counts.filter((_, i) => !hiddenIdx.includes(i));
       const sum = hiddenIdx.reduce((a, i) => a + counts[i]!, 0);
-      expect(derivable(hiddenIdx.length, sum, Math.min(...shown))).toBe(false);
+      const values = possibleValues(hiddenIdx.length, sum, Math.min(...shown));
+      expect(values.length === 1).toBe(sum === hiddenIdx.length);
+      // Whatever a vendor can narrow a hidden cell to, a value below the floor stays in it.
+      expect(values.some((v) => isBelowFloor(v))).toBe(true);
+      if (values.length === 1) {
+        expect(values).toEqual([1]);
+        pinned += 1;
+      }
       checked += 1;
     }
-    expect(checked).toBeGreaterThan(100);
-    // The check has teeth. {US 100, GB 1, DE 1} under the old rule hid two cells with a
-    // known sum of 2, so both are 1. {US 100, GB 2, DE 1} hid two cells summing to 3.
-    // The sum alone fits 1 and 2 either way round. The old position and flags leaked it.
+    expect(checked).toBeGreaterThan(1000);
+    // The all-ones case is reached: five cells of 1 hide five cells summing to 5.
+    expect(pinned).toBeGreaterThan(0);
+    expect(planSuppression([60, 1, 1, 1, 1, 1])).toEqual({
+      belowFloor: [1, 2, 3, 4, 5],
+      complementary: [],
+      withhold: false,
+    });
+    // The check has teeth. Two cells summing to 2 are both 1. Summing to 3, either is 1 or 2.
     expect(derivable(2, 2, 100)).toBe(true);
     expect(derivable(2, 3, 100)).toBe(false);
+  });
+
+  /** The four leak cases of the AECI-940 review, with their outputs under the ruled sum. */
+  it.each([
+    // Hidden sum 2 is under 5: the only other cell would join, so the table is withheld.
+    { counts: [100, 1, 1], plan: { belowFloor: [1, 2], complementary: [0], withhold: true } },
+    // Hidden sum 3 is under 5: the same.
+    { counts: [100, 2, 1], plan: { belowFloor: [1, 2], complementary: [0], withhold: true } },
+    // One floored cell: FR 5 joins it, summing to 6. US shown.
+    { counts: [100, 5, 1], plan: { belowFloor: [2], complementary: [1], withhold: false } },
+    // GB 2 plus one FR or CA 5, summing to 7. US and the other 5 shown.
+    { counts: [100, 5, 5, 2], plan: { belowFloor: [3], complementary: [2], withhold: false } },
+    // {US 40, CA 3, GB 2, IN 1}: three floored cells summing to 6. US shown.
+    { counts: [40, 3, 2, 1], plan: { belowFloor: [1, 2, 3], complementary: [], withhold: false } },
+  ])('plans $counts under the ruled sum', ({ counts, plan }) => {
+    expect(planSuppression(counts)).toEqual(plan);
   });
 
   it('stays zod-free, so the lazy Performance route never loads zod', () => {
