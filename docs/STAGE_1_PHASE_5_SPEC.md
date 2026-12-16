@@ -140,7 +140,7 @@ Per `STAGE_1_SPEC.md` §22.2. On submit, score the body via **Anthropic Claude**
 > **2026-10-29 — AECI-1258 removed `verified_work_email` and the "Verified reviewer" label.** No
 > code ever set the flag, so the label never rendered on production. The field below is gone from
 > `PublicReviewSchema`, the admin review and `schema.ts`. Public reviews carry no reviewer name at
-> all. `API_CONTRACTS.md` holds the current shape.
+> all. `API_CONTRACTS.md` holds the current shape. AECI-1533 dropped the column from D1 in `0157`.
 
 **New endpoint (API_CONTRACTS gap filled by Phase 5.1).** Returns approved reviews only, paginated, newest-first, with no PII (no reviewer email; `display_name` or "Verified reviewer"). The `ProductDetail` payload additionally embeds the **summary** (`review_count`, `rating_overall_avg`, `rating_onboarding_avg` from the denormalized columns) + the first page for SSR. Shape (to be added to `API_CONTRACTS.md`):
 

@@ -166,8 +166,8 @@ export const vendors = sqliteTable(
     verified: integer('verified', { mode: 'boolean' }).notNull().default(false),
     promotionStatus: text('promotion_status').notNull().default('pending'),
     // AECI-533 stopped declaring the review app's curation columns here: `source_url`,
-    // `admin_notes` and the five `vqs_*` scores. They still exist in D1 until AECI-1660
-    // drops them (`docs/migrations.md` §3.2). Nothing in the app read them.
+    // `admin_notes` and the five `vqs_*` scores (`0111`). AECI-1660 dropped them from D1
+    // (`0156`). Nothing in the app read them.
 
     lastReviewedAt: lastReviewedAt(),
     maintainedBy: maintainedBy(),
@@ -373,8 +373,8 @@ export const products = sqliteTable(
     // AECI-533 stopped declaring nine review-app curation columns on this table:
     // `tool_integration_check_notes`, `research_notes`, `priority_score`,
     // `score_computed_at`, `search_volume_monthly`, `search_checked_at`,
-    // `reddit_mentions_24mo`, `reddit_checked_at` and `admin_notes`. They still exist in
-    // D1 until AECI-1660 drops them (`docs/migrations.md` §3.2). The two below stay
+    // `reddit_mentions_24mo`, `reddit_checked_at` and `admin_notes` (`0111`). AECI-1660
+    // dropped them from D1 (`0156`). The two below stay
     // because each carries a CHECK (and `priority_tier` an index), so dropping either
     // forces a `products` recreate that cascades into its children (§3.3a).
     priorityTier: text('priority_tier'),
