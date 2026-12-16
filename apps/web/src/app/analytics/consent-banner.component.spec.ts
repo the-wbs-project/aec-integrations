@@ -10,7 +10,7 @@ import { Router, provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConsentService, type ConsentState } from './consent';
-import { ConsentBanner, bannerHeldOn, fontsSettled } from './consent-banner';
+import { ConsentBanner, bannerHeldOn, fontsSettled, keepClearOfBanner } from './consent-banner';
 
 @Component({ template: '' })
 class Blank {}
@@ -153,6 +153,75 @@ describe('ConsentBanner', () => {
       await hydrate(fixture);
       fixture.destroy();
       expect(root.hasAttribute('data-consent-reserve')).toBe(false);
+    });
+
+    // AECI-1819: Chrome skips the margin when the focused control is already in the
+    // viewport, or when a blurred field's error pushes it down after the focus scroll.
+    describe('keepClearOfBanner', () => {
+      let host: HTMLElement;
+      beforeEach(() => {
+        host = document.createElement('div');
+        document.body.appendChild(host);
+      });
+      afterEach(() => host.remove());
+
+      function focusable(parent: HTMLElement = host): HTMLInputElement {
+        const input = document.createElement('input');
+        input.scrollIntoView = vi.fn();
+        parent.appendChild(input);
+        input.focus();
+        return input;
+      }
+
+      it('asks for the nearest scroll on the focused control', () => {
+        const input = focusable();
+        keepClearOfBanner(input, document);
+        expect(input.scrollIntoView).toHaveBeenCalledWith({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: 'instant',
+        });
+      });
+
+      it('leaves a control that no longer has focus alone', () => {
+        const input = focusable();
+        input.blur();
+        keepClearOfBanner(input, document);
+        expect(input.scrollIntoView).not.toHaveBeenCalled();
+      });
+
+      it('leaves a modal, the CDK overlay and the banner itself alone', () => {
+        for (const wrap of [
+          '[aria-modal="true"]',
+          '.cdk-overlay-container',
+          'aec-consent-banner',
+        ]) {
+          const box =
+            wrap === 'aec-consent-banner'
+              ? document.createElement('aec-consent-banner')
+              : document.createElement('div');
+          if (wrap === '[aria-modal="true"]') box.setAttribute('aria-modal', 'true');
+          if (wrap === '.cdk-overlay-container') box.className = 'cdk-overlay-container';
+          host.appendChild(box);
+          const input = focusable(box);
+          keepClearOfBanner(input, document);
+          expect(input.scrollIntoView, wrap).not.toHaveBeenCalled();
+        }
+      });
+
+      it('runs on focus while the banner shows, and not once the visitor decides', async () => {
+        withLayout();
+        const { fixture, el } = create('unknown');
+        await hydrate(fixture);
+        const first = focusable();
+        expect(first.scrollIntoView).toHaveBeenCalled();
+
+        (el.querySelector('#consent-accept') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const second = focusable();
+        expect(second.scrollIntoView).not.toHaveBeenCalled();
+      });
     });
   });
 

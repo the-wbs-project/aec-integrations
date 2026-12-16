@@ -2702,10 +2702,15 @@ aec-section-nav
 }
 
 /* The in-text link recipe (DESIGN.md "The Link Treatment Rule"): the base
-   layer's Forest and hover colours, a permanent underline at a 2px offset. */
+   layer's Forest and hover colours, a permanent underline at a 2px offset.
+   A link whose text is an address has no space to wrap at, so it may break
+   anywhere rather than push the page sideways at 320px with text spacing on
+   (AECI-1819, WCAG 1.4.10 and 1.4.12; `/legal/privacy` had a 22px overflow). It
+   only breaks when the line would otherwise overflow. */
 .aec-prose a {
   text-decoration: underline;
   text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .aec-prose strong {

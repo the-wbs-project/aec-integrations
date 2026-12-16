@@ -561,7 +561,8 @@ level. No page scrolls sideways at 390 or at 320 with default spacing. Every Tab
 cycle with no trap and no focus on a hidden element.
 
 Five new findings are moderate or minor. None is an axe error or `serious` violation. They are in
-§14.3. Nothing was fixed in this change.
+§14.3. Nothing was fixed in the change that recorded them. A second change the same day fixed
+G1, G2 and G3. G4 and G5 stay open.
 
 ### 14.2 Coverage, per surface
 
@@ -608,13 +609,13 @@ Patterns, all by keyboard alone:
 | Form errors | `/auth/login` and list-your-product move focus to the first bad field. Each bad field is `aria-invalid` with a described error. list-your-product shows seven at once. Continue stays enabled. |
 | Sent states | "Check your email" takes focus on its heading. |
 
-### 14.3 Open findings (moderate and minor)
+### 14.3 Findings (moderate and minor)
 
 | # | Surface | Finding | Why it matters | What to do |
 |---|---|---|---|---|
-| **G1** | list-your-product, first visit, 390 and 320 | The consent banner covers the bottom of the focused field. At 390, the LinkedIn, legal name and country fields end 5px under the banner. At 320, four fields end 3 to 5px under it, and the country button 26px of its 44px. Two runs gave the same pixels, and the page was still after 400ms. Run 1 once saw the Back button fully hidden at 320. Runs 2 and 3 did not repeat it. | 2.4.11 (AA) still passes, because no control is fully hidden. 2.4.12 (AAA) fails. Gate 1's R1 fix measured 0 partly hidden stops, so the margin has drifted. | Find why the margin does not hold on these fields. The reserve is the banner region's full height, padding included, so `scroll-margin-bottom` should clear it. The cause is not found yet. Then add a partly-hidden case at 320 to the R1 guard in `e2e/accessibility.spec.ts`. |
-| **G2** | `/contact` at 320 with text spacing | The page is 8px wider than the screen. The source is the two contact cards ("Email us", "Corrections to a listing"). | 1.4.10 and 1.4.12 (AA) at the 400% zoom width. | Let the card text wrap, for example `min-w-0` on the cards' flex column. |
-| **G3** | `/legal/privacy` at 320 with text spacing | The page is 22px wider than the screen. The source is the link text `myaccount.google.com/permissions`, which cannot break. | 1.4.10 and 1.4.12 (AA). | A style fix, `overflow-wrap: anywhere` on prose links, changes layout only. It still touches a legal page, so it waits for the owner. No legal text was changed here. |
+| **G1** | list-your-product, first visit, 390 and 320 | The consent banner covers the bottom of the focused field. At 390, the LinkedIn, legal name and country fields end 5px under the banner. At 320, four fields end 3 to 5px under it, and the country button 26px of its 44px. Two runs gave the same pixels, and the page was still after 400ms. Run 1 once saw the Back button fully hidden at 320. Runs 2 and 3 did not repeat it. | 2.4.11 (AA) still passes, because no control is fully hidden. 2.4.12 (AAA) fails. Gate 1's R1 fix measured 0 partly hidden stops, so the margin has drifted. | **Fixed 2026-12-16.** The cause: Tab scrolls the next field clear, then the field just left shows its "required" error above it and pushes it down. Chrome also skips the margin when the field is already in view. The banner now asks for the nearest scroll on focus, and again after that render (`keepClearOfBanner` in `consent-banner.ts`). `e2e/accessibility.spec.ts` checks every form stop at 390 and 320 for partial cover. |
+| **G2** | `/contact` at 320 with text spacing | The page is 8px wider than the screen. The source is the two contact cards ("Email us", "Corrections to a listing"). | 1.4.10 and 1.4.12 (AA) at the 400% zoom width. | **Fixed 2026-12-16.** The cards take `min-w-0`, the email address may break anywhere, and the card titles may break a long word. `e2e/accessibility.spec.ts` checks the page at 320 with text spacing. |
+| **G3** | `/legal/privacy` at 320 with text spacing | The page is 22px wider than the screen. The source is the link text `myaccount.google.com/permissions`, which cannot break. | 1.4.10 and 1.4.12 (AA). | **Fixed 2026-12-16, by style only.** `.aec-prose a` in `styles.css` now takes `overflow-wrap: anywhere`, so a link address breaks when the line would overflow. The owner approved the fix. No legal text or legal content file changed. `e2e/accessibility.spec.ts` checks the page at 320 with text spacing. |
 | **G4** | `/products` sort popup | Alt+ArrowDown does not open the combobox. Enter, Space and ArrowDown do. | The ARIA combobox pattern lists Alt+ArrowDown. Some screen-reader users expect it. No WCAG failure. | Add the key in the same handler. Minor. |
 | **G5** | `/products` at 320 | Product names end in an ellipsis: 52 at default spacing, 86 with text spacing. Product summaries clamp to two lines. | The P2 class. The full name is on the product page, one link away. | The same decision as P2. |
 
