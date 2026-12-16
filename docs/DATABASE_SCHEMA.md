@@ -226,7 +226,6 @@ create table vendors (
   facebook_url text,
   instagram_url text,
   youtube_url text,
-  crunchbase_url text,  -- retired (AECI-2513): undeclared in schema.ts since 0155; the DROP is phase two
   wiki_url text,
   github_org text,
   phone_number text,
@@ -240,9 +239,10 @@ create table vendors (
   -- Operational
   verified boolean not null default false, -- DENORMALIZED MIRROR of licenses (§8.6c). true IFF a live license exists on any of the vendor's billing accounts (reconcileVerifiedMirror in apps/api/src/lib/license.ts; the admin license grant and revoke are the only routes that move it). It mirrored vendor_entitlements (§8.6) until AECI-1375 (2026-10-17) retired the last route that wrote that table; migration 0082 dropped the table (AECI-1358, 2026-10-17). Enforced by an ESLint sole-writer rule + the daily license_mirror_drift check (entitlement_mirror_drift retired 2026-10-17, AECI-1375). No route handler writes it; promote cannot (AECI-520). See STAGE_2_PAID_TIERS_SPEC §2.1.
   promotion_status text not null default 'pending' check (promotion_status in ('pending', 'ready', 'promoted', 'retracted', 'rejected')),
-  -- AECI-533 (0111, no-op): source_url, admin_notes and the five vqs_* score columns are
-  -- no longer declared in schema.ts. They are review-app curation data that nothing here
-  -- read. They stay physically in D1 until AECI-1660 drops them (docs/migrations.md §3.2).
+  -- Dropped: source_url, admin_notes and the five vqs_* score columns, review-app curation
+  -- data that nothing here read (AECI-533 undeclared them in 0111; AECI-1660 dropped them in
+  -- 0156). crunchbase_url likewise (AECI-2513 undeclared it in 0155; AECI-2516 dropped it in
+  -- 0158). docs/migrations.md §3.2.
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -361,11 +361,11 @@ create table products (
   priority_tier text check (priority_tier in ('tier_1', 'tier_2', 'tier_3', 'tier_4', 'tier_5')),
   google_trends_index integer check (google_trends_index between 0 and 100),
 
-  -- AECI-533 (0111, no-op): tool_integration_check_notes, research_notes, priority_score,
+  -- Dropped: tool_integration_check_notes, research_notes, priority_score,
   -- score_computed_at, search_volume_monthly, search_checked_at, reddit_mentions_24mo,
-  -- reddit_checked_at and admin_notes are no longer declared in schema.ts. Promote
-  -- accepts and ignores the matching payload fields. They stay physically in D1 until
-  -- AECI-1660 drops them (docs/migrations.md §3.2).
+  -- reddit_checked_at and admin_notes (AECI-533 undeclared them in 0111; AECI-1660 dropped
+  -- them in 0156). Promote accepts and ignores the matching payload fields
+  -- (docs/migrations.md §3.2).
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -1607,11 +1607,10 @@ create table reviews (
   withdrawn_at timestamptz, -- AECI-2339: set with status = 'withdrawn'; the vendor `reviews` cursor reads it, and /account shows the date
   withdrawal_note text,     -- AECI-2339: required on withdraw. The operator's internal record of the request. Admin-only: never on /account or any vendor read
 
-  -- verified_work_email: no code ever set it, so its "Verified reviewer" label never
-  -- rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
-  -- (0096 is a no-op). The physical DROP COLUMN (AECI-1533) has NOT shipped: the
-  -- column is still in the live table, `integer DEFAULT false NOT NULL`. The 0109
-  -- recreate carries it verbatim so its drop stays AECI-1533's own change.
+  -- verified_work_email (dropped): no code ever set it, so its "Verified reviewer" label
+  -- never rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
+  -- (0096 is a no-op). The 0109 and 0146 recreates carried it verbatim, and AECI-1533
+  -- dropped it with a plain DROP COLUMN in 0157.
 
   -- Localization
   locale text not null default 'en-US',
@@ -4511,9 +4510,9 @@ create table page_views (
   -- weekly (POST_LAUNCH_MONITORING.md §3b).
   is_bot integer,  -- 1 = bot/crawler, 0 = human, null = unclassified (treated as human)
   bot_name text,   -- crawler name ("Googlebot") or datacenter org ("Datacenter (AWS)"); null for humans
-  -- AECI-762, migration 0156. What the crawler fetched the page for: index | training |
+  -- AECI-762, migration 0159. What the crawler fetched the page for: index | training |
   -- assistant_fetch | preview | other. botPurposeOf(bot_name) at ingest; null when
-  -- is_bot = 0. Rows before 0156 are null until the one-time backfill
+  -- is_bot = 0. Rows before 0159 are null until the one-time backfill
   -- (scripts/ops/2026-12-page-view-bot-purpose-backfill/), which leaves the six labels
   -- that mixed purposes (LEGACY_MERGED_LABELS) null for good. No CHECK, no index.
   bot_purpose text,
@@ -4772,7 +4771,7 @@ create index page_views_crawl_path_idx
 
 **Migration `0014` is the repo's first table recreate** — every `ALTER` before it is an `ADD`. SQLite refuses `DROP COLUMN` on a column carrying an index **or** a `FOREIGN KEY` clause, and `user_id` had both (`page_views_user_idx` + the FK to `profiles`), so the drop is a `__new_page_views` copy-and-rename; `session_id` and `profile_role` ride along in it for free. Two things about that file are load-bearing: the copy lists `id` explicitly, so the autoincrement PK survives (the Activity feed paginates on `(created_at DESC, id DESC)` and would repeat or skip rows otherwise), and drizzle-kit's emitted `PRAGMA foreign_keys=OFF` was **hand-replaced with `PRAGMA defer_foreign_keys = true`**, which is the lever D1 supports. Regenerating that migration reintroduces the wrong pragma. See `docs/migrations.md`.
 
-**Migration `0156` (AECI-762) is one plain `ADD`**: `bot_purpose`. No CHECK and no index, so drizzle-kit emits no table recreate. The column flows to the R2 archive unchanged, because the archive writer reads `SELECT *`. `page_view_product_daily` (§9.18) does not carry it. `VENDOR_PERFORMANCE_SPEC.md` §3.5 records why. `AhrefsBot` and `SemrushBot` store `other`, not `index` (Chris, 2026-12-15). The traffic classifier still maps them to `purpose_indexing`, so the two may disagree for those labels (`BOT_TRAFFIC_CLASSIFICATION.md` §2.2).
+**Migration `0159` (AECI-762) is one plain `ADD`**: `bot_purpose`. No CHECK and no index, so drizzle-kit emits no table recreate. The column flows to the R2 archive unchanged, because the archive writer reads `SELECT *`. `page_view_product_daily` (§9.18) does not carry it. `VENDOR_PERFORMANCE_SPEC.md` §3.5 records why. `AhrefsBot` and `SemrushBot` store `other`, not `index` (Chris, 2026-12-15). The traffic classifier still maps them to `purpose_indexing`, so the two may disagree for those labels (`BOT_TRAFFIC_CLASSIFICATION.md` §2.2).
 
 **Migration `0072` (AECI-1301) is three plain `ADD` statements**: `cf_ray`, `cf_verified_bot` and `cf_verified_bot_category`. It has no CHECK and no index, so drizzle-kit emits no table recreate. AECI-1348 retired `cf_verified_bot` without a migration. The column was NULL on every row, because Cloudflare sends `botManagement` only to a Bot Management zone. Dropping it would be a recreate (`docs/migrations.md` §0), so it stays and nothing writes it.
 
@@ -5710,14 +5709,14 @@ load. `page_view_classifications_day_idx` serves the `(view_day, classifier_vers
 **Migration `0087`** is one `CREATE TABLE` and two `CREATE INDEX`. It contains no `__new_page_views`
 and cannot cascade. `apps/api/src/test/migration-0087.spec.ts` pins that.
 
-### 9.7a `page_view_classification_days` (AECI-940, migration 0157)
+### 9.7a `page_view_classification_days` (AECI-940, migration 0160)
 
 The classification-day ledger. One row per UTC day and classifier version that has
 `page_view_classifications` rows, with the latest `evaluated_at` among them. The Drizzle model is
 `pageViewClassificationDays` in `apps/api/src/db/schema.ts`.
 
 ```sql
--- As built in migration 0157_classification_day_ledger.sql.
+-- As built in migration 0160_classification_day_ledger.sql.
 create table page_view_classification_days (
   view_day text not null,            -- page_view_classifications.view_day
   classifier_version text not null,  -- opaque to SQL, as in §9.7
@@ -5752,12 +5751,12 @@ and its previous period. No public surface reads it.
 
 **The fallback.** A window day with no ledger row is probed with one seek of
 `page_view_classifications_day_idx`. If the day has classification rows, it is read by the old
-scan, for that day only. So a day classified before migration `0157` is never treated as
+scan, for that day only. So a day classified before migration `0160` is never treated as
 unclassified, which would drop its class filter and count automation as views. The fallback costs
 the old scan until the backfill runs, and one empty index seek per unclassified day after.
 
 **Backfill.** `scripts/ops/2026-12-classification-day-ledger-backfill/` fills days classified before
-`0157`, 7 days per statement, and ends with a parity check. Run it after the Worker that writes
+`0160`, 7 days per statement, and ends with a parity check. Run it after the Worker that writes
 the ledger is live on the tier. It has been run against the local database only, on 2026-12-15.
 
 **Retention.** No window of its own. The §7.4 prune deletes a ledger row in the same batch as the
@@ -7314,7 +7313,7 @@ ops:list-dead-links -- --env production` prints every line through the same chec
 
 **Migration `0149`** is one plain `CREATE TABLE` and one `CREATE INDEX`. It recreates nothing.
 
-### 9.20 `search_console_daily` (AECI-936, migration 0158)
+### 9.20 `search_console_daily` (AECI-936, migration 0161)
 
 What Google Search Console and Bing Webmaster Tools report for one URL on one day: impressions,
 clicks, CTR and position. `VENDOR_PERFORMANCE_SPEC.md` §3.6 is the contract. It never joins
@@ -7385,7 +7384,7 @@ readings of an external system). **Retention:** none, kept indefinitely
 (`VENDOR_PERFORMANCE_SPEC.md` §3.7). The datatool copy treats it as a log table (`LOG_TABLES`):
 cleared on the destination, reloaded only on request.
 
-### 9.21 `search_console_url_status` (AECI-936, migration 0158)
+### 9.21 `search_console_url_status` (AECI-936, migration 0161)
 
 The latest index state of one URL in one engine. One row per `(engine, url)`, overwritten by each
 check. No history is kept, an unruled default (AECI-936). Google's fields will come from URL
@@ -7413,7 +7412,7 @@ and copy rules as §9.20.
 The URL Inspection budget is not this table's to set. `ADMIN_PANEL_SPEC.md` §5.24.10 rule 5 and
 `GSC_INSPECT_RUN_BUDGET` govern it, and AECI-937 decides which URLs spend it.
 
-### 9.22 `search_console_query_windows` (AECI-936, migration 0158)
+### 9.22 `search_console_query_windows` (AECI-936, migration 0161)
 
 The query aggregate of one URL over one window: how many distinct queries it showed for, and the
 engine's own top ten query strings (`VENDOR_PERFORMANCE_SPEC.md` §6.1, §2.4). Never joined to a
@@ -7449,7 +7448,7 @@ the last batch. A window whose answer named no query gets a §9.24 row with `row
 again. Four partial indexes, one per entity column on `(column, window_end)`. Same audit, erasure,
 retention and copy rules as §9.20.
 
-### 9.23 `search_console_pulls` (AECI-936, migration 0158)
+### 9.23 `search_console_pulls` (AECI-936, migration 0161)
 
 The pull ledger: one row per engine, host and day a pull completed. It is how a reader tells "zero
 impressions" from "never pulled", which `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7 requires. A day with
@@ -7491,10 +7490,10 @@ for the `search_console_not_connected` and `search_console_stale` notes
 No foreign keys and no secondary index: the PK serves both the reader and the backfill cursor. Same
 audit, retention and copy rules as §9.20. The ledger travels with §9.20 in the datatool copy.
 
-**Migration `0158`** is four plain `CREATE TABLE`s and their indexes. It recreates nothing. A local
+**Migration `0161`** is four plain `CREATE TABLE`s and their indexes. It recreates nothing. A local
 fixture, `apps/api/seed/search-console-fixtures.sql`, writes invented rows for each table.
 
-### 9.24 `search_console_window_pulls` (AECI-936, migration 0159)
+### 9.24 `search_console_window_pulls` (AECI-936, migration 0162)
 
 The window ledger, §9.23's twin for §9.22: one row per engine, host and 28-day window whose pull
 completed. A window with no row was never pulled, or its write stopped between batches. The backfill
@@ -7523,7 +7522,7 @@ row names a window, never a URL, visitor or account, so account erasure has no s
 (`AUTH_AND_RLS.md` §8). Same audit, retention and copy rules as §9.20. It travels with §9.22 in the
 datatool copy (`LOG_TABLES`).
 
-**Migration `0159`** is one plain `CREATE TABLE`. It recreates nothing and touches no other table. The
+**Migration `0162`** is one plain `CREATE TABLE`. It recreates nothing and touches no other table. The
 local fixture adds two rows: one window with rows, one with `rows = 0`.
 
 ---

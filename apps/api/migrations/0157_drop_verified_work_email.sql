@@ -1,0 +1,19 @@
+-- AECI-1533, phase two of AECI-1258: drop `reviews.verified_work_email`, which `0096`
+-- stopped declaring. Written by hand into a `drizzle-kit generate --custom` file. `0096`
+-- already moved the snapshot, so drizzle-kit has nothing left to generate here.
+--
+-- Safe to apply only once the `0096` Worker is live on the tier. That Worker no longer
+-- names the column in any SELECT or INSERT (`docs/migrations.md` §3.2). It has been live
+-- on staging, demo and production since early November 2026.
+--
+-- A plain DROP COLUMN, NOT a recreate. The column has no index, FK, CHECK or UNIQUE, so
+-- SQLite rewrites each row in place and runs no DROP TABLE. That matters here: `reviews`
+-- has two cascade children, `review_responses` and `review_updates`, and a recreate in
+-- drizzle-kit's generated order would delete every vendor reply and reviewer update
+-- (`0109`, `0146`, `docs/migrations.md` §3.3a). `0109` and `0146` carried this column
+-- verbatim so that its drop stayed this change.
+--
+-- Data: no code ever set the column, and only the synthetic seed wrote `true`. Nothing
+-- is lost. Chris approved the drop on AECI-1258 on 2026-10-29 (§3.3).
+-- `src/test/migration-0157.spec.ts` is the tripwire.
+ALTER TABLE `reviews` DROP COLUMN `verified_work_email`;

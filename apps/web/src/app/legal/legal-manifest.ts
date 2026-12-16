@@ -135,12 +135,12 @@ export interface LegalUpcomingEntry {
  */
 export const LEGAL_UPCOMING: readonly LegalUpcomingEntry[] = [
   // The first in-force versions of all six documents (AECI-2479, ruling 74).
-  { slug: 'terms', version: '1.2', effectiveOn: '2026-12-15' },
-  { slug: 'privacy', version: '1.2', effectiveOn: '2026-12-15' },
-  { slug: 'review-guidelines', version: '1.2', effectiveOn: '2026-12-15' },
-  { slug: 'listing-accuracy', version: '1.2', effectiveOn: '2026-12-15' },
-  { slug: 'vendor-terms', version: '1.5', effectiveOn: '2026-12-15' },
-  { slug: 'managed-plan-agreement', version: '1.2', effectiveOn: '2026-12-15' },
+  { slug: 'terms', version: '1.2', effectiveOn: '2026-12-16' },
+  { slug: 'privacy', version: '1.2', effectiveOn: '2026-12-16' },
+  { slug: 'review-guidelines', version: '1.2', effectiveOn: '2026-12-16' },
+  { slug: 'listing-accuracy', version: '1.2', effectiveOn: '2026-12-16' },
+  { slug: 'vendor-terms', version: '1.5', effectiveOn: '2026-12-16' },
+  { slug: 'managed-plan-agreement', version: '1.2', effectiveOn: '2026-12-16' },
 ];
 
 /** The URL of each upcoming entry: `/legal/<slug>/v<version>`. */

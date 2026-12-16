@@ -819,7 +819,7 @@ names the writer, and the consolidated list in the 2026-10-29 amendment carries 
 
 Nothing above is reversed, and no new class is added. Four tables join the consolidated list:
 `search_console_daily`, `search_console_url_status`, `search_console_query_windows` and
-`search_console_pulls` (`DATABASE_SCHEMA.md` §9.20 to §9.23, migration `0158`).
+`search_console_pulls` (`DATABASE_SCHEMA.md` §9.20 to §9.23, migration `0161`).
 
 **The tables.** What Google Search Console and Bing Webmaster Tools report per URL: daily
 impressions, clicks, CTR and position; the latest index state; the per-window query aggregate; and a
@@ -848,7 +848,7 @@ writes `search_console_daily`, `search_console_query_windows`, `search_console_p
 `search_console_window_pulls`. EX-002 lists it. Two things changed in review, recorded below.
 
 **A fifth table, the window ledger.** `search_console_window_pulls` (`DATABASE_SCHEMA.md` §9.24,
-migration `0159`) is to `search_console_query_windows` what `search_console_pulls` is to
+migration `0162`) is to `search_console_query_windows` what `search_console_pulls` is to
 `search_console_daily`: one row per window whose pull completed. It is run bookkeeping like
 `search_console_pulls` and joins the consolidated list on the same reasoning.
 
