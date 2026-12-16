@@ -221,6 +221,8 @@ The companion helper `cacheTagInputsForPath(localeStrippedPath)` (same module) r
 | `/api/taxonomy` fetch (header Browse menu) | 0 | not edge-cached — `private, no-store` (see below); KV read-through, 5 min, in the API Worker |
 | `sitemap.xml` | 0 | 3600. Since AECI-1505 the hour only bounds a stale edge copy after a taxonomy purge, because the `sitemap-rebuild` job purges `sitemap` itself after it stores a build. |
 | `robots.txt` | 86400 | 86400 |
+| `llms.txt` (AECI-785) | 86400 | 86400. Static and build-inlined, so no `Cache-Tag`: it changes only on deploy. |
+| A Markdown copy, `/x.md` (AECI-1433) | the HTML page's | the HTML page's. Not stored itself: the gateway converts the HTML page's cache entry (§4a.2). The `Accept: text/markdown` form is `private, max-age=0`. |
 | A 2xx whose tag list was cut, Tier A (§3 rule 11, AECI-2025) | 0 | 60 (`TAG_OVERFLOW_TTL`), or the route's TTL after the legal caps when that is shorter |
 | A 2xx whose tag list was cut, Tier B (§3 rule 11, AECI-2025) | not stored | not stored: `private, no-store`, no `Cache-Tag` |
 | 404 | 0 | 60 |
@@ -347,6 +349,10 @@ The browser reads it from `PerformanceNavigationTiming.serverTiming` and posts t
 
 The browser reads it from `PerformanceNavigationTiming.serverTiming`, in `turnstileSiteKey()` (`apps/web/src/app/core/turnstile-config.ts`). That function returns null when `geo` is `eu`, and also when the browser exposes no navigation entry or no `serverTiming` array. An empty array runs. `PageViewTracker` and `TurnstileService` both read it, so the landing post, the SPA token and the chunk download share one gate. The region rule itself is `regionAllowsCollection()` in the same file. Since AECI-1714 the browser report's gate (`browserEvidenceEnabled()`, `browser-evidence-config.ts`) calls it too, so one function holds both the Turnstile hold and the report hold (ruling 21). Decision: ADR 0049, amended 2026-11-02. Scanner acceptance: `docs/CODE_REVIEW_EXEMPTIONS.md` EX-006.
 
+
+### 4a.2 Markdown copies are made in the gateway, from the HTML entry (AECI-1433, ADR 0063)
+
+A request for `/x.md`, or for `/x` with an `Accept` header that prefers `text/markdown`, never gets a cache entry of its own. `cacheGateway` recognises it (`server/markdown-copy.ts`), fetches the HTML page from `Renderer` with `cf.cacheKey` set to `cacheKeyFor` of the HTML URL, and converts the result. So the copy is a HIT whenever the page is, and a purge of the page's tags reaches the copy with no tag of its own. The `Accept` form shares the HTML URL, so it is `private, max-age=0` with a `Content-Location` and no `Vary: Accept`: only `Vary: Accept-Language` is allowed (§7). The same `cf` merge rule as §4a.1 applies to this second `Renderer` call.
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
 
 - The gateway reaches `Renderer` through `ctx.exports`. `ctx.exports` is default-on at the current compatibility date.

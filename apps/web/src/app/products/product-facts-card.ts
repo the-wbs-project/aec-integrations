@@ -295,7 +295,7 @@ const FOCUS_RING =
 
           <!-- Mock-up 6 .f-acts: the two buttons sit under Resources with no heading of their
                own (AECI-1720 restore). "Claim" stays first (ruled 2026-11-16). -->
-          <div class="space-y-3" data-testid="product-facts-actions">
+          <div class="space-y-3" data-testid="product-facts-actions" data-md-skip>
             <div class="flex flex-wrap gap-2">
               <a
                 aecButton

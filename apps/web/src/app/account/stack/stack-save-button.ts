@@ -49,7 +49,8 @@ import { StackSaveState } from './stack-save-state';
   selector: 'aec-stack-save-button',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AecButton, AecIcon, SignInDialogTrigger],
-  host: { class: 'inline-flex empty:hidden' },
+  // `data-md-skip`: a visitor action, not page content (AECI-1433).
+  host: { class: 'inline-flex empty:hidden', 'data-md-skip': '' },
   template: `
     @if (state.view() === 'reader') {
       <button

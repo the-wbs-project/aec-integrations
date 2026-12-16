@@ -1698,6 +1698,8 @@ Useful 404 — search box, top categories, "you might be looking for these" link
 
 Allows all crawlers. Disallows `/auth/*`, `/account`, `/admin/*`, `/api/*`. Sitemap reference points to `/sitemap.xml`.
 
+A comment line points at `/llms.txt`, the index for AI assistants, and every public page has a Markdown copy at `/x.md` (AECI-785, AECI-1433; `docs/STAGE_2_5_SPEC.md` §7.3).
+
 ---
 
 ## 21. Accessibility

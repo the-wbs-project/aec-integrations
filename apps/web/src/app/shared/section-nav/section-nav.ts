@@ -127,6 +127,8 @@ const FADE_PX = 40;
   // no `--surface-sticky`: a translucent bar let a section heading scrolling past read through
   // the labels. The bottom hairline is the global `--border-default` edge.
   host: {
+    // In-page jump links. The Markdown copy has the headings themselves (AECI-1433).
+    'data-md-skip': '',
     class: 'block sticky top-0 z-20 border-b bg-(--surface-base) print:static',
     '[attr.data-stuck]': 'stuck() ? "" : null',
     '[attr.data-rest]': 'rest()',

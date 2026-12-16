@@ -28,6 +28,10 @@ import {
   stripQueryParamsExcept,
   truncateAtWordBoundary,
 } from './meta.helpers';
+import { markdownTwinPath } from './markdown-twin';
+
+/** Resolves a relative canonical; never emitted (a relative canonical stays relative). */
+const FALLBACK_BASE = 'http://relative.invalid';
 
 /**
  * The JSON-LD blocks this service knows how to emit, one `<script>` per kind
@@ -195,7 +199,7 @@ export class MetaService {
     this.title.setTitle(title);
     this.meta.updateTag({ name: 'description', content: description });
     this.meta.updateTag({ name: 'robots', content: 'noindex' });
-    this.upsertCanonical(stripQueryParams(input.canonical));
+    this.upsertCanonical(stripQueryParams(input.canonical), { markdown: false });
   }
 
   /**
@@ -397,7 +401,7 @@ export class MetaService {
     );
   }
 
-  private upsertCanonical(href: string): void {
+  private upsertCanonical(href: string, options: { markdown?: boolean } = {}): void {
     const head = this.document.head;
     let link = head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!link) {
@@ -406,6 +410,39 @@ export class MetaService {
       head.appendChild(link);
     }
     link.setAttribute('href', href);
+    this.upsertMarkdownAlternate(options.markdown === false ? null : href);
+  }
+
+  /**
+   * AECI-1433 — `<link rel="alternate" type="text/markdown">` naming the page's Markdown
+   * copy (`markdown-twin.ts`), derived from the canonical so the two always agree. Removed
+   * on a page with no copy, so an in-app navigation never carries one over.
+   */
+  private upsertMarkdownAlternate(canonical: string | null): void {
+    const head = this.document.head;
+    let link = head.querySelector(
+      'link[rel="alternate"][type="text/markdown"]',
+    ) as HTMLLinkElement | null;
+    let twinHref: string | null = null;
+    if (canonical !== null) {
+      const url = new URL(canonical, FALLBACK_BASE);
+      const twin = markdownTwinPath(url.pathname);
+      if (twin !== null) {
+        url.pathname = twin;
+        twinHref = url.origin === FALLBACK_BASE ? `${url.pathname}${url.search}` : url.toString();
+      }
+    }
+    if (twinHref === null) {
+      link?.remove();
+      return;
+    }
+    if (!link) {
+      link = this.document.createElement('link');
+      link.setAttribute('rel', 'alternate');
+      link.setAttribute('type', 'text/markdown');
+      head.appendChild(link);
+    }
+    link.setAttribute('href', twinHref);
   }
 
   /**

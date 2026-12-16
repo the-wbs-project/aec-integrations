@@ -66,7 +66,8 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'error';
 @Component({
   selector: 'aec-mailing-list-signup',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block' },
+  // A signup form, not page content: out of the Markdown copy (AECI-1433).
+  host: { class: 'block', 'data-md-skip': '' },
   imports: [AecButton, AecCard, AecIcon, FormField, AecEarlyInput, FoundViaField],
   template: `
     <section [class]="groundClass()">

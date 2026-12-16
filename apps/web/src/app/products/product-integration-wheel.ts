@@ -100,6 +100,9 @@ const LONG_PRESS = 450;
   imports: [AecIcon, LogoOrInitial, OverlayModule, RouterLink],
   host: {
     class: 'block',
+    // An interactive chart. The page's Integrations section lists the same pairs as
+    // text, so the Markdown copy drops the chart (AECI-1433).
+    'data-md-skip': '',
     '(document:keydown.escape)': 'onEscape()',
     '(document:click)': 'onDocumentClick($event)',
   },

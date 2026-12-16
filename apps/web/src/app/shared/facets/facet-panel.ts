@@ -33,7 +33,8 @@ import { AecIcon } from '../icon/icon';
 @Component({
   selector: 'aec-facet-panel',
   imports: [AecButton, AecIcon],
-  host: { class: 'block' },
+  // `data-md-skip`: filter controls stay out of the Markdown copy (AECI-1433).
+  host: { class: 'block', 'data-md-skip': '' },
   template: `
     <button
       aecButton
