@@ -5,6 +5,9 @@
  *
  * AECI-2170 — an existence accept's preview of every listing it retires on the pair,
  * and the "To retract in the review app" list with its overdue chip.
+ *
+ * AECI-2549 — every decision opens the section's one dialog, which renders into the CDK
+ * overlay on `document.body`, so its form is queried on the document.
  */
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
@@ -141,7 +144,10 @@ beforeEach(() => {
     ],
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+});
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let i = 0; i < 4; i += 1) {
@@ -181,6 +187,25 @@ const regionOf = (f: ComponentFixture<unknown>, list: string) => {
   return { region, caption, rowHeads: [...region.querySelectorAll('tbody th[scope="row"]')] };
 };
 const VETO_KEY = `veto-${VETO.id}`;
+/** The section's decision dialog, in the CDK overlay. */
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="pair-rights-dialog"]');
+/** Click a row's opener (focused first, as a pointer does) and return the dialog. */
+const openDialog = async (f: ComponentFixture<unknown>, label: string) => {
+  const opener = buttonsByText(f, label)[0]!;
+  opener.focus();
+  opener.click();
+  await settle(f);
+  const d = dialog();
+  if (!d) throw new Error(`No dialog after "${label}"`);
+  return d;
+};
+/** BrnDialog closes after its 100ms close delay; `(closed)` runs after it. */
+const afterClose = async (f: ComponentFixture<unknown>) => {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await settle(f);
+};
+const submit = (d: HTMLElement) =>
+  d.querySelector<HTMLButtonElement>('form button[type="submit"]')!.click();
 const type = (node: HTMLTextAreaElement, value: string) => {
   node.value = value;
   node.dispatchEvent(new Event('input'));
@@ -230,14 +255,18 @@ describe('AdminPairRights — removals and objections (AECI-2192)', () => {
     expect(t).not.toContain('It is not offered for our product');
   });
 
-  it('accepting an objection needs a note and sends the decision', async () => {
+  it('accepting an objection opens the dialog, needs a note and sends the decision', async () => {
     const fixture = await mount();
     await openRow(fixture, VETO_KEY);
-    buttonsByText(fixture, 'Accept and end the removal')[0]!.click();
-    await settle(fixture);
-    const form = el(fixture).querySelector<HTMLFormElement>(
-      '[data-admin-objection] form:not([hidden])',
-    )!;
+    const d = await openDialog(fixture, 'Accept and end the removal');
+    // AECI-2549: the dialog opens on its title and names the removal; no form in the row.
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe(
+      'Accept the objection and end the removal',
+    );
+    expect(d.textContent).toContain('Procore and Acumatica (Rivets Sync)');
+    expect(el(fixture).querySelector('form')).toBeNull();
+    const form = d.querySelector('form')!;
     expect(form.textContent).toContain('Every listing of this integration returns');
     type(form.querySelector('textarea')!, 'Their marketplace page lists the sync.');
     await settle(fixture);
@@ -247,17 +276,20 @@ describe('AdminPairRights — removals and objections (AECI-2192)', () => {
       decision: 'accept',
       note: 'Their marketplace page lists the sync.',
     });
+    // The status region speaks once the dialog has closed (AECI-2126).
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(el(fixture).querySelector('p.sr-only[role="status"]')?.textContent).toContain(
+      'Objection accepted.',
+    );
   });
 
   it('declining needs a note too', async () => {
     const fixture = await mount();
     await openRow(fixture, VETO_KEY);
-    buttonsByText(fixture, 'Decline')[0]!.click();
-    await settle(fixture);
-    const forms = [
-      ...el(fixture).querySelectorAll<HTMLFormElement>('[data-admin-objection] form:not([hidden])'),
-    ];
-    const form = forms[0]!;
+    const d = await openDialog(fixture, 'Decline');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Decline the objection');
+    const form = d.querySelector('form')!;
     form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
     await settle(fixture);
     expect(api['decideVetoObjection']).not.toHaveBeenCalled();
@@ -271,12 +303,41 @@ describe('AdminPairRights — removals and objections (AECI-2192)', () => {
     });
   });
 
+  it('a refused objection decision stays in the dialog with its error', async () => {
+    api['decideVetoObjection']!.mockRejectedValueOnce({ status: 409 });
+    const fixture = await mount();
+    await openRow(fixture, VETO_KEY);
+    const d = await openDialog(fixture, 'Decline');
+    type(d.querySelector('textarea')!, 'The page does not list it.');
+    await settle(fixture);
+    submit(d);
+    await settle(fixture);
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
+    const alert = d.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Not saved.');
+    expect(document.activeElement).toBe(alert);
+  });
+
+  it('Escape in a danger form closes the dialog and returns focus to its opener', async () => {
+    const fixture = await mount();
+    await openRow(fixture, VETO_KEY);
+    const d = await openDialog(fixture, 'Decline');
+    d.querySelector('textarea')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement?.id).toBe(`${VETO_KEY}-objDecline`);
+    expect(api['decideVetoObjection']).not.toHaveBeenCalled();
+  });
+
   it('"End this removal" needs one of the five end reasons and a note', async () => {
     const fixture = await mount();
     await openRow(fixture, VETO_KEY);
-    buttonsByText(fixture, 'End this removal')[0]!.click();
-    await settle(fixture);
-    const form = el(fixture).querySelector<HTMLFormElement>(`#lift-form-${VETO.id}`)!;
+    const d = await openDialog(fixture, 'End this removal');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('End this removal');
+    const form = d.querySelector<HTMLFormElement>(`#lift-form-${VETO.id}`)!;
     const radios = [...form.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     expect(radios.map((r) => r.value)).toEqual([
       'unauthorised_account',
@@ -289,6 +350,7 @@ describe('AdminPairRights — removals and objections (AECI-2192)', () => {
     await settle(fixture);
     expect(api['liftVeto']).not.toHaveBeenCalled();
     expect(form.querySelector('[role="alert"]')?.textContent).toContain('Choose why');
+    expect(document.activeElement).toBe(form.querySelector('[role="alert"]'));
     radios[3]!.click();
     type(form.querySelector('textarea')!, 'Procore’s claim ended.');
     await settle(fixture);
@@ -299,6 +361,34 @@ describe('AdminPairRights — removals and objections (AECI-2192)', () => {
       'claim_ended_or_suspended',
       'Procore’s claim ended.',
     );
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(el(fixture).querySelector('p.sr-only[role="status"]')?.textContent).toContain(
+      'Removal ended. The integration is back on the site.',
+    );
+  });
+
+  it('keeps the dialog open and busy while the removal ends', async () => {
+    let release!: () => void;
+    api['liftVeto']!.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ veto: VETO, pair_public: true });
+        }),
+    );
+    const fixture = await mount();
+    const d = await openDialog(fixture, 'End this removal');
+    d.querySelectorAll<HTMLInputElement>('input[type="radio"]')[0]!.click();
+    type(d.querySelector('textarea')!, 'The account had no grant.');
+    await settle(fixture);
+    submit(d);
+    await settle(fixture);
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    expect(d.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.disabled).toBe(true);
+    release();
+    await settle(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
   });
 });
 
@@ -314,9 +404,8 @@ describe('AdminPairRights — a not offered report acts on the whole pair (AECI-
     lists([REPORT], []);
     const fixture = await mount();
     await openRow(fixture, `rpt-${REPORT.id}`);
-    buttonsByText(fixture, 'Accept')[0]!.click();
-    await settle(fixture);
-    const preview = el(fixture).querySelector('[data-admin-accept-preview]')!;
+    const d = await openDialog(fixture, 'Accept');
+    const preview = d.querySelector('[data-admin-accept-preview]')!;
     const t = preview.textContent!.replace(/\s+/g, ' ');
     expect(t).toContain('This retires 2 listings:');
     expect(
@@ -338,9 +427,8 @@ describe('AdminPairRights — a not offered report acts on the whole pair (AECI-
     lists([{ ...REPORT, key_rows: REPORT.key_rows!.filter((k) => k.held === 'aeci') }], []);
     const fixture = await mount();
     await openRow(fixture, `rpt-${REPORT.id}`);
-    buttonsByText(fixture, 'Accept')[0]!.click();
-    await settle(fixture);
-    const preview = el(fixture).querySelector('[data-admin-accept-preview]')!;
+    const d = await openDialog(fixture, 'Accept');
+    const preview = d.querySelector('[data-admin-accept-preview]')!;
     expect(preview.textContent).toContain('This retires no listings.');
     expect(preview.querySelector('[data-admin-accept-retire]')).toBeNull();
   });
@@ -349,12 +437,12 @@ describe('AdminPairRights — a not offered report acts on the whole pair (AECI-
     lists([REPORT], []);
     const fixture = await mount();
     await openRow(fixture, `rpt-${REPORT.id}`);
-    buttonsByText(fixture, 'Accept')[0]!.click();
-    await settle(fixture);
-    const note = el(fixture).querySelector<HTMLTextAreaElement>(`#rpt-note-${REPORT.id}`)!;
+    const d = await openDialog(fixture, 'Accept');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Accept the report');
+    const note = d.querySelector<HTMLTextAreaElement>(`#rpt-note-${REPORT.id}`)!;
     const form = note.closest('form')!;
     type(note, 'Rivets confirmed.');
-    const source = el(fixture).querySelector<HTMLInputElement>(`#rpt-src-${REPORT.id}`)!;
+    const source = d.querySelector<HTMLInputElement>(`#rpt-src-${REPORT.id}`)!;
     source.value = 'https://rivets.example/changelog';
     source.dispatchEvent(new Event('input'));
     await settle(fixture);
@@ -365,9 +453,27 @@ describe('AdminPairRights — a not offered report acts on the whole pair (AECI-
       note: 'Rivets confirmed.',
       source_url: 'https://rivets.example/changelog',
     });
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(el(fixture).querySelector('p.sr-only[role="status"]')?.textContent).toContain(
       'Accepted. Retract in the review app by Dec 1, 2026. Listings: integrations 00000000-0000-4000-8000-000000000032',
     );
+  });
+
+  it('declines a report in the shared danger form, the note optional', async () => {
+    lists([REPORT], []);
+    const fixture = await mount();
+    const d = await openDialog(fixture, 'Decline');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Decline the report');
+    expect(d.textContent).toContain('Not offered: Procore and Acumatica (Rivets Sync)');
+    submit(d);
+    await settle(fixture);
+    expect(api['decidePairContest']).toHaveBeenCalledWith(REPORT.id, { decision: 'decline' });
+    // The reload drops the decided report, so focus falls back to the section heading.
+    lists([], []);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(el(fixture).querySelector('p.sr-only[role="status"]')?.textContent).toBe('Decided.');
   });
 
   it('lists what is left to retract with its date, and marks it overdue once past', async () => {
@@ -572,7 +678,10 @@ describe('AdminPairRights — each list is a console table (AECI-2191)', () => {
     expect(upheld.getAttribute('aria-describedby')).toBe(`pp-${PROTEST.id}-head`);
     upheld.click();
     await settle(fixture);
-    expect(detail.querySelector(`#pp-note-${PROTEST.id}`)).not.toBeNull();
+    // AECI-2549: the answer's form opens in the dialog, not under the row.
+    expect(detail.querySelector('form')).toBeNull();
+    expect(dialog()?.querySelector('h2')?.textContent?.trim()).toBe('Agree with the report');
+    expect(dialog()?.querySelector(`#pp-note-${PROTEST.id}`)).not.toBeNull();
   });
 
   it('carries each row status on a dense chip from the one tone map', async () => {
@@ -653,13 +762,13 @@ describe('AdminPairRights — the contests badge and the protest card (AECI-2110
   beforeEach(() => TestBed.inject(AdminSummaryStore).seed({ contests: 5 }));
 
   async function decideFirstProtest(fixture: ComponentFixture<AdminPairRights>) {
-    buttonsByText(fixture, 'Agree with the owner')[0]!.click();
-    await settle(fixture);
-    const note = el(fixture).querySelector<HTMLTextAreaElement>(`#pp-note-${PROTEST.id}`)!;
+    const d = await openDialog(fixture, 'Agree with the owner');
+    const note = d.querySelector<HTMLTextAreaElement>(`#pp-note-${PROTEST.id}`)!;
     type(note, 'The owner is right.');
     await settle(fixture);
-    note.closest('form')!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    submit(d);
     await settle(fixture);
+    await afterClose(fixture);
   }
 
   it('shows the reporter’s links, the reply due date and the early-decision note', async () => {
@@ -687,19 +796,30 @@ describe('AdminPairRights — the contests badge and the protest card (AECI-2110
       note: 'The owner is right.',
     });
     expect(badge()).toBe(4);
+    expect(dialog()).toBeNull();
     api['decidePairProtest']!.mockRejectedValueOnce({ status: 409 });
     await decideFirstProtest(fixture);
     expect(badge()).toBe(4);
+    // A refusal keeps the dialog open with its error.
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain('Not saved.');
+  });
+
+  it('a protest answer needs a note, said in the dialog', async () => {
+    lists([], [PROTEST]);
+    const fixture = await mount();
+    const d = await openDialog(fixture, 'Agree with the owner');
+    submit(d);
+    await settle(fixture);
+    expect(api['decidePairProtest']).not.toHaveBeenCalled();
+    const alert = d.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('A note is required.');
+    expect(document.activeElement).toBe(alert);
   });
 
   it('an objection decision ticks the badge down', async () => {
     lists([], []);
     const fixture = await mount();
-    buttonsByText(fixture, 'Accept and end the removal')[0]!.click();
-    await settle(fixture);
-    const form = el(fixture).querySelector<HTMLFormElement>(
-      '[data-admin-objection] form:not([hidden])',
-    )!;
+    const form = (await openDialog(fixture, 'Accept and end the removal')).querySelector('form')!;
     type(form.querySelector('textarea')!, 'Their marketplace page lists the sync.');
     await settle(fixture);
     form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
@@ -710,11 +830,10 @@ describe('AdminPairRights — the contests badge and the protest card (AECI-2110
   it('an accept that leaves a row to retract trades the report for a retraction', async () => {
     lists([REPORT], []);
     const fixture = await mount();
-    buttonsByText(fixture, 'Accept')[0]!.click();
-    await settle(fixture);
-    const note = el(fixture).querySelector<HTMLTextAreaElement>(`#rpt-note-${REPORT.id}`)!;
+    const d = await openDialog(fixture, 'Accept');
+    const note = d.querySelector<HTMLTextAreaElement>(`#rpt-note-${REPORT.id}`)!;
     type(note, 'Rivets confirmed.');
-    const source = el(fixture).querySelector<HTMLInputElement>(`#rpt-src-${REPORT.id}`)!;
+    const source = d.querySelector<HTMLInputElement>(`#rpt-src-${REPORT.id}`)!;
     source.value = 'https://rivets.example/changelog';
     source.dispatchEvent(new Event('input'));
     await settle(fixture);
