@@ -204,6 +204,69 @@ describe('GET /api/account/stack', () => {
     ]);
   });
 
+  it('sends a logo only for a claimed, listed product (AECI-2510, ADR 0059 floor 3)', async () => {
+    const CLAIMED = u(73);
+    const ENDED = u(74);
+    const OPEN = u(75);
+    const P4 = u(4);
+    await t.db.insert(products).values({
+      id: P4,
+      slug: 'revit',
+      name: 'Revit',
+      promotionStatus: 'promoted',
+      logoUrl: 'https://cdn.example.com/revit.png',
+    });
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://cdn.example.com/bluebeam.png' })
+      .where(eq(products.id, P1));
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://cdn.example.com/autocad.png' })
+      .where(eq(products.id, P2));
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://cdn.example.com/gone.png' })
+      .where(eq(products.id, HIDDEN));
+    await t.db.insert(vendors).values([
+      {
+        id: CLAIMED,
+        slug: 'claimed-co',
+        companyName: 'Claimed Co',
+        ownedAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: ENDED,
+        slug: 'ended-co',
+        companyName: 'Ended Co',
+        ownedAt: '2026-11-01T00:00:00.000Z',
+        claimEndedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { id: OPEN, slug: 'open-co', companyName: 'Open Co' },
+    ]);
+    await t.db.insert(productVendors).values([
+      // P1: claimed, listed. The logo shows.
+      { productId: P1, vendorId: CLAIMED, isPrimary: true },
+      // P2: the claim ended. Unclaimed, so no logo.
+      { productId: P2, vendorId: ENDED, isPrimary: true },
+      // P4: never claimed. No logo.
+      { productId: P4, vendorId: OPEN, isPrimary: true },
+      // HIDDEN: claimed but no longer listed. No logo.
+      { productId: HIDDEN, vendorId: CLAIMED, isPrimary: true },
+    ]);
+    await addItem(P1);
+    await addItem(P2);
+    await addItem(P4);
+    await t.db.insert(stackItems).values({ id: u(52), profileId: ME, productId: HIDDEN });
+    const stack = await stackOf(await call('GET', '/api/account/stack'));
+    expect(stack.items.map((i) => [i.product.name, i.product.logo_url])).toEqual([
+      ['AutoCAD', null],
+      ['bluebeam Revu', 'https://cdn.example.com/bluebeam.png'],
+      ['Gone Tool', null],
+      ['Revit', null],
+    ]);
+  });
+
   it("never shows another account's list", async () => {
     const theirs = await addGroup('Theirs', OTHER);
     await addItem(P1, theirs, OTHER);

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Fill the classification-day ledger (`page_view_classification_days`, migration 0157) for
+# Fill the classification-day ledger (`page_view_classification_days`, migration 0160) for
 # days classified BEFORE it existed (AECI-940, DATABASE_SCHEMA.md §9.7a).
 #
-# Since 0157 the traffic classification writer (`classifyDay`) stores one ledger row per
+# Since 0160 the traffic classification writer (`classifyDay`) stores one ledger row per
 # (day, classifier version) in the same batch as the rows it describes. Days classified
 # earlier have none. `latestVersionPerDay` (apps/api/src/lib/admin-classification.ts)
 # falls back to scanning `page_view_classifications` for such a day, so the answers are
@@ -89,12 +89,12 @@ fi
 # that is sent.
 sql_of() { grep -v '^--' "$1"; }
 
-# Preflight: migration 0157 must be applied to this tier first.
+# Preflight: migration 0160 must be applied to this tier first.
 if ! d1 "SELECT count(*) FROM page_view_classification_days LIMIT 1;" >/dev/null 2>&1; then
   cat >&2 <<MSG
 REFUSING: page_view_classification_days does not exist on $TARGET.
 
-  Apply migration 0157 first. The deploy lane applies it before 'wrangler deploy';
+  Apply migration 0160 first. The deploy lane applies it before 'wrangler deploy';
   locally run 'pnpm --filter @aeci/api db:migrate:local'.
 
   Run this backfill AFTER the API Worker that writes the ledger is live on the tier, so

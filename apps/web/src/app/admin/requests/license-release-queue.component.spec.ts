@@ -2,13 +2,15 @@
  * The early-unassign section of `/admin/requests` (AECI-1373,
  * `docs/ADMIN_PANEL_SPEC.md` §5.17): the row, the approve confirmation, the required
  * decline reason, the badge decrement, the "Already decided" reload on a lost race
- * (no decrement), the license-moved refusal, decided rows, and the filter.
+ * (no decrement), the license-moved refusal, decided rows, and the filter. Since
+ * AECI-2483 each decision opens the section's dialog, which renders into the CDK
+ * overlay on `document.body`.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminLicenseReleaseRequest } from '@aeci/shared';
 
@@ -87,10 +89,23 @@ async function setup(
 }
 
 async function render(fixture: ComponentFixture<unknown>): Promise<void> {
-  fixture.detectChanges();
-  await settle();
-  fixture.detectChanges();
+  for (let i = 0; i < 3; i++) {
+    fixture.detectChanges();
+    await settle();
+  }
 }
+
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+async function afterClose(fixture: ComponentFixture<unknown>): Promise<void> {
+  await closeDelay();
+  await render(fixture);
+}
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="request-decision-dialog"]');
+
+afterEach(() => {
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+});
 
 const text = (el: Element | null | undefined) =>
   (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -108,13 +123,22 @@ const action = (el: HTMLElement, key: string) =>
   el.querySelector<HTMLButtonElement>(`[data-decision="${key}"]`)!;
 const live = (el: HTMLElement) => text(el.querySelector('[role="status"]'));
 
-async function confirm(fixture: ComponentFixture<unknown>, el: HTMLElement): Promise<void> {
-  el.querySelector('form')!.dispatchEvent(new Event('submit'));
+/** Click a decision opener (focused first, as a pointer does) and return the dialog. */
+async function open(fixture: ComponentFixture<unknown>, el: HTMLElement, key: string) {
+  const opener = action(el, key);
+  opener.focus();
+  opener.click();
+  await render(fixture);
+  return dialog()!;
+}
+
+async function confirm(fixture: ComponentFixture<unknown>): Promise<void> {
+  dialog()!.querySelector('form')!.dispatchEvent(new Event('submit'));
   await render(fixture);
 }
 
-async function typeReason(fixture: ComponentFixture<unknown>, el: HTMLElement, value: string) {
-  const area = el.querySelector<HTMLTextAreaElement>('textarea')!;
+async function typeReason(fixture: ComponentFixture<unknown>, value: string) {
+  const area = dialog()!.querySelector<HTMLTextAreaElement>('textarea')!;
   area.value = value;
   area.dispatchEvent(new InputEvent('input', { bubbles: true }));
   await render(fixture);
@@ -135,11 +159,9 @@ describe('LicenseReleaseQueue', () => {
       const opener = el.querySelector<HTMLElement>(`[data-decision="${key}"]`)!;
       expect(describedBy(el, opener)).toBe('Summit Coordination');
     }
-    el.querySelector<HTMLButtonElement>('[data-decision="decline"]')!.click();
-    fixture.detectChanges();
-    await fixture.whenStable();
-    const confirm = el.querySelector<HTMLElement>('[data-testid="request-decision-confirm"]')!;
-    expect(describedBy(el, confirm)).toBe('Summit Coordination');
+    // AECI-2483: the dialog's title names the product.
+    const d = await open(fixture, el, 'decline');
+    expect(text(d.querySelector('h2'))).toBe('Decline the early unassign of Summit Coordination');
   });
 
   it('renders the section with its own h2, filter and an open row', async () => {
@@ -165,15 +187,18 @@ describe('LicenseReleaseQueue', () => {
   it('approves after a confirmation that says what happens, and decrements the badge', async () => {
     const decide = vi.fn(async () => row({ status: 'approved' }));
     const { fixture, el, decrement } = await setup([row()], decide);
-    action(el, 'approve').click();
-    await render(fixture);
-    expect(text(el.querySelector('[data-testid="request-decision-summary"]'))).toContain(
-      'stays live and its term dates do not change',
-    );
+    const d = await open(fixture, el, 'approve');
+    // Title first, then what Approve does, before the confirm.
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(text(d)).toContain('stays live and its term dates do not change');
     expect(decide).not.toHaveBeenCalled();
-    await confirm(fixture, el);
+    await confirm(fixture);
     expect(decide).toHaveBeenCalledWith(row().id, { action: 'approve' });
     expect(decrement).toHaveBeenCalledWith('requests');
+    // The page speaks once the dialog has closed (AECI-2126).
+    expect(live(el)).toBe('');
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     // AECI-1950: the decided row stays, with its exact outcome as a chip and a line.
     const card = el.querySelector<HTMLElement>('tbody[data-license-release]')!;
     expect(text(card.querySelector('aec-chip'))).toBe('Approved');
@@ -187,30 +212,43 @@ describe('LicenseReleaseQueue', () => {
   it('acts on no click until the panel is confirmed (AECI-1950)', async () => {
     const decide = vi.fn(async () => row({ status: 'approved' }));
     const { fixture, el } = await setup([row()], decide);
-    action(el, 'approve').click();
-    await render(fixture);
+    const d = await open(fixture, el, 'approve');
     expect(decide).not.toHaveBeenCalled();
-    expect(el.querySelector('[data-testid="request-decision-panel"]')).not.toBeNull();
+    expect(d.querySelector('[data-testid="request-decision-panel"]')).not.toBeNull();
+    // AECI-2483: never a form under the row.
+    expect(el.querySelector('form')).toBeNull();
+  });
+
+  it('Cancel closes the dialog and returns focus to the opener', async () => {
+    const decide = vi.fn(async () => row({ status: 'approved' }));
+    const { fixture, el } = await setup([row()], decide);
+    const d = await open(fixture, el, 'decline');
+    [...d.querySelectorAll('button')].find((b) => text(b) === 'Cancel')!.click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(action(el, 'decline'));
+    expect(decide).not.toHaveBeenCalled();
   });
 
   it('requires a decline reason, then sends it trimmed', async () => {
     const decide = vi.fn(async () => row({ status: 'declined' }));
     const { fixture, el, decrement } = await setup([row()], decide);
-    action(el, 'decline').click();
-    await render(fixture);
-    await confirm(fixture, el);
+    const d = await open(fixture, el, 'decline');
+    await confirm(fixture);
     expect(decide).not.toHaveBeenCalled();
-    expect(text(el.querySelector('[role="alert"]'))).toBe(
+    expect(text(d.querySelector('[role="alert"]'))).toBe(
       'Enter a reason. A decline always needs one.',
     );
+    expect(document.activeElement).toBe(d.querySelector('textarea'));
 
-    await typeReason(fixture, el, '  Not before renewal.  ');
-    await confirm(fixture, el);
+    await typeReason(fixture, '  Not before renewal.  ');
+    await confirm(fixture);
     expect(decide).toHaveBeenCalledWith(row().id, {
       action: 'decline',
       reason: 'Not before renewal.',
     });
     expect(decrement).toHaveBeenCalledWith('requests');
+    await afterClose(fixture);
     expect(text(el.querySelector('tbody[data-license-release] aec-chip'))).toBe('Declined');
   });
 
@@ -219,25 +257,29 @@ describe('LicenseReleaseQueue', () => {
       throw apiError(409, 'RELEASE_REQUEST_NOT_OPEN');
     });
     const { fixture, el, api, decrement } = await setup([row()], decide);
-    action(el, 'approve').click();
-    await render(fixture);
-    await confirm(fixture, el);
+    await open(fixture, el, 'approve');
+    await confirm(fixture);
     expect(decrement).not.toHaveBeenCalled();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(live(el)).toContain('Already decided');
     expect(api.listLicenseReleaseRequests).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the form open and says to decline when the license moved', async () => {
+  it('keeps the dialog open and says to decline when the license moved', async () => {
     const decide = vi.fn(async () => {
       throw apiError(409, 'LICENSE_NOT_ASSIGNED');
     });
     const { fixture, el, decrement } = await setup([row()], decide);
-    action(el, 'approve').click();
-    await render(fixture);
-    await confirm(fixture, el);
+    await open(fixture, el, 'approve');
+    await confirm(fixture);
     expect(decrement).not.toHaveBeenCalled();
-    expect(text(el.querySelector('[role="alert"]'))).toContain('Decline the request instead');
-    expect(el.querySelector('form')).not.toBeNull();
+    await afterClose(fixture);
+    const d = dialog()!;
+    expect(d).not.toBeNull();
+    const alert = d.querySelector('[role="alert"]')!;
+    expect(text(alert)).toContain('Decline the request instead');
+    expect(document.activeElement).toBe(alert);
   });
 
   it('disables Approve on a row whose license is no longer on the product', async () => {

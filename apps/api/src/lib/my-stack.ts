@@ -38,6 +38,7 @@ import type { Env } from '../env';
 import { ApiError } from '../errors';
 import type { BatchStmt } from './audit';
 import { auditActorType, type AuthzVariables } from './authz';
+import { claimedProductExtra } from './claimed-vendors';
 import { ONE_ROW } from './integration-claims';
 
 // ─── The release switch ────────────────────────────────────────────────────────
@@ -110,6 +111,10 @@ function stackVendorNameSql() {
  * (`compareText`, never a bare sort), then item id. Groups are in `position` order, then
  * id. An unlisted product keeps its name but loses its slug, logo and vendor name, so
  * the page gives it no link.
+ *
+ * The logo is a row logo, so it follows `toProductLink` (AECI-2510, ADR 0059 floor 3,
+ * ADR 0051 decision 4): it shows only while the product is claimed (`claimedProductExtra`)
+ * and listed. An unclaimed product gets `null`, and the page draws its initial tile.
  */
 export async function readMyStack(db: Db, profileId: string): Promise<MyStackResponse> {
   const [itemRows, groupRows, profileRows] = await db.batch([
@@ -123,6 +128,7 @@ export async function readMyStack(db: Db, profileId: string): Promise<MyStackRes
         name: products.name,
         slug: products.slug,
         logoUrl: products.logoUrl,
+        claimed: claimedProductExtra.claimed,
         listed: sql<number>`CASE WHEN ${stackListedOn(products)} THEN 1 ELSE 0 END`,
         vendorName: stackVendorNameSql().as('vendor_name'),
       })
@@ -154,7 +160,7 @@ export async function readMyStack(db: Db, profileId: string): Promise<MyStackRes
           id: row.productId,
           name: row.name,
           slug: listed ? row.slug : null,
-          logo_url: listed ? row.logoUrl : null,
+          logo_url: listed && Number(row.claimed) === 1 ? row.logoUrl : null,
           vendor_name: listed ? (row.vendorName ?? null) : null,
           listed,
         },

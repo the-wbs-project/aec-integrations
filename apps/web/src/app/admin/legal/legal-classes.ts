@@ -48,10 +48,6 @@ export const LEGAL_CLASSES = {
   stack: 'grid gap-1',
   /** A block of form fields, 24px apart, under a hairline. */
   form: 'grid gap-6 border-t border-(--border-default) pt-4',
-  /** The same form as its own panel (place a hold). */
-  panelForm: `${CONSOLE_PANEL_CLASS} grid max-w-[40rem] gap-6`,
-  /** An inline form inside a box: fields 16px apart. */
-  inlineForm: 'grid max-w-[36rem] gap-4',
   /** One field: label, hint, control, error. */
   field: 'grid gap-2',
   /** A radio group's legend sits over its options. */

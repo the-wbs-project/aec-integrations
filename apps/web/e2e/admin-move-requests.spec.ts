@@ -2,8 +2,9 @@
  * AECI-2452: the "Move requests" section of `/admin/requests`, through
  * `/preview/admin-move-requests` (the section over a fake API, no session needed).
  * One admin move from the queue, end to end in the browser: open the row, "Move it",
- * the required reason, the internal note, the confirm, and the outcome line. Then
- * axe (WCAG 2.2 AA) over the section with the panel open.
+ * which opens the section's dialog (AECI-2483), the required reason, the internal
+ * note, the confirm, and the outcome line once the dialog has closed. Then axe
+ * (WCAG 2.2 AA) over the page with the dialog open.
  *
  * `admin-claims-requests-threads.spec.ts` runs the same move on the real page, as a
  * minted admin. It skips when no session can be minted. This one always runs.
@@ -26,18 +27,18 @@ test.describe('admin move requests (AECI-2452)', () => {
 
     const move = page.locator(`#move-request-${REQUEST}-move`);
     await move.click();
-    await expect(page.locator(`#move-request-${REQUEST}-summary`)).toBeFocused();
-    await expect(page.locator(`#move-request-${REQUEST}-summary`)).toContainText(
-      'moves from Procore Project Financials to Procore',
-    );
+    // AECI-2483: a dialog, never a form under the row. It opens on its title, and its
+    // description says what the move does.
+    const dialog = page.locator('[data-testid="request-decision-dialog"]');
+    await expect(dialog.getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(dialog).toContainText('moves from Procore Project Financials to Procore');
+    await expect(page.locator(`[data-move-request="${REQUEST}"] form`)).toHaveCount(0);
 
     // AECI-2481: the name starts with the old product swapped for the new one.
     await expect(page.locator(`#move-request-${REQUEST}-name`)).toHaveValue('Procore for Sage 300');
 
     // An empty reason sends nothing and keeps focus on the field.
-    const confirm = page.locator(
-      `[data-move-request="${REQUEST}"] [data-testid="request-decision-confirm"]`,
-    );
+    const confirm = dialog.locator('[data-testid="request-decision-confirm"]');
     await confirm.click();
     await expect(page.locator(`#move-request-${REQUEST}-error`)).toContainText('Enter a reason');
     await expect(page.locator(`#move-request-${REQUEST}-reason`)).toBeFocused();
@@ -55,6 +56,7 @@ test.describe('admin move requests (AECI-2452)', () => {
     ).toEqual([]);
 
     await confirm.click();
+    await expect(dialog).toHaveCount(0);
     const outcome = page.locator(`#move-request-${REQUEST}-outcome`);
     await expect(outcome).toHaveText(
       'Moved. Reason: The integration runs on the Procore platform.',

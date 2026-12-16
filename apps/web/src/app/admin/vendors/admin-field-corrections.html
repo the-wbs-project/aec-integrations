@@ -1,5 +1,5 @@
 <!-- AECI-2112: the panel and its heading are the vendor page's ("Field corrections",
-     mock-up 14). The intro, the opener and the form sit inside it. -->
+     mock-up 14). The intro and the opener sit inside it; the form opens in the dialog below. -->
 <div class="flex flex-wrap items-start justify-between gap-4">
   <p
     [id]="id('heading')"
@@ -11,319 +11,21 @@
     Correct a fact on a record this vendor holds. The correction is locked, so the vendor cannot
     change the field back until you lift the lock. The vendor is told, with your reason.
   </p>
-  @if (!formOpen()) {
   <button
     aecButton
     variant="secondary"
     compact
     type="button"
     [id]="id('open')"
-    [attr.aria-expanded]="formOpen()"
-    [attr.aria-controls]="id('form')"
+    aria-haspopup="dialog"
     (click)="openForm()"
     i18n="@@admin.fieldCorrections.open"
   >
     Correct a field
   </button>
-  }
 </div>
 
-@if (formOpen()) {
-<form
-  method="dialog"
-  [id]="id('form')"
-  [class]="c.form"
-  class="mt-4"
-  novalidate
-  [attr.aria-labelledby]="id('form-title')"
-  (aecSubmit)="submit()"
-  (keydown.escape)="onFormEscape()"
->
-  <p
-    [id]="id('form-title')"
-    class="text-t-16 font-semibold text-(--text-primary)"
-    i18n="@@admin.fieldCorrections.form.title"
-  >
-    Correct a field
-  </p>
-  <div [class]="c.field">
-    <label [attr.for]="id('record')" [class]="c.label" i18n="@@admin.fieldCorrections.form.record">
-      Record
-    </label>
-    <select
-      #recordInput
-      [id]="id('record')"
-      [disabled]="pending()"
-      (change)="onRecord($event)"
-      [class]="c.input"
-    >
-      <option
-        value=""
-        [selected]="recordKey() === ''"
-        i18n="@@admin.fieldCorrections.form.recordPick"
-      >
-        Choose a record
-      </option>
-      @for (r of records(); track r.key) {
-      <option [value]="r.key" [selected]="recordKey() === r.key">{{ r.label }}</option>
-      }
-    </select>
-  </div>
-  <div [class]="c.field">
-    <label [attr.for]="id('field')" [class]="c.label" i18n="@@admin.fieldCorrections.form.field">
-      Field
-    </label>
-    <select
-      [id]="id('field')"
-      [disabled]="pending() || !record()"
-      (change)="onField($event)"
-      [class]="c.input"
-    >
-      <option value="" [selected]="field() === ''" i18n="@@admin.fieldCorrections.form.fieldPick">
-        Choose a field
-      </option>
-      @for (f of fields(); track f) {
-      <option [value]="f" [selected]="field() === f">{{ fieldLabel(f) }}</option>
-      }
-    </select>
-  </div>
-  @if (field() && control() === 'terms') {
-  <!--
-    AECI-1382: a facet's value is its whole term set. A label around a real checkbox
-    per term, in a fieldset that never scrolls (STAGE_2_VENDOR_PORTAL_SPEC.md
-    section 6.1, rules 3 and 4).
-  -->
-  <fieldset
-    class="m-0 grid gap-2 border-0 p-0"
-    [attr.aria-describedby]="id('terms-help') + ' ' + id('terms-count')"
-  >
-    <legend [class]="c.label" i18n="@@admin.fieldCorrections.terms.legend">Correct terms</legend>
-    <p [id]="id('terms-help')" [class]="c.hint" i18n="@@admin.fieldCorrections.terms.help">
-      The product's current terms are ticked. Tick every term it should carry. Untick them all to
-      remove every term.
-    </p>
-    @if (taxonomyFailed()) {
-    <p class="text-t-14 font-semibold text-(--text-primary)" role="alert">
-      <span i18n="@@admin.fieldCorrections.terms.loadError"
-        >Could not load the terms. Only the product's current terms are listed.</span
-      >
-      <button
-        aecButton
-        variant="ghost"
-        type="button"
-        class="ms-2"
-        (click)="loadTaxonomy()"
-        i18n="@@admin.fieldCorrections.terms.retry"
-      >
-        Try again
-      </button>
-    </p>
-    } @if (taxonomyReady() || (taxonomyFailed() && termOptions().length > 0)) {
-    <ul
-      [id]="id('terms')"
-      class="grid gap-x-4 rounded-control border border-(--border-default) bg-(--surface-base) p-2 sm:grid-cols-2"
-    >
-      @for (term of termOptions(); track term.slug) {
-      <li>
-        <label
-          class="flex min-h-11 cursor-pointer items-center gap-2 rounded-mark px-2 text-t-14 text-(--text-primary) hover:bg-(--surface-sunken)"
-        >
-          <input
-            type="checkbox"
-            [class]="c.choice"
-            [value]="term.slug"
-            [checked]="terms().has(term.slug)"
-            [disabled]="termDisabled(term.slug)"
-            (change)="onTerm(term.slug, $event)"
-          />
-          <span>{{ term.name }}</span>
-        </label>
-      </li>
-      }
-    </ul>
-    } @else if (!taxonomyFailed()) {
-    <p [class]="c.statusLine" i18n="@@admin.fieldCorrections.terms.loading">Loading the terms…</p>
-    }
-    <p [id]="id('terms-count')" [class]="c.hint">{{ termCounter() }}</p>
-  </fieldset>
-  } @else if (field()) {
-  <div [class]="c.field">
-    <label [attr.for]="id('value')" [class]="c.label" i18n="@@admin.fieldCorrections.form.value">
-      Correct value
-    </label>
-    <p [id]="id('value-help')" [class]="c.hint" i18n="@@admin.fieldCorrections.form.valueHelp">
-      Leave it empty to clear the field, where the vendor could clear it too.
-    </p>
-    @switch (control()) { @case ('direction') {
-    <select
-      [id]="id('value')"
-      [attr.aria-describedby]="id('value-help')"
-      [disabled]="pending()"
-      (change)="onValue($event)"
-      [class]="c.input"
-    >
-      <option value="" i18n="@@admin.fieldCorrections.form.choose">Choose</option>
-      @for (o of directionOptions(); track o.value) {
-      <option [value]="o.value">{{ o.label }}</option>
-      }
-    </select>
-    } @case ('mechanism') {
-    <select
-      [id]="id('value')"
-      [attr.aria-describedby]="id('value-help')"
-      [disabled]="pending()"
-      (change)="onValue($event)"
-      [class]="c.input"
-    >
-      <option value="" i18n="@@admin.fieldCorrections.form.choose2">Choose</option>
-      @for (kind of mechanismKinds; track kind) {
-      <option [value]="kind">{{ mechanismLabel(kind) }}</option>
-      }
-    </select>
-    } @case ('ownership') {
-    <select
-      [id]="id('value')"
-      [attr.aria-describedby]="id('value-help')"
-      [disabled]="pending()"
-      (change)="onValue($event)"
-      [class]="c.input"
-    >
-      <option value="" i18n="@@admin.fieldCorrections.ownership.unset">Not specified</option>
-      <option value="public" i18n="@@admin.fieldCorrections.ownership.public">Public</option>
-      <option value="private" i18n="@@admin.fieldCorrections.ownership.private">Private</option>
-    </select>
-    } @case ('textarea') {
-    <textarea
-      [id]="id('value')"
-      rows="3"
-      [attr.aria-describedby]="id('value-help')"
-      [disabled]="pending()"
-      [value]="value()"
-      (input)="onValue($event)"
-      [class]="c.input"
-      class="min-h-24 resize-y"
-    ></textarea>
-    } @default {
-    <input
-      [id]="id('value')"
-      [type]="control() === 'year' ? 'number' : 'text'"
-      [attr.inputmode]="control() === 'year' ? 'numeric' : null"
-      [attr.aria-describedby]="id('value-help')"
-      [disabled]="pending()"
-      [value]="value()"
-      (input)="onValue($event)"
-      [class]="c.input"
-    />
-    } }
-  </div>
-  }
-  <div [class]="c.field">
-    <label [attr.for]="id('source')" [class]="c.label" i18n="@@admin.fieldCorrections.source.label">
-      Source link (required)
-    </label>
-    <p [id]="id('source-help')" [class]="c.hint" i18n="@@admin.fieldCorrections.source.help">
-      The https:// page you read the value from. Readers see this link beside the correction on the
-      public page.
-    </p>
-    <input
-      #sourceInput
-      [id]="id('source')"
-      type="url"
-      inputmode="url"
-      required
-      [disabled]="pending()"
-      [attr.aria-invalid]="sourceError() ? 'true' : null"
-      [attr.aria-describedby]="sourceError() ? id('source-help') + ' ' + id('source-error') : id('source-help')"
-      [value]="sourceUrl()"
-      (input)="onSource($event)"
-      [class]="c.input"
-    />
-    @if (sourceError()) {
-    <p
-      [id]="id('source-error')"
-      role="alert"
-      [class]="c.error"
-      i18n="@@admin.fieldCorrections.source.required"
-    >
-      Enter the source as a full https:// link.
-    </p>
-    }
-  </div>
-  <div [class]="c.field">
-    <label
-      [attr.for]="id('reason')"
-      [class]="c.label"
-      i18n="@@admin.fieldCorrections.reason.vendorLabel"
-    >
-      Reason shown to the vendor (required)
-    </label>
-    <p [id]="id('reason-help')" [class]="c.hint" i18n="@@admin.fieldCorrections.reason.vendorHelp">
-      The vendor reads this in its portal messages and beside the locked field. It is recorded in
-      the audit trail with your name.
-    </p>
-    <textarea
-      #reasonInput
-      [id]="id('reason')"
-      rows="2"
-      required
-      [attr.maxlength]="reasonMax"
-      [disabled]="pending()"
-      [attr.aria-invalid]="reasonError() ? 'true' : null"
-      [attr.aria-describedby]="reasonError() ? id('reason-help') + ' ' + id('reason-error') : id('reason-help')"
-      [value]="reason()"
-      (input)="onReason($event)"
-      [class]="c.input"
-      class="min-h-20 resize-y"
-    ></textarea>
-    @if (reasonError()) {
-    <p
-      [id]="id('reason-error')"
-      role="alert"
-      [class]="c.error"
-      i18n="@@admin.fieldCorrections.reason.vendorRequired"
-    >
-      Enter a reason for the vendor. The vendor reads it in its portal messages.
-    </p>
-    }
-  </div>
-  <div [class]="c.field">
-    <label [attr.for]="id('note')" [class]="c.label" i18n="@@admin.fieldCorrections.note.label">
-      Internal note (optional, never shown to the vendor)
-    </label>
-    <textarea
-      [id]="id('note')"
-      rows="2"
-      [attr.maxlength]="reasonMax"
-      [disabled]="pending()"
-      [value]="internalNote()"
-      (input)="onNote($event)"
-      [class]="c.input"
-      class="min-h-20 resize-y"
-    ></textarea>
-  </div>
-  @if (formError(); as message) {
-  <p [id]="id('form-error')" tabindex="-1" role="alert" [class]="c.failed">{{ message }}</p>
-  }
-  <div [class]="c.actions">
-    <button aecButton compact type="submit" [disabled]="pending()">
-      @if (pending()) {
-      <span i18n="@@admin.fieldCorrections.saving">Saving…</span>
-      } @else {
-      <span i18n="@@admin.fieldCorrections.save">Correct and lock</span>
-      }
-    </button>
-    <button
-      aecButton
-      variant="ghost"
-      type="button"
-      (click)="closeForm()"
-      i18n="@@admin.fieldCorrections.cancel"
-    >
-      Cancel
-    </button>
-  </div>
-</form>
-} @if (loading()) {
+@if (loading()) {
 <p [class]="c.statusLine" class="mt-4" i18n="@@admin.fieldCorrections.loading">
   Loading the field locks…
 </p>
@@ -347,8 +49,8 @@
   No field is locked on this vendor's records.
 </p>
 } @else {
-<!-- The console table recipe (mock-up 14). One tbody per lock, so the row and its lift
-     form stay one group. -->
+<!-- The console table recipe (mock-up 14), one tbody per lock. Lift opens the dialog
+     below, never a form under the row. -->
 <div
   [class]="c.t.region"
   class="mt-4"
@@ -419,8 +121,7 @@
             compact
             type="button"
             [id]="liftTriggerId(lock)"
-            [attr.aria-expanded]="liftFor() === lock.id"
-            [attr.aria-controls]="liftFormId(lock, 'form')"
+            aria-haspopup="dialog"
             (click)="openLift(lock)"
             i18n="@@admin.fieldCorrections.lift"
           >
@@ -428,90 +129,408 @@
           </button>
         </td>
       </tr>
-      @if (liftFor() === lock.id) {
-      <tr [class]="c.t.detailRow">
-        <td colspan="4" [class]="c.t.detailCell">
-          <div [class]="c.t.detailInner">
-            <form
-              method="dialog"
-              [id]="liftFormId(lock, 'form')"
-              [class]="c.form"
-              novalidate
-              (aecSubmit)="lift(lock)"
-              (keydown.escape)="onLiftEscape(lock)"
-            >
-              <div [class]="c.field">
-                <label
-                  [attr.for]="liftFormId(lock, 'reason')"
-                  [class]="c.label"
-                  i18n="@@admin.fieldCorrections.lift.reasonLabel"
-                >
-                  Reason shown to the vendor (required)
-                </label>
-                <textarea
-                  #liftReasonInput
-                  [id]="liftFormId(lock, 'reason')"
-                  rows="2"
-                  required
-                  [attr.maxlength]="reasonMax"
-                  [disabled]="pending()"
-                  [value]="liftReason()"
-                  (input)="onLiftReason($event)"
-                  [class]="c.input"
-                  class="min-h-20 resize-y"
-                ></textarea>
-              </div>
-              <div [class]="c.field">
-                <label
-                  [attr.for]="liftFormId(lock, 'note')"
-                  [class]="c.label"
-                  i18n="@@admin.fieldCorrections.lift.noteLabel"
-                >
-                  Internal note (optional, never shown to the vendor)
-                </label>
-                <textarea
-                  [id]="liftFormId(lock, 'note')"
-                  rows="2"
-                  [attr.maxlength]="reasonMax"
-                  [disabled]="pending()"
-                  [value]="liftNote()"
-                  (input)="onLiftNote($event)"
-                  [class]="c.input"
-                  class="min-h-20 resize-y"
-                ></textarea>
-              </div>
-              @if (liftError(); as message) {
-              <p [id]="liftFormId(lock, 'error')" tabindex="-1" role="alert" [class]="c.failed">
-                {{ message }}
-              </p>
-              }
-              <div [class]="c.actions">
-                <button
-                  aecButton
-                  compact
-                  type="submit"
-                  [disabled]="pending()"
-                  i18n="@@admin.fieldCorrections.lift.confirm"
-                >
-                  Lift the lock
-                </button>
-                <button
-                  aecButton
-                  variant="ghost"
-                  type="button"
-                  (click)="closeLift(lock)"
-                  i18n="@@admin.fieldCorrections.lift.cancel"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </td>
-      </tr>
-      }
     </tbody>
     }
   </table>
 </div>
 }
+
+<!-- AECI-2483: one dialog for "Correct a field" and each row's Lift, outside the list so a
+     reload cannot destroy it mid-write (DESIGN.md "The Detached-Form Rule"). -->
+<aec-admin-form-dialog
+  #dlg
+  [dialogTitle]="dialogTitle()"
+  [subtitle]="dialogSubtitle()"
+  [subtitleDetail]="dialogSubtitleDetail()"
+  [description]="dialogDescription()"
+  [busy]="pending()"
+  [wide]="dialogFor()?.mode === 'correct'"
+  testId="admin-field-corrections-dialog"
+  (closed)="onDialogClosed($event)"
+>
+  <ng-template aecAdminDialogBody>
+    @if (dialogFor(); as d) { @if (d.mode === 'lift') { @let lock = d.lock;
+    <form
+      method="dialog"
+      [id]="liftFormId(lock, 'form')"
+      [class]="c.form"
+      novalidate
+      (aecSubmit)="lift(lock)"
+    >
+      <div [class]="c.field">
+        <label
+          [attr.for]="liftFormId(lock, 'reason')"
+          [class]="c.label"
+          i18n="@@admin.fieldCorrections.lift.reasonLabel"
+        >
+          Reason shown to the vendor (required)
+        </label>
+        <textarea
+          #liftReasonInput
+          [id]="liftFormId(lock, 'reason')"
+          rows="2"
+          required
+          [attr.maxlength]="reasonMax"
+          [disabled]="pending()"
+          [value]="liftReason()"
+          (input)="onLiftReason($event)"
+          [class]="c.input"
+          class="min-h-20 resize-y"
+        ></textarea>
+      </div>
+      <div [class]="c.field">
+        <label
+          [attr.for]="liftFormId(lock, 'note')"
+          [class]="c.label"
+          i18n="@@admin.fieldCorrections.lift.noteLabel"
+        >
+          Internal note (optional, never shown to the vendor)
+        </label>
+        <textarea
+          [id]="liftFormId(lock, 'note')"
+          rows="2"
+          [attr.maxlength]="reasonMax"
+          [disabled]="pending()"
+          [value]="liftNote()"
+          (input)="onLiftNote($event)"
+          [class]="c.input"
+          class="min-h-20 resize-y"
+        ></textarea>
+      </div>
+      @if (liftError(); as message) {
+      <p [id]="liftFormId(lock, 'error')" tabindex="-1" role="alert" [class]="c.failed">
+        {{ message }}
+      </p>
+      }
+      <div [class]="c.actions">
+        <button
+          aecButton
+          compact
+          type="submit"
+          [disabled]="pending()"
+          i18n="@@admin.fieldCorrections.lift.confirm"
+        >
+          Lift the lock
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="pending()"
+          (click)="closeDialog()"
+          i18n="@@admin.fieldCorrections.lift.cancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    } @else {
+    <form method="dialog" [id]="id('form')" [class]="c.form" novalidate (aecSubmit)="submit()">
+      <div [class]="c.field">
+        <label
+          [attr.for]="id('record')"
+          [class]="c.label"
+          i18n="@@admin.fieldCorrections.form.record"
+        >
+          Record
+        </label>
+        <select
+          [id]="id('record')"
+          [disabled]="pending()"
+          (change)="onRecord($event)"
+          [class]="c.input"
+        >
+          <option
+            value=""
+            [selected]="recordKey() === ''"
+            i18n="@@admin.fieldCorrections.form.recordPick"
+          >
+            Choose a record
+          </option>
+          @for (r of records(); track r.key) {
+          <option [value]="r.key" [selected]="recordKey() === r.key">{{ r.label }}</option>
+          }
+        </select>
+      </div>
+      <div [class]="c.field">
+        <label
+          [attr.for]="id('field')"
+          [class]="c.label"
+          i18n="@@admin.fieldCorrections.form.field"
+        >
+          Field
+        </label>
+        <select
+          [id]="id('field')"
+          [disabled]="pending() || !record()"
+          (change)="onField($event)"
+          [class]="c.input"
+        >
+          <option
+            value=""
+            [selected]="field() === ''"
+            i18n="@@admin.fieldCorrections.form.fieldPick"
+          >
+            Choose a field
+          </option>
+          @for (f of fields(); track f) {
+          <option [value]="f" [selected]="field() === f">{{ fieldLabel(f) }}</option>
+          }
+        </select>
+      </div>
+      @if (field() && control() === 'terms') {
+      <!--
+    AECI-1382: a facet's value is its whole term set. A label around a real checkbox
+    per term, in a fieldset that never scrolls (STAGE_2_VENDOR_PORTAL_SPEC.md
+    section 6.1, rules 3 and 4).
+  -->
+      <fieldset
+        class="m-0 grid gap-2 border-0 p-0"
+        [attr.aria-describedby]="id('terms-help') + ' ' + id('terms-count')"
+      >
+        <legend [class]="c.label" i18n="@@admin.fieldCorrections.terms.legend">
+          Correct terms
+        </legend>
+        <p [id]="id('terms-help')" [class]="c.hint" i18n="@@admin.fieldCorrections.terms.help">
+          The product's current terms are ticked. Tick every term it should carry. Untick them all
+          to remove every term.
+        </p>
+        @if (taxonomyFailed()) {
+        <p class="text-t-14 font-semibold text-(--text-primary)" role="alert">
+          <span i18n="@@admin.fieldCorrections.terms.loadError"
+            >Could not load the terms. Only the product's current terms are listed.</span
+          >
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            class="ms-2"
+            (click)="loadTaxonomy()"
+            i18n="@@admin.fieldCorrections.terms.retry"
+          >
+            Try again
+          </button>
+        </p>
+        } @if (taxonomyReady() || (taxonomyFailed() && termOptions().length > 0)) {
+        <ul
+          [id]="id('terms')"
+          class="grid gap-x-4 rounded-control border border-(--border-default) bg-(--surface-base) p-2 sm:grid-cols-2"
+        >
+          @for (term of termOptions(); track term.slug) {
+          <li>
+            <label
+              class="flex min-h-11 cursor-pointer items-center gap-2 rounded-mark px-2 text-t-14 text-(--text-primary) hover:bg-(--surface-sunken)"
+            >
+              <input
+                type="checkbox"
+                [class]="c.choice"
+                [value]="term.slug"
+                [checked]="terms().has(term.slug)"
+                [disabled]="termDisabled(term.slug)"
+                (change)="onTerm(term.slug, $event)"
+              />
+              <span>{{ term.name }}</span>
+            </label>
+          </li>
+          }
+        </ul>
+        } @else if (!taxonomyFailed()) {
+        <p [class]="c.statusLine" i18n="@@admin.fieldCorrections.terms.loading">
+          Loading the terms…
+        </p>
+        }
+        <p [id]="id('terms-count')" [class]="c.hint">{{ termCounter() }}</p>
+      </fieldset>
+      } @else if (field()) {
+      <div [class]="c.field">
+        <label
+          [attr.for]="id('value')"
+          [class]="c.label"
+          i18n="@@admin.fieldCorrections.form.value"
+        >
+          Correct value
+        </label>
+        <p [id]="id('value-help')" [class]="c.hint" i18n="@@admin.fieldCorrections.form.valueHelp">
+          Leave it empty to clear the field, where the vendor could clear it too.
+        </p>
+        @switch (control()) { @case ('direction') {
+        <select
+          [id]="id('value')"
+          [attr.aria-describedby]="id('value-help')"
+          [disabled]="pending()"
+          (change)="onValue($event)"
+          [class]="c.input"
+        >
+          <option value="" i18n="@@admin.fieldCorrections.form.choose">Choose</option>
+          @for (o of directionOptions(); track o.value) {
+          <option [value]="o.value">{{ o.label }}</option>
+          }
+        </select>
+        } @case ('mechanism') {
+        <select
+          [id]="id('value')"
+          [attr.aria-describedby]="id('value-help')"
+          [disabled]="pending()"
+          (change)="onValue($event)"
+          [class]="c.input"
+        >
+          <option value="" i18n="@@admin.fieldCorrections.form.choose2">Choose</option>
+          @for (kind of mechanismKinds; track kind) {
+          <option [value]="kind">{{ mechanismLabel(kind) }}</option>
+          }
+        </select>
+        } @case ('ownership') {
+        <select
+          [id]="id('value')"
+          [attr.aria-describedby]="id('value-help')"
+          [disabled]="pending()"
+          (change)="onValue($event)"
+          [class]="c.input"
+        >
+          <option value="" i18n="@@admin.fieldCorrections.ownership.unset">Not specified</option>
+          <option value="public" i18n="@@admin.fieldCorrections.ownership.public">Public</option>
+          <option value="private" i18n="@@admin.fieldCorrections.ownership.private">Private</option>
+        </select>
+        } @case ('textarea') {
+        <textarea
+          [id]="id('value')"
+          rows="3"
+          [attr.aria-describedby]="id('value-help')"
+          [disabled]="pending()"
+          [value]="value()"
+          (input)="onValue($event)"
+          [class]="c.input"
+          class="min-h-24 resize-y"
+        ></textarea>
+        } @default {
+        <input
+          [id]="id('value')"
+          [type]="control() === 'year' ? 'number' : 'text'"
+          [attr.inputmode]="control() === 'year' ? 'numeric' : null"
+          [attr.aria-describedby]="id('value-help')"
+          [disabled]="pending()"
+          [value]="value()"
+          (input)="onValue($event)"
+          [class]="c.input"
+        />
+        } }
+      </div>
+      }
+      <div [class]="c.field">
+        <label
+          [attr.for]="id('source')"
+          [class]="c.label"
+          i18n="@@admin.fieldCorrections.source.label"
+        >
+          Source link (required)
+        </label>
+        <p [id]="id('source-help')" [class]="c.hint" i18n="@@admin.fieldCorrections.source.help">
+          The https:// page you read the value from. Readers see this link beside the correction on
+          the public page.
+        </p>
+        <input
+          #sourceInput
+          [id]="id('source')"
+          type="url"
+          inputmode="url"
+          required
+          [disabled]="pending()"
+          [attr.aria-invalid]="sourceError() ? 'true' : null"
+          [attr.aria-describedby]="sourceError() ? id('source-help') + ' ' + id('source-error') : id('source-help')"
+          [value]="sourceUrl()"
+          (input)="onSource($event)"
+          [class]="c.input"
+        />
+        @if (sourceError()) {
+        <p
+          [id]="id('source-error')"
+          role="alert"
+          [class]="c.error"
+          i18n="@@admin.fieldCorrections.source.required"
+        >
+          Enter the source as a full https:// link.
+        </p>
+        }
+      </div>
+      <div [class]="c.field">
+        <label
+          [attr.for]="id('reason')"
+          [class]="c.label"
+          i18n="@@admin.fieldCorrections.reason.vendorLabel"
+        >
+          Reason shown to the vendor (required)
+        </label>
+        <p
+          [id]="id('reason-help')"
+          [class]="c.hint"
+          i18n="@@admin.fieldCorrections.reason.vendorHelp"
+        >
+          The vendor reads this in its portal messages and beside the locked field. It is recorded
+          in the audit trail with your name.
+        </p>
+        <textarea
+          #reasonInput
+          [id]="id('reason')"
+          rows="2"
+          required
+          [attr.maxlength]="reasonMax"
+          [disabled]="pending()"
+          [attr.aria-invalid]="reasonError() ? 'true' : null"
+          [attr.aria-describedby]="reasonError() ? id('reason-help') + ' ' + id('reason-error') : id('reason-help')"
+          [value]="reason()"
+          (input)="onReason($event)"
+          [class]="c.input"
+          class="min-h-20 resize-y"
+        ></textarea>
+        @if (reasonError()) {
+        <p
+          [id]="id('reason-error')"
+          role="alert"
+          [class]="c.error"
+          i18n="@@admin.fieldCorrections.reason.vendorRequired"
+        >
+          Enter a reason for the vendor. The vendor reads it in its portal messages.
+        </p>
+        }
+      </div>
+      <div [class]="c.field">
+        <label [attr.for]="id('note')" [class]="c.label" i18n="@@admin.fieldCorrections.note.label">
+          Internal note (optional, never shown to the vendor)
+        </label>
+        <textarea
+          [id]="id('note')"
+          rows="2"
+          [attr.maxlength]="reasonMax"
+          [disabled]="pending()"
+          [value]="internalNote()"
+          (input)="onNote($event)"
+          [class]="c.input"
+          class="min-h-20 resize-y"
+        ></textarea>
+      </div>
+      @if (formError(); as message) {
+      <p [id]="id('form-error')" tabindex="-1" role="alert" [class]="c.failed">{{ message }}</p>
+      }
+      <div [class]="c.actions">
+        <button aecButton compact type="submit" [disabled]="pending()">
+          @if (pending()) {
+          <span i18n="@@admin.fieldCorrections.saving">Saving…</span>
+          } @else {
+          <span i18n="@@admin.fieldCorrections.save">Correct and lock</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="pending()"
+          (click)="closeDialog()"
+          i18n="@@admin.fieldCorrections.cancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    } }
+  </ng-template>
+</aec-admin-form-dialog>
