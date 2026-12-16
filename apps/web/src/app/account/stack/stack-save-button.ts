@@ -94,7 +94,8 @@ const VIEW_ID = 'view';
  *  - below `md` the control's width is the row's (one column below 480px, equal shares
  *    from 480px), so the arrow takes its 44px from the main button. The main button then
  *    drops to 8px side padding and never wraps, so its label stays on one 44px line in
- *    the narrowest share (176px);
+ *    the narrowest share (176px). "In my stack", with its two icons, drops to 16px for
+ *    the same reason;
  *  - from `md` to `lg` the row has room to spare, so the arrow extends the control into
  *    the empty end of its line;
  *  - from `lg` the text column is narrow enough that 44px more could wrap the row, so the
@@ -266,7 +267,7 @@ export class StackSaveButton {
   protected readonly mainClass = computed(() =>
     this.showArrow()
       ? 'min-w-0 grow rounded-e-none! whitespace-nowrap max-md:px-2!'
-      : 'min-w-0 grow aria-expanded:bg-(--surface-on-brand-wash-hover)',
+      : 'min-w-0 grow whitespace-nowrap aria-expanded:bg-(--surface-on-brand-wash-hover) max-md:px-4!',
   );
 
   /** Below the button, or above it when there is no room. Never over it. */
@@ -394,10 +395,9 @@ export class StackSaveButton {
 
   protected pick(id: string): void {
     const which = this.open();
-    const trigger = this.trigger();
     this.close();
     // The item is about to go. The main button stays, whatever the pick does to it.
-    (which === 'groups' ? this.toggleRef()?.nativeElement : trigger)?.focus();
+    this.toggleRef()?.nativeElement.focus();
     if (which === 'groups') {
       if (id === UNGROUPED_ID) void this.state.add(null);
       else void this.state.add(id, this.labelOf(id));

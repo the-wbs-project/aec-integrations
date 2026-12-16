@@ -418,19 +418,37 @@ test.describe('My stack — edge cases from the pre-launch test (AECI-2551)', ()
   });
 });
 
+/**
+ * A setup write that waits out the write limiter (30 a minute per user, no Retry-After).
+ * Every spec here writes as the one admin user, so a run of them can reach the limit.
+ */
+async function setupWrite(
+  send: () => Promise<import('@playwright/test').APIResponse>,
+): Promise<import('@playwright/test').APIResponse> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await send();
+    if (res.status() !== 429 || attempt >= 6) return res;
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+  }
+}
+
 /** Empty the reader's stack and give it these groups. Returns their ids by label. */
 async function stackWithGroups(
   page: import('@playwright/test').Page,
   labels: string[],
 ): Promise<Record<string, string>> {
-  const del = await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+  const del = await setupWrite(() =>
+    page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }),
+  );
   expect(del.ok()).toBe(true);
   const ids: Record<string, string> = {};
   for (const label of labels) {
-    const res = await page.request.post('/api/account/stack/groups', {
-      headers: WRITE_HEADERS,
-      data: { label },
-    });
+    const res = await setupWrite(() =>
+      page.request.post('/api/account/stack/groups', {
+        headers: WRITE_HEADERS,
+        data: { label },
+      }),
+    );
     expect(res.ok(), `create the group ${label}`).toBe(true);
     for (const g of ((await res.json()) as { groups: { id: string; label: string }[] }).groups) {
       ids[g.label] = g.id;
@@ -453,7 +471,8 @@ async function expectNoBlockingAxeOnHero(page: import('@playwright/test').Page):
 }
 
 test.describe('My stack — the product hero button and its menus (AECI-2565)', () => {
-  test.describe.configure({ mode: 'serial' });
+  // Room for setupWrite to wait out the write limiter.
+  test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
   test.beforeEach(async ({ context, page }) => {
     test.skip(!sessionCookies, 'No minted Supabase session — see docs/environments.md.');
@@ -593,10 +612,11 @@ test.describe('My stack — the product hero button and its menus (AECI-2565)', 
   });
 
   // The arrow appears after the list loads. It must move nothing in the hero: the hero
-  // with groups lays out exactly as the hero without (CACHE_STRATEGY.md §6.1, CLS).
+  // with groups lays out exactly as the hero without (CACHE_STRATEGY.md §6.1, CLS). Two
+  // writes in all, so the run stays under the 30-a-minute write limiter.
   test('the arrow appearing moves nothing in the hero, at every width', async ({ page }) => {
-    test.setTimeout(120_000);
-    const widths = [320, 390, 480, 640, 768, 1024, 1120, 1440];
+    test.setTimeout(240_000);
+    const widths = [320, 390, 480, 616, 640, 768, 1024, 1120, 1440];
     const layout = async () => {
       const out: Record<number, unknown> = {};
       for (const width of widths) {
@@ -627,5 +647,14 @@ test.describe('My stack — the product hero button and its menus (AECI-2565)', 
     const withGroups = await layout();
     await expect(page.getByTestId('stack-save-choose-group')).toBeVisible();
     expect(withGroups).toEqual(without);
+
+    // The narrowest share of the row (176px at 616): "In my stack" stays one 44px line.
+    await page.setViewportSize({ width: 616, height: 900 });
+    await page.goto(PRODUCT_PATH);
+    const button = page.getByTestId('stack-save-button');
+    await untilHydrated(button);
+    await button.click();
+    await expect(button).toHaveText('In my stack');
+    expect((await button.boundingBox())!.height).toBe(44);
   });
 });

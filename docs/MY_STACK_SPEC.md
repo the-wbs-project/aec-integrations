@@ -290,8 +290,12 @@ sits under the button: "Saved to your stack. View my stack". It holds no group c
     is no room, never over it, so a quick click still saves in no group.
   - The arrow is not in the server HTML, so the cached page stays the same for every visitor
     (`CACHE_STRATEGY.md` §6.1). It appears once the list has loaded and shows at least one group, and it
-    takes its 44px from the main button, so nothing beside or under the row moves. Signed-out visitors
-    and readers without groups never see it.
+    moves nothing beside or under the row. Below `md` the button fills its share of the row, so the arrow
+    takes its 44px from the main button, whose label then never wraps. From `md` to `lg` it extends the
+    button into the empty end of the row. From `lg` it sits out of flow just past the button, in the
+    column gap, because 44px more could wrap the row there. `e2e/my-stack.spec.ts` checks the hero lays
+    out the same with and without groups at eight widths from 320 to 1440. Signed-out visitors and readers
+    without groups never see it.
 - **Saved: "In my stack".** A menu button with a check mark and a down chevron (`aria-haspopup="menu"`,
   `aria-expanded`). A press opens the menu and never removes. The menu holds, in order:
   1. when the reader has groups, a "Group" set: each group, then "Ungrouped", one choice each
