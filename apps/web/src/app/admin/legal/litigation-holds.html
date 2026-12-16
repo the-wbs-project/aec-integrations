@@ -1,16 +1,17 @@
 <!--
   Litigation holds on /admin/legal, spec section 5.22b. AECI-1638.
 
-  Same idiom as the suspension section on /admin/vendors/:id: inline forms with a required
-  reason. Every value below is rendered as text. AECI-2128 moved it onto the console recipe
-  (mock-up 14): an open hold is the console's Bone notice, released holds and the place form
-  are flat console panels, labels are the Label role and fields the field recipe. Escape
-  closes a form, except while it sends, and focus returns to its opener.
+  Place and release each need a required reason. Every value below is rendered as text.
+  AECI-2128 moved it onto the console recipe (mock-up 14): an open hold is the console's
+  Bone notice, released holds are flat console panels, labels are the Label role and fields
+  the field recipe. AECI-2483 moved both forms into the console's form dialog: "Place a
+  hold" and each card's "Release hold" open it. Escape and Cancel close it, except while
+  it sends, and focus returns to its opener.
 -->
 <section aria-labelledby="admin-legal-holds-h" data-testid="litigation-holds" class="grid gap-4">
   <div class="grid gap-2">
-    <!-- tabindex="-1": a release that finishes while the place form is open lands
-         focus here, because "Place a hold" is not rendered then. -->
+    <!-- tabindex="-1": the last fallback for focus after a dialog closes, when neither
+         its opener nor "Place a hold" can take it. -->
     <h2
       id="admin-legal-holds-h"
       tabindex="-1"
@@ -71,13 +72,13 @@
       }
     </dl>
 
-    @if (releasingId() !== hold.id) {
     <div>
       <button
         aecButton
         variant="secondary"
         compact
         type="button"
+        aria-haspopup="dialog"
         [id]="'admin-hold-release-open-' + hold.id"
         [disabled]="releasing() || placing()"
         (click)="openRelease(hold)"
@@ -86,82 +87,6 @@
         Release hold
       </button>
     </div>
-    } @else {
-    <form
-      method="dialog"
-      novalidate
-      [class]="c.inlineForm"
-      class="border-t border-(--border-strong) pt-4"
-      data-testid="hold-release-form"
-      (aecSubmit)="submitRelease(hold)"
-      (keydown.escape)="onReleaseEscape($event, hold)"
-    >
-      <div [class]="c.field">
-        <label
-          [class]="labelClass"
-          [attr.for]="'admin-hold-release-' + hold.id"
-          i18n="@@admin.legal.holds.release.field"
-        >
-          Why the hold can end (required)
-        </label>
-        <textarea
-          rows="2"
-          [class]="c.input"
-          [attr.id]="'admin-hold-release-' + hold.id"
-          [attr.maxlength]="reasonMax"
-          [attr.aria-invalid]="releaseShowError() && !releaseReason().trim() ? 'true' : null"
-          [attr.aria-describedby]="
-            releaseShowError() && !releaseReason().trim()
-              ? 'admin-hold-release-error-' + hold.id
-              : null
-          "
-          aria-required="true"
-          [value]="releaseReason()"
-          (input)="releaseReason.set(textOf($event))"
-        ></textarea>
-        @if (releaseShowError() && !releaseReason().trim()) {
-        <p
-          [id]="'admin-hold-release-error-' + hold.id"
-          [class]="c.error"
-          i18n="@@admin.legal.holds.release.required"
-        >
-          Give a reason.
-        </p>
-        }
-      </div>
-      <!-- Danger: the prune may delete records while no hold stands, and a new hold
-           brings none of them back. -->
-      <div [class]="c.actions">
-        <button aecButton variant="danger" type="submit" [disabled]="releasing()">
-          @if (releasing()) {
-          <span i18n="@@admin.legal.holds.release.pending">Releasing…</span>
-          } @else {
-          <span i18n="@@admin.legal.holds.release.confirm">Release the hold</span>
-          }
-        </button>
-        <button
-          aecButton
-          variant="ghost"
-          type="button"
-          [disabled]="releasing()"
-          (click)="cancelRelease()"
-          i18n="@@admin.legal.holds.cancel"
-        >
-          Cancel
-        </button>
-      </div>
-      @if (releaseError()) {
-      <p
-        [id]="'admin-hold-release-failed-' + hold.id"
-        tabindex="-1"
-        [class]="c.failedText"
-        role="alert"
-      >
-        {{ releaseError() }}
-      </p>
-      }
-    </form>
-    }
   </article>
   } @empty {
   <p [class]="c.statusLine" data-testid="holds-empty" i18n="@@admin.legal.holds.empty">
@@ -170,13 +95,13 @@
   }
 
   <!-- Place a hold -->
-  @if (!placeOpen()) {
   <div>
     <button
       aecButton
       variant="secondary"
       type="button"
       id="admin-hold-place-open"
+      aria-haspopup="dialog"
       [disabled]="releasing()"
       (click)="openPlace()"
       i18n="@@admin.legal.holds.place.open"
@@ -184,140 +109,6 @@
       Place a hold
     </button>
   </div>
-  } @else {
-  <form
-    method="dialog"
-    novalidate
-    [class]="c.panelForm"
-    data-testid="hold-place-form"
-    (aecSubmit)="submitPlace()"
-    (keydown.escape)="onPlaceEscape($event)"
-  >
-    <fieldset [class]="c.fieldset">
-      <legend [class]="labelClass" i18n="@@admin.legal.holds.place.scope">
-        What the hold covers
-      </legend>
-      <div [class]="c.choices">
-        <label [class]="c.choice">
-          <input
-            type="radio"
-            name="admin-hold-scope"
-            id="admin-hold-scope-vendor"
-            [class]="c.choiceInput"
-            [checked]="scope() === 'vendor'"
-            (change)="scope.set('vendor')"
-          />
-          <span i18n="@@admin.legal.holds.place.scopeVendor">One vendor</span>
-        </label>
-        <label [class]="c.choice">
-          <input
-            type="radio"
-            name="admin-hold-scope"
-            id="admin-hold-scope-global"
-            [class]="c.choiceInput"
-            [checked]="scope() === 'global'"
-            [disabled]="globalOpen()"
-            (change)="scope.set('global')"
-          />
-          <span i18n="@@admin.legal.holds.place.scopeGlobal">Everything (global)</span>
-        </label>
-      </div>
-      @if (globalOpen()) {
-      <p [class]="c.caption" i18n="@@admin.legal.holds.place.globalOpen">
-        A global hold is already open.
-      </p>
-      }
-    </fieldset>
-
-    @if (scope() === 'vendor') {
-    <!-- AECI-1951: a vendor type-ahead, not a pasted id. A wrong paste put a hold on
-         the wrong company. -->
-    <aec-admin-record-picker
-      inputId="admin-hold-vendor"
-      kind="vendor"
-      [label]="vendorLabel"
-      [hint]="vendorHint"
-      [required]="true"
-      [error]="placeShowErrors() && vendorMissing() ? vendorRequired : null"
-      [(value)]="vendor"
-      (announce)="liveMessage.set($event)"
-    />
-    }
-
-    <div [class]="c.field">
-      <label [class]="labelClass" for="admin-hold-reason" i18n="@@admin.legal.holds.place.reason">
-        Reason (required, internal)
-      </label>
-      <textarea
-        id="admin-hold-reason"
-        rows="3"
-        [class]="c.input"
-        [attr.maxlength]="reasonMax"
-        aria-required="true"
-        [attr.aria-invalid]="placeShowErrors() && !reason().trim() ? 'true' : null"
-        [attr.aria-describedby]="
-          placeShowErrors() && !reason().trim() ? 'admin-hold-reason-error' : null
-        "
-        [value]="reason()"
-        (input)="reason.set(textOf($event))"
-      ></textarea>
-      @if (placeShowErrors() && !reason().trim()) {
-      <p
-        id="admin-hold-reason-error"
-        [class]="c.error"
-        i18n="@@admin.legal.holds.place.reasonRequired"
-      >
-        Give a reason.
-      </p>
-      }
-    </div>
-
-    <div [class]="c.field">
-      <label [class]="labelClass" for="admin-hold-matter" i18n="@@admin.legal.holds.place.matter">
-        Matter reference (optional)
-      </label>
-      <p id="admin-hold-matter-hint" [class]="c.hint" i18n="@@admin.legal.holds.place.matterHint">
-        A Linear issue id or a case number.
-      </p>
-      <input
-        id="admin-hold-matter"
-        type="text"
-        autocomplete="off"
-        [class]="c.input"
-        [attr.maxlength]="matterMax"
-        aria-describedby="admin-hold-matter-hint"
-        [value]="matter()"
-        (input)="matter.set(textOf($event))"
-      />
-    </div>
-
-    <!-- Primary: a release puts the prune back exactly as it was. -->
-    <div [class]="c.actions">
-      <button aecButton type="submit" [disabled]="placing()">
-        @if (placing()) {
-        <span i18n="@@admin.legal.holds.place.pending">Placing…</span>
-        } @else {
-        <span i18n="@@admin.legal.holds.place.confirm">Place the hold</span>
-        }
-      </button>
-      <button
-        aecButton
-        variant="ghost"
-        type="button"
-        [disabled]="placing()"
-        (click)="cancelPlace()"
-        i18n="@@admin.legal.holds.cancel"
-      >
-        Cancel
-      </button>
-    </div>
-    @if (placeError()) {
-    <p id="admin-hold-place-failed" tabindex="-1" [class]="c.failedText" role="alert">
-      {{ placeError() }}
-    </p>
-    }
-  </form>
-  }
 
   <!-- Released holds -->
   @if (released().length > 0) {
@@ -335,4 +126,239 @@
     }
   </ul>
   } } }
+
+  <!-- AECI-2483: one dialog for "Place a hold" and each card's "Release hold", outside
+       the list so a re-read cannot destroy it mid-write (DESIGN.md "The Detached-Form
+       Rule"). It opens on its title and cannot be dismissed while it sends. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogTitle()"
+    [subtitle]="dialogSubtitle()"
+    [description]="dialogDescription()"
+    [busy]="placing() || releasing()"
+    [wide]="dialogFor()?.mode === 'place'"
+    testId="admin-hold-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (dialogFor(); as d) { @if (d.mode === 'release') { @let hold = d.hold;
+      <form
+        method="dialog"
+        novalidate
+        class="grid gap-4"
+        data-testid="hold-release-form"
+        (aecSubmit)="submitRelease(hold)"
+      >
+        <div [class]="c.field">
+          <label
+            [class]="labelClass"
+            [attr.for]="'admin-hold-release-' + hold.id"
+            i18n="@@admin.legal.holds.release.field"
+          >
+            Why the hold can end (required)
+          </label>
+          <textarea
+            rows="2"
+            [class]="c.input"
+            [attr.id]="'admin-hold-release-' + hold.id"
+            [attr.maxlength]="reasonMax"
+            [attr.aria-invalid]="releaseShowError() && !releaseReason().trim() ? 'true' : null"
+            [attr.aria-describedby]="
+              releaseShowError() && !releaseReason().trim()
+                ? 'admin-hold-release-error-' + hold.id
+                : null
+            "
+            aria-required="true"
+            [value]="releaseReason()"
+            (input)="releaseReason.set(textOf($event))"
+          ></textarea>
+          @if (releaseShowError() && !releaseReason().trim()) {
+          <p
+            [id]="'admin-hold-release-error-' + hold.id"
+            [class]="c.error"
+            i18n="@@admin.legal.holds.release.required"
+          >
+            Give a reason.
+          </p>
+          }
+        </div>
+        <!-- Danger: the prune may delete records while no hold stands, and a new hold
+             brings none of them back. -->
+        <div [class]="c.actions">
+          <button aecButton variant="danger" type="submit" [disabled]="releasing()">
+            @if (releasing()) {
+            <span i18n="@@admin.legal.holds.release.pending">Releasing…</span>
+            } @else {
+            <span i18n="@@admin.legal.holds.release.confirm">Release the hold</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            [disabled]="releasing()"
+            (click)="dlg.close()"
+            i18n="@@admin.legal.holds.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+        @if (releaseError()) {
+        <p
+          [id]="'admin-hold-release-failed-' + hold.id"
+          tabindex="-1"
+          [class]="c.failedText"
+          role="alert"
+        >
+          {{ releaseError() }}
+        </p>
+        }
+      </form>
+      } @else {
+      <form
+        method="dialog"
+        novalidate
+        class="grid gap-6"
+        data-testid="hold-place-form"
+        (aecSubmit)="submitPlace()"
+      >
+        <fieldset [class]="c.fieldset">
+          <legend [class]="labelClass" i18n="@@admin.legal.holds.place.scope">
+            What the hold covers
+          </legend>
+          <div [class]="c.choices">
+            <label [class]="c.choice">
+              <input
+                type="radio"
+                name="admin-hold-scope"
+                id="admin-hold-scope-vendor"
+                [class]="c.choiceInput"
+                [checked]="scope() === 'vendor'"
+                (change)="scope.set('vendor')"
+              />
+              <span i18n="@@admin.legal.holds.place.scopeVendor">One vendor</span>
+            </label>
+            <label [class]="c.choice">
+              <input
+                type="radio"
+                name="admin-hold-scope"
+                id="admin-hold-scope-global"
+                [class]="c.choiceInput"
+                [checked]="scope() === 'global'"
+                [disabled]="globalOpen()"
+                (change)="scope.set('global')"
+              />
+              <span i18n="@@admin.legal.holds.place.scopeGlobal">Everything (global)</span>
+            </label>
+          </div>
+          @if (globalOpen()) {
+          <p [class]="c.caption" i18n="@@admin.legal.holds.place.globalOpen">
+            A global hold is already open.
+          </p>
+          }
+        </fieldset>
+
+        @if (scope() === 'vendor') {
+        <!-- AECI-1951: a vendor type-ahead, not a pasted id. A wrong paste put a hold on
+             the wrong company. -->
+        <aec-admin-record-picker
+          inputId="admin-hold-vendor"
+          kind="vendor"
+          [label]="vendorLabel"
+          [hint]="vendorHint"
+          [required]="true"
+          [error]="placeShowErrors() && vendorMissing() ? vendorRequired : null"
+          [(value)]="vendor"
+          (announce)="dlg.say($event)"
+        />
+        }
+
+        <div [class]="c.field">
+          <label
+            [class]="labelClass"
+            for="admin-hold-reason"
+            i18n="@@admin.legal.holds.place.reason"
+          >
+            Reason (required, internal)
+          </label>
+          <textarea
+            id="admin-hold-reason"
+            rows="3"
+            [class]="c.input"
+            [attr.maxlength]="reasonMax"
+            aria-required="true"
+            [attr.aria-invalid]="placeShowErrors() && !reason().trim() ? 'true' : null"
+            [attr.aria-describedby]="
+              placeShowErrors() && !reason().trim() ? 'admin-hold-reason-error' : null
+            "
+            [value]="reason()"
+            (input)="reason.set(textOf($event))"
+          ></textarea>
+          @if (placeShowErrors() && !reason().trim()) {
+          <p
+            id="admin-hold-reason-error"
+            [class]="c.error"
+            i18n="@@admin.legal.holds.place.reasonRequired"
+          >
+            Give a reason.
+          </p>
+          }
+        </div>
+
+        <div [class]="c.field">
+          <label
+            [class]="labelClass"
+            for="admin-hold-matter"
+            i18n="@@admin.legal.holds.place.matter"
+          >
+            Matter reference (optional)
+          </label>
+          <p
+            id="admin-hold-matter-hint"
+            [class]="c.hint"
+            i18n="@@admin.legal.holds.place.matterHint"
+          >
+            A Linear issue id or a case number.
+          </p>
+          <input
+            id="admin-hold-matter"
+            type="text"
+            autocomplete="off"
+            [class]="c.input"
+            [attr.maxlength]="matterMax"
+            aria-describedby="admin-hold-matter-hint"
+            [value]="matter()"
+            (input)="matter.set(textOf($event))"
+          />
+        </div>
+
+        <!-- Primary: a release puts the prune back exactly as it was. -->
+        <div [class]="c.actions">
+          <button aecButton type="submit" [disabled]="placing()">
+            @if (placing()) {
+            <span i18n="@@admin.legal.holds.place.pending">Placing…</span>
+            } @else {
+            <span i18n="@@admin.legal.holds.place.confirm">Place the hold</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            [disabled]="placing()"
+            (click)="dlg.close()"
+            i18n="@@admin.legal.holds.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+        @if (placeError()) {
+        <p id="admin-hold-place-failed" tabindex="-1" [class]="c.failedText" role="alert">
+          {{ placeError() }}
+        </p>
+        }
+      </form>
+      } }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>

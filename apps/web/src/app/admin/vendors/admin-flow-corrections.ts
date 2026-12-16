@@ -28,6 +28,12 @@ import {
 import { AecButton } from '../../shared/button/button';
 import { AecFormSubmit } from '../../shared/form-field/form-submit';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { queueFocusAfterRemoval } from '../reviews/queue-focus';
 import { AdminVendorsApi } from './admin-vendors-api';
 import { FIELD_OVERRIDE_CLASSES, errorBody, fetchAllPages } from './admin-field-corrections';
@@ -40,6 +46,11 @@ export interface FlowRecord {
   readonly id: string;
   readonly label: string;
 }
+
+/** What the dialog shows: the "Correct a data flow" form, or one correction's lift. */
+type FlowDialog =
+  | { readonly mode: 'correct' }
+  | { readonly mode: 'lift'; readonly correction: AdminFlowCorrection; readonly index: number };
 
 /**
  * "Data flow corrections" on `/admin/vendors/:id`, beside Field corrections (AECI-2139,
@@ -59,12 +70,14 @@ export interface FlowRecord {
  * `/admin/contests` links here for an owner-routed data flow report, with the row and
  * the flow in the query (`?flowRow=&flowAnchor=&flowClaim=`). The form opens on them.
  *
- * Same pattern as the field corrections beside it: inline forms, no browser dialog,
- * pessimistic writes, and one announcement through the page's live region.
+ * Same pattern as the field corrections beside it: since AECI-2483 both forms open in
+ * the console's shared dialog (`AdminFormDialog`, `DESIGN.md` "The Detached-Form
+ * Rule"), never inline under the row. Pessimistic writes, and one announcement through
+ * the page's live region once the dialog has closed.
  */
 @Component({
   selector: 'aec-admin-flow-corrections',
-  imports: [AecButton, AecFormSubmit, DatePipe, NewTabIcon],
+  imports: [AdminDialogBody, AdminFormDialog, AecButton, AecFormSubmit, DatePipe, NewTabIcon],
   templateUrl: './admin-flow-corrections.html',
 })
 export class AdminFlowCorrections {
@@ -77,6 +90,7 @@ export class AdminFlowCorrections {
   private readonly api = inject(AdminVendorsApi);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
+  private readonly refocus = injectRefocus();
 
   protected readonly corrections = signal<readonly AdminFlowCorrection[]>([]);
   protected readonly loading = signal(true);
@@ -84,7 +98,9 @@ export class AdminFlowCorrections {
 
   protected readonly records = signal<readonly FlowRecord[]>([]);
   protected readonly recordsFailed = signal(false);
-  protected readonly formOpen = signal(false);
+  /** What the dialog shows. Kept until `(closed)`, so the content does not vanish while
+   *  the dialog closes. */
+  protected readonly dialogFor = signal<FlowDialog | null>(null);
   protected readonly recordKey = signal('');
   protected readonly flows = signal<AdminFlowsResponse | null>(null);
   protected readonly flowsLoading = signal(false);
@@ -101,12 +117,15 @@ export class AdminFlowCorrections {
   protected readonly formError = signal<string | null>(null);
   protected readonly pending = signal(false);
 
-  protected readonly liftFor = signal<string | null>(null);
+  /** The correction whose lift dialog is open, for the row's highlight. */
+  protected readonly liftFor = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift' ? d.correction.id : null;
+  });
   protected readonly liftReason = signal('');
   protected readonly liftError = signal<string | null>(null);
 
-  private readonly recordEl = viewChild<ElementRef<HTMLSelectElement>>('recordInput');
-  private readonly flowEl = viewChild<ElementRef<HTMLSelectElement>>('flowInput');
+  private readonly dialog = viewChild.required(AdminFormDialog);
   private readonly directionEl = viewChild<ElementRef<HTMLSelectElement>>('directionInput');
   private readonly sourceEl = viewChild<ElementRef<HTMLInputElement>>('sourceInput');
   private readonly reasonEl = viewChild<ElementRef<HTMLTextAreaElement>>('reasonInput');
@@ -140,6 +159,28 @@ export class AdminFlowCorrections {
     return all.filter((o) => o.value !== this.flow()?.direction);
   });
 
+  /** The dialog's title, subtitle and description, by mode. */
+  protected readonly dialogTitle = computed(() =>
+    this.dialogFor()?.mode === 'lift'
+      ? $localize`:@@admin.flowCorrections.lift.title:Lift this correction?`
+      : $localize`:@@admin.flowCorrections.form.title:Correct a data flow`,
+  );
+  protected readonly dialogSubtitle = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift' ? (d.correction.integration_name ?? d.correction.anchor_id) : null;
+  });
+  protected readonly dialogSubtitleDetail = computed(() => {
+    const d = this.dialogFor();
+    if (d?.mode !== 'lift') return null;
+    const c = d.correction;
+    return `${c.data_object_name}, ${this.directionCode(c.direction)}. ${this.effectLabel(c)}`;
+  });
+  protected readonly dialogDescription = computed(() =>
+    this.dialogFor()?.mode === 'lift'
+      ? $localize`:@@admin.flowCorrections.lift.description:The owner maintains the data flow again. The owner reads your reason in its portal messages.`
+      : $localize`:@@admin.flowCorrections.form.description:The rest of the integration stays listed. The owner is told why and cannot undo the correction until you lift it.`,
+  );
+
   constructor() {
     afterNextRender(() => {
       void this.loadCorrections();
@@ -160,7 +201,8 @@ export class AdminFlowCorrections {
     }
   }
 
-  /** `/admin/contests` deep link: open the form on the reported row and flow. */
+  /** `/admin/contests` deep link: open the form on the reported row and flow. Runs
+   *  after the first render, outside any reactive context (NG0602). */
   private async openFromQuery(): Promise<void> {
     const query = new URLSearchParams(this.document.location?.search ?? '');
     const row = query.get('flowRow');
@@ -172,20 +214,45 @@ export class AdminFlowCorrections {
     await this.pickRecord(key);
     const claim = query.get('flowClaim');
     if (claim && this.correctable().some((f) => f.claim_id === claim)) this.claimId.set(claim);
-    this.document.getElementById(this.id('heading'))?.scrollIntoView?.({ block: 'start' });
   }
 
+  /** "Correct a data flow". Opens from the click, never from an effect (NG0602), on the
+   *  dialog's title; the rows load behind it on first open. */
   protected async openForm(): Promise<void> {
-    this.formOpen.set(true);
-    this.formError.set(null);
+    this.resetForm();
+    this.dialogFor.set({ mode: 'correct' });
+    this.dialog().open();
     if (this.records().length === 0) await this.loadRecords();
-    afterNextRender(() => this.recordEl()?.nativeElement.focus(), { injector: this.injector });
   }
 
-  protected closeForm(): void {
-    this.formOpen.set(false);
+  /** Cancel. The dialog ignores it while a write is in flight. */
+  protected closeDialog(): void {
+    this.dialog().close();
+  }
+
+  /**
+   * The dialog has closed, so the page's region can speak (AECI-2126). Focus goes back
+   * to the opener through the CDK; when a lift removed that row, to the row that took
+   * its place, or the section intro when none is left.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const open = this.dialogFor();
+    this.dialogFor.set(null);
     this.resetForm();
-    this.focusAfterRender(this.id('open'));
+    this.liftError.set(null);
+    if (result.message) this.announce.emit(result.message);
+    if (!open) return;
+    if (open.mode === 'correct') {
+      this.refocus([this.id('open')]);
+      return;
+    }
+    if (result.reload) await this.loadCorrections();
+    const next = queueFocusAfterRemoval(open.index, 1, 1, this.corrections());
+    this.refocus([
+      this.liftTriggerId(open.correction),
+      next.kind === 'row' ? this.liftTriggerId(next.row) : null,
+      this.id('heading'),
+    ]);
   }
 
   private resetForm(): void {
@@ -322,14 +389,11 @@ export class AdminFlowCorrections {
       });
       this.corrections.update((list) => [res.correction, ...list]);
       const redirected = this.action() === 'redirect';
-      this.formOpen.set(false);
-      this.resetForm();
-      this.announce.emit(
+      this.dialog().finish(
         redirected
           ? $localize`:@@admin.flowCorrections.announce.redirected:Data flow corrected. It is listed in the right direction, and the owner was told, with your reason.`
           : $localize`:@@admin.flowCorrections.announce.removed:Data flow removed. The rest of the integration stays listed, and the owner was told, with your reason.`,
       );
-      this.focusAfterRender(this.id('open'));
     } catch (err) {
       this.formError.set(flowCorrectionErrorMessage(err));
       this.focusAfterRender(this.id('form-error'));
@@ -338,25 +402,16 @@ export class AdminFlowCorrections {
     }
   }
 
-  protected onFormEscape(): void {
-    if (!this.pending()) this.closeForm();
-  }
-
+  /** A row's Lift. Opens from the click, never from an effect (NG0602). */
   protected openLift(correction: AdminFlowCorrection): void {
-    this.liftFor.set(correction.id);
     this.liftReason.set('');
     this.liftError.set(null);
-    afterNextRender(() => this.liftReasonEl()?.nativeElement.focus(), { injector: this.injector });
-  }
-
-  protected closeLift(correction: AdminFlowCorrection): void {
-    this.liftFor.set(null);
-    this.liftError.set(null);
-    this.focusAfterRender(this.liftTriggerId(correction));
-  }
-
-  protected onLiftEscape(correction: AdminFlowCorrection): void {
-    if (!this.pending()) this.closeLift(correction);
+    this.dialogFor.set({
+      mode: 'lift',
+      correction,
+      index: this.corrections().findIndex((c) => c.id === correction.id),
+    });
+    this.dialog().open();
   }
 
   protected onLiftReason(event: Event): void {
@@ -376,19 +431,19 @@ export class AdminFlowCorrections {
     this.liftError.set(null);
     try {
       await this.api.liftFlowCorrection(correction.id, this.liftReason().trim());
-      const index = this.corrections().findIndex((c) => c.id === correction.id);
+      // The row is gone: `(closed)` sends focus to the row that took its place.
       this.corrections.update((list) => list.filter((c) => c.id !== correction.id));
-      this.liftFor.set(null);
-      this.announce.emit(
+      this.dialog().finish(
         $localize`:@@admin.flowCorrections.announce.lifted:Correction lifted. The owner maintains the data flow again and was told why.`,
       );
-      const next = queueFocusAfterRemoval(index, 1, 1, this.corrections());
-      if (next.kind === 'row') this.focusAfterRender(this.liftTriggerId(next.row));
-      else if (next.kind === 'heading') this.focusAfterRender(this.id('heading'));
     } catch (err) {
-      this.liftError.set(flowCorrectionErrorMessage(err));
-      if (errorBody(err).code === 'FLOW_CORRECTION_LIFTED') void this.loadCorrections();
-      else this.focusAfterRender(this.liftFormId(correction, 'error'));
+      // Lost a race: someone lifted it first. Close, say so and reload the list.
+      if (errorBody(err).code === 'FLOW_CORRECTION_LIFTED') {
+        this.dialog().finish(flowCorrectionErrorMessage(err), { reload: true });
+      } else {
+        this.liftError.set(flowCorrectionErrorMessage(err));
+        this.focusAfterRender(this.liftFormId(correction, 'error'));
+      }
     } finally {
       this.pending.set(false);
     }

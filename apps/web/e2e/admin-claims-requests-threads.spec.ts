@@ -130,7 +130,7 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     }
   }
 
-  test('/admin/requests: every decision opens a confirm panel first, with zero axe violations (AECI-1950)', async ({
+  test('/admin/requests: every decision opens a confirm dialog first, with zero axe violations (AECI-1950, AECI-2483)', async ({
     page,
     context,
   }) => {
@@ -166,37 +166,61 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
       ]);
     }
 
-    // An accept opens its panel with focus on what it does. Escape returns focus.
+    // AECI-2483: every decision opens its section's dialog, never a form under the row.
+    // An accept opens on its title. Escape closes it and returns focus to its opener.
+    const dialog = page.locator('[data-testid="request-decision-dialog"]');
+    const title = dialog.getByRole('heading', { level: 2 });
     const resolve = page.locator(`#request-${CORRECTION_ID}-resolve`);
     await resolve.click();
-    await expect(page.locator(`#request-${CORRECTION_ID}-summary`)).toBeFocused();
+    await expect(title).toBeFocused();
     await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
     await expect(resolve).toBeFocused();
 
-    // A decline in every section, each panel open at once, then axe over all three.
-    await page.locator(`#request-${CORRECTION_ID}-reject`).click();
-    await expect(page.locator(`#request-${CORRECTION_ID}-reason`)).toBeFocused();
-    await page.locator(`#product-request-${PRODUCT_REQUEST_ID}-declined`).click();
-    await expect(page.locator(`#product-request-${PRODUCT_REQUEST_ID}-reason`)).toBeFocused();
-    await page.locator(`#license-release-${LICENSE_RELEASE_ID}-decline`).click();
-    await expect(page.locator(`#license-release-${LICENSE_RELEASE_ID}-reason`)).toBeFocused();
-    await page.locator(`#move-request-${MOVE_REQUEST_ID}-decline`).click();
-    await expect(page.locator(`#move-request-${MOVE_REQUEST_ID}-reason`)).toBeFocused();
-    await expect(page.locator('[data-testid="request-decision-panel"]')).toHaveCount(4);
+    // A decline in every section, one dialog at a time: it opens on its title, an empty
+    // reason is refused in place before any request, axe runs inside it, then Cancel.
+    for (const { opener, reason, error } of [
+      {
+        opener: `#request-${CORRECTION_ID}-reject`,
+        reason: `#request-${CORRECTION_ID}-reason`,
+        error: `#request-${CORRECTION_ID}-error`,
+      },
+      {
+        opener: `#product-request-${PRODUCT_REQUEST_ID}-declined`,
+        reason: `#product-request-${PRODUCT_REQUEST_ID}-reason`,
+        error: `#product-request-${PRODUCT_REQUEST_ID}-error`,
+      },
+      {
+        opener: `#license-release-${LICENSE_RELEASE_ID}-decline`,
+        reason: `#license-release-${LICENSE_RELEASE_ID}-reason`,
+        error: `#license-release-${LICENSE_RELEASE_ID}-error`,
+      },
+      {
+        opener: `#move-request-${MOVE_REQUEST_ID}-decline`,
+        reason: `#move-request-${MOVE_REQUEST_ID}-reason`,
+        error: `#move-request-${MOVE_REQUEST_ID}-error`,
+      },
+    ]) {
+      await page.locator(opener).click();
+      await expect(title).toBeFocused();
+      await expect(page.locator('[data-testid="request-decision-panel"]')).toHaveCount(1);
+      await dialog.locator('[data-testid="request-decision-confirm"]').click();
+      await expect(page.locator(error)).toContainText('Enter a reason');
+      await expect(page.locator(reason)).toBeFocused();
 
-    // An empty reason is refused in place, before any request.
-    await page.locator('[data-testid="request-decision-confirm"]').first().click();
-    await expect(page.locator(`#request-${CORRECTION_ID}-error`)).toContainText('Enter a reason');
-    await expect(page.locator(`#request-${CORRECTION_ID}-reason`)).toBeFocused();
+      const results = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      expect(
+        results.violations.map(
+          (v) => `${v.impact} ${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        ),
+      ).toEqual([]);
 
-    const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-      .analyze();
-    expect(
-      results.violations.map(
-        (v) => `${v.impact} ${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
-      ),
-    ).toEqual([]);
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator(opener)).toBeFocused();
+    }
   });
 
   test('/admin/requests: an admin moves an integration from the move request queue (AECI-2452)', async ({
@@ -221,14 +245,15 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     const toggle = page.getByRole('button', { name: /^Move request for Procore for Summit BIM/ });
     await toggle.click();
     await page.locator(`#move-request-${MOVE_REQUEST_ID}-move`).click();
-    await expect(page.locator(`#move-request-${MOVE_REQUEST_ID}-summary`)).toBeFocused();
+    // AECI-2483: the section's dialog opens on its title.
+    const dialog = page.locator('[data-testid="request-decision-dialog"]');
+    await expect(dialog.getByRole('heading', { level: 2 })).toBeFocused();
     await page
       .locator(`#move-request-${MOVE_REQUEST_ID}-reason`)
       .fill('Summit Legacy was retired.');
     await page.locator(`#move-request-${MOVE_REQUEST_ID}-internal-note`).fill('Ticket 4411');
-    await page
-      .locator(`[data-move-request="${MOVE_REQUEST_ID}"] [data-testid="request-decision-confirm"]`)
-      .click();
+    await dialog.locator('[data-testid="request-decision-confirm"]').click();
+    await expect(dialog).toHaveCount(0);
     await expect(page.locator(`#move-request-${MOVE_REQUEST_ID}-outcome`)).toHaveText(
       'Moved. Reason: Summit Legacy was retired.',
     );
