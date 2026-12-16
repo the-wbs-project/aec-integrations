@@ -29,7 +29,7 @@ const NAV_LABELS = [
   'Products',
   'Messages',
   // AECI-1551: every private row thread the company is on.
-  'Conversations',
+  'Discussions',
   'Changes',
   'Seats',
   'Billing',
@@ -41,17 +41,19 @@ const NAV_LABELS = [
  *  fixture instance to write to. */
 let hostItems: readonly VendorNavItem[] = VENDOR_NAV_ITEMS;
 let hostLabel = 'Portal sections';
+let hostCounts: Readonly<Record<string, number>> = {};
 
 /** Stands in for the portal's layout route: the nav's links are relative, so
  *  they only resolve under a route that owns the section children. */
 @Component({
   selector: 'aec-test-nav-host',
   imports: [VendorPortalNav],
-  template: `<aec-vendor-portal-nav [items]="items()" [ariaLabel]="label" />`,
+  template: `<aec-vendor-portal-nav [items]="items()" [ariaLabel]="label" [counts]="counts()" />`,
 })
 class TestNavHost {
   /** A signal, so a spec can swap the row in place, as the shell does. */
   readonly items = signal<readonly VendorNavItem[]>(hostItems);
+  readonly counts = signal<Readonly<Record<string, number>>>(hostCounts);
   protected readonly label = hostLabel;
 }
 
@@ -62,9 +64,11 @@ async function mount(
   url = '/portal/overview',
   items: readonly VendorNavItem[] = VENDOR_NAV_ITEMS,
   label = 'Portal sections',
+  counts: Readonly<Record<string, number>> = {},
 ) {
   hostItems = items;
   hostLabel = label;
+  hostCounts = counts;
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     providers: [
@@ -283,5 +287,58 @@ describe('VendorPortalNav', () => {
 
     expect(list.classList.contains('aec-portal-tabs')).toBe(true);
     expect(items(harness)[0]!.className).toContain('focus-visible:-outline-offset-2');
+  });
+
+  describe('tab counts (AECI-1952)', () => {
+    const tab = (harness: RouterTestingHarness, label: string) =>
+      items(harness).find((el) =>
+        el.querySelector('[data-tab-label]')?.textContent?.startsWith(label),
+      )!;
+
+    it('draws a count only on a tab with work, and none at zero', async () => {
+      const harness = await mount('/portal/overview', VENDOR_NAV_ITEMS, 'Portal sections', {
+        messages: 4,
+        seats: 0,
+      });
+
+      const counts = [...root(harness).querySelectorAll('[data-tab-label] [data-tab-count]')];
+      expect(counts.map((el) => el.textContent?.trim())).toEqual(['4']);
+      expect(tab(harness, 'Seats').querySelector('[data-tab-count]')).toBeNull();
+      expect(tab(harness, 'Profile').querySelector('[data-tab-count]')).toBeNull();
+    });
+
+    it('names the count for assistive tech and hides the digit', async () => {
+      const harness = await mount('/portal/overview', VENDOR_NAV_ITEMS, 'Portal sections', {
+        messages: 4,
+      });
+      const messages = tab(harness, 'Messages');
+
+      expect(messages.querySelector('[data-tab-count]')?.getAttribute('aria-hidden')).toBe('true');
+      expect(messages.querySelector('.sr-only')?.textContent).toBe(', 4 need you');
+      // The accessible name, as a screen reader builds it: visible text minus aria-hidden.
+      const label = messages.querySelector('[data-tab-label]')!.cloneNode(true) as HTMLElement;
+      label.querySelectorAll('[aria-hidden="true"]').forEach((el) => el.remove());
+      expect(label.textContent?.trim()).toBe('Messages, 4 need you');
+    });
+
+    it('keeps the count in the hidden weight-600 copy, so the row does not shift', async () => {
+      const harness = await mount('/portal/overview', VENDOR_NAV_ITEMS, 'Portal sections', {
+        billing: 1,
+      });
+      const billing = tab(harness, 'Billing');
+      const copy = billing.querySelector(':scope > span > [aria-hidden="true"].font-semibold');
+
+      expect(copy?.textContent?.replace(/\s+/g, '')).toBe('Billing1');
+    });
+
+    it('draws the count at weight 400 on the current tab', async () => {
+      const harness = await mount('/portal/messages', VENDOR_NAV_ITEMS, 'Portal sections', {
+        messages: 2,
+      });
+      const count = tab(harness, 'Messages').querySelector('[data-tab-count]')!;
+
+      expect(count.className).toContain('font-normal');
+      expect(count.className).not.toMatch(/\bdark:/);
+    });
   });
 });

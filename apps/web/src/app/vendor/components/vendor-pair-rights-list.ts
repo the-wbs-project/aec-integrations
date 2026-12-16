@@ -39,6 +39,7 @@ import {
 } from '../../shared/form-field/form-field-classes';
 import { AecIcon } from '../../shared/icon/icon';
 import { VendorApi } from '../vendor-api';
+import { VendorPortalStore } from '../vendor-portal-store';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { objectionGroundLabel, removalEndReasonLabel, removalReasonText } from './removal-labels';
 import { VendorPairProtest } from './vendor-pair-protest';
@@ -441,6 +442,8 @@ import { VendorPairProtest } from './vendor-pair-protest';
 })
 export class VendorPairRightsList {
   private readonly api = inject(VendorApi);
+  /** AECI-1952: deciding a report or objecting to a removal changes "What needs you". */
+  private readonly store = inject(VendorPortalStore, { optional: true });
   private readonly injector = inject(Injector);
   private readonly objectionDialog = viewChild(BrnDialog);
   private readonly announcer = inject(VendorPortalAnnouncer);
@@ -620,6 +623,7 @@ export class VendorPairRightsList {
         explanation,
         ...(ground === 'reason_plainly_false' ? { source_url: link } : {}),
       });
+      void this.store?.refreshNeeds();
       this.closeObjection(
         $localize`:@@vendor.pairRights.objection.sent.v2:Objection sent to AEC Integrations. We answer within five business days. The integration stays off the site while we look.`,
       );
@@ -688,6 +692,7 @@ export class VendorPairRightsList {
   protected decide(r: PairContest, decision: 'accept' | 'decline'): Promise<void> {
     return this.write(async () => {
       await this.api.decidePairContest(r.id, { decision });
+      void this.store?.refreshNeeds();
       this.announcer.announce(
         decision === 'accept'
           ? $localize`:@@vendor.pairRights.decided.accept:Accepted. The data flow is changed on the public page.`

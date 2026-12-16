@@ -132,14 +132,15 @@ const FADE_PX = 40;
               [class]="itemClass"
             >
               <!-- The hidden weight-600 copy reserves the current width, so marking a
-                   tab current never moves the tabs beside it. -->
+                   tab current never moves the tabs beside it. It holds the count too
+                   (AECI-1952), so a count never makes the tab jump either. -->
               <span class="grid">
-                <span class="col-start-1 row-start-1" data-tab-label>{{ item.label }}</span>
-                <span
-                  aria-hidden="true"
-                  class="invisible col-start-1 row-start-1 h-0 overflow-hidden font-semibold"
-                  >{{ item.label }}</span
-                >
+                <!-- No whitespace between the label and the count: the link's accessible
+                     name must read "Messages, 4 need you", with no space before the comma. -->
+                <!-- prettier-ignore -->
+                <span class="col-start-1 row-start-1 inline-flex items-center" data-tab-label>{{ item.label }}@if (countOf(item); as n) {<span aria-hidden="true" [class]="countClass" data-tab-count>{{ n }}</span><span class="sr-only">{{ countLabel(n) }}</span>}</span>
+                <!-- prettier-ignore -->
+                <span aria-hidden="true" class="invisible col-start-1 row-start-1 inline-flex h-0 items-center overflow-hidden font-semibold">{{ item.label }}@if (countOf(item); as n) {<span [class]="countClass">{{ n }}</span>}</span>
               </span>
             </a>
           </li>
@@ -156,6 +157,29 @@ export class VendorPortalNav {
   /** The landmark name. Built by the caller with `$localize`, because an
    *  interpolated `i18n-aria-label` emits no attribute in this toolchain. */
   readonly ariaLabel = input.required<string>();
+
+  /**
+   * AECI-1952 (§6.26): per tab path, how many "Needs you now" items the tab answers.
+   * Built by the shell from the Overview's own model (`needsTabCounts`). A missing path
+   * or a zero shows nothing. The visible number is `aria-hidden`, and a visually hidden
+   * ", 4 need you" follows the label, so the link's name is "Messages, 4 need you".
+   */
+  readonly counts = input<Readonly<Record<string, number>>>({});
+
+  protected countOf(item: VendorNavItem): number | null {
+    const n = this.counts()[item.path] ?? 0;
+    return n > 0 ? n : null;
+  }
+
+  protected countLabel(n: number): string {
+    return $localize`:@@vendor.nav.count:, ${n}:COUNT: need you`;
+  }
+
+  /** The count beside the label: 13px at weight 400 in a quiet pill, as the `/search`
+   *  tabs keep their counts at 400. Light theme only. */
+  protected readonly countClass =
+    'ms-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full ' +
+    'bg-(--surface-sunken) px-1.5 text-t-13 font-normal text-(--text-primary) tabular-nums';
   protected readonly itemClass = VENDOR_NAV_ITEM_CLASS;
   protected readonly activeClass = VENDOR_NAV_ITEM_ACTIVE_CLASS;
 

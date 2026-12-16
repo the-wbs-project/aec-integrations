@@ -208,6 +208,7 @@ import {
   createVendorProductRequestHandler,
 } from './vendor-product-requests';
 import { createVendorUpdatesHandler } from './vendor-updates';
+import { createVendorNeedsHandler } from './vendor-needs';
 import { createVendorBillingHandler } from './vendor-billing';
 import {
   createAcceptVendorProposalHandler,
@@ -661,6 +662,8 @@ function makeApp() {
   );
   // AECI-627 — guard only; no authority resolution, no verified gate.
   app.get('/api/vendor/updates', requireVendor(guard), createVendorUpdatesHandler(t.factory));
+  // AECI-1952 — guard only; the owner bit is read inside the handler.
+  app.get('/api/vendor/needs', requireVendor(guard), createVendorNeedsHandler(t.factory));
   // AECI-2039 — seat only; the owner flow gate is inside the handlers.
   app.post(
     '/api/vendor/owned-integrations/:id/flows',
@@ -1072,6 +1075,7 @@ const ROUTES: ReadonlyArray<{ path: string; method: string; body?: unknown; ok?:
   },
   { path: '/api/vendor/data-objects', method: 'GET' },
   { path: '/api/vendor/updates', method: 'GET' },
+  { path: '/api/vendor/needs', method: 'GET' },
   {
     path: `/api/vendor/integrations/${INTEGRATION_AB}`,
     method: 'PATCH',

@@ -24,6 +24,7 @@ import {
   type VendorAccount,
   type VendorIntegration,
   type VendorMeResponse,
+  type VendorNeedsResponse,
   type VendorProduct,
   type VendorRequestSummary,
 } from '@aeci/shared';
@@ -216,12 +217,17 @@ export type NeedsItemLink =
     }
   | { readonly kind: 'productProfile'; readonly productSlug: string }
   | { readonly kind: 'productCategories'; readonly productSlug: string }
-  /** A product's Reviews tab (AECI-1179, §11c.16). */
-  | { readonly kind: 'productReviews'; readonly productSlug: string }
+  /** A product's Reviews tab (AECI-1179, §11c.16). `reply` pre-applies the
+   *  reply-status filter (AECI-1952: `rejected` for replies not published). */
+  | { readonly kind: 'productReviews'; readonly productSlug: string; readonly reply?: 'rejected' }
   | { readonly kind: 'products' }
   | { readonly kind: 'profile' }
   | { readonly kind: 'messages' }
-  | { readonly kind: 'seats' };
+  | { readonly kind: 'seats' }
+  /** AECI-1952: Discussions, the `threads` route, opened on the Unread filter. */
+  | { readonly kind: 'threads'; readonly unread?: boolean }
+  | { readonly kind: 'billing' }
+  | { readonly kind: 'proposals' };
 
 export type NeedsItem =
   | {
@@ -315,6 +321,63 @@ export type NeedsItem =
       readonly key: string;
       readonly count: number;
       readonly link: NeedsItemLink;
+    }
+  // ── AECI-1952: the kinds from `GET /api/vendor/needs` ──────────────────────
+  | {
+      /** Discussions with a message from the other company this seat has not read. */
+      readonly type: 'unreadThreads';
+      readonly key: string;
+      readonly count: number;
+      readonly link: NeedsItemLink;
+    }
+  | {
+      /** Open data flow reports on the company's Sync Service pairs (Messages). */
+      readonly type: 'reports';
+      readonly key: string;
+      readonly count: number;
+      readonly link: NeedsItemLink;
+    }
+  | {
+      /** People asking to join the company (Seats). Owner seats only. */
+      readonly type: 'seatClaims';
+      readonly key: string;
+      readonly count: number;
+      readonly link: NeedsItemLink;
+    }
+  | {
+      /** License grants waiting for an owner's accept (Billing). Owner seats only. */
+      readonly type: 'grants';
+      readonly key: string;
+      readonly count: number;
+      readonly link: NeedsItemLink;
+    }
+  | {
+      /** Products AEC Integrations proposed (Proposed products). Owner seats only. */
+      readonly type: 'proposals';
+      readonly key: string;
+      readonly count: number;
+      readonly link: NeedsItemLink;
+    }
+  | {
+      /** Removals of the company's Sync Service pairs it can still object to (Messages). */
+      readonly type: 'removals';
+      readonly key: string;
+      readonly count: number;
+      readonly link: NeedsItemLink;
+    }
+  | {
+      /** Replies to reviews of one product that AEC Integrations did not publish. */
+      readonly type: 'replies';
+      readonly key: string;
+      readonly product: ProductClaimCount['product'];
+      readonly count: number;
+      readonly link: NeedsItemLink;
+    }
+  | {
+      readonly type: 'repliesMore';
+      readonly key: string;
+      readonly products: number;
+      readonly link: NeedsItemLink;
     };
 
 export interface NeedsInput {
@@ -345,6 +408,18 @@ export interface NeedsInput {
    * the reads land.
    */
   readonly reviewsToAnswer?: readonly ProductClaimCount[];
+  /**
+   * AECI-1952: `GET /api/vendor/needs`, or `null` until it lands (no row is claimed
+   * from a read we do not hold). Omitted reads as `null`.
+   */
+  readonly needs?: VendorNeedsResponse | null;
+  /** AECI-1952: the caller's seat is an owner seat (`me.seat_owner`). Seat claims,
+   *  grants and proposals never show to a member, the tabs' rule. Omitted reads as
+   *  `me.seat_owner`. */
+  readonly isOwner?: boolean;
+  /** AECI-1952: the tier's threads switch (`me.threads_enabled`). Off, there is no
+   *  Discussions tab, so no unread row. Omitted reads as `me.threads_enabled`. */
+  readonly threadsEnabled?: boolean;
   /** The `attestation.author` capability, the gate the Integrations tab uses
    *  (AECI-623). */
   readonly canAttest: boolean;
@@ -361,15 +436,34 @@ export interface NeedsList {
   readonly paused: boolean;
 }
 
+/** What "Needs you now" is built from: the fields of {@link NeedsInput} the tabs share. */
+export type NeedsNowInput = Pick<
+  NeedsInput,
+  | 'me'
+  | 'integrations'
+  | 'integrationsReady'
+  | 'contestsToDecide'
+  | 'protestsToReply'
+  | 'counterpartAddedUnanswered'
+  | 'needs'
+  | 'isOwner'
+  | 'threadsEnabled'
+>;
+
 /**
- * The ordered list. "Needs you now" is conflicts then open corrections. "Worth
- * doing" is waiting positions, product gaps, the company profile, then seat
- * invites, each gated on the capability that would let the vendor act on it.
+ * "Needs you now" (AECI-1952, §6.26): the work that waits on the vendor and that only
+ * the vendor can do. The Overview's first group and the source of every tab count
+ * ({@link needsTabCounts}), so a tab and the list cannot disagree.
+ *
+ * In order: conflicts, change requests to decide, appeals to reply to, rows another
+ * company added, then the `GET /api/vendor/needs` kinds: proposed products, license
+ * grants, people asking to join, unread discussions, data flow reports. Corrections are
+ * not here since AECI-1952 (ruled 2026-12-16): AEC Integrations answers them, so they
+ * are "Worth doing" reading.
  */
-export function buildNeedsItems(input: NeedsInput): NeedsList {
+export function buildNeedsNow(input: NeedsNowInput): NeedsItem[] {
   const { me } = input;
   const now: NeedsItem[] = [];
-  const worthDoing: NeedsItem[] = [];
 
   if (input.integrationsReady) {
     for (const row of conflictsByProduct(input.integrations).byProduct) {
@@ -387,20 +481,6 @@ export function buildNeedsItems(input: NeedsInput): NeedsList {
         ),
       });
     }
-  }
-
-  const targetNames = new Map<string, string>([
-    [me.vendor.id, me.vendor.company_name],
-    ...me.products.map((p) => [p.id, p.name] as const),
-  ]);
-  for (const request of openCorrections(me.requests).items) {
-    now.push({
-      type: 'correction',
-      key: `correction:${request.id}`,
-      request,
-      targetName: targetNames.get(request.target_id) ?? null,
-      link: { kind: 'messages' },
-    });
   }
 
   if (input.contestsToDecide > 0) {
@@ -430,6 +510,89 @@ export function buildNeedsItems(input: NeedsInput): NeedsList {
       link: addedRowsLink(input.integrations),
     });
   }
+
+  const needs = input.needs ?? null;
+  if (needs) {
+    // Owner-only kinds never show to a member seat, the tabs' rule (`vendor-nav.ts`).
+    // The server sends 0 to a member as well; this is the second lock.
+    const owner = input.isOwner ?? me.seat_owner;
+    const threads = input.threadsEnabled ?? me.threads_enabled === true;
+    const one = (
+      type: 'proposals' | 'grants' | 'seatClaims' | 'unreadThreads' | 'reports',
+      count: number,
+      link: NeedsItemLink,
+    ) => {
+      if (count > 0) now.push({ type, key: type, count, link });
+    };
+    if (owner) {
+      one('proposals', needs.proposals, { kind: 'proposals' });
+      one('grants', needs.license_grants, { kind: 'billing' });
+      one('seatClaims', needs.seat_claims, { kind: 'seats' });
+    }
+    if (threads) one('unreadThreads', needs.unread_threads, { kind: 'threads', unread: true });
+    one('reports', needs.reports_to_answer, { kind: 'messages' });
+  }
+
+  return now;
+}
+
+/** The vendor-row tabs that carry a count (AECI-1952). Overview, Profile and Changes
+ *  never do. */
+export type NeedsTab = 'products' | 'messages' | 'threads' | 'seats' | 'billing' | 'proposals';
+
+/** The vendor-row tab a "Needs you now" item is answered on. */
+export function needsTabOf(item: NeedsItem): NeedsTab | null {
+  switch (item.type) {
+    case 'conflict':
+    case 'addedRows':
+      return 'products';
+    case 'contests':
+    case 'protests':
+    case 'reports':
+      return 'messages';
+    case 'unreadThreads':
+      return 'threads';
+    case 'seatClaims':
+      return 'seats';
+    case 'grants':
+      return 'billing';
+    case 'proposals':
+      return 'proposals';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Each tab's count: the sum of the counts of the "Needs you now" items it answers
+ * (AECI-1952, §6.26). Built from {@link buildNeedsNow}, the list's own first group, so
+ * the tab and the list cannot disagree. "Worth doing" adds nothing. A tab with nothing
+ * is absent, never `0`.
+ *
+ * Products sums the per-product conflict rows. An owns-both integration's conflict is
+ * filed under both of its products (AECI-993), so it counts once per product row here,
+ * exactly as the rows the vendor sees do.
+ */
+export function needsTabCounts(now: readonly NeedsItem[]): Partial<Record<NeedsTab, number>> {
+  const out: Partial<Record<NeedsTab, number>> = {};
+  for (const item of now) {
+    const tab = needsTabOf(item);
+    if (tab === null || !('count' in item)) continue;
+    out[tab] = (out[tab] ?? 0) + item.count;
+  }
+  return out;
+}
+
+/**
+ * The ordered list. "Needs you now" is {@link buildNeedsNow}. "Worth doing" is waiting
+ * positions, reviews to answer, removals to object to, replies not published, open
+ * corrections, product gaps, the company profile, then seat invites. Each edit row is
+ * gated on the capability that would let the vendor act on it.
+ */
+export function buildNeedsItems(input: NeedsInput): NeedsList {
+  const { me } = input;
+  const now = buildNeedsNow(input);
+  const worthDoing: NeedsItem[] = [];
 
   const paused = !input.canAttest && !input.canEditProducts && !input.canEditProfile;
 
@@ -503,6 +666,58 @@ export function buildNeedsItems(input: NeedsInput): NeedsList {
     });
   }
 
+  // AECI-1952: removals of the company's Sync Service pairs it can still object to.
+  // Worth doing: the pair is already off the site, and an objection is optional.
+  const removals = input.needs?.removals_to_object ?? 0;
+  if (removals > 0) {
+    worthDoing.push({
+      type: 'removals',
+      key: 'removals',
+      count: removals,
+      link: { kind: 'messages' },
+    });
+  }
+
+  // AECI-1952: replies AEC Integrations did not publish, one row per product, most
+  // first. The vendor can change one and send it again.
+  const replies = (input.needs?.replies_not_published ?? [])
+    .filter((r) => r.count > 0)
+    .slice()
+    .sort((a, b) => b.count - a.count);
+  for (const row of replies.slice(0, PRODUCT_ROW_CAP)) {
+    worthDoing.push({
+      type: 'replies',
+      key: `replies:${row.product.id}`,
+      product: row.product,
+      count: row.count,
+      link: { kind: 'productReviews', productSlug: row.product.slug, reply: 'rejected' },
+    });
+  }
+  if (replies.length > PRODUCT_ROW_CAP) {
+    worthDoing.push({
+      type: 'repliesMore',
+      key: 'replies:more',
+      products: replies.length - PRODUCT_ROW_CAP,
+      link: { kind: 'products' },
+    });
+  }
+
+  // Open corrections. In "Worth doing" since AECI-1952 (ruled 2026-12-16): AEC
+  // Integrations reviews them, so the vendor can read them but not act. No tab count.
+  const targetNames = new Map<string, string>([
+    [me.vendor.id, me.vendor.company_name],
+    ...me.products.map((p) => [p.id, p.name] as const),
+  ]);
+  for (const request of openCorrections(me.requests).items) {
+    worthDoing.push({
+      type: 'correction',
+      key: `correction:${request.id}`,
+      request,
+      targetName: targetNames.get(request.target_id) ?? null,
+      link: { kind: 'messages' },
+    });
+  }
+
   if (input.canEditProducts) {
     const incomplete = me.products
       .map((product) => ({ product, fields: productGaps(product) }))
@@ -555,7 +770,11 @@ export function buildNeedsItems(input: NeedsInput): NeedsList {
  * §6.3), so "2 in conflict" opens on the two conflicts, not on every integration.
  */
 export function linkQueryParams(link: NeedsItemLink): Readonly<Record<string, string>> | null {
-  return link.kind === 'integrations' && link.status ? { status: link.status } : null;
+  if (link.kind === 'integrations' && link.status) return { status: link.status };
+  // AECI-1952: Discussions opens on Unread, a Reviews tab on the reply filter.
+  if (link.kind === 'threads' && link.unread) return { status: 'unread' };
+  if (link.kind === 'productReviews' && link.reply) return { reply: link.reply };
+  return null;
 }
 
 /** The fragment for an item's link, or `null`. An integration page lands on the
@@ -653,5 +872,11 @@ export function linkCommands(link: NeedsItemLink): readonly string[] {
       return ['..', 'messages'];
     case 'seats':
       return ['..', 'seats'];
+    case 'threads':
+      return ['..', 'threads'];
+    case 'billing':
+      return ['..', 'billing'];
+    case 'proposals':
+      return ['..', 'proposals'];
   }
 }

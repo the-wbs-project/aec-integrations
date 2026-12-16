@@ -92,6 +92,7 @@ import type {
   VendorProductConnectorsResponse,
   ListVendorDeliveredPairsResponse,
   VendorUpdatesResponse,
+  VendorNeedsResponse,
   VendorConnectorStubMappingEditResponse,
   UpdateConnectorStubMappingInput,
   VendorConnectorCatalogResponse,
@@ -222,6 +223,13 @@ export class VendorApi {
    *  string or `null` ("no rows of that kind"), compared as a string. */
   getUpdates(): Promise<VendorUpdatesResponse> {
     return firstValueFrom(this.http.get<VendorUpdatesResponse>('/api/vendor/updates'));
+  }
+
+  /** `GET /api/vendor/needs` (AECI-1952): one count per kind of pending work no other
+   *  portal read carries, for this seat. The Overview's list and the tab counts read it.
+   *  Owner-only kinds are `0` on a member seat. */
+  getNeeds(): Promise<VendorNeedsResponse> {
+    return firstValueFrom(this.http.get<VendorNeedsResponse>('/api/vendor/needs'));
   }
 
   /** `GET /api/vendor/seats` — the read-only seat roster. Loaded lazily after

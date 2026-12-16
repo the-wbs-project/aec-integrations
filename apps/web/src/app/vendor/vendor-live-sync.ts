@@ -72,6 +72,12 @@
  * The same goes for a refetch that hit it first. A lift takes effect on the next page
  * load.
  *
+ * ── THE "WHAT NEEDS YOU" COUNTS (AECI-1952) ─────────────────────────────────
+ * `GET /api/vendor/needs` has no scope. The store refetches it on ANY moved scope, and
+ * this loop also refetches it when the tab becomes visible again. No new timer: the
+ * counts ride the cadence that already exists. A failed counts read holds back no
+ * cursor, because it is not a resource behind any scope.
+ *
  * ── LIFECYCLE (§4.2) ────────────────────────────────────────────────────────
  * Browser only. {@link start} is called from `afterNextRender` in
  * `vendor-page.ts` on the success path only (never on the `me === null` / 404
@@ -252,6 +258,10 @@ export class VendorLiveSync {
       this.clearTimer();
       return;
     }
+    // AECI-1952: the "What needs you" counts have no scope of their own, and five of
+    // their kinds move no cursor at all (a seat claim, a grant, a proposal, a report,
+    // a removal). So a tab that comes back re-reads them whatever the cursor says.
+    void this.store.refreshNeeds();
     void this.poll();
   };
 

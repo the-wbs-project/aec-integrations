@@ -180,3 +180,33 @@ describe('PreviewVendorApi', () => {
     expect(await step()).toBe('done');
   });
 });
+
+describe('PreviewVendorApi — the needs counts (AECI-1952)', () => {
+  it('counts an unread discussion until the seat opens it, and filters on it', async () => {
+    const before = await api.getNeeds();
+    const unread = await api.listThreads(1, 50, 'unread');
+    expect(before.unread_threads).toBe(unread.total);
+    expect(unread.data.every((t) => t.unread)).toBe(true);
+    if (unread.data.length === 0) return;
+
+    await api.getThreadById(unread.data[0]!.id);
+    expect((await api.getNeeds()).unread_threads).toBe(before.unread_threads - 1);
+    const all = await api.listThreads(1, 50, 'all');
+    expect(all.data.find((t) => t.id === unread.data[0]!.id)?.unread).toBe(false);
+  });
+
+  it('answers owner-only kinds with zero on a member seat', async () => {
+    api.setFixture(
+      { ...PREVIEW_SYNC_ME, seat_owner: false },
+      VENDOR_SEATS_FIXTURE,
+      PREVIEW_SYNC_INTEGRATIONS,
+      undefined,
+      true,
+    );
+    const needs = await api.getNeeds();
+
+    expect(needs.seat_claims).toBe(0);
+    expect(needs.license_grants).toBe(0);
+    expect(needs.proposals).toBe(0);
+  });
+});
