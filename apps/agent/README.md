@@ -317,6 +317,8 @@ A new lookup needs an entry in `RECORD_EXTRACTORS`. Without one it still counts 
 
 **A second model reads each answer against the lookup results and says whether the answer claims anything they do not support** (AECI-2496, plan §5b, §9 question 13a). It runs after the answer ends and never holds the stream. The logic is in `src/lib/accuracy-check.ts`. The route is `src/routes/check.ts`.
 
+**What counts as a claim.** `splitClaims` checks one sentence or list item at a time. It skips Markdown headings, short lead-ins that end in a colon and hold no number, questions, and everything after the "Follow-up questions" heading. A bold label that opens a line joins its sentence, so "**Options.** These are …" is one claim.
+
 **How it runs.** When the page sees `submission-settled` for a completed answer, it sends `POST /check` with `{ conversationId, submissionId }`. The Worker reads that conversation's own snapshot from the agent (`GET <mount>/<id>`). It takes the answer text and every lookup result that completed, from that submission only. The page never sends the answer or the records, so a caller cannot check text the agent did not write. The tool arguments, failed lookups and the model's own claims about its sources are never checker input.
 
 | Reply | When |
@@ -394,6 +396,8 @@ The system instruction is built in `src/lib/instruction.ts` (AECI-2495, plan §0
 - **Vague questions get a stated reading and an answer** (AECI-2555). The answer opens with "I read this as …", answers that reading, and ends with "If you meant …". It asks first only when no reasonable reading exists, or when the answer needs the user's own software and no list is set.
 - **A follow-up keeps the previous turn's subject** unless the user names a new one.
 - **Categories before guessed names.** "AI providers" or "ERPs" go through `resolve_terms` to a category, then `find_products` or `integrations_between_categories`. "How many" is answered from a lookup's `total`. Lists and counts cover applications and hybrids unless the user asks about connectors.
+- **Layout** (Chris, 2026-12-16). Every lookup runs before any answer text. The answer opens with the answer in one or two sentences. Three or more items with two or more facts each go in a table. "No record" and "Not checked" mark the empty cells. The test page moves any text written before a lookup into the workings.
+- **Follow-up questions** (Chris, 2026-12-16). An answer ends with a "Follow-up questions" section. It holds two or three questions that narrow the user's need, asked only about things the catalog records, such as their software, the data that must move, connector or built-in, and vendor confirmation. Refusals, questions back and "no record" answers leave it out.
 
 Two lists drive it, so neither can drift from the instruction:
 

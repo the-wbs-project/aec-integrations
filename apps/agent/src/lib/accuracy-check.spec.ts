@@ -343,3 +343,31 @@ describe('config', () => {
     ).toBe(2);
   });
 });
+
+describe('splitClaims skips labels and questions (Chris, 2026-12-16)', () => {
+  it('joins a bold label to its sentence and drops headings, lead-ins and follow-up questions', () => {
+    const answer = [
+      '## Options',
+      '**Options.** Acumatica has 38 integrations.',
+      'Things to keep in mind:',
+      '- None is confirmed.',
+      '**Follow-up questions**',
+      '- Which software do you use?',
+      '- Must the link be built in?',
+    ].join('\n');
+    expect(splitClaims(answer, 48)).toEqual([
+      'Options: Acumatica has 38 integrations.',
+      'None is confirmed.',
+    ]);
+  });
+
+  it('keeps a question-free last line that ends in a colon', () => {
+    expect(splitClaims('From the catalog records:', 48)).toEqual(['From the catalog records:']);
+  });
+
+  it('drops a question inside a line', () => {
+    expect(splitClaims('Procore has 80 integrations. Want the list?', 48)).toEqual([
+      'Procore has 80 integrations.',
+    ]);
+  });
+});

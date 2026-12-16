@@ -1043,6 +1043,14 @@
                       turn.body.innerHTML = R.renderMarkdown(text);
                     }
                   } else if (chunk.type === 'tool-input') {
+                    // Text written before a lookup is the model talking to
+                    // itself, not the answer. It moves into the workings, and
+                    // the answer starts again after the lookup.
+                    if (text.trim()) {
+                      activityLine(turn.turn, 'Before the lookup it wrote: ' + text.trim());
+                      text = '';
+                      turn.body.innerHTML = '';
+                    }
                     toolLines[chunk.toolCallId] = addLookup(
                       turn.turn,
                       '→ ' + chunk.toolName + ' ' + shorten(chunk.input, 160),
