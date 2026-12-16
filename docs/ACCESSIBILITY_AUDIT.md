@@ -616,10 +616,10 @@ Patterns, all by keyboard alone:
 | **G2** | `/contact` at 320 with text spacing | The page is 8px wider than the screen. The source is the two contact cards ("Email us", "Corrections to a listing"). | 1.4.10 and 1.4.12 (AA) at the 400% zoom width. | Let the card text wrap, for example `min-w-0` on the cards' flex column. |
 | **G3** | `/legal/privacy` at 320 with text spacing | The page is 22px wider than the screen. The source is the link text `myaccount.google.com/permissions`, which cannot break. | 1.4.10 and 1.4.12 (AA). | A style fix, `overflow-wrap: anywhere` on prose links, changes layout only. It still touches a legal page, so it waits for the owner. No legal text was changed here. |
 | **G4** | `/products` sort popup | Alt+ArrowDown does not open the combobox. Enter, Space and ArrowDown do. | The ARIA combobox pattern lists Alt+ArrowDown. Some screen-reader users expect it. No WCAG failure. | Add the key in the same handler. Minor. |
-| **G5** | `/products` at 320 | Product names truncate with an ellipsis: 52 of the names on the page plain, 86 with text spacing. Product summaries clamp to two lines. | The P2 class. The full name is on the product page, one link away. | The same decision as P2. |
+| **G5** | `/products` at 320 | Product names end in an ellipsis: 52 at default spacing, 86 with text spacing. Product summaries clamp to two lines. | The P2 class. The full name is on the product page, one link away. | The same decision as P2. |
 
-**Gate 1 items, as measured now:** P3 is fixed. Home is now 3px narrower than the screen at 320
-with text spacing. P2 persists: `/audiences` clips 21 descriptions plain and 33 with spacing,
+**Gate 1 items, as measured now:** P3 is fixed. Home no longer scrolls sideways at 320 with text
+spacing. P2 persists: `/audiences` clips 21 descriptions plain and 33 with spacing,
 `/phases` 2 and 5. P1, P5, P6 and P8 were not re-measured, because the review form, the routed
 claim page and the found-product claim path need a session or a claim. P4 and P7 were not
 re-measured. No axe rule fired for any of them on the pages scanned.
