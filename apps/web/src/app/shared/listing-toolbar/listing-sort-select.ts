@@ -19,6 +19,12 @@ import { AecIcon } from '../icon/icon';
 export interface ListingSortOption {
   readonly value: string;
   readonly label: string;
+  /**
+   * Keep this option, and the trigger while it is chosen, out of analytics capture
+   * (`ph-no-capture`). For a sort only a signed-in reader is offered, such as "Most
+   * matches with my stack" (AECI-2564), whose choice belongs to their private list.
+   */
+  readonly noCapture?: boolean;
 }
 
 /**
@@ -81,6 +87,7 @@ export class ListingSortIds {
           type="button"
           [(expanded)]="expanded"
           [attr.aria-labelledby]="labelId + ' ' + triggerId"
+          [class.ph-no-capture]="activeNoCapture()"
           class="aec-field-control flex min-w-44 items-center justify-between gap-3 rounded-control border
             bg-(--surface-base) py-2 ps-4 pe-3 text-t-16 text-(--text-primary)
             focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
@@ -117,6 +124,7 @@ export class ListingSortIds {
                   ngOption
                   [value]="opt"
                   [label]="opt.label"
+                  [class.ph-no-capture]="opt.noCapture === true"
                   class="flex cursor-pointer items-center justify-between rounded-mark px-3 py-2 text-sm
                     text-(--text-primary) data-[active=true]:bg-(--surface-sunken)"
                 >
@@ -158,6 +166,11 @@ export class ListingSortSelect {
     const match = this.options().find((option) => option.value === current);
     return match ? [match] : [];
   });
+
+  /** True while the chosen option is kept out of analytics capture. */
+  protected readonly activeNoCapture = computed(
+    () => this.options().find((option) => option.value === this.value())?.noCapture === true,
+  );
 
   /** Label shown in the trigger — the active sort's label. */
   protected readonly triggerLabel = computed(

@@ -881,7 +881,7 @@ export type ReviewerRef = {
 
 List products with filters. Default sort `created` (DESC) per §3.2 / Phase 2 Spec §7.4.
 
-The signed-in "Works with my stack" filter, `GET /api/account/stack/products` (§6.8a), takes the same params and runs the same builder (`readProductsPage`), narrowed to the products that integrate with the caller's stack.
+The signed-in "Works with my stack" filter, `GET /api/account/stack/products` (§6.8a), takes the same params and runs the same builder (`readProductsPage`), narrowed to the products that integrate with the caller's stack. Its one extra order, `stack_sort=matches`, is the reader's own and is never accepted here (`sort=matches` is `400`).
 
 The **four** taxonomy dimensions (`category_id` / `audience_id` / `phase_id` / `trade_id`) accept a **comma-separated UUID list** for multi-select faceting (AECI-223) — **OR within a dimension, AND across dimensions** — decoded to `string[]` by `uuidList`. The param names are unchanged, so a single id (a detail-page taxonomy chip link, or the browse-page facet sidebar's locked `{kind}_id`) is just a one-element list. `vendor_id` stays a single UUID (a non-faceted scope).
 
@@ -919,7 +919,7 @@ export type ProductsListResponse = z.infer<typeof ProductsListResponseSchema>;
 
 Scoped facet counts for the API-backed filter sidebar (AECI-143) on `/products` and the taxonomy browse pages — driven by the existing `/api` filter params, not Algolia, so these pages stay edge-cacheable. Takes the **same filter params** as `GET /api/products` minus the pagination/sort triple (`page`, `perPage`, `sort`); deriving the query with `.omit(...)` keeps the two shapes from drifting. That includes the `{kind}_slug` filters, which are disjunctive exactly like their `{kind}_id` siblings (a dimension's own slug is excluded from its own counts). For each taxonomy dimension (category / audience / phase / trade) it returns the product count per term under the *other* active filters (disjunctive faceting — a dimension's own filter is excluded from its own counts). **`connector_kinds` (AECI-1662)** is the "Connector type" group: always both kinds, in vocabulary order, each with the count of products the `connector_kind` filter would match under the other active filters (its own `?connector_kind=` is excluded). Unclassified connectors and applications are in neither count. Server-side Drizzle/D1 aggregation. `Cache-Control: private, no-store` like the list/detail siblings.
 
-The signed-in twin, `GET /api/account/stack/products/facets` (§6.8a, AECI-2219), takes the same params plus `group_id` and runs the same builder (`readProductFacets`), narrowed by the "Works with my stack" clause. The sidebar reads it while that filter is on.
+The signed-in twin, `GET /api/account/stack/products/facets` (§6.8a, AECI-2219), takes the same params plus `group_ids` and `group_match` and runs the same builder (`readProductFacets`), narrowed by the "Works with my stack" clause. The sidebar reads it while that filter is on.
 
 ```typescript
 export const ProductFacetsQuerySchema = ProductsListQuerySchema.omit({
@@ -2345,8 +2345,8 @@ not carry a logo.
 | `GET /api/account/stack` | none | 200 `MyStackResponse` | A read. |
 | `GET /api/account/stack/export?format=json\|csv` | none | 200, `Content-Disposition: attachment; filename="my-stack-YYYY-MM-DD.{json,csv}"` | "Download my stack" (`MY_STACK_SPEC.md` §4.7). A read. JSON is `StackExport` (`exported_at`, `items`, `groups`, `settings`). CSV columns: `product_name,product_slug,listed,group,added_at`, through `@aeci/shared/csv` (formula guard). The CSV body starts with a UTF-8 byte-order mark (`EF BB BF`, AECI-2551), so Excel on Windows reads non-Latin names as UTF-8. The group label is included, because it goes to its owner. `format` absent is JSON. Any other value is `400 VALIDATION_FAILED`. |
 | `GET /api/account/stack/matches?product_ids=` | none | 200 `StackMatchesResponse` | The match count (`MY_STACK_SPEC.md` §13). A read. See "Matches and the filter" below. |
-| `GET /api/account/stack/products?<GET /api/products params>[&group_id=]` | none | 200 `ProductsListResponse` | The "Works with my stack" filter (§13). A read. See "Matches and the filter" below. |
-| `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]` | none | 200 `ProductFacetsResponse` | The sidebar's counts while the filter is on (AECI-2219). A read. See "Matches and the filter" below. |
+| `GET /api/account/stack/products?<GET /api/products params>[&group_ids=][&group_match=any\|all][&stack_sort=matches]` | none | 200 `ProductsListResponse` | The "Works with my stack" filter (§13). A read. See "Matches and the filter" below. |
+| `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_ids=][&group_match=any\|all]` | none | 200 `ProductFacetsResponse` | The sidebar's counts while the filter is on (AECI-2219). A read. See "Matches and the filter" below. |
 | `DELETE /api/account/stack` | none | 200 | Deletes every item and group of the account (§11.1). Audited `stack.deleted` with `metadata.counts`, which carries the account id a Time Travel replay needs (§11.2). An empty list writes nothing. |
 | `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed (not hidden), else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not one of the caller's groups, or was deleted, is `404 NOT_FOUND` (`field: 'group_id'`, AECI-2551). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
 | `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. A `group_id` that is not one of the caller's groups, or was deleted, is `404 NOT_FOUND` (`field: 'group_id'`, AECI-2551). It was `400` before AECI-2551. |
@@ -2395,21 +2395,36 @@ export const StackMatchesResponseSchema = z.object({
 });
 ```
 
-- `GET /api/account/stack/products` takes every `GET /api/products` param (§6.1) plus an
-  optional `group_id` (`StackProductsQuerySchema`). It answers `ProductsListResponse`. It runs
-  the products list's own builder (`readProductsPage` in `routes/products.ts`), so paging,
+- `GET /api/account/stack/products` takes every `GET /api/products` param (§6.1) plus three
+  optional ones (`StackProductsQuerySchema`, AECI-2564). It answers `ProductsListResponse`. It
+  runs the products list's own builder (`readProductsPage` in `routes/products.ts`), so paging,
   `sort`, the facet filters and `total` behave exactly as on `GET /api/products`. The stack
-  enters only as an extra WHERE clause: it removes products and never changes their order.
-  `group_id` scopes the filter to one of the caller's groups, chosen by id. A group that is not
-  the caller's, or is unknown, is `404 NOT_FOUND`. An empty stack answers an empty page. It
+  enters only as an extra WHERE clause: it removes products and never changes their order,
+  unless the reader asks for `stack_sort=matches`.
+  - `group_ids` is a comma-separated list of 1 to 20 of the caller's group ids, each at most 100
+    characters. Repeats are dropped. An empty value, an empty id or a 21st id is
+    `400 VALIDATION_FAILED`. Any id that is not the caller's, or is unknown, is
+    `404 NOT_FOUND` with `field: 'group_ids'`. Both cases answer alike.
+  - `group_match` is `any` (the default) or `all`. `any` keeps a product that works with a listed
+    product in any of the groups. `all` keeps one that works with at least one listed product in
+    each group. A group that holds no listed product is left out of `all`, so it never empties
+    the list. With one group, or one non-empty group, `all` is the same as `any`. Anything else is
+    `400`.
+  - `stack_sort=matches` orders by the number of distinct listed stack products in scope each
+    product works with, highest first, then `textAsc(name)`, then `id ASC`. It replaces `sort`.
+    The count is two CTEs (named subqueries) over the live edges, one statement per page, then a
+    read of that page's rows by id (`readStackProductsByMatches`). Any other value is `400`.
+  - An empty stack answers an empty page. It
   does not report missing vendors to PostHog, because those product ids would be the match set
   (`MY_STACK_SPEC.md` §4.4).
 - `GET /api/account/stack/products/facets` (AECI-2219) takes every `GET /api/products/facets`
-  param (§6.1) plus the same optional `group_id` (`StackProductFacetsQuerySchema`). It answers
+  param (§6.1) plus the same optional `group_ids` and `group_match`
+  (`StackProductFacetsQuerySchema`). It answers
   `ProductFacetsResponse`. It runs the facets endpoint's own builder (`readProductFacets` in
   `routes/product-facets.ts`) with the same stack WHERE clause as the filter, so each count is
   the number of products the filtered list shows under that term. The terms and their order
-  are the public endpoint's. `group_id` behaves as on the filter.
+  are the public endpoint's. `group_ids` and `group_match` behave as on the filter. It takes no
+  `stack_sort`, and ignores one.
 
 Neither response carries a group label, and the matches carry no group id (§5).
 

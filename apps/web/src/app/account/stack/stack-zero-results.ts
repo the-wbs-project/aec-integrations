@@ -22,8 +22,11 @@ import { StackBrowseFilter } from './stack-browse-filter';
  *    filters." and "Clear the other filters", which clears every filter in the URL but
  *    the page's own term, and keeps the stack filter on (5c).
  *
- * With a group chosen, each sentence names the group in place of "your stack", as the
- * count line does (AECI-2476). The label is the reader's own, on their own screen.
+ * With groups ticked, each sentence names them in place of "your stack", as the count
+ * line does (AECI-2476, AECI-2564): "with Field tools", "with Field tools or Office",
+ * "with both Field tools and Office". The labels are the reader's own, on their own
+ * screen. When "all" emptied the list, "Match any of these groups" sits beside "Show
+ * all products": it switches to "any" and keeps the groups ticked (AECI-2564).
  *
  * Each button's control goes away when it acts, so focus moves to the filter itself
  * (`focusStackFilterControl`). The page mounts this only while the filter is on,
@@ -37,7 +40,7 @@ import { StackBrowseFilter } from './stack-browse-filter';
   imports: [AecButton, EmptyState],
   template: `
     <aec-empty-state data-testid="stack-zero">
-      @let group = filter.groupLabel();
+      @let group = filter.scopePhrase();
       @if (otherFilters()) {
         @if (group !== null) {
           <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.otherFiltersGroup">
@@ -80,7 +83,20 @@ import { StackBrowseFilter } from './stack-browse-filter';
             No listed product has a recorded integration with your stack yet.
           </p>
         }
-        <p class="mt-4">
+        <p class="mt-4 flex flex-wrap justify-center gap-3">
+          @if (matchingAll()) {
+            <!-- AECI-2564: "all" emptied the list. "Any" is the nearer way out. -->
+            <button
+              aecButton
+              variant="secondary"
+              type="button"
+              (click)="matchAny()"
+              data-testid="stack-zero-match-any"
+              i18n="@@myStack.browse.zero.matchAny"
+            >
+              Match any of these groups
+            </button>
+          }
           <button
             aecButton
             variant="secondary"
@@ -113,6 +129,20 @@ export class StackZeroResults {
   protected readonly otherFilters = computed(() =>
     hasListingFilters(this.queryParamMap(), this.lockedKind()),
   );
+
+  /** True when "all" of two or more ticked groups is what emptied the list. */
+  protected readonly matchingAll = computed(
+    () => this.filter.groupIds().length >= 2 && this.filter.match() === 'all',
+  );
+
+  protected matchAny(): void {
+    this.filter.setMatch('any');
+    // The button goes away. The "any" radio is where the choice lives now, on a wide
+    // screen. On a phone it is in the closed drawer, so focus goes to "Filters".
+    const radio = this.doc.querySelector<HTMLElement>('[data-testid="stack-filter-match-any"]');
+    if (radio && radio.getClientRects().length > 0) radio.focus();
+    else focusStackFilterControl(this.doc);
+  }
 
   protected showAll(): void {
     this.filter.setEnabled(false);

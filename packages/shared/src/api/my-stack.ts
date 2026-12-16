@@ -321,25 +321,83 @@ export const StackMatchesResponseSchema = z.object({
 export type StackMatchesResponse = z.infer<typeof StackMatchesResponseSchema>;
 
 /**
- * `GET /api/account/stack/products`: every `GET /api/products` param, plus an optional
- * `group_id` that scopes the filter to one of the caller's groups. The group is named by
- * id, never by label (§5). Non-strict like the products query, so a stray param is
- * ignored and never read. The response is `ProductsListResponse`.
+ * How several ticked groups combine (AECI-2564, `MY_STACK_SPEC.md` §13). `any`: a
+ * product that works with at least one stack product in any ticked group. `all`: one
+ * that works with at least one stack product in EACH ticked group that holds a listed
+ * product. With fewer than two groups the two are the same.
+ */
+export const STACK_GROUP_MATCHES = ['any', 'all'] as const;
+export const StackGroupMatchSchema = z.enum(STACK_GROUP_MATCHES);
+export type StackGroupMatch = z.infer<typeof StackGroupMatchSchema>;
+
+/**
+ * The reader's own "Most matches with my stack" order (AECI-2564, ruled 2026-12-16).
+ * Only the stack list endpoint takes it, in its own `stack_sort` param, so the public
+ * `sort` vocabulary never learns it and a page URL can never carry it.
+ */
+export const STACK_SORTS = ['matches'] as const;
+export const StackSortSchema = z.enum(STACK_SORTS);
+export type StackSort = z.infer<typeof StackSortSchema>;
+
+/**
+ * `group_ids=a,b,c`: the caller's groups to scope to, comma-separated, 1 to
+ * {@link STACK_MAX_GROUPS} after trimming and de-duplication, each at most 100
+ * characters. The order is kept. Named by id, never by label (§5).
+ */
+export const StackGroupIdsSchema = z.string().transform((raw, ctx) => {
+  const ids = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0),
+    ),
+  ];
+  if (ids.length === 0) {
+    ctx.addIssue({ code: 'custom', message: 'Expected at least one group id' });
+    return z.NEVER;
+  }
+  if (ids.length > STACK_MAX_GROUPS) {
+    ctx.addIssue({ code: 'custom', message: `At most ${STACK_MAX_GROUPS} group ids` });
+    return z.NEVER;
+  }
+  if (ids.some((id) => id.length > 100)) {
+    ctx.addIssue({ code: 'custom', message: 'A group id is too long' });
+    return z.NEVER;
+  }
+  return ids;
+});
+
+/** The scope params both stack browse reads take (AECI-2564). */
+const stackScopeParams = {
+  /** Absent: the whole stack. */
+  group_ids: StackGroupIdsSchema.optional(),
+  /** `any` when absent. Read only with two or more `group_ids`. */
+  group_match: StackGroupMatchSchema.default('any'),
+};
+
+/**
+ * `GET /api/account/stack/products`: every `GET /api/products` param, plus the scope:
+ * `group_ids` (the caller's groups, by id) and `group_match` (`any` or `all`), and the
+ * reader's own `stack_sort=matches`, which replaces `sort` when present. Non-strict like
+ * the products query, so a stray param is ignored and never read. The single `group_id`
+ * of AECI-2217 was replaced by `group_ids` (AECI-2564): nothing public read it. The
+ * response is `ProductsListResponse`.
  */
 export const StackProductsQuerySchema = ProductsListQuerySchema.extend({
-  group_id: z.string().min(1).max(100).optional(),
+  ...stackScopeParams,
+  stack_sort: StackSortSchema.optional(),
 });
 export type StackProductsQuery = z.infer<typeof StackProductsQuerySchema>;
 
 /**
  * `GET /api/account/stack/products/facets` (AECI-2219): every `GET /api/products/facets`
- * param, plus the same optional `group_id` as {@link StackProductsQuerySchema}. The
- * sidebar's counts while "Works with my stack" is on, narrowed by the same stack
- * condition as the list. The response is `ProductFacetsResponse`.
+ * param, plus the same scope as {@link StackProductsQuerySchema}. The sidebar's counts
+ * while "Works with my stack" is on, narrowed by the same stack condition as the list.
+ * It takes no `stack_sort`: an order never changes a count. The response is
+ * `ProductFacetsResponse`.
  */
-export const StackProductFacetsQuerySchema = ProductFacetsQuerySchema.extend({
-  group_id: z.string().min(1).max(100).optional(),
-});
+export const StackProductFacetsQuerySchema = ProductFacetsQuerySchema.extend(stackScopeParams);
 export type StackProductFacetsQuery = z.infer<typeof StackProductFacetsQuerySchema>;
 
 // ─── Audit actions (§4.3) ──────────────────────────────────────────────────────

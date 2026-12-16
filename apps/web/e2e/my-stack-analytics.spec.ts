@@ -6,12 +6,17 @@
  * A signed-in reader who accepted analytics saves into a group from the hover list and the
  * arrow's list, moves it from the "In my stack" menu, removes and undoes on a product
  * page, creates and renames a group on `/account/stack`, presses "Leave me out", and turns
- * the browse filter on. The shared fixture answers every PostHog request and keeps its
- * decoded text (`fixtures.ts`). The test then reads every event:
+ * the browse filter on. AECI-2564: on the browse page they also tick two groups, switch
+ * "any" to "all" and back, and sort by "Most matches with my stack". The shared fixture
+ * answers every PostHog request and keeps its decoded text (`fixtures.ts`). The test then
+ * reads every event:
  *
  *  - no `stack_*` event comes from a product page, and none carries a product address;
  *  - no `stack_*` event carries the product's id, slug or name;
  *  - no request at all carries a group name or a group id;
+ *  - no request carries the "any" or "all" choice, the stack sort, a row's match line or
+ *    the second saved product (AECI-2564), and `stack_filter_changed` says only
+ *    `groups`, never which or how many;
  *  - no heatmap point, dead click, rage click or autocapture comes from a product page or
  *    `/account/stack`. The fake project config turns heatmaps and dead clicks on, as
  *    production's project has them, and heatmaps still reach PostHog from other pages;
@@ -100,6 +105,30 @@ async function groupIds(page: Page): Promise<string[]> {
   const res = await page.request.get('/api/account/stack');
   if (!res.ok()) return [];
   return ((await res.json()) as { groups: { id: string }[] }).groups.map((g) => g.id);
+}
+
+/** The id of the reader's group with this label, or `null`. */
+async function groupIdByLabel(page: Page, label: string): Promise<string | null> {
+  const res = await page.request.get('/api/account/stack');
+  if (!res.ok()) return null;
+  const body = (await res.json()) as { groups: { id: string; label: string }[] };
+  return body.groups.find((g) => g.label === label)?.id ?? null;
+}
+
+/** A listed product with integrations that is not `fixture-procore`. */
+async function secondProduct(
+  page: Page,
+): Promise<{ id: string; slug: string; name: string } | null> {
+  const res = await page.request.get('/api/products?perPage=100&sort=name');
+  if (!res.ok()) return null;
+  const rows = (
+    (await res.json()) as {
+      data: { id: string; slug: string; name: string; integration_count: number }[];
+    }
+  ).data
+    .filter((r) => r.integration_count > 0 && r.slug !== PRODUCT_SLUG)
+    .sort((a, b) => b.integration_count - a.integration_count);
+  return rows[0] ?? null;
 }
 
 /** posthog-js's heatmap flush interval (`DEFAULT_FLUSH_INTERVAL`), plus a margin. */
@@ -207,6 +236,17 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     );
     for (const id of await groupIds(page)) groups.add(id);
 
+    // AECI-2564: a second listed product in the renamed group, so the browse page offers
+    // two groups to tick. Through the API: the add box is not what this test checks.
+    const renamedId = await groupIdByLabel(page, RENAMED_LABEL);
+    const second = await secondProduct(page);
+    expect(renamedId && second, 'a second product and the renamed group').toBeTruthy();
+    const added = await page.request.post('/api/account/stack/items', {
+      headers: WRITE_HEADERS,
+      data: { product_id: second!.id, group_id: renamedId },
+    });
+    expect(added.ok()).toBe(true);
+
     await page.getByTestId('stack-totals-button').click();
     await expect(page.getByTestId('stack-totals-button')).toHaveText('Count me in');
     await flushAnalytics(page);
@@ -218,6 +258,20 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     await untilHydrated(filter);
     await filter.check();
     await expect(page.getByTestId('stack-result-count')).toBeVisible();
+
+    // AECI-2564: tick both groups, "all" and back to "any", then the stack sort.
+    const scope = page.getByTestId('stack-filter-scope');
+    await scope.getByLabel(GROUP_LABEL).check();
+    await scope.getByLabel(RENAMED_LABEL).check();
+    await page.getByTestId('stack-filter-match-all').check();
+    await page.getByTestId('stack-filter-match-any').check();
+    await page.getByRole('combobox', { name: /Sort/ }).click();
+    const sorted = page.waitForResponse((r) => r.url().includes('stack_sort=matches'));
+    await page.getByRole('option', { name: 'Most matches with my stack' }).click();
+    await sorted;
+    await expect(page.getByRole('combobox', { name: /Sort/ })).toContainText(
+      'Most matches with my stack',
+    );
     // posthog-js sends heatmap points every 5 seconds (`src/heatmaps.ts`), then its
     // queue sends them. Wait past both, so the browse page's points arrive and prove
     // heatmaps ran.
@@ -255,6 +309,35 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     const everything = postHogRequests.map((r) => r.text).join('\n');
     for (const secret of [GROUP_LABEL, NEW_GROUP_LABEL, RENAMED_LABEL, ...groups]) {
       expect(everything, `a PostHog request holds ${secret}`).not.toContain(secret);
+    }
+
+    // AECI-2564: nor the scope's shape, the sort, a row's match line or the second product.
+    for (const secret of [
+      'group_ids',
+      'group_match',
+      'stack_sort',
+      'stack_matches',
+      'Most matches with my stack',
+      'Works with any of these',
+      'Works with all of these',
+      'in these groups',
+      second!.id,
+      second!.slug,
+      second!.name,
+    ]) {
+      expect(everything, `a PostHog request holds ${secret}`).not.toContain(secret);
+    }
+    const scopes = stackEvents
+      .filter((e) => e.event === 'stack_filter_changed')
+      .map((e) => e.properties?.['scope']);
+    expect(scopes).toEqual(expect.arrayContaining(['stack', 'group', 'groups']));
+    for (const event of stackEvents.filter((e) => e.event === 'stack_filter_changed')) {
+      expect(Object.keys(event.properties ?? {}).filter((k) => !k.startsWith('$'))).toEqual(
+        expect.arrayContaining(['enabled', 'scope']),
+      );
+      for (const key of ['group_match', 'match', 'sort', 'group_ids', 'groups_ticked']) {
+        expect(event.properties ?? {}, key).not.toHaveProperty(key);
+      }
     }
 
     // No autocapture of element text, and no replay.

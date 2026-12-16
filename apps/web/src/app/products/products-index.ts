@@ -8,6 +8,7 @@ import { StackBrowseFilter } from '../account/stack/stack-browse-filter';
 import { StackBrowseLead } from '../account/stack/stack-browse-lead';
 import { StackResultCount, createStackResultCount } from '../account/stack/stack-result-count';
 import { createStackRowMatches } from '../account/stack/stack-row-matches';
+import { createStackSort } from '../account/stack/stack-sort';
 import { StackZeroResults } from '../account/stack/stack-zero-results';
 import { listingCanonicalUrl } from '../core/canonical';
 import { BROWSE_HEADER_CLASS } from '../layouts/browse-header';
@@ -113,10 +114,10 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
           <aec-stack-browse-lead class="mb-4" />
         }
         <aec-listing-toolbar
-          [sortOptions]="sortOptions"
-          [sort]="idx.sort()"
+          [sortOptions]="stackSort.options()"
+          [sort]="stackSort.value()"
           [view]="listingView.view()"
-          (sortChange)="idx.onSortChange($event)"
+          (sortChange)="stackSort.change($event)"
           (viewChange)="listingView.set($event)"
         />
         <!-- AECI-2509: "42 products work with your stack" while the filter is on
@@ -241,7 +242,8 @@ export class ProductsIndex {
       return (
         request && {
           apiPath: request.listPath,
-          params: request.params,
+          // The scope, then the list-only "Most matches" sort (AECI-2564).
+          params: { ...request.params, ...request.listParams },
           revision: request.revision,
         }
       );
@@ -251,14 +253,23 @@ export class ProductsIndex {
   /** AECI-2219 — each row's match count, with the filter on or off. Post-hydration. */
   protected readonly stackMatches = createStackRowMatches(() => this.idx.items());
 
+  protected readonly sortOptions = productSortOptions();
+
   /** AECI-2509 — the count line's number while the filter is on. No new request. */
   protected readonly stackCount = createStackResultCount(this.idx);
 
-  protected readonly sortOptions = productSortOptions();
+  /**
+   * AECI-2564 — the sort control, with "Most matches with my stack" while the filter
+   * is on. That one is in memory only, never `?sort=`. Post-hydration.
+   */
+  protected readonly stackSort = createStackSort(this.idx, this.sortOptions);
 
   /** Featured lead only when truthful: the buffer starts at page 1 at the newest sort. */
   protected readonly showFeatured = computed(
-    () => this.idx.sort() === 'created' && this.idx.firstPage() === 1,
+    () =>
+      !this.stackFilter.sortByMatches() &&
+      this.idx.sort() === 'created' &&
+      this.idx.firstPage() === 1,
   );
 
   /** Absolute `?page=N+1` URL (current params merged) for the footer's real anchor / no-JS path. */

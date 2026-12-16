@@ -53,6 +53,11 @@ const NON_CONSENT_BOXES: readonly { file: string; tag: string; why: string }[] =
     why: 'browse filter: Works with my stack (AECI-2219)',
   },
   {
+    file: 'account/stack/stack-browse-filter-control.ts',
+    tag: '[value]="option.id"',
+    why: 'browse filter: the groups to match against (AECI-2564)',
+  },
+  {
     file: 'account/review-update-panel.html',
     tag: 'rerate()',
     why: 'review update: also change my ratings',

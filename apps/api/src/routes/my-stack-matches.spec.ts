@@ -260,15 +260,23 @@ describe('GET /api/account/stack/products', () => {
   });
 
   it('scopes to one group, chosen by id', async () => {
-    expect(ids(await page(`/api/account/stack/products?group_id=${G1}&sort=name`))).toEqual([A, G]);
-    expect(ids(await page(`/api/account/stack/products?group_id=${G2}&sort=name`))).toEqual([B, G]);
+    expect(ids(await page(`/api/account/stack/products?group_ids=${G1}&sort=name`))).toEqual([
+      A,
+      G,
+    ]);
+    expect(ids(await page(`/api/account/stack/products?group_ids=${G2}&sort=name`))).toEqual([
+      B,
+      G,
+    ]);
   });
 
   it("answers 404 for a group that is not the caller's, and for an unknown one", async () => {
-    for (const group of [G_OTHER, u(999)]) {
-      const res = await get(`/api/account/stack/products?group_id=${group}`);
+    for (const group of [G_OTHER, u(999), `${G1},${G_OTHER}`, `${G1},${u(999)}`]) {
+      const res = await get(`/api/account/stack/products?group_ids=${group}`);
       expect(res.status).toBe(404);
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+      const body = (await res.json()) as { error: { code: string; field?: string } };
+      expect(body.error.code).toBe('NOT_FOUND');
+      expect(body.error.field).toBe('group_ids');
     }
   });
 
@@ -321,20 +329,177 @@ describe('GET /api/account/stack/products/facets (AECI-2219)', () => {
 
   it('scopes to one group, chosen by id', async () => {
     // G1 holds S1: A and G match, both carry CAT. G2 holds S2: B and G, only G does.
-    expect(catCount(await facets(`/api/account/stack/products/facets?group_id=${G1}`))).toBe(2);
-    expect(catCount(await facets(`/api/account/stack/products/facets?group_id=${G2}`))).toBe(1);
+    expect(catCount(await facets(`/api/account/stack/products/facets?group_ids=${G1}`))).toBe(2);
+    expect(catCount(await facets(`/api/account/stack/products/facets?group_ids=${G2}`))).toBe(1);
   });
 
   it("answers 404 for a group that is not the caller's", async () => {
-    const res = await get(`/api/account/stack/products/facets?group_id=${G_OTHER}`);
+    const res = await get(`/api/account/stack/products/facets?group_ids=${G_OTHER}`);
     expect(res.status).toBe(404);
   });
 
   it('is private and carries no group label', async () => {
-    const res = await get(`/api/account/stack/products/facets?group_id=${G1}`);
+    const res = await get(`/api/account/stack/products/facets?group_ids=${G1}`);
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
     const text = await res.text();
     for (const secret of [LABEL_1, LABEL_2, G1]) expect(text).not.toContain(secret);
+  });
+});
+
+// AECI-2564: several ticked groups, "any" or "all", and the reader's own "Most matches".
+// G1 holds S1 and G2 holds S2. A works with S1 only, B with S2 only, G with both.
+describe('several groups, any or all (AECI-2564)', () => {
+  const G3 = u(34); // holds only SH, which is hidden: no listed product
+  const G4 = u(35); // holds nothing
+  beforeEach(async () => {
+    await t.db.insert(stackGroups).values([
+      { id: G3, profileId: ME, label: 'Hidden only', position: 2 },
+      { id: G4, profileId: ME, label: 'Empty', position: 3 },
+    ]);
+    await t.db.insert(stackItems).values({ profileId: ME, productId: SH, groupId: G3 });
+  });
+
+  const list = (query: string) => page(`/api/account/stack/products?sort=name&${query}`);
+
+  it('any is the union of the ticked groups, and is the default', async () => {
+    expect(ids(await list(`group_ids=${G1},${G2}&group_match=any`))).toEqual([A, B, G]);
+    expect(ids(await list(`group_ids=${G1},${G2}`))).toEqual([A, B, G]);
+  });
+
+  it('all needs a match in each ticked group', async () => {
+    const body = await list(`group_ids=${G1},${G2}&group_match=all`);
+    expect(ids(body)).toEqual([G]);
+    expect(body.total).toBe(1);
+  });
+
+  it('with one group, all is that group', async () => {
+    expect(ids(await list(`group_ids=${G1}&group_match=all`))).toEqual([A, G]);
+  });
+
+  it('a product in two ticked groups satisfies both', async () => {
+    // S1 is saved in G2 as well, so A (which works with S1) is in each group.
+    await t.db.insert(stackItems).values({ profileId: ME, productId: S1, groupId: G2 });
+    expect(ids(await list(`group_ids=${G1},${G2}&group_match=all`))).toEqual([A, G]);
+    expect(ids(await list(`group_ids=${G1},${G2}&group_match=any`))).toEqual([A, B, G]);
+  });
+
+  it('a ticked group with no listed product never empties all on its own', async () => {
+    expect(ids(await list(`group_ids=${G1},${G3}&group_match=all`))).toEqual([A, G]);
+    expect(ids(await list(`group_ids=${G1},${G4},${G2}&group_match=all`))).toEqual([G]);
+    // Only empty groups ticked: nothing matches, either way.
+    expect(ids(await list(`group_ids=${G3},${G4}&group_match=all`))).toEqual([]);
+    expect(ids(await list(`group_ids=${G3}`))).toEqual([]);
+  });
+
+  it('the facet counts follow the scope and the mode', async () => {
+    const count = async (query: string) =>
+      catCount(await facets(`/api/account/stack/products/facets?${query}`));
+    // CAT is on A, F and G. F matches nothing.
+    expect(await count(`group_ids=${G1},${G2}`)).toBe(2);
+    expect(await count(`group_ids=${G1},${G2}&group_match=all`)).toBe(1);
+    // And each equals the filtered list's total under the term.
+    const all = await list(`group_ids=${G1},${G2}&group_match=all&category_id=${CAT}`);
+    expect(all.total).toBe(1);
+  });
+
+  it('takes 1 to 20 ids, de-duplicated, and any or all only', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => u(500 + i)).join(',');
+    for (const query of [
+      `group_ids=${many}`,
+      'group_ids=',
+      'group_ids=,,',
+      `group_ids=${'x'.repeat(101)}`,
+      `group_ids=${G1},${G2}&group_match=every`,
+      'stack_sort=rating',
+    ]) {
+      const res = await get(`/api/account/stack/products?${query}`);
+      expect(res.status, query).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        'VALIDATION_FAILED',
+      );
+    }
+    // A repeated id is one group: 20 distinct ids and a repeat is within the cap.
+    expect(ids(await list(`group_ids=${G1},${G1},${G2}&group_match=all`))).toEqual([G]);
+  });
+
+  it('the public list refuses the scope and sort it does not know', async () => {
+    // Non-strict: the public list ignores the stack params rather than reading them.
+    const all = await page('/api/products?sort=name&perPage=100');
+    const withParams = await page(
+      `/api/products?sort=name&perPage=100&group_ids=${G1}&group_match=all&stack_sort=matches`,
+    );
+    expect(ids(withParams)).toEqual(ids(all));
+    // And `matches` is no public sort.
+    expect((await get('/api/products?sort=matches')).status).toBe(400);
+  });
+});
+
+describe('"Most matches with my stack" (AECI-2564)', () => {
+  const sorted = (query: string) =>
+    page(`/api/account/stack/products?stack_sort=matches&perPage=100&${query}`);
+
+  it('puts the most stack products first, then the name ignoring case, then the id', async () => {
+    // G works with S1 and S2 (2). A ("alpha") and B ("Bravo") with one each: "alpha"
+    // sorts first ignoring case, where a binary order would put "Bravo" first.
+    expect(ids(await sorted(''))).toEqual([G, A, B]);
+  });
+
+  it('replaces sort, whatever sort says', async () => {
+    for (const sort of ['created', 'name', 'rating', 'reviews', 'updated']) {
+      expect(ids(await sorted(`sort=${sort}`)), sort).toEqual([G, A, B]);
+    }
+  });
+
+  it('breaks a tie on the same name by id, and pages cleanly', async () => {
+    const T1 = u(91);
+    const T2 = u(92);
+    await t.db.insert(products).values([
+      { id: T2, name: 'Alpha', slug: 'alpha-two', promotionStatus: 'promoted' },
+      { id: T1, name: 'ALPHA', slug: 'alpha-one', promotionStatus: 'promoted' },
+    ]);
+    await t.db.insert(integrations).values([
+      { id: u(68), sourceProductId: T2, targetProductId: S1 },
+      { id: u(69), sourceProductId: S1, targetProductId: T1 },
+    ]);
+    const expected = [G, A, T1, T2, B];
+    expect(ids(await sorted(''))).toEqual(expected);
+    const paged: string[] = [];
+    for (let n = 1; n <= 3; n++) {
+      const body = await page(`/api/account/stack/products?stack_sort=matches&perPage=2&page=${n}`);
+      expect(body.total).toBe(5);
+      paged.push(...ids(body));
+    }
+    expect(paged).toEqual(expected);
+  });
+
+  it('counts a stack product once, across both arms and both directions', async () => {
+    // A second edge to S1 from G, the other way round: G still counts S1 once.
+    await t.db.insert(integrations).values({ id: u(70), sourceProductId: G, targetProductId: S1 });
+    expect(ids(await sorted(''))).toEqual([G, A, B]);
+    // A gains S2 through an evidenced pair: A and G tie at 2, "alpha" before "golf".
+    await t.db
+      .insert(connectorEvidencedPairs)
+      .values({ id: u(73), connectorProductId: CONNECTOR, productAId: S2, productBId: A });
+    expect(ids(await sorted(''))).toEqual([A, G, B]);
+  });
+
+  it('counts within the scope and the mode', async () => {
+    // Within G2 only S2 counts, so B and G tie at 1: "Bravo" before "golf".
+    expect(ids(await sorted(`group_ids=${G2}`))).toEqual([B, G]);
+    expect(ids(await sorted(`group_ids=${G1},${G2}`))).toEqual([G, A, B]);
+    expect(ids(await sorted(`group_ids=${G1},${G2}&group_match=all`))).toEqual([G]);
+  });
+
+  it('never counts a retired, vetoed or hidden edge', async () => {
+    // C (retired), D (vetoed) and E (hidden stack side) are not even in the list.
+    const body = await sorted('');
+    for (const id of [C, D, E]) expect(ids(body)).not.toContain(id);
+  });
+
+  it('the facets take no sort and count the same either way', async () => {
+    const plain = await facets('/api/account/stack/products/facets');
+    const sortedFacets = await facets('/api/account/stack/products/facets?stack_sort=matches');
+    expect(sortedFacets).toEqual(plain);
   });
 });
 
@@ -588,8 +753,10 @@ describe('§5: no response carries a group label', () => {
   it('holds for both endpoints, grouped or not', async () => {
     const paths = [
       '/api/account/stack/products?perPage=100',
-      `/api/account/stack/products?group_id=${G1}`,
-      `/api/account/stack/products?group_id=${G2}`,
+      `/api/account/stack/products?group_ids=${G1}`,
+      `/api/account/stack/products?group_ids=${G2}`,
+      `/api/account/stack/products?group_ids=${G1},${G2}&group_match=all&stack_sort=matches`,
+      `/api/account/stack/products/facets?group_ids=${G1},${G2}&group_match=all`,
       `/api/account/stack/matches?product_ids=${[A, B, G].join(',')}`,
     ];
     for (const path of paths) {
