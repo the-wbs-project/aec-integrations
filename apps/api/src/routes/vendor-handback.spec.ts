@@ -36,6 +36,7 @@ import {
   productVendors,
   products,
   profiles,
+  syncServicePairContests,
   taxonomyDataObjects,
   vendorSeatInvites,
   vendors,
@@ -559,6 +560,36 @@ describe('returning the records to AECi hands them back (AECI-1415)', () => {
     const row = await contest();
     expect(row.routedTo).toBe('aeci');
     expect(row.ownerSeatLapsedAt).toBeNull();
+  });
+
+  it('moves an open data flow report the owner held to AECi, with its audit row (AECI-2558)', async () => {
+    const REPORT = u(51);
+    await t.db.insert(syncServicePairContests).values({
+      id: REPORT,
+      kind: 'data_flow',
+      integrationId: I_ATTESTED,
+      claimId: CLAIM,
+      currentDirection: 'a_to_b',
+      reason: 'We do not send RFIs.',
+      submitterVendorId: OTHER,
+      routedTo: 'owner',
+      ownerVendorId: VENDOR,
+    });
+    await handBack();
+    const row = (await t.db.query.syncServicePairContests.findFirst({
+      where: eq(syncServicePairContests.id, REPORT),
+    }))!;
+    expect(row).toMatchObject({ status: 'open', routedTo: 'aeci', ownerVendorId: VENDOR });
+    const audit = (await t.db.select().from(auditLog)).filter(
+      (r) => r.action === 'integration.pair_contest.rerouted',
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.entityId).toBe(REPORT);
+    expect(audit[0]!.vendorId).toBe(VENDOR);
+    expect(audit[0]!.metadata).toMatchObject({
+      reason: 'records-returned-to-aeci',
+      integrationId: I_ATTESTED,
+    });
   });
 
   it('writes every row in ONE return batch, with the reason on the return row', async () => {

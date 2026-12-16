@@ -52,6 +52,9 @@
  *   loss had already moved keeps its `owner_seat_lapsed_at` stamp, and it still
  *   cannot come back: the return needs the row claimed by this owner since before
  *   the stamp, and this un-claim ends that claim. A later re-claim is newer.
+ * - Every open Sync Service data flow report still routed to this owner goes to AECi
+ *   too, for good (AECI-2558, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.4). Reports have no
+ *   seat-lapse stamp, so none of them comes back.
  * - Claims, attestations, links and contests are kept. Nothing is deleted.
  * - `last_reviewed_at` is never touched in either direction (§13.4).
  * - `vendors.verified` and the vendor's licenses are untouched here. A termination
@@ -133,6 +136,10 @@ import {
   loadVendorLicenses,
   VENDOR_BANNED_CANCEL_REASON,
 } from './license';
+import {
+  openOwnerPairReportsFor,
+  reroutePairReportsToAeciStatements,
+} from './sync-service-pair-contests';
 import { liveInvitesFor } from './vendor-seat-invites';
 import { contestWorkflowStmts } from './workflow-restore';
 
@@ -954,6 +961,23 @@ export async function planVendorHandback(db: Db, p: HandbackParams): Promise<Ven
       source: p.source,
     });
   }
+
+  // AECI-2558: every open data flow report that waits on this owner goes to AECi too,
+  // for good. The return ends the claim, so the owner may no longer decide them.
+  const reports = reroutePairReportsToAeciStatements(
+    db,
+    await openOwnerPairReportsFor(db, p.vendorId),
+    actor,
+    p.now,
+    {
+      source: p.source,
+      reason: HANDBACK_REASON,
+      transitionReason: 'records returned to AECi: re-routed to AECi',
+    },
+  );
+  batch.stmts.push(...reports.stmts);
+  batch.audits.push(...reports.audits);
+  batch.transitions.push(...reports.transitions);
 
   batch.purgeTags = [...new Set(batch.purgeTags)];
   return { ...(await sealed(batch, db, p)), returned };

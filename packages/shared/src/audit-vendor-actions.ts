@@ -100,6 +100,9 @@ export const AUDIT_VENDOR_ACTIONS = {
   'integration.pair_contest.protest_withdrawn': { kind: 'vendor-edit', receipt: false },
   'integration.pair_contest.protest_upheld': { kind: 'aeci-override', receipt: false },
   'integration.pair_contest.protest_rejected': { kind: 'aeci-override', receipt: false },
+  // AECI-2558: a report moved to AECi because its owner's ownership ended. `vendor_id`
+  // is the former owner. Not a receipt, for the same cap.
+  'integration.pair_contest.rerouted': { kind: 'system', receipt: false },
   // AECI-2192 (ruling 66): the Sync Service's objection to a removal. `vendor_id` is the
   // objecting vendor. Not receipts, for the same D1 parameter cap: the owner's removed
   // list shows the objection and its outcome.

@@ -38,6 +38,7 @@ import {
   productVendors,
   products,
   profiles,
+  syncServicePairContests,
   vendors,
 } from '../db/schema';
 import type { Env } from '../env';
@@ -549,6 +550,35 @@ describe('PUT /api/admin/integrations/:id/owner', () => {
     expect(actions).toEqual(
       expect.arrayContaining(['integration.updated', 'integration.contest.rerouted']),
     );
+  });
+
+  it('moves an open owner-routed pair report to AECi in the same batch (AECI-2558)', async () => {
+    await t.db.insert(syncServicePairContests).values({
+      id: uuid(71),
+      kind: 'existence',
+      evidencedPairId: PAIR_OTHER,
+      reason: 'This sync was withdrawn.',
+      submitterVendorId: VENDOR_A,
+      routedTo: 'owner',
+      ownerVendorId: VENDOR_B,
+    });
+    expect((await setOwner(PAIR_OTHER, VENDOR_R)).status).toBe(200);
+    const report = (
+      await t.db
+        .select()
+        .from(syncServicePairContests)
+        .where(eq(syncServicePairContests.id, uuid(71)))
+    )[0]!;
+    expect(report).toMatchObject({ status: 'open', routedTo: 'aeci', ownerVendorId: VENDOR_B });
+    const rerouted = (await t.db.select().from(auditLog)).find(
+      (r) => r.action === 'integration.pair_contest.rerouted',
+    )!;
+    expect(rerouted).toMatchObject({ entityId: uuid(71), vendorId: VENDOR_B });
+    expect(rerouted.metadata).toMatchObject({
+      source: 'admin-moderation',
+      reason: 'owner-set-by-admin',
+      evidencedPairId: PAIR_OTHER,
+    });
   });
 
   it('writes nothing for the owner already on file', async () => {
