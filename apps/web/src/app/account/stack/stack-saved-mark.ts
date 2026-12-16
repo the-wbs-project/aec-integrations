@@ -16,7 +16,7 @@ import { AecIcon } from '../../shared/icon/icon';
   imports: [AecIcon],
   host: {
     class:
-      'inline-flex items-center gap-1 text-t-12 font-semibold tracking-[0.01em] whitespace-nowrap text-(--accent-primary)',
+      'ph-no-capture inline-flex items-center gap-1 text-t-12 font-semibold tracking-[0.01em] whitespace-nowrap text-(--accent-primary)',
     'data-testid': 'stack-saved-mark',
   },
   template: `

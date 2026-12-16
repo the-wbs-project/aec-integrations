@@ -286,10 +286,12 @@ export async function createPostHogClient(): Promise<PostHogClient | null> {
     // `posthog-sdk.ts` loads `module.full.no-external` plus the web-vitals
     // attribution build, in that order, and the `before_send` pipeline
     // (AECI-2502).
-    const { default: posthog, beforeSend } = await import('./posthog-sdk');
+    const { default: posthog, beforeSend, myStackPrivacyConfig } = await import('./posthog-sdk');
     posthog.init(cfg.key, {
       api_host: cfg.host,
       ...TIER_2_OPERATIONAL_CONFIG,
+      // AECI-2550: heatmaps and dead clicks off where My stack is on (`posthog-sdk.ts`).
+      ...myStackPrivacyConfig(),
       // Exception filters, URL secret stripping and the web-vitals attribution
       // allowlist (AECI-2502). See `beforeSend` in `posthog-sdk.ts`.
       before_send: beforeSend,

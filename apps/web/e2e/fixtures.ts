@@ -103,8 +103,14 @@ async function guardContext(context: BrowserContext, baseURL: string | undefined
   });
 }
 
+/** One PostHog request a test's pages sent: its method and path, and its decoded text. */
+export interface PostHogRequest {
+  readonly line: string;
+  readonly text: string;
+}
+
 export const test = base.extend<
-  { _outsideHosts: void; _axeCapture: void },
+  { _outsideHosts: void; _axeCapture: void; postHogRequests: readonly PostHogRequest[] },
   { _guardedBrowser: void }
 >({
   // Every context in the worker, the default one included, comes from
@@ -140,6 +146,13 @@ export const test = base.extend<
     },
     { auto: true },
   ],
+
+  // AECI-2550: the PostHog requests the running test's pages sent so far, for a spec that
+  // checks what reached the analytics provider. A live view: it grows as the test runs.
+  postHogRequests: async ({ _outsideHosts }, use) => {
+    void _outsideHosts;
+    await use(current?.analytics ?? []);
+  },
 
   // AECI-1682: attach the test's axe scans for `axe-summary-reporter.ts`, and the
   // documents its pages committed for the nightly `summary-reporter.ts`. A test that

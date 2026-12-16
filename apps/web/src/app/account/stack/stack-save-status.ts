@@ -39,7 +39,7 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
   selector: 'aec-stack-save-status',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AecIcon, AecSelect, RouterLink, StackSessionEnded],
-  host: { class: 'block' },
+  host: { class: 'ph-no-capture block' },
   template: `
     @if (state.view() === 'reader') {
       <div

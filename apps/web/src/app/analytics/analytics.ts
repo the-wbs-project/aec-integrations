@@ -509,11 +509,19 @@ export class Analytics {
   // Counts and outcomes only. Every key is copied by name, never spread, so a product
   // id from the list, a group id or a group label can never reach PostHog, even from a
   // caller holding a wider object (`MY_STACK_SPEC.md` §4.4, §5).
+  //
+  // AECI-2550: every one goes through `captureStack`, never `capture`. Its name starts
+  // with `stack_`, which is what `before_send` keys on (`posthog-stack-scrubber.ts`):
+  // a stack event from a product page, or any page that shows one product, is dropped
+  // there, and the rest report a route template, not the address. A spec fails when a
+  // `stack*` method skips this path.
 
   /** A product was saved to the reader's stack. `first_save` is true when the
-   *  first-save notice showed with it. */
+   *  first-save notice showed with it. A save from the product hero
+   *  (`surface: 'product_page'`) is called here too, and `before_send` drops it
+   *  (AECI-2550), so only `stack_page` saves reach PostHog. */
   stackItemAdded(input: StackCounts & { surface: StackSurface; first_save: boolean }): void {
-    this.capture('stack_item_added', {
+    this.captureStack('stack_item_added', {
       surface: input.surface,
       first_save: input.first_save,
       ...stackCountProperties(input),
@@ -522,17 +530,17 @@ export class Analytics {
 
   /** An edit on `/account/stack`, with the list's size after it. */
   stackEdited(input: StackCounts & { change: StackEditChange }): void {
-    this.capture('stack_edited', { change: input.change, ...stackCountProperties(input) });
+    this.captureStack('stack_edited', { change: input.change, ...stackCountProperties(input) });
   }
 
   /** The reader deleted their whole list. The counts are what was deleted. */
   stackDeleted(input: StackCounts): void {
-    this.capture('stack_deleted', stackCountProperties(input));
+    this.captureStack('stack_deleted', stackCountProperties(input));
   }
 
   /** "Download my stack" was chosen. */
   stackDownloaded(input: StackCounts & { format: 'json' | 'csv' }): void {
-    this.capture('stack_downloaded', { format: input.format, ...stackCountProperties(input) });
+    this.captureStack('stack_downloaded', { format: input.format, ...stackCountProperties(input) });
   }
 
   /**
@@ -541,7 +549,7 @@ export class Analytics {
    * group. Counts and on/off only.
    */
   stackFilterChanged(input: StackCounts & { enabled: boolean; scope: StackFilterScope }): void {
-    this.capture('stack_filter_changed', {
+    this.captureStack('stack_filter_changed', {
       enabled: input.enabled,
       scope: input.scope,
       ...stackCountProperties(input),
@@ -551,7 +559,7 @@ export class Analytics {
   /** The vendor-totals control saved ("Leave me out" / "Count me in", AECI-2501). The
    *  event keeps its switch-era name. `excluded` is the new value. */
   stackTotalsSwitchChanged(input: { excluded: boolean }): void {
-    this.capture('stack_totals_switch_changed', { excluded: input.excluded });
+    this.captureStack('stack_totals_switch_changed', { excluded: input.excluded });
   }
 
   // ─── Identity (§AW8 / `docs/ANALYTICS.md` §8) ──────────────────────────────
@@ -715,6 +723,17 @@ export class Analytics {
   }
 
   // ─── Internals ─────────────────────────────────────────────────────────────
+
+  /**
+   * The one path for a My stack event (AECI-2550). The `stack_` name is the contract:
+   * `scrubStackEvent` in the `before_send` pipeline matches on it, drops the event on a
+   * page that shows one product, and reduces the URL properties of the rest to a route
+   * template. The check lives in the lazy SDK chunk, not here, so the initial bundle
+   * does not grow.
+   */
+  private captureStack(event: `stack_${string}`, properties: Record<string, unknown>): void {
+    this.capture(event, properties);
+  }
 
   /** Gate on browser + consent, merge the required dimensions, fire-and-forget. */
   private capture(event: string, properties: Record<string, unknown>): void {

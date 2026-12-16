@@ -124,6 +124,15 @@ These rules are the "real access controls".
    keeps the AECI-1869 gap out of the stack (plan finding 5.7).
 4. **Analytics gets counts only.** PostHog events may carry item and group counts and outcomes. They never
    carry a product id from a list, a group label, or the match set. `docs/ANALYTICS.md` §2.
+   **Nor the page they were sent from (AECI-2550).** posthog-js adds the page address to every event, so a
+   save on `/products/<slug>` named the product. A My stack event is therefore sent only from a page that
+   shows no single product (`/account/stack`, `/account`, `/products`, a taxonomy browse page), with its
+   address reduced to a route template. A save, removal, move or undo in the product hero sends no event.
+   On a tier with My stack on, heatmaps and dead clicks are pinned off in the client, every stack control and the stack page carry `ph-no-capture`,
+   and a web-vitals target inside one is dropped. On the server, item writes and the notice stamp are not
+   forwarded to PostHog Logs. Their D1 audit rows are unchanged. A product page view by a signed-in reader
+   still reaches PostHog, as browsing. `docs/ANALYTICS.md` §4 "My stack events and the page address" is the
+   mechanism, and names the navigation sequences left open for a ruling.
 5. **Nothing public reads it.** The stack never reaches Algolia, the sitemap, an SSR render or a cached
    response. Browse pages fetch it after hydration and render visitor-state-neutral HTML
    (`docs/CACHE_STRATEGY.md` §6.1). Every stack response is `Cache-Control: private, no-store`.

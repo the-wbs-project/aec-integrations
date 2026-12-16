@@ -62,7 +62,7 @@ export function createStackResultCount(source: StackCountSource): Signal<number 
 @Component({
   selector: 'aec-stack-result-count',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'contents' },
+  host: { class: 'ph-no-capture contents' },
   template: `
     <p
       role="status"

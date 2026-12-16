@@ -147,6 +147,10 @@ const GROUP_ACTION = {
 @Component({
   selector: 'aec-my-stack-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  // AECI-2550: the whole page is private to analytics. `ph-no-capture` keeps PostHog's
+  // autocapture, replay and the web-vitals targets (`posthog-web-vitals-sanitizer.ts`)
+  // off every product name, group name and control on it.
+  host: { class: 'ph-no-capture' },
   imports: [
     AecBreadcrumb,
     AecButton,

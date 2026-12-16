@@ -52,7 +52,7 @@ let nextId = 0;
   selector: 'aec-stack-totals-control',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AecButton, StackSessionEnded],
-  host: { class: 'block' },
+  host: { class: 'ph-no-capture block' },
   template: `
     @if (ready()) {
       <div data-testid="stack-totals">

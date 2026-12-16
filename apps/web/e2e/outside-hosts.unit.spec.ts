@@ -7,6 +7,7 @@ import {
   isPostHogHost,
   outsideOriginPattern,
   postHogAnswer,
+  postHogEvents,
   postHogRequestText,
 } from './outside-hosts';
 
@@ -123,5 +124,32 @@ describe('findLeaks', () => {
 
   it('trims a typed value before looking for it', () => {
     expect(findLeaks(['  Jane Example  '], requests)).toHaveLength(1);
+  });
+});
+
+describe('postHogEvents (AECI-2550)', () => {
+  const event = { event: 'stack_edited', properties: { change: 'group_created' } };
+
+  it('reads a raw array, a gzipped batch and a base64 data field', () => {
+    const raw = postHogRequestText(
+      'https://us.i.posthog.com/e/',
+      Buffer.from(JSON.stringify([event])),
+    );
+    expect(postHogEvents(raw)).toEqual([event]);
+    const gz = postHogRequestText(
+      'https://us.i.posthog.com/batch/',
+      gzipSync(Buffer.from(JSON.stringify({ batch: [event] }))),
+    );
+    expect(postHogEvents(gz)).toEqual([event]);
+    const b64 = Buffer.from(JSON.stringify(event)).toString('base64');
+    const form = postHogRequestText(
+      'https://us.i.posthog.com/e/',
+      Buffer.from(`data=${encodeURIComponent(b64)}`),
+    );
+    expect(postHogEvents(form)).toEqual([event]);
+  });
+
+  it('skips text that is not an event', () => {
+    expect(postHogEvents('GET /flags\n{"featureFlags":{}}\nnot json')).toEqual([]);
   });
 });
