@@ -1,10 +1,10 @@
--- AECI-940: fill page_view_classification_days for days classified before migration 0157.
+-- AECI-940: fill page_view_classification_days for days classified before migration 0160.
 -- One chunk per run: the 7 earliest days that have page_view_classifications rows and no
 -- ledger row. run.sh repeats it until remaining.sql reads 0. Each day gets one ledger row
 -- per classifier version, with the greatest evaluated_at, the value the nightly writer
 -- stores. The day list walks the calendar from the oldest to the newest classified day,
 -- one index seek per day, so no chunk scans the whole table to find its days.
--- A day that already has a ledger row was written by classifyDay since 0157, which stores
+-- A day that already has a ledger row was written by classifyDay since 0160, which stores
 -- every version of the day, so it is skipped. The upsert keeps the greater timestamp, so
 -- a run racing the nightly writer cannot move a row backwards. A re-run changes nothing.
 -- classification-day-ledger.spec.ts runs this file against the migrated test harness.

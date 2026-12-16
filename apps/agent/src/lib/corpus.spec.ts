@@ -260,7 +260,7 @@ describe('corpus privacy fence', () => {
     // the fixture plants real internal VALUES on the same rows the corpus reads
     // — a contact email, a priority tier and the curation-internal `notes` on both
     // integration tables. (Operator notes and VQS scores left the fixture with
-    // AECI-533: `schema.ts` no longer declares them and AECI-1660 drops them.)
+    // AECI-533 and AECI-1660 dropped them from `schema.ts` and then D1.)
     const t = await seedRichCatalog();
     const deniedValues = [
       'ops@acme.test', // vendors.contact_email

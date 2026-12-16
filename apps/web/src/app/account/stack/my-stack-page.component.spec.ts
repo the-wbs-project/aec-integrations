@@ -176,6 +176,24 @@ describe('MyStackPage (AECI-2507)', () => {
     expect(li?.querySelector('a')).toBeNull();
   });
 
+  it('shows the logo the read sends, and the initial tile when it sends none (AECI-2510)', async () => {
+    const { fixture, el } = setup({
+      getStack: vi.fn(async () =>
+        stack({
+          items: [
+            item('item-1', 'Procore', PRECON, { logo_url: 'https://cdn.example.com/procore.png' }),
+            item('item-3', 'Revit', PRECON),
+          ],
+        }),
+      ),
+    });
+    await render(fixture);
+
+    const img = el.querySelector<HTMLImageElement>('#stack-item-item-1 img');
+    expect(img?.getAttribute('src')).toBe('https://cdn.example.com/procore.png');
+    expect(el.querySelector('#stack-item-item-3 img')).toBeNull();
+  });
+
   it('shows "not found" when the API answers 404 (the switch is off)', async () => {
     const { fixture, el } = setup({
       getStack: vi.fn(async () => {

@@ -1,13 +1,13 @@
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
-  ElementRef,
   Injector,
   afterNextRender,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -34,6 +34,12 @@ import {
   CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { AdminDisclosureButton } from '../console/disclosure-button';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import { QUEUE_BODY_CLASS, QUEUE_DETAIL_GRID_CLASS } from '../reviews/queue-classes';
@@ -43,6 +49,7 @@ import {
   type RequestDecisionChoice,
   type RequestDecisionOption,
 } from './request-decision';
+import { RequestDecisionPanel } from './request-decision-panel';
 import { RequestStatusTabs, type RequestTab, type SectionTab } from './request-status-tabs';
 import { AecButton } from '../../shared/button/button';
 
@@ -64,18 +71,20 @@ const TAB_STATUS: Record<SectionTab, IntegrationMoveRequestStatus> = {
  * `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8–§4.9.9): the fourth section of
  * `/admin/requests`. A vendor asked AECi to move an integration it cannot move itself.
  *
- * The page's one decision panel (`RequestDecision`, §5.17a). **Move it** runs the AECi
- * move the request names and sets the request moved, in one write. It is an AECi
- * override, so it takes a required reason the owner reads (§11d.2). **Decline** takes a
- * required reason the asking vendor reads. Both take an optional internal note,
- * projected into the panel, that no vendor sees.
+ * The page's one decision pattern (`RequestDecision`, §5.17a), in the section's one
+ * dialog (AECI-2483). **Move it** runs the AECi move the request names and sets the
+ * request moved, in one write. It is an AECi override, so it takes a required reason
+ * the owner reads (§11d.2). **Decline** takes a required reason the asking vendor
+ * reads. Both take an optional internal note, projected into the panel, that no vendor
+ * sees. The dialog closes on success, then the row shows its outcome.
  *
  * A stale request (the row moved or is gone since it was filed) disables **Move it**
  * and says why. The API answers the same with `409 INTEGRATION_MOVE_REQUEST_STALE`,
- * and the row then shows the notice. A request another admin decided first reloads
- * the list without touching the badge, as the other sections do.
+ * and the row then shows the notice while the dialog stays open with the refusal. A
+ * request another admin decided first closes the dialog and reloads the list without
+ * touching the badge, as the other sections do.
  *
- * AECI-2481 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.15): the **Move it** panel also
+ * AECI-2481 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.15): the **Move it** dialog also
  * offers the integration name, prefilled with the old product renamed to the new one
  * (`suggestMovedIntegrationName`), else the current name. It is sent only when it
  * differs. A name AECi locked shows read-only, and the move keeps it.
@@ -83,11 +92,14 @@ const TAB_STATUS: Record<SectionTab, IntegrationMoveRequestStatus> = {
 @Component({
   selector: 'aec-move-request-queue',
   imports: [
+    AdminDialogBody,
     AdminDisclosureButton,
+    AdminFormDialog,
     AecButton,
     Chip,
     DatePipe,
     RequestDecision,
+    RequestDecisionPanel,
     RequestStatusTabs,
     RouterLink,
   ],
@@ -97,8 +109,10 @@ const TAB_STATUS: Record<SectionTab, IntegrationMoveRequestStatus> = {
 export class MoveRequestQueue {
   private readonly api = inject(AdminRequestsApi);
   private readonly summaryStore = inject(AdminSummaryStore);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
 
   protected readonly t = CONSOLE_TABLE;
   protected readonly panelClass = CONSOLE_PANEL_CLASS;
@@ -126,19 +140,32 @@ export class MoveRequestQueue {
   protected readonly loadFailed = signal(false);
   protected readonly liveMessage = signal('');
 
-  protected readonly openId = signal<string | null>(null);
+  /** The row the dialog shows. Kept until `(closed)`, so the dialog's content does not
+   *  vanish while it closes. */
+  protected readonly dialogId = signal<string | null>(null);
+  /** Which decision the dialog is: the name field shows on "Move it" only. */
+  protected readonly dialogKey = signal<string | null>(null);
   protected readonly pendingId = signal<string | null>(null);
-  protected readonly errorId = signal<string | null>(null);
+  /** The dialog's refusal. */
   protected readonly formError = signal<string | null>(null);
-  /** The internal note of the open panel. Projected, so the section owns it. */
+  /** The internal note in the dialog. Projected, so the section owns it. */
   protected readonly internalNote = signal('');
-  /** Which decision the open panel is: the name field shows on "Move it" only. */
-  protected readonly openKey = signal<string | null>(null);
-  /** The integration name typed into the open "Move it" panel (AECI-2481). */
+  /** The integration name typed into the "Move it" dialog (AECI-2481). */
   protected readonly nameDraft = signal('');
+  /** The decided row, applied once the dialog has closed. */
+  private decidedOnClose: AdminIntegrationMoveRequest | null = null;
 
   protected readonly decisionOptions = computed(
     () => new Map(this.rows().map((r) => [r.id, this.buildOptions(r)])),
+  );
+  protected readonly dialogRow = computed(
+    () => this.rows().find((r) => r.id === this.dialogId()) ?? null,
+  );
+  protected readonly dialogOption = computed(
+    () =>
+      this.decisionOptions()
+        .get(this.dialogId() ?? '')
+        ?.find((o) => o.key === this.dialogKey()) ?? null,
   );
 
   constructor() {
@@ -169,25 +196,48 @@ export class MoveRequestQueue {
     if (tab === 'in_review') return;
     if (this.tab() === tab) return;
     this.tab.set(tab);
-    this.onClosed();
+    this.formError.set(null);
     void this.load();
   }
 
-  protected onOpened(id: string, key: string): void {
-    this.openId.set(id);
-    this.openKey.set(key);
+  /** A row's decision: open the dialog. Runs in the opener's click, never an effect. */
+  protected openDecision(id: string, key: string): void {
+    this.dialogId.set(id);
+    this.dialogKey.set(key);
     this.internalNote.set('');
     const row = this.rows().find((r) => r.id === id);
     this.nameDraft.set(row ? this.nameStart(row).value : '');
-    this.clearError();
+    this.formError.set(null);
+    this.decidedOnClose = null;
+    this.dialog().open();
   }
 
-  protected onClosed(): void {
-    this.openId.set(null);
-    this.openKey.set(null);
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). A decided row
+   * changes now, the region announces, and focus goes to the row's outcome line. After
+   * a lost race the list reloads first. Cancel leaves focus on the opener.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const id = this.dialogId();
+    const key = this.dialogKey();
+    const decided = this.decidedOnClose;
+    this.decidedOnClose = null;
+    this.dialogId.set(null);
+    this.dialogKey.set(null);
     this.internalNote.set('');
     this.nameDraft.set('');
-    this.clearError();
+    this.formError.set(null);
+    if (decided) {
+      this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
+    }
+    if (result.message) this.liveMessage.set(result.message);
+    if (result.reload) await this.load();
+    if (!id) return;
+    this.refocus([
+      `move-request-${id}-outcome`,
+      `move-request-${id}-${key}`,
+      'admin-move-requests-heading',
+    ]);
   }
 
   protected onName(event: Event): void {
@@ -227,11 +277,6 @@ export class MoveRequestQueue {
     this.internalNote.set((event.target as HTMLTextAreaElement).value);
   }
 
-  private clearError(): void {
-    this.errorId.set(null);
-    this.formError.set(null);
-  }
-
   protected async decide(
     row: AdminIntegrationMoveRequest,
     choice: RequestDecisionChoice,
@@ -259,23 +304,22 @@ export class MoveRequestQueue {
           }
         : { action: 'decline', reason: choice.reason, ...(note ? { internalNote: note } : {}) };
 
-    this.clearError();
+    this.formError.set(null);
     this.pendingId.set(row.id);
     try {
       const decided = await this.api.decideMoveRequest(row.id, body);
-      this.openId.set(null);
-      this.internalNote.set('');
-      this.settle(decided);
       this.summaryStore.decrement('requests');
-      this.liveMessage.set(this.doneMessage(kind, this.integrationName(row)));
+      this.decidedOnClose = decided;
+      this.pendingId.set(null);
+      this.dialog().finish(this.doneMessage(kind, this.integrationName(row)));
     } catch (err) {
+      this.pendingId.set(null);
       const refusal = refusalOf(err);
       if (refusal.kind === 'decided') {
-        this.openId.set(null);
-        this.liveMessage.set(
+        this.dialog().finish(
           $localize`:@@admin.moveRequests.announce.alreadyDecided:Already decided. The list has been reloaded.`,
+          { reload: true },
         );
-        void this.load();
       } else if (refusal.kind === 'stale') {
         // The row changed under the request: show the notice, and Move it is disabled.
         const stale = refusal.reason;
@@ -293,13 +337,7 @@ export class MoveRequestQueue {
         }
         this.fail(row.id, this.refusalMessage(refusal.code));
       }
-    } finally {
-      this.pendingId.set(null);
     }
-  }
-
-  protected errorFor(id: string): string | null {
-    return this.errorId() === id ? this.formError() : null;
   }
 
   /** The integration's name, or its two products when it has none. */
@@ -470,23 +508,13 @@ export class MoveRequestQueue {
     ];
   }
 
+  /** Show a refusal in the open dialog and move focus to it: the disabled confirm
+   *  dropped it (AECI-1994). The dialog renders in the CDK overlay, outside this
+   *  component, so the id is looked up on the document. */
   private fail(id: string, message: string): void {
-    this.errorId.set(id);
     this.formError.set(message);
-    this.focusAfterRender(`move-request-${id}-error`);
-  }
-
-  private settle(decided: AdminIntegrationMoveRequest): void {
-    this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
-    this.focusAfterRender(`move-request-${decided.id}-outcome`);
-  }
-
-  private focusAfterRender(elementId: string): void {
     afterNextRender(
-      {
-        write: () =>
-          this.host.nativeElement.querySelector<HTMLElement>(`[id="${elementId}"]`)?.focus(),
-      },
+      { write: () => this.document.getElementById(`move-request-${id}-error`)?.focus() },
       { injector: this.injector },
     );
   }

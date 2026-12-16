@@ -1406,7 +1406,7 @@ for the archive. The privacy policy discloses the indefinite archive.
 (`DATABASE_SCHEMA.md` §9.20 to §9.23) hold the aggregates Google and Bing report per URL. A row names
 a URL and, at most, a product or vendor. It holds no account id, email, IP address or session, and
 the query strings are the engines' own aggregates, never joined to a visitor. Erasure has no step for
-them. The window ledger `search_console_window_pulls` (§9.24, migration 0159) holds no personal data
+them. The window ledger `search_console_window_pulls` (§9.24, migration 0162) holds no personal data
 either: a row names an engine, a host and a window's dates, with counts. It names no URL and no
 person.
 

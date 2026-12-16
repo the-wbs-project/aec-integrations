@@ -77,7 +77,7 @@ afterEach(() => {
   t.dispose();
 });
 
-/** Classification rows written straight into the table, as a run before 0157 left them. */
+/** Classification rows written straight into the table, as a run before 0160 left them. */
 function preLedgerRows(day: string, version: string, evaluatedAt: string, cls = 'unresolved') {
   t.raw
     .prepare(
