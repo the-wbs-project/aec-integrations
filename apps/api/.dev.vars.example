@@ -156,7 +156,7 @@ GSC_SA_KEY_JSON=
 # The BWT API key. The weekly search_ingest cron's Bing lane sends it as ?apikey=
 # to read traffic, crawl and sitemap figures into metrics_daily. Leave it EMPTY
 # locally: the key is user-wide and can call BWT write methods, and the lane also
-# needs the BWT_SITE_URL var, which no tier sets yet. Empty means the lane is
+# needs the BWT_SITE_URL var, which only production sets. Empty means the lane is
 # skipped. Production only, CI-pushed from the BWT_API_KEY_PRODUCTION GH secret by
 # promote-to-prod.yml.
 BWT_API_KEY=

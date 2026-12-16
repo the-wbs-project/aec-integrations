@@ -1107,7 +1107,7 @@ A lean server-side log captured by the SSR Worker's gateway on every cacheable p
 - The SSR Worker's gateway entrypoint writes the page_views row asynchronously via `ctx.waitUntil()` — never blocks the response
 - Failures don't affect the user (recorded on the observability plane, §14.3 — never surfaced)
 - Bot Score < 30 (likely automated) entries can be sampled rather than fully captured to control table growth — decision deferred until launch traffic patterns are visible
-- **Two capture paths, one table, no overlap (ruling 2026-10-21, AECI-1297).** The SSR Worker's gateway (the `default` export, whose own cache is off) writes the **arrival**: one row per full-document load of a cacheable page that returned `200` HTML, on an edge-cache **hit and a miss** alike. It runs before the cached `Renderer`, so a hit no longer skips it. The **client** beacon skips the landing and writes one row per **in-app navigation** only. A no-JS visitor and an AI assistant's fetch are counted, because no browser code has to run. The API resolves an arrival's product, vendor or taxonomy term from its path. Both kinds feed `home.trending_products` and `home.popular_products`.
+- **Two capture paths, one table, no overlap (ruling 2026-10-21, AECI-1297).** The SSR Worker's gateway (the `default` export, whose own cache is off) writes the **arrival**: one row per full-document load of a cacheable page that returned `200` HTML, on an edge-cache **hit and a miss** alike. It runs before the cached `Renderer`, so a hit no longer skips it. The **client** beacon skips the landing and writes one row per **in-app navigation** only. A no-JS visitor and an AI assistant's fetch are counted, because no browser code has to run. The API resolves an arrival's product, vendor or taxonomy term from its path, and, since AECI-940 (ruled 2026-12-16), an in-app navigation's product or vendor too. Both kinds feed `home.trending_products` and `home.popular_products`.
 
 ### 14.3 The observability layer (performance, errors, logs, audit)
 
@@ -1845,7 +1845,7 @@ Cloudflare Worker runs daily at 04:00 UTC. Checks for:
 > the AECI-926 defect. Since AECI-1048 promote no longer mints, so the check now guards seed and manual edits. AECI-876 added `landing_cf_coverage`, the lead-capture sibling of
 > `arrival_cf_coverage`. AECI-1715 added `browser_evidence_coverage`, the third telemetry check,
 > over the browser report path. AECI-762 added `ai_crawler_rows_absent`, the fourth, which fires when
-> AI crawlers stop reaching the site. AECI-1060 added `outbound_links_dead` and `outbound_links_unverifiable`, which read the weekly dead-link check's results. **`ADMIN_PANEL_SPEC.md` §14.1 is the enumerated inventory and the only
+> AI crawlers stop reaching the site. AECI-1060 added `outbound_links_dead` and `outbound_links_unverifiable`, which read the weekly dead-link check's results. AECI-936 added `search_console_pull_missed`, `search_console_stale` and `search_console_gaps`, which watch the Google per-page pull. **`ADMIN_PANEL_SPEC.md` §14.1 is the enumerated inventory and the only
 > place that states the count**; the bullets above are the roster and this paragraph deliberately
 > no longer restates a number. It used to, which made two live counts that had to agree — the
 > exact drift (nineteen sites in two months) the §14.1 rule exists to stop.

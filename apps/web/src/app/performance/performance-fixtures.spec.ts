@@ -15,6 +15,7 @@ import {
 } from '@aeci/shared/api/vendor-performance';
 
 import {
+  FIXTURE_IN_APP_NAVIGATION_SINCE,
   FixturePerformanceSource,
   PERFORMANCE_FIXTURE_STATES,
   performanceFixture,
@@ -63,7 +64,8 @@ describe('performance fixtures', () => {
           expect(b.cells.slice(firstHidden).every((c) => c.count === null)).toBe(true);
         }
       }
-      expect(r.notes.map((n) => n.code)).not.toContain('views_exclude_in_app_navigation');
+      // AECI-940: the in-app navigation seam reaches a vendor too.
+      expect(r.notes.map((n) => n.code)).toContain('in_app_navigation_counted_from');
     }
   });
 
@@ -75,7 +77,9 @@ describe('performance fixtures', () => {
     if ('cells' in sources) {
       expect(sources.cells.some((c) => c.count !== null && c.below_floor)).toBe(true);
     }
-    expect(r.notes.map((n) => n.code)).toContain('views_exclude_in_app_navigation');
+    expect(r.notes.find((n) => n.code === 'in_app_navigation_counted_from')?.params).toEqual({
+      since: FIXTURE_IN_APP_NAVIGATION_SINCE,
+    });
   });
 
   it('notes a window that starts before the records, with its measured days', () => {

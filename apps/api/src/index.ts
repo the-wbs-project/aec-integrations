@@ -218,6 +218,7 @@ import {
 } from './routes/admin-reindex';
 import {
   createAdminSeoFunnelHandler,
+  createAdminSeoSearchConsolePullsHandler,
   createAdminSeoQueueHandler,
   createAdminSeoTrendHandler,
 } from './routes/admin-seo';
@@ -1794,6 +1795,11 @@ authAdmin.delete(
 authAdmin.get('/api/admin/seo/queue', requireAdmin(), createAdminSeoQueueHandler());
 authAdmin.get('/api/admin/seo/trend', requireAdmin(), createAdminSeoTrendHandler());
 authAdmin.get('/api/admin/seo/funnel', requireAdmin(), createAdminSeoFunnelHandler());
+authAdmin.get(
+  '/api/admin/seo/search-console-pulls',
+  requireAdmin(),
+  createAdminSeoSearchConsolePullsHandler(),
+);
 // §5.14 / AECI-1223 — the email screen. Three READS over `notification_sends` and
 // `notification_delivery_events`; no audit row, no `rateLimit()` (reads are never
 // limited). The address search is a POST so the address rides the body and never a

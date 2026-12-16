@@ -14,6 +14,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { isWwwBingSite } from './lib/search-ingest-bing';
+
 const ROOT = join(__dirname, '..', '..', '..');
 const WORKFLOWS = join(ROOT, '.github', 'workflows');
 const readWorkflow = (name: string): string => readFileSync(join(WORKFLOWS, name), 'utf8');
@@ -77,5 +79,33 @@ describe('AECI-2075: every API observability block redacts query strings', () =>
   it.each(['root', 'staging', 'demo', 'production'])('sets it to true in %s', (name) => {
     const block = name === 'root' ? config : config.env[name];
     expect(block?.observability?.redact_query_string).toBe(true);
+  });
+});
+
+/**
+ * AECI-936: Chris read the registered site from BWT on 2026-12-16. Production sets
+ * it, exactly, and it passes the lane's own `www.` gate. No other block sets it: no
+ * other tier holds the key, and a stray value would only mislead.
+ */
+describe('AECI-936: BWT_SITE_URL is set on production only', () => {
+  type VarsBlock = { vars?: Record<string, unknown> };
+  const raw = readFileSync(join(ROOT, 'apps', 'api', 'wrangler.jsonc'), 'utf8');
+  const config = JSON.parse(
+    raw
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n')
+      .replace(/,(\s*[}\]])/g, '$1'),
+  ) as VarsBlock & { env: Record<string, VarsBlock> };
+
+  it('names the site exactly as BWT registered it, and the lane accepts it', () => {
+    const value = config.env.production?.vars?.BWT_SITE_URL;
+    expect(value).toBe('https://www.aecintegrations.com/');
+    expect(isWwwBingSite(value as string)).toBe(true);
+  });
+
+  it.each(['root', 'staging', 'demo'])('leaves it unset in %s', (name) => {
+    const block = name === 'root' ? config : config.env[name];
+    expect(block?.vars?.BWT_SITE_URL).toBeUndefined();
   });
 });

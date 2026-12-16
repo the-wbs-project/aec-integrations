@@ -61,6 +61,12 @@ import {
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
+import {
+  checkSearchConsoleGaps,
+  checkSearchConsolePullMissed,
+  checkSearchConsoleStale,
+} from './search-console-health';
+import { SEARCH_CONSOLE_STALE_DAYS } from './search-console-pages';
 import type { AlgoliaIndexDrift } from './algolia-drift';
 import { AI_CRAWLER_LABELS } from './bot-classification';
 import type { AlgoliaLogoReader, LogoEntity } from './algolia-unclaimed-logo';
@@ -271,6 +277,9 @@ export interface DataQualityDeps {
   /** Whether the tier captures the browser report (`browserEvidenceCaptureEnabled`,
    *  AECI-1715). Absent or false → `browser_evidence_coverage` is skipped. */
   browserEvidenceEnabled?: boolean;
+  /** Whether the tier runs the Google per-page pull (`searchConsolePullEnabled`,
+   *  AECI-936). Absent or false → the three `search_console_*` checks are skipped. */
+  searchConsolePullEnabled?: boolean;
   /** Whether the tier receives the outbound click export (`OUTBOUND_CLICKS_INGEST_TOKEN`
    *  set, AECI-940). Absent or false → the two `outbound_clicks_*` checks are skipped. */
   outboundClicksEnabled?: boolean;
@@ -2443,6 +2452,33 @@ export const CHECKS: CheckSpec[] = [
     // seed obligation: a seeded database has no AI crawler row, so it is clean.
     severity: 'warn',
     run: ({ db, now }) => checkAiCrawlerRowsAbsent(db, now),
+  },
+  {
+    id: 'search_console_pull_missed',
+    label: 'Google per-page search pull did not run on its Sunday',
+    // `error` (AECI-936, ruled 2026-12-16): a silent pull failure is a major problem.
+    // Skipped on a tier that cannot pull, so a seeded database is clean.
+    severity: 'error',
+    run: ({ db, now, searchConsolePullEnabled }) =>
+      checkSearchConsolePullMissed(db, now, searchConsolePullEnabled === true),
+  },
+  {
+    id: 'search_console_stale',
+    label: `Google per-page search data older than ${SEARCH_CONSOLE_STALE_DAYS} days`,
+    // `error` (AECI-936). Skipped on a tier that cannot pull, so the seed's old
+    // ledger rows and demo's copy of production never raise it.
+    severity: 'error',
+    run: ({ db, now, searchConsolePullEnabled }) =>
+      checkSearchConsoleStale(db, now, searchConsolePullEnabled === true),
+  },
+  {
+    id: 'search_console_gaps',
+    label: 'Days or query windows with no completed Google per-page pull',
+    // `error` (AECI-936). A crash between a re-pull's delete and its write leaves one.
+    // Skipped on a tier that cannot pull, as its two siblings.
+    severity: 'error',
+    run: ({ db, now, searchConsolePullEnabled }) =>
+      checkSearchConsoleGaps(db, now, searchConsolePullEnabled === true),
   },
   {
     id: 'outbound_clicks_stale',

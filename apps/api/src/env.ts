@@ -99,6 +99,13 @@ export type ScheduledJobMessage = {
     chunk: number;
     daysAfter: string | null;
     windowsAfter: string | null;
+    /** Present only on an operator re-pull (`ops:search-console-repull`): the
+     *  ranges to pull again, ledgered or not. Every chained message carries it.
+     *  A null bound is the floor, or the newest weekly day. */
+    repull?: {
+      days: { from: string | null; through: string | null } | null;
+      windows: { from: string | null; through: string | null } | null;
+    };
   };
 };
 
@@ -844,7 +851,8 @@ export type Env = {
   /**
    * The site exactly as Bing Webmaster Tools registered it, e.g.
    * `https://www.aecintegrations.com/` (AECI-821). A plain per-env var, not a secret.
-   * Unset on every tier until the operator reads it from BWT. Unset, or naming any
+   * Set on production only (AECI-936, read from BWT by Chris on 2026-12-16), where the
+   * `BWT_API_KEY` secret is. Staging, demo and local leave it unset. Unset, or naming any
    * host but `www.aecintegrations.com`, the Bing lane is `skipped` (`no_site_url`,
    * `site_url_not_www`), because every `search.bing.www.*` key names the `www.` host.
    * The key travels in the query string. AECI-2075 showed `redact_query_string` keeps

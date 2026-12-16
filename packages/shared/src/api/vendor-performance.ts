@@ -88,28 +88,19 @@ export const VendorNoteCodeSchema = AdminNoteCodeSchema.extract([
   // Delete this line if Chris rules it operator-only.
   'referrer_source_is_unverified',
   'window_partly_measured',
+  // AECI-940, ruled 2026-12-16: the day in-app navigation began to count toward product
+  // and profile views. It replaced the operator-only `views_exclude_in_app_navigation`.
+  'in_app_navigation_counted_from',
   'outbound_clicks_partial',
 ]);
 export type VendorNoteCode = z.infer<typeof VendorNoteCodeSchema>;
 
 /**
- * The report's operator-only caveats. The admin payload may carry them; the vendor
- * payload never does (the response check below).
- *
- * - `views_exclude_in_app_navigation`: ingest names no product or vendor on an in-app
- *   (SPA) navigation, so product and profile views count arrivals only, while pair
- *   views count both (`VENDOR_PERFORMANCE_SPEC.md` §4.4, "As built, the reader").
- *   Operator-only until Chris decides the ingest fix.
+ * Every code the report emits. Since the 2026-12-16 ruling the report has no
+ * operator-only code: the one it had, `views_exclude_in_app_navigation`, became the
+ * vendor-safe `in_app_navigation_counted_from`, so the two sets are the same.
  */
-export const OperatorOnlyNoteCodeSchema = AdminNoteCodeSchema.extract([
-  'views_exclude_in_app_navigation',
-]);
-
-/** Every code the report emits: the vendor subset and the operator-only codes. */
-export const PerformanceNoteCodeSchema = AdminNoteCodeSchema.extract([
-  ...VendorNoteCodeSchema.options,
-  ...OperatorOnlyNoteCodeSchema.options,
-]);
+export const PerformanceNoteCodeSchema = VendorNoteCodeSchema;
 export type PerformanceNoteCode = z.infer<typeof PerformanceNoteCodeSchema>;
 
 /**
@@ -793,12 +784,6 @@ export const VendorPerformanceResponseSchema = z
     }
     if (r.floor_mode === 'operator' && r.other_crawlers === undefined) {
       issue(['other_crawlers'], 'The operator payload carries other_crawlers');
-    }
-    if (r.floor_mode === 'vendor') {
-      const operatorOnly = new Set<string>(OperatorOnlyNoteCodeSchema.options);
-      r.notes.forEach((n, i) => {
-        if (operatorOnly.has(n.code)) issue(['notes', i, 'code'], 'An operator-only note');
-      });
     }
     for (const key of ['sources', 'countries'] as const) {
       const b = r[key];

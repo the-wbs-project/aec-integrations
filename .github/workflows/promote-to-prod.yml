@@ -782,7 +782,8 @@ jobs:
       # AECI-821: push the Bing Webmaster Tools API key for the Bing lane of the weekly
       # search ingest. RECOMMENDED, not required, and production ONLY. Without the key
       # the lane skips with aeci.search_ingest.run{engine:bing,outcome:skipped}, so its
-      # absence is visible. The lane also needs the BWT_SITE_URL var in wrangler.jsonc.
+      # absence is visible. The lane also needs the BWT_SITE_URL var, set in the
+      # production block of apps/api/wrangler.jsonc (AECI-936).
       - name: Push BWT_API_KEY to API Worker (production)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -293,3 +293,78 @@ export const SeoFunnelResponseSchema = z.object({
   notes: z.array(AdminNoteSchema),
 });
 export type SeoFunnelResponse = z.infer<typeof SeoFunnelResponseSchema>;
+
+// ─── The Google per-page pull's ledger (AECI-936) ────────────────────────────
+
+const IsoDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** One Pacific day since the floor and its `search_console_pulls` row. */
+export const SearchConsolePullDaySchema = z.object({
+  day: IsoDaySchema,
+  /** False is a gap: never pulled, or a pull that did not finish. */
+  pulled: z.boolean(),
+  rows: z.number().int().nonnegative().nullable(),
+  truncated: z.boolean().nullable(),
+  fetched_at: z.string().nullable(),
+  /** `weekly`, `backfill` or `repull`. */
+  source: z.string().nullable(),
+});
+export type SearchConsolePullDay = z.infer<typeof SearchConsolePullDaySchema>;
+
+/** One 28-day query window and its `search_console_window_pulls` row. */
+export const SearchConsolePullWindowSchema = z.object({
+  window_end: IsoDaySchema,
+  window_start: IsoDaySchema,
+  pulled: z.boolean(),
+  rows: z.number().int().nonnegative().nullable(),
+  truncated: z.boolean().nullable(),
+  fetched_at: z.string().nullable(),
+  source: z.string().nullable(),
+});
+export type SearchConsolePullWindow = z.infer<typeof SearchConsolePullWindowSchema>;
+
+/** A run of missing days, or of consecutive missing window ends (7 days apart),
+ *  with the command that pulls it. For windows, `from` and `through` are window ends. */
+export const SearchConsoleGapSchema = z.object({
+  kind: z.enum(['days', 'windows']),
+  from: IsoDaySchema,
+  through: IsoDaySchema,
+  /** Paste-ready `ops:search-console-repull` command for production. */
+  repull_command: z.string(),
+});
+export type SearchConsoleGap = z.infer<typeof SearchConsoleGapSchema>;
+
+/** One `job_runs` row of the pull. `detail` is the job's own report, unparsed. */
+export const SearchConsolePullRunSchema = z.object({
+  started_at: z.string(),
+  finished_at: z.string().nullable(),
+  outcome: z.string().nullable(),
+  run_id: z.string().nullable(),
+  chunk: z.number().nullable(),
+  trigger: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+export type SearchConsolePullRun = z.infer<typeof SearchConsolePullRunSchema>;
+
+/** `GET /api/admin/seo/search-console-pulls`. */
+export const SearchConsolePullsResponseSchema = z.object({
+  generated_at: z.string().datetime(),
+  /** The oldest day the pull keeps: launch, or Google's history limit. */
+  floor: IsoDaySchema,
+  /** The range the next weekly run re-pulls. */
+  weekly: z.object({ start: IsoDaySchema, end: IsoDaySchema }),
+  newest_pulled_day: IsoDaySchema.nullable(),
+  freshness: z.object({
+    fetched_at: z.string().nullable(),
+    note: z.enum(['search_console_not_connected', 'search_console_stale']).nullable(),
+  }),
+  /** Holes at or below the newest pulled day. Empty when there are none. */
+  gaps: z.array(SearchConsoleGapSchema),
+  /** Paste-ready command that re-pulls everything since the floor. */
+  repull_all_command: z.string(),
+  days: z.array(SearchConsolePullDaySchema),
+  windows: z.array(SearchConsolePullWindowSchema),
+  /** The newest ten runs, newest first. Progress of a chain is its rows here. */
+  runs: z.array(SearchConsolePullRunSchema),
+});
+export type SearchConsolePullsResponse = z.infer<typeof SearchConsolePullsResponseSchema>;

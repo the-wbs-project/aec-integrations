@@ -32,6 +32,7 @@ import {
   productVendors,
   profiles,
   reviews,
+  searchConsolePulls,
   statsCache,
   taxonomyAudiences,
   taxonomyCategories,
@@ -1759,6 +1760,46 @@ describe('checkAiCrawlerRowsAbsent', () => {
     await crawl('Meta-ExternalAgent (Meta)', BEFORE_WINDOW);
     const results = await runDataQualityChecks({ db: t.db, now: NOW });
     expect(results.find((r) => r.id === 'ai_crawler_rows_absent')?.count).toBe(1);
+  });
+});
+
+// ── search_console_* (AECI-936) ────────────────────────────────────────────────
+// The checks themselves are tested in `search-console-health.spec.ts`. Here: each is
+// registered at `error`, the highest severity, and reaches the run's results.
+
+describe('search console checks (AECI-936)', () => {
+  it.each(['search_console_pull_missed', 'search_console_stale', 'search_console_gaps'])(
+    '%s is registered at error',
+    (id) => {
+      expect(CHECKS.find((c) => c.id === id)?.severity).toBe('error');
+    },
+  );
+
+  it('fires search_console_gaps through the daily run when a day inside the range has no pull', async () => {
+    const pull = (day: string) => ({
+      engine: 'google' as const,
+      host: 'www.aecintegrations.com',
+      day,
+      rows: 1,
+      truncated: false,
+      fetchedAt: '2026-06-23T22:05:00.000Z',
+      source: 'weekly' as const,
+    });
+    await t.db.insert(searchConsolePulls).values([pull('2026-07-05'), pull('2026-07-07')]);
+    const results = await runDataQualityChecks({
+      db: t.db,
+      now: new Date('2026-07-12T04:00:00Z'),
+      searchConsolePullEnabled: true,
+    });
+    // Without the flag (local, staging, demo) the same ledger is skipped, not failed.
+    const off = await runDataQualityChecks({ db: t.db, now: new Date('2026-07-12T04:00:00Z') });
+    expect(off.find((r) => r.id === 'search_console_gaps')).toMatchObject({
+      skipped: true,
+      count: 0,
+    });
+    const gaps = results.find((r) => r.id === 'search_console_gaps');
+    expect(gaps?.count).toBe(1);
+    expect(gaps?.sample[0]).toContain('Day 2026-07-06 has no completed Google pull');
   });
 });
 

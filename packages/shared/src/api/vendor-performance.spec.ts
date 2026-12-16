@@ -186,6 +186,7 @@ describe('VendorNoteCodeSchema', () => {
         'classification_is_heuristic',
         'classification_version_seam',
         'days_unclassified',
+        'in_app_navigation_counted_from',
         'outbound_clicks_partial',
         'pair_attribution_starts_at',
         'partial_failure',
@@ -419,17 +420,21 @@ describe('AECI-940 reader states', () => {
     expect(issues({ ...r, sources: { ...lone, small_sample: true } })).toEqual([]);
   });
 
-  it('keeps operator-only notes out of the vendor payload', () => {
+  it('carries the in-app navigation seam to a vendor and refuses the retired code', () => {
+    // Ruled 2026-12-16: the operator-only `views_exclude_in_app_navigation` became the
+    // vendor-safe `in_app_navigation_counted_from`, so both payloads accept it.
     const note = {
-      code: 'views_exclude_in_app_navigation' as const,
+      code: 'in_app_navigation_counted_from' as const,
       severity: 'info' as const,
       message: 'x',
+      params: { since: '2026-12-17' },
     };
-    expect(VendorNoteCodeSchema.safeParse(note.code).success).toBe(false);
     const o = operatorResponse();
     expect(issues({ ...o, notes: [...o.notes, note] })).toEqual([]);
     const v = vendorResponse();
-    expect(issues({ ...v, notes: [...v.notes, note] })).toContain('An operator-only note');
+    expect(issues({ ...v, notes: [...v.notes, note] })).toEqual([]);
+    expect(VendorNoteCodeSchema.safeParse('views_exclude_in_app_navigation').success).toBe(false);
+    expect(AdminNoteCodeSchema.safeParse('views_exclude_in_app_navigation').success).toBe(false);
   });
 
   it('never sends small_sample to a vendor: the table is withheld instead', () => {

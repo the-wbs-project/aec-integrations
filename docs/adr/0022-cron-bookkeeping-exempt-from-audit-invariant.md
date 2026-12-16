@@ -865,6 +865,29 @@ source is the engine, not D1. The writer only re-pulls a day or window inside Go
 restores. No path deletes a row that cannot be pulled back. A delete outside a re-pull, or a re-pull
 of a day past Google's history, would fail leg (4) and must audit.
 
+**Chris's ruling, 2026-12-16: delete-and-replace is accepted, on two conditions.** He accepted the
+narrowed leg (4) above. The conditions are what make it acceptable. AECI-936 built both.
+
+1. **A strong ability to fix and re-run.** `ops:search-console-repull` re-pulls a day range, one
+   or more query windows, or everything since the floor. It sends one message, and the consumer
+   runs it through the cron's own code as `phase: 'repull'`. So a re-run has the same replace
+   semantics, ledger order, budgets and Queue chain as the Sunday run. It writes
+   `source = 'repull'`. `GET /api/admin/seo/search-console-pulls` lists every day and window since
+   the floor with its ledger state, and each hole with the command that pulls it. A hole a crash
+   left between the delete and the ledger row is visible there and fixed with one command. The
+   operator steps are `docs/runbooks/alerts.md` "Re-pull Search Console days or windows". The
+   script is the repo's existing re-run pattern (`ops:backfill-traffic-classifications`). An admin
+   button waits on `ADMIN_PANEL_SPEC.md` §13 D8, because starting a job is a state-changing write.
+2. **A failure is a major problem, never silent.** Any run short of clean records `job_runs`
+   `failed`, so the `cron-job-failed-alert` email goes out the same day. Its reason names the days
+   and windows not written and the re-pull command. Three `error` data-quality checks, the highest
+   severity for data jobs, page through the `data-quality-error` alert: `search_console_pull_missed`,
+   `search_console_stale` and `search_console_gaps`. One more guard narrows the delete: an empty
+   answer for a final day or window that holds rows keeps the old rows and reports `emptied`.
+
+The ruling changes no leg of the exemption. A re-pull deletes only what the engine still holds, as
+above. The re-run script and the gap read write nothing of their own.
+
 ## Amendment 2026-12-16: the outbound click totals (AECI-940)
 
 Nothing above is reversed, and no new class is added. Two tables join the consolidated list:
