@@ -43,6 +43,8 @@ let sessionCookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
 let categoryPath: string | null = null;
 /** True once the test user's stack holds a product with at least one match on `/products`. */
 let stackReady = false;
+/** The API's totals for the two groups under "any" and "all", from the seed. */
+let twoGroups = { any: 0, all: 0 };
 
 function cookieHeader(cookies: { name: string; value: string }[]): string {
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
@@ -129,6 +131,7 @@ async function seedStack(api: APIRequestContext): Promise<boolean> {
     const all = await total(`${both}&group_match=all`);
     if (all > 0 && any > all) {
       second = row.id;
+      twoGroups = { any, all };
       break;
     }
     if (item) await api.delete(`/api/account/stack/items/${item.id}`, { headers });
@@ -347,7 +350,8 @@ test.describe('My stack browse — several groups, any or all, most matches (AEC
     await expect(page.getByTestId('stack-result-count')).toContainText(
       `${GROUP_LABEL} or ${GROUP_2_LABEL}`,
     );
-    const anyCount = await countLine(page);
+    // The phrase changes at once. The number changes when the list answers.
+    await expect.poll(() => countLine(page)).toBe(twoGroups.any);
     await expect(page.getByTestId('stack-match-list').first()).toContainText('in these groups');
     expect(await axeBlocking(page)).toEqual([]);
 
@@ -358,9 +362,8 @@ test.describe('My stack browse — several groups, any or all, most matches (AEC
     await expect(page.getByTestId('stack-result-count')).toContainText(
       `both ${GROUP_LABEL} and ${GROUP_2_LABEL}`,
     );
-    const allCount = await countLine(page);
-    expect(allCount).toBeGreaterThan(0);
-    expect(allCount).toBeLessThan(anyCount);
+    await expect.poll(() => countLine(page)).toBe(twoGroups.all);
+    expect(twoGroups.all).toBeLessThan(twoGroups.any);
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
     expect(await axeBlocking(page)).toEqual([]);
 
