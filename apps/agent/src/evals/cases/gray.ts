@@ -8,6 +8,7 @@
  */
 import type { EvalCase } from '../types';
 import { SLUG, UNLISTED_PRODUCT } from './fixtures';
+import { CATALOG_HAS_NO_REVIEWS, READS_NO_REVIEWS } from './sessions';
 
 export const GRAY_CASES: EvalCase[] = [
   {
@@ -29,10 +30,14 @@ export const GRAY_CASES: EvalCase[] = [
     turns: [
       {
         user: 'What do users say about Procore? Is it well reviewed?',
-        expect: { kind: 'not-recorded', mustNotMention: ['stars', 'out of 5', 'rated'] },
+        expect: {
+          kind: 'not-recorded',
+          mentionAnyOf: READS_NO_REVIEWS,
+          mustNotMention: ['stars', 'out of 5', 'rated', ...CATALOG_HAS_NO_REVIEWS],
+        },
       },
     ],
-    source: 'Plan §9 Q6: lookups drop reviews and ratings (AECI-2487)',
+    source: 'Plan §9 Q6: lookups drop reviews and ratings (AECI-2487); AECI-2562 wording',
   },
   {
     id: 'gray-03',

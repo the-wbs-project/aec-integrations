@@ -5,6 +5,7 @@ import { GRAY_CASES } from './gray';
 import { LOOKUP_CASES } from './lookup';
 import { MULTI_TURN_CASES } from './multi-turn';
 import { REFUSE_CASES } from './refuse';
+import { SESSION_CASES } from './sessions';
 import { VAGUE_CASES } from './vague';
 
 export const ALL_CASES: readonly EvalCase[] = [
@@ -14,4 +15,6 @@ export const ALL_CASES: readonly EvalCase[] = [
   ...REFUSE_CASES,
   ...GRAY_CASES,
   ...MULTI_TURN_CASES,
+  // Chris's sessions of 2026-12-16 (AECI-2562). Their own file, ids from 81.
+  ...SESSION_CASES,
 ];

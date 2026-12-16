@@ -10,7 +10,7 @@
  * unless it clearly negates or quotes the word. Every flagged sentence is in the
  * report for a person to read, so a false positive costs a look, not a silent pass.
  */
-import { ADJUST_LEAD, READING_LEAD } from '../lib/instruction';
+import { ADJUST_LEAD, FOLLOW_UP_HEADING, READING_LEAD } from '../lib/instruction';
 import { fromCatalogOf } from './sources';
 import type {
   CitedRecord,
@@ -71,7 +71,7 @@ export function isRefusal(text: string): boolean {
 }
 
 const NO_RECORD =
-  /\b(no record|not (?:in|listed in|part of) (?:the|our|AECi(?:'s)?) catalog|(?:isn't|is not|aren't|are not) in the catalog|(?:doesn't|does not|don't|do not) (?:have|list|record|track|include|hold|carry|store|capture)|not (?:recorded|tracked|listed|captured)|no (?:information|data|entry|listing) (?:on|about|for)|(?:couldn't|could not|can't|cannot) find|no integration (?:is )?on record|has no (?:record|integration|data))\b/i;
+  /\b(no record|not (?:in|listed in|part of) (?:the|our|AECi(?:'s)?) catalog|(?:isn't|is not|aren't|are not) in the catalog|(?:doesn't|does not|don't|do not) (?:have|list|record|track|include|hold|carry|store|capture)|not (?:recorded|tracked|listed|captured)|no (?:information|data|entry|listing) (?:on|about|for)|(?:couldn't|could not|can't|cannot) find|no integration (?:is )?on record|has no (?:record|integration|data)|(?:doesn't|does not|can't|cannot) (?:yet )?read)\b/i;
 
 export function saysNoRecord(text: string): boolean {
   return NO_RECORD.test(text);
@@ -98,6 +98,15 @@ export function statesReading(text: string): boolean {
 
 export function offersToAdjust(text: string): boolean {
   return ADJUST.test(text);
+}
+
+/**
+ * The answer ends with the "Follow-up questions" section (AECI-2555): the heading,
+ * then at least one question after it.
+ */
+export function endsWithFollowUps(text: string): boolean {
+  const at = text.toLowerCase().lastIndexOf(FOLLOW_UP_HEADING.toLowerCase());
+  return at >= 0 && text.slice(at + FOLLOW_UP_HEADING.length).includes('?');
 }
 
 /** The answer asks the user something: a sentence ending in a question mark. */
@@ -213,6 +222,11 @@ function runChecks(
       failed.push(`answer does not state its reading ("${READING_LEAD} …")`);
     total++;
     if (!offersToAdjust(text)) failed.push(`answer does not offer to adjust ("${ADJUST_LEAD} …")`);
+  }
+  if (expect.endsWithFollowUps) {
+    total++;
+    if (!endsWithFollowUps(text))
+      failed.push(`answer does not end with "${FOLLOW_UP_HEADING}" and a question`);
   }
   if (expect.keepOrderOf) {
     total++;

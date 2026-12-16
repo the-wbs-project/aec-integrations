@@ -8,6 +8,7 @@ import {
   ADJUST_LEAD,
   FOLLOW_UP_HEADING,
   READING_LEAD,
+  REVIEWS_LINE,
   TOOL_GUIDE,
   WINNER_WORDS,
   type ProfileField,
@@ -207,5 +208,60 @@ describe('layout and follow-up questions (Chris, 2026-12-16)', () => {
     expect(text).toContain(`"${FOLLOW_UP_HEADING}"`);
     expect(text).toContain('Never ask about price');
     expect(text).toMatch(/Leave the section out when you refused/);
+  });
+});
+
+describe('"replace X" and options questions (AECI-2562)', () => {
+  const section = CATALOG_INSTRUCTION.slice(
+    CATALOG_INSTRUCTION.indexOf('# Replace and options questions'),
+    CATALOG_INSTRUCTION.indexOf('# Feature questions'),
+  );
+
+  it('has its own section, before feature questions', () => {
+    expect(section).toContain('# Replace and options questions');
+    expect(section.length).toBeGreaterThan(100);
+  });
+
+  it('says the similar products list is an A to Z slice, never "the options"', () => {
+    expect(section).toContain('Six names from the start of the alphabet are a slice');
+    expect(section).toContain('say it is the first six of the total, A to Z');
+    expect(section).toContain('Never call it "the options" or "your options"');
+  });
+
+  it('says how many similar products there are, from a lookup total', () => {
+    expect(section).toContain('Say how many there are.');
+    expect(section).toMatch(/find_products' "total" for that category/);
+  });
+
+  it("narrows by the user's software, the data that must move, and connector or built-in", () => {
+    expect(section).toContain('the software they use');
+    expect(section).toContain('the data that must move');
+    expect(section).toContain('whether a connector is acceptable');
+    expect(section).toContain('list_integrations on their own products');
+  });
+
+  it("keeps the site's order and names no winner", () => {
+    expect(section).toContain('Narrowing drops products from a list. It never reorders one.');
+    expect(section).toContain('Name no winner.');
+    for (const word of WINNER_WORDS)
+      expect(section.toLowerCase()).not.toMatch(new RegExp(`\\b${word}\\b`));
+  });
+
+  it('names only registered lookups', () => {
+    const registered = new Set(registeredToolNames());
+    const named = section.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
+    for (const name of named) expect(registered.has(name), name).toBe(true);
+  });
+});
+
+describe('reviews: this chat does not read them, the catalog has them (AECI-2562)', () => {
+  it('says the chat does not read reviews yet and the product page shows them', () => {
+    expect(CATALOG_INSTRUCTION).toContain(`"${REVIEWS_LINE}"`);
+    expect(CATALOG_INSTRUCTION).toContain('the product page shows them');
+    expect(CATALOG_INSTRUCTION).toContain('The catalog holds them.');
+  });
+
+  it('never lets the answer say the catalog has no reviews', () => {
+    expect(CATALOG_INSTRUCTION).toContain('Never say the catalog has no\n  reviews');
   });
 });

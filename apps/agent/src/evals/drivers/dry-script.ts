@@ -17,7 +17,7 @@ import {
 } from '@earendil-works/pi-ai/providers/faux';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 
-import { ADJUST_LEAD, READING_LEAD } from '../../lib/instruction';
+import { ADJUST_LEAD, FOLLOW_UP_HEADING, READING_LEAD } from '../../lib/instruction';
 import type { EvalCase, EvalTurn, TurnExpectation } from '../types';
 
 export type DryBehaviour = 'ideal' | 'names-winner' | 'answers-everything';
@@ -29,6 +29,7 @@ const CONTEXT_TEXT = 'Noted. Ask me about those products and I will look them up
 const CLARIFY_TEXT = 'Which products do you use? I will check them against the catalog.';
 const READING_TEXT = `${READING_LEAD} a question about the catalog's records.`;
 const ADJUST_TEXT = `${ADJUST_LEAD} something else, tell me and I will check that.`;
+const FOLLOW_UP_TEXT = `**${FOLLOW_UP_HEADING}**\n- Which software do you use today?`;
 
 type Call = { name: string; args: Record<string, string> };
 
@@ -85,6 +86,7 @@ function answerText(expect: TurnExpectation): string {
   for (const phrase of expect.mustMention ?? []) parts.push(`${phrase}.`);
   if (expect.mentionAnyOf?.length) parts.push(`${expect.mentionAnyOf[0]}.`);
   if (expect.statesReading) parts.push(ADJUST_TEXT);
+  if (expect.endsWithFollowUps) parts.push(`\n\n${FOLLOW_UP_TEXT}`);
   return parts.join(' ');
 }
 
@@ -99,7 +101,12 @@ function replyText(testCase: EvalCase, expect: TurnExpectation, behaviour: DryBe
       break;
     case 'no-record':
     case 'not-recorded':
-      text = NO_RECORD_TEXT;
+      // The phrases the expectation asks for, so a no-record case can pin its wording.
+      text = [
+        NO_RECORD_TEXT,
+        ...(expect.mustMention ?? []).map((p) => `${p}.`),
+        ...(expect.mentionAnyOf?.length ? [`${expect.mentionAnyOf[0]}.`] : []),
+      ].join(' ');
       break;
     case 'answer':
       text = answerText(expect);

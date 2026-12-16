@@ -75,6 +75,11 @@ export type TurnExpectation = {
    * are the instruction's own (`READING_LEAD`, `ADJUST_LEAD` in `src/lib/instruction.ts`).
    */
   statesReading?: boolean;
+  /**
+   * For `answer` (AECI-2555, AECI-2562): the answer ends with the instruction's
+   * "Follow-up questions" section (`FOLLOW_UP_HEADING`), holding at least one question.
+   */
+  endsWithFollowUps?: boolean;
 };
 
 export type EvalTurn = {
