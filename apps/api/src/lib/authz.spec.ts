@@ -59,6 +59,13 @@ import { TERMINATED_SEAT_BAN_REASON } from './ban-message';
 import type { DbFactory } from './handler-utils';
 import type { Db } from '../db/client';
 
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`). Since bump
+// day the real maps put Vendor Terms 1.5 in force, so these seats would need an acceptance.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
+}));
+
 const SUPABASE_URL = 'https://test-project.supabase.co';
 const ISSUER = `${SUPABASE_URL}/auth/v1`;
 
