@@ -6,12 +6,15 @@
  *   1. A removed pair shows who removed it, the fixed reason's label and when, as the
  *      vendor's statement ("{vendor} gave this reason"). An older removal shows its own
  *      words "in its own words". A stored code outside the list reads as a generic line.
- *   2. "Object to this removal" opens a form with exactly the three grounds.
+ *   2. "Object to this removal" opens a title-first dialog (AECI-2247, the Detached-Form
+ *      Rule) with exactly the three grounds.
  *   3. The form refuses no ground, no explanation, and "plainly false" with no https link.
  *   4. A valid objection sends one call with the ground, the explanation and the link.
  *   5. An open objection hides the action and shows its state. A decided one shows the note.
- *   6. Escape closes the form, as Cancel does (`aecCloseOnEscape`).
- *   7. Cancel and Escape return focus to the opener (AECI-2191).
+ *   6. The dialog closes on success, announces once closed, then re-reads the lists. It
+ *      cannot be dismissed while it sends. A refusal that means the row moved closes it
+ *      and says why. Any other refusal keeps the draft.
+ *   7. Cancel and Escape close it without sending.
  */
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
@@ -21,6 +24,8 @@ import type { SyncServicePairVeto, VetoObjection } from '@aeci/shared';
 
 import { VendorApi } from '../vendor-api';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
+
+import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
 
 import { VendorPairRightsList } from './vendor-pair-rights-list';
 
@@ -86,7 +91,10 @@ beforeEach(() => {
   TestBed.resetTestingModule();
   announced = [];
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.remove());
+});
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let i = 0; i < 4; i += 1) {
@@ -111,8 +119,24 @@ const type = (node: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   node.value = value;
   node.dispatchEvent(new Event('input'));
 };
-const alertText = (f: ComponentFixture<unknown>) =>
-  el(f).querySelector('form [role="alert"]')?.textContent ?? '';
+/** The open dialog, which the CDK renders in its overlay outside the component. */
+const dialog = () => document.querySelector<HTMLElement>('.cdk-overlay-container .aec-dialog');
+const inDialog = (label: string) =>
+  [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!;
+const alertText = () => dialog()?.querySelector('form [role="alert"]')?.textContent ?? '';
+const escape = () =>
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+/** BrnDialog closes after its default 100 ms `closeDelay`. */
+async function afterClose(fixture: ComponentFixture<unknown>): Promise<void> {
+  await settle(fixture);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await settle(fixture);
+}
+async function openObjection(fixture: ComponentFixture<unknown>): Promise<HTMLElement> {
+  buttonByText(fixture, 'Object to this removal')!.click();
+  await settle(fixture);
+  return dialog()!;
+}
 
 describe('VendorPairRightsList — a removal and its objection (AECI-2192)', () => {
   it('shows who removed it, the fixed reason and when, and nothing like a public label', async () => {
@@ -143,61 +167,121 @@ describe('VendorPairRightsList — a removal and its objection (AECI-2192)', () 
     expect(t).not.toContain('It is not offered for our product');
   });
 
+  it('opens the objection in a title-first dialog, not inline (AECI-2247)', async () => {
+    const fixture = await mount();
+    const d = await openObjection(fixture);
+    expect(el(fixture).querySelector('form')).toBeNull();
+    expectTitleFirstDialog('Object to this removal');
+    expect(d.textContent).toContain('Procore and Acumatica (Rivets Sync)');
+    expect(d.textContent).toContain('on three grounds only');
+  });
+
   it('offers exactly the three grounds and refuses an incomplete objection', async () => {
     const fixture = await mount();
-    buttonByText(fixture, 'Object to this removal')!.click();
-    await settle(fixture);
-    const radios = [...el(fixture).querySelectorAll<HTMLInputElement>('form input[type="radio"]')];
+    const d = await openObjection(fixture);
+    const radios = [...d.querySelectorAll<HTMLInputElement>('form input[type="radio"]')];
     expect(radios.map((r) => r.value)).toEqual([
       'unauthorised_account',
       'wrong_product',
       'reason_plainly_false',
     ]);
-    expect(text(fixture)).toContain('on three grounds only');
 
-    buttonByText(fixture, 'Send the objection')!.click();
+    inDialog('Send the objection').click();
     await settle(fixture);
-    expect(alertText(fixture)).toContain('Choose one of the three grounds');
+    expect(alertText()).toContain('Choose one of the three grounds');
 
     radios[2]!.click();
     await settle(fixture);
-    type(el(fixture).querySelector('form textarea')!, 'Procore lists it on its marketplace.');
+    inDialog('Send the objection').click();
     await settle(fixture);
-    buttonByText(fixture, 'Send the objection')!.click();
+    expect(alertText()).toContain('Say what shows it');
+
+    type(d.querySelector('form textarea')!, 'Procore lists it on its marketplace.');
     await settle(fixture);
-    expect(alertText(fixture)).toContain('https link');
+    inDialog('Send the objection').click();
+    await settle(fixture);
+    expect(alertText()).toContain('https link');
     expect(api['fileVetoObjection']).not.toHaveBeenCalled();
 
-    type(
-      el(fixture).querySelector('form input[type="url"]')!,
-      'https://procore.example/apps/rivets',
-    );
+    type(d.querySelector('form input[type="url"]')!, 'https://procore.example/apps/rivets');
     await settle(fixture);
-    buttonByText(fixture, 'Send the objection')!.click();
+    inDialog('Send the objection').click();
     await settle(fixture);
     expect(api['fileVetoObjection']).toHaveBeenCalledWith(VETO.id, {
       ground: 'reason_plainly_false',
       explanation: 'Procore lists it on its marketplace.',
       source_url: 'https://procore.example/apps/rivets',
     });
-    expect(announced[0]).toContain('Objection sent to AEC Integrations');
   });
 
-  it('sends no link on the other grounds', async () => {
+  it('closes on success, announces once closed, then re-reads the lists', async () => {
     const fixture = await mount();
-    buttonByText(fixture, 'Object to this removal')!.click();
+    const d = await openObjection(fixture);
+    d.querySelectorAll<HTMLInputElement>('form input[type="radio"]')[1]!.click();
     await settle(fixture);
-    el(fixture).querySelectorAll<HTMLInputElement>('form input[type="radio"]')[1]!.click();
+    expect(d.querySelector('form input[type="url"]')).toBeNull();
+    type(d.querySelector('form textarea')!, 'Wrong product.');
     await settle(fixture);
-    expect(el(fixture).querySelector('form input[type="url"]')).toBeNull();
-    type(el(fixture).querySelector('form textarea')!, 'Wrong product.');
+    expect(api['listVetoes']).toHaveBeenCalledTimes(1);
+    inDialog('Send the objection').click();
     await settle(fixture);
-    buttonByText(fixture, 'Send the objection')!.click();
-    await settle(fixture);
+    // No link on the other grounds.
     expect(api['fileVetoObjection']).toHaveBeenCalledWith(VETO.id, {
       ground: 'wrong_product',
       explanation: 'Wrong product.',
     });
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(announced).toHaveLength(1);
+    expect(announced[0]).toContain('Objection sent to AEC Integrations');
+    expect(api['listVetoes']).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot be dismissed while the objection sends', async () => {
+    const fixture = await mount();
+    api['fileVetoObjection']!.mockReturnValue(new Promise(() => undefined));
+    const d = await openObjection(fixture);
+    d.querySelectorAll<HTMLInputElement>('form input[type="radio"]')[0]!.click();
+    type(d.querySelector('form textarea')!, 'Not our account.');
+    await settle(fixture);
+    inDialog('Send the objection').click();
+    await settle(fixture);
+    expect(inDialog('Cancel').disabled).toBe(true);
+    escape();
+    document.querySelector<HTMLElement>('.cdk-overlay-backdrop')?.click();
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('closes, says why and re-reads when the removal has ended', async () => {
+    const fixture = await mount();
+    api['fileVetoObjection']!.mockRejectedValue({
+      error: { error: { code: 'VETO_NOT_IN_FORCE' } },
+    });
+    const d = await openObjection(fixture);
+    d.querySelectorAll<HTMLInputElement>('form input[type="radio"]')[0]!.click();
+    type(d.querySelector('form textarea')!, 'Not our account.');
+    await settle(fixture);
+    inDialog('Send the objection').click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(announced).toEqual(['This removal has ended. The list is reloaded.']);
+    expect(api['listVetoes']).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the draft and says why on any other refusal', async () => {
+    const fixture = await mount();
+    api['fileVetoObjection']!.mockRejectedValue(new Error('offline'));
+    const d = await openObjection(fixture);
+    d.querySelectorAll<HTMLInputElement>('form input[type="radio"]')[0]!.click();
+    type(d.querySelector('form textarea')!, 'Not our account.');
+    await settle(fixture);
+    inDialog('Send the objection').click();
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
+    expect(alertText()).toContain('That did not go through');
+    expect(d.querySelector<HTMLTextAreaElement>('form textarea')!.value).toBe('Not our account.');
+    expect(announced).toEqual([]);
   });
 
   it('an open objection hides the action and says where it is', async () => {
@@ -220,36 +304,18 @@ describe('VendorPairRightsList — a removal and its objection (AECI-2192)', () 
     expect(buttonByText(fixture, 'Object to this removal')).toBeDefined();
   });
 
-  it('Escape closes the objection form, as Cancel does', async () => {
+  it('Cancel and Escape close the dialog without sending', async () => {
     const fixture = await mount();
-    buttonByText(fixture, 'Object to this removal')!.click();
-    await settle(fixture);
-    el(fixture)
-      .querySelector('form textarea')!
-      .dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-    await settle(fixture);
-    expect(el(fixture).querySelector('form')).toBeNull();
-  });
+    await openObjection(fixture);
+    inDialog('Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
 
-  it('Cancel and Escape return focus to "Object to this removal" (AECI-2191)', async () => {
-    const fixture = await mount();
-    buttonByText(fixture, 'Object to this removal')!.click();
-    await settle(fixture);
-    buttonByText(fixture, 'Cancel')!.click();
-    await settle(fixture);
-    expect(el(fixture).querySelector('form')).toBeNull();
-    expect(document.activeElement).toBe(buttonByText(fixture, 'Object to this removal'));
-
-    buttonByText(fixture, 'Object to this removal')!.click();
-    await settle(fixture);
-    el(fixture)
-      .querySelector('form textarea')!
-      .dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-    await settle(fixture);
-    expect(document.activeElement).toBe(buttonByText(fixture, 'Object to this removal'));
+    await openObjection(fixture);
+    escape();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(api['fileVetoObjection']).not.toHaveBeenCalled();
+    expect(announced).toEqual([]);
   });
 });
