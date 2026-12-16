@@ -4974,8 +4974,10 @@ export const outboundLinkChecks = sqliteTable(
 /** `google` or `bing`. Never blended: every figure is labelled with its engine. */
 export type SearchConsoleEngine = 'google' | 'bing';
 
-/** Who wrote a `search_console_pulls` row: the weekly run, or the history backfill. */
-export type SearchConsolePullSource = 'weekly' | 'backfill';
+/** Who wrote a `search_console_pulls` or `search_console_window_pulls` row: the weekly
+ *  run, the history backfill, or an operator re-pull (`ops:search-console-repull`,
+ *  AECI-936). No CHECK, so a new value needs no migration. */
+export type SearchConsolePullSource = 'weekly' | 'backfill' | 'repull';
 
 /** One entry of `search_console_query_windows.top_queries`. */
 export interface SearchConsoleTopQuery {

@@ -1009,6 +1009,194 @@ describe('limits and the chain', () => {
   });
 });
 
+describe('the operator re-pull (AECI-936)', () => {
+  const pageDays = (fetchImpl: ReturnType<typeof google>) =>
+    pageBodies(fetchImpl)
+      .map((b) => b.startDate)
+      .sort();
+  const windowEnds = (fetchImpl: ReturnType<typeof google>) =>
+    bodies(fetchImpl)
+      .filter((b) => b.dimensions?.join() === 'page,query')
+      .map((b) => b.endDate)
+      .sort();
+
+  it('re-pulls every day in its range, ledgered or not, and replaces it as source repull', async () => {
+    await fillLedger();
+    await fillWindows();
+    const fetchImpl = google({ day: () => ({ rows: [pageRow('/products/procore', 9, 90)] }) });
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl), {
+      phase: 'repull',
+      repull: { days: { from: '2026-09-01', through: '2026-09-03' }, windows: null },
+    });
+    expect(r).toMatchObject({ outcome: 'ok', phase: 'repull', next: null });
+    expect(pageDays(fetchImpl)).toEqual(['2026-09-01', '2026-09-02', '2026-09-03']);
+    // Below the weekly range: no final-days call.
+    expect(bodies(fetchImpl).some((b) => b.dimensions?.join() === 'date')).toBe(false);
+    const repulled = (await ledger()).filter((x) => x.source === 'repull');
+    expect(repulled.map((x) => [x.day, x.rows])).toEqual([
+      ['2026-09-01', 1],
+      ['2026-09-02', 1],
+      ['2026-09-03', 1],
+    ]);
+    expect((await dailyRows()).every((x) => x.clicks === 9)).toBe(true);
+  });
+
+  it('clamps an open range to the floor and the weekly end, and chains through the queue', async () => {
+    const fetchImpl = google();
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl), {
+      phase: 'repull',
+      repull: { days: { from: null, through: null }, windows: null },
+    });
+    expect(r.days.asked).toBe(SCP_BACKFILL_CHUNK_DAYS);
+    expect(pageDays(fetchImpl)[0]).toBe(SEARCH_CONSOLE_PAGES_FLOOR_DAY);
+    expect(r.next).toEqual({ daysAfter: '2026-08-01', windowsAfter: null });
+
+    const fetch2 = google();
+    await runSearchConsolePagesChunk(deps(fetch2), {
+      phase: 'repull',
+      repull: { days: { from: null, through: null }, windows: null },
+      cursor: r.next!,
+    });
+    expect(pageDays(fetch2)[0]).toBe('2026-08-02');
+  });
+
+  it('ends the chain on the last chunk and reaches into the weekly range with the final-days call', async () => {
+    const fetchImpl = google();
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl), {
+      phase: 'repull',
+      repull: { days: { from: '2026-12-10', through: '2027-01-30' }, windows: null },
+    });
+    expect(pageDays(fetchImpl)).toEqual(daysThrough('2026-12-10', WEEKLY_END));
+    expect(bodies(fetchImpl).filter((b) => b.dimensions?.join() === 'date')).toHaveLength(1);
+    expect(r.next).toBeNull();
+  });
+
+  it('re-pulls ledgered windows in its range, and drops one Google has not finalised', async () => {
+    await fillLedger();
+    await fillWindows();
+    const fetchImpl = google({
+      // Google's newest final day sits before the 2026-12-12 window end.
+      finalDays: { rows: [{ keys: ['2026-12-08'] }] },
+      window: () => ({ rows: [{ keys: [`${WWW}/`, 'aec'], clicks: 1, impressions: 2 }] }),
+    });
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl), {
+      phase: 'repull',
+      repull: { days: null, windows: { from: '2026-11-20', through: '2026-12-17' } },
+    });
+    expect(windowEnds(fetchImpl)).toEqual(['2026-11-21', '2026-11-28', '2026-12-05']);
+    expect(r.outcome).toBe('ok');
+    const byEnd = Object.fromEntries((await windowLedger()).map((x) => [x.windowEnd, x.source]));
+    expect(byEnd).toMatchObject({
+      '2026-11-21': 'repull',
+      '2026-11-28': 'repull',
+      '2026-12-05': 'repull',
+    });
+    expect(byEnd['2026-12-12']).toBeUndefined();
+  });
+
+  it('keeps a day that held rows when Google answers it empty, and reports it as emptied', async () => {
+    await writeSearchConsoleDay(t.db, {
+      day: '2026-09-02',
+      rows: [
+        { url: `${WWW}/a`, clicks: 1, impressions: 5, ctr: 0.2, position: 3 },
+        { url: `${WWW}/b`, clicks: 0, impressions: 2, ctr: 0, position: 9 },
+      ],
+      entities: new Map(),
+      truncated: false,
+      source: 'backfill',
+      fetchedAt: '2026-12-01T00:00:00.000Z',
+    });
+    const fetchImpl = google({
+      day: (day) => (day === '2026-09-02' ? { rows: [] } : { rows: [pageRow('/x')] }),
+    });
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl), {
+      phase: 'repull',
+      repull: { days: { from: '2026-09-01', through: '2026-09-03' }, windows: null },
+    });
+    expect(r.outcome).toBe('partial');
+    expect(r.days).toMatchObject({ emptied: 1, ledgered: 2 });
+    expect(r.failures).toContainEqual(
+      expect.objectContaining({ kind: 'day', key: '2026-09-02', outcome: 'emptied' }),
+    );
+    expect((await dailyRows()).filter((x) => x.day === '2026-09-02')).toHaveLength(2);
+    expect((await ledger()).find((x) => x.day === '2026-09-02')).toMatchObject({
+      rows: 2,
+      source: 'backfill',
+    });
+  });
+
+  it('keeps a window that held rows when Google answers it empty, and reports it', async () => {
+    const end = '2026-09-05';
+    await writeSearchConsoleWindow(t.db, {
+      windowEnd: end,
+      aggregates: aggregateQueryWindow([{ keys: [`${WWW}/`, 'aec'], clicks: 1, impressions: 3 }]),
+      entities: new Map(),
+      truncated: false,
+      source: 'backfill',
+      fetchedAt: '2026-12-01T00:00:00.000Z',
+    });
+    const r = await runSearchConsolePagesChunk(deps(google({ window: () => ({ rows: [] }) })), {
+      phase: 'repull',
+      repull: { days: null, windows: { from: end, through: end } },
+    });
+    expect(r.outcome).toBe('partial');
+    expect(r.windows.emptied).toBe(1);
+    expect(r.failures).toContainEqual(
+      expect.objectContaining({ kind: 'window', key: end, outcome: 'emptied' }),
+    );
+    expect((await windowRows()).filter((x) => x.windowEnd === end)).toHaveLength(1);
+  });
+
+  it('reports a weekly day the budget left behind, since the weekly range never chains', async () => {
+    await fillLedger();
+    await fillWindows();
+    const r = await runSearchConsolePagesChunk(deps(google(), { rowBudget: 3 }), {
+      phase: 'weekly',
+    });
+    expect(r.days.deferred).toBeGreaterThan(0);
+    expect(r.outcome).toBe('partial');
+    expect(r.failures.filter((f) => f.outcome === 'deferred')).toHaveLength(r.days.deferred);
+    expect(r.failures[0]).toMatchObject({ kind: 'day', outcome: 'deferred' });
+  });
+
+  it('is safe beside a weekly run over the same days: one ledger row and one set of rows per day', async () => {
+    await fillLedger();
+    await fillWindows();
+    let n = 0;
+    // Each answer differs, so a mix of two runs inside one day would show.
+    const fetchImpl = google({
+      day: () => {
+        n++;
+        return { rows: [pageRow('/products/procore', n, 100), pageRow(`/run-${n % 2}`, n, 100)] };
+      },
+    });
+    await Promise.all([
+      runSearchConsolePagesChunk(deps(fetchImpl), { phase: 'weekly' }),
+      runSearchConsolePagesChunk(deps(fetchImpl), {
+        phase: 'repull',
+        repull: { days: { from: WEEKLY_START, through: WEEKLY_END }, windows: null },
+      }),
+    ]);
+    const weeklyDays = daysThrough(WEEKLY_START, WEEKLY_END);
+    const pulls = (await ledger()).filter((x) => weeklyDays.includes(x.day));
+    expect(pulls.map((x) => x.day)).toEqual(weeklyDays);
+    const daily = await dailyRows();
+    for (const d of weeklyDays) {
+      const rows = daily.filter((x) => x.day === d);
+      // Exactly one run's answer survives for each day, and the ledger counts it.
+      expect(rows).toHaveLength(2);
+      expect(new Set(rows.map((x) => x.clicks)).size).toBe(1);
+      expect(pulls.find((x) => x.day === d)?.rows).toBe(2);
+    }
+  });
+});
+
+function daysThrough(from: string, through: string): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= through; d = shiftDay(d, 1)) out.push(d);
+  return out;
+}
+
 describe('readSearchConsoleFreshness', () => {
   it('says not connected with no ledger row, stale after 7 days, and fresh otherwise', async () => {
     expect(await readSearchConsoleFreshness(t.db, 'google', NOW)).toEqual({

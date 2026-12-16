@@ -3889,12 +3889,86 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
     weekly: { start: '2026-12-04', end: '2026-12-17' },
     floor: '2026-07-05',
     calls: 15,
-    days: { asked: 14, ledgered: 14, empty: 0, notFinal: 0, failed: 0, truncated: 0, deferred: 0 },
-    windows: { asked: 2, written: 2, empty: 0, failed: 0, truncated: 0, deferred: 0 },
+    days: {
+      asked: 14,
+      ledgered: 14,
+      empty: 0,
+      notFinal: 0,
+      failed: 0,
+      truncated: 0,
+      deferred: 0,
+      emptied: 0,
+    },
+    windows: { asked: 2, written: 2, empty: 0, failed: 0, truncated: 0, deferred: 0, emptied: 0 },
     rows: { daily: 140, queryWindows: 20, pulls: 14, windowPulls: 2 },
     failures: [],
     next: null,
     ...over,
+  });
+
+  /** The failure emails the run raised (AECI-1587 counts every send, sent or skipped). */
+  async function scpFailureEmails(): Promise<unknown[]> {
+    await Promise.all(vi.mocked(ctx.waitUntil).mock.calls.map(([p]) => p));
+    return vi
+      .mocked(submitCount)
+      .mock.calls.filter(
+        ([, , , metric, , tags]) =>
+          metric === CRON_FAILURE_EMAIL_METRIC &&
+          (tags as string[]).includes('job:search-console-pages'),
+      );
+  }
+
+  it('a clean run raises no failure email', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(chunk());
+    const { batch } = makeBatch('search_console_pages', 'aeci-reconcile-staging');
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send: vi.fn() } as never }), ctx);
+    expect((await jobRunRows())[0]).toMatchObject({ outcome: 'ok' });
+    expect(await scpFailureEmails()).toHaveLength(0);
+  });
+
+  it('runs a manual re-pull message as phase repull and carries the range down the chain', async () => {
+    const repull = { days: { from: '2026-09-01', through: '2026-09-30' }, windows: null };
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(
+      chunk({ phase: 'repull', next: { daysAfter: '2026-09-14', windowsAfter: null } }),
+    );
+    const { batch, ack } = makeBatchFromBody(
+      {
+        job: 'search_console_pages',
+        trigger: 'manual',
+        enqueuedAt: 'x',
+        searchConsolePages: {
+          runId: 'repull-1',
+          chunk: 1,
+          daysAfter: null,
+          windowsAfter: null,
+          repull,
+        },
+      },
+      'aeci-reconcile-staging',
+    );
+    const send = vi.fn().mockResolvedValue(undefined);
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send } as never }), ctx);
+
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(runSearchConsolePagesChunk).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ phase: 'repull', repull }),
+    );
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job: 'search_console_pages',
+        trigger: 'manual',
+        searchConsolePages: expect.objectContaining({
+          runId: 'repull-1',
+          chunk: 2,
+          daysAfter: '2026-09-14',
+          repull,
+        }),
+      }),
+    );
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'ok' });
+    expect(row?.detail).toMatchObject({ trigger: 'manual', repull });
   });
 
   it('chains the first backfill message on the reconcile queue with a run id and cursor', async () => {
@@ -4007,9 +4081,18 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
         reason: `run run-cap stopped after ${SCP_MAX_CHAIN} chained messages`,
       }),
     );
+    // Chris, 2026-12-16: a capped chain left work undone, so it is a failed run and an alert.
     const [row] = await jobRunRows();
-    expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'ok' });
-    expect(row?.detail).toMatchObject({ runId: 'run-cap', chunk: SCP_MAX_CHAIN, next: null });
+    expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'failed' });
+    expect(row?.detail).toMatchObject({
+      runId: 'run-cap',
+      chunk: SCP_MAX_CHAIN,
+      next: null,
+      chainCapped: true,
+    });
+    expect((row?.detail as { reason: string }).reason).toContain('chain_capped');
+    expect((row?.detail as { reason: string }).reason).toContain('ops:search-console-repull');
+    expect(await scpFailureEmails()).toHaveLength(1);
   });
 
   it('records failed and logs chain_enqueue_failed when the next chunk cannot be enqueued', async () => {
@@ -4024,11 +4107,9 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
     expect(ack).toHaveBeenCalledTimes(1);
     const [row] = await jobRunRows();
     expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'failed' });
-    expect(row?.detail).toMatchObject({
-      reason: 'chain_enqueue_failed',
-      chainEnqueueFailed: true,
-      next: null,
-    });
+    expect(row?.detail).toMatchObject({ chainEnqueueFailed: true, next: null });
+    expect((row?.detail as { reason: string }).reason).toContain('chain_enqueue_failed');
+    expect(await scpFailureEmails()).toHaveLength(1);
     expect(logToPosthog).toHaveBeenCalledWith(
       ctx,
       expect.anything(),
@@ -4061,7 +4142,7 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
     vi.mocked(runSearchConsolePagesChunk).mockReset();
   });
 
-  it('records a partial chunk as ok with a partial heartbeat', async () => {
+  it('records a partial chunk as failed, names the day and the re-pull, and alerts', async () => {
     vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(
       chunk({
         outcome: 'partial',
@@ -4072,7 +4153,10 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
     await queue(batch, makeEnv({ RECONCILE_QUEUE: { send: vi.fn() } as never }), ctx);
 
     const [row] = await jobRunRows();
-    expect(row).toMatchObject({ outcome: 'ok' });
+    expect(row).toMatchObject({ outcome: 'failed' });
+    const reason = (row?.detail as { reason: string }).reason;
+    expect(reason).toContain('day 2026-12-08');
+    expect(reason).toContain('--from 2026-12-08 --through 2026-12-08');
     expect(logToPosthog).toHaveBeenCalledWith(
       ctx,
       expect.anything(),
@@ -4083,6 +4167,7 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
         reason: 'day:2026-12-08=transient',
       }),
     );
+    expect(await scpFailureEmails()).toHaveLength(1);
   });
 
   it('skips with no key and records the reason', async () => {
