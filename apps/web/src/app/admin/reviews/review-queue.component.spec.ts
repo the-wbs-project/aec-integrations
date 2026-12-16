@@ -10,7 +10,9 @@
  *
  * Harness mirrors `account.component.spec.ts`: browser platform + a macrotask
  * `settle()` drains `afterNextRender`'s async load and the async
- * `validateStandardSchema` resource.
+ * `validateStandardSchema` resource. Since AECI-2549 Reject and Remove open the
+ * queue's one `AdminFormDialog`, which renders into the CDK overlay on
+ * `document.body`, so the form tests read `dialog()`, not the row.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -227,9 +229,58 @@ function toxicityBadge(card: HTMLElement): HTMLButtonElement {
   return btn as HTMLButtonElement;
 }
 
+/** The queue's one Reject and Remove dialog, in the CDK overlay (AECI-2549). */
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="review-decision-dialog"]');
+
+type Fixture = Awaited<ReturnType<typeof setup>>['fixture'];
+
+async function render(fixture: Fixture): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await settle();
+  }
+  fixture.detectChanges();
+}
+
+/** Click a row's opener (focused first, as a pointer does) and return the dialog. */
+async function openDialog(fixture: Fixture, root: HTMLElement, text: string): Promise<HTMLElement> {
+  const opener = buttonByText(root, text);
+  opener.focus();
+  opener.click();
+  await render(fixture);
+  return dialog()!;
+}
+
+/** BrnDialog closes after its 100ms close delay. */
+async function afterClose(fixture: Fixture): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 150));
+  await render(fixture);
+}
+
+/** Type into the dialog's reason field. */
+function typeInDialog(fixture: Fixture, text: string): HTMLTextAreaElement {
+  const ta = dialog()!.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
+  ta.value = text;
+  ta.dispatchEvent(new Event('input'));
+  fixture.detectChanges();
+  return ta;
+}
+
+/** Submit the dialog's form (step one's button, or the one-step confirm). */
+async function submitDialog(fixture: Fixture): Promise<void> {
+  (dialog()!.querySelector('form:not([hidden])') as HTMLFormElement).dispatchEvent(
+    new Event('submit', { cancelable: true }),
+  );
+  await render(fixture);
+}
+
 describe('ReviewQueue', () => {
   beforeEach(() => TestBed.resetTestingModule());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.replaceChildren());
+  });
 
   it('loads the pending queue and renders each review in full', async () => {
     const { el, api } = await setup();
@@ -436,27 +487,23 @@ describe('ReviewQueue', () => {
     expect(buttonByText(group, 'Toxicity').getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('an Approve pressed while Reject is open is never announced as a rejection (AECI-2104)', async () => {
+  it("a running Approve blocks that row's Reject opener (AECI-2104, AECI-2549)", async () => {
     const { el, fixture, api } = await setup();
     let release!: (value: ModerateReviewResponse) => void;
     api.moderate.mockImplementationOnce(
       () => new Promise<ModerateReviewResponse>((resolve) => (release = resolve)),
     );
     const card = cardFor(el, 'Alpha');
-    buttonByText(card, 'Reject').click();
-    fixture.detectChanges();
     buttonByText(card, 'Approve').click();
     await settle();
     fixture.detectChanges();
 
-    // The approve is in flight. The open reject form is not busy: its confirm keeps
-    // its label and its hidden status line says nothing.
     expect(api.moderate).toHaveBeenCalledWith('a', { action: 'approve' });
-    expect(card.textContent).not.toContain('Rejecting…');
-    expect(buttonByText(card, 'Confirm rejection')).toBeTruthy();
-    const status = card.querySelector('form:not([hidden]) [role="status"]');
-    expect(status?.textContent?.trim()).toBe('');
-    expect(card.querySelector('form:not([hidden])')?.getAttribute('aria-busy')).toBeNull();
+    const reject = buttonByText(card, 'Reject');
+    expect(reject.disabled).toBe(true);
+    reject.click();
+    await render(fixture);
+    expect(dialog()).toBeNull();
 
     release({ review: { ...makeReview({ id: 'a' }), status: 'approved' }, repeat_offender: null });
     await settle();
@@ -464,23 +511,44 @@ describe('ReviewQueue', () => {
     expect(productOrder(el)).toEqual(['Bravo', 'Charlie']);
   });
 
-  it('a running reject reads "Rejecting…" in its own form (AECI-2104)', async () => {
-    const { el, fixture, api } = await setup();
-    api.moderate.mockImplementationOnce(() => new Promise<ModerateReviewResponse>(() => {}));
-    const card = cardFor(el, 'Alpha');
-    buttonByText(card, 'Reject').click();
-    fixture.detectChanges();
-    const textarea = card.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
-    textarea.value = 'Off-topic.';
-    textarea.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    buttonByText(card, 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+  it('Reject opens the dialog on its title, naming the review; the row holds no form (AECI-2549)', async () => {
+    const { el, fixture } = await setup();
+    const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Reject this review');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.textContent).toContain('Review of Alpha');
+    expect(el.querySelector('form[id^="aec-danger"]')).toBeNull();
+    expect(buttonByText(cardFor(el, 'Alpha'), 'Reject').hasAttribute('aria-expanded')).toBe(false);
+  });
 
-    const status = card.querySelector('form:not([hidden]) [role="status"]');
+  it('a running reject reads "Rejecting…" and the dialog cannot close (AECI-2104, AECI-2549)', async () => {
+    const { el, fixture, api } = await setup();
+    let release!: (value: ModerateReviewResponse) => void;
+    api.moderate.mockImplementationOnce(
+      () => new Promise<ModerateReviewResponse>((resolve) => (release = resolve)),
+    );
+    const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+    typeInDialog(fixture, 'Off-topic.');
+    buttonByText(d, 'Confirm rejection').click();
+    await render(fixture);
+
+    const status = d.querySelector('form:not([hidden]) [role="status"]');
     expect(status?.textContent?.trim()).toBe('Rejecting…');
-    expect(buttonByText(card, 'Rejecting…')).toBeTruthy();
+    expect(buttonByText(d, 'Rejecting…')).toBeTruthy();
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    expect(d.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.disabled).toBe(true);
+    d.querySelector('textarea')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
+
+    release({ review: { ...makeReview({ id: 'a' }), status: 'rejected' }, repeat_offender: null });
+    await render(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(productOrder(el)).toEqual(['Bravo', 'Charlie']);
   });
 
   it('approves a review: calls the API, drops the row, decrements the badge', async () => {
@@ -497,112 +565,122 @@ describe('ReviewQueue', () => {
 
   it('blocks reject with an empty reason and shows the wired error', async () => {
     const { el, fixture, api } = await setup();
-    buttonByText(cardFor(el, 'Alpha'), 'Reject').click();
-    fixture.detectChanges();
+    const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
     // Confirm without typing a reason.
-    buttonByText(cardFor(el, 'Alpha'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    buttonByText(d, 'Confirm rejection').click();
+    await render(fixture);
 
     expect(api.moderate).not.toHaveBeenCalled();
-    const card = cardFor(el, 'Alpha');
-    const textarea = card.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
+    const textarea = d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
     expect(textarea.getAttribute('aria-invalid')).toBe('true');
     const errorId = textarea.getAttribute('aria-describedby');
     expect(errorId).toBeTruthy();
-    const error = card.querySelector(`#${errorId}`);
+    const error = d.querySelector(`#${errorId}`);
     expect(error?.getAttribute('role')).toBe('alert');
   });
 
   it('refuses a reject reason over 500 characters with the same message (AECI-2104)', async () => {
     const { el, fixture, api } = await setup();
-    buttonByText(cardFor(el, 'Alpha'), 'Reject').click();
-    fixture.detectChanges();
-    const card = cardFor(el, 'Alpha');
-    const textarea = card.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
+    const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+    const textarea = d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
     // No native cap: the rule refuses on confirm, as the 1 to 500 schema did.
     expect(textarea.getAttribute('maxlength')).toBeNull();
-    textarea.value = `  ${'x'.repeat(501)}  `;
-    textarea.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    buttonByText(card, 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    typeInDialog(fixture, `  ${'x'.repeat(501)}  `);
+    buttonByText(d, 'Confirm rejection').click();
+    await render(fixture);
 
     expect(api.moderate).not.toHaveBeenCalled();
-    expect(card.querySelector('[role="alert"]')?.textContent).toContain(
+    expect(d.querySelector('[role="alert"]')?.textContent).toContain(
       'Enter a reason between 1 and 500 characters so the reviewer understands the decision.',
     );
     expect(document.activeElement).toBe(textarea);
 
     // Exactly 500 after trimming is accepted.
-    textarea.value = `  ${'x'.repeat(500)}  `;
-    textarea.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    buttonByText(card, 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    typeInDialog(fixture, `  ${'x'.repeat(500)}  `);
+    buttonByText(d, 'Confirm rejection').click();
+    await render(fixture);
     expect(api.moderate).toHaveBeenCalledWith('a', {
       action: 'reject',
       rejection_reason: 'x'.repeat(500),
     });
   });
 
-  it('clears stale validation state when the reject form is reopened on another row', async () => {
+  it('clears stale validation state when the reject dialog is reopened on another row', async () => {
     const { el, fixture, api } = await setup();
-    // Trip the error on Alpha (confirm with an empty reason marks the field touched).
-    buttonByText(cardFor(el, 'Alpha'), 'Reject').click();
-    fixture.detectChanges();
-    buttonByText(cardFor(el, 'Alpha'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
-    expect(
-      cardFor(el, 'Alpha')
-        .querySelector('form:not([hidden]) textarea')
-        ?.getAttribute('aria-invalid'),
-    ).toBe('true');
+    // Trip the error on Alpha (confirm with an empty reason).
+    let d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+    buttonByText(d, 'Confirm rejection').click();
+    await render(fixture);
+    expect(d.querySelector('form:not([hidden]) textarea')?.getAttribute('aria-invalid')).toBe(
+      'true',
+    );
 
     // Cancel, then open reject on a different row: the empty form must not carry
-    // the prior row's touched/invalid state.
-    buttonByText(cardFor(el, 'Alpha'), 'Cancel').click();
-    fixture.detectChanges();
-    buttonByText(cardFor(el, 'Charlie'), 'Reject').click();
-    fixture.detectChanges();
+    // the prior row's invalid state.
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    d = await openDialog(fixture, cardFor(el, 'Charlie'), 'Reject');
+    expect(d.textContent).toContain('Review of Charlie');
 
-    const textarea = cardFor(el, 'Charlie').querySelector(
-      'form:not([hidden]) textarea',
-    ) as HTMLTextAreaElement;
+    const textarea = d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
     expect(textarea.getAttribute('aria-invalid')).toBeNull();
     expect(textarea.getAttribute('aria-describedby')).toBeNull();
-    expect(cardFor(el, 'Charlie').querySelector('[role="alert"]')).toBeNull();
+    expect(d.querySelector('[role="alert"]')).toBeNull();
     expect(api.moderate).not.toHaveBeenCalled();
   });
 
-  it('rejects with a reason: calls the API, drops the row, decrements the badge', async () => {
+  it('rejects with a reason: calls the API, closes, drops the row, decrements the badge', async () => {
     const { el, fixture, api, store } = await setup();
     store.seed({ reviews: 3 });
-    buttonByText(cardFor(el, 'Alpha'), 'Reject').click();
-    fixture.detectChanges();
-
-    const textarea = cardFor(el, 'Alpha').querySelector(
-      'form:not([hidden]) textarea',
-    ) as HTMLTextAreaElement;
-    textarea.value = '  Off-topic and promotional.  ';
-    textarea.dispatchEvent(new Event('input'));
-    textarea.dispatchEvent(new Event('blur'));
-    await settle();
-    fixture.detectChanges();
-
-    buttonByText(cardFor(el, 'Alpha'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+    typeInDialog(fixture, '  Off-topic and promotional.  ');
+    buttonByText(d, 'Confirm rejection').click();
+    await render(fixture);
 
     expect(api.moderate).toHaveBeenCalledWith('a', {
       action: 'reject',
       rejection_reason: 'Off-topic and promotional.',
     });
-    expect(productOrder(el)).toEqual(['Bravo', 'Charlie']);
     expect(store.pendingReviews()).toBe(2);
+    // The page speaks once the dialog has closed (AECI-2126).
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(productOrder(el)).toEqual(['Bravo', 'Charlie']);
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('Review rejected.');
+  });
+
+  it('a reject that lost a race (422) closes the dialog and drops the row without decrementing', async () => {
+    const api = makeApiMock();
+    api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 422 }));
+    const { el, fixture, store } = await setup(api);
+    store.seed({ reviews: 3 });
+    const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+    typeInDialog(fixture, 'Off-topic.');
+    buttonByText(d, 'Confirm rejection').click();
+    await afterClose(fixture);
+
+    expect(dialog()).toBeNull();
+    expect(productOrder(el)).toEqual(['Bravo', 'Charlie']);
+    expect(store.pendingReviews()).toBe(3);
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('already moderated');
+  });
+
+  it('a reject that fails keeps the dialog open with a focused alert (AECI-2549)', async () => {
+    const api = makeApiMock();
+    api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
+    const { el, fixture, store } = await setup(api);
+    store.seed({ reviews: 3 });
+    const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+    typeInDialog(fixture, 'Off-topic.');
+    buttonByText(d, 'Confirm rejection').click();
+    await afterClose(fixture);
+
+    expect(dialog()).not.toBeNull();
+    const alert = d.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain('Something went wrong');
+    expect(document.activeElement).toBe(alert);
+    expect(productOrder(el)).toContain('Alpha');
+    expect(store.pendingReviews()).toBe(3);
   });
 
   it('handles a 422 (already moderated) by dropping the row without decrementing', async () => {
@@ -690,23 +768,15 @@ describe('ReviewQueue', () => {
 
     async function rejectWithReason(
       el: HTMLElement,
-      fixture: Awaited<ReturnType<typeof setup>>['fixture'],
+      fixture: Fixture,
       productName: string,
       reason: string,
     ): Promise<void> {
-      buttonByText(cardFor(el, productName), 'Reject').click();
-      fixture.detectChanges();
-      const textarea = cardFor(el, productName).querySelector(
-        'form:not([hidden]) textarea',
-      ) as HTMLTextAreaElement;
-      textarea.value = reason;
-      textarea.dispatchEvent(new Event('input'));
-      textarea.dispatchEvent(new Event('blur'));
-      await settle();
-      fixture.detectChanges();
-      buttonByText(cardFor(el, productName), 'Confirm rejection').click();
-      await settle();
-      fixture.detectChanges();
+      const d = await openDialog(fixture, cardFor(el, productName), 'Reject');
+      typeInDialog(fixture, reason);
+      buttonByText(d, 'Confirm rejection').click();
+      await render(fixture);
+      await afterClose(fixture);
     }
 
     function findButton(root: HTMLElement, text: string): HTMLButtonElement | undefined {
@@ -1003,39 +1073,48 @@ describe('ReviewQueue', () => {
       await fixture.whenStable();
     }
 
-    it('opening Reject moves focus to the reason field', async () => {
+    it('opening Reject moves focus to the dialog title, then Tab reaches the reason (AECI-2549)', async () => {
       const { el, fixture } = await setup();
-      buttonByText(cardFor(el, 'Alpha'), 'Reject').click();
-      await drain(fixture);
-      expect(document.activeElement).toBe(
-        cardFor(el, 'Alpha').querySelector('form:not([hidden]) textarea'),
-      );
+      const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+      expect(document.activeElement).toBe(d.querySelector('h2'));
+      expect(d.querySelector('form:not([hidden]) textarea')).not.toBeNull();
     });
 
-    it('Escape in the reject form closes it and returns focus to Reject', async () => {
+    it('Escape in the reject form closes the dialog and returns focus to Reject', async () => {
       const { el, fixture, api } = await setup();
-      buttonByText(cardFor(el, 'Alpha'), 'Reject').click();
-      await drain(fixture);
-      const textarea = cardFor(el, 'Alpha').querySelector(
-        'form:not([hidden]) textarea',
-      ) as HTMLTextAreaElement;
+      const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+      const textarea = d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
+      textarea.focus();
       textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await drain(fixture);
-      expect(cardFor(el, 'Alpha').querySelector('form:not([hidden])')).toBeNull();
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
       expect(document.activeElement).toBe(buttonByText(cardFor(el, 'Alpha'), 'Reject'));
       expect(api.moderate).not.toHaveBeenCalled();
     });
 
     it('Cancel in the reject form returns focus to Reject too', async () => {
       const { el, fixture } = await setup();
-      buttonByText(cardFor(el, 'Alpha'), 'Reject').click();
-      await drain(fixture);
-      buttonByText(cardFor(el, 'Alpha'), 'Cancel').click();
-      await drain(fixture);
+      const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+      buttonByText(d, 'Cancel').click();
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
       expect(document.activeElement).toBe(buttonByText(cardFor(el, 'Alpha'), 'Reject'));
     });
 
-    it('Escape in the remove form, at either step, returns focus to its opener', async () => {
+    it('a dialog decision moves focus to the row that took its place', async () => {
+      const { el, fixture } = await setup();
+      // The row after Alpha takes its place.
+      const order = productOrder(el);
+      const next = order[order.indexOf('Alpha') + 1]!;
+      const d = await openDialog(fixture, cardFor(el, 'Alpha'), 'Reject');
+      typeInDialog(fixture, 'Off-topic.');
+      buttonByText(d, 'Confirm rejection').click();
+      await render(fixture);
+      await afterClose(fixture);
+      expect(document.activeElement).toBe(disclosureFor(el, next));
+    });
+
+    it('Escape at the remove confirm returns focus to its opener', async () => {
       const published = makeReview({
         id: 'pub',
         product: { id: 'p-pub', name: 'Published', slug: 'published' },
@@ -1044,21 +1123,15 @@ describe('ReviewQueue', () => {
       });
       const { el, fixture, api } = await setup(makeApiMock([published]));
       const detail = cardFor(el, 'Published');
-      buttonByText(detail, 'Remove from the page').click();
-      await drain(fixture);
-      const ta = detail.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
-      expect(document.activeElement).toBe(ta);
-      ta.value = 'Breach.';
-      ta.dispatchEvent(new Event('input'));
-      (detail.querySelector('form:not([hidden])') as HTMLFormElement).dispatchEvent(
-        new Event('submit'),
-      );
-      await drain(fixture);
-      const confirm = detail.querySelector('form:not([hidden]) [role="group"]') as HTMLElement;
+      const d = await openDialog(fixture, detail, 'Remove from the page');
+      expect(d.querySelector('h2')?.textContent?.trim()).toBe('Remove this review from the page');
+      typeInDialog(fixture, 'Breach.');
+      await submitDialog(fixture);
+      const confirm = d.querySelector('form:not([hidden]) [role="group"]') as HTMLElement;
       expect(document.activeElement).toBe(confirm);
       confirm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await drain(fixture);
-      expect(detail.querySelector('form:not([hidden])')).toBeNull();
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
       expect(document.activeElement).toBe(buttonByText(detail, 'Remove from the page'));
       expect(api.moderate).not.toHaveBeenCalled();
     });
@@ -1138,19 +1211,10 @@ describe('ReviewQueue', () => {
       return ctx;
     }
 
-    function typeReason(el: HTMLElement, text: string): void {
-      const ta = el.querySelector('[data-testid="remove-form"] textarea') as HTMLTextAreaElement;
-      ta.value = text;
-      ta.dispatchEvent(new Event('input'));
-    }
-
-    async function submitRemove(fixture: { detectChanges(): void }, el: HTMLElement) {
-      (el.querySelector('[data-testid="remove-form"] form') as HTMLFormElement).dispatchEvent(
-        new Event('submit'),
-      );
-      await settle();
-      fixture.detectChanges();
-    }
+    const removeForm = () =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="review-decision-dialog"] [data-testid="remove-form"]',
+      )!;
 
     it('maps each tab to the status query, Pending first and pressed by default', async () => {
       const { el, api, fixture } = await setup();
@@ -1202,35 +1266,35 @@ describe('ReviewQueue', () => {
     it('remove needs a reason, then a deliberate confirm, before the PATCH', async () => {
       const { el, api, fixture, store } = await onApprovedTab();
       store.decrement = vi.fn();
-      buttonByText(cardFor(el, 'Published'), 'Remove from the page').click();
-      fixture.detectChanges();
+      await openDialog(fixture, cardFor(el, 'Published'), 'Remove from the page');
 
       // Empty reason: blocked, error wired to the field.
-      await submitRemove(fixture, el);
-      const ta = el.querySelector('[data-testid="remove-form"] textarea') as HTMLTextAreaElement;
+      await submitDialog(fixture);
+      const ta = removeForm().querySelector('textarea') as HTMLTextAreaElement;
       expect(ta.getAttribute('aria-invalid')).toBe('true');
-      const error = el.querySelector('[data-testid="remove-form"] [role="alert"]') as HTMLElement;
+      const error = removeForm().querySelector('[role="alert"]') as HTMLElement;
       expect(error.textContent).toContain('Write a reason before you confirm.');
       expect(ta.getAttribute('aria-describedby')).toContain(error.id);
       expect(api.moderate).not.toHaveBeenCalled();
 
       // First submit with a reason only shows the confirm and locks the reason.
-      typeReason(el, '  Breaches the conflict-of-interest rule. ');
-      fixture.detectChanges();
-      await submitRemove(fixture, el);
-      expect(el.querySelector('form:not([hidden]) [role="group"]')).not.toBeNull();
+      typeInDialog(fixture, '  Breaches the conflict-of-interest rule. ');
+      await submitDialog(fixture);
+      expect(removeForm().querySelector('form:not([hidden]) [role="group"]')).not.toBeNull();
       expect(ta.readOnly).toBe(true);
       expect(api.moderate).not.toHaveBeenCalled();
 
       // "Remove permanently" sends it, trimmed.
-      buttonByText(el, 'Remove permanently').click();
-      await settle();
-      fixture.detectChanges();
+      buttonByText(dialog()!, 'Remove permanently').click();
+      await render(fixture);
       expect(api.moderate).toHaveBeenCalledWith('pub', {
         action: 'remove',
         rejection_reason: 'Breaches the conflict-of-interest rule.',
       });
-      // The row leaves the Approved tab; the pending badge does not move.
+      // The row leaves the Approved tab once the dialog closes; the pending badge
+      // does not move.
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
       expect(productOrder(el)).toEqual([]);
       expect(store.decrement).not.toHaveBeenCalled();
       expect(el.querySelector('[role="status"]')?.textContent).toContain('Review removed');
@@ -1238,15 +1302,13 @@ describe('ReviewQueue', () => {
 
     it('Edit the reason unlocks the field and sends nothing', async () => {
       const { el, api, fixture } = await onApprovedTab();
-      buttonByText(cardFor(el, 'Published'), 'Remove from the page').click();
-      fixture.detectChanges();
-      typeReason(el, 'Breach.');
-      fixture.detectChanges();
-      await submitRemove(fixture, el);
-      buttonByText(el, 'Edit the reason').click();
-      fixture.detectChanges();
-      expect(el.querySelector('form:not([hidden]) [role="group"]')).toBeNull();
-      const ta = el.querySelector('[data-testid="remove-form"] textarea') as HTMLTextAreaElement;
+      await openDialog(fixture, cardFor(el, 'Published'), 'Remove from the page');
+      typeInDialog(fixture, 'Breach.');
+      await submitDialog(fixture);
+      buttonByText(dialog()!, 'Edit the reason').click();
+      await render(fixture);
+      expect(removeForm().querySelector('form:not([hidden]) [role="group"]')).toBeNull();
+      const ta = removeForm().querySelector('textarea') as HTMLTextAreaElement;
       expect(ta.readOnly).toBe(false);
       expect(api.moderate).not.toHaveBeenCalled();
     });
