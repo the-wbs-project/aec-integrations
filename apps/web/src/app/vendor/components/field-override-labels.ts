@@ -39,8 +39,6 @@ export function fieldOverrideLabel(field: string): string {
       return $localize`:@@fieldOverride.field.instagram:Instagram`;
     case 'youtube_url':
       return $localize`:@@fieldOverride.field.youtube:YouTube`;
-    case 'crunchbase_url':
-      return $localize`:@@fieldOverride.field.crunchbase:Crunchbase`;
     case 'wiki_url':
       return $localize`:@@fieldOverride.field.wiki:Wikipedia`;
     case 'github_org':
@@ -49,6 +47,9 @@ export function fieldOverrideLabel(field: string): string {
       return $localize`:@@fieldOverride.field.toolIntegrations:Integrations page`;
     case 'api_docs_url':
       return $localize`:@@fieldOverride.field.apiDocs:API documentation`;
+    // AECI-2198: hideable on a product, never lockable.
+    case 'summary':
+      return $localize`:@@fieldOverride.field.summary:Summary`;
     // AECI-1628: an admin logo overwrite on a vendor-held record is recorded as a correction.
     case 'logo_url':
       return $localize`:@@fieldOverride.field.logo:Logo`;
@@ -61,6 +62,9 @@ export function fieldOverrideLabel(field: string): string {
       return $localize`:@@fieldOverride.field.phases:Phases`;
     case 'trade_slugs':
       return $localize`:@@fieldOverride.field.trades:Trades`;
+    // AECI-2353: the data list, under its vendor wire key. The portal's tab names it so.
+    case 'data_object_slugs':
+      return $localize`:@@fieldOverride.field.dataObjects:Data it holds`;
     case 'name':
     case 'mechanism_kind':
     case 'mechanism_name':

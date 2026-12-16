@@ -11,6 +11,7 @@ import { By } from '@angular/platform-browser';
 
 import { Analytics } from '../analytics/analytics';
 import { FoundViaField } from '../shared/found-via/found-via-field';
+import { FIELD_ERROR_CLASS } from '../shared/form-field/form-field-classes';
 import { UpdatesPage } from './updates';
 
 /** The form's own result region. The "How did you find us?" field has its own
@@ -84,6 +85,22 @@ describe('UpdatesPage', () => {
     );
   });
 
+  // AECI-1801: the /about recipe. The page is all hero, on the one Bone band, and the
+  // form sits in the shared white card on the input recipe.
+  it('sits on the one Bone band, the form in a shared card on the field recipe', () => {
+    const { el } = setup();
+    expect(el.querySelectorAll('aec-bone-band')).toHaveLength(1);
+    const band = el.querySelector('aec-bone-band')!;
+    expect(band.querySelector('h1')).not.toBeNull();
+    const card = band.querySelector('.aec-card')!;
+    expect(card.querySelector('form')).not.toBeNull();
+    const input = card.querySelector('#updates-email')!;
+    expect(input.classList).toContain('aec-field-control');
+    // A 240px basis, so below that the button wraps under the field instead of
+    // squeezing it to a sliver at 390px.
+    expect(input.classList).toContain('basis-60');
+  });
+
   it('disables submit while the email is invalid and never POSTs', async () => {
     const { fixture, el, httpMock } = setup();
     typeEmail(fixture, 'not-an-email');
@@ -106,6 +123,10 @@ describe('UpdatesPage', () => {
     const input = el.querySelector('#updates-email') as HTMLInputElement;
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(input.getAttribute('aria-describedby')).toBe('updates-email-error');
+    // AECI-2015: the shared error look, not a hand copy, plus the gap under the field row.
+    expect([...(error?.classList ?? [])]).toEqual(
+      expect.arrayContaining([...FIELD_ERROR_CLASS.split(/\s+/), 'mt-2']),
+    );
   });
 
   it('POSTs /api/subscribe with email + UTM + referrer, then swaps in the success panel', async () => {
@@ -154,7 +175,9 @@ describe('UpdatesPage', () => {
     expect(body.found_via_detail).toBe('');
   });
 
-  it('reports an already-listed email (created: false) distinctly and fires no signup event', async () => {
+  // AECI-2426: the page never says an address is already listed. Even an older API's
+  // `created: false` shows the usual confirmation.
+  it('shows the usual confirmation for any successful answer, even created: false', async () => {
     const { fixture, el, httpMock, analytics } = setup();
     typeEmail(fixture, 'dupe@example.com');
     await settle();
@@ -167,11 +190,10 @@ describe('UpdatesPage', () => {
     await settle();
     fixture.detectChanges();
 
-    // Stays on the form (no success swap) with an inline duplicate notice.
-    expect(el.querySelector('form')).not.toBeNull();
-    expect(el.querySelector('h2')).toBeNull();
-    expect(el.querySelector(FORM_STATUS)?.textContent).toContain('already on the list');
-    expect(analytics.mailingListSignup).not.toHaveBeenCalled();
+    expect(el.querySelector('form')).toBeNull();
+    expect(el.querySelector('h2')?.textContent).toContain("You're on the list");
+    expect(el.textContent).not.toContain('already on the list');
+    expect(analytics.mailingListSignup).toHaveBeenCalledTimes(1);
   });
 
   it('shows a retryable error notice and keeps submit enabled when the POST fails', async () => {

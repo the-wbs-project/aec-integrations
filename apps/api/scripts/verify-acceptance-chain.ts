@@ -55,6 +55,7 @@ import {
   type RawRow,
 } from '../src/lib/acceptance-chain';
 import { sha256HexBytes } from '../src/lib/hash';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 const ENVS = ['staging', 'demo', 'production'] as const;
 type DeployedEnv = (typeof ENVS)[number];
@@ -287,7 +288,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 // Entrypoint guard: importing this module (e.g. in tests) must not run main().
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err: unknown) => {

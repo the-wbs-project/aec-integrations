@@ -345,7 +345,7 @@ export function checkoutPlansVersion(metadata: Record<string, string>): string |
 }
 
 /**
- * The Managed plan agreement acceptance a completed Checkout Session records (ruling R1):
+ * The Managed Plan Agreement acceptance a completed Checkout Session records (ruling R1):
  * the version the Checkout page showed (`terms_version` in the metadata, even if
  * superseded since), the owner's `profile_id` from the metadata, and the email Stripe
  * collected. Shared by the webhook's `checkout.session.completed` and the reconcile's
@@ -408,7 +408,7 @@ export function checkoutAcceptanceStatements(
 
 /**
  * `checkout.session.completed`'s own writes, before the sync's, in the same batch: the
- * ledger row, the Managed plan agreement acceptance (ruling R1: the version the
+ * ledger row, the Managed Plan Agreement acceptance (ruling R1: the version the
  * Checkout page showed, even if superseded), and the customer id and billing email
  * when the account has none yet (decision 16). An acceptance that cannot be recorded
  * (no version or email, or a version never published) is logged and left out: the

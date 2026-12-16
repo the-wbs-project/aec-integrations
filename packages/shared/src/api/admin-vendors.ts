@@ -7,9 +7,11 @@ import {
   type SortOrder,
 } from './common';
 import { AdminOverrideReasonSchema } from './admin-reason';
+import { ConnectorKindSchema } from './connector-kind-schema';
 import { IntegrationRetiredBySchema } from './integration-retire';
 import { AdminListingHideProductSchema, AdminListingHideSchema } from './listing-hides';
 import { ProductRoleSchema } from './products';
+import { SyncFactsSchema } from './sync-service';
 import { VendorSeatInviteSchema, VendorSeatSchema } from './vendor';
 
 /**
@@ -393,6 +395,14 @@ export const AdminVendorProductRowSchema = z.object({
   slug: z.string().min(1),
   name: z.string().min(1),
   product_role: ProductRoleSchema,
+  /** AECI-2036: the stored connector kind, `null` when unclassified or on an
+   *  `application`. The roster's kind control edits it. */
+  connector_kind: ConnectorKindSchema.nullable(),
+  /** AECI-2046: the three curated Sync Service facts as stored, each `null` when unset.
+   *  Read whatever the kind, so the form shows what a kind change kept. The roster's
+   *  facts form edits them, on a Sync Service row only. Optional: absent reads as all
+   *  three unset. */
+  sync_facts: SyncFactsSchema.optional(),
   /** `true` when this vendor is the product's primary owner. */
   is_primary: z.boolean(),
   promotion_status: z.string(),
@@ -409,6 +419,13 @@ export const AdminVendorProductRowSchema = z.object({
   audience_slugs: z.array(z.string()),
   phase_slugs: z.array(z.string()),
   trade_slugs: z.array(z.string()),
+  /** AECI-2353: the product's stored data list, sorted. The data list correction form
+   *  pre-ticks it. */
+  data_object_slugs: z.array(z.string()),
+  /** AECI-2353: whether the product is a module or a platform, so it may carry a data
+   *  list (`STAGE_1_5_SPEC.md` §14.4). A product in no family is offered the field only
+   *  while it still stores a list, which a correction may clear. */
+  in_product_family: z.boolean(),
   /** AECI-1238: the product's active listing hide, or `null`. `parent_id` set means
    *  it is hidden with its company, so only a company restore brings it back. */
   listing_hide: AdminListingHideSchema.nullable(),
@@ -437,7 +454,15 @@ export type AdminVendorProductsResponse = z.infer<typeof AdminVendorProductsResp
  * delivered through. `source` / `target` on a pair are its canonical A / B. One
  * order across both tables: name case-insensitively, then id.
  */
-export const AdminVendorIntegrationsQuerySchema = PageQuerySchema;
+/**
+ * `scope` (AECI-2315): `held` (the default) is the vendor-held rows the vendor owns, the
+ * list the admin retire and restore act from. `hideable` adds every live row, held or
+ * not, that touches one of the vendor's products: the value hide's record picker, which
+ * reaches integrations AECi holds.
+ */
+export const AdminVendorIntegrationsQuerySchema = PageQuerySchema.extend({
+  scope: z.enum(['held', 'hideable']).default('held'),
+});
 export type AdminVendorIntegrationsQuery = z.infer<typeof AdminVendorIntegrationsQuerySchema>;
 
 const AdminIntegrationEndpointSchema = z.object({

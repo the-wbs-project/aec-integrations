@@ -14,6 +14,7 @@ import {
   makeStateKey,
 } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import type { HttpRequest } from '@angular/common/http';
 import {
   ActivatedRouteSnapshot,
   Router,
@@ -27,6 +28,7 @@ import { TRADE_PUBLISH_MIN_PRODUCTS, type ProductListItem } from '@aeci/shared';
 import { ServerApiError, type ServerApiClient } from '../../server-api-client';
 import { createRequestContext, type AeciRequestContext } from '../../server/request-context';
 import type { TaxonomyTermDetail } from '../core/api/taxonomy';
+import { apiStateKey } from '../core/server-api-interceptor';
 import { MetaService } from '../core/meta.service';
 
 import {
@@ -43,6 +45,7 @@ function buildProduct(slug: string, id: string): ProductListItem {
     name: slug,
     logo_url: null,
     product_role: 'application',
+    connector_kind: null,
     vendor: {
       id: '00000000-0000-4000-8000-000000010001',
       slug: 'procore',
@@ -66,7 +69,6 @@ function buildTerm(overrides: Partial<TaxonomyTermDetail> = {}): TaxonomyTermDet
     description: 'Tools that coordinate construction projects.',
     display_order: 1,
     product_count: 2,
-    products: [],
     ...overrides,
   };
 }
@@ -75,6 +77,20 @@ function buildClient(
   request: (path: string, init?: RequestInit) => Promise<unknown>,
 ): ServerApiClient {
   return { request: vi.fn(request) as ServerApiClient['request'] };
+}
+
+/** A `/api/products` grid page, the shape the browse grid prefetches (AECI-746). */
+function gridPage(
+  data: ReadonlyArray<ProductListItem>,
+  page = 1,
+  total = data.length,
+): { data: ReadonlyArray<ProductListItem>; page: number; perPage: number; total: number } {
+  return { data, page, perPage: 24, total };
+}
+
+/** Answers the grid prefetch with `grid` and every other read with `term`. */
+function answerFor(path: string, term: unknown, grid: unknown): unknown {
+  return path.startsWith('/api/products') ? grid : term;
 }
 
 function buildRouteSnapshot(
@@ -105,11 +121,16 @@ function setup(opts: {
   /** Stub `Router` for the AECI-979 client redirect. Omitted by default: `Router` is
    *  `providedIn: 'root'`, so the resolver still finds a real one. */
   router?: Pick<Router, 'navigateByUrl'>;
+  /** What started the navigation, read through `Router.currentNavigation()`. Only
+   *  `'popstate'` matters: Back or Forward skips the AECI-2504 grid prefetch. */
+  trigger?: 'imperative' | 'popstate';
 }): {
   run: () => Promise<TaxonomyTermDetail | null>;
   transferState: TransferState;
   httpMock: HttpTestingController;
 } {
+  // One object for the whole run, as the router's own signal returns.
+  const navigation = opts.trigger ? { trigger: opts.trigger } : null;
   TestBed.configureTestingModule({
     providers: [
       { provide: PLATFORM_ID, useValue: opts.platform === 'server' ? 'server' : 'browser' },
@@ -117,7 +138,18 @@ function setup(opts: {
       { provide: RESPONSE_INIT, useValue: opts.responseInit ?? null },
       { provide: REQUEST, useValue: opts.request ?? null },
       { provide: MetaService, useValue: opts.meta ?? {} },
-      ...(opts.router ? [{ provide: Router, useValue: opts.router }] : []),
+      ...(opts.router || opts.trigger
+        ? [
+            {
+              provide: Router,
+              useValue: {
+                navigateByUrl: vi.fn(),
+                ...opts.router,
+                currentNavigation: () => navigation,
+              },
+            },
+          ]
+        : []),
       provideHttpClient(),
       provideHttpClientTesting(),
     ],
@@ -137,15 +169,14 @@ function setup(opts: {
 describe('categoryBrowseResolver — server path', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
-  it('fetches the term, sets browse meta, embeds product tags, stores in TransferState', async () => {
-    const term = buildTerm({
-      products: [
-        buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
-        buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
-      ],
-    });
+  it("fetches the term, sets browse meta, embeds the grid cards' tags, stores in TransferState", async () => {
+    const term = buildTerm();
+    const grid = gridPage([
+      buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
+      buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
+    ]);
     const setEntityMeta = vi.fn();
-    const ctx = createRequestContext(buildClient(async () => term));
+    const ctx = createRequestContext(buildClient(async (path) => answerFor(path, term, grid)));
     const responseInit = { status: 200 };
 
     const { run, transferState } = setup({
@@ -170,13 +201,148 @@ describe('categoryBrowseResolver — server path', () => {
       // (AECI-546); only trades can ever resolve it to `true`.
       noindex: false,
     });
+    // Both fixture products share one vendor: its tag is pushed once (AECI-2055).
     expect(ctx.embedded).toEqual([
       { type: 'product', slug: 'procore-platform' },
       { type: 'product', slug: 'autodesk-build' },
+      { type: 'vendor', slug: 'procore' },
     ]);
 
     const stateKeys = JSON.parse(transferState.toJson());
     expect(stateKeys['aeci.taxonomy-browse:category:project-management']).toEqual(term);
+  });
+
+  // AECI-2055 — a card shows its vendor's name, so a vendor rename must reach the page.
+  it('embeds one vendor tag per distinct vendor, and none for a product with no vendor', async () => {
+    const other = {
+      ...buildProduct('bluebeam-revu', '00000000-0000-4000-8000-000000020003'),
+      vendor: {
+        id: '00000000-0000-4000-8000-000000010002',
+        slug: 'bluebeam',
+        name: 'Bluebeam',
+        logo_url: null,
+      },
+    };
+    const orphan = {
+      ...buildProduct('no-vendor', '00000000-0000-4000-8000-000000020004'),
+      vendor: null,
+    };
+    const grid = gridPage([
+      buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
+      other,
+      orphan,
+      buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
+    ]);
+    const ctx = createRequestContext(
+      buildClient(async (path) => answerFor(path, buildTerm(), grid)),
+    );
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+    });
+
+    await run();
+
+    expect(ctx.embedded.filter((e) => e.type === 'product').map((e) => e.slug)).toEqual([
+      'procore-platform',
+      'bluebeam-revu',
+      'no-vendor',
+      'autodesk-build',
+    ]);
+    expect(ctx.embedded.filter((e) => e.type === 'vendor')).toEqual([
+      { type: 'vendor', slug: 'procore' },
+      { type: 'vendor', slug: 'bluebeam' },
+    ]);
+    expect(ctx.embedded.some((e) => e.type === 'vendor' && 'lead' in e)).toBe(false);
+  });
+
+  // AECI-2056 — a term page tags the cards it draws, not every product in the term.
+  // A term past about 520 products could not carry the whole list, so it went
+  // uncached (`CACHE_STRATEGY.md` §3 rule 11). The tag list is now one grid page
+  // long whatever the term's size. Since AECI-2334 the term response carries no
+  // product list, so the grid page is the only product source the resolver has.
+  it('tags only the grid page shown, however many products the term holds', async () => {
+    const shown = Array.from({ length: 24 }, (_, i) =>
+      buildProduct(
+        `term-product-${i + 24}`,
+        `00000000-0000-4000-8000-${String(i + 24).padStart(12, '0')}`,
+      ),
+    );
+    const term = buildTerm({ product_count: 600 });
+    const ctx = createRequestContext(
+      buildClient(async (path) => answerFor(path, term, gridPage(shown, 2, 600))),
+    );
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management?page=2'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+      queryParams: { page: '2' },
+    });
+
+    await run();
+
+    expect(ctx.embedded).toEqual([
+      ...shown.map((p) => ({ type: 'product', slug: p.slug })),
+      { type: 'vendor', slug: 'procore' },
+    ]);
+  });
+
+  it('tags no card when the grid prefetch failed, because the HTML draws none', async () => {
+    const term = buildTerm();
+    const ctx = createRequestContext(
+      buildClient(async (path) => {
+        if (path.startsWith('/api/products')) {
+          throw new ServerApiError({ status: 500, code: 'INTERNAL_ERROR', message: 'down' });
+        }
+        return term;
+      }),
+    );
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+    });
+
+    expect(await run()).toEqual(term);
+    expect(ctx.embedded).toEqual([]);
+  });
+
+  it('skips a malformed grid item rather than failing the page', async () => {
+    const ctx = createRequestContext(
+      buildClient(async (path) =>
+        answerFor(path, buildTerm(), {
+          data: [
+            null,
+            { slug: 42 },
+            buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
+          ],
+          page: 1,
+          perPage: 24,
+          total: 3,
+        }),
+      ),
+    );
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+    });
+
+    await run();
+
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'autodesk-build' },
+      { type: 'vendor', slug: 'procore' },
+    ]);
   });
 
   // AECI-803 — the browse grid is paginated, so page 2+ self-canonicalises rather
@@ -582,6 +748,7 @@ describe('browse resolvers — trade publication gate → noindex', () => {
 
     const promise = run();
     httpMock.expectOne('/api/trades/roofing').flush(term);
+    httpMock.expectOne(isGridRequest).flush(gridPage([]));
     await promise;
 
     expect(setEntityMeta).toHaveBeenCalledWith(expect.objectContaining({ noindex: true }));
@@ -639,6 +806,7 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     const req = httpMock.expectOne('/api/categories/project-management');
     expect(req.request.method).toBe('GET');
     req.flush(term);
+    httpMock.expectOne(isGridRequest).flush(gridPage([]));
     const result = await promise;
 
     expect(result).toEqual(term);
@@ -646,11 +814,52 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     expect(setEntityMeta).toHaveBeenCalledWith(expectedMeta);
   });
 
+  // AECI-2504: the grid's first page arrives with the term, so the page swaps in
+  // at full height. It goes into TransferState under the line the grid asks for.
+  it('fetches the grid with the term and stores it under its request line', async () => {
+    const grid = gridPage([buildProduct('procore', '00000000-0000-4000-8000-000000020001')]);
+    const { run, httpMock, transferState } = setup({
+      platform: 'browser',
+      ctx: createRequestContext({ request: vi.fn() } as unknown as ServerApiClient),
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+      trigger: 'imperative',
+    });
+
+    const promise = run();
+    httpMock.expectOne('/api/categories/project-management').flush(buildTerm());
+    const gridReq = httpMock.expectOne(isGridRequest);
+    expect(gridReq.request.urlWithParams).toContain('category_slug=project-management');
+    gridReq.flush(grid);
+    await promise;
+
+    const stored = transferState.get(
+      makeStateKey<unknown>(apiStateKey(gridReq.request.urlWithParams)),
+      null,
+    );
+    expect(stored).toEqual(grid);
+  });
+
+  it('skips the grid on Back or Forward, where the listing history restores it', async () => {
+    const { run, httpMock } = setup({
+      platform: 'browser',
+      ctx: createRequestContext({ request: vi.fn() } as unknown as ServerApiClient),
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+      trigger: 'popstate',
+    });
+
+    const promise = run();
+    httpMock.expectOne('/api/categories/project-management').flush(buildTerm());
+    await promise;
+    httpMock.expectNone(isGridRequest);
+  });
+
   it('renders not-found (setNotFoundMeta, null) on a NOT_FOUND client fetch', async () => {
     const setEntityMeta = vi.fn();
     const setNotFoundMeta = vi.fn();
 
-    const { run, httpMock } = setup({
+    const { run, httpMock, transferState } = setup({
       platform: 'browser',
       ctx: createRequestContext({ request: vi.fn() } as unknown as ServerApiClient),
       request: new Request('https://aecintegrations.com/categories/missing'),
@@ -665,6 +874,8 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
         { error: { code: 'NOT_FOUND', message: 'missing' } },
         { status: 404, statusText: 'Not Found' },
       );
+    const gridReq = httpMock.expectOne(isGridRequest);
+    gridReq.flush(gridPage([]));
     // AECI-979: the resolver asks the retired-slug map before the not-found panel.
     // Answer "no mapping", the ordinary case.
     await settle();
@@ -677,6 +888,10 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     const result = await promise;
 
     expect(result).toBeNull();
+    // AECI-2504: a missing term stores no grid, as on the server.
+    expect(
+      transferState.hasKey(makeStateKey<unknown>(apiStateKey(gridReq.request.urlWithParams))),
+    ).toBe(false);
     expect(setNotFoundMeta).toHaveBeenCalledWith({
       kind: 'category',
       slug: 'missing',
@@ -685,6 +900,9 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     expect(setEntityMeta).not.toHaveBeenCalled();
   });
 });
+
+/** The browse grid's first-page request (AECI-2504 fetches it on a client navigation). */
+const isGridRequest = (req: HttpRequest<unknown>) => req.url.startsWith('/api/products');
 
 /** Let the resolver's pending awaits run, so its next HTTP request is issued. */
 async function settle(): Promise<void> {
@@ -873,6 +1091,7 @@ describe('browse resolvers — retired-slug 301 (AECI-979)', () => {
         { error: { code: 'NOT_FOUND', message: 'missing' } },
         { status: 404, statusText: 'Not Found' },
       );
+    httpMock.expectOne(isGridRequest).flush(gridPage([]));
     await settle();
     httpMock
       .expectOne('/api/slug-redirects/category/old')

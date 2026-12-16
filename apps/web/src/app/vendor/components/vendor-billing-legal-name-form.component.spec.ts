@@ -79,7 +79,7 @@ describe('VendorBillingLegalNameForm', () => {
     const unset = el(render(null)).textContent;
     expect(unset).toContain('Not set');
     expect(unset).toContain(
-      "Your company's full legal name. We record it when an owner accepts the Managed plan agreement.",
+      "Your company's full legal name. We record it when an owner accepts the Managed Plan Agreement.",
     );
   });
 
@@ -133,5 +133,19 @@ describe('VendorBillingLegalNameForm', () => {
     expect(el(fixture).querySelector('[role="alert"]')?.textContent?.trim()).toBe(copy);
     expect(el(fixture).querySelector('form')).not.toBeNull();
     expect(getBilling).not.toHaveBeenCalled();
+  });
+
+  it('closes on Escape, as Cancel does, and returns focus to the Change button (AECI-2133)', async () => {
+    const fixture = render(null);
+    const input = openForm(fixture);
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(el(fixture).querySelector('form')).toBeNull();
+    expect(document.activeElement).toBe(el(fixture).querySelector('button'));
+    expect(setLegalName).not.toHaveBeenCalled();
   });
 });

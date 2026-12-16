@@ -38,7 +38,7 @@
 #        nothing in Supabase: auth is the single shared project (ADR 0017).
 #      - Deploys API FIRST, then SSR (so any brief mismatch lands API-ahead-of-SSR);
 #        both `wrangler deploy` lines pass `--var COMMIT_SHA --var DEPLOYED_AT`
-#        per CLAUDE.md non-negotiable, then pushes the Worker runtime secrets.
+#        per AGENTS.md non-negotiable, then pushes the Worker runtime secrets.
 #      - Polls `www.aecintegrations.com` — the canonical served host — until BOTH
 #        Workers report the chosen SHA AND `/api/health` is `db:ok`. The smoke
 #        step still passes the `aeci-gh-actions`
@@ -255,6 +255,10 @@ jobs:
           # AECI-1236 URL Inspection key. Recommended, not required: without it the
           # daily run skips and emits aeci.gsc_inspect.run{outcome:skipped}.
           GSC_SA_KEY_JSON_PRODUCTION: ${{ secrets.GSC_SA_KEY_JSON_PRODUCTION }}
+          # AECI-821 Bing Webmaster Tools key. Recommended, not required: without it
+          # the search ingest's Bing lane skips and emits
+          # aeci.search_ingest.run{engine:bing,outcome:skipped}.
+          BWT_API_KEY_PRODUCTION: ${{ secrets.BWT_API_KEY_PRODUCTION }}
           PEERINGDB_API_KEY: ${{ secrets.PEERINGDB_API_KEY }}
           # AECI-851: the Phase 6 form→Linear pipeline. Single shared (un-suffixed)
           # keys — one Linear workspace/board backs the integration, and only
@@ -313,7 +317,7 @@ jobs:
           # It gates the IndexNow runner's internal routes, which fail CLOSED (401),
           # and the runner going red plus the missing aeci.indexnow.batch heartbeat
           # make its absence loud. It must never block a promote.
-          RECOMMENDED_SECRETS: 'ADMIN_PURGE_TOKEN CF_ZONE_ID SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ANTHROPIC_API_KEY_PRODUCTION RESEND_API_KEY INDEXNOW_KEY_PRODUCTION INDEXNOW_RUNNER_TOKEN_PRODUCTION CF_ANALYTICS_API_TOKEN PEERINGDB_API_KEY LINEAR_WEBHOOK_SIGNING_SECRET GSC_SA_KEY_JSON_PRODUCTION STRIPE_SECRET_KEY_PRODUCTION STRIPE_WEBHOOK_SECRET_PRODUCTION'
+          RECOMMENDED_SECRETS: 'ADMIN_PURGE_TOKEN CF_ZONE_ID SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ANTHROPIC_API_KEY_PRODUCTION RESEND_API_KEY INDEXNOW_KEY_PRODUCTION INDEXNOW_RUNNER_TOKEN_PRODUCTION CF_ANALYTICS_API_TOKEN PEERINGDB_API_KEY LINEAR_WEBHOOK_SIGNING_SECRET GSC_SA_KEY_JSON_PRODUCTION BWT_API_KEY_PRODUCTION STRIPE_SECRET_KEY_PRODUCTION STRIPE_WEBHOOK_SECRET_PRODUCTION'
         run: bash scripts/require-secrets.sh
 
       # -----------------------------------------------------------------------
@@ -458,12 +462,22 @@ jobs:
           # WC-5 (AECI-319): cross-Worker cache-purge queue. Producer = API Worker;
           # consumer = SSR Worker (both deploy below), so it must exist first.
           create_queue aeci-cache-purge-production
+          # AECI-2053: the cache-purge consumer's dead-letter queue. A purge that still
+          # fails after its retries lands here. Nothing consumes it.
+          create_queue aeci-cache-purge-dlq-production
           # AECI-1418: the ownership message to the review app. Producer AND
           # consumer = API Worker.
           create_queue aeci-ownership-sync-production
+          # AECI-2260: page-view ingest and its dead-letter queue. Producer AND
+          # consumer = API Worker.
+          create_queue aeci-page-view-ingest-production
+          create_queue aeci-page-view-ingest-dlq-production
           # AECI-1620: the change notice for a published legal version. Producer AND
           # consumer = API Worker.
           create_queue aeci-legal-notice-production
+          # AECI-1060: the weekly outbound dead-link check, with its dead-letter queue.
+          create_queue aeci-link-check-production
+          create_queue aeci-link-check-dlq-production
 
       # ADR 0016 / AECI-256: apply the app database's D1 schema to the production D1
       # (aeci-app-production) and reconcile the taxonomy reference data BEFORE the API
@@ -760,6 +774,25 @@ jobs:
           fi
           printf '%s' "$GSC_SA_KEY_JSON_VALUE" \
             | pnpm exec wrangler secret put GSC_SA_KEY_JSON --env production
+
+      # AECI-821: push the Bing Webmaster Tools API key for the Bing lane of the weekly
+      # search ingest. RECOMMENDED, not required, and production ONLY. Without the key
+      # the lane skips with aeci.search_ingest.run{engine:bing,outcome:skipped}, so its
+      # absence is visible. The lane also needs the BWT_SITE_URL var in wrangler.jsonc.
+      - name: Push BWT_API_KEY to API Worker (production)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BWT_API_KEY_VALUE: ${{ secrets.BWT_API_KEY_PRODUCTION }}
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          if [ -z "$BWT_API_KEY_VALUE" ]; then
+            echo "::warning::BWT_API_KEY_PRODUCTION not set, skipping push. The weekly search ingest's Bing lane will skip, and no Bing figures reach metrics_daily."
+            exit 0
+          fi
+          printf '%s' "$BWT_API_KEY_VALUE" \
+            | pnpm exec wrangler secret put BWT_API_KEY --env production
 
       # AECI-530: push the Supabase GoTrue service-role key to the prod API Worker so
       # the split-identity seams (lib/supabase-admin.ts — the register in
@@ -1290,6 +1323,7 @@ jobs:
             echo "### 2. App DB restore — Cloudflare D1 time-travel (OPERATOR-RUN; DB is forward-only, NOT auto-restored; see CICD_PLAN.md §6.2)"
             echo "> The app DB is Cloudflare D1 (\`aeci-app-production\`), which keeps **30 days** of time-travel history — a bad migration is reverted by restoring to a bookmark/timestamp just BEFORE this promote ran, with no pre-promote dump needed."
             echo "> WARNING: this DISCARDS every write since that point. Only run if abandoning this promote entirely. **Auth lives in the single shared Supabase project (ADR 0017) and is NOT touched by the promote — do not restore it here.**"
+            echo "> BEFORE restoring: list the deletions to replay, per docs/runbooks/legal.md \"After a D1 Time Travel restore: re-run recorded deletions\" (AECI-2220). A restore brings deleted software lists back."
             echo '```bash'
             echo "cd apps/api"
             echo "# 1) Find a restore point just before the promote (prints the current bookmark + 30-day window):"

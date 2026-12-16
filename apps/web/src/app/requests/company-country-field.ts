@@ -18,12 +18,13 @@ import { FIELD_ERROR_CLASS } from '../shared/form-field/form-field-classes';
  *
  * Presentational over the host form's field: the host owns the model and the schema.
  * The error shows once the field is touched. The trigger's id is `{idPrefix}-trigger`,
- * which the host focuses when Continue finds the field empty.
+ * which the host focuses when Continue finds the field empty. The error is not
+ * `role="alert"` (AECI-1859): the trigger's `aria-describedby` reads it on that focus.
  */
 @Component({
   selector: 'aec-company-country-field',
   imports: [AecSelect],
-  host: { class: 'block space-y-1.5' },
+  host: { class: 'block space-y-2' },
   template: `
     <aec-select
       class="block"
@@ -40,12 +41,7 @@ import { FIELD_ERROR_CLASS } from '../shared/form-field/form-field-classes';
       (changed)="choose($event)"
     />
     @if (showError()) {
-      <p
-        [id]="idPrefix() + '-error'"
-        [class]="errorClass"
-        role="alert"
-        i18n="@@requests.listing.country.error"
-      >
+      <p [id]="idPrefix() + '-error'" [class]="errorClass" i18n="@@requests.listing.country.error">
         Choose the company's country.
       </p>
     }

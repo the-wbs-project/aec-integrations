@@ -1,0 +1,155 @@
+# AEC Integrations — the dated record of every CI axe run (AECI-1682).
+#
+# WHY. Counsel (Q40) asked for dated records of every axe run. CI results were
+#   only Actions artifacts, which GitHub deletes after 7 to 30 days. This
+#   workflow writes one line per run attempt to `axe-run-records.jsonl` on the
+#   `axe-records` branch, where git history keeps it. docs/runbooks/legal.md
+#   (demand letter) and docs/TESTING_STRATEGY.md §8.5 say how to read it.
+#
+# WHEN. On completion of every `deploy` run (PR and post-merge, forks included)
+#   and every `a11y-nightly` run (schedule and manual), each attempt. A run whose
+#   axe job never started (docs-only, lite lane, the nightly's quiet-main skip)
+#   writes nothing. A cancelled run that started axe is recorded as `cancelled`
+#   with what it measured.
+#
+# WHY A SEPARATE BRANCH. `main` requires three status checks, so a GITHUB_TOKEN
+#   push to it is rejected, and a record commit on `main` would also move the
+#   commit the nightly measures. `axe-records` is unprotected and holds only the
+#   record. If a ruleset ever covers every branch, exempt `axe-records` or this
+#   job goes red; it never fails silently.
+#
+# WHY `workflow_run`. It runs this file from `main` with a write token even when
+#   the measured run was a fork PR, whose own token is read-only. The measured
+#   run's artifacts are untrusted data: scripts/axe-run-record.mjs only parses
+#   and re-serialises them. No event value reaches a run block except through
+#   `env:`; a fork's branch name is attacker-chosen text.
+#
+# NO CONCURRENCY GROUP, deliberately. GitHub keeps one pending job per group and
+#   cancels the older pending one, which would drop a record. Parallel recorders
+#   instead retry the push: each try refetches the branch and re-appends, and the
+#   script skips an attempt that is already recorded.
+
+name: axe-record
+
+on:
+  workflow_run:
+    workflows: [deploy, a11y-nightly]
+    types: [completed]
+
+permissions: {}
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  record:
+    name: Record the axe run
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      # Push to `axe-records`.
+      contents: write
+      # Read the measured run's jobs list and download its artifacts.
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+      WORKFLOW: ${{ github.event.workflow_run.name }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      PR_NUMBERS: ${{ join(github.event.workflow_run.pull_requests.*.number, ',') }}
+      HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+    steps:
+      # Pinned to full commit SHAs: this job holds a write-capable token. The
+      # checkout is `main` (the workflow_run default), never the measured ref.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Resolve the source
+        id: source
+        run: |
+          case "$WORKFLOW" in
+            deploy)
+              echo "source=deploy-e2e" >> "$GITHUB_OUTPUT"
+              echo "names=^e2e-axe-[0-9]+-[0-9]+$" >> "$GITHUB_OUTPUT" ;;
+            a11y-nightly)
+              echo "source=a11y-nightly" >> "$GITHUB_OUTPUT"
+              echo "names=^a11y-nightly-summary-[0-9]+$" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::unexpected workflow"
+              exit 1 ;;
+          esac
+      - name: Fetch the measured attempt's jobs
+        run: |
+          gh api --paginate --slurp \
+            "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            > "$RUNNER_TEMP/jobs.json"
+      # Every attempt's summaries, one directory per artifact. The script takes
+      # each runner job's summary from the attempt that job ran in. No matching
+      # artifact is a normal answer (the line then lists the missing jobs). Any
+      # listing or download error fails the job before a line is written, so a
+      # re-run of this workflow can still record the attempt in full.
+      #
+      # Only names matching the strict pattern are fetched. A fork PR runs its
+      # own copy of deploy.yml and can upload any artifact name, so a name is
+      # never used as a path until it matches.
+      - name: Fetch the measured run's axe summaries
+        env:
+          NAMES: ${{ steps.source.outputs.names }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired | not) | .name' > "$RUNNER_TEMP/artifact-names.txt"
+          { grep -E "$NAMES" "$RUNNER_TEMP/artifact-names.txt" || true; } | sort -u > "$RUNNER_TEMP/wanted.txt"
+          echo "Matching artifacts: $(wc -l < "$RUNNER_TEMP/wanted.txt")"
+          while IFS= read -r name; do
+            gh run download "$RUN_ID" --repo "$REPO" --name "$name" --dir "$RUNNER_TEMP/artifacts/$name"
+          done < "$RUNNER_TEMP/wanted.txt"
+      - name: Append, commit and push the record
+        env:
+          SOURCE: ${{ steps.source.outputs.source }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          records="$RUNNER_TEMP/records"
+          for try in 1 2 3 4 5 6 7 8 9 10; do
+            git worktree remove --force "$records" 2>/dev/null || true
+            git branch -D axe-records 2>/dev/null || true
+            if git ls-remote --exit-code --heads origin axe-records > /dev/null; then
+              git fetch --no-tags origin axe-records
+              git worktree add -b axe-records "$records" FETCH_HEAD
+            else
+              # First record ever: an orphan branch holding only the record.
+              git worktree add --orphan -b axe-records "$records"
+              printf '%s\n' \
+                '# Axe run records (AECI-1682)' '' \
+                'One JSON line per CI axe run attempt, appended by `.github/workflows/axe-record.yml`' \
+                'through `scripts/axe-run-record.mjs` on `main`. Never edit or rewrite this branch.' \
+                'How to read it: `docs/TESTING_STRATEGY.md` §8.5 on `main`.' > "$records/README.md"
+            fi
+            node scripts/axe-run-record.mjs record --source "$SOURCE" \
+              --jobs "$RUNNER_TEMP/jobs.json" --artifacts "$RUNNER_TEMP/artifacts" \
+              --file "$records/axe-run-records.jsonl"
+            git -C "$records" add -A
+            if git -C "$records" diff --cached --quiet; then
+              echo "Nothing new to record."
+              exit 0
+            fi
+            git -C "$records" commit -q -m "record axe run $RUN_ID attempt $RUN_ATTEMPT ($SOURCE)"
+            if git -C "$records" push origin HEAD:refs/heads/axe-records; then
+              echo "Record pushed."
+              exit 0
+            fi
+            echo "::warning::push rejected, retrying (try $try)"
+            sleep $(( try * 3 + RANDOM % 7 ))
+          done
+          echo "::error::could not push the axe record after 10 tries"
+          exit 1

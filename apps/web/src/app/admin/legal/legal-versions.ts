@@ -25,6 +25,7 @@ import {
   isLegalPolicyDocument,
   isLegalReaderDocument,
   legalDocumentAlwaysMaterial,
+  legalDocumentAlwaysRequiresAcceptance,
   legalDocumentMayBeExpedited,
   legalVersionPagePath,
   type AdminLegalUpcomingEntry,
@@ -39,6 +40,13 @@ import { AecSelect, type AecSelectOption } from '../../shared/aec-select/aec-sel
 import { AdminLegalAcceptanceStatus } from './legal-acceptance-status';
 import { AdminLitigationHolds } from './litigation-holds';
 import { AdminLegalApi } from './admin-legal-api';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import { AecButton } from '../../shared/button/button';
+import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
+import { FIELD_LABEL_CLASS } from '../../shared/form-field/form-field-classes';
+import { CONSOLE_LABEL_CLASS } from '../console/console-table';
+import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
+import { LEGAL_CLASSES } from './legal-classes';
 
 /** A Yes/No answer. `null` until the operator picks one: neither question has a default. */
 export type Answer = 'yes' | 'no' | null;
@@ -173,8 +181,9 @@ export function humanBytes(bytes: number): string {
  * `LEGAL_READER_UPCOMING_VERSIONS`. An unpublished card holds the form: two Yes/No
  * questions with no default, the summary lines and, for the Vendor Terms only, the
  * expedited reason. The Privacy Policy card asks only the first question: the API refuses
- * `requires_acceptance` for it. A Terms of Service or Privacy Policy notice goes to
- * accounts, so its counts say "accounts" where an agreement's say "companies". Publish stays off until both questions are answered
+ * `requires_acceptance` for it. The Managed Plan Agreement card asks neither (AECI-2431,
+ * ruling 91): every version is material and needs acceptance, so it says so and sends both.
+ * A Terms of Service or Privacy Policy notice goes to accounts, so its counts say "accounts" where an agreement's say "companies". Publish stays off until both questions are answered
  * and the summary is valid. "Needs acceptance: Yes" can only be picked once "material"
  * is Yes. A published card shows what was recorded. The effective date is read-only: it
  * comes from the upcoming map. The text itself is not edited here.
@@ -197,6 +206,8 @@ export function humanBytes(bytes: number): string {
 @Component({
   selector: 'aec-admin-legal-versions',
   imports: [
+    AecButton,
+    AecFormSubmit,
     AdminLegalAcceptanceStatus,
     AdminLitigationHolds,
     AecSelect,
@@ -204,6 +215,7 @@ export function humanBytes(bytes: number): string {
     BrnDialogContent,
     BrnDialogDescription,
     BrnDialogTitle,
+    Chip,
     DatePipe,
     RouterLink,
   ],
@@ -212,6 +224,17 @@ export function humanBytes(bytes: number): string {
 export class AdminLegalVersions {
   private readonly api = inject(AdminLegalApi);
   private readonly injector = inject(Injector);
+
+  protected readonly c = LEGAL_CLASSES;
+  /** A field's label or a radio group's legend: the Label role. */
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  /** A term in a card's facts, and a small label over a list. */
+  protected readonly dtClass = CONSOLE_LABEL_CLASS;
+  protected readonly smallLabelClass = CONSOLE_LABEL_CLASS;
+  /** The card's state chip. The words carry the state; the tone never decides anything. */
+  protected readonly tone = (
+    key: Extract<AdminStatusKey, 'published' | 'notPublished'>,
+  ): ConsoleChipTone => adminStatusTone(key);
 
   protected readonly data = signal<AdminLegalVersionsResponse | null>(null);
   protected readonly loading = signal(true);
@@ -438,9 +461,14 @@ export class AdminLegalVersions {
         document: entry.document,
         version: entry.version,
         material: this.materialOf(entry.document) === 'yes',
-        requires_acceptance: this.asksAcceptance(entry.document) && d.acceptance === 'yes',
+        requires_acceptance:
+          this.alwaysNeedsAcceptance(entry.document) ||
+          (this.asksAcceptance(entry.document) && d.acceptance === 'yes'),
         summary: summaryBullets(d.summary),
-        ...(this.mayExpedite(entry.document) ? { expedited_reason: d.expedited } : {}),
+        // AECI-2478: a first version is never expedited, so its publish sends no reason.
+        ...(this.mayExpedite(entry.document) && !entry.first_version
+          ? { expedited_reason: d.expedited }
+          : {}),
       });
       this.focusAfterClose = entry.document;
       const title = this.documentTitle(entry.document);
@@ -475,7 +503,7 @@ export class AdminLegalVersions {
       case 'vendor_terms':
         return $localize`:@@admin.legal.doc.vendorTerms:Vendor Terms`;
       case 'managed_plan':
-        return $localize`:@@admin.legal.doc.managedPlan:Managed plan agreement`;
+        return $localize`:@@admin.legal.doc.managedPlan:Managed Plan Agreement`;
       // AECI-1637: the reader documents publish here too.
       case 'terms':
         return $localize`:@@admin.legal.doc.terms:Terms of Service`;
@@ -507,10 +535,19 @@ export class AdminLegalVersions {
     return isLegalReaderDocument(document);
   }
 
-  /** The acceptance question applies to every document but the Privacy Policy (ruling 4)
-   *  and the two policies (AECI-1969), which no one is asked to accept. */
+  /** The acceptance question applies to the Vendor Terms and the Terms of Service only. The
+   *  Privacy Policy (ruling 4) and the two policies (AECI-1969) are never accepted, and every
+   *  Managed Plan Agreement version needs acceptance (AECI-2431, ruling 91). */
   protected asksAcceptance(document: LegalPublishableDocument): boolean {
-    return document !== 'privacy' && !this.isPolicy(document);
+    return (
+      document !== 'privacy' && !this.isPolicy(document) && !this.alwaysNeedsAcceptance(document)
+    );
+  }
+
+  /** Every version needs acceptance, so the card says so instead of asking: the Managed Plan
+   *  Agreement (AECI-2431, ruling 91). */
+  protected alwaysNeedsAcceptance(document: LegalPublishableDocument): boolean {
+    return legalDocumentAlwaysRequiresAcceptance(document);
   }
 
   /** A Listing Accuracy Policy or Review Guidelines card (AECI-1969, ruling 54). */
@@ -625,7 +662,7 @@ function messageForError(err: unknown): string {
       case 'LEGAL_NOTICE_WINDOW':
         return errorDetail(err, 'reason') === 'passed'
           ? $localize`:@@admin.legal.error.windowPassed:This version's effective date has already passed. Move the effective date in the repository and deploy again. An expedited reason does not help.`
-          : $localize`:@@admin.legal.error.window:This version takes effect less than 30 days from now. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.`;
+          : $localize`:@@admin.legal.error.window:This version takes effect less than 30 days from now, and it is not the document's first version. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.`;
       case 'LEGAL_PDF_MISSING':
         return $localize`:@@admin.legal.error.pdf:No valid PDF is stored for this version. Run the legal PDF workflow for it, then publish again.`;
       case 'LEGAL_NOTICE_NOT_MATERIAL':

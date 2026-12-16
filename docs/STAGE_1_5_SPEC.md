@@ -59,7 +59,7 @@ Every Stage 1.5 issue opens with `**Spec section:** §X.Y (docs/STAGE_1_5_SPEC.m
 | §9                  | AECI-298                                                  | Search / SEO / Algolia follow-through                                                                                                                     |
 | §11                 | AECI-339                                                  | Addendum A — search-intent pair indexing (this addendum)                                                                                                  |
 | §11.2               | AECI-340                                                  | Dual-orientation indexable pair pages                                                                                                                     |
-| §11.3               | AECI-341                                                  | Context-specific suggestions module                                                                                                                       |
+| §11.3               | AECI-341                                                  | Closest matches                                                                                                                                           |
 | §11.4               | AECI-342                                                  | "Meaningful no" pair pages — scoring / template / tiered indexing                                                                                         |
 | §11.5               | AECI-343                                                  | Per-pair "report a missing integration" CTA                                                                                                               |
 | §11.6               | AECI-344                                                  | GSC measurement loop — gate + quarterly tier review                                                                                                       |
@@ -73,6 +73,7 @@ Every Stage 1.5 issue opens with `**Spec section:** §X.Y (docs/STAGE_1_5_SPEC.m
 | §13.5               | AECI-721, AECI-789, AECI-1010                             | Count invariants — §12.5 resolved as B; the lockstep (26 expressions plus four exclusions since AECI-1010, asserted as `LOCKSTEP_SITES`)                  |
 | §13.6               | AECI-707                                                  | Connector / hybrid role-varied product-detail template                                                                                                    |
 | §13.7               | AECI-715 / AECI-716 (first bullet: **AECI-892** _(done)_) | Connector coverage surface + reachable-lane publication boundary; AECI-892 shipped the endpoint reach line only                                           |
+| §14                 | AECI-2341 (epic AECI-2340)                                | Addendum D: product relations (`extension` / `module` / `member`) and the "Through {platform}" lane. §14.16 maps the build issues                         |
 
 Prototypes (AECI-289) gate §7/§8 — build the production pair page and claim rendering **against the approved I3 prototype**. The §11 rows are **post-launch Addendum A** work (project "Pair-Page Search Intent (pSEO)"), not part of the original 1.5 critical path.
 
@@ -89,7 +90,7 @@ The Review-app lane (290 → 292 → 295/296) and the OPS re-curation (299) run 
 
 ## 2. `data_object` vocabulary
 
-The `data_object` controlled vocabulary is **frozen** and lives in **`docs/DATA_OBJECT_VOCABULARY.md`** (with a generated machine-readable mirror, `docs/data-object-vocabulary.json`). **That document is the source of truth — this spec references it and does not duplicate the 27-term table** (one source of truth; the table drifts the moment it is copied).
+The `data_object` controlled vocabulary is **frozen** and lives in **`docs/DATA_OBJECT_VOCABULARY.md`** (with a generated machine-readable mirror, `docs/data-object-vocabulary.json`). **That document is the source of truth — this spec references it and does not duplicate the 33-term table** (one source of truth; the table drifts the moment it is copied).
 
 A `data_object` is the **noun that flows between two integrated products** — the _what_ of an integration (RFIs, Budgets, Models…). It is the load-bearing middle term of claim identity (§3.1). The vocabulary mirrors the existing taxonomy vocabularies (`taxonomy_categories` / `taxonomy_audiences` / `taxonomy_phases`) in shape — `slug` / `name` / `description` / `display_order` — and adds one field, **`aliases`**.
 
@@ -189,11 +190,15 @@ So a claim stored `a_to_b` reads as **"outbound"** on product A's pair page and 
 >
 > **One spelling survives, and only outside this section.** `one-way | bidirectional` is now a
 > **context-free presentation** vocabulary, used where a list has no context product to frame an
-> arrow against — the home page's recent-integrations tile, the Algolia `direction` facet, and the
-> `?direction=` filter on `GET /api/integrations`. `presentedDirection()` in `integration-context.ts`
-> is the only bridge to it and is deliberately lossy. So there are now **three** representations,
-> not two: **stored** (`a_to_b`…), **context-relative** (`outbound`…), and **context-free**
-> (`one-way`…). Keep all three distinct.
+> arrow against — the Algolia `direction` facet, and the `?direction=` filter on
+> `GET /api/integrations` until AECI-2394 retired that list (2026-12-07). `presentedDirection()` in `integration-context.ts` is the only bridge to
+> it and is deliberately lossy. So there are now **three** representations, not two: **stored**
+> (`a_to_b`…), **context-relative** (`outbound`…), and **context-free** (`one-way`…). Keep all
+> three distinct. Because the Algolia record keeps only the context-free spelling, its endpoint
+> order carries the flow: on a `one-way` record `source` is the sender, for both row kinds
+> (AECI-1939, `SEARCH_RANKING.md` §3.3). A card with no context product names both products
+> instead of printing "One-way": `pairFlowSentence()` (`products/pair-direction-labels.ts`) says
+> "{A} sends to {B}" or "{A} and {B} sync both ways".
 
 ### 3.3 Attestation shape
 
@@ -461,8 +466,10 @@ The pair page is **Layer A**: it ships first, needs **no** claim data, and deliv
     `text-3xl` between the two logos — the same character `directionGlyph('both')` emits into a
     bidirectional mechanism's lane, and louder than it. Two meanings, one character, one page. `+`
     was rejected as the replacement because `DESIGN.md` already spends it on the version-diff
-    `added` marker.
-  - **The mechanism card `h2` never carries a directional pair title.** `mechanism_name` on
+    `added` marker. **AECI-1798 (mock-up 12):** the rail is now the hero diagram, two white cards
+    joined by a Clay ribbon. The ribbon is still not a glyph. Its badge repeats the data h2's count
+    in words and carries no arrow, because the hero states no direction.
+  - **The mechanism card heading never carries a directional pair title.** `mechanism_name` on
     `ProductPairMechanism` is the _mechanism's own label_, resolved by `toMechanismHeading`
     (`apps/api/src/lib/drizzle-helpers.ts`): `integrations.mechanism_name` first, falling back to
     `integrations.name` **only when that name carries no directional glyph**, else `null` (the
@@ -480,7 +487,7 @@ The pair page is **Layer A**: it ships first, needs **no** claim data, and deliv
 
 - **`defaultIntegrationContext(a, b)`** in `packages/shared` (e.g. `packages/shared/src/integration-context.ts`) — given two product slugs, returns the canonical **context product** for the default pair URL: the **alphabetically-first slug** is the context. Deterministic, pure, shared by SSR and the 301.
 - **Nested route:** `/products/:contextSlug/integrations/:otherSlug`. The page resolves the two products, finds **all** integration rows between them (either source/target orientation), and renders one consolidated view. Multiple mechanisms → multiple rows on one page (§3.1), not multiple pages.
-- **Per-mechanism direction (Layer A).** Each mechanism card shows a context-relative arrow. In Layer A this is the **integration row's own** stored direction translated to the context product's frame. **Amended 2026-09-14 by AECI-921:** that used to be a _second_ translation — the row stored `one-way`/`bidirectional` and this sentence said it was "_not_ the claim-level `a_to_b`/`b_to_a`/`both` translation of §3.2". It is now exactly that translation, because the row stores exactly that vocabulary; `a_to_b` reads `outbound` when the context product is the row's `source`, `b_to_a` is the mirror, `both` reads `both`. Both translations live in the same pure `packages/shared` helper module (`integration-context.ts`: `defaultIntegrationContext` + `integrationDirectionForContext`). The **product-detail page** (`/products/:slug`) — the entry point into the pair pages — lists a product's integrations as a **column-aligned table** (partner · connection, with direction on a meta line under the partner name — **amended 2026-09-10 by AECI-853**, which superseded the original "direction · partner · connection; direction leads the row so the relationship reads at a glance"; §13.3a carries the reasoning) rather than a card stack, one row per integration, the whole row clickable through to the pair page with the _other_ product linked separately. **Amended 2026-10-08:** the row is no longer a stretched `absolute inset-0` overlay link. Safari before 27 computes `position: relative` on a `<tr>` as `static`, so every row's overlay covered the whole viewport and a click near the page title opened a random integration. The pair-page link is now the row's trailing chevron, a real `<a>` with its own accessible name, and a click elsewhere on the row is forwarded to it (`apps/web/src/app/shared/row-link/row-link-click.ts`). The vendor page's products table (`VendorProductRow`) uses the same pattern. Its **direction** readout is the **effective, claims-aware** context-relative direction, `effectiveContextDirection` (`integration-context.ts`): it prefers the aggregate of the mechanism's `data_object` claim directions — the richer signal the pair page surfaces, where any `both` (or an opposing `a_to_b`+`b_to_a` pair) reads `both` — and falls back to the row's own stored `a_to_b`/`b_to_a`/`both` (AECI-921), both framed to this product and now in the same vocabulary, so the aggregate and the fallback can no longer disagree about what an endpoint ordering means; `null` (em-dash) only when there is **neither** a claim nor a stored direction. It is **precomputed server-side** and carried on `ProductDetail.integrations_as_*[]` as `context_direction` (the `ProductIntegrationItem` shape — see `API_CONTRACTS.md`), so the table renders it verbatim and can **never contradict** the pair page (which, once a mechanism has claims, shows those claim lanes and hides its own bare Layer-A arrow). **This supersedes** the earlier "Direction = the row's stored direction, translated" framing: that promise that the two surfaces couldn't drift did **not** hold when a mechanism's stored `direction` was null while its claims flowed both ways (the reported bug — the table showed "–" while the pair page said "Syncs both ways"). The endpoint (`GET /api/products/:slug/integrations/:otherSlug`) returns `{ context_product, other_product, mechanisms[], sync_headline }`; `context_product`/`other_product` hydrate as `ProductListItem`, and `sync_headline` is `{ total: 0, confirmed: 0 }` until claims land (§8). An empty pair (both products exist, no integration between them) is a **200** with `mechanisms: []`; the page renders but is `noindex`. **One exception since AECI-953 (§7.2a):** an empty pair whose edges were re-pointed onto another product answers `moved_to` and **301s** to the pair that now holds them.
+- **Per-mechanism direction (Layer A).** Each mechanism card shows a context-relative arrow. In Layer A this is the **integration row's own** stored direction translated to the context product's frame. **Amended 2026-09-14 by AECI-921:** that used to be a _second_ translation — the row stored `one-way`/`bidirectional` and this sentence said it was "_not_ the claim-level `a_to_b`/`b_to_a`/`both` translation of §3.2". It is now exactly that translation, because the row stores exactly that vocabulary; `a_to_b` reads `outbound` when the context product is the row's `source`, `b_to_a` is the mirror, `both` reads `both`. Both translations live in the same pure `packages/shared` helper module (`integration-context.ts`: `defaultIntegrationContext` + `integrationDirectionForContext`). The **product-detail page** (`/products/:slug`) — the entry point into the pair pages — lists a product's integrations as a **column-aligned table** (partner · connection, with direction on a meta line under the partner name — **amended 2026-09-10 by AECI-853**, which superseded the original "direction · partner · connection; direction leads the row so the relationship reads at a glance"; §13.3a carries the reasoning) rather than a card stack, one row per integration, the whole row clickable through to the pair page with the _other_ product linked separately. **Amended 2026-10-08:** the row is no longer a stretched `absolute inset-0` overlay link. Safari before 27 computes `position: relative` on a `<tr>` as `static`, so every row's overlay covered the whole viewport and a click near the page title opened a random integration. The pair-page link is now the row's trailing chevron, a real `<a>` with its own accessible name, and a click elsewhere on the row is forwarded to it (`apps/web/src/app/shared/row-link/row-link-click.ts`). The vendor page's products table (`VendorProductRow`) uses the same pattern. Its **direction** readout is the **effective, claims-aware** context-relative direction, `effectiveContextDirection` (`integration-context.ts`): it prefers the aggregate of the mechanism's `data_object` claim directions — the richer signal the pair page surfaces, where any `both` (or an opposing `a_to_b`+`b_to_a` pair) reads `both` — and falls back to the row's own stored `a_to_b`/`b_to_a`/`both` (AECI-921), both framed to this product and now in the same vocabulary, so the aggregate and the fallback can no longer disagree about what an endpoint ordering means; `null` (em-dash) only when there is **neither** a claim nor a stored direction. It is **precomputed server-side** and carried on `ProductDetail.integrations_as_*[]` as `context_direction` (the `ProductIntegrationItem` shape — see `API_CONTRACTS.md`), so the table renders it verbatim and can **never contradict** the pair page (which, once a mechanism has claims, shows those claim lanes and hides its own bare Layer-A arrow). **This supersedes** the earlier "Direction = the row's stored direction, translated" framing: that promise that the two surfaces couldn't drift did **not** hold when a mechanism's stored `direction` was null while its claims flowed both ways (the reported bug — the table showed "–" while the pair page said "Syncs both ways"). The endpoint (`GET /api/products/:slug/integrations/:otherSlug`) returns `{ context_product, other_product, mechanisms[], sync_headline }`; `context_product`/`other_product` hydrate as the pair subject (`ProductPairSubject`: `ProductListItem` plus `claim_status`, `categories`, `audiences`, `phases`, `trades`, `api_docs_url` and `tool_integrations_url`, AECI-1822), the two links `null` while AECi has them hidden (AECI-1238), and `sync_headline` is `{ total: 0, confirmed: 0 }` until claims land (§8). An empty pair (both products exist, no integration between them) is a **200** with `mechanisms: []`; the page renders but is `noindex`. **One exception since AECI-953 (§7.2a):** an empty pair whose edges were re-pointed onto another product answers `moved_to` and **301s** to the pair that now holds them.
 - **Row order on the product-detail table: alphabetical by partner name** (2026-08-24). The `integrations_as_source` / `integrations_as_target` buckets **interleave** into one alphabetized list rather than concatenating — the split is invisible to the reader (every row shows `context_direction`, never its bucket), so concatenating would surface a distinction they cannot see as an unexplained break in the alphabet. Ties (one partner reachable by more than one mechanism) fall back to the integration name, then `id`, so the order is **total** and cannot reshuffle between renders. Before this the list carried **no** ordering at all — neither the `sourceIntegrations` / `targetIntegrations` read configs nor the client sorted — so rows arrived in D1 row order (effectively promote order) and the 20-row `@defer` cut fell at an arbitrary point. The sort lives in `product-detail.ts`, not SQL: those relations can only `ORDER BY` columns of `integrations` itself (the partner name is on the joined product), and ordering each bucket separately still would not interleave them. Contrast the sibling powered-hub section, which has always sorted (§12.3).
 
 - **Mechanism links are per side (AECI-1007, 2026-09-22).** Each endpoint vendor may set its own listing and docs link on an integration (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.7), carried on `ProductPairMechanism.vendor_links` as `{ context, other }`, framed like every other pair field. The card renders, **per kind**, each side's own link labelled with that side's product name, context side first: "Procore listing", "Revit listing". It was the vendor name until AECI-1141 (ruled 2026-09-28). One company owning both products then showed the same label twice, which fails link purpose (WCAG 2.4.4). Only when **neither** side has set that kind does it fall back to AECi's curated `listing_url` / `docs_url` under the old unlabelled copy ("View listing", "Documentation"). So a vendor link replaces the curated one for its kind rather than sitting beside it, which is what keeps the card from showing two listing links that disagree. All of them are external links: `target="_blank"`, `rel="noopener nofollow"` and `aecTrackExternalLink="pair_detail"`, so `external_link_clicked` keeps firing. Since AECI-933 each link also carries its owner in `[aecLinkContext]`. A side's own link is owned by that side's product's primary vendor, with `link_origin: 'vendor'`. A curated fallback is owned by `built_by_vendor`, else the connector's vendor, else `null`, with `link_origin: 'aeci'` (`VENDOR_PERFORMANCE_SPEC.md` §3.2). A connector-evidenced pair carries no vendor links (decision 9). Labels are `$localize` (`@@pair.mechanism.listingBy`, `@@pair.mechanism.docsBy`).
@@ -505,7 +512,7 @@ The cause is structural rather than a defect in the promote: an edge's identity 
 
 **Orientation is preserved, not canonicalised.** The endpoint that did not move stays in the reader's frame, so `/products/procore-project-management/integrations/okta` lands on `/products/procore/integrations/okta` rather than flipping to the alphabetical context. §7.1's alphabetical rule is a `<link rel=canonical>` concern and the destination page applies it itself; a redirect that also changed the frame would read as two changes.
 
-**The 301 is emitted from the resolver via `RESPONSE_INIT`, not via Angular's `RedirectCommand`.** `@angular/ssr`'s `createRedirectResponse` unconditionally sets `Vary: X-Forwarded-Prefix`; `CLAUDE.md` permits no `Vary` value but `Accept-Language`, and the SSR Worker's `applySeoHeaders` — the thing that strips a forbidden one — runs on 2xx and 404 only. The Worker drops the rendered body on any 3xx, so the redirect ships bodyless. On a client-side navigation the equivalent is a `replaceUrl` navigation, so Back does not land on the page that just redirected.
+**The 301 is emitted from the resolver via `RESPONSE_INIT`, not via Angular's `RedirectCommand`.** `@angular/ssr`'s `createRedirectResponse` unconditionally sets `Vary: X-Forwarded-Prefix`; `AGENTS.md` permits no `Vary` value but `Accept-Language`, and the SSR Worker's `applySeoHeaders` — the thing that strips a forbidden one — runs on 2xx and 404 only. The Worker drops the rendered body on any 3xx, so the redirect ships bodyless. On a client-side navigation the equivalent is a `replaceUrl` navigation, so Back does not land on the page that just redirected.
 
 **Cache.** The 301 carries its own `public, max-age=3600, s-maxage=86400` — the same directive the SSR Worker's other permanent redirects use — plus the **old** pair's `pair:{min}__{max}` tag. `withCacheHeaders` applies neither a route TTL nor a path-derived tag to a 3xx, so without them the mapping would be `private, no-store` with no purge handle. The promote purges that same tag, which is how the old page stops serving its cached 200. See `CACHE_STRATEGY.md` §2 and §3 rule 4.
 
@@ -529,9 +536,9 @@ The cause is structural rather than a defect in the promote: an edge's identity 
 
 ### 7.3 SEO
 
-> **Superseded in part by §11 (Addendum A, 2026-07-08).** The single-canonical rule below was the shipped Layer-A behaviour and remains accurate until AECI-340 lands; from then on, **pairs with ≥1 mechanism carry a self-referential canonical on each orientation** (two indexable URLs per real pair, each direction-framed). Empty pairs are unchanged (render + `noindex`). See §11.2 for the replacement contract and §11.1 for why the alphabetical default survives everywhere else.
+> **Superseded in part by §11 (Addendum A, 2026-07-08).** The single-canonical rule below was the shipped Layer-A behaviour until AECI-340 landed (2026-12-16). Now **pairs with ≥1 mechanism carry a self-referential canonical on each orientation** (two indexable URLs per real pair, each direction-framed). Empty pairs are unchanged (render + `noindex`). See §11.2 for the replacement contract and §11.1 for why the alphabetical default survives everywhere else.
 
-- **Canonical** uses the serving origin (ADR 0011) — the default-context pair URL is the canonical; the non-default orientation (viewing from the other product) is a secondary entry that canonicalises to the default. Avoid two indexable URLs for one pair. _(Superseded by §11.2 for pairs with mechanisms — see the note above.)_
+- **Canonical** uses the serving origin (ADR 0011) — the default-context pair URL is the canonical; the non-default orientation (viewing from the other product) is a secondary entry that canonicalises to the default. Avoid two indexable URLs for one pair. _(Superseded by §11.2 for pairs with mechanisms, shipped by AECI-340. Only an empty pair still canonicalises to the default orientation.)_
 - JSON-LD and per-pair meta describe the product pair. _(Per-pair meta shipped with the page in 1.5. **JSON-LD did not** — Phase 2 §9.2 had deferred integration structured data to Stage 2, so this line described an intent rather than the build for as long as the page has existed. ✅ **Closed 2026-08-20 by AECI-518**: a `schema.org/WebPage` whose `about` names both endpoint products, plus a `BreadcrumbList` mirroring the visible trail, emitted only when the page is indexable. Contract: `STAGE_2_SPEC.md` §8.7.)_
 - **Cache tags** per `CACHE_STRATEGY.md` — tag the pair page by both product slugs so a promote touching either product (or its claims) purges it (§6.2).
 
@@ -580,7 +587,7 @@ The cause is structural rather than a defect in the promote: an edge's identity 
   tables the same way.
 - **Sync headline.** Lead with the "N types of data shared" heading (§3.5). **Ruling 2026-09-28 (Chris): the summary band and ratio line are replaced by the per-card At a glance row.** The `confirmed / total` ratio is no longer rendered; the per-row badges carry confirmation.
 - API: a pair-page read (extend the integrations read path / a `GET /api/claims` for a pair) returns claims with context-relative direction already translated (§3.2) and the computed agreement state — the browser does not re-derive identity.
-- **Basic / Detailed disclosure toggle.** The consolidated page carries a lot of per-mechanism detail; a segmented **Basic / Detailed** control in the header lets readers collapse it. **Detailed** (the default) is the full page above. **Basic** ("Overview") keeps the rail, the sync headline, and each mechanism's name + At a glance strip + description + external links (the kind moved into the strip with AECI-1142), and hides the granular data transfers — the Layer-B `data_object` claim lanes **and** the standalone Layer-A direction arrow. State is a **content-affecting URL param** `?view=basic|detailed` (absent ⇒ `detailed`), so the page stays deep-linkable, SSR-correct, and visitor-state-neutral; it is **added to the pair route's `cacheKeyParams`** (`CACHE_STRATEGY.md` §4a), mirroring `/products ?view=table` (AECI-190). The default (param-absent) URL renders the full claim set, so the crawler-indexed page and the canonical are unaffected. The toggle is suppressed when no mechanism has a claim lane or a direction arrow (nothing to collapse).
+- **Basic / Detailed disclosure toggle.** The consolidated page carries a lot of per-mechanism detail; a segmented **Basic / Detailed** control beside the data heading (AECI-1798, ruling 11 of 2026-11-16; it sat in the page header before) lets readers collapse it. **Detailed** (the default) is the full page above. **Basic** ("Overview") keeps the rail, the sync headline, and each mechanism's name + At a glance strip + description + external links (the kind moved into the strip with AECI-1142), and hides the granular data transfers — the Layer-B `data_object` claim lanes **and** the standalone Layer-A direction arrow. State is a **content-affecting URL param** `?view=basic|detailed` (absent ⇒ `detailed`), so the page stays deep-linkable, SSR-correct, and visitor-state-neutral; it is **added to the pair route's `cacheKeyParams`** (`CACHE_STRATEGY.md` §4a), mirroring `/products ?view=table` (AECI-190). The default (param-absent) URL renders the full claim set, so the crawler-indexed page and the canonical are unaffected. The toggle is suppressed when no mechanism has a claim lane or a direction arrow (nothing to collapse).
   - **Remembered default (cookie).** The reader's last explicit choice is persisted in a client-only cookie (`aeci_pair_view`, 1-year) so it becomes the default on the next pair-page visit. **Cache-neutrality is non-negotiable:** the cookie is written only on a toggle click and read only **post-hydration** (`afterNextRender`, browser-only), so SSR never reads it and it is deliberately **not** in `VISITOR_STATE_COOKIES`. The `?view=` URL param stays the source of truth — an explicit param always wins (deep-link + cache-key fork); the cookie only supplies the default when the URL carries no `?view=`, reconciled in the browser after hydration (same pattern as the analytics-consent banner). See `CACHE_STRATEGY.md` §6.1.
 
 ---
@@ -591,7 +598,7 @@ Follow-through after the pair page lands.
 
 - **Defer per-pair Algolia records.** The `/search` integrations tab is already hidden (`STAGE_1_SPEC.md` §7.5). Stage 1.5 does **not** add a per-pair search record; document the deferral in `SEARCH_RANKING.md` and record the **future `{prefix}_pairs` record shape** there for Stage 2. (The existing per-integration index continues to be built/maintained by the sync; it is simply not surfaced.)
 - **No dead `/integrations/:id` links.** Ensure the still-built per-integration Algolia records and any internal links resolve **through the §7.2 301** to the pair page, never to a dead route. Audit internal link generation and the sitemap so they emit pair URLs (or 301-safe legacy URLs), not orphaned integration URLs.
-- **Sitemap.** Pair pages are the canonical integration surface; reflect them in the sitemap per the existing generator, dropping standalone `/integrations/:id` entries in favour of (canonical) pair URLs. _(Extended by §11.2: from AECI-340 the sitemap emits **both** orientations per real pair; §11.4 later adds scored "meaningful no" pairs.)_
+- **Sitemap.** Pair pages are the canonical integration surface; reflect them in the sitemap per the existing generator, dropping standalone `/integrations/:id` entries in favour of (canonical) pair URLs. _(Extended by §11.2: since AECI-340 the sitemap emits **both** orientations per real pair; §11.4 later adds scored "meaningful no" pairs.)_
 
 ---
 
@@ -642,23 +649,155 @@ Scope — must ship as one change:
 - **Unchanged:** alphabetical default orientation everywhere per §11.1(3); empty-pair behaviour; orientation-independent cache tags (a `pair:{min}__{max}` purge already hits both cached URLs).
 - **Reversible:** rollback = restore the cross-canonicals + single sitemap entry.
 
-### 11.3 Context-specific suggestions module (AECI-341)
+**Shipped by AECI-340 (2026-12-16).** As built:
 
-_"Other tools that connect to {context product}"_ — ranked **purely algorithmically** from taxonomy overlap (category/audience/phase) + integration presence. **No pay-for-placement, ever.** Rendered on the pair page in both yes and no states, framed from the context product — the suggestion set genuinely differs by which tool the reader owns, making it the strongest per-orientation differentiator (§11.1(2)) and the content backbone of §11.4. API shape lands in `API_CONTRACTS.md`; suggested products join the pair page's embedded cache tags.
+- **Wording (ruling by Chris, 2026-12-16, asked on AECI-340).** The `<title>` and the h1 read "{context} integrations with {other}" (`@@pair.meta.title.directional`, `@@pair.heading.directional`). This replaces "How {A} and {B} exchange data", which ruling 8 of the 2026-11 redesign had kept. The title's shorter rungs are "{context} + {other} integrations", then "{context} + {other}".
+- **Intro.** `apps/web/src/app/products/pair-intro.ts` builds it, and both the hero lede and the meta description use it. Sentences: "{context} connects to {other} through {n} integrations: {kinds}." Then what the context product sends, receives and syncs both ways, counted per distinct `data_object` with the `sync_headline` filter (no `removed`, no refuted claim). With no counted claim, one sentence from the integrations' `effective_direction`, framed from the context product ("{context} sends data to {other}."). The meta description keeps whole sentences while they fit 155 characters.
+- **Canonical.** The resolver builds both URLs before its fetch and picks the page's own orientation when `mechanisms.length > 0`. An empty pair, a 404 and a 301 keep the alphabetical one. JSON-LD takes the same canonical.
+- **Sitemap and console.** `listCatalogUrls` emits the A-to-Z orientation, then the reverse, with the same `lastmod`. The search console counts each orientation as its own URL (`ADMIN_PANEL_SPEC.md` §5.24.5).
+- **Re-crawl.** Promote, the vendor writes and the listing hide buffer both orientations for IndexNow and Google (`pairUrls`, `apps/api/src/lib/public-urls.ts`). Email links keep the default orientation (`pairUrl`).
+
+### 11.3 Closest matches (AECI-341)
+
+_Rewritten 2026-11-14 by AECI-1821. It replaces the earlier "Other tools that connect to {context product}" suggestions module._ The page layout is in `docs/design/mockups/redesign-2026-11/PLAN.md` §5.1. The mock-up is `mockups/5-statement-first.html`. PLAN.md §10 lists the mock-up's known defects. The build must not copy them.
+
+The empty pair page is the first place this module ships. **Ruling 2026-11-14 (Chris, asked on AECI-1821): "C, but create a ticket to address later".** Closest matches also render on pair pages that have an integration, as AECI-341 planned. §11.2 relies on suggestions that differ by orientation, so that requirement stands. A page for a real pair keeps its mechanism list. The position of the module on such a page is decided in AECI-1837. Not built yet: the alternatives read runs for an empty pair only, so a pair page with an integration shows no closest matches today.
+
+**What the module is.**
+
+- One lane shows at a time. The lane switch picks it, directly under the intro: a two-option control named for the lanes, "{A} integrations" and "{B} integrations" (AECI-1835, the owner's ruling of 2026-11-18; it was "Keep {A}" and "Keep {B}"). It is the lane's heading too: a visually hidden `h3` repeats the selected lane's name.
+- The default is the first product's lane, "{A} integrations". The lane lists products that the kept product connects to.
+- Under the switch, one filter panel: the search (product and vendor names), then the categories of the product that is swapped out as toggle chips. All are on by default. Turning one off narrows what "similar" means. The long lane heading that restated the categories ("Construction accounting or ERP products that Bluebeam Revu connects to") is gone.
+- A product appears when it shares a category that is on and has an integration on record with the kept product.
+- The list row sits under the panel, immediately above the cards: the live count ("Showing {n} of {total}") and "Clear filters" at the start, the Cards and Table toggle at the end, as on the product page's Integrations section. Each empty result has its own message.
+- Cards are the default view. A table is the alternative.
+- Each card shows the product, vendor, both ratings, review count, shared categories, the data objects moved, the direction, and the agreement state where there is one. It links to that pair page.
+
+**Ordering (ruling R1, AECI-1732, Chris, 2026-11-14).**
+
+- Closest matches are a new list. A new list is A to Z by name, with the id as the tie-break. Use `textAsc` for a D1 sort and `compareText` from `@aeci/shared/text-sort` in memory, never a bare `.sort()`. The list has no cap, or a cap taken from the A to Z order only.
+- Nothing in the order reads a rating, a review count, a plan, a license or a claim state.
+- The mock-up orders by data objects in common, then shared categories, then product quality, then review count. That order must not ship (PLAN.md §7.3).
+- The "How these are ordered" disclosure is required. It must say the list is A to Z by name. The mock-up's wording must not be copied.
+- The same text goes on the "How ranking works" help page before the code ships (PLAN.md §8.3). Since AECI-1894 (the legal agent's verdict of 2026-11-20, ranking page version 1.2) the disclosure carries the page's search sentence and its three sentences about plans, word for word, in place of the absolute "Plan or license status has no effect on who appears or the order.". The legal agent's second pass that day changed the disclosure's heading "No paid places" to "No paid positions" and its sentence "No vendor pays for a place here." to "No vendor pays for a position in this list.".
+- Existing orders stay as they are. That covers the pair page's own list, which keeps integrations first, then evidenced pairs. Since AECI-2043 (ruling 14 on AECI-2035) a Sync Service's cards come after both, A to Z by the offering vendor (§13.13).
+- "Confirmed by both companies" is a label on a card or row only. There is no filter or sort on it.
+- The ordering is algorithmic. No pay-for-placement, ever. The legal verdict for the ordered lists is `none`.
+
+**Position and data object filter (ruling R6, AECI-1737, Chris, 2026-11-14: "However the mockup had it. I liked the mockup").**
+
+- Closest matches sit where mock-up 5 puts them. That is after the hero, the interest card and "What you would be moving", and before the side-by-side facts. They do not move up under the hero.
+- The data object filter is the set of data object chips in "What you would be moving". Every chip is off by default. The caption reads "Showing every match. Pick the data you need to narrow the list." (AECI-1835, the owner's wording of 2026-11-18; it was "Nothing picked. Matches can move any data.").
+- When chips are on, a product must move every picked data object to appear. The caption reads "Showing only matches that move {objects}." with Clear, and the lane shows "must move {objects}" with a Clear control.
+- A search box filters the list by product and vendor name (AECI-1835), with the Integrations section's recipe and rules: it removes and never reorders, it never reaches the URL, and "Clear filters" clears it with the categories and the picked data. The web ordering firewall registers it under `pair-page-closest-matches`.
+- The AECI-1816 measurement ran on 2026-11-14 against production. Production has 0 Managed integrations. All 2,227 data-object rows are AECi seeds. 509 of 1,572 live integrations (32.4%) have no data object. The filter cannot hide Free vendors' rows unevenly today, and it is cleared to build.
+- The filter's count and its empty state must say that rows with no recorded data objects are left out. They must not say those products do not move the object. The copy points at AECi's records, never at a vendor's plan.
+- Re-run the AECI-1816 query once a licensed vendor owns integrations. The AECI-1814 test keeps the filter from becoming an order.
+
+**Data.** The payload for each side carries categories, audiences, phases, trades, `api_docs_url` and `tool_integrations_url` (AECI-1822, merged), and since AECI-1827 each side's captions and `under_review`. The closest-matches read needs the kept product's integrations with each partner's categories, ratings and data objects. AECI-1829 and AECI-1830 built it as `GET /api/products/:slug/integrations/:otherSlug/alternatives` (`API_CONTRACTS.md`): both lanes and "What you would be moving" in one response, read by the SSR resolver for an empty pair only, so the first lane is in the cached HTML. Every match joins the pair page's embedded cache tags. "How ranking works" version 1.2 describes this list under "A pair page with no integration". The legal agent approved its wording with edits on 2026-11-20 (AECI-1894, #1434). Its recorded date is set on the day it reaches production.
 
 ### 11.4 Tiered indexing for empty pairs — the "meaningful no" (AECI-342)
 
-The searcher whose true answer is _no_ currently gets nothing from us; a good "no" page — honest answer, viable bridge, alternatives — is the trust-first positioning made concrete, and the anti-thin-content moat is that it is **data-derived and unique per pair**.
+The searcher whose true answer is _no_ currently gets nothing from us. A good "no" page is the trust-first positioning made concrete. It gives an honest answer and then somewhere useful to go. The anti-thin-content moat is that it is **data-derived and unique per pair**.
 
-- **Scoring function** (pure, `packages/shared`): an empty pair qualifies on same category cluster + `data_object` overlap + demonstrated GSC demand (§11.6). Below the bar → stays `noindex`.
-- **Content template** for qualifying pairs: existence answer → **data-object bridge** ("X and Y both handle _cost codes_ — a CSV/manual bridge is viable", derived from each product's claims on its other integrations) → suggestions (§11.3) → report CTA (§11.5).
-- **Indexing flip:** qualifying pairs lose `noindex` and enter the sitemap. Dual-orientation only where scoring shows demand in both directions.
-- **Internal links (required):** a "commonly asked about" module on product-detail pages links each product to its qualifying no-pairs — indexable pages must not be sitemap-only orphans.
-- **Batched rollout:** first batch tens of pages; widen only on GSC evidence (§11.6). Gated behind the §11.2 GSC gate passing.
+**No bridges (ruling by Chris, comments on AECI-342 dated 2026-11-11 and 2026-11-14).**
+
+- There is no two-step route through a third product on the empty pair page. That is all this ruling covers.
+- **Ruling 2026-11-14 (Chris, asked on AECI-1821): "C, but create a ticket to address later".** Both older plans stand. §13.7's connector comparison on curated reachable pair pages stands. AECI-1837 settles the combined template. The 2026-11-11 comment on AECI-342 also said the ruling removed connector-platform modules. The later ruling governs, and AECI-1837 reconciles the two.
+- There is no "data-object bridge" sentence. The earlier template said "X and Y both handle _cost codes_, a CSV/manual bridge is viable". That sentence is removed.
+- Data objects still appear as facts. "What you would be moving" lists what each product already exchanges. It never says a connection is viable or could be built.
+
+**Page template.** Sections run in this order. The layout and mock-up are in PLAN.md §5.1. The hero also shows a product card for each side, with name, vendor, logo and categories.
+
+1. **Statement and caveat.** A "Not on record" pill, the statement and the caveat. The pair has zero mechanisms.
+2. **Correction entry.** "Know of one?" with the button "It does exist". It opens the existing correction request (§11.5).
+3. **Interest card.** The look-up count, "I need this too" and "Watch this pair". Not built: the captures wait until after go-live (Chris, 2026-11-18), and the page renders without this card.
+4. **What you would be moving.** Data objects in three groups: only {A}, both, only {B}. They come from each product's other integrations on record.
+5. **Closest matches.** See §11.3.
+6. **Side by side ("How the two products compare").** A facts table and "Who each product is for", each the full row. The facts table shows integration counts, reviews, ratings and claim state. "Who each is for" shows audiences, phases and trades.
+7. **Look it up yourself.** Each vendor's API docs and integrations directory links, and its own list on AEC Integrations. Only what we have: no line says something is missing, and a vendor with nothing to list has no card.
+
+**Exact copy, fixed by the legal review (`docs/design/mockups/redesign-2026-11/records/legal-review-2026-11-12.md`) and PLAN.md §5.1.** Use these strings exactly. Do not reword them.
+
+| Element | Exact copy |
+| --- | --- |
+| Status pill | Not on record |
+| Statement | We have no integration between {A} and {B} on record. |
+| Caveat | Not on record means we have not found one. It is not proof that none exists. |
+| Correction heading | Know of one? |
+| Correction body | Tell us where you saw it and we will look at it. |
+| Correction button | It does exist |
+| Look-up count | Looked up {n} times in the last 90 days. Visits we identified as automated are not counted. |
+| Need button | I need this too |
+| Need caption | One click. No account needed. |
+| Watch heading | Watch this pair |
+| Watch promise | One email if we add an integration for this pair. Nothing else. |
+| Look it up intro | Linked as each vendor publishes them. What they say about building a connection is theirs, not ours. |
+| API sentence | An API is not an integration. We list an integration only when we can show that one exists. |
+| No directory page | Retired on the empty pair page (AECI-1835, the owner's ruling of 2026-11-18: list only what we have for each vendor). The product page's zero state still uses: We have not found an integrations page published by {vendor}. |
+| Unclaimed note | Unclaimed · not affiliated with or endorsed by this vendor |
+| Hero medallion | No integration on record (source: mock-up 5, `.medal-label`, not the legal review) |
+| Under review flag | Under review (source: Chris's ruling of 2026-11-14, asked on AECI-343, not the legal review) |
+| Ordering note, heading | No paid positions (source: the legal agent's second pass of 2026-11-20 on AECI-1894; it was "No paid places") |
+| Ordering note, paid places | No vendor pays for a position in this list. (source: the same pass; it was "No vendor pays for a place here.") |
+| Ordering note, search | Searching narrows the list. It does not change the order. (source: the legal agent's verdict of 2026-11-20 on AECI-1894, the ranking page's words) |
+| Ordering note, plans | The order never reads a vendor's plan. Who appears depends only on the integrations and data on record. A vendor on a paid plan can add data to its own integrations, so its product can match a data filter it would not match otherwise. (source: the same verdict; it replaced "Plan or license status has no effect on who appears or the order.") |
+
+- Never write that a product "does not integrate".
+- The caveat also appears in the page title and the meta description. The legal review asked for this.
+- The unclaimed note uses the shared component.
+- Every string needs an i18n id.
+
+**Correction entry style (ruling R6, AECI-1737).** The build follows mock-up 5 in its default state. The default is the inline strip. It sits in the hero under the lede. It shows the heading, the body and the button. The "Is this right?" prompt is an alternate in the mock-up's Options panel. It is not built.
+
+**Interest card.** Ruled, not built. The captures wait until after go-live (Chris, 2026-11-18), and none ships before the Privacy Policy text (AECI-1825).
+
+- **Look-up count (ruling R7, AECI-1738).** It counts pair page views over 90 days with identified automated visits removed. It is hidden below a floor of 10. When it is hidden, the other two controls fill the card. A Privacy Policy line about published aggregate look-up counts is needed first.
+- **"I need this too" (R7).** It shows its count above the same floor of 10. The repeat-click guard is server-side, keyed on a hashed IP and the day. It uses no browser storage, so no cookie line is needed. It is a new server-side store of a keyed IP hash and a day. Under `docs/LEGAL_IMPACT_REVIEW.md` §3 it needs a "What we collect" line and a "Retention" line with a stated period in the Privacy Policy. The live policy names a keyed IP hash for visit statistics only. That text is AECI-1825, and the captures do not ship before it.
+- **"Watch this pair" (R7).** A watch address is deleted when the email is sent, or at 12 months, whichever comes first. The address never joins the mailing list.
+- **Shipping (R7).** The captures ship separately from the empty pair page. They do not ship before the Privacy Policy text is live (AECI-1825). Cached HTML is the same for every visitor. A visitor's own click or watch state is reconciled in the browser after hydration.
+- **Unclaimed products (R7).** They get no brand colours. An unclaimed product shows an initial tile.
+
+**Look it up yourself.** The links come from `api_docs_url` and `tool_integrations_url` on each side. The payload masks either link to null when AECi has hidden it (AECI-1822). AECI-1827 added each side's corrections, its Managed "Maintained by" caption and its `under_review` list to the pair payload (`docs/API_CONTRACTS.md`). A link shows exactly as on the product page's facts card: a corrected link with "Corrected by", a hidden link as "Under review", a removed link as "Removed by" with no link. Never write that an API means a connection could be built.
+
+**Title and description (AECI-1827, ruling 97 of 2026-11-17).** The `<title>` is "{A} and {B}: " followed by the caveat, word for word. It runs past the 60-character title budget on purpose: truncation cuts from the end, so a cut title still reads "{A} and {B}: Not on record…". The description is the statement and the caveat while both fit 155 characters, then the title's wording, then the caveat alone. The app never cuts a rung, so no tag carries the statement without the full caveat. `og:` and Twitter tags copy both.
+
+**States.**
+
+| State | Behaviour |
+| --- | --- |
+| Neither product has reviews | The reviews row and both rating rows are absent from the facts table. |
+| Look-ups below the floor | The count is hidden. The other two controls fill the card. |
+| No closest matches | A designed empty message. The page still shows the sections above and below it. |
+| One product unclaimed | It shows an initial tile and no brand colour. |
+
+**Rules that stay as they are.**
+
+- The page returns 200 with `noindex`.
+- No JSON-LD. The resolver skips it on the same condition.
+- No sitemap entry.
+- A pair whose integration moved still redirects with a 301 (AECI-953).
+- A pair finder pick whose slug does not resolve goes to `/search?q={typed name}` (AECI-1823, #1277). The finder first checks the retired-slug map (AECI-991), then falls back to search.
+
+**Tiering for qualifying pairs.**
+
+- **Scoring function** (pure, `packages/shared`): an empty pair qualifies on same category cluster + `data_object` overlap + demonstrated GSC demand (§11.6). Data object overlap is a score input only. It is never shown as a bridge. Below the bar, the pair stays `noindex`.
+- **Content template** for qualifying pairs: the page template above. Nothing is added to it.
+- **Indexing flip:** qualifying pairs lose `noindex` and enter the sitemap. Dual-orientation only where scoring shows demand in both directions. Until a pair is promoted, the rules above hold.
+- **Internal links (required):** a "commonly asked about" module on product-detail pages links each product to its qualifying no-pairs. Indexable pages must not be sitemap-only orphans. This list is a new on-page list. The score decides indexing eligibility only. Any `data_object` input to the score counts rows with `origin = 'aeci'` only (PLAN.md §7.6 option 2), because a Managed vendor can change the other rows. The list itself is A to Z by name with the id as the tie-break (R1). It has no cap, or a cap taken from the A to Z order only. It is in scope for the AECI-1814 firewall test.
+- **Batched rollout:** first batch tens of pages. Widen only on GSC evidence (§11.6). Gated behind the §11.2 GSC gate passing.
 
 ### 11.5 Per-pair "report a missing integration" CTA (AECI-343)
 
-_"Know of an integration between {X} and {Y} we're missing?"_ — a prefilled entry point into the **existing** Phase 6 requests + moderation pipeline (no new pipeline), carrying both product slugs with distinguishable type/metadata so **per-pair report counts are queryable**. Doubles as a coverage-gap demand signal feeding the §11.4 scoring. Writes obey the §26.1 audit-batch invariant.
+The entry point reads "Know of one?" with the button "It does exist". The exact copy is in §11.4. The button opens the **existing** correction request. It is not a new pipeline.
+
+- The report carries **both** products. A request must identify the pair, with distinguishable type or metadata, so per-pair report counts are queryable.
+- **Built by AECI-1828.** The button sends the pair's other product as `pair_slug` on the existing correction request (`docs/API_CONTRACTS.md`). The request keeps the product target and records the other product in `vendor_requests.context_product_id`. The audit row carries `pair_product_id` and `pair_product_slug`. `/admin/requests` and the Linear issue show it as "Pair with". `RequestKindSchema` still allows only `claim` and `correction`, so a pair correction is told apart by `kind = 'correction'` with a non-null `context_product_id`.
+- The dialog opens with a prefilled body that names both products. It asks for a public source, as the Listing Accuracy Policy requires.
+- A report through this button is a correction request. The Listing Accuracy Policy sets its response time. A value is hidden or flagged within two business days of receiving a source. The build must not create a second, slower route. **Ruling 2026-11-14 (Chris, asked on AECI-343): "A".** The "No integration on record" statement on that pair page is flagged. It shows "Under review" beside it until AECi adds the integration or declines the report. The policy's two-business-day clock applies. The policy already says "we hide or flag that value within two business days of receiving" a public source, so the flag uses its existing words. The page says "Under review" and never says the statement is false.
+- The report count doubles as a coverage-gap demand signal that feeds the §11.4 scoring.
+- Writes obey the §26.1 audit-batch invariant. The `audit_log` row goes in the same `db.batch` as the write.
+- Rate limits go on the write only, after the authz guard.
 
 ### 11.6 Measurement, gates & rollback (AECI-344)
 
@@ -769,7 +908,7 @@ between `#integrations` and `#reviews`, with a matching "Integrations it powers"
   Now: one bordered card per hub, header = logo + hub name as a plain **noun-phrase** heading
   (linked to the hub product) + the group size; body = full-width partner rows carrying logo,
   partner name, **hub-relative direction** (`integrationDirectionForContext`, mirrored when the hub
-  is endpoint B — the same `→ Outbound / ← Inbound / ⇄ Both` vocabulary the endpoint table frames
+  is endpoint B — the same vocabulary the endpoint table frames, since AECI-1720 restore C `→ Sends to {partner} / ← Receives from {partner} / ⇄ Syncs both ways` (was `Outbound / Inbound / Both`), framed
   relative to _its_ page product), the mechanism badge, and a chevron. **Amended 2026-09-10
   (AECI-853): direction is no longer a slot on the right of the row.** It moved into a muted meta
   line under the partner name, present at every width, with the mechanism joining that same line
@@ -778,6 +917,22 @@ between `#integrations` and `#reviews`, with a matching "Integrations it powers"
   direction as a column in one section and a sublabel in the other. §13.3a carries the measured
   reasoning. One link per row (the pair page), so no stretched-link overlay: the partner's own
   product page is one hop further, from the pair page.
+  **Amended 2026-11-17 (AECI-1788): the rows are cards.** The endpoint section became cards in
+  AECI-1782, so this section followed it. Each partner row is now a nested card in the shared card
+  grid inside its hub card, as the Via lane cards are, and the head, filter panel and list row take the Integrations section's mock-up 6 recipe (ruled 2026-11-17, "align them"). Each card is still the row's one link to the pair page with the same
+  accessible name. The content, the hub-relative direction, the order and the counts are
+  unchanged. The mechanism badge and the data-object count no longer fold at `md`: a card has room
+  for both chips at every width. `DESIGN.md` §5 "Open values (components)" carries the values.
+  **Amended 2026-11-18 (AECI-1924): Cards or Table.** One Cards and Table toggle in the section's
+  filter panel, the Integrations section's control, sets every hub card and the hubless card to
+  cards or a table, as that section's one toggle sets every Via lane. One toggle rather than one
+  per hub was the builder's choice under the Same-Behavior Rule (2026-11-18). Chris reviewed it
+  on 2026-11-19 and raised no objection, so it stands (`DESIGN.md` §5). Since that review the
+  table also shows Direction, How it connects and Types of data as columns, from the payload
+  alone, and a table inside a group card has no rounded frame of its own. Each group card's table is
+  named by its heading and takes the Integrations table's recipe and header words. The table lists
+  the same rows in the same order as the cards, under the same filter and counts. Cards are the
+  default and the only view in the server HTML. The choice is component state, not the URL.
 - **A full compatibility-matrix page archetype** (platforms × ERPs grid) was considered and is
   noted as a possible **Stage 2** evolution; the hub view is the Stage 1.5 answer.
 - **Render condition:** `product_role !== 'application' || integrations_as_connector.length > 0`.
@@ -804,6 +959,17 @@ between `#integrations` and `#reviews`, with a matching "Integrations it powers"
 - **Empty state** mirrors the endpoint one, with connector wording and the same `aecRequestTrigger`
   suggest-a-correction link (`@@products.detail.body.powers.empty`). The **populated** branch
   carries the catalog-scope note of §12.7.
+- **The endpoint section says nothing false beside a populated powered list (AECI-2050,
+  2026-11-24).** A connector that powers pairs and is an endpoint of none has an empty
+  `#integrations` section next to a populated "Integrations it powers". That section does not
+  print "No integrations recorded yet" or its correction link, because the page lists
+  integrations. It keeps its heading, the §13.3b "runs inside {host}" sentence when the product has
+  a host, and the §13.7 reach line. The test is the page's powered view having at least one pair
+  (the post-§13.4(2) pair count), passed to the section as `poweredPairCount`. A product with no
+  rows of either kind keeps its empty state.
+  ⚠️ **Amended by AECI-2046 (ruled 2026-11-24):** with no host and no reach line either, the
+  section left only a bare heading. It is now hidden, with its nav link (§13.13 "Connector page
+  fixes").
 - **Heading: "Integrations it powers (N)"** (`@@products.detail.body.powers.heading`). A noun
   phrase, parallel to the endpoint "Integrations (N)" heading directly above it, because on a
   connector page **both sections can be populated at once** — NetSuite Connector by Appficiency
@@ -897,7 +1063,11 @@ grouping, counting or render-condition rules.
 threshold, and this section became a component.** Presentation and composition only; the grouping,
 counting and render-condition rules above are all still in force.
 
-1. **The filter sits in the section heading row, right-aligned opposite the `<h2>`**, rather than in
+1. ⚠️ **Superseded by AECI-1788 (2026-11-17).** Both product-page sections now put the search box
+   in a Bone filter panel under the `<h2>`, with the status line and "Clear filters" in a row under
+   the panel (`integration-filter-recipe.ts`). The heading-row filter component is deleted.
+   `DESIGN.md` §5 "Open values (components)" carries the values. The text below is the history.
+   **The filter sits in the section heading row, right-aligned opposite the `<h2>`**, rather than in
    a band beneath it. Below `sm` it drops to a full-width second line. It stays right-aligned when a
    long `<h2>` wraps it onto a second line at `sm` and above, via `sm:ms-auto` on its host — the
    row's `justify-between` would otherwise place a lone wrapped item at flex-start. The
@@ -911,6 +1081,10 @@ counting and render-condition rules above are all still in force.
    heading row is what makes this free — an idle filter now costs no vertical space, which is the
    only cost the threshold was buying back. The one remaining gate is emptiness: a section with no
    rows shows its empty state and no filter.
+   ⚠️ **Superseded for §13.3's `#integrations` by AECI-2021 (ruled 2026-11-23).** That section's
+   panel now shows a control only when it can change the list: the search box from 5 rows, Cards
+   and Table from 2, a chip only while it would hide a row. "Integrations it powers" keeps this
+   item. `DESIGN.md` §5 and its Same-Behavior Rule note carry the ruling.
 3. **`ProductPoweredHub` is now the whole section**, reached through an **attribute selector on the
    page's existing `<section>`** (`section[aec-product-powered-hub]`) — the same form §13.3's
    endpoint section already takes. It owns the `<h2>`, the empty state, the filter, the cards and
@@ -930,12 +1104,15 @@ and the render condition are unchanged.
    direction word and the mechanism badge were never announced. The name is now built in
    `ProductPoweredHub.rowAriaLabel()` as "View the {A} and {B} integration", then, each only when the
    row shows it: the direction, the mechanism summary, and the AECI-1080 object count. Example:
-   "View the Procore and Sage integration, direction Outbound, API, 2 data objects".
-   - **A hub row** says the hub-relative word it shows ("direction Outbound"). The name opens with
+   "View the Procore and Sage integration, direction Sends to Sage, API, 2 data objects" (the
+   words since AECI-1720 restore C; "direction Outbound" before).
+   - **A hub row** says the hub-relative words it shows ("direction Sends to Sage"). The name opens with
      the hub, which is what that word is relative to.
-   - **A flat "Other connections" row** says which way a one-way pair flows: "direction One-way from
-     Fieldwire to Bluebeam". "One-way" alone would drop the half the `A → B` glyph carries, and below
-     `md` that glyph is the only direction cue on screen.
+   - **A flat "Other connections" row** says which way a one-way pair flows. Since AECI-1788 it uses
+     the shared words read from endpoint A, the name it prints first: "direction Receives from
+     Fieldwire" on the Bluebeam and Fieldwire card ("direction One-way from Fieldwire to Bluebeam"
+     before). The visible card prints the same words, so a bare "One-way" never drops the half the
+     `A → B` glyph carries.
    - **An unknown direction** reads "direction not listed", because the row shows a dash for it.
    - The separator is its own `$localize` message (`@@products.detail.body.powers.row.aria.part`),
      so a translation can change it. The AECI-1080 id `…row.aria.objects` is retired.
@@ -1024,16 +1201,18 @@ production edges carried the dropped FK (Zapier 23, Workato 16). The same guard 
 
 Separately tracked follow-ups: 22 exact-duplicate integration rows; connector discovery in
 search/browse (`product_role` on Algolia records, a Connectors facet, `RoleBadge` on search
-cards). **AECI-1086 (2026-11-09) landed the record field and the search-card chip.** The
-Connectors facet is AECI-1662, on `/search` and `/products` together.
+cards). **AECI-1086 (2026-11-09) landed the record field and the search-card chip.**
+**AECI-1662 (2026-11-24) closed the facet**, re-scoped by the AECI-2035 rulings: a "Connector
+type" filter with two options, "Integration platform" and "Sync Service", on `/search`,
+`/products` and the browse pages together (§13.13, `SEARCH_RANKING.md` §3.1).
 
 **Which numbers live where (reconciled 2026-09-02, AECI-750).** The figures above are the
 **production app-DB** state — measured against `aeci-app-production`, and current as of the AECI-706
 / AECI-730 dates on each block. §13.9's figures are the **review-catalogue** state (what the
 curation app holds, promoted or not), which is why the two sets do not add up to each other and
 neither supersedes the other. Read §13.9 for connector-lane coverage, this section for what prod
-actually serves. Of the discovery follow-ups named above, only the Connectors facet is still
-open (AECI-1662).
+actually serves. The discovery follow-ups named above are all closed: the Connectors facet
+shipped as the "Connector type" filter (AECI-1662).
 
 ### 12.7 Catalog-scope note on both integration lists (2026-08-05)
 
@@ -1063,7 +1242,8 @@ overstatement.
   suggest-a-correction link the empty states use, so the caveat is a contribution loop rather than
   a dead disclaimer. The heading count is deliberately **not** reworded, tooltipped, or asterisked.
 - **Not repeated on the empty branch** — "No integrations recorded yet. Vendor data is curated…"
-  already says it.
+  already says it. (Since AECI-2050 that sentence is absent when the page powers pairs, §12.3. The
+  note is still not repeated there: the populated powered section carries its own.)
 - **`ProductPoweredHub` gains `host: { class: 'block' }`.** A custom element is `display: inline`
   by default, so the section's `space-y-4` margin was landing on an inline box and being dropped.
   Invisible while the hub was the section's last child; the note directly below it made the missing
@@ -1224,6 +1404,20 @@ Deliberately written **source-agnostically**, so that Phase 2 changes nothing in
 `#integrations` stays **one** section with one anchor and one section-nav entry; the split is
 within it.
 
+⚠️ **Amended by the November 2026 redesign (AECI-1782, AECI-1783, AECI-1891, AECI-1720 restores,
+#1392).** The lane order, the row identity rules, the reach line and one `<table>` per lane in the
+table view all stand. What renders changed, and the amendments below are history where they differ:
+
+- **Cards are the default view.** Each row is an integration card. A Cards and Table toggle sits in
+  the filter panel, and the table view keeps one table per lane.
+- **The `<h2>` "Integrations" carries no count** (ruled 2026-11-16). The rendered rows still equal
+  the per-lane counts, and the "Showing n of m" status line counts them while a filter is on.
+- **The filter is a Bone panel under the heading**, with direction, data and partner category chips.
+- **A long single-lane list groups by partner category** (13 rows or more, and fewer groups than
+  half the rows), with a jump rail and "Show more" per group (ruling R5).
+- **The card view has no `@defer` cut.** The 20-row cut applies to the table view only (AECI-1891).
+- `DESIGN.md` §5 "The integrations section" and "The long integration list" hold the recipe.
+
 - **Order: the direct lane first, then one group per connector.** Connector groups sort by row
   count desc, then connector name. Direct-first because an accountable-party integration is a
   stronger answer to _"does A integrate with B"_ than a configurable one — someone is on the hook
@@ -1324,10 +1518,14 @@ count invariant and the one-table-per-lane requirement are all untouched. What c
   entry, the sitemap and the cache tags are all unchanged.
 
 ⚠️ **Amended again by AECI-848 (2026-09-10):** the filter moved into this section's heading row,
-right-aligned opposite the `<h2>`, and `INTEGRATION_FILTER_MIN_ROWS` was deleted — **any section
+right-aligned opposite the `<h2>` (superseded by AECI-1720 and AECI-1788: the filter is now a Bone
+panel under the `<h2>`, `DESIGN.md` §5), and `INTEGRATION_FILTER_MIN_ROWS` was deleted — **any section
 that renders rows renders a filter**, including the single-lane page above. Both changes and the
 reasoning behind them are stated once in §12.3's AECI-848 amendment; the sibling section adopted the
-same component shape there.
+same component shape there. ⚠️ **Superseded by AECI-2021 (ruled 2026-11-23):** this section's panel
+shows a control only when it can change the list. The search box needs 5 rows, the Cards/Table toggle
+2, and a chip shows only while it would hide a row. A one-row section has no panel. The section also
+lost its list heading and states its order as "A to Z by product name." (`DESIGN.md` §5).
 
 ⚠️ **Amended again by AECI-966 (2026-09-15): the filter matches the mechanism label as well as the
 partner name.** Matching only `other.name` broke the filter's own promise against text the reader
@@ -1343,8 +1541,8 @@ filter did not.
 
 - **The placeholder is now "Filter by product or connection"**, in both this section and §12.3's.
   The `sr-only` labels ("Search these integrations" / "Search these connections") were already
-  field-agnostic and are unchanged. `DESIGN.md` records the placeholder as the justification for the
-  input's `w-96` width; the longer string still reads in full at that width.
+  field-agnostic and are unchanged. The `w-96` width this string once justified went with the heading-row filter
+  (superseded by AECI-1788). The search box now fills its column in the filter panel, `DESIGN.md` §5.
 - **A collapsed Via row is matched on its REPRESENTATIVE edge's label, not on every collapsed
   edge's.** The row renders exactly one label (`ProductIntegrationRow` binds
   `integration().mechanism_name`), so testing the representative is what keeps the filter and the
@@ -1393,6 +1591,63 @@ chip sits beside the mechanism badge from `md` up and joins the meta line below 
 byte-identically to before, pinned by the hub case in `depth-axis-null.component.spec.ts`.
 AECI-1117 re-recorded that snapshot once for its own changes (chevron, header wrap, and direction and
 mechanism in the row name, §12.3). The depth axis still adds nothing to the null case.
+
+**Partner categories, agreement and data-object names (AECI-1781, 2026-11-14).** The site redesign's
+integrations section filters by partner category and shows an agreement state on its cards
+(`docs/design/mockups/redesign-2026-11/PLAN.md` §6.2). Each `ProductIntegrationItem` in the two
+endpoint buckets now carries three more fields, on direct, Via and `powered_by` rows alike. The
+powered hub's `PoweredIntegrationItem` does not: its rows have no single partner. **AECI-2021
+(ruled 2026-11-23):** product-page cards and table rows omit the `unverified` label; other
+agreement states still appear, and the pair page keeps every label.
+
+- **`partner_categories`**: the categories of the endpoint that is not the page product, in the
+  order a product's own categories take (AECI-1242): curated `display_order`, then name, then slug.
+  `[]` for a partner with none.
+- **`partner_vendor_name`** (AECI-1720): the partner's primary vendor, the company the partner's
+  own product card names. The card prints it as "by {vendor}". `null` with no vendor on record.
+  `partner_vendor_slug` is that vendor's slug, read only for the page's `vendor:{slug}` Cache-Tag.
+- **`data_objects`**: the objects in `data_object_slugs`, each with its name, in the order the pair
+  page's claim lanes use: curated `display_order`, then name, then slug. Same claims, same set. The
+  names come from `taxonomy_data_objects`, the source the pair page's claim lanes read.
+- **`agreement`**: ruling 2026-11-14 (Chris, asked on AECI-1781): "A". The weakest flow decides.
+  The row's claims are rolled up by `integrationAgreement` (`packages/shared/src/agreement.ts`). Any `conflict` wins. Otherwise the weakest claim decides, in `unverified < single_source <
+  confirmed`. So a row reads `confirmed` only when every flow it lists is confirmed by two
+  companies. One confirmed flow never lends its standing to flows nobody confirmed. It covers the
+  claims `data_objects` lists: refuted and unbacked claims are out, as they are out of the depth
+  axis. `null` when the row lists no claim. A flow every voting company denied is left out of the
+  roll-up. A rolled-up `single_source` names no vendor, so its card says "Confirmed by one company".
+  The attributed "Confirmed by {vendor}" form (`STAGE_2_ATTESTATIONS_SPEC.md` §4.3) is for a single
+  claim. The state is a label only. A claim marked `removed` on a versioned pair still counts on the product row, as
+  `data_object_slugs` has since AECI-711.
+
+All three are row data. None orders anything on the server, and the rows stay unordered on the
+wire. Until ruling R1 (AECI-1732), PLAN.md §7.8 orders every list of products and integrations A to
+Z by name. The two term lists are chips, not such lists, and `display_order` is set by AECi seeds
+only. A sort or filter on `agreement` would read an input only a Managed vendor can move, which
+PLAN.md §7.7 calls placement. The fields ride nested relations of the product read, so the read is the same 16
+statements in one `db.batch` for a product with 1 row or 58. The page's existing tags cover every
+change: an attestation write purges both `product:{slug}` tags, and a partner's category edit purges
+`product:{partnerSlug}`, which the page embeds for every partner (`CACHE_STRATEGY.md` §5).
+
+⚠️ **Amended by AECI-1782 (2026-11-16): cards by default, the table as the alternative, and a
+filter panel.** The lane split, the lane orders, the row identity rules, the heading count, the
+reach line and the scope note are unchanged.
+
+- **Cards are the default view, and the server always renders them.** Each row is one card in the
+  server HTML, so a crawler sees every row. A Cards/Table toggle switches to the table above. The
+  view is component state, not `?view=`, for the filter's own reason: the page is cached by URL.
+- **One named list per lane** is the card view's version of one table per lane. A one-lane page
+  renders one list named "Integrations". A Via page wraps each lane's list in its group card, and
+  the list is named by that card's `<h3>`.
+- **A card shows what a row shows,** plus the partner's categories, the data-object names and the
+  agreement badge, unattributed. The badge is a label only.
+- **The filters sit in one panel of their own** under the `<h2>` (ruling R5, AECI-1736): the name
+  filter, direction chips and partner-category chips. They AND together, and the chips in one group
+  OR together. They remove rows and never reorder. The status line reports any active filter. No
+  control reads `agreement` (ruling R1), and there is no sort control (R5).
+- **Data-object chips are not built yet.** The filter model already leaves out rows with no data
+  object on record. The chips wait for an approved label and the sentence that says those rows are
+  left out (AECI-1816).
 
 #### 13.3a Direction is a meta line, not a column (AECI-853, 2026-09-10)
 
@@ -1469,8 +1724,10 @@ add-in, a Dynamics 365 vertical, a NetSuite SuiteApp. It runs in the host's proc
 there is no boundary for data to cross. The review app's integrity rubric (`record-integrity-checks`
 **I3** in `aec-integrations-review`, not this document's I3 prototype) therefore bars an integration
 edge between an extension and its host. The relationship is stored as a row in `product_extensions`
-(`DATABASE_SCHEMA.md` §6.5), written only by promote from the payload's `extensionOf` list
-(`REVIEW_APP_PROMOTE_API.md` §3). Promote replaces the product's host set on every push.
+(`DATABASE_SCHEMA.md` §6.5). Promote writes it from the payload's `extensionOf` list
+(`REVIEW_APP_PROMOTE_API.md` §3) and replaces the product's host set on every push. A product
+proposal accept also inserts rows, and a retraction deletes them (corrected 2026-12-03, §14.3).
+Since Addendum D the table also holds `module` rows (§14.3).
 
 **Where it renders.** Both directions, on the product detail page only:
 
@@ -1484,10 +1741,16 @@ edge between an extension and its host. The relationship is stored as a row in `
   without this the body shows a bare "Integrations (0)" while the one fact that explains it sits
   in the sidebar. The sentence names the host but never links it or counts it; the sidebar card
   stays the only link. It renders only on the empty branch: a section with rows needs no pointer.
-  The existing "No integrations recorded yet" copy and its correction link follow it unchanged.
-- **On the host's page: an "Extensions built within {product}" body section**, `id="extensions"`,
+  The existing "No integrations recorded yet" copy and its correction link follow it unchanged,
+  except on a page that powers pairs, where the host sentence stands alone (AECI-2050, §12.3).
+- **On the host's page: a "Products built within {product}" body section**, `id="extensions"`,
   placed after `#integrations` and before `#reviews`, with its own section-nav entry
-  ("Extensions"). It renders a grid of linked tiles (logo, name, vendor), one per extension, sorted
+  ("Products built within"). Ruled by Chris on 2026-12-04 (AECI-2382): the heading read
+  "Extensions built within {product}" and the nav entry "Extensions" until then. The listed things
+  are products, and "Extension" names the kind of link, so the kind keeps its name in this
+  document, in code, in the API fields and on the help page. The `id` stays `extensions` so
+  existing links keep working. The nav entry keeps "built within" so a product that is both a host
+  and a platform never shows two "Products" entries (§14.10). It renders a grid of linked tiles (logo, name, vendor), one per extension, sorted
   by name through `textAsc`. One sentence under the heading says what the products are, in the
   reader's terms ("Add-ins and apps that run inside {product} rather than connecting to it"). One
   verb, _built within_, names the relation in both directions. Omitted when the product has no
@@ -1543,8 +1806,8 @@ mid-flight will make a local decision about a cross-cutting contract.
    expressed _implicitly_ — by an edge appearing in `integrations_as_connector`, which is the
    **connector's** own page, not the endpoint's. **Contract:** add
    `powered_by_product: ProductLink | null` to **`ProductIntegrationItemSchema`** — the
-   product-detail embed — and **not** to the bare list item, which `/api/integrations` and the home
-   rail do not need. Hydration: add `poweredByProduct: { columns: productLinkColumns }` to
+   product-detail embed — and **not** to the bare list item, which the home rail did not need
+   (nor `/api/integrations`, retired by AECI-2394). Hydration: add `poweredByProduct: { columns: productLinkColumns }` to
    `productDetailIntegrationConfig.with` (`apps/api/src/lib/drizzle-helpers.ts`), which today reuses
    `integrationListConfig` and omits it. `API_CONTRACTS.md` moves in the same PR. Still no
    migration — the column and its partial index have existed since `0000_init`.
@@ -1635,6 +1898,13 @@ mid-flight will make a local decision about a cross-cutting contract.
 
 ### 13.5 Count invariants
 
+> **Liveness includes the endpoint veto (AECI-2042, 2026-11-24).** Both tables carry `vetoed_at`.
+> A row an endpoint vendor vetoed is not live, exactly as a retired row is not: every count, id
+> set and public read below that drops a retired row drops a vetoed one, through the same
+> predicates (`liveIntegrationOn` / `liveEvidencedPairOn`, `liveIntegrationSql` /
+> `liveEvidencedPairSql`). `vetoed-public-reads.spec.ts` covers the readers.
+> `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.2.
+
 - **The section count** is §13.3's: rows rendered across both lanes, delivered tier only.
 - **`integration_count` semantics do not change — and that is a requirement, not an observation.**
   It is endpoint-only and entirely unfiltered (`apps/api/src/lib/recompute-counts.ts`: "integrations
@@ -1703,11 +1973,30 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   product: count(integrations WHERE (src=p OR tgt=p) AND retired_at IS NULL)
          + count(evidenced_pairs WHERE (a=p OR b=p OR connector=p)
                  AND retired_at IS NULL)                            ← §12.5 option B
-  vendor:  count(integrations WHERE built_by=v AND retired_at IS NULL)
-         + count(evidenced_pairs WHERE built_by=v AND retired_at IS NULL)
+  vendor:  count(integrations WHERE (src IN P(v) OR tgt IN P(v)) AND retired_at IS NULL)
+         + count(evidenced_pairs WHERE (a IN P(v) OR b IN P(v) OR connector IN P(v))
+                 AND retired_at IS NULL)                            ← reach (AECI-1897)
+         P(v) = the vendor's visible products (product_vendors)
+  owner:   count(integrations WHERE built_by=v AND retired_at IS NULL)
+         + count(evidenced_pairs WHERE built_by=v AND retired_at IS NULL)  ← 14b only
   total:   count(integrations WHERE retired_at IS NULL)
          + count(evidenced_pairs WHERE retired_at IS NULL)
   ```
+
+  **Ruling 2026-11-23 (Chris): the public vendor count is reach, not built-by (AECI-1897).**
+  Autodesk showed 48 integrations while its Autodesk Forma row alone showed 54. Both numbers
+  were right, but they counted different things. The vendor figure counted the edges Autodesk
+  built. The product figure counted every edge touching the product. Readers come to learn what
+  connects to a vendor's tools, so the public vendor figure now counts the distinct live
+  delivered edges that touch any of the vendor's visible products. The label stays
+  "Integrations". An edge between two of the vendor's own products counts once. So the vendor
+  figure is at least every product row's figure on its page, and at most their sum. The
+  connector disjunct matches the product rule, so a connector vendor's count is its reach. One
+  builder holds the rule, `vendorReachCountSql` in `apps/api/src/lib/live-integration.ts`, used
+  by sites 6a and 14a. Site 6b, the datatool reindex, carries the same text as raw SQL. **The
+  owner rule (14b) is unchanged.** `vendor-owned-integrations.ts` still counts by
+  `built_by_vendor_id`, because ownership is built-by by definition (`STAGE_2_SPEC.md` §8.10).
+  The lockstep spec holds the two as separate rules.
 
   The `retired_at IS NULL` terms on the `integrations` arm are AECI-1010's. The evidenced arm
   took them in AECI-1091, when the owner and AECi gained a retire on `connector_evidenced_pairs`
@@ -1718,11 +2007,12 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
      reports 100% drift every morning and `--fix` silently reverts the new rule.
   3. `apps/datatool/src/prune-integrations.ts` — the prune-path repair copy.
   4. `apps/api/src/lib/algolia-transforms.ts` — the product record (reads the denormalized column).
-  5. **The Algolia _vendor_ count is a different rule** — a correlated subquery on
-     `built_by_vendor_id` (`algolia-transforms.ts` and, independently,
-     `apps/datatool/src/algolia-reindex.ts`). It is not downstream of the product column, so it
-     drops every migrated edge on its own and connector vendors' counts collapse. Named nowhere
-     before this addendum.
+  5. **The Algolia _vendor_ count is a different rule** — a correlated subquery, not a read of
+     the product column (`algolia-transforms.ts` and, independently,
+     `apps/datatool/src/algolia-reindex.ts`). It was keyed on `built_by_vendor_id` until
+     AECI-1897 made it the vendor's reach (the ruling above). It is not downstream of the
+     product column, so it drops every migrated edge on its own and connector vendors' counts
+     collapse. Named nowhere before this addendum.
   6. `apps/datatool/src/algolia-reindex.ts` — datatool's independent copy of the _product_ rule.
   7. Four expressions in `apps/api/src/lib/home-stats.ts`: the total, the added-in-30-days figure,
      most-active-category, and the recent-integrations rail.
@@ -1760,6 +2050,9 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
       extra, which is why the lockstep is asserted on the config rather than on a reader) and
       `apps/api/src/routes/admin-vendors.ts` (vendor detail). Item 6 names only the two
       Algolia copies; there are five, and connector vendors' counts collapse on all five.
+      _(AECI-1897, 2026-11-23: the public copy in `vendorListConfig` is now the reach rule,
+      with the two Algolia copies. The admin vendor detail and the `/admin/claims` owner test
+      read `vendor-owned-integrations.ts` (14b), which keeps the built-by rule.)_
 
   **Two further sites, found by AECI-789 — and these two have DELETE authority.** Items 1-14 are
   counts and reads: getting one wrong produces a wrong number. These two express the identical
@@ -1826,8 +2119,10 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   **The Algolia sync's delete arm is the primary remover** of a retired record, and it is the exact
   complement of the upsert arm: `either endpoint unpromoted OR retired`. The 09:00 orphan sweep is
   the backstop, and it refuses a pass above 50 deletes, so a bulk retire left to the sweep would stay
-  searchable. The retire route also re-indexes the integration, both products and the owner vendor
-  by id after commit, because the vendor record's count has no other refresh path.
+  searchable. The retire route also re-indexes the integration, both products, the owner vendor
+  and every vendor of an endpoint or connector by id after commit, because the vendor record's
+  count has no other refresh path. Since AECI-1897 that count is reach, so an edge moves the
+  count of every vendor whose product it touches.
 
   **Tools that query a deployed database probe the column first.** The datatool prune and
   reindex, the retraction consumer and both reconcile CLIs read the `integrations` DDL and use
@@ -1873,16 +2168,16 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   | 16    | `scripts/reconcile-algolia-drift.ts` `INTEGRATION_IDS_SQL` (**deletes**)                                                           | executed                                                |
   | X1    | `algolia-sync.ts` `buildIntegrationRequests` upsert and delete arms (**deletes**)                                                  | executed                                                |
   | X2    | `algolia-reindex.ts` `buildIntegrationRecords` full rebuild (**deletes**)                                                          | scan                                                    |
-  | X3    | `drizzle-helpers.ts` `integrationCountFor` (taxonomy term counts; `integrations` arm only, the pre-existing gap below)             | executed                                                |
+  | X3    | `packages/shared/src/taxonomy-counts.ts` `termIntegrationCountSql` (stored taxonomy term counts since AECI-2257; `integrations` arm only, the gap below) | executed                                                |
   | X4    | `admin-analytics.ts` `CATALOG_NET_SOURCE` net series (both tables since AECI-1074)                                                 | executed                                                |
-  | X5    | `scripts/ops/2026-09-retraction-consumer/consume.mjs` recount                                                                      | scan                                                    |
+  | X5    | `scripts/ops/2026-09-retraction-consumer/derived-repair.mjs` recount (in each delete batch since AECI-2224)                        | scan                                                    |
   | X6    | `apps/agent/src/tools/count-integrations.ts` `COUNT_SQL`                                                                           | scan                                                    |
   | X7    | `apps/agent/src/lib/corpus.ts` `EDGES_SQL`                                                                                         | scan                                                    |
   | X8    | `retract-vendor.ts` footprint                                                                                                      | excluded: a foreign-key blocker must count retired rows |
   | X9    | the three spent 2026-09 one-off `retract.mjs` scripts                                                                              | excluded: never re-run                                  |
 
-  The same predicate also filters the public reads that are not counts: the integrations list (and
-  so the sitemap), the pair page and its timeline, `resolveMovedPair`, the product page's three
+  The same predicate also filters the public reads that are not counts: the sitemap (and, until
+  AECI-2394 retired it, the integrations list), the pair page and its timeline, `resolveMovedPair`, the product page's three
   integration relations, `readPairCounterpartSlugs`, and the §7 detector sweep
   (`apps/api/src/routes/retired-public-reads.spec.ts` runs each against a retired row). It deliberately does
   **not** filter `GET /api/integrations/:id`, which only the legacy `/integrations/:id` 301 reads
@@ -1895,8 +2190,8 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   unchanged.
 
   **The evidenced arm of the public reads (AECI-1091).** The same reads filter a retired
-  evidenced pair through `liveEvidencedPairWhere`: the integrations list and its total (and so the
-  sitemap), the pair page and its timeline, the product page's evidenced relations as endpoint
+  evidenced pair through `liveEvidencedPairWhere`: the sitemap (and, until AECI-2394 retired it, the
+  integrations list), the pair page and its timeline, the product page's evidenced relations as endpoint
   (`evidencedPairsAsA`/`AsB`) and as connector (`evidencedPairsAsConnector`),
   `readPairCounterpartSlugs`, `resolveMovedPair`, the vendor portal's Connectors section
   (AECI-1013, which reads the product-detail config) and the admin connector screens (the
@@ -1921,7 +2216,9 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   2. **The subquery uses its own raw alias.** Drizzle re-aliases every Column inside a relation
      `where`, including a `products` column in a subquery. `noHiddenEndpointOn()` in
      `apps/api/src/lib/listing-visibility.ts` names `products` under a raw alias and interpolates
-     only the outer row's columns.
+     only the outer row's columns. Since AECI-2395 the subquery reads `products` through
+     `INDEXED BY products_hidden_idx`, so a visible endpoint costs no primary-key seek
+     (`DATABASE_SCHEMA.md` §4.2).
   3. **Probed tools take a third flag.** `liveIntegrationSqlIf(alias, hasRetiredColumn,
      hasHiddenColumn)` and `liveEvidencedPairSqlIf` require `hasHiddenColumn`, which probes
      `products.hidden_at` (migration `0113`). A tier without it degrades that clause to `1 = 1`.
@@ -1998,13 +2295,21 @@ For the same seat, the overview's "Editing is paused" row and the profile, produ
 notices say that profile and product details stay with the AECi team. They no longer say access
 comes "back on" or point at a renewal path. The rule is one function, `isCatalogueSeat` in
 `apps/web/src/app/vendor/vendor-capabilities.ts`, which the plan panel reads too. An ordinary
-never-arranged or lapsed vendor keeps the paused copy.
+never-arranged or lapsed vendor keeps the paused copy. **Narrowed by AECI-2044 (2026-11-24).**
+Since AECI-1367 every Free vendor has no license, so "a `connector`-role product" alone matched
+every Free vendor with one, a mixed vendor such as Rivets included. The seat's product is now
+`isCatalogueProduct`: a `connector` that is not a Sync Service AND that AECi holds a catalogue for
+(`VendorProduct.has_connector_catalog`). A Sync Service gets the ordinary panel and may buy Managed
+(ruling 6 on AECI-2035, `STAGE_2_PAID_TIERS_SPEC.md` §13.14). **Narrowed again by AECI-2206
+(2026-11-26):** the catalogue must also be vendor-managed (`VendorProduct.connector_catalog_managed_by
+= 'vendor'`). Before the handover the seat's product has no Catalog tab and no `catalogue` state.
 
 **The seat's screen landed (AECI-1083, 2026-09-24).** A Catalogue tab on the connector product in the
 vendor portal lists the catalogue's listings through a new read,
 `GET /api/vendor/products/:id/connector-catalog`, and edits a mapping through the PATCH above. It is
 read-only while the catalogue is `review`-managed, and it sits in the AECI-516 cursor as the
-`catalogue` scope (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.16).
+`catalogue` scope (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.16). Since AECI-2206 (2026-11-26) the tab
+shows only once the catalogue is vendor-managed, so a `review`-managed catalogue has no tab at all.
 
 **What is still not built.** Adding a mapping to a listing that has none: the PATCH edits existing
 rows and there is no create (AECI-1126). Stub and per-app depth editing beyond the mapping
@@ -2059,6 +2364,12 @@ review-side). And AECI-1065's endpoint-vendor mapping proposals, which were prec
     The two figures answer different questions about the same edges — _how many products does this
     reach_ (hero) versus _how many pairs does it sit in the middle of_ (section heading, §12.3) —
     and on a Convention-A connector the honest answers are 43 and 0.
+  - **AECI-2046:** the hero has no pair finder on a `connector`, and its category hub reads the
+    categories of the products the connector reaches (§13.13 "Connector page fixes"). AECI-2018
+    later replaced the hub and the finder with the integrations wheel. A Sync
+    Service page also gains the "What it syncs" block (§13.13).
+  - **The wheel on a `connector` shows this bullet's `N` products** (QA pass on AECI-2035,
+    §13.13 "Connector page QA pass"): the hero line and the wheel's count line are one number.
   - **No role gate.** This bullet states only the `N > 0` condition and the build honours that
     literally: a mis-roled `application` that powers edges is described just as accurately by the
     line, which is the same data-driven reading §12.3's render condition already takes. Contrast the
@@ -2095,9 +2406,13 @@ review-side). And AECI-1065's endpoint-vendor mapping proposals, which were prec
   forking the entity breaks all four. §12.3's compatibility-matrix archetype remains a possible
   later evolution, and §12.6's discovery follow-up is half closed. **AECI-1086 (2026-11-09) put
   `product_role` on the Algolia product record**, display only, and the search card now carries
-  the `RoleBadge`. A Connectors facet is still unbuilt (AECI-1662).
+  the `RoleBadge`. **AECI-1662 (2026-11-24) built the facet** as the "Connector type" filter,
+  by kind rather than by role (§13.13). **AECI-2090 (2026-11-27) made a connector findable by the
+  products it connects** (§13.13).
 
 ### 13.7 The reachable-lane boundary (AECI-715 / AECI-716)
+
+> **Ruling 2026-11-14 (Chris, asked on AECI-1821): "C, but create a ticket to address later".** This section stands. The no-bridge ruling covers only two-step routes through a third product on the empty pair page (§11.4). A curated reachable pair is also an empty pair, so it must carry both the honest "not on record" statement and the connector comparison below. How one template does both is AECI-1837.
 
 Presentation only; the data lands in AECI-714 and the curation in the review app.
 
@@ -2394,6 +2709,15 @@ is NOT NULL): Zapier and Workato are `on_hold` review-side, so their pages repor
 Whether an evidenced pair may name a connector with no `products` row is AECI-721's question, and
 it now applies to catalogues too.
 
+**Corrected 2026-12-08 (AECI-2439): the id is not the whole identity.** The review app re-keys a
+mapping when it deletes and re-creates one, and it pages deletions after every insert. Trimble
+AppXchange and Kroo Connector were blocked from 2026-09-15 by exactly that: the new row tripped the
+unique index on the stale one, a page earlier than its delete. Promote now replaces a same-catalogue
+mapping or surface on its natural key and reports it in `replaced[]`
+(`REVIEW_APP_PROMOTE_API.md` §3a). Stubs and pairs are never replaced. Since AECI-2440 (ruled
+2026-12-16) a reach claim is replaced the same way on `(pair, data object, direction)`, except
+when the stored claim is vendor-origin or has an open private thread.
+
 ### 13.11 What AECI-722 landed (2026-08-31)
 
 The first **reader** of the lane. §13.10 closed with "nothing renders it yet"; this is what
@@ -2455,6 +2779,279 @@ argument.
 `surface` under a `reachable_never_counted` advisory, and no reachable figure reaches a heading,
 `integration_count`, a facet or the home stats.
 
+### 13.13 Connector kind: Integration platform and Sync Service (AECI-2036, 2026-11-24)
+
+**Status:** the field is built (AECI-2036), and the public labels read it (AECI-2037, below).
+Every other child of the epic AECI-2035 reads this field too.
+
+**Why it exists.** Nothing could tell a Sync Service from an Integration platform.
+`products.product_role` was the only marker, and both kinds are `connector`. Catalogue existence
+fails as a marker too: Agave has a catalogue and Workato has none.
+
+**The two kinds.** Chris ruled on 2026-11-24 (AECI-2035):
+
+> **Ruling 1.** Two public kinds under the one `connector` role. The labels are "Integration
+> platform" and "Sync Service".
+>
+> **Ruling 3.** The kind is a new field on products, set by an AECi admin. Trimble AppXchange is
+> undecided and stays blank.
+
+| Stored value | Label | What it is | Examples |
+|---|---|---|---|
+| `integration_platform` | Integration platform | The customer builds the connection from a catalogue of apps | Zapier, Workato, MindCloud |
+| `sync_service` | Sync Service | The vendor sells, runs and supports a fixed list of finished pairs | Rivets Sync, Agave, SyncEzy |
+| NULL | Connector | Unclassified. Trimble AppXchange stays here until Chris rules | |
+
+**The contract.**
+
+- **Column.** `products.connector_kind`, nullable text, no table-level CHECK, added by a bare
+  `ADD COLUMN` (migration `0130`, `DATABASE_SCHEMA.md` §4.2). A CHECK would recreate `products`, and
+  the recreate cascades (`docs/migrations.md` §0). `ConnectorKindSchema` validates the value.
+- **Role stays single.** `product_role` keeps its three values. The kind refines `connector`
+  and `hybrid` only. An `application` never carries one.
+- **One writer.** `PATCH /api/admin/products/:id/connector-kind`, from the Products tab of
+  `/admin/vendors/:id` (`ADMIN_PANEL_SPEC.md` §5.7, `API_CONTRACTS.md` §6.10). It refuses an
+  `application` with `409 CONNECTOR_KIND_NOT_CONNECTOR`, writes its `product.updated` audit row
+  in the same batch and purges `product:{slug}` and `index:products`.
+- **Promote never writes or clears it.** The promote payload has no field for it, and the review
+  app does not carry it. A role change by promote leaves the stored value, and readers then show
+  NULL (next bullet). `promote.spec.ts` pins this.
+- **Promote reads it for one decision (AECI-2041, ruling 7 on AECI-2035).** A pair whose
+  connector is a Sync Service may be written on an owned endpoint (`REVIEW_APP_PROMOTE_API.md`
+  §4a). So setting Sync Service on a connector opens that exception, and clearing it closes it
+  for the next promote. A promote in flight when the kind changes aborts with
+  `VENDOR_OWNED_DURING_PROMOTE`.
+- **Readers.** `ProductListItem` (so `ProductDetail` too), the admin roster row and the vendor
+  portal's `VendorProduct` carry `connector_kind`. Each maps through `connectorKindFor`, which
+  returns NULL on an `application` and on a value outside the vocabulary.
+- **One helper for later issues.** `isSyncService(role, kind)` in the zod-free
+  `packages/shared/src/api/connector-kind.ts` is true for role `connector` or `hybrid` with kind
+  `sync_service`. Public pages may import it without loading zod.
+- **On the Algolia record since AECI-1662 (2026-11-24).** The product record carries
+  `connector_kind`, read through `connectorKindFor`, for the "Connector type" filter and the
+  search card chip. It is faceted only, never searched or ranked (`SEARCH_RANKING.md` §3.1). The
+  admin write re-indexes the product by id after commit. A record indexed before then has no key
+  and reads NULL until it is rewritten (`docs/runbooks/catalog.md`).
+
+**The public labels (AECI-2037, 2026-11-24).** One helper,
+`apps/web/src/app/products/connector-kind-labels.ts`, holds every word that varies by kind. Each
+variant is a whole message with its own id. Callers resolve the kind with `connectorKindFor`.
+
+| Surface | Integration platform | Sync Service | NULL |
+|---|---|---|---|
+| Role chip (hero, browse tile) | "Integration platform" | "Sync Service" | "Connector" |
+| Search card chip (AECI-1662) | "Integration platform" | "Sync Service" | "Connector" |
+| "Connector type" filter option (AECI-1662) | "Integration platform" | "Sync Service" | no option |
+| Powered section heading and nav (§12.3) | "Integrations it powers" | "Integrations it delivers" | "Integrations it powers" |
+| Powered section empty state | "…running on this integration platform yet." | "…recorded for this Sync Service yet." | "…running on this connector yet." |
+| Hero reach line (§13.6) | "Connects N products…" | "Syncs N products…" | "Connects N products…" |
+| Meta description variant (§13.6) | "{name} is an integration platform for N…" | "{name} is a Sync Service that syncs N…" | unchanged |
+
+- **`hybrid` keeps "Hybrid"** on the chip whatever its kind. Its powered section reads the kind.
+- **No anchor id changes.** `#powered-integrations` stays, so there is no link or sitemap churn.
+- **Not varied, on purpose.** These sentences use "connector" as the noun for every kind, and
+  stay true for both: the "Via {name}" and "Via a connector" lane headings (§13.3, order
+  unchanged), "N more pairs reachable via connectors" (§13.7, whose catalogues include a
+  Sync Service's and an unclassified one's), "delivered through a connector", and the Vendor
+  Terms term "connector vendor". The lane's connector carries no kind on `ProductLink`.
+- **JSON-LD is not varied.** `SoftwareApplication` names no role.
+- **Portal.** "a connector service" became "a connector product", so the generic noun cannot be
+  read as "Sync Service". The Connectors section intro says "Connectors that list this
+  product", because a Sync Service with a catalogue lists products there too.
+- **Admin.** The kind select reads the same two labels. The role column and the payer-test role
+  counts keep the data role.
+
+**The filter (AECI-1662, 2026-11-24).** One "Connector type" checkbox group, last in the
+filter panel, on `/search`, `/products` and every taxonomy browse page. It filters by what a
+product is and orders nothing.
+
+- **Two options:** "Integration platform" and "Sync Service", always in that order. A product
+  matches when `connectorKindFor` reads that kind, so a hybrid Sync Service matches "Sync
+  Service" while its chip keeps "Hybrid". No "Application" option: it would select almost the
+  whole catalog. No unclassified "Connector" option: it would need a sentinel on the record and
+  would hold one real product.
+- **The same behaviour on every page** (`DESIGN.md` "The Same-Behavior Rule"): multi-select, OR
+  within the group, counts under the other filters, a zero-count option hidden unless checked,
+  counted in the active-filter badge, and cleared by "Clear filters". `/products` and the browse
+  pages write `?connector_kind=` as a sorted comma-separated list, as the taxonomy ids are.
+  `/search` writes one repeated param per value, as its other groups do. An unknown value is a
+  400 from the API, as a bad taxonomy id is, and is ignored on `/search`.
+- **Sources.** `/search` facets the Algolia record's `connector_kind`. The others read
+  `GET /api/products?connector_kind=` and the `connector_kinds` group of `/api/products/facets`
+  (`API_CONTRACTS.md` §6.1). `connector_kind` is in the listing cache key (`CACHE_STRATEGY.md`
+  §4a).
+- **Finding a Sync Service by the products it connects (AECI-2090, 2026-11-27).** Out of scope
+  for AECI-1662 and built since. The Algolia product record carries `connected_product_names`:
+  the names of the endpoints of its live delivered rows, both arms, minus itself. It is the
+  §13.6 hero line's product set. Searching "Procore Acumatica" finds the Sync Services that
+  deliver that pair. The field is searchable only, never faceted or ranked
+  (`SEARCH_RANKING.md` §3.1).
+
+**Local data.** `apps/api/seed/connector-fixtures.sql` sets the MindCloud fixture to
+`integration_platform` and the Agave fixture to `sync_service`. Since AECI-2043 a second Sync
+Service, `fx-aardvark-sync` (vendor "aardvark Systems (fixture)"), shares the
+`fx-procore` and `fx-viewpoint-vista` pair with Agave, so that pair page shows two Sync Service
+cards. Every other fixture connector stays NULL.
+
+**The pair page (AECI-2043, 2026-11-24).** Chris ruled on 2026-11-24 (AECI-2035):
+
+> **Ruling 12.** Every Sync Service pair page says it is not offered or endorsed by the two
+> endpoint vendors.
+>
+> **Ruling 14.** Two Sync Services on one pair order A to Z by vendor.
+
+- **The payload.** `ProductPairMechanism.connector_kind` carries the kind of the card's
+  connector (`powered_by_product` or `via`) on both arms of the pair read (`API_CONTRACTS.md`).
+- **The line.** Every card whose connector is a Sync Service shows one plain sentence under its
+  heading, for example "Offered by Rivets. Not offered or endorsed by Procore Technologies or
+  Acumatica." The offering vendor is the card's "Offered by" vendor, `built_by_vendor`.
+  `syncServiceEndorsementLine` in `connector-kind-labels.ts` builds it:
+  - one vendor behind both endpoints is named once;
+  - an endpoint with no vendor on record reads "the vendor of {product}";
+  - an unknown offering vendor drops the "Offered by" sentence;
+  - an endpoint vendor that offers the card, or owns the Sync Service, is left out;
+  - no line when the Sync Service is itself an endpoint, or no endpoint vendor is left to name.
+  It never shows on a native card, an Integration platform or an unclassified connector.
+- **The order.** The read's order stays for every other card: integrations A to Z by name then id,
+  then evidenced pairs the same way (ruling R1). Sync Service cards from either table come last,
+  A to Z by the offering vendor's name, case folded, an unknown vendor last, then id
+  (`apps/api/src/lib/pair-mechanism-order.ts`). The kind is admin-set and a vendor cannot rename
+  itself, so no plan moves a card. `on-page-ordering-firewall.spec.ts` covers it under
+  `pair-page-mechanisms`. `how-ranking-works` 1.2 states the rule (edited in place: 1.2 is
+  provisional).
+- **Not on endpoint pages.** The "Via {name}" lane groups an endpoint's rows by connector. Its
+  connector is a bare `ProductLink` with no kind, and the sentence would repeat on every row of a
+  group. The lane keeps no line for now. Adding one needs the kind on
+  `ProductIntegrationItem` and a group-level wording Chris has not ruled on.
+- **Legal impact: text.** The line applies the Terms of Service sentence "we are not affiliated
+  with, endorsed by, or acting on behalf of the vendors we list" to a card. No `/legal` page
+  changes. The ranking page gains the order rule.
+
+**The "What it syncs" block (AECI-2046, 2026-11-24).** Chris ruled on 2026-11-24 (AECI-2035):
+
+> **Ruling 15.** A "What it syncs" block is added, with frequency, support and setup. AECi
+> curates it at first.
+
+- **Where.** On a Sync Service's product page (`isSyncService`), as `#what-it-syncs`, after
+  About and "How teams use it" and before "Integrations it delivers". It has a section-nav
+  entry, "What it syncs", on the same render test. Component:
+  `apps/web/src/app/products/product-what-it-syncs.ts`.
+- **What it syncs.** `ProductDetail.what_it_syncs`, rolled up by the API
+  (`apps/api/src/lib/what-it-syncs.ts`) from the pairs the product delivers, both tables.
+  The pair set is the one "Integrations it delivers" counts: a row with the Sync Service as
+  an endpoint is left out (§13.4(2)), and two rows for one pair are one pair. The flows are
+  the public ones, after the owner's answers and `publicClaims`, minus refuted flows
+  (`STAGE_2_ATTESTATIONS_SPEC.md` §14.10). So a flow the owner removed is named nowhere.
+  Each record type reads its `data_object` vocabulary name, which way it moves, and on how
+  many pairs: "Both ways, on all 8 integrations", "One way, on 3 of 8 integrations", or
+  "Both ways on 5 and one way on 3 of 8 integrations". Per pair a record type is both ways
+  when a flow says `both`, or both one-way flows are there. A note says how many pairs list
+  no record type yet, so partial data never reads as "does not sync". The confirmed badge
+  is not repeated here: the block summarises, and the pair page carries each flow's state.
+- **The order.** A new list, so ruling R1: A to Z by name through `compareText`, the slug
+  breaking a tie. Nothing is cut. The counts describe and never order. No plan input reaches
+  it. `on-page-ordering-firewall.spec.ts` covers it as `product-page-what-it-syncs`.
+- **Three curated facts.** `ProductDetail.sync_facts`: how often it syncs, who supports it,
+  how setup works. Three nullable text columns on `products` (`sync_frequency`,
+  `sync_support`, `sync_setup`), plain `ADD COLUMN`s with no CHECK (`DATABASE_SCHEMA.md`
+  §4.2). Zod caps them at 120, 160 and 280 characters. One writer:
+  `PATCH /api/admin/products/:id/sync-facts`, from the Products tab of `/admin/vendors/:id`
+  (`ADMIN_PANEL_SPEC.md` §5.7, `API_CONTRACTS.md`). It refuses any product that is not a
+  Sync Service with `409 SYNC_FACTS_NOT_SYNC_SERVICE`, writes its `product.updated` audit
+  row in the same batch and purges `product:{slug}`. The vendor cannot write them: a
+  vendor-editable version is a legal `decision` nobody has ruled on. Promote never writes or
+  clears them (`promote.spec.ts`).
+- **Marked as ours, with its source and date.** The Terms say "Where we write or correct
+  text on a listing a vendor maintains, that text is marked as ours, with its source and
+  date." A claimed Sync Service is such a listing. So the write takes a required https
+  `source_url` while any fact is set, stamps `sync_facts_recorded_at`, and the block prints
+  "Recorded by AEC Integrations on {date}." with a Source link under the facts. Both clear
+  with the last fact. Columns `sync_facts_source_url` and `sync_facts_recorded_at`.
+- **A blank renders nothing.** A blank fact is not shown. A block with no record type and no
+  fact is not rendered, and has no nav entry.
+- **A kind change keeps the facts.** The columns keep their values, and readers show them,
+  and the roll-up, only while the product is a Sync Service. Both are `null` on any other
+  product, as `connectorKindFor` hides a stale kind.
+- **Cache.** Visitor-neutral: product data only. The page's tags already cover it: every
+  delivered row adds `integration:{id}` and both endpoint `product:` tags (§12.4), an owner
+  flow write purges the connector's `product:` tag (§14.10), and the facts write purges it
+  too. `Vary` stays `Accept-Language`.
+- **SEO.** The meta description and JSON-LD are unchanged (§13.6). The block claims nothing
+  for the endpoint vendors.
+- **Legal impact: text.** The facts are AECi's statements, not a vendor's, so no new
+  vendor-published field. No `/legal` page changes. The help pages say AEC Integrations
+  records these facts and how a vendor asks for a correction. The provisional ranking page
+  1.2 gains the block's order rule, edited in place (`apps/web/src/content/legal/README.md`).
+
+**Connector page fixes (AECI-2046, 2026-11-24).**
+
+- **No bare "Integrations" heading** (ruled by Chris 2026-11-24, after AECI-2050). A page
+  that lists pairs under "Integrations it powers" or "Integrations it delivers" hides
+  `#integrations` and its nav link when that section has no endpoint row, no §13.3b
+  "runs inside {host}" sentence and no §13.7 reach line. The test is data-driven, like the
+  powered section's own render rule, so it holds for any role. A product with no
+  integrations of any kind keeps the section and its empty state.
+- **No hero pair finder on a `connector`.** "Does {product} connect to...?" routed to a pair
+  page with the connector as an endpoint, which is almost always an empty `noindex` page.
+  The smaller of the two options was taken: the finder is not rendered on a `connector`
+  product. A `hybrid` keeps it, because it is an endpoint too. With no category hub either,
+  the hero has no panel. *Since AECI-2018 no product page has a pair finder: the
+  integrations wheel replaced the finder and the hub.*
+- **The category hub reads the products it reaches.** On a connector page the hub also
+  counts the pairs the product powers: each pair once under each category either endpoint
+  carries (`PoweredIntegrationItem.endpoint_categories`), with the §13.4(2) rows left out.
+  The order stays A to Z. *Superseded by AECI-2018:* the hub is gone. *Superseded again by
+  the QA pass below:* a connector's wheel shows the products its pairs reach, and
+  `endpoint_categories` is removed from the payload.
+- **The pair page shows the Sync Service's rating.** A Sync Service card prints the Sync
+  Service product's rating beside the two endpoint cards' ratings, with the same accessible
+  name, from `ProductPairMechanism.connector_rating`. Like theirs, it shows only above the
+  five-review floor. The page already carries the connector's `product:` tag, so a review
+  decision on it purges the page.
+
+**Connector page QA pass (epic AECI-2035, 2026-11-24).** A screenshot pass after the epic
+merged main's redesign found four defects on the public side. The fixes, and the definitions
+they rest on:
+
+- **Every count on a connector page means one stated thing.**
+  - The facts card's "N integrations" is the stored `integration_count` (§13.5 option B): the
+    integrations the product is part of, as an endpoint or as the connector. Fixture Agave: 3.
+  - The hero reach line "Syncs N products" is §13.6's `N`: distinct products the raw
+    `integrations_as_connector` list reaches, minus the page product. Fixture Agave: 3.
+  - The wheel's count line on a `connector` is the same `N` from the same function
+    (`connectedProducts`). Its dots, shown only when there are too many products for tiles,
+    are one per product.
+  - "Integrations it delivers (N)" and "Integrations (N)" are §12.3's and §13.3's row counts.
+    Fixture Agave: 2 and 1, which sum to the facts card's 3.
+- **The hero wheel on a connector** (`heroWheelSource`, `integration-wheel.ts`). A
+  `connector` shows the products its pairs reach, A to Z by name, id on a tie, on one slide
+  titled "Products it syncs" (Sync Service) or "Products it connects" (the other kinds). A
+  tile links to that product's page, because the connector is not one of the pair's two
+  products. With no pair it falls back to its endpoint rows. A `hybrid` or an `application`
+  shows its endpoint rows and falls back to the products it reaches. A `connector` with
+  neither shows the panel with the powered section's empty sentence, so its right half is
+  never blank. Logos come from `wheel_marks`, which now carries every endpoint of the powered
+  rows (ruling 64's rule, `publicLogoOf`).
+- **A powered row's `direction` is claims-aware.** It is the public flows' direction when the
+  row has any, else the stored one (`effectiveContextDirection`, read from the row's source).
+  The pair page and the endpoint rows already used this rule. The connector page used the
+  stored direction alone, so fixture Agave read "Sends to Viewpoint Vista" beside a pair page
+  that said "Syncs both ways". The connector's list now names both products in each sentence:
+  "Procore sends to Viewpoint Vista", "Procore and Viewpoint Vista sync both ways"
+  (`pairFlowSentence`). The page is read from neither product, so "Sends to {B}" had no subject.
+- **The pair page's card title** is one rule for every card (`products-pair.ts`): the
+  mechanism name, else the kind label, else "Integration". Both fixture Sync Services carry a
+  mechanism name ("Unified API" on Agave, "Job cost sync" on Aardvark Sync), so both cards are
+  titled by it, and "Offered by {vendor}, through {product}" names the product under it. No
+  change.
+- **A connector card's zero** reads "No integrations delivered yet" (Sync Service) or "No
+  integrations powered yet" (the other kinds), never "Not yet connected".
+- **The local seed.** `connector-fixtures.sql` inserted its products at `integration_count = 0`
+  and never recomputed, so `/products` showed the three fixture connectors at zero. It now
+  recomputes by the §13.5 rule, and `seed-data-quality.spec.ts` checks every seeded product
+  against `findProductCountDrift`. The live write paths (the AECI-2040 create, the AECI-2042
+  veto, promote) already recompute all three products of a pair.
+
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
 
 - **The connector lane is split across all three repos, and almost none of it is here.** `docs/connector-vendors.md` in `aec-integrations-review` is the source of truth for tracked catalogues, stub and mapping state, and the pair-page classifier.
@@ -2468,3 +3065,829 @@ argument.
   - **MindCloud is live in production since 2026-09-21.** AECI-1029 promoted the product at `04:48Z`. AECI-902 synced its catalogue at `10:14–10:19Z`: 12 pages, 3,395 stubs, 2,016 pairs, 52 mappings, with 79 mappings skipped because their product is unpromoted.
   - **Zapier and Workato are promoted since 2026-09-23** (AECI-1064, reversing AECI-700). Zapier's catalogue is 26 pages. Workato has no tracked catalogue.
   - **Not every catalogue fits in one page, and the KV spill path has still never run in production.** All 13 MindCloud page jobs inlined their payload. The largest was 193,311 bytes, 37% of the 512 KiB threshold. The evidence is the Workflow instance params: none carries `payloadRef: 'kv'` (AECI-1085).
+
+---
+
+## 14. Addendum D: Product relations and integrations shared through a platform (AECI-2341, 2026-12-03)
+
+**Status:** partly built. Epic AECI-2340. Build issues anchor to the numbered subsections
+below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the admin link route
+and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). AECI-2344 built
+the public read, the lane and the cards (§14.5, §14.8, §14.9, §14.10, §14.12(a) and the §14.14
+caption). AECI-2345 built the vendor edit of §14.7, less the AECi lock (see "As built" there).
+AECI-2346 built the help text of §14.14 (see "As built" there). AECI-2345 built the hidden-row warning
+(§14.7b, see "As built" there) and its help text. AECI-2406 let connector endpoint rows into the
+lane (§14.8 step 3, ruled by Chris on 2026-12-07). AECI-2407 let connector-delivered pairs into
+the lane as "Via {connector}" groups, with their own hide rule (§14.8 steps 4 and 7, §14.10,
+ruled by Chris on 2026-12-07).
+
+**Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
+page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
+ranking page must state the new list's order. §14.14 lists the required steps.
+
+**What this addendum adds.** A product can be part of another product without being built inside
+it. Procore Quality & Safety runs on Procore's API, in Procore's account, on Procore's projects.
+An integration filed on Procore often moves data that Procore Quality & Safety holds. Today the
+module's page shows none of it, so a reader concludes the module integrates with nothing. This
+addendum gives the relation a kind and gives each module a list of the data it holds. It then shows
+the platform's matching integrations on the module page, in their own lane.
+
+**What it does not change.** No integration row moves. No count changes. No pair page is added.
+The §13.7 reach line stays out: a module's reach line never inherits its platform's (§14.13).
+Convention A endpoint rows joined the lane on 2026-12-07 (AECI-2406, §14.8 step 3). The
+pairs in `connector_evidenced_pairs` joined it the same day (AECI-2407, §14.8 step 4).
+
+### 14.1 Decision record
+
+Chris ruled the following on the epic, AECI-2340. They are the contract. Do not change them
+without a new ruling.
+
+1. **One product-to-product relation with a kind.** The kind fixes the behaviour. There are no
+   per-link switches.
+2. **A product with its own API is not a module and is not linked.** A module belongs to exactly
+   one platform.
+3. **Each module has a list of the data objects it holds.** The values are slugs from
+   `taxonomy_data_objects`. AECi seeds the list, and the vendor maintains it afterwards. AECi, not
+   the vendor, sets the link itself.
+4. **Platform-wide data is kept off every module's list.** For Procore that is directory and
+   contacts, and projects. The module page must still show it (§14.5).
+5. **An integration row is filed once,** on the record the evidence names.
+6. **A module page shows a row filed on its platform, or on a sibling module,** when the row's
+   claims include a data object the module holds.
+7. **Those rows sit in their own lane titled "Through {platform name}".** The title is a fixed
+   template. It never uses the word "platform".
+8. **The lane has its own count.** `integration_count` and every existing count are unchanged.
+9. **A row with no claims never matches.** It stays on the platform page.
+10. **A shared row is hidden when the page already has a direct row for the same partner.** The
+    vendor portal shows the hidden row as a warning. _Refined for connector-delivered pairs by
+    Chris on 2026-12-07 (AECI-2407): such a pair is hidden only by the module's own row to the
+    same partner through the same connector. Plain rows keep this ruling as written. §14.8
+    step 7 states both._
+11. **No new pair pages.** A shared row links to the pair page of the record it is filed on.
+12. **When both ends are platforms, each side is worked out independently.** The partner name
+    stays as filed.
+13. **A handoff between two sibling modules is an ordinary integration.** A module has no
+    integration row to its own platform. A row whose other end is in the same platform family is
+    never shown in the shared lane.
+14. **Build `module` now. `member` is specified and reserved, not built.** Today's scope is
+    Procore and Autodesk Forma (Build, Data Management, Takeoff). Microsoft 365 and Google
+    Workspace stay unlinked.
+
+The epic's orchestrator made the storage, payload, edit, lane, cache and legal choices in §14.3 to
+§14.14 on AECI-2341. They implement the rulings above.
+
+### 14.2 The three kinds
+
+| Kind | Child | Parent | Page phrase | Test question | Shares parent's integrations |
+|---|---|---|---|---|---|
+| `extension` | Extension | Host | "Built within {host}" (live, §13.3b) | Does it need the host installed to run at all? | No |
+| `module` | Module | Platform | "Part of {platform}" | Does it run on the platform's API and tenant? | Yes, matched on data (§14.8) |
+| `member` | Member | Suite | "Included in {suite}" | Is it only sold or branded with the others? | No |
+
+- **Apply the tests in table order.** The first "yes" decides the kind. A product that answers no
+  to all three is not linked.
+- **A product with its own public API is never a module** (ruling 2). It is an ordinary product.
+  Its integrations with the platform are ordinary rows.
+- **`member` is reserved.** No code writes it and no reader renders it. The Drizzle enum does not
+  list it (§14.3). Adding it later is a code change with no DDL, because the column has no CHECK.
+  Its page phrase and test are fixed here so the review app can classify candidates now.
+- **Platform family.** A platform and all of its modules form one family. A sibling is another
+  module of the same platform.
+
+### 14.3 Storage of the link: `product_extensions.kind`
+
+**The table stays. It gains one column and one partial unique index.**
+
+```ts
+kind: text('kind', { enum: ['extension', 'module'] }).notNull().default('extension'),
+// in the table's extra config:
+uniqueIndex('product_extensions_module_key').on(t.productId).where(sql`"kind" = 'module'`),
+```
+
+- **No rename, no primary-key change, no recreate.** `host_product_id` keeps its name and means
+  the parent for every kind. The primary key stays `(product_id, host_product_id)`, so one pair
+  holds one kind.
+- **No SQL CHECK on `kind`.** Drizzle's `enum` option emits none, and Zod validates the value. The
+  precedents are `products.usefulness_source` (migration `0042`) and `products.connector_kind`
+  (migration `0130`). Each is a bare `ALTER TABLE … ADD`.
+- **The build issue inspects the generated migration and refuses a recreate.** The expected SQL is
+  one `ALTER TABLE` that adds `kind` with its default and one `CREATE UNIQUE INDEX … WHERE`. If
+  drizzle-kit emits a `__new_product_extensions` table, stop. `docs/migrations.md` §0 explains why
+  a recreate is a data-loss risk.
+- **Existing rows become `extension` through the default.** No backfill statement is needed.
+- **A product may be an extension of one parent and a module of another.** The partial index allows
+  one `module` row per child. It does not limit `extension` rows.
+- **Nesting is refused.** A module's parent must not itself be a module. A product that has modules
+  cannot become a module. Both link writers check this (§14.6, §14.7a).
+
+**Every existing reader and writer, and what each needs.**
+
+| Site | What it does today | Change |
+|---|---|---|
+| `productExtensionQueries` (`apps/api/src/lib/product-extensions.ts`) | Reads both directions for product detail | Scope both statements to `kind = 'extension'`. Add the module statements beside them (§14.9). Unscoped, a module renders as "Built within" |
+| `extensionHostSlugs` (same file) | Reads the post-commit host slugs for the promote purge | Return the parents of every kind, plus a module's siblings (§14.12) |
+| `toProductDetail` and `ProductExtensionRows` (`apps/api/src/lib/drizzle-helpers.ts`) | Maps the two directions | No change. It receives only `extension` rows once the queries are scoped |
+| The set replace in `apps/api/src/routes/promote.ts` | Deletes every row with `product_id = pid`, then inserts `extensionOf` | **The delete must add `kind = 'extension'`.** Unscoped, every push silently drops the module link. The module write is separate (§14.6) |
+| `apps/api/src/routes/vendor-proposal-accept.ts` | Inserts the `extensionOf` hosts of a new product | The insert takes the default kind and needs no change. It also applies `moduleOf` and `dataObjects` (§14.6) |
+| `apps/api/src/lib/retract-product.ts` | Counts and deletes the rows on either side | No scope is needed, because a retracted product loses every relation of every kind. It must add `product_data_objects` (§14.4) |
+
+**Correction (2026-12-03).** §13.3b and `DATABASE_SCHEMA.md` §6.5 said promote is the only writer
+of `product_extensions`. That was wrong. Proposal accept also inserts rows, and retraction deletes
+them. Both places now say so.
+
+### 14.4 Storage of the data list: `product_data_objects`
+
+A new join table, cloned from `product_trades`:
+
+```ts
+export const productDataObjects = sqliteTable(
+  'product_data_objects',
+  {
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    dataObjectId: text('data_object_id')
+      .notNull()
+      .references(() => taxonomyDataObjects.id, { onDelete: 'restrict' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.productId, t.dataObjectId] }),
+    index('product_data_objects_data_object_idx').on(t.dataObjectId),
+  ],
+);
+```
+
+- **The product side cascades,** as every product join does. A deleted product takes its list.
+- **The vocabulary side restricts,** as `claims.data_object_id` does. The vocabulary is closed
+  (`DATA_OBJECT_VOCABULARY.md`). Deleting a term a vendor's list names should fail loudly, not
+  empty the list. `claims` already blocks a recreate of `taxonomy_data_objects` the same way, so
+  this adds no new hazard class.
+- **Two new `products` columns.** Both are bare `ADD COLUMN`s with no CHECK.
+  - `data_objects_source`, `enum: ['vendor', 'admin']`, nullable. It is the provenance fence, the
+    same shape as `usefulness_source` (ADR 0033, `STAGE_2_5_SPEC.md` §12). `NULL` means promote
+    owns the list. Non-null means a local editor wrote it, and promote stops writing it. The fence
+    is one-way. Nothing clears it.
+  - `data_objects_edited_at`, text, nullable. It is the vendor edit stamp the public caption reads
+    (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8). Captions never read `updated_at`. A return to AECi
+    keeps the stamp while `data_objects_source` is set, as it keeps `usefulness_edited_at`.
+- **Who writes the list.** Promote writes it while the fence is open and the record is not owned
+  (§14.6). The vendor PATCH writes it (§14.7). An AECi facet correction writes it through the
+  AECI-1382 lock, because the field joins the facet set (§14.7).
+- **Which products carry a list.** A module carries the data it holds. A platform carries the data
+  every one of its modules shares (§14.5). A product in no family carries none, and every writer
+  refuses one.
+- **The ownership mirror (ADR 0044) carries the list.** Add a product entry to
+  `apps/api/src/lib/review-mirror-fields.ts`: column `dataObjects`, wire `dataObjects`, joined
+  `product_data_objects -> taxonomy_data_objects.slug`, inputs `['data_object_slugs']`. Add the
+  field to the shared v2 product content schema. Without both, `review-mirror-fields.spec.ts`
+  fails, because a vendor-input key has no mirror decision. The link itself is not mirrored. It is
+  not vendor-editable, and the review app is its source.
+- **Retraction.** Add `product_data_objects.product_id` to the table map in `retract-product.ts`,
+  classed `facet`, and to the footprint count.
+
+### 14.5 Platform-wide data
+
+Ruling 4 keeps platform-wide data off every module's list and still requires the module page to
+show it.
+
+- **The platform's own list means "data every module shares".** For Procore that is directory and
+  contacts, and projects. AECI-2347 confirms the slugs against the vocabulary.
+- **A module's effective list is its stored list minus the platform's list.** Readers compute it
+  that way. Writers also refuse an overlap (§14.6, §14.7). Readers still subtract, so a platform
+  list that grows later never double-counts.
+- **The module page shows the shared data in its "Part of {platform}" group** (§14.10). One line
+  names it and links to the platform page's integrations.
+- **A row that moves only platform-wide data stays on the platform page.** It cannot match, because
+  no module's effective list holds that data.
+
+### 14.6 Promote payload and ingest
+
+**Two optional fields on `PromoteProductSchema`** (`packages/shared/src/api/promote.ts`). Both
+follow the optional-field pattern of `summary` and `usefulness`. A payload that omits them still
+validates and changes nothing.
+
+| Field | Shape | Absent | `null` | A value |
+|---|---|---|---|---|
+| `moduleOf` | `EntityRefSchema.nullish()` | Leaves the link untouched | Deletes the link | Sets the link to that platform |
+| `dataObjects` | `z.array(z.string().min(1)).optional()` | Leaves the list untouched | Not accepted | Replaces the list with the slugs that resolve |
+
+- **`extensionOf` is unchanged.** It still defaults to `[]` and still replaces the extension set on
+  every push. Only its delete gains `kind = 'extension'` (§14.3).
+- **`moduleOf` must name the platform by `supabaseId`,** as `extensionOf` must. The payload's
+  `superRefine` refuses a `ref`. It also refuses a `moduleOf` id that is in `extensionOf`, because
+  one pair holds one kind. Both are a `400 VALIDATION_FAILED` before any job starts.
+- **Some `moduleOf` values go to `skipped[]` with `kind: 'module'` and a reason.** That is a value
+  that does not resolve, names the product itself, or names a module. It is also any value sent
+  for a product that has modules. The stored link stays as it was. This is the AECI-730 rule: an
+  unresolved link never clears a correct one.
+- **`dataObjects` resolves find-only,** by slug then alias, the claim resolver's rule (§6.2). A miss
+  goes to `skipped[]` with `kind: 'data_object'`. On a module, a slug in its platform's list goes
+  there too, with a "platform-wide" reason. A platform's own list has no such check. A product with no family link after the push skips the whole field in
+  one entry.
+- **The fence is enforced inside the SQL,** as the usefulness fence is. The delete and the insert
+  each carry `(SELECT data_objects_source FROM products WHERE id = ?) IS NULL`. The planning read
+  adds a `preserved[]` entry with `kind: 'data_objects'` and the product's `ref`. Like the
+  usefulness entry, it is advisory, and the SQL is authoritative.
+- **An owned record is refused whole, as today** (`REVIEW_APP_PROMOTE_API.md` §4a). So promote can
+  never set the link on a product whose vendor owns its record. AECi sets that link through the
+  admin route instead (§14.7a).
+- **Batch order rules are unchanged.** The `promote_jobs` ledger row stays the first statement. The
+  new statements sit with the other product joins, in this order: the scoped extension delete, the
+  module delete, the extension insert, the module insert, then the list delete and insert. The
+  module insert has no `ON CONFLICT DO NOTHING`. Zod and the planning checks make a conflict
+  impossible, so a conflict is a bug, and failing the job is the right answer.
+- **An `extensionOf` host that is the product's platform is refused** (AECI-2343). When the payload
+  omits `moduleOf`, or restates it, and the stored module row names a host that `extensionOf` also
+  names, that host goes to `skipped[]` with `kind: 'extension'` and a reason saying one pair holds
+  one kind. The module link stays. Without this the extension insert's `ON CONFLICT DO NOTHING`
+  would drop the host silently.
+- **Nesting is checked again at commit.** Promote and a proposal accept push the commit-time
+  nesting sentinel (`moduleNestingSentinel`, `apps/api/src/lib/product-relations.ts`) just before
+  the module insert, as the admin route does. It aborts the batch when the platform became a module,
+  or the product gained a module, after the planning read. In promote the job fails with
+  `409 MODULE_LINK_CHANGED_DURING_PROMOTE`, the way the ownership sentinels fail it: nothing is
+  written, the ledger insert is untouched, and a re-push refuses the link into `skipped[]`. A
+  proposal accept answers `409 MODULE_LINK_REFUSED` with `reason: platform_is_module`.
+- **Audit rows go in the same batch.** `product.extension_created` stays as it is. Add
+  `product.module_linked` with metadata `{ platformId }` when the link is set or changed. Add
+  `product.module_unlinked` with the same metadata when it is cleared. Add
+  `product.data_objects_updated` with metadata `{ slugs }` when the list is written. That row is an
+  `INSERT … SELECT` gated on the same fence as the list write, so a vendor edit between the plan and
+  the commit leaves neither the list change nor its audit row. A push that
+  restates the same link or list writes no row. Each action gets a label in
+  `apps/web/src/app/admin/audit/audit-action-labels.ts`.
+- **Proposal accept applies both fields with the same checks.** A proposal is a promote that the
+  owner approved. Without them a proposed module lands unlinked and needs a second round.
+
+### 14.7 Vendor edit
+
+**The list is one more field on `PATCH /api/vendor/products/:id`.**
+
+```ts
+data_object_slugs: z.array(termSlug).max(DATA_OBJECT_VOCABULARY_SIZE).optional(),
+```
+
+`DATA_OBJECT_VOCABULARY_SIZE` is new: the term count of the closed vocabulary. A spec pins it to
+`docs/data-object-vocabulary.json`, so it moves with the vocabulary. The facet lists' cap of 10 is
+too small for a platform.
+
+- **It joins `FACETS` in `apps/api/src/routes/vendor.ts`,** as `trade_slugs` did. That brings the
+  join rewrite, the AECI-1382 facet lock and the field-override path with it.
+- **The write also sets `data_objects_source = 'vendor'` and `data_objects_edited_at`** in the same
+  batch. A usefulness write sets `usefulness_source` the same way. The usual maintenance transfer
+  applies.
+- **Capability: `product.listing.edit`, on the Free plan.** Add
+  `data_object_slugs: 'product.listing.edit'` to `PRODUCT_FIELD_CAPABILITIES`. Ruling 14 of the
+  Paid Tiers spec applies: a correction is never bought (`STAGE_2_PAID_TIERS_SPEC.md`, the
+  AECI-2038 amendment). The list says what a product holds. That is accuracy, not promotion.
+- **No new capability, so no Plans version bump.** The Plans snapshot is keyed on capabilities, and
+  this field maps to one that Free already holds. §14.17 rules that the Plans page does not name
+  the list.
+- **Three refusals,** each a `400 VALIDATION_FAILED` with `field: 'data_object_slugs'`. A slug that
+  is not in the vocabulary. On a module, a slug in its platform's list. A product with no family
+link.
+- **One exception to the last refusal** (orchestrator ruling on AECI-2345, 2026-12-03). An unlink
+  leaves the list stored (§14.7a). So a product with no family link may send `[]` while it still
+  stores a list, and the write clears it. A non-empty list, or `[]` with nothing stored, is still
+  refused.
+- **The vendor never sets the link.** A vendor that wants it changed sends a correction request
+  through the existing queue (Listing Accuracy Policy, "Requesting a correction"). No new route.
+- **The portal editor shows a data-object picker on a module or a platform only.** A module's
+  picker leaves out the platform's list and says why in one line.
+
+**As built (AECI-2345, 2026-12-03).** Three departures from the text above.
+
+- **It does not join `FACETS`.** `FACETS` entries are uniform term tables. They feed the taxonomy
+  count recompute, the browse-page purge tags, the recrawl list and the AECI-1382 lock. The data
+  list has alias resolution, family refusals and its own fence columns, and no browse page. So
+  `data_object_slugs` is its own block beside `FACETS` in `apps/api/src/routes/vendor.ts`, with the
+  same set-replacement semantics, the same pre-batch resolution and the same audit shape.
+- **The AECI-1382 lock covered the list from AECI-2353 (2026-12-05), not at first.** AECI-2345
+  shipped the vendor edit without it. AECI-2353 added `data_object_slugs` to
+  `PRODUCT_FACET_OVERRIDE_FIELDS`, so AECi corrects and locks a list through
+  `POST /api/admin/field-overrides` as it does a facet. The correction runs the vendor PATCH's
+  three refusals (`planVendorDataObjectList`), stores the canonical slugs, writes the list with
+  `dataObjectsReplaceStmts` and sets `data_objects_source = 'admin'` in the same batch. It does
+  not move `data_objects_edited_at`: the page marks the list "Corrected by AEC Integrations"
+  with its source and date instead. A locked list compares as a set in the vendor PATCH's
+  `screenLockedPatch`, and the lock sentinel guards the write. The portal's Data tab reads
+  only while the lock stands. "Field corrections" on `/admin/vendors/:id` offers the field on a
+  module or a platform, or on a product that still stores a list, with the vocabulary from
+  `GET /api/admin/data-objects`.
+- **The relation fields never name a hidden product another vendor owns** (security review on
+  AECI-2345). `module_of` and `modules` on `VendorProduct` list a related product only when the
+  public page would show it (`visibleProductWhere`) or the calling vendor owns it. A dropped
+  platform takes `platform_shared_data_objects` with it. The write's checks still read the hidden
+  relation, so a hidden platform's list still refuses a platform-wide term.
+- **Each refusal names its reason** in `details.reason`: `no_family`, `unknown` or
+  `platform_wide` (`DATA_OBJECT_LIST_REFUSAL_REASONS` in `packages/shared/src/api/product-relations.ts`).
+
+The portal puts the editor on its own product tab, "Data", shown only on a module or a platform.
+The tab also carries the read-only "Part of {platform}" line, with a correction link, or a
+platform's list of its modules. `VendorProduct` gains `data_object_slugs`, `module_of`, `modules`
+and `platform_shared_data_objects`, named as in §14.9 (`docs/API_CONTRACTS.md`, the vendor product
+PATCH). A module whose stored list holds a term its platform's list later gained seeds the editor
+without that term, so the next save drops it rather than answering `platform_wide`.
+
+#### 14.7a The admin link route
+
+Promote cannot write an owned record (§14.6), and ruling 3 makes the link AECi's. So AECi needs a
+direct write.
+
+- `PUT /api/admin/products/:id/module-of`, body `{ platform_product_id: string | null }`. It is
+  modelled on `PATCH /api/admin/products/:id/connector-kind`.
+- It runs promote's checks. The platform exists and is visible. It is not the product and not a
+  module. The product has no modules. It writes the same audit actions. It is rate-limited after
+  the authz guard, as every admin write is.
+- It also refuses a pair that already holds an `extension` row (`pair_is_extension`), because one
+  pair holds one kind. Promote converts such a pair in one push (§14.15).
+- An unlink leaves the product's data list as stored. Readers show a list only inside a family
+  (§14.4). Orchestrator decision on AECI-2343.
+- After commit it purges the §14.12(c) set.
+
+#### 14.7b The hidden-row warning
+
+Ruling 10 hides a shared row when the page has a direct row for the same partner. The vendor sees
+what was hidden. Since AECI-2407 a connector-delivered pair follows the connector hide rule of
+§14.8 step 7, and its warning names the connector.
+
+- **A read computed on demand:** `GET /api/vendor/products/:id/shared-integrations`, modelled on
+  the `/connectors` read (AECI-1013). It returns the lane as the public page shows it. It adds the
+  rows a direct row hid, each with the direct row that hid it.
+- **Display only.** No stored state, no notification registry entry and no email. The
+  `/api/vendor/updates` cursor is not widened, as it was not for `/connectors`.
+- **The warning copy names the partner and the record the hidden row is filed on.** It asks the
+  vendor to check that the two rows agree.
+
+**As built (AECI-2345, 2026-12-03).** The read, the warning, a save-time preview and a way to
+clear a leftover list.
+
+- **The read** is the route above, contract in `docs/API_CONTRACTS.md`. It reuses
+  `platformSharedCandidateQueries` (`apps/api/src/lib/product-module-read.ts`) and
+  `matchPlatformSharedRows` (`apps/api/src/lib/platform-shared-rows.ts`). There is no second copy
+  of the match or of the public-claim rule. `matchPlatformSharedRows` takes a direct row's id and
+  endpoint ids only (`DirectRowEnds`), so the portal passes ids from both delivered-tier tables.
+- **The warning** sits on the product's Data tab, below the editor, on a module only. One line
+  gives the lane's count: "N integrations show on your product page under "Through {platform}"."
+  When ruling 10 hid a row, a calm portal notice (`aecPortalNotice`) follows, headed "Hidden by
+  your own integrations". It says "Your page already lists an integration with each partner below,
+  so the matching integration filed on {platform} does not show under "Through {platform}". Check
+  that the two rows agree." Each item reads "{partner}: "{row name}", filed on {record}, is hidden
+  because your own row with this partner shows instead." It links "See the hidden row" and "See
+  your row", the two pair pages, each in a new tab.
+- **The preview** is the same read with the staged list. While a module's list has unsaved
+  changes, the editor asks for it 400 ms after the last change and shows: "If you save this list,
+  under "Through {platform}" on your product page:", then "Would show:" and "Would no longer
+  show:" lists of "{partner}, from the integration filed on {record}". With no change to the lane
+  it reads "Nothing changes. The same integrations show." Nothing is written until Save.
+- **A leftover list.** The Data tab also shows on a product with no family link that still stores
+  a list. A notice headed "A data list with no effect" says "{product} is no longer part of a
+  platform, so the data list still on its record does not change its product page. You can clear
+  it." Its "Clear the list" button sends `{ data_object_slugs: [] }`, which §14.7 allows only then.
+- **Visibility.** Every product the read names is one the public page shows, the rule the
+  security review of AECI-2345 set for `VendorProduct`.
+- **Connector-delivered pairs (AECI-2407).** The read covers them through the same candidate
+  queries and the same match. Each row carries `via`, the connector the public page groups it
+  under, or `null` on a plain row. A hidden pair's item reads "{partner}: "{row name}", filed on
+  {record}, is hidden because your own row with this partner through {connector} shows
+  instead." A preview line for a pair reads "{partner} through {connector}, from the
+  integration filed on {record}". The notice heading and body are unchanged.
+
+### 14.8 The lane: which rows match
+
+Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§14.5).
+
+1. **Candidates** are live `integrations` rows with one end in `{P} ∪ S`, and live
+   `connector_evidenced_pairs` rows with one canonical end in `{P} ∪ S` (step 4). Live means
+   `liveIntegrationOn` and `liveEvidencedPairWhere`, so retired rows and rows an endpoint
+   vendor vetoed are out (§13.5). That includes a Sync Service pair removed under
+   `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e, which therefore shows in no lane.
+2. **Out:** a row whose other end is `M`, `P` or a sibling (ruling 13).
+3. **In:** a connector endpoint row. That is a Convention A row, whose `powered_by_product_id`
+   equals one of its own endpoints (§13.2(a)), such as "Procore → DataBlend" powered by
+   DataBlend. Ruled by Chris on 2026-12-07 (AECI-2406). It is matched by data like any other
+   row, under steps 5 to 7. Its partner is the connector: the endpoint that is not the record it
+   is filed on. Step 7 therefore hides it when the module has its own row to that connector.
+   It renders flat in the lane, as it does in the platform's Direct lane, never as a "Via"
+   group. Its link is the pair page of the record it is filed on and the connector.
+   _Until 2026-12-07 this step left these rows out, and said connector-powered rows between
+   two applications stayed in. That was wrong. Since AECI-721, promote moves a row powered by
+   a third product into `connector_evidenced_pairs`. Until AECI-2407 step 4 kept that table
+   out, so no such row reached the lane._
+4. **In:** a connector-delivered pair, a live `connector_evidenced_pairs` row. Ruled by Chris on
+   2026-12-07 (AECI-2407). The record it is filed on is its canonical end in `{P} ∪ S`. Its
+   partner is the other end. It is matched by data under steps 5 to 7, like any row. Its
+   claims are read through the evidenced-pair item builder, so they are flipped out of the
+   canonical A/B frame and framed on the filed-on record, exactly as on that record's own
+   page. Its connector is never its partner, because the table cannot hold a Convention A row
+   (§13.2(a)). Every reach (§13.7) stays out.
+5. **Out:** a row whose partner or filed-on record is hidden, and a pair whose connector is
+   hidden (`visibleProductWhere`, through the two live predicates).
+6. **Match:** the row's qualifying claims include at least one slug in `D(M)`. Qualifying claims are
+   the set that builds `data_object_slugs` today. They are public (`isClaimPubliclyBacked`, after
+   the owner's answers) and not refuted. A row with no qualifying claim never matches (ruling 9).
+7. **Hide.** `M`'s own rows are everything in its `integrations_as_source` and
+   `integrations_as_target`, from both tables. That is its Direct lane and its Via groups
+   together, as the page builds them (§13.3). A row's **connector** is the one the page groups
+   it under: an evidenced pair's connector, or a powering product that is not one of the row's
+   own endpoints (`rowConnectorId` in `apps/api/src/lib/platform-shared-rows.ts`, the twin of
+   `routeIntegrationLane` clauses (a) and (b)). A Convention A row and an `iPaaS` row with no
+   connector have none.
+   - **A plain row,** one with no connector, is hidden when `M` has any own row to the same
+     partner, in its Direct lane or in a Via group (ruling 10, unchanged).
+   - **A connector row** is hidden only when `M` has an own row to the same partner through the
+     same connector, that is, a row in `M`'s own "Via {connector}" group for that partner.
+     A native or direct row of `M`'s to that partner does not hide it. Neither does a row of
+     `M`'s to that partner through a different connector. Ruled by Chris on 2026-12-07
+     (AECI-2407).
+
+   The hidden row names the own row that hid it, the lowest id when several, for §14.7b.
+
+**How the read runs.**
+
+- **Inside the one product-detail `db.batch`** in `apps/api/src/routes/products.ts`. Every new
+  statement keys on the slug subquery, as the 16 existing ones do, so none adds a round trip.
+- **SQL selects a superset, and TypeScript decides.** The SQL filter is steps 1 to 5, plus "has any
+  claim whose data object is in `D(M)`". The public and refuted rules live in TypeScript today
+  (`publicClaims`, `isClaimRefuted`). So step 6 runs there, on the row's hydrated claims. Do not
+  write a second SQL copy of the public-claim rule.
+- **Two statements, one per side,** like `integrations_as_source` and `integrations_as_target`, so
+  each uses its endpoint index. Use `IN (subquery)` for the family, never a compound `SELECT`.
+  The pairs take two more, one per canonical slot (`sharedPairsAsA`, `sharedPairsAsB`), keyed
+  the same way. Their claim test is a correlated `EXISTS` over `claims` written as a raw
+  template, so the relational builder maps the pair id to its root alias (AECI-2407).
+- **Respect D1's limits.** At most 100 bound parameters per statement, D1's own cap. At most 5
+  terms in a compound `SELECT` (`docs/TESTING_STRATEGY.md` §6.3). Add a query-shape spec that asserts both,
+  because a result-level test passes on better-sqlite3 and fails on D1.
+- **Hides apply.** The `integrationHidesQuery` key widens to the shared rows. An AECi value hide
+  masks a shared row exactly as it masks a direct one. The `evidencedPairHidesQuery` and
+  `evidencedPairCorrectionsQuery` keys widen to the family the same way (AECI-2407), so a hide
+  or a correction on a pair filed on the platform or a sibling applies on the module page.
+- **Order.** By partner name through `compareText`, then integration `id`, across both tables.
+  The sort runs in TypeScript after the match, because the match is in TypeScript. The page
+  then lays the rows out by §14.10.
+- **Where it lives (AECI-2344).** The SQL is `productModuleQueries` in
+  `apps/api/src/lib/product-module-read.ts`. Steps 6 and 7 and the order are
+  `matchPlatformSharedRows(input): { shown, hidden }` in `apps/api/src/lib/platform-shared-rows.ts`.
+  It is pure, and `hidden` names the direct row that hid each row, for §14.7b. A hidden platform is
+  no family: every family subquery names a visible platform only, so its modules read as ordinary
+  products. `products-through-platform.spec.ts` asserts the D1 limits on the emitted SQL,
+  the two pair statements included. The vendor read (§14.7b) runs the same four candidate
+  statements and the same match.
+- **When both ends are platforms** (ruling 12), each side runs this independently. A Procore module
+  matches against its own list, and an Autodesk Forma module against its own. The partner is shown
+  as filed: the other platform, never one of its modules.
+
+### 14.9 Contract: new `ProductDetail` fields
+
+Every field has a default, so an older client parses a newer response and the reverse.
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `module_of` | `ProductListItem \| null`, default `null` | The platform this product is a module of |
+| `modules` | `ProductListItem[]`, default `[]` | This product's modules, A to Z by `textAsc`, then `id` |
+| `sibling_module_slugs` | `string[]`, default `[]` | The other modules of this module's platform. For cache tags only (§14.12) |
+| `data_objects_held` | `{ slug, name }[]`, default `[]` | This product's effective list (§14.5), in vocabulary `display_order` |
+| `platform_shared_data_objects` | `{ slug, name }[]`, default `[]` | On a module, the platform's list |
+| `integrations_through_platform` | `SharedIntegrationItem[]`, default `[]` | The lane's rows, matched, de-duplicated and sorted (§14.8) |
+
+`SharedIntegrationItem` is `ProductIntegrationItem` plus `filed_on: ProductLink`, the record the row
+is filed on. Every relative field takes `filed_on` as its context, not the page product. That
+covers `context_direction`, the partner, `partner_categories` and `partner_vendor_name`. It is what
+lets the lane title name the platform (§14.10).
+
+The lane's count is `integrations_through_platform.length`. No other field carries it.
+
+Since AECI-2407 the array also holds connector-delivered pairs. Each carries `via`, its
+connector, and `powered_by_product: null`, as on its record's own page. No field is added.
+
+### 14.10 The lane and the cards on the page
+
+**The lane.** Built by AECI-2344 in `apps/web/src/app/products/product-integrations-section.ts`.
+
+**As built (AECI-2344, kept by the epic's orchestrator on 2026-12-03).**
+
+1. **A Through lane is a second lane.** As on a page with a Via lane, a page with a Through lane
+   puts its direct rows in their own "Direct integrations" card (§13.3). That also turns off the
+   long-list category grouping on that page, as a Via lane does.
+2. **The "Products" nav entry carries the tile count,** as the "Products built within" entry does (the "Extensions" entry until AECI-2382).
+3. **The lane takes no `@defer` cut.** Every row renders in both views. The lane is short, and the
+   cut is spent on the direct and Via rows only.
+4. **A hidden platform is no family on the public page.** Every family read names a visible
+   platform only. A module whose platform AECi hid shows no "Part of" card, no lane and no list, and
+   reads as an ordinary product.
+
+**The facts card at zero on a module (ruled by Chris on 2026-12-03).** A module with no rows filed
+on it whose lane has rows keeps the zero figure. The sentence "We have no integrations for
+{product} on record" is replaced by "No integrations are filed on {product}." and a link to the
+lane, `#integrations-through`: "{N} reach it through {platform name}." The singular and plural are
+two message ids, as the §13.7 reach line's are (`@@shared.figure.zero.integrations.through.one`,
+`@@shared.figure.zero.integrations.through`). The caveat stays. The sentence names the platform and
+never the word "platform". "Know of one?" stays off in this state. The meta description is
+unchanged. Built in `aec-figure` (`through` input) and `product-facts-card.ts`.
+
+- **Placement.** Inside `#integrations`, after the direct lane and every Via lane, before the §13.7
+  reach line. Hidden when the array is empty.
+- **Shape.** One `IntegrationGroupCard`, as a Via lane uses. The heading is "Through {platform
+  name}", built in TypeScript beside the Via label, with id
+  `@@products.detail.body.integrations.lane.through.named`. The card's trailing link goes to
+  `/products/{platformSlug}`. The sub-count reads "N integrations", from the lane's own length.
+- **Rows.** The same card and table row components as the other lanes. Direction and partner are
+  framed relative to the filed-on record. A row filed on a sibling adds a muted meta line "On
+  {sibling name}", because the lane title names only the platform.
+- **The row link** goes to `/products/{filedOnSlug}/integrations/{partnerSlug}` (ruling 11). No pair
+  page and no sitemap URL is added.
+- **"Via {connector}" groups inside the lane (AECI-2407, ruled by Chris on 2026-12-07).** Each
+  lane row is routed by `routeIntegrationLane` (§13.2), the rule of the section's own lanes.
+  - **Plain rows first,** as before: the rows it lists flat, a Convention A row among them, in
+    the server's order (§14.8 "Order").
+  - **Then one "Via {connector}" group per connector,** a nested `IntegrationGroupCard` with
+    an `h4` heading inside the lane card. It is built by `splitIntegrationLanes`, the section's
+    own Via grouping (`throughPlatformLanes` in `through-lane-grouping.ts`). So it orders as
+    a Via lane does: row count, then connector name, the unnamed "Via a connector" group last
+    (§13.2(c)). Rows are A to Z by partner name, then edge name, then id. The group carries the
+    connector's logo and a "View product" link to its page, as a Via lane does. Its cards take
+    an `h5`. Its region is named by the lane heading, then its own (`contextHeadingId`), so it
+    never repeats the name of the section's own Via region for the same connector.
+  - **A row is framed on the record it is filed on** and links that record's pair page. A
+    collapsed Via row collapses on the filed-on record and the partner, never across records,
+    so each row keeps one pair page. A row filed on a sibling shows "On {sibling name}".
+  - **The lane count** on the lane card counts the plain rows and every group's rows. Each
+    group shows its own count. Under a filter each reads "n of m".
+  - **The filter** narrows the lane through `filterIntegrationLanes`, the section's own
+    filter: the plain rows and every group, and a search for a connector's name keeps its whole
+    group. A group no row passes drops, and the lane drops when nothing passes. The panel's
+    options and the "Showing n of m" line still read the page's own Direct and Via rows only.
+  - **The facts-card pointer** ("{N} reach it through {platform}") counts the whole array, so
+    it includes the pairs. A named connector's pairs never collapse (one pair per connector
+    and endpoints, a unique index), so the pointer and the lane card agree. They could differ
+    only for two unnamed `iPaaS` rows filed on one record to one partner.
+  - A row in the unnamed group is an `integrations` row, so §14.8 step 7 hides it by the
+    plain rule.
+- **Outside every count.** The lane is not in the §13.3 lane sum or the "Showing n of m" line. It is
+  not in the facts-card figure, the wheel, the meta description, closest matches (§11.3) or
+  `LOCKSTEP_SITES`. This is the §13.7 reach line's carve-out, applied to a list.
+- **The filter panel narrows the lane as it narrows every other lane.** Chris ruled this on
+  2026-12-03 under the Same-Behavior Rule (`DESIGN.md`). A shared row is tested by the same
+  predicates as a direct row. The panel's options are still computed from the direct and Via rows
+  only, so a shared row adds no option. The "Showing n of m" line still counts the direct and Via
+  rows only. The lane card shows its own count of the rows that pass the filter, and the lane hides
+  when none pass.
+- **The under-review count counts the lane's markers.** `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8 makes
+  that count equal the markers the page renders, and a hidden value in a shared row renders one.
+- **A lane row carries its corrections and counts toward the note (AECI-2344, orchestrator decision
+  on 2026-12-03).** A lane row behaves like a direct row. The `integrationCorrectionsQuery` key
+  widens to the module family as the hides key does, inside the same batch, so a lane row carries
+  AECi's still-true corrections. "About this listing" shows "Each integration's page says who
+  maintains it." when any direct, Via or lane row carries a caption or a correction.
+- **The section renders when only the lane has rows.** The "has integrations content" predicate in
+  `apps/web/src/app/products/product-detail.ts` gains the lane.
+- **Copy.** Every string goes through `i18n` or `$localize`. Light theme only.
+- **The lane opens with a help line (AECI-2380).** The first thing in the card's panel is one
+  muted sentence: "These rows match a type of data {product} holds. They are not confirmed for
+  {product} itself. Read how these rows are chosen." The last words link the help page's
+  "Integrations "Through" a platform" heading, in the same tab, with the in-text link recipe
+  (`DESIGN.md`, the Link Treatment Rule). It never says "platform" in its words.
+
+**The help link on the four relations (AECI-2380).** "Built within", "Part of", "Products on
+{product}" and "Products built within {product}" each carry the same sentence: "Read how we link
+products." The last four words link the help page's "Two kinds of link, and one case we do not
+link" heading, in the same tab, with the in-text link recipe. One component draws it,
+`ProductRelationHelp` in `apps/web/src/app/products/product-relation-help.ts`, which also holds
+the page path and both fragments. Its spec fails when the page moves or a heading id changes.
+
+- On the two body sections the sentence ends the lead paragraph, in the lead's own type.
+- On the two facts-card groups it is a muted 13px line under the card. When both show, only "Part
+  of" carries it, so the sidebar shows the line once.
+- Anchor reference: the "Part of" card's own "See {platform}'s integrations." line, an in-text
+  link at the end of a muted help sentence. No new anchor site: Faire, as for the cards.
+- "Built within" takes the link too, so the four relations behave alike. Its card predates this
+  epic, and Chris may still rule it out.
+
+**The empty state.** A module may have no direct or Via rows while the lane has rows. Then the
+empty box reads one sentence in place of "No integrations recorded yet": "No integrations are
+recorded for {product} itself. The ones below run through {platform}." The correction link stays.
+With no shared rows either, the empty state is today's.
+
+**The "Part of {platform}" group on a module page.** It sits in the facts card
+(`apps/web/src/app/products/product-facts-card.ts`), under "Built within" when both show.
+
+- A label "Part of", then one linked platform card in the "Built within" card shape.
+- "Data it holds": the module's effective list as chips. Omitted when empty.
+- One line naming the platform's shared data: "Shares {names} with every {platform} product. See
+  {platform}'s integrations." It links `/products/{platformSlug}#integrations`. The names join as
+  prose ("projects and directory"). Omitted when the platform's list is empty.
+
+**The "Products on {platform}" section on a platform page.** It is modelled on "Products built
+within" (§13.3b, "Extensions built within" until Chris's ruling of 2026-12-04, AECI-2382).
+
+- `id="modules"`, before every integrations section: after "How teams use it" and "What it syncs",
+  before `#powered-integrations` and `#integrations`. Its section-nav entry reads "Products" and
+  follows render order. Ruled by Chris on 2026-12-04: the products on a platform matter more than
+  the platform's integrations. This deliberately differs from `#extensions`, which stays after the
+  integrations sections (§13.3b). The section takes no `@defer`, as before.
+- The heading reads "Products on {product}". A grid of linked tiles shows logo, name and vendor, A
+  to Z by `textAsc`, then `id`.
+- One sentence under the heading says what the products are, in the reader's terms. It never uses
+  the word "platform". When the platform has a shared list, a second sentence names that data.
+- No count in the heading. Omitted when the product has no modules.
+
+### 14.11 Count invariants
+
+- **Nothing in §13.5 changes.** `integration_count`, the vendor reach count, the owner count, the
+  totals, the Algolia records and `LOCKSTEP_SITES` read no shared row. None reads the `kind` column.
+  This addendum adds no lockstep site.
+- **The lane count is its own.** It is the length of one array, shown on the lane card and, on a
+  module at zero, in the facts card's link to the lane (ruled by Chris on 2026-12-03, §14.10). It is
+  never added to `integration_count` or to the facts-card figure, which stays 0.
+- **A shared row is counted once, on the record it is filed on.** That is ruling 5 seen from the
+  counts. The platform's `integration_count` already includes the row.
+- **Connector-delivered pairs change none of this (AECI-2407).** A pair in the lane is counted
+  once, on its two endpoints and its connector, as before. `LOCKSTEP_SITES` is unchanged. The
+  reach line and `reachable_pair_count` are untouched, and the reach subtraction still uses the
+  page's own delivered partners only (§14.13).
+
+### 14.12 Cache
+
+Three parts. No new tag vocabulary.
+
+- **(a) Embedded tags.** On a module page the product-detail resolver pushes `product:{slug}` for the
+  platform and for every sibling (`sibling_module_slugs`). For every shared row it pushes
+  `integration:{id}`, the partner's `product:{slug}` and the partner's `vendor:{slug}`
+  (`CACHE_STRATEGY.md` §3 rules 2 and 10). A platform page pushes `product:{slug}` for every
+  module tile. The API response cache tags the slugs in the body (ADR 0060). It reads `{ slug }`
+  objects, so `module_of`, `modules`, each `filed_on` and each partner are tagged as they stand.
+  `sibling_module_slugs` is a bare string list, so `apiCacheTags` tags it by name through the
+  `PRODUCT_SLUG_LISTS` exception in `apps/api/src/lib/api-cache.ts`. That is why the body carries
+  the sibling slugs.
+  **Connector-delivered pairs (AECI-2407).** A pair in the lane also pushes `product:{connector}`
+  through `pushConnector`, the helper a Via lane uses, because its group names and links the
+  connector. The group shows no connector vendor, so no connector `vendor:` tag is pushed, as on
+  a Via lane. The API response cache tags `via` with the other slug objects.
+  **Known limit (AECI-2344).** `sibling_module_slugs` lists visible siblings only. When AECi unhides
+  a sibling, its restore purges `product:{sibling}`, but a cached module page does not carry that
+  tag yet. That page can miss the sibling's rows in its lane until its cache entry expires.
+- **(b) Writers of rows and claims need no fan-out code.** Each already purges the `product:{slug}`
+  of both endpoints. Part (a) puts every family member's tag on every module page. So an endpoint
+  purge on the platform or a sibling reaches every module page in the family. The build issue
+  checks this for each writer below. It adds one test per writer class that asserts both endpoint
+  tags.
+
+  | Class | Writers |
+  |---|---|
+  | Promote | the ingest's post-commit hook (`edgeProductSlugs`, `CACHE_STRATEGY.md` §3 rule 4b). For an evidenced pair it purges both endpoints and the connector (AECI-2407, `promote.spec.ts`) |
+  | Vendor | `vendor-integration-create`, `vendor-integration-edits`, `vendor-integration-claims`, `vendor-integration-links`, `vendor-integration-retire` through `integration-retire-write`, `vendor-attestations`, `vendor-owner-flows`, `vendor-contests` (accept) |
+  | AECi | `admin-contests`, `admin-integration-owner`, `admin-flow-corrections`, `admin-field-overrides`, `admin-field-hides`, `admin-listing-hide` |
+  | Retraction | `retract-product.ts` and the retraction consumer |
+
+  A writer that does not purge both endpoint tags is fixed in that writer, not worked around here.
+  AECI-2343 fixed `retract-product.ts`, which purged the other endpoint only for evidenced pairs.
+  **One exception stands:** the retraction consumer in `scripts/ops/2026-09-retraction-consumer`
+  enqueues no purge. It prints the tags for the operator to purge by hand. Tracked in AECI-2352.
+- **(c) A link or list change purges the family.** A promote that writes a product purges its
+  post-commit parents of every kind. For a module it also purges the siblings, through the widened
+  `extensionHostSlugs` (§14.3). The admin link route (§14.7a) purges the old platform, the new one,
+  and both families. A list write purges the product itself, which reaches every page that carries
+  its tag. A removed link needs nothing more, because the old family's pages still carry the
+  module's tag.
+- **Chunking.** Any new emission sends at most `CACHE_PURGE_QUEUE_MAX_TAGS` (100) tags per message.
+- **Tag budget.** A module page adds one tag per family member and about three per shared row. The
+  AECI-2025 rules apply unchanged. A dropped `integration:` tag is Tier A. A dropped `product:` tag
+  is Tier B.
+
+### 14.13 Readers that do not read shared rows in v1
+
+Stated so a reviewer can check them:
+
+- The vendor page and its product list.
+- My stack (`MY_STACK_SPEC.md`).
+- Vendor Performance (`VENDOR_PERFORMANCE_SPEC.md`).
+- The vendor portal integrations tab. The §14.7b read is the portal's only view of shared rows.
+- Data-quality checks.
+- Search and Algolia, the sitemap, IndexNow and the recrawl queue.
+- The pair page, closest matches (§11.3) and the empty-pair template (§11.4).
+- The §13.7 reach line. A module's "N more pairs reachable via connectors" never inherits its
+  platform's reach. The catalogue lists the platform, not the module, so the number would
+  overstate. `reachable_pair_count` is computed from the module's own mappings, less its own
+  delivered partners (AECI-2407, the issue's open question, decided as recommended).
+
+### 14.14 Legal impact and required text steps
+
+**Verdict: `text`** (`docs/LEGAL_IMPACT_REVIEW.md` §2). Checked against the Terms of Service, the
+Listing Accuracy Policy, the ranking page, the Plans page and the methodology page. No personal
+data, billing or moderation behaviour changes. No promise is altered, so it is not `decision`.
+
+Each step below belongs to a build issue. Code and text merge together, or the code waits.
+
+| Document | What becomes wrong or missing | Step | Issue |
+|---|---|---|---|
+| Terms of Service, "How listings are sourced" | "Those fields are marked on the page as maintained by that vendor, with the date it last updated them." A vendor-written list with no caption makes it false | A "Data it holds" group line in the "About this listing" panel, reading `data_objects_edited_at` through `apps/api/src/lib/field-captions.ts`. A matching entry in `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8. No Terms text change | AECI-2344 |
+| `/docs/trust/how-ranking-works` | "A product page" states the order of each list. The lane and "Products on {product}" are new lists with no stated order | Two sentences, and a version bump (`ranking-page-versions.ts`, a new archive file) | AECI-2346 |
+| `apps/web/src/content/methodology.md` | It does not say a module page shows rows filed on its platform | One line | AECI-2346 |
+| `docs/getting-started/reading-an-integration-page.md` | "On a product's page" does not describe the lane | One line | AECI-2346 |
+| `docs/vendors/editing-profile-and-products.md` | It lists every editable field | Add the list. Built by AECI-2346. AECI-2345 added the warning, the save-time preview and "Clear the list" when its UI shipped | AECI-2346, AECI-2345 |
+
+This addendum's PR edits no legal or help content.
+
+**As built (AECI-2346, 2026-12-03).** Every AECI-2346 row above is built, and the Terms of Service text is unchanged.
+
+- **The help page** is `/docs/getting-started/extensions-and-modules`, "Extensions, modules and shared integrations", a General page. It names Member as a kind we do not link, never as a live "Included in" label. It names no product as a module until AECI-2347 seeds the first links (Chris, 2026-12-03). Since AECI-2380 the public product page links it from "Built within", "Part of", "Products on", "Products built within" and the Through lane (§14.10).
+- **`/docs/trust/how-ranking-works` is version 1.3,** not a fold into 1.2, because 1.2 reached production on 2026-11-30. 1.3 states the order of the lane, of "Products on {product}" and of the "Data it holds" chips. It says the wheel and the long-list category groups leave out the lane, and that the data list never changes where a listing appears. 1.2's file is frozen by hash, which Chris approved on 2026-12-03.
+- **`/methodology`** gains the lane paragraph under "What we list", "Data it holds" as a caption group, and the data list beside the Free-plan edit list.
+- **`reading-an-integration-page`** describes the lane under "On a product's page".
+- **AECI-2345's help text (2026-12-03).** "The data a product holds" in
+  `docs/vendors/editing-profile-and-products.md` now describes the save-time preview, the "Hidden
+  by your own integrations" notice and "Clear the list", in the portal's own words. It names no
+  product as part of another. The portal's Data tab links the page with the vendor guide's
+  "Learn more" link (`aec-vendor-docs-link`).
+- **The vendor guide** gains "The data a product holds" on `editing-profile-and-products` and the Data tab on `your-dashboard`.
+- **Links to the help page.** The portal's Data tab links it with `aec-vendor-docs-link` (AECI-2345). The public product page links it from the four relations and the Through lane (AECI-2380, §14.10).
+- **Named examples restored after seeding (AECI-2340, 2026-12-07).** AECI-2347 seeded the Procore and Autodesk Forma links, and production shows them. The sentences held back on 2026-12-03 are back, each checked against `/api/products/<slug>` first. The help page names Procore Quality & Safety and Autodesk Forma Takeoff as modules and "Through Procore" as a group title. `reading-an-integration-page`, `/methodology` and `editing-profile-and-products` say "such as a module of Procore". The help page's "Through" section gains a worked example: GCPay's integration with Procore matches Procore Project Financials on Change Orders and Invoices & Payments. It also gains a case that does not appear: DroneDeploy's integration with Procore moves only data Financials does not hold. No row count is stated, and neither Procore Pay nor Procore Analytics is named. `/docs/trust/how-ranking-works` is unchanged and stays at 1.3.
+
+**As built (AECI-2407, 2026-12-07).** Connector-delivered pairs join the lane.
+
+- **Verdict: `text`** (`docs/LEGAL_IMPACT_REVIEW.md` §2). The ranking page's **Through** bullet
+  states no order for the new "Via" groups. No input a plan buys decides membership: the family
+  link is AECi's, the data list is a Free-plan field, confirming flows is on every plan, and a
+  Sync Service adds pairs on any plan. A pair an endpoint vendor removed (§11e) is not live, so
+  it shows in no lane, and the Listing Accuracy Policy's "taken off the public site at once"
+  stays true. No agreement text changes.
+- **`/docs/trust/how-ranking-works` is version 1.4.** 1.3 is frozen by its hash. 1.4 adds one
+  sentence to the **Through** bullet: the connector groups come after the other rows, in the
+  order of the section's connector groups.
+- **Help text.** `extensions-and-modules` gains "Integrations a connector delivers" and a worked
+  example (Rivets Sync, QuickBooks Online and Procore Project Financials, shown on Procore
+  Resource Management under "Via Rivets Sync"). Its AECI-2406 bullet that said rows grouped
+  under "Via" are not listed under "Through" is removed, and the own-integration bullet states
+  the connector hide rule. `reading-an-integration-page` and `/methodology` gain one sentence
+  each. The vendor guide's "The data a product holds" names the connector in the preview and
+  warning lines.
+
+### 14.15 Scope today and known data state
+
+- **Procore and its modules.** AECI-2347 names the modules and seeds their lists. Live since
+  2026-12-07: Project Management, Project Financials, Quality & Safety, Preconstruction and
+  Resource Management. Procore Pay is an extension of Project Financials, and Procore Analytics is
+  not linked (Chris's rulings on AECI-2347).
+- **Autodesk Forma,** with Autodesk Forma Build (`autodesk-build`), Data Management and Autodesk
+  Forma Takeoff (`autodesk-forma-takeoff`). Read from the review app on 2026-12-03. AECI-2347
+  confirmed the Data Management slug, `forma-data-management`, live since 2026-12-07. Takeoff's
+  "Through Autodesk Forma" group is empty today, because no live platform row moves quantities.
+  So the help page's worked example uses Procore.
+- **Microsoft 365 and Google Workspace stay unlinked.**
+- **Connector endpoint rows (AECI-2406, read from production on 2026-12-07).** Ten live rows
+  in the two families are filed with a connector as an endpoint. After §14.8 step 3 they reach
+  these lanes. Project Financials gets Aquifer, DataBlend and Kroo Connector. Project
+  Management gets Aquifer and Kroo Connector. Resource Management gets DataBlend. Autodesk
+  Forma Build gets 360 Sync, filed on Forma Data Management. The rows with no public data
+  objects reach no module, CDE Sync on Procore among them. Their data is a review-repo fix under
+  AECI-2327.
+- **Connector-delivered pairs (AECI-2407, predicted from the public API on 2026-12-07).** 39
+  placements across 7 modules, by the new hide rule. None is hidden. The old rule would have
+  hidden 2, both on Autodesk Forma Build.
+
+  | Module | Pairs under "Through" | By connector |
+  |---|---|---|
+  | Procore Resource Management | 15 | Agave ERP Sync 8, Rivets Sync 4, Flexspring 2, SyncEzy 1 |
+  | Procore Project Financials | 6 | Zapier, Flexspring 2, PlusApps, Dropbox Sign, SyncEzy |
+  | Procore Quality & Safety | 3 | SyncEzy 2, ProjectReady WorkBridge 1 |
+  | Procore Project Management | 2 | Zapier, PlusApps |
+  | Procore Preconstruction | 0 | |
+  | Forma Data Management | 8 | Workato 3, and one each of five others |
+  | Autodesk Forma Build | 5 | Workato 2, and one each of three others |
+  | Autodesk Forma Takeoff | 0 | |
+
+  Agave's 8 pairs are filed on Project Financials today and show on Resource Management.
+  Chris ruled on 2026-12-07 that they move to the Procore platform record after this ships.
+- **An existing extension row for a future module converts in one push.** The payload drops the
+  parent from `extensionOf` and sends it as `moduleOf`. The scoped extension delete runs before the
+  module insert in the same batch, so the primary key never collides.
+- **A stored row between a module and its own platform breaks ruling 13.** The page renders it in
+  the direct lane as stored, as §13.3b does for `extractus-by-smoothx`. It never enters the shared
+  lane. AECI-2347 retires such rows upstream.
+
+### 14.16 Issue map
+
+| Subsection | Issue | Repo |
+|---|---|---|
+| §14.2, §14.6 (the sender) | AECI-2342, `REVIEW - `: review app kind field and payload sender | review |
+| §14.3, §14.4, §14.6, §14.7a, §14.11, §14.12 | AECI-2343: schema, promote ingest, admin link route, cache | this |
+| §14.5, §14.8, §14.9, §14.10, §14.14 (the caption) | AECI-2344: product-detail lane and cards | this |
+| §14.7, §14.7b | AECI-2345: vendor portal editor and hidden-row warning | this |
+| §14.14 (help, methodology, ranking page) | AECI-2346: help page | this |
+| §14.2, §14.15 | AECI-2347, `REVIEW - `: playbook and seed | review |
+| §14.2 (classification) | AECI-2349, `REVIEW - `: AI helper, later | review |
+| §14.8 step 3 (connector endpoint rows) | AECI-2406 | this |
+| §14.8 steps 4 and 7, §14.10 Via groups, §14.12(a) connector tag (connector-delivered pairs) | AECI-2407 | this |
+
+### 14.17 Rulings on the questions this addendum raised
+
+1. **The filter panel acts on the lane.** Ruled by Chris on 2026-12-03 (§14.10).
+2. **Two shared rows to the same partner,** one filed on the platform and one on a sibling, both
+   show, one card per row, as the direct lane does. Each is a different record with its own pair
+   page. Decided in AECI-2341.
+3. **The Plans page does not name the list.** Its Free bullet stays as it is, so no Plans version
+   bump is needed. The help page in §14.14 lists every editable field. Decided in AECI-2341.
+4. **Proposal accept applies `moduleOf` and `dataObjects`,** so a proposed module does not land
+   unlinked. Decided in AECI-2341.

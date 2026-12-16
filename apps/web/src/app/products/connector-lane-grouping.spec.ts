@@ -1,4 +1,5 @@
 import type { ContextDirection, ProductIntegrationItem, ProductLink } from '@aeci/shared';
+import { CASE_TIE_EXPECTED_IDS, CASE_TIE_ROWS } from '@aeci/shared/text-sort-fixture';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -6,7 +7,10 @@ import {
   countLaneUnderReview,
   routeIntegrationLane,
   splitIntegrationLanes,
+  visibleAgreement,
 } from './connector-lane-grouping';
+import { throughPlatformLanes, throughPlatformRows } from './through-lane-grouping';
+import { filterIntegrationRows, NO_INTEGRATION_FILTER } from './integration-filter';
 
 /**
  * Unit tests for the Addendum C lane split (§13.2 routing, §13.3 presentation).
@@ -37,6 +41,9 @@ const edge = (
   via: null,
   powered_by_product: null,
   data_object_slugs: [],
+  data_objects: [],
+  partner_categories: [],
+  agreement: null,
   created_at: '2026-01-01T00:00:00.000Z',
   updated_at: '2026-01-01T00:00:00.000Z',
   ...partial,
@@ -388,5 +395,240 @@ describe('countLaneUnderReview (AECI-1666)', () => {
     );
     expect(view.rowCount).toBe(1);
     expect(countLaneUnderReview(view)).toBe(1);
+  });
+});
+
+describe('splitIntegrationLanes — card facts (AECI-1782)', () => {
+  const invoice = { slug: 'invoice', name: 'Invoices' };
+  const rfi = { slug: 'rfi', name: 'RFIs' };
+
+  it('a one-edge row carries the server agreement and data-object names as sent', () => {
+    const row = splitIntegrationLanes(
+      [
+        edge({
+          source: procore,
+          target: sage,
+          agreement: 'single_source',
+          data_objects: [rfi, invoice],
+          data_object_slugs: ['rfi', 'invoice'],
+        }),
+      ],
+      [],
+    ).direct[0]!;
+    expect(row.agreement).toBe('single_source');
+    expect(row.dataObjects).toEqual([rfi, invoice]);
+  });
+
+  it('a collapsed Via row: the weakest flow decides, any conflict wins, names union once', () => {
+    const viaRow = (agreements: ProductIntegrationItem['agreement'][]) =>
+      splitIntegrationLanes(
+        agreements.map((agreement, i) =>
+          edge({
+            source: procore,
+            target: sage,
+            via: agave,
+            name: `edge ${i}`,
+            agreement,
+            data_objects: i === 0 ? [invoice] : [invoice, rfi],
+            data_object_slugs: i === 0 ? ['invoice'] : ['invoice', 'rfi'],
+          }),
+        ),
+        [],
+      ).via[0]!.rows[0]!;
+    expect(viaRow(['confirmed', 'single_source']).agreement).toBe('single_source');
+    expect(viaRow(['confirmed', 'conflict', 'unverified']).agreement).toBe('conflict');
+    expect(viaRow(['confirmed', null]).agreement).toBe('confirmed');
+    expect(viaRow([null, null]).agreement).toBeNull();
+    expect(viaRow(['confirmed', 'confirmed']).dataObjects).toEqual([invoice, rfi]);
+  });
+
+  it('a collapsed Via row never overstates: two one-company edges stay one company, mixed reads the weaker', () => {
+    const viaRow = (agreements: ProductIntegrationItem['agreement'][]) =>
+      splitIntegrationLanes(
+        agreements.map((agreement, i) =>
+          edge({ source: procore, target: sage, via: agave, name: `edge ${i}`, agreement }),
+        ),
+        [],
+      ).via[0]!.rows[0]!;
+    expect(viaRow(['single_source', 'single_source']).agreement).toBe('single_source');
+    expect(viaRow(['confirmed', 'unverified']).agreement).toBe('unverified');
+    expect(viaRow(['unverified', 'confirmed']).agreement).toBe('unverified');
+    expect(viaRow(['single_source', 'confirmed', 'confirmed']).agreement).toBe('single_source');
+    expect(viaRow(['confirmed', 'confirmed']).agreement).toBe('confirmed');
+  });
+});
+
+describe('visibleAgreement (AECI-2021, ruled 2026-11-23)', () => {
+  it('drops "Listed by AEC Integrations" and keeps every other state', () => {
+    expect(visibleAgreement('unverified')).toBeNull();
+    expect(visibleAgreement(null)).toBeNull();
+    expect(visibleAgreement(undefined)).toBeNull();
+    expect(visibleAgreement('confirmed')).toBe('confirmed');
+    expect(visibleAgreement('single_source')).toBe('single_source');
+    expect(visibleAgreement('conflict')).toBe('conflict');
+  });
+});
+
+describe('case-only name tie (AECI-1840)', () => {
+  it('orders the direct lane like SQL: name case-blind, then id', () => {
+    // Same partner, so the partner-name term ties and the edge name decides.
+    const edges = CASE_TIE_ROWS.map((row) =>
+      edge({ ...{ source: procore, target: sage }, id: row.id, name: row.name }),
+    );
+    const view = splitIntegrationLanes(edges, []);
+    expect(view.direct.map((r) => r.integration.id)).toEqual([...CASE_TIE_EXPECTED_IDS]);
+  });
+});
+
+// AECI-2344 (`STAGE_1_5_SPEC.md` section 14.10): the "Through {platform}" lane's rows.
+describe('throughPlatformRows', () => {
+  const platform = link('keystone', 'Keystone');
+  const sibling = link('keystone-financials', 'Keystone Financials');
+  const sitecam = link('sitecam', 'SiteCam');
+  const ledger = link('ledgerline', 'LedgerLine');
+
+  const rows = throughPlatformRows(
+    [
+      {
+        ...edge({
+          source: sitecam,
+          target: platform,
+          context_direction: 'inbound',
+          data_object_slugs: ['photos'],
+        }),
+        filed_on: platform,
+      },
+      {
+        ...edge({
+          source: sibling,
+          target: ledger,
+          context_direction: 'outbound',
+          data_object_slugs: ['budgets'],
+        }),
+        filed_on: sibling,
+      },
+    ],
+    platform.id,
+  );
+
+  it('frames each row on the record it is filed on, one row per edge, in the server order', () => {
+    expect(rows.map((r) => r.other.slug)).toEqual(['sitecam', 'ledgerline']);
+    expect(rows.map((r) => r.filedOn?.slug)).toEqual(['keystone', 'keystone-financials']);
+    expect(rows.map((r) => r.direction)).toEqual(['inbound', 'outbound']);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(2);
+  });
+
+  it('marks only a row filed on a sibling', () => {
+    expect(rows.map((r) => r.filedOnSibling?.slug ?? null)).toEqual([null, 'keystone-financials']);
+  });
+
+  it('filters by the same predicates as a direct row', () => {
+    expect(filterIntegrationRows(rows, NO_INTEGRATION_FILTER)).toBe(rows);
+    const byData = filterIntegrationRows(rows, {
+      ...NO_INTEGRATION_FILTER,
+      dataObjects: ['photos'],
+    });
+    expect(byData.map((r) => r.other.slug)).toEqual(['sitecam']);
+    const byDirection = filterIntegrationRows(rows, {
+      ...NO_INTEGRATION_FILTER,
+      directions: ['outbound'],
+    });
+    expect(byDirection.map((r) => r.other.slug)).toEqual(['ledgerline']);
+    const byName = filterIntegrationRows(rows, { ...NO_INTEGRATION_FILTER, query: 'ledg' });
+    expect(byName.map((r) => r.other.slug)).toEqual(['ledgerline']);
+  });
+
+  it('renders a connector endpoint row flat, with the connector as the partner (AECI-2406)', () => {
+    // Keystone → DataBlend, powered by DataBlend: Convention A, as the platform's own
+    // Direct lane holds it (§13.2(a)).
+    const datablend = link('datablend', 'DataBlend');
+    const conventionA = {
+      ...edge({
+        source: platform,
+        target: datablend,
+        powered_by_product: datablend,
+        mechanism_kind: 'iPaaS' as const,
+        context_direction: 'outbound' as const,
+        data_object_slugs: ['budgets'],
+      }),
+      filed_on: platform,
+    };
+    // On the platform's page the same edge is a direct row, never "Via DataBlend".
+    expect(routeIntegrationLane(conventionA)).toEqual({ lane: 'direct' });
+    const [row] = throughPlatformRows([conventionA], platform.id);
+    expect(row!.other.slug).toBe('datablend');
+    expect(row!.filedOn?.slug).toBe('keystone');
+    expect(row!.filedOnSibling).toBeUndefined();
+    expect(row!.mechanismKinds).toEqual(['iPaaS']);
+    expect(row!.edgeCount).toBe(1);
+  });
+});
+
+describe('throughPlatformLanes (AECI-2407, ruled 2026-12-07)', () => {
+  const platform = link('keystone', 'Keystone');
+  const sibling = link('keystone-financials', 'Keystone Financials');
+  const sitecam = link('sitecam', 'SiteCam');
+  const fieldsnap = link('fieldsnap', 'FieldSnap');
+  const costledger = link('costledger', 'CostLedger');
+  const relay = link('relaysync', 'RelaySync');
+  const tally = link('tallybridge', 'TallyBridge');
+
+  const plainRow = {
+    ...edge({ source: sitecam, target: platform, data_object_slugs: ['photos'] }),
+    filed_on: platform,
+  };
+  const pair = (
+    from: ProductLink,
+    to: ProductLink,
+    connector: ProductLink,
+    filedOn: ProductLink,
+    slugs: string[],
+  ) => ({
+    ...edge({ source: from, target: to, via: connector, data_object_slugs: slugs }),
+    filed_on: filedOn,
+  });
+  // Server order: partner name, then id.
+  const items = [
+    pair(costledger, platform, tally, platform, ['commitments']),
+    pair(platform, fieldsnap, relay, platform, ['photos']),
+    plainRow,
+    pair(sitecam, sibling, relay, sibling, ['photos']),
+    pair(platform, sitecam, relay, platform, ['photos']),
+  ];
+  const lane = throughPlatformLanes(items, platform.id);
+
+  it('keeps the plain rows first, flat, in the server order', () => {
+    expect(lane.direct.map((r) => r.integration.id)).toEqual([plainRow.id]);
+  });
+
+  it('groups pairs by connector as the Via lanes do: row count, then name', () => {
+    expect(lane.via.map((g) => g.connector?.slug)).toEqual(['relaysync', 'tallybridge']);
+    expect(lane.via[0]!.rows.map((r) => r.other.slug)).toEqual(['fieldsnap', 'sitecam', 'sitecam']);
+    expect(lane.rowCount).toBe(5);
+  });
+
+  it('never collapses two records’ rows to one partner, and marks the sibling’s', () => {
+    const sitecamRows = lane.via[0]!.rows.filter((r) => r.other.slug === 'sitecam');
+    expect(sitecamRows.map((r) => r.filedOn?.slug).sort()).toEqual([
+      'keystone',
+      'keystone-financials',
+    ]);
+    expect(sitecamRows.every((r) => r.edgeCount === 1)).toBe(true);
+    expect(sitecamRows.map((r) => r.filedOnSibling?.slug ?? null).sort()).toEqual([
+      'keystone-financials',
+      null,
+    ]);
+  });
+
+  it('frames a pair filed on the target side on its record', () => {
+    const cost = lane.via[1]!.rows[0]!;
+    expect(cost.other.slug).toBe('costledger');
+    expect(cost.filedOn?.slug).toBe('keystone');
+  });
+
+  it('track keys are unique and never collide with the section’s own lanes', () => {
+    const keys = [...lane.direct, ...lane.via.flatMap((g) => g.rows)].map((r) => r.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys.every((k) => k.startsWith('through'))).toBe(true);
   });
 });

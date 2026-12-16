@@ -73,14 +73,15 @@ export const VENDOR_PROGRAM_OG_IMAGE = '/branding/vendor-program-og.png';
  * unclaimed listing keeps a small logo on the page itself, with the "not affiliated"
  * wording beside it. A share card, a search result and structured data show no such
  * wording, so they carry no logo: the caller falls back to `DEFAULT_OG_IMAGE` and the
- * JSON-LD omits the field. Ruled by Chris, 2026-11-06. A missing `claim_status` reads
- * as claimed, matching `SubjectClaimStatusSchema`'s default.
+ * JSON-LD omits the field. Ruled by Chris, 2026-11-06. Only `'claimed'` carries the
+ * logo: a missing `claim_status` (a response from an API that predates the field)
+ * carries none, so the rule fails closed (AECI-1851).
  */
 export function shareableLogo(subject: {
   logo_url: string | null;
-  claim_status?: ClaimStatus;
+  claim_status: ClaimStatus;
 }): string | undefined {
-  if (subject.claim_status === 'unclaimed') return undefined;
+  if (subject.claim_status !== 'claimed') return undefined;
   return subject.logo_url ?? undefined;
 }
 
@@ -344,7 +345,7 @@ export const META_DESCRIPTION_MAX_NAMES = 3;
  * `orderBy`), so the sort is what makes a rendered description deterministic
  * across requests — which matters because this string lands in a URL-keyed edge
  * cache entry. `compareText` (`@aeci/shared/text-sort`, AECI-825) is what makes
- * that hold: it pins the collation to `'en'` and is a total order. An unpinned
+ * that hold: it pins the collation to `'en'`, and the slug breaks a case-only tie. An unpinned
  * `localeCompare` would resolve against the ambient locale, and `applyMeta` runs
  * under the SSR Worker AND again in the browser on every client navigation.
  */
@@ -358,7 +359,13 @@ export function integrationPartnerNames(product: ProductDetail): string[] {
     add(row.source);
     add(row.target);
   }
-  return [...bySlug.values()].sort(compareText);
+  // A case-only name tie is a tie in `compareText` (AECI-1840), so the slug, which
+  // is unique, settles it: the string alone would leave arrival order in charge.
+  return [...bySlug.entries()]
+    .sort(
+      ([slugA, nameA], [slugB, nameB]) => compareText(nameA, nameB) || compareText(slugA, slugB),
+    )
+    .map(([, name]) => name);
 }
 
 /**
@@ -665,7 +672,7 @@ export function productLdId(origin: string, slug: string): string {
 }
 
 /** A pair endpoint. `claim_status` decides whether its logo reaches the JSON-LD. */
-export type PairSubjectLd = ProductListItem & { claim_status?: ClaimStatus };
+export type PairSubjectLd = ProductListItem & { claim_status: ClaimStatus };
 
 /** Nest one endpoint product as an `about` node. Null source fields are omitted. */
 function aboutProduct(origin: string, product: PairSubjectLd): AboutSoftwareApplicationLd {
@@ -689,8 +696,8 @@ function aboutProduct(origin: string, product: PairSubjectLd): AboutSoftwareAppl
 /**
  * Build the pair page's `WebPage` payload. `canonical` is the already
  * query-stripped canonical URL (the resolver's single source of truth, so this
- * needs no change when AECI-340 gives each orientation a self-referential
- * canonical); `origin` is its scheme+host via {@link originOf}. `name` and
+ * needed no change when AECI-340 gave each orientation of a pair with an
+ * integration a self-referential canonical); `origin` is its scheme+host via {@link originOf}. `name` and
  * `description` are passed in already `$localize`d so this module stays
  * Angular-free and the structured data can never drift from the `<title>`.
  */
@@ -726,9 +733,9 @@ export function buildPairJsonLd(input: {
  * `homeLabel` and `integrationsLabel` are passed in under the template's own
  * `@@pair.breadcrumb.home` / `@@pair.breadcrumb.integrations` message ids, so a
  * translation can never move the visible text without moving the markup with it.
- * The final crumb omits `item` per schema.org convention for the current page,
- * which also keeps the payload correct on the non-default orientation, whose
- * canonical points at the other URL.
+ * The final crumb omits `item` per schema.org convention for the current page.
+ * Before AECI-340 that also kept the payload correct on the non-default
+ * orientation, whose canonical then pointed at the other URL.
  */
 export function buildPairBreadcrumbLd(input: {
   canonical: string;

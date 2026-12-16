@@ -152,6 +152,7 @@ const productContent: OwnershipProductContent = {
   slug: 'acme-plan',
   productRole: 'application',
   description: null,
+  summary: 'Plans the work for general contractors.',
   website: null,
   toolIntegrationsUrl: null,
   apiDocsUrl: null,
@@ -258,6 +259,42 @@ describe('OwnershipRecordSchema v2 (REVIEW_APP_PROMOTE_API.md §4d, ADR 0044)', 
   it('accepts a vendor-owned v2 record through the union and the v2 schema', () => {
     expect(OwnershipRecordSchema.parse(ownedV2)).toEqual(ownedV2);
     expect(OwnershipRecordV2Schema.parse(ownedV2)).toEqual(ownedV2);
+  });
+
+  // AECI-2039 follow-up: the owner's flows on a Sync Service pair, additive.
+  describe('ownerFlows', () => {
+    const flow = { dataObject: 'invoices', direction: 'both', origin: 'vendor', answer: 'yes' };
+    const withFlows = (flows: unknown[], index = 1) => ({
+      ...ownedV2,
+      integrations: ownedV2.integrations.map((e, i) =>
+        i === index ? { ...e, ownerFlows: flows } : e,
+      ),
+    });
+
+    it('accepts them on an owned entry, and a record without them parses unchanged', () => {
+      expect(OwnershipRecordV2Schema.safeParse(withFlows([flow])).success).toBe(true);
+      expect(OwnershipRecordV2Schema.parse(ownedV2).integrations[1]).not.toHaveProperty(
+        'ownerFlows',
+      );
+    });
+
+    it('refuses two flows with one identity, and flows on an entry without content', () => {
+      expect(
+        OwnershipRecordV2Schema.safeParse(withFlows([flow, { ...flow, answer: 'no' }])).success,
+      ).toBe(false);
+      const returned = {
+        ...ownedV2,
+        integrations: [{ id: u(3), table: 'integrations', owner: 'aeci', ownerFlows: [flow] }],
+      };
+      expect(OwnershipRecordV2Schema.safeParse(returned).success).toBe(false);
+    });
+
+    it('hashes a record without them exactly as before, and moves the hash when added', async () => {
+      const before = await computeOwnershipRecordHash(ownedV2);
+      expect(await computeOwnershipRecordHash({ ...ownedV2 })).toBe(before);
+      const added = OwnershipRecordV2Schema.parse(withFlows([flow]));
+      expect(await computeOwnershipRecordHash(added)).not.toBe(before);
+    });
   });
 
   it('still accepts v1 through the union', () => {
@@ -377,6 +414,33 @@ describe('OwnershipRecordSchema v2 (REVIEW_APP_PROMOTE_API.md §4d, ADR 0044)', 
   it('refuses content with a key missing, since every key is whole state', () => {
     const { website: _dropped, ...partial } = vendorContent;
     expect(OwnershipRecordSchema.safeParse({ ...ownedV2, vendor: partial }).success).toBe(false);
+  });
+
+  // AECI-2201: `.required()` makes the summary key mandatory on the wire, nullable like the
+  // other content keys, with the promote value rule (one line, 155 characters at most).
+  describe('product summary', () => {
+    const withSummary = (content: object) => ({
+      ...ownedV2,
+      products: [{ id: u(2), owner: 'vendor', fromProposalRef: null, content }],
+    });
+
+    it('carries the summary, or null when the live column is empty', () => {
+      const parsed = OwnershipRecordV2Schema.parse(ownedV2);
+      expect(parsed.products[0]?.content?.summary).toBe('Plans the work for general contractors.');
+      expect(
+        OwnershipRecordSchema.safeParse(withSummary({ ...productContent, summary: null })).success,
+      ).toBe(true);
+    });
+
+    it('refuses product content without the summary key', () => {
+      const { summary: _dropped, ...partial } = productContent;
+      expect(OwnershipRecordSchema.safeParse(withSummary(partial)).success).toBe(false);
+    });
+
+    it('refuses a summary over 155 characters', () => {
+      const long = { ...productContent, summary: 'x'.repeat(156) };
+      expect(OwnershipRecordSchema.safeParse(withSummary(long)).success).toBe(false);
+    });
   });
 });
 

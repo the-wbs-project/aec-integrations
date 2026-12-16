@@ -149,6 +149,24 @@ export const OPERATOR_PAIR_MATCH = sql`exists (
   )`;
 
 /**
+ * "This row's visitor pair is one that some operator row carries, at any time"
+ * (AECI-1463). A necessary condition for {@link OPERATOR_PAIR_MATCH}, never a
+ * replacement for it: it ignores the lookback window, so it is a superset.
+ *
+ * It exists so a counting read can find the few rows that might be internal
+ * without running the correlated retro-join on every row. The read still decides
+ * with {@link NOT_INTERNAL}. The subquery is uncorrelated, so SQLite runs it once
+ * over `page_views_operator_pair_idx`, and it binds no parameters.
+ *
+ * A NULL `user_agent_hash` or `cf_asn` makes this NULL, not TRUE. That is safe
+ * only as an `OR` beside the path and flag halves, which catch every internal
+ * row that has no pair. A NULL pair never matches {@link OPERATOR_PAIR_MATCH}.
+ */
+export const OPERATOR_PAIR_CANDIDATE = sql`(${pageViews.userAgentHash}, ${pageViews.cfAsn}) in (
+    select op.user_agent_hash, op.cf_asn from ${pageViews} as op where op.is_operator = 1
+  )`;
+
+/**
  * The path + flag halves WITHOUT the retro-join — the population the digest
  * counted before AECI-683.
  *
@@ -219,7 +237,7 @@ export const NOT_INTERNAL_BEFORE_RETRO_JOIN = and(
  * diverge from the digest they are meant to mirror: the admin panel
  * (`lib/admin-analytics.ts` + `routes/admin-overview.ts`, AECI-574), the
  * `metrics_daily` snapshot that reaches D1 through the first of those, and the
- * public home page's "Popular:" row (`lib/home-stats.ts`). Both panel modules
+ * public home page's "Most viewed" row (`lib/home-stats.ts`). Both panel modules
  * import it as `EXCLUDE_OPERATOR_TRAFFIC`, to stay distinct from that module's
  * unrelated `ANALYTICS_INTERNAL_ASNS` "internal" filter — the alias says *traffic*
  * rather than *routes* because since D13 it is no longer only about paths.

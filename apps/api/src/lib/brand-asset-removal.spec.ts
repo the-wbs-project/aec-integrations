@@ -12,6 +12,7 @@ import {
   products,
   productVendors,
   profiles,
+  vendorLogoUploads,
   vendors,
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -158,7 +159,9 @@ describe('the first run after a claim ends', () => {
     expect(bucket.keys()).toContain(hash('b'));
   });
 
-  it('deletes a replaced upload found in the audit history, and not an AECi before-state', async () => {
+  // AECI-2333: the upload list is the only record. An upload the audit history alone names
+  // is not attributed, because the backfill listed every earlier vendor save.
+  it('keeps an upload only the audit history names', async () => {
     await store('d', 'e');
     await t.db.insert(auditLog).values([
       {
@@ -180,7 +183,26 @@ describe('the first run after a claim ends', () => {
       },
     ]);
     await run(day(1));
-    expect(bucket.keys()).toEqual([hash('c'), hash('e')]);
+    expect(bucket.keys()).toEqual([hash('c'), hash('d'), hash('e')]);
+  });
+
+  // AECI-1912: the upload list outlives the audit rows (ADR 0058's four-year prune).
+  it('deletes a replaced upload on the vendor upload list, with no audit row behind it', async () => {
+    await store('d', 'e', 'f');
+    await t.db.insert(vendorLogoUploads).values([
+      { vendorId: VENDOR, path: path('d') },
+      { vendorId: VENDOR, path: path('f') },
+      // Another vendor's upload is not this vendor's to delete.
+      { vendorId: OTHER, path: path('e') },
+    ]);
+    // Still referenced elsewhere, so it stays.
+    await t.db
+      .update(vendors)
+      .set({ logoUrl: path('f') })
+      .where(eq(vendors.id, OTHER));
+    expect(await t.db.select().from(auditLog)).toEqual([]);
+    await run(day(1));
+    expect(bucket.keys()).toEqual([hash('c'), hash('e'), hash('f')]);
   });
 });
 

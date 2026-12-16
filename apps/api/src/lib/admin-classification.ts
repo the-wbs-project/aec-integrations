@@ -48,13 +48,16 @@ import { compareText } from '@aeci/shared/text-sort';
 import {
   and,
   asc,
+  between,
   count,
   countDistinct,
   desc,
   eq,
   gte,
+  lt,
   lte,
   max,
+  not,
   or,
   sql,
   type SQL,
@@ -63,7 +66,11 @@ import {
 import type { Db } from '../db/client';
 import { pageViewClassifications, pageViews } from '../db/schema';
 import { mainNetworkByIdentity } from './coordinated-identities';
-import { NOT_INTERNAL } from './page-view-predicates';
+import {
+  NOT_INTERNAL,
+  NOT_INTERNAL_BEFORE_RETRO_JOIN,
+  OPERATOR_PAIR_CANDIDATE,
+} from './page-view-predicates';
 import { TRAFFIC_CLASSES } from './traffic-classifier';
 
 /**
@@ -97,6 +104,11 @@ export const NETWORK_GROUP_MIN_IDENTITIES = 3;
 export const UNRESOLVED_CLIENT_ALERT_SHARE = 0.05;
 
 const DAY_MS = 86_400_000;
+
+/** The UTC day after `day` (`YYYY-MM-DD`). */
+function dayAfter(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00.000Z`) + DAY_MS).toISOString().slice(0, 10);
+}
 
 /** The facts behind the overview's classification block and its gated notes. */
 export interface ClassificationSummaryRead {
@@ -276,10 +288,19 @@ export interface ClassificationSeriesRead {
 /**
  * Non-internal views per class per day for `[fromDay, toDay]` (AECI-1346).
  *
- * Reuses {@link latestVersionPerDay}, then runs ONE grouped query by
- * `(view_day, internal, class)` over the `(day, latest version)` pairs, which
- * `page_view_classifications_day_idx` covers. Internal rows are decided by
- * `NOT_INTERNAL` at read time and dropped, as in the summary.
+ * Reuses {@link latestVersionPerDay}, then two grouped queries (AECI-1463):
+ *
+ *  1. Every view per `(view_day, version, class)`, counted from
+ *     `page_view_classifications_day_idx` alone, with no join to `page_views`.
+ *  2. The internal views per `(view_day, class)` on each day's latest version,
+ *     subtracted from the first. Internal is still decided by `NOT_INTERNAL` at
+ *     read time, as in the summary. The correlated retro-join now runs only on
+ *     rows that {@link OPERATOR_PAIR_CANDIDATE} or the path and flag halves say
+ *     could be internal, not on every joined row.
+ *
+ * The counts are the ones the single `(view_day, internal, class)` query gave:
+ * every row is either internal or not, so all minus internal is the rest. The
+ * spec pins that against the old query on mixed data.
  *
  * Views only. The §9.8 visitor pair is not summable across days, and the chart
  * and the deltas read views.
@@ -307,26 +328,68 @@ export async function readClassificationSeries(
         eq(pageViewClassifications.classifierVersion, version),
       ),
     );
-    const internal = sql<number>`case when ${NOT_INTERNAL} then 0 else 1 end`;
-    const rows = await db
+    const add = (dayKey: string, cls: string, n: number) => {
+      const day = perDay.get(dayKey);
+      // An unknown class from a future version is not counted, as in the summary.
+      if (!day || !(TRAFFIC_CLASSES as readonly string[]).includes(cls)) return;
+      day.views[cls as AdminTrafficClass] += n;
+    };
+
+    // AECI-1463: every view per (day, version, class), read from
+    // `page_view_classifications_day_idx` alone. The day range lets SQLite seek
+    // the index, and grouping in the index's own column order lets it count
+    // without a sort. Only each day's latest version is kept, in JS.
+    const days = [...versions.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const totals = await db
       .select({
         day: pageViewClassifications.viewDay,
-        internal,
+        version: pageViewClassifications.classifierVersion,
         class: pageViewClassifications.class,
         views: sql<number>`count(*)`,
       })
       .from(pageViewClassifications)
-      .innerJoin(pageViews, eq(pageViews.id, pageViewClassifications.pageViewId))
-      .where(or(...pairs))
-      .groupBy(pageViewClassifications.viewDay, internal, pageViewClassifications.class);
-
-    for (const r of rows) {
-      if (Number(r.internal) === 1) continue;
-      const day = perDay.get(r.day);
-      // An unknown class from a future version is not counted, as in the summary.
-      if (!day || !(TRAFFIC_CLASSES as readonly string[]).includes(r.class)) continue;
-      day.views[r.class as AdminTrafficClass] += Number(r.views);
+      .where(between(pageViewClassifications.viewDay, days[0]!, days.at(-1)!))
+      .groupBy(
+        pageViewClassifications.viewDay,
+        pageViewClassifications.classifierVersion,
+        pageViewClassifications.class,
+      );
+    for (const r of totals) {
+      if (versions.get(r.day) === r.version) add(r.day, r.class, Number(r.views));
     }
+
+    // Then take the internal views away. `NOT_INTERNAL` still decides which rows
+    // are internal, exactly as before. The candidate test only spares the
+    // correlated retro-join the rows that cannot be internal: a row is internal
+    // only through an untracked path, an operator flag, or a visitor pair that
+    // some operator row also carries.
+    //
+    // `view_day` is the UTC day of `created_at` (DATABASE_SCHEMA.md §9.7), so the
+    // `created_at` range holds every row the day pairs can match. The CROSS JOIN
+    // is deliberate: in SQLite it fixes `page_views` as the outer table, so the
+    // candidate test runs before the join. Left to choose, the planner walks the
+    // whole classification index and looks up every view, which is the cost this
+    // replaces.
+    const internalRows = await db
+      .select({
+        day: pageViewClassifications.viewDay,
+        class: pageViewClassifications.class,
+        views: sql<number>`count(*)`,
+      })
+      .from(pageViews)
+      .crossJoin(pageViewClassifications)
+      .where(
+        and(
+          gte(pageViews.createdAt, days[0]!),
+          lt(pageViews.createdAt, dayAfter(days.at(-1)!)),
+          or(not(NOT_INTERNAL_BEFORE_RETRO_JOIN!), OPERATOR_PAIR_CANDIDATE),
+          eq(pageViewClassifications.pageViewId, pageViews.id),
+          sql`(case when ${NOT_INTERNAL} then 0 else 1 end) = 1`,
+          or(...pairs),
+        ),
+      )
+      .groupBy(pageViewClassifications.viewDay, pageViewClassifications.class);
+    for (const r of internalRows) add(r.day, r.class, -Number(r.views));
   }
 
   return { perDay, versionSeam: versionSeamFor(versions, ordered) };

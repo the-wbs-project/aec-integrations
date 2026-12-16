@@ -4,7 +4,7 @@
 **Version:** 1.0
 **Date:** May 2026
 
-> **Historical, Phase 1 record (2026-11-09, AECI-873).** This plan ran once in May 2026 to choose the stack. It is not a live checklist. Its theme items no longer apply. The site has one light theme, with no dark theme, no toggle and no `prefers-color-scheme` detection (AECI-226). `prefers-color-scheme: dark` and `[data-theme=…]` now fail `pnpm lint` (`apps/web/scripts/check-source-constraints.mjs`, AECI-549). The current rule is `CLAUDE.md` "Light only".
+> **Historical, Phase 1 record (2026-11-09, AECI-873).** This plan ran once in May 2026 to choose the stack. It is not a live checklist. Its theme items no longer apply. The site has one light theme, with no dark theme, no toggle and no `prefers-color-scheme` detection (AECI-226). `prefers-color-scheme: dark` and `[data-theme=…]` now fail `pnpm lint` (`apps/web/scripts/check-source-constraints.mjs`, AECI-549). The current rule is `AGENTS.md` "Light only".
 
 ---
 
@@ -336,7 +336,7 @@ Validated as **go** for Phase 2. Highlights and gaps:
 - Locale URL-prefix segments edge cache naturally — no `Vary` header needed (T9).
 
 **Gaps that informed doc updates** ⚠️
-- **T1b — theme-cookie pollution.** A naive SSR theme implementation reads the `theme` cookie and bakes it into rendered HTML; with URL-only cache keying, the first visitor primes the cache for everyone. Fixed in the probe by stripping visitor-state cookies before forwarding to SSR (`spikes/stack-test/src/server.ts:212-229`); now in production at `apps/web/src/server-runtime.ts:131-153`. Documented as a non-negotiable rule in `STAGE_1_SPEC.md §9.1a` and `CLAUDE.md`.
+- **T1b — theme-cookie pollution.** A naive SSR theme implementation reads the `theme` cookie and bakes it into rendered HTML; with URL-only cache keying, the first visitor primes the cache for everyone. Fixed in the probe by stripping visitor-state cookies before forwarding to SSR (`spikes/stack-test/src/server.ts:212-229`); now in production at `apps/web/src/server-runtime.ts:131-153`. Documented as a non-negotiable rule in `STAGE_1_SPEC.md §9.1a` and `AGENTS.md`.
 - **T3a/b — "pinned 404".** Caching 200 "not found" with a 5-minute TTL pins stale state across entity creation. Stack-test ships with this gap; `apps/web/` must return HTTP 404 with ≤60s TTL from the start. See `STAGE_1_SPEC.md §9.1b`.
 - **T6 — no ETag.** Worker doesn't emit `ETag`; clients can't `If-None-Match` for bandwidth savings. Soft gap, deferred to Phase 2 decision.
 

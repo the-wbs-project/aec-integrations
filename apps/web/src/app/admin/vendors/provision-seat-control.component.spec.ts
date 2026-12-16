@@ -4,7 +4,7 @@
  * Pinned here (AECI-1994): opening, cancelling and submitting each remove or disable
  * the button the operator pressed, so each one moves focus on purpose:
  *  1. opening focuses the email field, and Cancel returns focus to "Add a seat";
- *  2. a provision closes back to "Add a seat" (the host's reload, AECI-2001, is not here);
+ *  2. a provision closes back to "Add a seat" (the host keeps it mounted, AECI-2001);
  *  3. a refusal focuses its `role="alert"` message.
  */
 import { HttpErrorResponse } from '@angular/common/http';
@@ -129,5 +129,77 @@ describe('ProvisionSeatControl focus (AECI-1994)', () => {
     expect(email()).not.toBeNull();
     expect(active()?.getAttribute('role')).toBe('alert');
     expect(active()?.textContent).toContain('That account cannot take this seat');
+  });
+
+  it('explains a 403 ACCOUNT_LOGIN_UNVERIFIED and points at the runbook (AECI-2405)', async () => {
+    const provisionSeat = vi.fn(async () => {
+      throw new HttpErrorResponse({
+        status: 403,
+        error: { error: { code: 'ACCOUNT_LOGIN_UNVERIFIED', message: 'x' } },
+      });
+    });
+    const { refresh, button, email } = await setup(provisionSeat);
+    button('Add a seat')!.click();
+    await refresh();
+    email()!.value = 'ops@example.com';
+    email()!.dispatchEvent(new Event('input'));
+    await refresh();
+    button('Add the seat')!.click();
+    await refresh();
+    expect(active()?.getAttribute('role')).toBe('alert');
+    expect(active()?.textContent).toContain(
+      'This account has a sign-in we could not confirm. The seat was not granted. See the runbook.',
+    );
+    expect(active()?.textContent).not.toContain('You do not have permission');
+  });
+});
+
+describe('ProvisionSeatControl on the console recipe (AECI-2124)', () => {
+  const active = () => document.activeElement as HTMLElement | null;
+  const escape = (target: HTMLElement) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  it('draws no box of its own; the opener is secondary and the confirm primary', async () => {
+    const { el, refresh, button } = await setup(vi.fn());
+    const root = el.querySelector('[data-testid="provision-seat"]')!;
+    expect(root.className).not.toContain('border');
+    expect(root.className).not.toContain('rounded');
+    expect(button('Add a seat')!.className).toContain('aec-btn-secondary');
+    button('Add a seat')!.click();
+    await refresh();
+    expect(button('Add the seat')!.className).toContain('bg-(--accent-primary)');
+    expect(button('Cancel')!.className).toContain('bg-transparent');
+  });
+
+  it('Escape closes the form and returns focus to "Add a seat"', async () => {
+    const { refresh, button, email } = await setup(vi.fn());
+    button('Add a seat')!.click();
+    await refresh();
+    escape(email()!);
+    await refresh();
+    expect(email()).toBeNull();
+    expect(active()).toBe(button('Add a seat'));
+  });
+
+  it('Escape does nothing while the provision runs', async () => {
+    let resolve!: (r: ProvisionVendorSeatResponse) => void;
+    const provisionSeat = vi.fn(
+      () => new Promise<ProvisionVendorSeatResponse>((done) => (resolve = done)),
+    );
+    const { refresh, button, email } = await setup(provisionSeat);
+    button('Add a seat')!.click();
+    await refresh();
+    email()!.value = 'ops@example.com';
+    email()!.dispatchEvent(new Event('input'));
+    await refresh();
+    button('Add the seat')!.click();
+    await refresh();
+    escape(email()!);
+    await refresh();
+    expect(email()).not.toBeNull();
+    expect(email()!.closest('form')?.getAttribute('aria-busy')).toBe('true');
+    resolve(RESULT);
+    await refresh();
+    expect(email()).toBeNull();
   });
 });

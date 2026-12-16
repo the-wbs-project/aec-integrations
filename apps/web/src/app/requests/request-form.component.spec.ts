@@ -12,12 +12,24 @@ import {
   type RequestSubmitResponse,
 } from '@aeci/shared';
 
+import { AccountApi } from '../account/account-api';
 import { SessionStatus } from '../auth/session-status';
 
 import { FoundViaField } from '../shared/found-via/found-via-field';
 import { RequestForm } from './request-form';
 import { RequestFormBody } from './request-form-body';
 import { RequestsApi } from './requests-api';
+import { LEGAL_IN_FORCE_CLIENT_MAPS } from '../legal/legal-in-force-client';
+import { LEGAL_IN_FORCE_MAPS } from '@aeci/shared/api/legal-in-force';
+
+// AECI-2479: the build carries the first in-force versions as upcoming, so the claim box's
+// in-force client would read `/api/legal/published`. These cases pin no upcoming entry.
+const NO_UPCOMING_LEGAL_MAPS = {
+  ...LEGAL_IN_FORCE_MAPS,
+  agreementUpcoming: {},
+  policyUpcoming: {},
+  readerUpcoming: {},
+};
 
 type Entity = 'product' | 'vendor';
 type Kind = 'claim' | 'correction';
@@ -54,6 +66,12 @@ function makeApiMock(): ApiMock {
   };
 }
 
+/** AECI-2443: the account pre-fill read. No account answers unless a test says so. */
+const NO_ACCOUNT = {
+  provide: AccountApi,
+  useValue: { getProfile: vi.fn(async () => Promise.reject(new Error('no account'))) },
+};
+
 /** Stands in for the real post-hydration session probe: `email` is `null` for an
  *  anonymous visitor (and pre-hydration), the session's address once signed in. */
 function makeSessionStub(email: string | null) {
@@ -84,10 +102,12 @@ function setup(
       provideZonelessChangeDetection(),
       provideHttpClient(),
       provideHttpClientTesting(),
+      { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
       provideRouter([]),
       { provide: ActivatedRoute, useValue: mockRoute(entity, kind, slug, target) },
       { provide: RequestsApi, useValue: api },
       { provide: SessionStatus, useValue: session.stub },
+      NO_ACCOUNT,
     ],
   });
   const fixture = TestBed.createComponent(RequestForm);
@@ -190,12 +210,98 @@ describe('RequestForm', () => {
     });
   });
 
-  it('disables submit while the form is invalid', async () => {
-    const { fixture, el, httpMock } = setup('product', 'correction');
+  // AECI-1807: "Submit stays enabled" (DESIGN.md), as on the claim dialog. A press with
+  // bad answers shows every error, sends nothing and focuses the first bad field.
+  it('keeps submit enabled on an empty correction; a press shows the errors and focuses the body', async () => {
+    const { fixture, el, api, httpMock } = setup('product', 'correction');
     await settle();
     fixture.detectChanges();
     const button = el.querySelector('button[type="submit"]') as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    expect(button.disabled).toBe(false);
+
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    fixture.detectChanges();
+
+    expect(api.submitCorrection).not.toHaveBeenCalled();
+    expect(el.querySelector('#correction-body-error')).not.toBeNull();
+    expect(el.querySelector('#correction-email-error')).not.toBeNull();
+    expect(document.activeElement?.id).toBe('correction-body');
+    httpMock.verify();
+  });
+
+  // AECI-1859: a press reveals both errors at once. Neither is an alert, so a screen
+  // reader does not speak the email error while focus is on the body. The focused
+  // field's aria-describedby names its own error, so the focus reads it.
+  it('reveals several correction errors as plain text and reads the focused one by aria-describedby', async () => {
+    const { fixture, el, httpMock } = setup('product', 'correction');
+    await settle();
+    fixture.detectChanges();
+    // What a screen reader reads is the description at the moment focus lands.
+    let describedAtFocus: string | null = null;
+    el.addEventListener('focusin', (e) => {
+      describedAtFocus = (e.target as HTMLElement).getAttribute('aria-describedby');
+    });
+
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    fixture.detectChanges();
+
+    expect(describedAtFocus).toBe('correction-body-hint correction-body-error');
+    const bodyError = el.querySelector('#correction-body-error');
+    const emailError = el.querySelector('#correction-email-error');
+    expect(bodyError).not.toBeNull();
+    expect(emailError).not.toBeNull();
+    expect(el.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.id).toBe('correction-body');
+    expect(focused.getAttribute('aria-invalid')).toBe('true');
+    expect(focused.getAttribute('aria-describedby')?.split(' ')).toContain('correction-body-error');
+    expect(el.querySelector('#correction-email')?.getAttribute('aria-describedby')).toBe(
+      'correction-email-error',
+    );
+    httpMock.verify();
+  });
+
+  it('keeps a failed send as the one alert', async () => {
+    const { fixture, el, api, httpMock } = setup('product', 'correction');
+    api.submitCorrection.mockRejectedValue(new Error('boom'));
+    type(fixture, '#correction-body', 'The founding year is wrong, it should read 2009.');
+    type(fixture, '#correction-email', 'reporter@example.com');
+    await settle();
+    fixture.detectChanges();
+
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    fixture.detectChanges();
+
+    const alerts = el.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain('Something went wrong');
+    expect(alerts[0].id).toBe('');
+    httpMock.verify();
+  });
+
+  it('focuses the first bad claim field on a press once the box is ticked', async () => {
+    const { fixture, el, api, httpMock } = setup('vendor', 'claim');
+    await settle();
+    fixture.detectChanges();
+    type(fixture, '#claim-name', 'Jane Example');
+    toggleTerms(fixture);
+    await settle();
+    fixture.detectChanges();
+
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    fixture.detectChanges();
+
+    expect(api.submitClaim).not.toHaveBeenCalled();
+    expect(el.querySelector('#claim-title-error')).not.toBeNull();
+    expect(el.querySelector('#claim-email-error')).not.toBeNull();
+    expect(document.activeElement?.id).toBe('claim-title');
+    // AECI-1859: the errors are plain text; the focused field's description reads its own.
+    expect(document.activeElement?.getAttribute('aria-describedby')).toBe('claim-title-error');
+    expect(el.querySelectorAll('[role="alert"]')).toHaveLength(0);
     httpMock.verify();
   });
 
@@ -238,7 +344,8 @@ describe('RequestForm', () => {
 
     const error = el.querySelector('#correction-body-error');
     expect(error).not.toBeNull();
-    expect(error?.getAttribute('role')).toBe('alert');
+    // AECI-1859: a field error is not an alert.
+    expect(error?.getAttribute('role')).toBeNull();
     httpMock.verify();
   });
 
@@ -532,12 +639,16 @@ describe('RequestForm', () => {
 
       const error = el.querySelector('#claim-linkedin-error');
       expect(error).not.toBeNull();
-      expect(error?.getAttribute('role')).toBe('alert');
+      expect(error?.getAttribute('role')).toBeNull();
       expect(el.querySelector('#claim-linkedin')?.getAttribute('aria-describedby')).toBe(
         'claim-linkedin-hint claim-linkedin-error',
       );
-      expect((el.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(true);
+      // AECI-1807: the press is refused and focus goes to the bad field.
+      (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+      await settle();
+      fixture.detectChanges();
       expect(api.submitClaim).not.toHaveBeenCalled();
+      expect(document.activeElement?.id).toBe('claim-linkedin');
       httpMock.verify();
     });
 
@@ -610,6 +721,28 @@ describe('RequestForm canvas and context rail (AECI-987)', () => {
     httpMock.verify();
   });
 
+  // AECI-1807: the form is the shared card with its submit in the form footer, and the
+  // heading takes the global h1 rule, as /welcome does.
+  it('draws the routed form as the shared card, the submit in its footer, under one plain h1', () => {
+    const { el, httpMock } = setup('product', 'correction');
+    const form = el.querySelector('form')!;
+    expect(form.classList).toContain('aec-card');
+    expect(form.classList).toContain('shadow-card');
+    const submit = form.querySelector('button[type="submit"]')!;
+    expect(submit.parentElement?.classList).toContain('border-t');
+    expect(submit.parentElement?.classList).toContain('flex-col-reverse');
+    expect(el.querySelectorAll('h1').length).toBe(1);
+    expect(el.querySelector('h1')?.className).not.toMatch(/text-\dxl|font-display/);
+    expect(el.querySelector('p.aec-overline')?.textContent?.trim()).toBe('Suggest a correction');
+    // The controls take the shared recipe: the 3:1 edge class and the 3px ring.
+    const input = el.querySelector('#correction-email')!;
+    expect(input.classList).toContain('aec-field-control');
+    expect(input.classList).toContain('focus-visible:outline-3');
+    // The rail's docs link has a 44px target.
+    expect(el.querySelector('[data-testid="context-rail"] a')?.classList).toContain('min-h-11');
+    httpMock.verify();
+  });
+
   it('names the company and the product page on a product claim, with the claim steps', () => {
     const { el, httpMock } = setup('product', 'claim', 'acme-takeoff', null, {
       name: 'Acme Takeoff',
@@ -650,9 +783,11 @@ describe('RequestFormBody bodyPrefill (AECI-967)', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
         provideRouter([]),
         { provide: RequestsApi, useValue: api },
         { provide: SessionStatus, useValue: session.stub },
+        NO_ACCOUNT,
       ],
     });
     const fixture = TestBed.createComponent(RequestFormBody);
@@ -677,6 +812,17 @@ describe('RequestFormBody bodyPrefill (AECI-967)', () => {
     const { el, httpMock } = setupBody(null);
     expect(el.querySelector('[data-testid="context-rail"]')).toBeNull();
     expect(el.querySelector('aside')).toBeNull();
+    httpMock.verify();
+  });
+
+  // AECI-1807: the panel is the surface, so the drawer's form is no card, and its
+  // submit stays in the pinned bar (AECI-847).
+  it('keeps the drawer form bare with the submit in the pinned bar', () => {
+    const { el, httpMock } = setupBody(null);
+    expect(el.querySelector('form')?.classList).not.toContain('aec-card');
+    const bar = el.querySelector('button[type="submit"]')?.parentElement;
+    expect(bar?.classList).toContain('sticky');
+    expect(bar?.classList).toContain('bottom-0');
     httpMock.verify();
   });
 
@@ -726,9 +872,11 @@ describe('RequestFormBody drawer confirmation', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
         provideRouter([]),
         { provide: RequestsApi, useValue: api },
         { provide: SessionStatus, useValue: session.stub },
+        NO_ACCOUNT,
       ],
     });
     const fixture = TestBed.createComponent(RequestFormBody);
@@ -1043,5 +1191,116 @@ describe('RequestForm vendor terms and routed claims (AECI-1366)', () => {
     );
     expect(el.textContent).not.toContain('Something went wrong');
     expect(document.activeElement).toBe(box);
+  });
+});
+
+// AECI-2443: the claim form after Chris's walk of the claim offer flow.
+describe('RequestFormBody claim pre-fill and the offer lock (AECI-2443)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  function setupClaim(opts: {
+    profile?: unknown;
+    offer?: boolean;
+    email?: string | null;
+    pending?: Promise<unknown>;
+  }) {
+    const session = makeSessionStub(opts.email === undefined ? 'dana@acme.example' : opts.email);
+    const getProfile = opts.pending
+      ? vi.fn().mockReturnValue(opts.pending)
+      : opts.profile
+        ? vi.fn().mockResolvedValue(opts.profile)
+        : vi.fn().mockRejectedValue(new Error('no account'));
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
+        provideRouter([]),
+        { provide: RequestsApi, useValue: makeApiMock() },
+        { provide: SessionStatus, useValue: session.stub },
+        { provide: AccountApi, useValue: { getProfile } },
+      ],
+    });
+    const fixture = TestBed.createComponent(RequestFormBody);
+    fixture.componentRef.setInput('entity', 'vendor');
+    fixture.componentRef.setInput('kind', 'claim');
+    fixture.componentRef.setInput('slug', 'acme');
+    fixture.componentRef.setInput('company', 'Acme');
+    if (opts.offer) {
+      fixture.componentRef.setInput('offerToken', 'tok-1');
+      fixture.componentRef.setInput('lockedEmail', 'dana@acme.example');
+    }
+    fixture.detectChanges();
+    return { fixture, getProfile, el: fixture.nativeElement as HTMLElement };
+  }
+
+  async function render(fixture: ComponentFixture<unknown>) {
+    await fixture.whenStable();
+    await settle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+  }
+
+  const value = (el: HTMLElement, id: string) =>
+    el.querySelector<HTMLInputElement>(`#${id}`)!.value;
+
+  it('fills name and LinkedIn from the account, and leaves the title', async () => {
+    const { fixture, el } = setupClaim({
+      profile: {
+        display_name: null,
+        suggested_display_name: 'Dana Reyes',
+        details: { linkedin_url: 'https://www.linkedin.com/in/dana' },
+      },
+    });
+    await render(fixture);
+    expect(value(el, 'claim-name')).toBe('Dana Reyes');
+    expect(value(el, 'claim-linkedin')).toBe('https://www.linkedin.com/in/dana');
+    expect(value(el, 'claim-title')).toBe('');
+  });
+
+  it('never writes over what the visitor typed', async () => {
+    let resolve!: (v: unknown) => void;
+    const pending = new Promise((r) => (resolve = r));
+    const { fixture, el, getProfile } = setupClaim({ pending });
+    await fixture.whenStable();
+    expect(getProfile).toHaveBeenCalledTimes(1);
+    // The visitor types while the read is in flight.
+    type(fixture, '#claim-name', 'D. Reyes');
+    resolve({ display_name: 'Dana Reyes', details: { linkedin_url: null } });
+    await render(fixture);
+    expect(value(el, 'claim-name')).toBe('D. Reyes');
+  });
+
+  it('asks nothing of the account for an anonymous visitor', async () => {
+    const { fixture, getProfile } = setupClaim({ email: null });
+    await render(fixture);
+    expect(getProfile).not.toHaveBeenCalled();
+  });
+
+  it('locks the offered address and hides "How did you find us?" on an offer', async () => {
+    const { fixture, el } = setupClaim({ offer: true });
+    await render(fixture);
+    const email = el.querySelector<HTMLInputElement>('#claim-email')!;
+    expect(email.value).toBe('dana@acme.example');
+    expect(email.readOnly).toBe(true);
+    expect(el.querySelector('aec-found-via-field')).toBeNull();
+  });
+
+  it('keeps the email editable and the question on a normal claim', async () => {
+    const { fixture, el } = setupClaim({});
+    await render(fixture);
+    expect(el.querySelector<HTMLInputElement>('#claim-email')!.readOnly).toBe(false);
+    expect(el.querySelector('aec-found-via-field')).not.toBeNull();
+  });
+
+  it('says what the company legal name is for', async () => {
+    const { fixture, el } = setupClaim({});
+    await render(fixture);
+    const input = el.querySelector<HTMLInputElement>('#claim-legal-name')!;
+    expect(input.getAttribute('aria-describedby')).toBe('claim-legal-name-hint');
+    expect(el.querySelector('#claim-legal-name-hint')?.textContent).toContain(
+      'contracts and invoices',
+    );
   });
 });

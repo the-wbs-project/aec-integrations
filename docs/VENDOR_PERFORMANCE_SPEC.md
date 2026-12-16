@@ -73,6 +73,8 @@ C is blocked by A. C may ship before B; the search-console section then renders 
 
 Comparative figures (decision 3), emailed reports (decision 6), enquiries or any outcome layer (§8), on-site listing impressions in browse and search results (§8), per-vendor history beyond the 400-day `page_views` retention (§3.7), and any capability that touches ranking. Since AECI-1228 that older history survives in the permanent R2 archive (ADR 0050), but the page never reads it. It is read ad hoc, by an operator, with DuckDB.
 
+Monthly usage totals drawn from readers' saved software lists will show on this page, behind the same `analytics.view`. Their contract is `docs/MY_STACK_SPEC.md` §10, not this spec.
+
 ---
 
 ## 2. Measurement contract
@@ -206,6 +208,8 @@ Not re-parented. What this spec needs from it: a `bot_purpose` value beside `bot
 
 `page_views` retention is 400 days (`PAGE_VIEWS_RETENTION_DAYS`) and the page aggregates live over `page_views_product_idx` and the §3.1 pair index, the same pattern as the admin panel. **No per-vendor rollup table in this contract.** Re-open trigger: the first vendor anniversary, or a request for a comparison older than 400 days. Either is answered first by reading the archive. Since AECI-1228 the 03:00 retention job copies every `page_views` day to the R2 bucket `aeci-page-views-archive-production` before the prune deletes it, and keeps the copy indefinitely (`ADMIN_PANEL_SPEC.md` §7.4 rule 5, ADR 0050). History older than 400 days is read from there with DuckDB (`ANALYTICS.md` §11c). No live request reads the archive, so building a rollup is a separate decision. `search_console_daily` is retained indefinitely (it is small and is the only copy).
 
+**Amended 2026-12-06 (AECI-2262).** That separate decision is made. Chris ruled on 2026-11-29 that AECI-2262 is it. A per-product daily rollup now exists: `page_view_product_daily` (`DATABASE_SCHEMA.md` §9.18). It is not per vendor. It is keyed by day, attributed product, `human`, `owner_visit` and the traffic class at the day's build version, and it holds only `NOT_INTERNAL` rows. The pair fan-out is §3.1's: a pair view counts once for each endpoint product. It is pruned at 400 days with the raw rows. The first readers are the home "Most viewed" and trending keys. This report does not read it yet. When AECI-940 builds `GET /api/vendor/performance`, it should read closed days from the rollup and today raw, like `countProductViewsSince`. Its §2.3 rule 1 population (`owner_visit = 0`, automation classes out) is a filter on stored columns, but that reader does not offer it yet. Three things the report needs are still live reads over the window: distinct visitors, and the ASN and country breakdowns (Chris, 2026-11-29). §2.3 rule 5, "once in the vendor's total", still cannot be summed from per-product rows when one vendor owns both endpoints. The vendor total stays a raw read until a pair dimension is added.
+
 ---
 
 ## 4. API contract — Epic C
@@ -300,7 +304,7 @@ AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set s
 
 ### 5.4 Design — wireframes first (decision 9) — AECI-939
 
-Before any component is written: `/impeccable critique` of the existing portal for the baseline, then a Mobbin search for the anchor site of *this* surface (an analytics or performance dashboard inside a B2B product that reads restrained and evidence-first), recorded on AECI-939 under the Anchor-Site Rule. Wireframes for sections 1–7 and every §5.3 state, on desktop and a narrow viewport, reviewed by the operator before AECI-941 starts. Design work then runs the `CLAUDE.md` design checklist: build via Impeccable, `npx impeccable detect` against the running route (never a file path), axe locally, light theme only.
+Before any component is written: `/impeccable critique` of the existing portal for the baseline, then a Mobbin search for the anchor site of *this* surface (an analytics or performance dashboard inside a B2B product that reads restrained and evidence-first), recorded on AECI-939 under the Anchor-Site Rule. Wireframes for sections 1–7 and every §5.3 state, on desktop and a narrow viewport, reviewed by the operator before AECI-941 starts. Design work then runs the `AGENTS.md` design checklist: build via Impeccable, `npx impeccable detect` against the running route (never a file path), axe locally, light theme only.
 
 ### 5.5 Accessibility and i18n
 
@@ -384,7 +388,7 @@ Amend `STAGE_2_5_SPEC.md` §7.1 point 5 in the same PR so the prohibition it sta
 | AECI-940 | `API_CONTRACTS.md` §6.14, `AUTH_AND_RLS.md` §4 (the capability consumer), `DATABASE_SCHEMA.md` §9.7 "Read by" list and the `admin-classification.ts` docblock (the window class filter, §2.2), the `AdminNoteCodeSchema` table for the §4.4 codes it adds |
 | AECI-941 | `STAGE_2_VENDOR_PORTAL_SPEC.md` §6 (an as-built subsection), `DESIGN.md` (the surface entry and its anchor site), `docs/design/LESSONS.md` |
 | AECI-942 | `privacy-policy.md`, `/methodology` content, `STAGE_2_5_SPEC.md` §7.1 |
-| all | this document's as-built subsections; `CLAUDE.md` source-of-truth row if the description changes |
+| all | this document's as-built subsections; `AGENTS.md` source-of-truth row if the description changes |
 
 ## 10. Cross-references
 

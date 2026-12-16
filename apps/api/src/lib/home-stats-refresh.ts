@@ -26,6 +26,12 @@
  * advanced the refreshed stamp, a pending promote message would skip and the
  * home page would never be purged.
  *
+ * The refresh runs the `'catalog'` scope (AECI-2379): a catalog write cannot move
+ * a page-view count, so it reads no `page_views`. The two view-ranked keys
+ * re-hydrate the ranking the 07:00 cron stored, so a hidden product still leaves
+ * the "Most viewed" row at once. Before that, every debounced run re-ran the
+ * 30-day page-view scan, about 15 times a day and 419,000 rows each.
+ *
  * With no `STATS_QUEUE` bound (local dev, tests) or when the `send` throws, the
  * promote falls back to the old inline refresh, so a request is never dropped.
  *
@@ -104,7 +110,8 @@ export function shouldRunDebounced(requestedAt: string, refreshedAt: string | nu
 }
 
 /**
- * Recompute the `home.*` `stats_cache` keys, THEN enqueue the `index:home` purge.
+ * Recompute the `home.*` `stats_cache` keys in the `'catalog'` scope (no
+ * `page_views` read), THEN enqueue the `index:home` purge.
  *
  * Ordering is load-bearing: refresh `stats_cache` first, purge `/` second, so any
  * render after the purge reads the already-fresh cache and never re-caches stale
@@ -120,7 +127,7 @@ export async function refreshHomeStatsAndPurgeHome(
   const started = Date.now();
   let result: HomeStatsResult;
   try {
-    result = await runHomeStats(db, new Date());
+    result = await runHomeStats(db, new Date(), 'catalog');
   } catch (error) {
     // `runHomeStats` is per-key best-effort and never throws on a compute/write
     // failure, so reaching here is a pre-compute crash. Count an outright failure +

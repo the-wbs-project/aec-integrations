@@ -393,7 +393,7 @@ Stripe subscription it named. The primary key is the replay guard, as `promote_j
 
 **Why it is exempt.** The row records only that Stripe told us something. Every domain write the
 event causes rides the same batch and carries its own `audit_log` row: the subscription grants, ends,
-terms and flags (`lib/license.ts`), the Managed plan agreement acceptance, the customer link and the
+terms and flags (`lib/license.ts`), the Managed Plan Agreement acceptance, the customer link and the
 billing email. An `audit_log` row per event would audit the transport, not a decision. It is
 invisible on every public surface and nothing ranks on it.
 
@@ -413,14 +413,30 @@ never exempt.
 
 Exempt (derived, log-class, ledger and service-log writes):
 
-`acceptance_chain_exports` · `acceptance_chain_rows` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
-`notification_sends` · `ownership_sync_deliveries` · `page_view_classifications` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
+`acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
+`notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
-`stripe_events` · `user_activity_daily` · `vendor_activity_daily` · the `recompute-counts` job's
-count columns · the Algolia sync watermark · the `sitemap:*` KV keys.
+`stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
+count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
+`taxonomy_*` facet tables, AECI-2257) · the Algolia sync watermark · the `sitemap:*` KV keys.
+
+Three columns of `claim_offers` are exempt too, though the table is not: `opened_at`, `started_at` and
+`signed_in_at` (AECI-2428, 2026-12-07, amendment at the end of this record). They are listed in the
+amendment, not above, because the rest of the table audits.
 
 `vendor_activity_daily` (AECI-1211, the per-vendor roll-up beside `user_activity_daily`) and the
 `sitemap:*` KV keys were listed in `CLAUDE.md` but had no amendment here; this entry records them.
+
+`asn_registry` (AECI-624, `DATABASE_SCHEMA.md` §9.5) was added on 2026-12-01 (AECI-2065). It is
+derived, log-class, cron-written bookkeeping, the same class as `metrics_daily` and `job_runs`. The
+weekly refresh only upserts, so no scheduled `DELETE` touches it. Its run is recorded in `job_runs`.
+
+`vendor_logo_uploads` (AECI-1912, `DATABASE_SCHEMA.md` §4.2a) was added on 2026-12-02. It is a
+derived record of which stored logos a vendor seat saved. Each row is written in the same batch as
+the audited `vendor.updated`, `product.updated` or `product.created` row it derives from, which
+stays the record of the edit. Nothing deletes from it, so no scheduled `DELETE` touches it. The
+`products.vendor_authored_hashes` column is derived the same way and is kept out of the audit diff,
+as `updated_at` is.
 
 ## Amendment 2026-10-29 — the page_views archive ledger (AECI-1228)
 
@@ -631,3 +647,144 @@ vendor once the last acceptance or grant naming it is deleted, and counts it in 
 so each place and release audits in its own batch. It is not on the exemption list.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.6 and `DATABASE_SCHEMA.md` §8.4 and §8.15.
+
+## Amendment 2026-11-24: search engine figures in `metrics_daily` (AECI-820)
+
+**This amendment adds a second exemption route.** Nothing above is reversed, and no table joins
+the list, because `metrics_daily` is already on it. But the table's second writer does not pass the
+three-part test, so the existing route does not cover it. It is exempt by the new route below.
+
+**The writer.** The weekly search ingest (`apps/api/src/lib/search-ingest.ts`) reads Google Search
+Console's Search Analytics and Sitemaps figures and upserts them into `metrics_daily` under the
+`SEARCH_INGEST_METRIC_KEYS` (`ADMIN_PANEL_SPEC.md` §5.24.8). Bing's figures join under AECI-821.
+
+**Why the original test fails.** Leg (a) asks for data computed from what is already in the
+database. These are external facts, so leg (a) fails. The 2026-08-31 amendment does not apply
+either: it covers a bulk mirror of an upstream record that feeds a public surface, and it audits.
+
+**The new route: an operator-only reading of an external system.** A write is exempt by this route
+when **all four** of these hold:
+
+1. **It is not domain state.** It is not the catalog, a user, a review, a claim, a request or a
+   workflow, and no person's action in the app produced it.
+2. **It is invisible on every public surface.** Only an admin screen or an operator email reads it.
+3. **The external system is the record.** The value is what an outside system reported, and the
+   row adds no decision of ours. An audit row would record nothing that system does not.
+4. **It is never deleted, and never written as a value the system did not report.** No `DELETE`
+   path exists. A value absent from the system's answer writes no row, never a 0.
+
+The ingest's rows pass all four. Leg (3) is why a re-pull may overwrite a `measured` row, as ADR
+0027 allows where the source still holds the data.
+
+**Reproducibility, which the original route also asks for, holds for most keys but not all.** The
+daily and 28-day Search Analytics keys are reproducible: Google keeps 16 months, and re-running the
+job writes the same rows. **The four `www_sitemap.*` keys are not.** They are readings of the
+Sitemaps list taken at the run: URLs counted, errors, warnings, and days since Google last read
+the file. A later run reads a later state and cannot rebuild an earlier one. They are exempt by the
+new route anyway, because reproducibility is not one of its four legs. They are a sample of an
+outside system's state, like a snapshot stock, and the run's `job_runs` row records the reading,
+the raw dates and the outcome of every call. That row, not an audit row, is their record. Its
+90-day retention is the accepted cost.
+
+**What would end the exemption.** A public surface reading these keys, an operator editing a row
+through the app, or a delete path would fail a leg. Any of those audits in the same `db.batch`.
+
+**The Bing keys (AECI-821) pass the same four legs.** The Bing lane
+(`apps/api/src/lib/search-ingest-bing.ts`) upserts the `search.bing.www.*` keys from Bing Webmaster
+Tools. They are not domain state. Only the admin console and the operator email read them. Bing is
+the record, and `in_index` is stored as Bing reported it. There is no delete path, and a day or a
+field Bing did not return writes no row. Five of the seven keys are daily series. The lane writes
+only a 14-day window, so a re-run within that window writes the same rows. A run missed by more
+than about 11 days leaves the oldest days of the gap unwritten, even though Bing still holds six
+months. **The two `sitemap_*` keys are
+run-time readings, like the Google `www_sitemap` keys.** They record the feed list's URL count and
+the days since Bing last crawled the sitemap, as of the run. A later run cannot rebuild them. The
+run's `job_runs.detail.bing.sitemap` is their record, as for Google.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1, `ADMIN_PANEL_SPEC.md` §5.24.10 rule 1 and
+`DATABASE_SCHEMA.md` §9.3.
+
+## Amendment 2026-12-06: the per-product daily page-view rollup (AECI-2262)
+
+Nothing above is reversed, and no new class is added. `page_view_product_daily` and its ledger
+`page_view_product_daily_builds` (`DATABASE_SCHEMA.md` §9.18) are derived and pass the three-part
+test the way `stats_cache` does.
+
+**The tables.** One rollup row per closed UTC day, attributed product and population cell, holding a
+view count. One ledger row per built day. Both are written only by
+`apps/api/src/lib/page-view-product-daily.ts`, which the `traffic-classify` job calls after it
+classifies a day.
+
+**Why it is exempt.** (a) Every row is computed from `page_views` and `page_view_classifications`,
+already in D1. (b) Like `stats_cache`, it backs a public number: the home "Most viewed" row reads it
+through `home-stats.ts`. It qualifies for the reason `stats_cache` does. It is a cache of a
+computation over data that is itself exempt log-class data, and it adds no decision of its own.
+(c) Re-running the build reproduces it exactly. `page-view-product-daily.spec.ts` proves the rollup
+read equals the raw read on the same data.
+
+**The rebuild's delete is not a retention delete.** A build deletes one day's rows and inserts them
+again from `page_views` in the same `db.batch`. Nothing it removes is lost, because the same batch
+re-derives it. So it writes no `retention.pruned` row. The **retention** delete is different: the
+03:00 prune removes rollup days before `page_views`' cutoff day, and that rides the run's one
+`retention.pruned` row like every other pruned table. The ledger is never deleted.
+
+**What would end the exemption.** If any code reads the rollup to decide a person's access, a
+vendor's standing or a paid placement, it is no longer a cache of reporting. The same holds if an
+operator edits a row through the app. Either would audit in the same `db.batch`.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables, `CODE_REVIEW_EXEMPTIONS.md`
+EX-002 names the writer, and the consolidated list in the 2026-10-29 amendment carries them.
+
+## Amendment 2026-12-07: the weekly outbound link check results (AECI-1060)
+
+Nothing above is reversed, and no new class is added. `outbound_link_checks`
+(`DATABASE_SCHEMA.md` §9.19) is log-class and passes the three-part test.
+
+**The table.** One row per distinct outbound URL, with the latest outcome, the HTTP status, a dead
+streak and the run id. The `aeci-link-check-{env}` consumer upserts it, in
+`apps/api/src/lib/outbound-links.ts`. The weekly `link-check` cron queues the URLs and writes none of it.
+
+**Why it is exempt.** (a) It is an append-style probe log of external HTTP results. The row records
+what a vendor's website answered on a given Tuesday. It holds no catalog fact and no decision.
+(b) It is invisible on every public surface. Only the data-quality digest and `/admin/system` read it.
+The check is report only. It hides no link, edits no row and changes no ranking, so no reader sees
+any effect of it. (c) It is reproducible. Two weekly runs rebuild it, and the dead streak needs only
+two. A lost row costs one week of a streak, not a fact.
+
+**There is no scheduled `DELETE`.** The writer upserts and nothing deletes from the table, so the
+exception for scheduled deletions does not apply. There is no retention window and no
+`retention.pruned` row. A URL that leaves every public page keeps its row, and the checks join it back
+to the public pages, so it stops being reported.
+
+**What would end the exemption.** A later version that hides or edits a link from the result (the
+route-to-vendor and auto-hide steps, out of scope here) acts on domain state. That version audits the
+hide or the edit in the same `db.batch` as the change. A public surface that reads this table, or a
+scheduled `DELETE` on it, would also fail a leg. Production only, ruled 2026-12-07: other tiers
+record a `skipped` run and write nothing.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the table, `CODE_REVIEW_EXEMPTIONS.md` EX-002
+names the writer, and the consolidated list in the 2026-10-29 amendment carries it.
+
+## Amendment 2026-12-07: the claim offer funnel stamps (AECI-2428)
+
+Nothing above is reversed. One new exemption, and it covers three columns, not a table.
+`claim_offers` (`DATABASE_SCHEMA.md` §8.1d, ADR 0062) is domain state. Its create, its cancel and its
+claim each write an `audit_log` row in the same `db.batch`, and the daily prune writes one summary row.
+
+**The exempt writes.** `claim_offers.opened_at`, `started_at` and `signed_in_at`. Each is set once by
+a guarded `UPDATE` in `stampClaimOffer` (`apps/api/src/lib/claim-offers.ts`), from
+`POST /api/claim-offers/peek` and `/start`.
+
+**Why they are exempt.** (a) They are append-style telemetry of how far an invitation got. They hold
+no decision. (b) They are invisible on every public surface, because a public answer never carries
+them. Only the admin list reads them. (c) They are reproducible in effect, because a lost stamp costs
+one funnel count and changes no claim, seat or offer state. The state the stamps feed is derived and
+never stored.
+
+**Why the rest audits.** Making, cancelling and using an offer changes what an address may do. Those writes are `claim_offer.created`, `.cancelled` and `.claimed`.
+
+**What would end the exemption.** Any code that reads a stamp to decide who may claim. The offer's
+live test reads `expires_at`, `cancelled_at` and `claimed_at` only.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 and `CODE_REVIEW_EXEMPTIONS.md` EX-002 name the
+writer. `claim_offers` is not on the consolidated list above, because the table audits.

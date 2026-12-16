@@ -39,7 +39,16 @@ export type MockApi = Record<
   | 'getThread'
   | 'postThreadMessage'
   | 'deleteThreadMessage'
-  | 'requestThreadHelp',
+  | 'requestThreadHelp'
+  | 'setOwnerFlowAnswer'
+  | 'clearOwnerFlowAnswer'
+  | 'addOwnerFlow'
+  | 'changeOwnerFlow'
+  | 'getOwnerFlowHistory'
+  | 'listVetoes'
+  | 'listPairContests'
+  | 'listMoveRequests'
+  | 'withdrawMoveRequest',
   ReturnType<typeof vi.fn>
 >;
 
@@ -84,6 +93,21 @@ export function makeApi(
     postThreadMessage: vi.fn(),
     deleteThreadMessage: vi.fn(),
     requestThreadHelp: vi.fn(),
+    // AECI-2039: the owner flow routes, for a Sync Service row the caller owns.
+    setOwnerFlowAnswer: vi.fn().mockResolvedValue({ integration_id: '', flows: [] }),
+    clearOwnerFlowAnswer: vi.fn().mockResolvedValue(undefined),
+    addOwnerFlow: vi.fn().mockResolvedValue({ integration_id: '', flows: [] }),
+    changeOwnerFlow: vi.fn().mockResolvedValue({ integration_id: '', flows: [] }),
+    // AECI-2213: one data type's history, from the row Actions menu.
+    getOwnerFlowHistory: vi
+      .fn()
+      .mockResolvedValue({ data_object_slug: '', data_object_name: '', events: [] }),
+    // AECI-2045: an owned Sync Service pair's page reads the owner's reports and removals.
+    listVetoes: vi.fn().mockResolvedValue({ filed: [], received: [] }),
+    listPairContests: vi.fn().mockResolvedValue({ submitted: [], received: [] }),
+    // AECI-2456: Settings reads the company's open requests to move an integration.
+    listMoveRequests: vi.fn().mockResolvedValue({ requests: [] }),
+    withdrawMoveRequest: vi.fn(),
   };
 }
 

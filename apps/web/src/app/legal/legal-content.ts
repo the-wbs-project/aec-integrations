@@ -2,7 +2,7 @@
  * Legal-page content registry (AECI-237, Phase 7.2).
  *
  * The legal documents (the four launch-required ones from `STAGE_1_SPEC.md`
- * §13/§27, plus the vendor terms and the Managed plan agreement from
+ * §13/§27, plus the vendor terms and the Managed Plan Agreement from
  * `docs/VENDOR_SIGNUP_PROCESS.md` §4, AECI-1359/1360) live as Markdown source
  * in `apps/web/src/content/legal/`. They are inlined into the bundle at build time via the esbuild `text` loader (`"loader": { ".md":
  * "text" }` in `angular.json`; see the `declare module '*.md'` in
@@ -11,7 +11,7 @@
  * Parsing is **pure and deterministic** and runs once at module init (a `Map`
  * memoised per isolate), so the rendered HTML is byte-identical on the SSR
  * Worker and in the browser — a hard requirement for hydration stability and the
- * cache-neutral SSR contract (CLAUDE.md). The frontmatter splitter lives in
+ * cache-neutral SSR contract (AGENTS.md). The frontmatter splitter lives in
  * `legal-frontmatter.ts` (a pure, `.md`-free module so it is unit-testable under
  * plain Vitest); we avoid `gray-matter`/`js-yaml` (they pull `Buffer`, unsafe on
  * the `platform: neutral` SSR build).
@@ -31,12 +31,21 @@ import privacyMd from '../../content/legal/privacy-policy.md';
 import reviewGuidelinesMd from '../../content/legal/review-guidelines.md';
 import termsMd from '../../content/legal/terms-of-service.md';
 import vendorTermsMd from '../../content/legal/vendor-terms.md';
+import listingAccuracyV1_0Md from '../../content/legal/versions/listing-accuracy/v1.0.md';
 import managedPlanAgreementV1_0Md from '../../content/legal/versions/managed-plan-agreement/v1.0.md';
 import privacyV1_0Md from '../../content/legal/versions/privacy/v1.0.md';
+import reviewGuidelinesV1_0Md from '../../content/legal/versions/review-guidelines/v1.0.md';
 import vendorTermsV1_0Md from '../../content/legal/versions/vendor-terms/v1.0.md';
 import vendorTermsV1_1Md from '../../content/legal/versions/vendor-terms/v1.1.md';
 import vendorTermsV1_2Md from '../../content/legal/versions/vendor-terms/v1.2.md';
+import vendorTermsV1_3Md from '../../content/legal/versions/vendor-terms/v1.3.md';
 import termsV1_0Md from '../../content/legal/versions/terms/v1.0.md';
+import listingAccuracyV1_2Md from '../../content/legal/versions/listing-accuracy/v1.2.md';
+import managedPlanAgreementV1_2Md from '../../content/legal/versions/managed-plan-agreement/v1.2.md';
+import privacyV1_2Md from '../../content/legal/versions/privacy/v1.2.md';
+import reviewGuidelinesV1_2Md from '../../content/legal/versions/review-guidelines/v1.2.md';
+import termsV1_2Md from '../../content/legal/versions/terms/v1.2.md';
+import vendorTermsV1_5Md from '../../content/legal/versions/vendor-terms/v1.5.md';
 import {
   LEGAL_ARCHIVES,
   LEGAL_CURRENT_VERSIONS,
@@ -70,6 +79,16 @@ const ARCHIVE_SOURCES: Record<string, string> = {
   'versions/managed-plan-agreement/v1.0.md': managedPlanAgreementV1_0Md,
   'versions/vendor-terms/v1.1.md': vendorTermsV1_1Md,
   'versions/vendor-terms/v1.2.md': vendorTermsV1_2Md,
+  'versions/listing-accuracy/v1.0.md': listingAccuracyV1_0Md,
+  'versions/vendor-terms/v1.3.md': vendorTermsV1_3Md,
+  'versions/review-guidelines/v1.0.md': reviewGuidelinesV1_0Md,
+  // Upcoming: the first in-force versions (AECI-2479).
+  'versions/terms/v1.2.md': termsV1_2Md,
+  'versions/privacy/v1.2.md': privacyV1_2Md,
+  'versions/review-guidelines/v1.2.md': reviewGuidelinesV1_2Md,
+  'versions/listing-accuracy/v1.2.md': listingAccuracyV1_2Md,
+  'versions/vendor-terms/v1.5.md': vendorTermsV1_5Md,
+  'versions/managed-plan-agreement/v1.2.md': managedPlanAgreementV1_2Md,
 };
 
 const VERSIONS = buildLegalVersions({

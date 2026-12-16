@@ -9,6 +9,11 @@
  * Our code never reads or writes `window.ethereum`. There is nothing to fix in
  * the app, so the report is noise and is dropped before it leaves the browser.
  *
+ * CefSharp, the embedded Chrome behind some mail link scanners, rejects
+ * promises with "Object Not Found Matching Id:N, MethodName:x, ParamCount:N"
+ * from its own JavaScript binding. One scanner visit sent 136 copies
+ * (AECI-2458). Dropped the same way.
+ *
  * Wired into the `before_send` hook in `createPostHogClient`
  * (`posthog-client.ts`). Pure, so plain Vitest covers it. The same file holds
  * `dropMaskedScriptError`, the filter for the masked cross-origin
@@ -26,6 +31,12 @@ import type { CaptureResult } from 'posthog-js';
 const INJECTED_SCRIPT_ERRORS: readonly RegExp[] = [
   // Brave iOS wallet shim: `window.ethereum.selectedAddress = undefined`.
   /\bwindow\.ethereum\b/,
+  // CefSharp's JavaScript binding, in embedded-Chrome automation such as mail
+  // link scanners (AECI-2458). It rejects a promise with a plain string, so
+  // there is no stack. Anchored to the exact signature. posthog-js prefixes the
+  // UnhandledRejection copy with "Non-Error promise rejection captured with
+  // value: ", so that prefix, and only that prefix, is allowed.
+  /^(?:Non-Error promise rejection captured with value: )?Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+$/,
 ];
 
 function exceptionMessages(properties: Record<string, unknown>): string[] {

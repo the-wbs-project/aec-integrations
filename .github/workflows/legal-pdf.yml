@@ -72,6 +72,20 @@ jobs:
     name: Print the PDF and upload it to R2
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    # AECI-2372: the official Playwright image, as in deploy.yml's `e2e-shard`. It
+    # ships Chromium and its system packages, so the job runs no apt. The tag must
+    # equal the exact `@playwright/test` version in apps/web/package.json.
+    # `scripts/playwright-image-pin.test.mjs` fails the unit lane when they differ.
+    # The print step uses system fonts only. The image has Liberation, the same
+    # metric-compatible Times and Arial stand-ins the runner's install gave.
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-resolute
+      options: --ipc=host
+    # A container job's default shell is `sh`. Keep the runner's `bash`: the run
+    # blocks use `[[ ]]`, `<<<` and `(( ))`, which `sh` rejects.
+    defaults:
+      run:
+        shell: bash
     environment:
       name: ${{ inputs.env }}
     env:
@@ -124,14 +138,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Same reason as deploy.yml: the runner's Google Chrome apt source can be
-      # mid-mirror-sync and fail `apt-get update`. Chromium's deps never come from it.
-      - name: Drop flaky Google Chrome apt source
-        run: sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources
-
-      - name: Install Playwright Chromium
-        run: pnpm --filter @aeci/web exec playwright install --with-deps chromium
-
+      # No browser install: the image's Chromium is at /ms-playwright.
       - name: Print the PDF
         run: node apps/web/scripts/legal-pdf.mjs "$SLUG" "$VERSION" --out "$PDF_DIR"
 

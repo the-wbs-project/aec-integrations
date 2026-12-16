@@ -38,6 +38,13 @@ function marks(el: HTMLElement): SVGPathElement[] {
   return [...el.querySelectorAll('svg path')] as unknown as SVGPathElement[];
 }
 
+/** The legend's visible words, swatches excluded. */
+function legendWords(el: HTMLElement): string[] {
+  return [...el.querySelectorAll('aec-chart-legend li span:not([aria-hidden])')].map(
+    (s) => s.textContent?.trim() ?? '',
+  );
+}
+
 /** The vertical extent of a path, read back out of its `d`. */
 function yRange(path: SVGPathElement): { min: number; max: number } {
   const ys = [...(path.getAttribute('d') ?? '').matchAll(/[ML] [\d.-]+ ([\d.-]+)/g)].map((m) =>
@@ -137,6 +144,21 @@ describe('StackedSeriesChart', () => {
     expect(el.querySelector('aec-chart-legend')).toBeNull();
   });
 
+  // AECI-2125, the relief rule: slots 3 to 5 sit below 3:1, so a series drawn in
+  // one of them states its value in text and never leaves it to the colour.
+  it('writes the window total beside a series on a relief slot, even when it is alone', () => {
+    const el = render([{ key: 'campaign', label: 'Campaign', slot: 3, values: [1200, 20, 30] }]);
+    expect(legendWords(el)).toEqual(['Campaign', '1,250']);
+  });
+
+  it('adds no value text for the slots that clear 3:1', () => {
+    const el = render([
+      { key: 'human', label: 'Human', slot: 1, values: [10, 20, 30] },
+      { key: 'bot', label: 'Bot', slot: 2, values: [5, 0, 15] },
+    ]);
+    expect(legendWords(el)).toEqual(['Human', 'Bot']);
+  });
+
   it('renders bands rather than columns in the area variant', () => {
     const el = render(
       [
@@ -180,5 +202,52 @@ describe('StackedSeriesChart', () => {
     const svg = el.querySelector('svg')!;
     expect(svg.getAttribute('viewBox')).toBe('0 0 720 220');
     expect(svg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+  });
+});
+
+describe('StackedSeriesChart axis layout (AECI-2091)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  // This runner computes no layout, so the alignment is pinned by structure: the
+  // value-axis column shares a grid row with the SVG only, and the date row has
+  // its own row under the SVG. The alignment math is in `axis.spec.ts`.
+  it('sizes the value axis to the SVG, not the SVG plus the date row', () => {
+    const el = render([{ key: 'human', label: 'Human', slot: 1, values: [1, 2, 3] }]);
+    const grid = el.querySelector('figure > div.grid')!;
+    const [valueAxis, plot, dateRow] = [...grid.children] as HTMLElement[];
+    expect(grid.children).toHaveLength(3);
+    expect(valueAxis!.querySelectorAll('span').length).toBeGreaterThan(1);
+    expect(plot!.querySelector('svg[role="img"]')).not.toBeNull();
+    expect(plot!.contains(dateRow!)).toBe(false);
+    expect(dateRow!.classList).toContain('col-start-2');
+    expect(dateRow!.classList).toContain('@container');
+    expect([...dateRow!.querySelectorAll('span')].map((s) => s.textContent?.trim())).toEqual(DAYS);
+  });
+
+  it('never hides the newest date', () => {
+    const el = render([{ key: 'human', label: 'Human', slot: 1, values: [1, 2, 3] }]);
+    const dates = [...el.querySelectorAll('figure > div.grid > div:last-child span')];
+    expect(dates.at(-1)!.className).not.toMatch(/hidden/);
+  });
+});
+
+describe('StackedSeriesChart value labels (AECI-2386)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('hides crowded value labels on a narrow chart, keeping zero and the top', () => {
+    // Stack totals 700, 1,150 and 400, so the axis runs 0 to 1,200 in steps of 200.
+    const el = render([
+      { key: 'human', label: 'Human', slot: 1, values: [500, 1000, 300] },
+      { key: 'bot', label: 'Bot', slot: 2, values: [200, 150, 100] },
+    ]);
+    const grid = el.querySelector('figure > div.grid')!;
+    expect(grid.classList).toContain('@container');
+    const labels = [...grid.firstElementChild!.querySelectorAll<HTMLElement>('span')];
+    expect(labels).toHaveLength(7);
+    for (const label of labels) expect(label.classList).toContain('absolute');
+    expect(labels[0]!.className).not.toMatch(/hidden/);
+    expect(labels.at(-1)!.className).not.toMatch(/hidden/);
+    expect(labels[1]!.className).toContain('@min-2xs:@max-xs:hidden');
+    expect(labels.some((s) => s.className.includes('@min-xl:hidden'))).toBe(false);
   });
 });

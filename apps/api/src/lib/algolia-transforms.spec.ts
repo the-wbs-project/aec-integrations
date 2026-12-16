@@ -182,6 +182,26 @@ describe('toAlgoliaProduct', () => {
     expect(record.logo_url).toBe('https://cdn.brandfetch.io/procore.png');
     // AECI-1086 — the column default, carried onto the record for the chip.
     expect(record.product_role).toBe('application');
+    // AECI-1662 — an application never carries a kind.
+    expect(record.connector_kind).toBeNull();
+    expect(() => AlgoliaProductRecordSchema.parse(record)).not.toThrow();
+  });
+
+  // AECI-1662 — the "Connector type" facet reads `connectorKindFor(role, kind)`.
+  it.each([
+    ['connector', 'integration_platform', 'integration_platform'],
+    ['connector', 'sync_service', 'sync_service'],
+    ['connector', null, null],
+    ['hybrid', 'sync_service', 'sync_service'],
+    ['hybrid', null, null],
+    // A promote moved it to `application`; the stale stored value must not reach search.
+    ['application', 'sync_service', null],
+  ] as const)('role %s with stored kind %s carries connector_kind %s', async (role, kind, want) => {
+    await t.db
+      .insert(products)
+      .values({ id: u(1), slug: 'p', name: 'P', productRole: role, connectorKind: kind });
+    const record = toAlgoliaProduct((await productById(u(1)))!);
+    expect(record.connector_kind).toBe(want);
     expect(() => AlgoliaProductRecordSchema.parse(record)).not.toThrow();
   });
 
@@ -626,6 +646,40 @@ describe('toAlgoliaIntegration', () => {
     };
     expect(() => toAlgoliaIntegration(bad)).toThrow(/unknown mechanism_kind/);
   });
+
+  // AECI-1939: source is the sender on every one-way record. Stored source is
+  // Procore (u81), stored target ACC (u82); only `b_to_a` flips them.
+  it.each([
+    ['a_to_b', 'one-way', 'procore', 'autodesk-construction-cloud'],
+    ['b_to_a', 'one-way', 'autodesk-construction-cloud', 'procore'],
+    ['both', 'bidirectional', 'procore', 'autodesk-construction-cloud'],
+    [null, null, 'procore', 'autodesk-construction-cloud'],
+  ] as const)(
+    'orients a stored %s row so source is the sender (AECI-1939)',
+    async (stored, presented, sourceSlug, targetSlug) => {
+      await seedEndpoints();
+      await t.db.insert(integrations).values({
+        id: u(1),
+        sourceProductId: u(81),
+        targetProductId: u(82),
+        mechanismKind: 'native',
+        direction: stored,
+      });
+      const record = toAlgoliaIntegration((await integrationById(u(1)))!);
+      const nameOf = {
+        procore: 'Procore',
+        'autodesk-construction-cloud': 'Autodesk Construction Cloud',
+      };
+      expect(record).toMatchObject({
+        objectID: u(1),
+        direction: presented,
+        source_product_slug: sourceSlug,
+        source_product_name: nameOf[sourceSlug],
+        target_product_slug: targetSlug,
+        target_product_name: nameOf[targetSlug],
+      });
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

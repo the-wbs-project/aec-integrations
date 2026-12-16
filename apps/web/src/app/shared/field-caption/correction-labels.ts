@@ -30,7 +30,6 @@ const LABELS: Readonly<Record<string, () => string>> = {
   facebook_url: () => $localize`:@@correctionLabel.facebook:Facebook`,
   instagram_url: () => $localize`:@@correctionLabel.instagram:Instagram`,
   youtube_url: () => $localize`:@@correctionLabel.youtube:YouTube`,
-  crunchbase_url: () => $localize`:@@correctionLabel.crunchbase:Crunchbase`,
   wiki_url: () => $localize`:@@correctionLabel.wiki:Wikipedia`,
   github_org: () => $localize`:@@correctionLabel.github:GitHub organization`,
   // AECI-1628: an admin logo overwrite on a held record is recorded as a correction.
@@ -38,10 +37,14 @@ const LABELS: Readonly<Record<string, () => string>> = {
   // Product fields (PRODUCT_OVERRIDE_FIELDS): the two Resources links, then the facets.
   tool_integrations_url: () => $localize`:@@correctionLabel.toolIntegrations:Integrations page`,
   api_docs_url: () => $localize`:@@correctionLabel.apiDocs:API documentation`,
+  // AECI-2198: hideable, never lockable. The hero marks it in its slot.
+  summary: () => $localize`:@@correctionLabel.summary:Summary`,
   category_slugs: () => $localize`:@@correctionLabel.categories:Categories`,
   audience_slugs: () => $localize`:@@correctionLabel.audiences:Audiences`,
   trade_slugs: () => $localize`:@@correctionLabel.trades:Trades`,
   phase_slugs: () => $localize`:@@correctionLabel.phases:Project phases`,
+  // AECI-2353: a module's or a platform's data list, as the page heads it.
+  data_object_slugs: () => $localize`:@@correctionLabel.dataObjects:Data it holds`,
   // Integration fields (INTEGRATION_EDIT_FIELDS), as the pair card names them.
   name: () => $localize`:@@correctionLabel.name:Name`,
   mechanism_kind: () => $localize`:@@correctionLabel.mechanismKind:How you get it`,
@@ -55,6 +58,9 @@ const LABELS: Readonly<Record<string, () => string>> = {
   maturity: () => $localize`:@@correctionLabel.maturity:Release stage`,
   // AECI-1628: a contest-only field an AECi accept can record as a correction.
   mechanism_url: () => $localize`:@@correctionLabel.mechanismUrl:Connection link`,
+  // AECI-2139: AECi's correction of one data flow on a Sync Service pair. The line names
+  // no data type, so a removed flow still shows nowhere on the page.
+  data_flow: () => $localize`:@@correctionLabel.dataFlow:A data flow`,
 };
 
 /** The public name of `field`, or `field` itself when the map does not know it. */

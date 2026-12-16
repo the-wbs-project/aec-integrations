@@ -7,7 +7,7 @@
  *      built by the API Worker's `sitemap-rebuild` cron and stored in
  *      `TAXONOMY_KV`. `GET /api/sitemap.xml` streams it back as `<url>` elements
  *      with the origin they were built on in `X-Sitemap-Base`. The catalog rules
- *      (the pair dedupe, the AECI-978 retired-slug filter, the AECI-546 trade
+ *      (both orientations of each pair, the AECI-978 retired-slug filter, the AECI-546 trade
  *      floor) live in `apps/api/src/lib/sitemap-build.ts` now.
  *   2. **The static and docs entries** stay here, in `staticSitemapEntries`. The
  *      docs manifest imports `.md` files only the Angular build can load, so the
@@ -91,11 +91,13 @@ export async function staticSitemapEntries(
     // and canonicalises here, so it is never listed (AECI-1361). Nor is an
     // upcoming version or the current version's own address at the same kind of
     // URL (AECI-1610).
+    // AECI-2237: the `/legal` index of the six documents.
+    { loc: `${base}/legal`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/terms`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/privacy`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/review-guidelines`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/listing-accuracy`, changefreq: 'yearly', priority: 0.3 },
-    // AECI-1359 / AECI-1360: the vendor terms and the Managed plan agreement.
+    // AECI-1359 / AECI-1360: the vendor terms and the Managed Plan Agreement.
     { loc: `${base}/legal/vendor-terms`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/managed-plan-agreement`, changefreq: 'yearly', priority: 0.3 },
     // AECI-1673 — the accessibility statement. Not a `/legal/*` page (no version

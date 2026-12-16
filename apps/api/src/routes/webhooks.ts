@@ -14,7 +14,7 @@
  * `vendor_requests.status`, and — when that changes the request — update the row,
  * mirror the `workflow_instance`, and append a `workflow_transitions` row
  * (`actor_type:'workflow'` recorded in metadata, since the table has no such
- * column) plus an `audit_log` row, all in one transaction (CLAUDE.md / §26.1:
+ * column) plus an `audit_log` row, all in one transaction (AGENTS.md / §26.1:
  * every state-changing write logs; failure rolls back).
  *
  * **Lean tracking (Stage-1 §26.3 relaxation, Phase 6 Spec §5):** transitions are
@@ -32,8 +32,10 @@
  * No cache invalidation: `vendor_requests` are admin-only and render on no
  * cacheable SSR page, so there is no `Cache-Tag` to purge.
  *
- * The handler reads the raw body once (the HMAC is over the exact bytes). The
- * status change is one atomic `db.batch` (ADR 0016 / AECI-253, AECI-249).
+ * The handler reads the raw body once (the HMAC is over the exact bytes), capped
+ * at {@link LINEAR_WEBHOOK_MAX_BYTES}, and refuses a delivery whose signed
+ * `webhookTimestamp` is more than a minute from now (AECI-2417). The status change
+ * is one atomic `db.batch` (ADR 0016 / AECI-253, AECI-249).
  */
 
 import {
@@ -63,6 +65,7 @@ import {
 } from '../lib/audit';
 import { writeDb, type DbFactory } from '../lib/handler-utils';
 import { verifyLinearSignature } from '../lib/linear-webhook-auth';
+import { restoredWorkflowId } from '../lib/workflow-restore';
 import {
   classifyEvent,
   isHandledEventType,
@@ -115,6 +118,15 @@ const TERMINAL_OUTCOME: Partial<Record<VendorRequestStatus, string>> = {
   rejected: 'rejected',
 };
 
+/** The largest Linear webhook body read, refused 413 before the signature is checked
+ *  (AECI-2417). An Issue delivery carries the issue's description and `updatedFrom`,
+ *  so this sits above the Resend and Stripe caps to leave room for a long description. */
+export const LINEAR_WEBHOOK_MAX_BYTES = 1024 * 1024;
+
+/** How far `webhookTimestamp` may be from now, either way, before the delivery is
+ *  refused as a replay. One minute, as Linear's webhook docs advise (AECI-2417). */
+export const LINEAR_WEBHOOK_MAX_SKEW_MS = 60_000;
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /** A no-op acknowledgement. Linear only cares about the 2xx; the body aids
@@ -130,8 +142,9 @@ export function createLinearWebhookHandler(
 ): (c: Context<{ Bindings: Env }>) => Promise<Response> {
   return async (c) => {
     // Read the exact bytes once — the HMAC is over the raw body, and re-reading
-    // a consumed stream would fail.
-    const rawBody = await c.req.text();
+    // a consumed stream would fail. Capped before the signature check, so an
+    // unsigned caller cannot make the Worker buffer a huge body (AECI-2417).
+    const rawBody = await readCappedBody(c.req.raw, LINEAR_WEBHOOK_MAX_BYTES, 'Linear');
 
     // 1. Verify the signature. Fail closed (missing header/secret → 401).
     const ok = await verifyLinearSignature(
@@ -153,6 +166,17 @@ export function createLinearWebhookHandler(
     }
     const payload: LinearWebhook = LinearWebhookSchema.parse(parsed);
 
+    // 2b. Refuse a replay (AECI-2417). `webhookTimestamp` is inside the signed body,
+    //     so it cannot be changed without breaking the signature. Linear's docs ask
+    //     receivers to refuse a delivery more than a minute from now. A refused
+    //     delivery gets a non-2xx, so Linear retries it. The docs define the
+    //     timestamp as when the webhook was sent, so a retry should carry a new one.
+    const skewMs = Math.abs(Date.now() - payload.webhookTimestamp);
+    if (skewMs > LINEAR_WEBHOOK_MAX_SKEW_MS) {
+      console.warn({ message: 'webhooks.linear.stale', skew_ms: skewMs });
+      throw new ApiError(401, ApiErrorCode.UNAUTHENTICATED, 'Linear webhook timestamp is stale');
+    }
+
     submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.webhooks.linear.receipt', 1, [
       `type:${payload.type}`,
       `action:${payload.action}`,
@@ -169,7 +193,10 @@ export function createLinearWebhookHandler(
     const { db } = writeDb(c, dbFor);
 
     // 4. Resolve the vendor request behind this Linear issue. The instance's
-    //    linear_issue_id is Linear's issue node id (= data.id). Unknown → no-op.
+    //    linear_issue_id is Linear's issue node id (= data.id). The request row
+    //    carries the same id, and is the fallback when the instance is gone: the
+    //    legal retention prune deletes a workflow four years after its last action
+    //    (AECI-1913), and the batch below re-creates it. Unknown → no-op.
     const workflow = await db.query.workflowInstances.findFirst({
       columns: { id: true, entityId: true },
       where: and(
@@ -177,13 +204,18 @@ export function createLinearWebhookHandler(
         inArray(workflowInstances.workflowType, ['vendor_claim', 'correction_request']),
       ),
     });
-    if (!workflow) return ack(false, 'unknown issue');
 
     const request = await db.query.vendorRequests.findFirst({
       columns: { id: true, status: true, kind: true },
-      where: eq(vendorRequests.id, workflow.entityId),
+      where: workflow
+        ? eq(vendorRequests.id, workflow.entityId)
+        : eq(vendorRequests.linearIssueId, payload.data.id),
     });
-    if (!request) return ack(false, 'request not found'); // defensive: orphaned instance
+    if (!request) return ack(false, workflow ? 'request not found' : 'unknown issue');
+    // A deterministic id (`lib/workflow-restore.ts`): two concurrent deliveries that both
+    // find no instance collide on the primary key, the second batch fails whole, and
+    // Linear redelivers it against the restored row. A random id would let both commit.
+    const workflowId = workflow?.id ?? restoredWorkflowId('request', request.id);
 
     const currentStatus = request.status as VendorRequestStatus;
     if (currentStatus === targetStatus) return ack(false, 'already in sync');
@@ -218,7 +250,7 @@ export function createLinearWebhookHandler(
       linear_url: payload.url,
     };
     const workflowEntry: WorkflowTransitionEntry = {
-      workflowId: workflow.id,
+      workflowId,
       fromState: currentStatus,
       toState: targetStatus,
       actorId: null,
@@ -235,6 +267,11 @@ export function createLinearWebhookHandler(
       metadata,
     };
 
+    const instanceState = {
+      currentState: targetStatus,
+      completedAt: isTerminal ? now : null,
+      finalOutcome: isTerminal ? (TERMINAL_OUTCOME[targetStatus] ?? null) : null,
+    };
     const stmts: BatchStmt[] = [
       db
         .update(vendorRequests)
@@ -250,18 +287,22 @@ export function createLinearWebhookHandler(
           linearIssueUrl: payload.url,
         })
         .where(eq(vendorRequests.id, request.id)),
-      db
-        .update(workflowInstances)
-        // Mirror the request: clear completedAt/finalOutcome on a reverse
-        // transition so the instance never reads as terminal while active — and
-        // so a reopened instance reappears in `workflow_instances_state_idx`
-        // (the `WHERE completed_at IS NULL` partial index reconciliation scans).
-        .set({
-          currentState: targetStatus,
-          completedAt: isTerminal ? now : null,
-          finalOutcome: isTerminal ? (TERMINAL_OUTCOME[targetStatus] ?? null) : null,
-        })
-        .where(eq(workflowInstances.id, workflow.id)),
+      workflow
+        ? db
+            .update(workflowInstances)
+            // Mirror the request: clear completedAt/finalOutcome on a reverse
+            // transition so the instance never reads as terminal while active — and
+            // so a reopened instance reappears in `workflow_instances_state_idx`
+            // (the `WHERE completed_at IS NULL` partial index reconciliation scans).
+            .set(instanceState)
+            .where(eq(workflowInstances.id, workflowId))
+        : db.insert(workflowInstances).values({
+            id: workflowId,
+            workflowType: request.kind === 'claim' ? 'vendor_claim' : 'correction_request',
+            entityId: request.id,
+            linearIssueId: payload.data.id,
+            ...instanceState,
+          }),
       workflowTransitionInsert(db, workflowEntry),
       auditInsert(db, auditEntry),
     ];

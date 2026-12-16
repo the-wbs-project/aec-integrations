@@ -32,17 +32,27 @@ export interface RetractCliTarget {
   remote: boolean;
 }
 
+/** The `wrangler kv` flags that select the target's `TAXONOMY_KV` namespace (AECI-2300).
+ *  The top-level binding in `apps/api/wrangler.jsonc` declares both `id` and `preview_id`,
+ *  so on `--local` wrangler refuses a put until it is told which one. `--preview false`
+ *  picks `id`, which is the namespace local `wrangler dev` reads (the two ids are equal
+ *  today). The per-env blocks declare `id` only, so a remote target needs no flag. */
+function sitemapDirtyKvFlags(target: RetractCliTarget): string[] {
+  const flags = ['--binding', 'TAXONOMY_KV', ...target.flags];
+  return target.remote ? flags : [...flags, '--preview', 'false'];
+}
+
 /** Argv for `wrangler` that marks the sitemap dirty on the target's tier. Run from
  *  `apps/api`, so `--binding TAXONOMY_KV --env <env>` resolves through its wrangler.jsonc. */
 export function sitemapDirtyWranglerArgs(target: RetractCliTarget, now: string): string[] {
-  return ['kv', 'key', 'put', SITEMAP_DIRTY_KEY, now, '--binding', 'TAXONOMY_KV', ...target.flags];
+  return ['kv', 'key', 'put', SITEMAP_DIRTY_KEY, now, ...sitemapDirtyKvFlags(target)];
 }
 
 /** The same write as {@link sitemapDirtyWranglerArgs}, as a command an operator pastes. */
 export function sitemapDirtyManualCommand(target: RetractCliTarget): string {
   return (
     `pnpm exec wrangler kv key put ${SITEMAP_DIRTY_KEY} "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" ` +
-    `--binding TAXONOMY_KV ${target.flags.join(' ')}`
+    sitemapDirtyKvFlags(target).join(' ')
   );
 }
 
@@ -54,6 +64,17 @@ export interface FollowUpOptions {
   cacheSkipped: boolean;
   /** The CLI's own `sitemap:dirty` put succeeded. */
   sitemapMarked: boolean;
+}
+
+/** What `retract-product --apply` did to search and counts (AECI-2249), for the wording
+ *  of its two reconciler steps. */
+export interface ProductFollowUpOptions extends FollowUpOptions {
+  /** Endpoint products whose `integration_count` the delete batch recomputed. */
+  recountedProducts: number;
+  /** Deleted integration and pair records the run removed from `<env>_integrations`. */
+  deindexedEdges: number;
+  /** The run's own Algolia de-index completed. False when skipped, unconfigured or failed. */
+  deindexed: boolean;
 }
 
 function sitemapStep(o: FollowUpOptions): string[] {
@@ -75,39 +96,54 @@ function cacheStep(o: FollowUpOptions, everyTier: boolean): string[] {
   ];
 }
 
-/** Both reconcilers target local, staging and production only. Demo has no step. */
-function reconcilerReaches(target: RetractCliTarget): boolean {
+/** The count reconciler targets local, staging and production only. The Algolia drift
+ *  reconciler reaches every tier, demo included since AECI-2023. */
+function countsReconcilerReaches(target: RetractCliTarget): boolean {
   return !target.remote || target.label === 'staging' || target.label === 'production';
 }
 
-function algoliaStep(o: FollowUpOptions): string[] {
-  if (!reconcilerReaches(o.target)) return [];
+function algoliaStep(o: FollowUpOptions, lead?: string): string[] {
   const where = o.target.remote ? `--env ${o.target.label}` : '--local';
   const guard = o.target.label === 'production' ? ' --allow-production' : '';
   return [
-    'Measure Algolia drift. It reports any orphan the de-index missed:\n' +
+    `${lead ?? 'Measure Algolia drift. It reports any orphan the de-index missed:'}\n` +
       `     pnpm --filter @aeci/api db:reconcile-algolia-drift -- ${where}\n` +
       `     Re-run with --apply${guard} only if it reports orphans.`,
   ];
 }
 
-function countsStep(o: FollowUpOptions): string[] {
-  if (!reconcilerReaches(o.target)) return [];
+/** The product retract's drift lead: what its own de-index covered (AECI-2249). */
+function productAlgoliaLead(o: ProductFollowUpOptions): string {
+  return o.deindexed
+    ? `Measure Algolia drift. The run de-indexed the product and ${o.deindexedEdges} edge record(s).\n` +
+        '     This reports any orphan it missed:'
+    : `Measure Algolia drift. The run did not de-index the product or its ${o.deindexedEdges} edge\n` +
+        '     record(s). This reports each one left in search:';
+}
+
+function countsStep(o: ProductFollowUpOptions): string[] {
+  if (!countsReconcilerReaches(o.target)) return [];
   const { label, remote } = o.target;
   const cmd = remote
     ? `RECONCILE_ENV=${label} pnpm --filter @aeci/api db:reconcile-counts`
     : 'pnpm --filter @aeci/api db:reconcile-counts -- --local';
   const guard = label === 'production' ? ' --allow-production' : '';
   return [
-    'Check the product counts the delete repaired:\n' +
+    `Check product counts. The delete recomputed ${o.recountedProducts} endpoint count(s) in its batch.\n` +
+      '     This reports any drift left:\n' +
       `     ${cmd}\n` +
       `     Re-run with -- --fix${guard} only if it reports drift.`,
   ];
 }
 
 /** Remaining follow-ups after `retract-product --apply`, in run order. */
-export function productRetractFollowUps(o: FollowUpOptions): string[] {
-  const steps = [...sitemapStep(o), ...cacheStep(o, false), ...algoliaStep(o), ...countsStep(o)];
+export function productRetractFollowUps(o: ProductFollowUpOptions): string[] {
+  const steps = [
+    ...sitemapStep(o),
+    ...cacheStep(o, false),
+    ...algoliaStep(o, productAlgoliaLead(o)),
+    ...countsStep(o),
+  ];
   if (o.target.label === 'production') {
     steps.push(
       'Upstream: delete the product in the review app (delete_product). That opens a retraction\n' +

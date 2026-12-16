@@ -138,7 +138,7 @@ describe('Plans calls to action', () => {
       'Tell the full story of your product',
     );
     expect(text).toContain(
-      '$25 USD a month or $250 USD a year per product. Monthly, cancel any time. Full refund within 14 days. If a plan ends, your text stays unless you ask us to remove it.',
+      '$25 USD a month or $250 USD a year per product. Monthly, cancel any time. Full refund within 14 days. If a plan ends, your text stays unless you remove it.',
     );
     // Ruled 2026-10-12 (spec §4.1): the steps describe the claim dialog.
     expect(
@@ -159,6 +159,43 @@ describe('Plans calls to action', () => {
       placement: 'bottom',
       page: 'docs_plans',
     });
+  });
+
+  // AECI-1802: the panel is the page's one Forest feature card, on the home card's
+  // recipe: the shared card frame, Bone ink, the Bone main button, the Bone focus ring.
+  it('bottom panel is the Forest feature card with Bone ink and the Bone button', () => {
+    const { host } = render(PlanCtaPanelComponent);
+    const card = host.querySelector('section')!;
+    for (const cls of [
+      'aec-card',
+      'rounded-card',
+      'shadow-card',
+      'bg-(--accent-primary)',
+      'text-(--text-on-brand)',
+      'p-8',
+    ]) {
+      expect(card.classList).toContain(cls);
+    }
+    expect(card.className).not.toContain('text-(--surface-base)');
+    const [claimLink, contact] = [...host.querySelectorAll('a')];
+    expect(claimLink.getAttribute('data-variant')).toBe('on-brand');
+    expect(contact.classList).toContain('text-(--text-on-brand)');
+    expect(contact.classList).toContain('focus-visible:outline-(--focus-ring-on-brand)');
+    expect(contact.classList).toContain('focus-visible:outline-3');
+  });
+
+  // AECI-1938: the card and its button row bind their base classes, with no static `class`,
+  // so hydration keeps the split layout. The base and split classes must render together.
+  it('bottom panel split: the card and button row keep their base classes beside the split ones', () => {
+    const { host } = render(PlanCtaPanelComponent, true, { page: 'vendor_program', split: true });
+    const card = host.querySelector('section')!;
+    for (const cls of ['aec-card', 'p-8', 'lg:grid', 'lg:grid-cols-12', 'lg:p-12']) {
+      expect(card.classList).toContain(cls);
+    }
+    const row = card.querySelector('div.mt-6')!;
+    for (const cls of ['flex', 'flex-col', 'sm:flex-row', 'lg:mt-0', 'lg:flex-col']) {
+      expect(row.classList).toContain(cls);
+    }
   });
 
   it('bottom panel as a section: an h2', () => {

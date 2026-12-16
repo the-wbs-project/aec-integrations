@@ -36,6 +36,8 @@ product, and the claim attestation writes check the caller's own endpoint produc
 holds its subscription. This epic originally read the `vendors.verified` mirror through a
 placeholder, `assertVerifiedVendor`, which answered `403 FORBIDDEN`; that placeholder is deleted.
 
+> **Amended 2026-11-24 (AECI-2038): confirming data flows is on every plan.** Chris ruled that confirming data flows is accuracy, not promotion (ruling 5 on epic AECI-2035, no counsel question). `TIER_CAPABILITIES.unclaimed` now holds `attestation.author`, so a Free endpoint vendor confirms, denies, clears and adds data flows exactly as a Managed one does. The three claim attestation writes keep the gate, so an unknown tier still fails closed. Product versions stay Managed: the three §8 version writes moved to `product.versions.edit` (`STAGE_2_PAID_TIERS_SPEC.md` §3.1). A Free product's attestation may still stamp a version that already exists. The "Verified-vendor capability" sentence above is superseded. Authority is unchanged: only an endpoint vendor attests, and connector-powered edges stay refused (§14; a Sync Service's own authority is AECI-2039). §4's agreement engine needs no change, and the "Residual risk" in `STAGE_2_SPEC.md` §8.1(3), that coverage skews toward payers, is closed.
+
 ### 1.1 Issue map & critical path
 
 This doc is the contract for the AECI-514 sub-issues. Each opens with
@@ -637,7 +639,17 @@ two distinct vendors.
   the product-detail integrations table's `context_direction` (`effectiveContextDirection`,
   `packages/shared/src/integration-context.ts`) — a **denied** claim must not keep contributing its
   direction to the table, or the table and the pair page contradict each other again (the bug
-  `STAGE_1_5_SPEC.md` §7.1 already had to fix once).
+  `STAGE_1_5_SPEC.md` §7.1 already had to fix once). **Since AECI-1781** the product-detail row
+  also carries `agreement`. **Ruling 2026-11-14 (Chris, asked on AECI-1781): "A".** The weakest flow
+  decides. The claims are rolled up by `integrationAgreement` (`packages/shared/src/agreement.ts`).
+  Any `conflict` makes the row `conflict`. Otherwise the row reads `confirmed` only when every flow
+  it lists is confirmed by both companies. A flow every voting company denied is left out of the
+  roll-up, as it is out of the depth axis. A row at `single_source` names no vendor, so its card
+  says "Confirmed by one company". The attributed "Confirmed by {vendor}" form above is for a
+  single claim. The row-level roll-up uses the unattributed copy. The state is a label only:
+  nothing sorts or filters by it. A claim marked `removed` on a versioned pair still counts on the
+  product row, as `data_object_slugs` has since AECI-711. That is existing behaviour, not part of
+  the ruling. The four states and the per-claim engine are unchanged.
 
 - **The provenance disclosure renders no note at all** (AECI-1139, superseding AECI-779's
   vendor-note carve-out). **Ruling 2026-09-28 (Chris): "No notes at all."** No attestation note is
@@ -668,7 +680,7 @@ two distinct vendors.
   removed from the `ClaimProvenance` popover (see below). The timeline route still runs, with no web
   consumer, and it carries no note either.
 
-**UI-touching, so the `CLAUDE.md` design checklist applies:** critique → the pair page's existing
+**UI-touching, so the `AGENTS.md` design checklist applies:** critique → the pair page's existing
 Mobbin anchor site (the anchor-site rule — do not introduce a second site for badge states) →
 craft/refine → polish → `npx impeccable detect` zero P0 → **light theme only** (no `dark:`
 variants) → axe pass. All copy through `$localize` / `i18n` attributes.
@@ -1034,7 +1046,7 @@ pre-existing spec passes **unmodified**.
 > write gate moved in the same change (`STAGE_2_REALTIME_SPEC.md` §6.1), and its two write
 > components show the access message only for `ENTITLEMENT_REQUIRED`. Gate order is unchanged.
 >
-> **As built (AECI-1355 — 2026-10-14).** The three §8 version writes now call `requireProductCapability(c, productId, 'attestation.author')`: the product's own live subscription decides, not the vendor tier. Status, `code` and `details` shape are unchanged. `details.tier` on a version write is the product's tier.
+> **As built (AECI-1355 — 2026-10-14).** The three §8 version writes now call `requireProductCapability(c, productId, 'attestation.author')`: the product's own live subscription decides, not the vendor tier. Status, `code` and `details` shape are unchanged. `details.tier` on a version write is the product's tier. *Since AECI-2038 (2026-11-24) the capability is `product.versions.edit`, so `details.capability` on a refused version write reads `product.versions.edit`. It stays Managed.*
 >
 > **Ruled 2026-10-14: the claim attestation writes are per product too.** The three writes above call `requireAttestationCapability` (`routes/vendor-attestations.ts`), which is `requireProductCapability` on the caller's own endpoint product: the product of the slot the caller holds. Gate order is unchanged: authority 404, then the connector-powered `FORBIDDEN`, then this. A caller owning BOTH endpoints passes when EITHER endpoint product holds the capability for it. The write fills both slots and §4 counts the company as one voter, so the one vote is a right it has paid for on a product the integration is about. `details.tier` is the endpoint product's tier (endpoint A's when neither is subscribed). Only the payer gets Managed rights: a co-owned endpoint subscribed on the other owner's account is Free for this caller. The portal's detail page reads the same rule (`integrationCanAuthor` in `vendor-capabilities.ts`). `DELETE /api/vendor/claims/:claimId` (AECI-1245, §5.2) calls the same gate, with its own order and no edge check.
 
@@ -1130,7 +1142,7 @@ Decisions taken at build that §6 did not pre-specify:
   (Projects & Jobs → Models → … → Compliance Documents) is the information in them. The picker is
   **searched**: the vendor already knows they want "Submittals", and `AecSelect` is a non-editable
   Aria combobox with no type-to-filter, so an unfamiliar semantic order makes finding a known label
-  a 27-item linear scan with no anchor. *(Since 2026-09-17 the picker is a native `<select>`, not
+  a 33-item linear scan with no anchor. *(Since 2026-09-17 the picker is a native `<select>`, not
   `AecSelect`. The alphabetical sort still holds for the same reason.)* Sorted client-side on the rendered `name` via `compareText`
   (`@aeci/shared/text-sort`) rather than in SQL, because the terms are translatable copy and the
   rendered label is what the vendor scans. That comparator pins its locale to `'en'` instead of
@@ -1417,8 +1429,8 @@ portal still never recomputes agreement. States, most urgent first:
 | `empty` | No data flows | No claims. |
 
 A counterpart takes its most urgent integration's state, and its counts are the sum. Pill tones reuse
-the overview's "What needs you" pills (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.10), including the
-unlayered `.aec-pill-*` border classes. The copy says "data flows", not "data points", to match
+the overview's "What needs you" pills (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.10). Since AECI-1811
+they are `aec-chip` tones, and the old unlayered pill border classes are gone (AECI-1729). The copy says "data flows", not "data points", to match
 every other sentence on the tab.
 
 **Order is alphabetical by counterpart, never by health.** An Affirm is optimistic and changes health
@@ -1583,6 +1595,17 @@ seat) is history. See the as-built note at the end of §7.3.
   and a closed thread is reached from its own close notice (§15.8, AECI-1548). The line alone is enough to
   send a digest. It writes no `notification.sent` row, because the portal has its own
   `portal-thread-message` notices. It never quotes a message.
+- **Open change requests (AECI-1942).** The digest also carries one line per seat, "{N} change
+  requests are waiting for your answer". It counts the open field contests routed to the seat's
+  company as owner (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11b.8). With no finding it leads the digest,
+  ahead of the thread line, because the contest's 30-day answer window runs against it. Like the
+  thread line it is enough to send a digest alone, writes no `notification.sent` row, and never
+  quotes the request.
+- **Open data flow reports (AECI-2229).** The digest also carries one line per seat, "{N} data flow
+  reports are waiting for your answer". It counts the open Sync Service data flow reports routed to
+  the seat's company as owner (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.7). With no finding it leads the
+  digest when there is no change requests line, and ahead of the thread line. It follows the same
+  rules as the change requests line.
 - **Ops findings** go out as one `attestation-ops-digest` per `ADMIN_ALERT_EMAIL` address per day (since AECI-1220: `SUPPORT_EMAIL`).
   The key is `attestation-ops-digest:{YYYY-MM-DD}:{first 16 hex of the recipient hash}`. It is per
   address because several addresses would otherwise collide on one key.
@@ -1861,7 +1884,7 @@ retired. No column is added.
 | Written by | `POST /api/vendor/claims`, **in the same `db.batch`** as the claim, its attestations and their audit rows |
 | Row | `audit_log` `action = 'notification.sent'`, `entity_type = 'claim'`, `entity_id` = the claim id, `metadata { kind: 'claim_added', vendorId: <recipient>, addedByVendorId, integrationId, claimId, dataObject: { slug, name }, direction, counterpartProduct: { slug, name }, integrationName, pairSlugs }`. Every field is a snapshot, as §7.5 requires of the ledger. `direction` is framed against the recipient's own product. |
 | Recipients | Every vendor holding the **other** endpoint's product through `product_vendors`, minus the vendor that added the row. A caller holding both endpoints tells nobody, the same no-counterparty cases §7.5 lists for `claim-denied`. A product with no `product_vendors` row tells nobody. |
-| Never carried | **The note.** The added row's note is private to the other company and AEC Integrations (§5.2), and `audit_log` rows are forwarded to PostHog Logs (`CLAUDE.md` §"Audit logging"). The page reads the note live from `counterparty.note`. |
+| Never carried | **The note.** The added row's note is private to the other company and AEC Integrations (§5.2), and `audit_log` rows are forwarded to PostHog Logs (`AGENTS.md` §"Audit logging"). The page reads the note live from `counterparty.note`. |
 | Connector-powered edges | Nothing to write: `POST` is refused there before the batch (§14). |
 | Email | None. The portal feed is the whole delivery, as for contest rows (§7.5). `silent-counterparty` still emails the silent side after 14 days, unchanged. |
 | The detector sweep | Unaffected. `loadSuppressed` skips any ledger row without a `detector`, so a `claim_added` row neither suppresses a nudge nor is suppressed. `runAttestationDetectors` reads claims, not the ledger, and needs no change. |
@@ -2055,8 +2078,8 @@ brought forward to match. Decisions taken at build that §8.1–§8.3 did not pr
 
 ### 9.2 Two things that are easy to miss
 
-- **Cache key.** The selectors are **content-affecting URL params**, so they must be added to the
-  pair route's `cacheKeyParams` in `apps/web/src/server-runtime.ts` — exactly as `?view` was for
+- **Cache key.** The selectors are **content-affecting URL params**, so they belong in
+  `PAIR_PAGE_CACHE_KEY_PARAMS` in `apps/web/src/app/core/route-cache-key.ts` — exactly as `?view` was for
   the Basic/Detailed toggle (`STAGE_1_5_SPEC.md` §8, `CACHE_STRATEGY.md` §4a). Omitting this
   serves one visitor's version selection to everyone.
 - **SEO.** A non-default version selection must be **`noindex`** and canonicalise to the default
@@ -2638,7 +2661,7 @@ signal to keep distinct here. AECI-1264 deleted the component on 2026-10-09.
 - [x] The marker renders a date only for records that have one.
 - [x] No migration backfills `last_reviewed_at` from any existing timestamp column.
 - [x] `DATABASE_SCHEMA.md`, `REVIEW_APP_PROMOTE_API.md`, `STAGE_2_SPEC.md` §2.4, `API_CONTRACTS.md`,
-      `DESIGN.md`, and `CLAUDE.md` updated.
+      `DESIGN.md`, and `AGENTS.md` updated.
 
 ### 13.8 As built (AECI-616 — 2026-08-18)
 
@@ -2893,6 +2916,7 @@ What the builder puts in the batch, each write with its own audit row
 | each LIVE owned evidenced pair (`connector_evidenced_pairs`, AECI-1089) | `claimed_at` → NULL | `integration.updated` on entity type `connector_evidenced_pair`, `metadata.connectorPowered = true`, `metadata.anchor = 'evidenced_pair'`, `reason = 'owner-seat-revoked'` |
 | the same pair | `maintained_by` → `'aeci'`, only when no live vendor attestation survives on a claim anchored on it (§13.4) | as above, `reason = 'maintenance-marker'`, `cause = 'owner-seat-revoked'` |
 | each open contest routed to this owner | `routed_to` → `'aeci'`, for good (unstamped) | `integration.contest.rerouted`, plus an `open → open` transition |
+| each open Sync Service data flow report routed to this owner (AECI-2558) | `routed_to` → `'aeci'`, for good; `owner_vendor_id` kept | `integration.pair_contest.rerouted`, `metadata.reason = 'records-returned-to-aeci'`, plus an `open → open` transition (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.4) |
 
 The rules behind the table:
 
@@ -2962,8 +2986,12 @@ UPDATEs never made.
 **Account erasure is a seat loss too (AECI-1106, 2026-09-24).** A `vendor_admin` seat is
 a `profiles` row, so `DELETE /api/account` removes a seat. The erasure makes the revoke's
 decision with the same read (`seatLossOutcome`). Since AECI-1415 no unbanned seat left runs `planOwnerSeatLapse`, and an unbanned seat left changes nothing. Before it, no seat left at all ran `planVendorHandback`.
-The erased user is never banned, because `requireAuth()` rejects a banned session. It
-differs from the revoke in four ways:
+A self-erased user is never banned, because `requireAuth()` rejects a banned session. The
+operator erasure (`POST /api/admin/users/:id/erase`, AECI-2356) runs the same code on a **banned**
+seat at the person's request. `seatLossOutcome` excludes the erased seat, so the decision is about
+the other seats, and a vendor that already lapsed re-plans to a no-op. There the lapse rows carry the
+admin as actor and `metadata.source = 'admin'`, so the first bullet below holds for self-deletion
+only. It differs from the revoke in four ways:
 
 - **Every lapse audit row and contest transition has a `null` actor.** The actor's own
   profile is deleted in the same batch, and `audit_log.actor_id` and
@@ -3043,6 +3071,9 @@ string, on the `ng test` lane).
 >
 > **This is a review-and-gate pass over a shipped epic, not a rebuild.** No migration, no new
 > endpoint, no new binding or cron, no change to `computeAgreement` or to any public render path.
+>
+> **Amended 2026-11-24 (AECI-2039, §14.10):** the owner of a Sync Service pair now confirms its
+> flows. §14.1 to §14.9 still govern every endpoint vendor.
 
 ### 14.1 The gap
 
@@ -3317,6 +3348,182 @@ copy fallbacks, the neighbouring direct cards still writable, and the awaiting c
 at merge: `apps/api` 123 files / 2,335 tests, `packages/shared` 34 / 639, `apps/web` 155 / 1,632
 under `ng test` plus 45 / 773 under plain Vitest.
 
+
+### 14.10 Amendment: a Sync Service owner confirms its own flows (AECI-2039 — 2026-11-24)
+
+> Amends §14 for ONE party. Ruling 4 on epic AECI-2035 (Chris, 2026-11-24, final; legal
+> impact `decision`, ruled, no counsel question): a Sync Service confirms its own data flows,
+> because it runs both sides. The public label names the Sync Service's vendor as the
+> confirmer. It never says "both companies". §14.1 to §14.9 stand as history and still
+> govern every endpoint vendor: AECI-705's gate is unchanged for them.
+
+**Who may write.** The OWNER of a row (`built_by_vendor_id` = the caller's vendor) whose
+connector product is a Sync Service (`isSyncService`, AECI-2036), once the row is claimed,
+on either delivered table. On `integrations` the row must be connector-powered and its
+`powered_by` product a Sync Service. On `connector_evidenced_pairs` the connector product
+must be one. A seat is the whole remaining gate, on any plan (AECI-2038). The gate,
+`resolveOwnerFlowTarget` in `apps/api/src/lib/owner-flows.ts`, asks in this order:
+
+| Step | Refusal |
+|---|---|
+| unknown row, or the caller neither owns it nor holds an endpoint | `404` (a claim id reads as the claim's 404) |
+| an endpoint vendor that is not the owner | `403 INTEGRATION_NOT_OWNER` (or `409 INTEGRATION_OWNER_UNKNOWN`) |
+| the connector is an Integration platform, its kind is blank, or no connector delivers the row | `403 FORBIDDEN` |
+| not claimed | `409 INTEGRATION_NOT_CLAIMED` |
+| retired | `409 INTEGRATION_RETIRED` |
+
+The kind step precedes the claim step, so an owner is never told to claim a row whose flows
+a claim would not open. Endpoint vendors still get §14.3's `403` on `POST /api/vendor/claims`
+and `PUT …/attestation`. Its message lost its second sentence ("AEC Integrations maintains
+what it moves"), which was false on a claimed row.
+
+**Storage: a table of its own, not a fourth `source`.** `attestations_source_check` is a
+CHECK. Changing it recreates the table on D1, and a recreate fires `ON DELETE CASCADE`
+(`docs/migrations.md` §0). The three options were weighed:
+
+| Option | Verdict |
+|---|---|
+| (a) a nullable marker column on `attestations` | Rejected. The answer still needs a `source` under the CHECK. In `vendor_a`/`vendor_b` it reads as an endpoint vendor's vote in every reader that ignores the marker. In `aeci` it collides with AECi's live seed on `attestations_slot_key`. |
+| (b) a new table, `claim_owner_answers` (migration 0131, plain `CREATE TABLE`) | **Chosen.** Every existing reader of `attestations` stays exactly as it was. A reader that does not know the table fails safe. |
+| (c) reuse a slot with a marker | Rejected for the same reasons as (a). An unmarked `aeci` row would say AECi said it. |
+
+`claim_owner_answers` holds one live row per claim (`claim_owner_answers_live_key`, partial on
+`retracted_at IS NULL`). Supersession is retract-then-insert, as on `attestations`. An answer
+**counts** only while the connector is a Sync Service, the row is claimed, the answer's
+`vendor_id` is the row's owner now, and it is live (`ownerAnswerCounts`). So an old owner's
+answer never speaks for a new one, and a handback stops every answer at once.
+
+**Agreement.** The read paths append the counting answer to the claim's attestation list as
+an in-memory entry with `source = 'owner'` (`OWNER_ANSWER_SOURCE`, never stored).
+`packages/shared/src/agreement.ts` then reads it:
+
+- `computeAgreement`: a Yes gives the new state `owner_confirmed`.
+- `tallyVoters` skips it, so it never votes as an endpoint vendor, never refutes a claim, and
+  never enters `conflictSince`.
+- `isClaimPubliclyBacked`: a Yes stands behind the claim (an owner-added claim is public). A No
+  removes the claim from every public read, AECi-seeded or not.
+- `integrationAgreement` ranks `owner_confirmed` between `single_source` and `confirmed`.
+
+**No public "disputed" state.** The owner maintains the listing, so its No is a correction: the
+flow leaves the page. The owner can add the row again to bring it back, or change the direction.
+_Since AECI-2213 (2026-11-26) the portal shows a removed flow nowhere in the owner's table and
+never clears an answer. Add a row confirms the existing claim (`200`). `DELETE …/answer` stays for
+API clients (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.15.3)._
+
+**Public wording.** Badge: "Confirmed by {vendor}, which offers this integration", the vendor
+being the mechanism's `built_by_vendor`. Its accessible name is the same sentence with a full stop.
+The provenance popover adds "{vendor} confirms this" and closes "{vendor} offers and runs this
+integration, so it confirms what moves." (`@@pair.claim.provenance.closing.ownerConfirmed.runs`).
+The owner's flows panel opens "Your company offers and runs this integration, so you confirm
+what it moves." (`@@vendor.ownedFlows.intro.claimed.actions`). Until the legal read of 2026-11-25
+both said the Sync Service "runs both sides of it". That was wrong: a Sync Service built and
+runs the integration, not the two products at its ends. An unanswered flow on a Sync
+Service pair keeps "Listed by AEC Integrations", and its accessible name and closing line say
+that the company offering the integration has not confirmed it yet, never "Neither company".
+The owner's answer is not on the wire as an attestation row (`PairClaimAttestationSchema.source`
+is unchanged).
+
+**Writes** (`apps/api/src/routes/vendor-owner-flows.ts`, `API_CONTRACTS.md` §6.15a): add a flow
+(adding confirms it), set Yes or No, clear the answer, change the direction (the old flow is
+answered No and the new one confirmed, in one batch; `claims.direction` is never rewritten).
+Each write is one `db.batch`: the guarded row `UPDATE` (`updated_at`, `vendor_edited_at`, the
+"Maintained by" stamp of `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8) and `ownerWriteSentinel`, the
+claim insert for an added flow, the answer rows, and the audit rows (`integration.updated`
+with `reason: 'owner-flow'`, `claim.created`, `claim_owner_answer.created` /
+`.retracted`). An added flow writes one `portal-claim-added` notification per endpoint vendor.
+After commit it purges the pair tag, both endpoint tags and the connector's tag.
+
+**Readers checked.**
+
+| Reader | Result |
+|---|---|
+| `attestations_slot_key` | Untouched: no owner row is in `attestations`. |
+| `isClaimPubliclyBacked`, `computeAgreement`, `isClaimRefuted`, `integrationAgreement` | Extended as above. Unchanged for any set without an `owner` entry. |
+A flow the owner removed must show nowhere public. Every reader of `claims` and `attestations`
+was checked on 2026-11-24 (follow-up). "Reads" means it joins the owner's answers with
+`withOwnerVote(s)` before any other rule reads the claims.
+
+| Reader | Result |
+|---|---|
+| `attestations_slot_key` | Untouched: no owner row is in `attestations`. |
+| `isClaimPubliclyBacked`, `computeAgreement`, `isClaimRefuted`, `integrationAgreement` | Extended as above. Unchanged for any set without an `owner` entry. |
+| Pair page, product page rows (both arms), `data_object_slugs`, `data_objects`, the row agreement, the product page's object filter | Reads. Append the owner entry before `publicClaims`. The wire drops it. |
+| Connector page, `integrations_as_connector` (the powered hub) and its object filter | Reads, since the follow-up. It loaded the slug only and counted every claim, so a removed flow still named its data type there. It now loads `origin`, live attestations and the owner's answers and applies `publicClaims` (`poweredPublicClaims`). |
+| Connector page "What it syncs" roll-up (`ProductDetail.what_it_syncs`, AECI-2046) | Reads. `whatItSyncsFlows` runs the hub's `poweredPublicClaims` (owner answers joined) and drops refuted flows before `rollUpWhatItSyncs` counts a record type, so a removed flow names no record type there (`STAGE_1_5_SPEC.md` §13.13). |
+| Pair alternatives (`moving`, both lanes) | Reads, since the follow-up. `laneDataObjects` joins the answers before `publicClaims`. |
+| Pair timeline (`GET …/timeline`) | Reads, since the follow-up. The visibility rule joins the live answer, so a removed flow's history is withheld whole. The owner's answers are history entries with `attestor: 'owner'`, live and retracted. Only the current owner's are listed, and only while it maintains the row's flows. So an added flow has a history, and a previous owner's answers never appear under the new owner's name. |
+| Version-diff paywall (§9), `hasVersionStamps` | Reads, since the follow-up. A removed flow's stamps cannot open selectors. Owner answers carry no stamps themselves. |
+| Endpoint vendor list (`GET /api/vendor/integrations`) | Agreement includes it. `owner_answer` and `flows_maintained_by_owner` say who keeps the rows. It is never `mine` or `counterparty`. On a row the caller owns, `owner_flows` carries the owner's flows (§6.17.4 of the portal spec). |
+| Ownership record (§4d `ownerFlows`) | Reads, since the follow-up. See "The ownership record" below. |
+| §7 detectors and nudges, vendor checklist | Safely ignore it. Both drop every connector-powered edge (§14.4), and an owner-added claim has no attestation to nudge on. |
+| Data-quality suite | Safely ignores it. No check reads claims by source for these rows. |
+| Algolia records, JSON-LD, sitemap, IndexNow, home stats | Safely ignore it. None of them carries a claim or a data object. JSON-LD and the pair page's meta read the pair response, which already applies the answers. |
+| Admin counts, metrics snapshot, admin catalog usage, vendor snapshot | Safely ignore it. Operator-only totals of every claim row, not a public statement. |
+| Private row threads, retention prune, handback, promote | Safely ignore it. Threads are between the two companies. Promote writes nothing to a claimed row. A promote delete of a claim on an unclaimed row cascades its answers, which no longer count there. |
+| Retraction lanes | `retract-product` deletes the answers explicitly before the claims. `retract-vendor` nulls `vendor_id`. Both CLIs probe for the table (`CLAIM_OWNER_ANSWERS_TABLE_SQL`), the convention for every table a later migration added. |
+
+**AECi corrects one flow (AECI-2139 — 2026-11-26).** Ruled by Chris on 2026-11-26: a public
+caption, an admin lift, and the Listing Accuracy Policy 1.0 draft edited in place. Before this,
+a flow a public source showed to be wrong on a claimed Sync Service pair could only come off the
+site with the whole integration. Now AECi removes that one flow, or lists it in the right
+direction. The rest of the integration stays listed. The owner is told why and cannot undo it.
+
+- **Storage.** `claim_aeci_corrections` (migration 0138, a plain `CREATE TABLE`, `DATABASE_SCHEMA.md`
+  §5a.2c). One live row per claim. A lift stamps `retracted_*`. No CHECK on `claims` or
+  `attestations` changed. `claim_owner_answers` could not hold it: an answer counts only while
+  its vendor is the owner now.
+- **Effect.** A live correction withholds its claim from every public read, whoever owns the row,
+  whatever its claim state and whatever the owner answered. `withOwnerVote(s)` appends one more
+  in-memory entry, `source = AECI_CORRECTION_SOURCE` (`'aeci_correction'`, never stored, never on
+  the wire). `isClaimPubliclyBacked` returns false on it, before the owner's answer. `tallyVoters`,
+  `conflictSince` and `computeAgreement` skip it. `isOwnerVote` drops it from the wire with the
+  owner entry, so `PairClaimAttestationSchema.source` is unchanged.
+- **A direction correction** removes the old claim and makes the right-direction claim public.
+  No claim has that identity: a new one with `origin 'aeci'`, which reads "Listed by AEC
+  Integrations". A public one has it: nothing more. One that nobody backs: a live `aeci`
+  attestation on it. The owner answered No on it: `409 FLOW_DIRECTION_REMOVED_BY_OWNER`, and AECi
+  removes instead. `claims.direction` is never rewritten. The owner may answer the replacement.
+  A lift ends the correction only: the replacement claim, or the `aeci` attestation the redirect
+  added, stays, so after a lift both directions can be public. To take the replacement down too,
+  correct it with a removal.
+- **The gate** (`resolveAdminFlowTarget`, `lib/flow-corrections.ts`): `404`, then
+  `403 FLOW_CORRECTION_NOT_AVAILABLE` (not a Sync Service), `409 INTEGRATION_NOT_CLAIMED` (the
+  review app holds those flows), `409 INTEGRATION_RETIRED`, `409 INTEGRATION_VETOED`,
+  `409 FLOW_ALREADY_CORRECTED`. `pairCorrectionSentinel` re-asserts the row at commit, and the
+  partial unique index re-asserts the last.
+- **The owner cannot undo it.** Set or clear the answer, change the direction, an add on the
+  corrected identity and the owner's accept of a data flow report (`planOwnerFlowChange`) each
+  answer `409 FLOW_CORRECTED_BY_AECI` and write nothing. The owner batch carries
+  `noLiveCorrectionSentinel`, so a correction that lands mid-request aborts it.
+- **What the public page says.** The pair card's "About this listing" panel lists "A data flow:
+  Removed by AEC Integrations on {date} · Source", or "Corrected by…" for a redirect
+  (`flowCorrections`, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8). It names no data type.
+- **Writes**, API, notices and the admin form: `API_CONTRACTS.md` §6.15c, `ADMIN_PANEL_SPEC.md`
+  §5.12a. The owner reads the correction on its flows panel (§6.15.3 of the portal spec) and in
+  Messages (`portal-flow-corrected-by-aeci`, `portal-flow-correction-lifted-by-aeci`).
+
+Every reader in the table above joins the correction through the same `withOwnerVote(s)` call,
+so it drops a corrected flow as it drops one the owner removed. Three readers read it by hand:
+the endpoint vendor list sets `aeci_corrected` (its pill reads "Removed by AEC Integrations"),
+the owner's flows panel sets `aeci_correction`, and the ownership record adds `aeciCorrected: true`
+to the flow's `ownerFlows` entry. `retract-product` deletes corrections before the claims.
+
+**The ownership record (follow-up).** `REVIEW_APP_PROMOTE_API.md` §4d `ownerFlows`, ADR 0044
+amendment. An owned entry of either list whose row the owner maintains (claimed, Sync Service)
+carries `ownerFlows`: every claim on the row with its counted owner answer. It is additive: no
+existing field or claim slot changes meaning, and every other entry hashes as before. An owner
+flow write already re-sends the builder's record, because its `integration.updated` audit entry
+names the row. `claim_owner_answer` entries resolve the same way.
+
+**The owner that also makes an endpoint (follow-up).** An `integrations` row whose owner also
+makes one of its endpoint products is on the owner's ordinary integrations list, not under
+"Integrations your company offers". Its list entry carries `owner_flows`, and "Data that's
+shared" renders the owned card's flow controls on it (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.17.4).
+The endpoint Yes and No stay closed. A `connector_evidenced_pairs` row never reaches that list,
+so an owner that makes an endpoint already gets its pairs on the owned card.
+
+Promote is untouched and still writes nothing to a claimed row.
+
 ---
 
 ## 15. Private row threads between the two companies (AECI-1145)
@@ -3571,8 +3778,8 @@ its `audit_log` row in the same `db.batch` as the mutation, through `auditInsert
 body in the D1 row. Nothing prunes `audit_log`, so a body there would outlive the 2-year delete
 (§15.10), and the post-commit forward would copy it into PostHog Logs under PostHog's retention. The
 text lives only in `claim_thread_messages`, which the sweep deletes. The audit row keeps ids, actor,
-time and length. That is the "limited audit record" the Privacy Policy's deletion exception
-describes. The post-commit forward (`packages/shared/src/audit-log.ts`) sends action, entity type
+time and length. That is the "audit record for abuse prevention" the Privacy Policy's deletion
+exception describes (the Google section called it "a limited audit record" until AECI-2392). The post-commit forward (`packages/shared/src/audit-log.ts`) sends action, entity type
 and ids only, following `ANALYTICS.md` §2, "Record identifiers and shapes. Never contents".
 
 ### 15.8 Notifications
@@ -3611,7 +3818,7 @@ included.
 "Unread" needs a read marker. The schema PR adds `claim_thread_reads (thread_id, profile_id,
 read_at)`, written when a seat opens the thread. It is a derived service write, exempt from audit
 under ADR 0022 like `user_activity_daily`. The schema PR records the exemption in ADR 0022 and
-in the `CLAUDE.md` exempt list. `CLAUDE.md` sits within a few bytes of its 30,000-byte gate, so that
+in the `AGENTS.md` exempt list. `AGENTS.md` sits within a few bytes of its 30,000-byte gate, so that
 PR trims a line elsewhere to make room.
 
 ### 15.9 Live updates
@@ -3739,7 +3946,7 @@ refuse on a tier with threads, so no delete path closes a thread without telling
 - Received contests drop the line, since contests get no thread (§15.2).
 - A closed thread shows its messages with no composer, and one sentence on why it closed.
 - Every string uses `i18n` or `$localize`.
-- The `CLAUDE.md` design checklist applies to the build.
+- The `AGENTS.md` design checklist applies to the build.
 
 **As built (AECI-1539).** The thread is its own component, `aec-integration-row-thread`
 (`apps/web/src/app/vendor/integration-detail/integration-row-thread.ts`). It sits at the end of each

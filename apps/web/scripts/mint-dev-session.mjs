@@ -17,8 +17,12 @@
  *
  * Required env: SUPABASE_URL, SUPABASE_ANON_KEY,
  *               SUPABASE_TEST_USER_EMAIL, SUPABASE_TEST_USER_PASSWORD.
- * See .dev.vars.example. This is a kept dev tool, not throwaway — the 200-path
- * smoke for /auth/whoami needs it until real login UI lands (Phase 5.3).
+ * The two test-user keys come from the Conductor keychain (AECI-2064). A value already
+ * in the environment beats the empty line in .dev.vars, because --env-file never
+ * overrides one. See docs/local-dev.md §9 and .dev.vars.example.
+ *
+ * This is a kept dev tool, not throwaway — the 200-path smoke for /auth/whoami needs
+ * it until real login UI lands (Phase 5.3).
  */
 
 import { createServerClient } from '@supabase/ssr';
@@ -33,6 +37,7 @@ const missing = required.filter((k) => !process.env[k]);
 if (missing.length > 0) {
   console.error(`Missing env: ${missing.join(', ')}`);
   console.error('Run from apps/web as: node --env-file=.dev.vars scripts/mint-dev-session.mjs');
+  console.error('The test-user keys come from the Conductor keychain: see docs/local-dev.md §9.');
   process.exit(1);
 }
 

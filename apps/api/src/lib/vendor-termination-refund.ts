@@ -3,7 +3,7 @@
  *
  *   refund = paid x unused days / term days, minus cost, floored at zero
  *
- * "The fees for the period used" in the Managed plan agreement name the same split, so
+ * "The fees for the period used" in the Managed Plan Agreement name the same split, so
  * nothing is deducted twice. The period used ends on the suspension date, because the
  * vendor could not use the portal after it: a period that starts on or after that date
  * is fully unused, so a renewal charged inside the window comes back in full before cost.

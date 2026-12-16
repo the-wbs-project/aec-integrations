@@ -1,11 +1,12 @@
 import { z } from 'zod';
 
+import { LegalPublishableDocumentSchema } from './agreement-schemas';
 import {
   isLegalCompanyNoticeDocument,
   isLegalPolicyDocument,
-  LegalPublishableDocumentSchema,
   type LegalPublishableDocument,
 } from './agreements';
+import { LEGAL_DOCUMENT_SLUGS } from './legal-moment';
 
 /**
  * Published legal versions (AECI-1688). Source of truth: `STAGE_1_SPEC.md` §27.5,
@@ -31,22 +32,14 @@ import {
 export const LEGAL_SUMMARY_MAX_BULLETS = 10;
 /** Characters per bullet. */
 export const LEGAL_SUMMARY_BULLET_MAX = 300;
-/** The notice window: a version takes effect at least this many days after its publish. */
+/**
+ * The notice window: a version takes effect at least this many days after its publish. Not
+ * a document's first version (AECI-2478, ruling 97, `legalPublishIsFirstVersion`): that one
+ * needs only a future moment.
+ */
 export const LEGAL_NOTICE_WINDOW_DAYS = 30;
 /** The largest PDF a publish accepts. */
 export const LEGAL_PDF_MAX_BYTES = 5 * 1024 * 1024;
-/** The hour (UTC) of the effective day at which a version takes effect. */
-export const LEGAL_EFFECTIVE_HOUR_UTC = 12;
-
-/** document → the public route slug (`/legal/<slug>`). Every publishable document. */
-export const LEGAL_DOCUMENT_SLUGS = {
-  vendor_terms: 'vendor-terms',
-  managed_plan: 'managed-plan-agreement',
-  terms: 'terms',
-  privacy: 'privacy',
-  listing_accuracy: 'listing-accuracy',
-  review_guidelines: 'review-guidelines',
-} as const satisfies Record<LegalPublishableDocument, string>;
 
 /**
  * The R2 key `legal-pdf.yml` uploads to: `legal/<slug>/v<version>.pdf`. Callers pass a
@@ -60,7 +53,7 @@ export function legalPdfKey(document: LegalPublishableDocument, version: string)
 /** document → its title, as the change-notice email names it (AECI-1620). */
 export const LEGAL_DOCUMENT_TITLES = {
   vendor_terms: 'Vendor Terms',
-  managed_plan: 'Managed plan agreement',
+  managed_plan: 'Managed Plan Agreement',
   terms: 'Terms of Service',
   privacy: 'Privacy Policy',
   listing_accuracy: 'Listing Accuracy Policy',
@@ -86,36 +79,11 @@ export function compareLegalVersions(a: string, b: string): number {
   return 0;
 }
 
-const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/**
- * The moment a version takes effect: 12:00 UTC on its `effectiveOn` day (`YYYY-MM-DD`),
- * in epoch ms. NaN when the day is not a real calendar day.
- *
- * Not midnight. 00:00 UTC is the evening before in the Americas, so a midnight moment
- * would start a version early there and shorten the 30-day notice. Noon UTC falls on the
- * named day from UTC-12 to UTC+11. The one helper for `legal_versions.effective_at` and
- * for the notice-window check (legal README "The effective moment").
- */
-export function legalEffectiveAtMs(effectiveOn: string): number {
-  const m = effectiveOn.match(DAY_RE);
-  if (!m) return Number.NaN;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  const ms = Date.UTC(y, mo - 1, d, LEGAL_EFFECTIVE_HOUR_UTC);
-  const back = new Date(ms);
-  // Date.UTC rolls 2027-02-30 into March; a rolled day is not a real day.
-  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) {
-    return Number.NaN;
-  }
-  return ms;
-}
-
 /**
  * `details.reason` on a `422 LEGAL_NOTICE_WINDOW`. `passed`: the effective moment is not in
  * the future, so only moving the date helps. `too_soon`: it is less than 30 days away, so
- * move the date or, for the Vendor Terms, give an expedited reason.
+ * move the date or, for the Vendor Terms, give an expedited reason. A document's first version
+ * is never `too_soon` (AECI-2478): it only has to be in the future.
  */
 export const LEGAL_NOTICE_WINDOW_REASONS = ['passed', 'too_soon'] as const;
 export type LegalNoticeWindowReason = (typeof LEGAL_NOTICE_WINDOW_REASONS)[number];
@@ -129,13 +97,24 @@ export type LegalNoticeWindowReason = (typeof LEGAL_NOTICE_WINDOW_REASONS)[numbe
 export const LEGAL_EXPEDITED_REASONS = ['law', 'error'] as const;
 /**
  * Whether every version of `document` is material, so its publish always emails (AECI-1977,
- * ruling 62). The Vendor Terms and the Managed plan agreement promise the change email for
+ * ruling 62). The Vendor Terms and the Managed Plan Agreement promise the change email for
  * every new version, with no material threshold, and the two policies are part of the Vendor
  * Terms (AECI-1969). Only the Terms of Service and the Privacy Policy, which promise the
  * email for a material change only, ask the question.
  */
 export function legalDocumentAlwaysMaterial(document: string): boolean {
   return isLegalCompanyNoticeDocument(document);
+}
+
+/**
+ * Whether every version of `document` needs acceptance (AECI-2431, ruling 91). The Managed Plan
+ * Agreement asks monthly customers to accept every new version in the portal before their next
+ * charge, and every version of it is material (ruling 62), so the card does not ask and the API
+ * refuses `requires_acceptance: false`. The Vendor Terms keep the operator's choice: only a
+ * rights-reducing change needs acceptance (ruling 25).
+ */
+export function legalDocumentAlwaysRequiresAcceptance(document: string): boolean {
+  return document === 'managed_plan';
 }
 
 /** Whether `document` may take effect inside the window for a `law` or `error` reason. */
@@ -145,6 +124,17 @@ export function legalDocumentMayBeExpedited(document: string): boolean {
 
 export const LegalExpeditedReasonSchema = z.enum(LEGAL_EXPEDITED_REASONS);
 export type LegalExpeditedReason = z.infer<typeof LegalExpeditedReasonSchema>;
+
+/**
+ * Why a version took effect less than 30 days after its publish WITHOUT being expedited
+ * (AECI-2478, ruling 97), `legal_versions.short_window_reason`. `first_version`: no version
+ * of the document had been published or dated before it (`legalPublishIsFirstVersion`), so
+ * it owes no 30-day notice (counsel Q60). Its own column, never `expedited_reason`: a first
+ * version is never called expedited. Set by the publish, only when the window was short.
+ */
+export const LEGAL_SHORT_WINDOW_REASONS = ['first_version'] as const;
+export const LegalShortWindowReasonSchema = z.enum(LEGAL_SHORT_WINDOW_REASONS);
+export type LegalShortWindowReason = z.infer<typeof LegalShortWindowReasonSchema>;
 
 /**
  * Characters a bullet may not hold: every control character (`\p{Cc}`, which includes CR,
@@ -185,7 +175,7 @@ export const LegalSummarySchema = z
  *
  * `material`: the change is summarised and noticed. `requires_acceptance`: an owner seat
  * must accept before the version applies to its company (Vendor Terms: a change to
- * liability, indemnity, disputes or the content license; Managed plan agreement: a
+ * liability, indemnity, disputes or the content license; Managed Plan Agreement: a
  * material change monthly customers click to accept), or for the Terms of Service, the
  * version applies to an account only once its holder ticks the box shown at their next
  * sign-in, never on continued use (a change that reduces a reader's rights, AECI-1637,
@@ -195,8 +185,10 @@ export const LegalSummarySchema = z
  * be expedited. Since AECI-1969 (ruling 54) a Listing Accuracy Policy or Review Guidelines
  * version publishes too: always `material`, never `requires_acceptance`, and it may be
  * expedited as a Vendor Terms version may, because the Vendor Terms incorporate it. Since
- * AECI-1977 (ruling 62) a Vendor Terms or Managed plan agreement version is always
- * `material` as well: both change clauses promise the email for every version.
+ * AECI-1977 (ruling 62) a Vendor Terms or Managed Plan Agreement version is always
+ * `material` as well: both change clauses promise the email for every version. Since AECI-2431
+ * (ruling 91) a Managed Plan Agreement version always takes `requires_acceptance` too: its
+ * change clause asks monthly customers to accept every new version before their next charge.
  */
 export const PublishLegalVersionRequestSchema = z
   .object({
@@ -232,6 +224,12 @@ export const PublishLegalVersionRequestSchema = z
   .refine((v) => !isLegalPolicyDocument(v.document) || !v.requires_acceptance, {
     message: 'A policy version never needs acceptance',
     path: ['requires_acceptance'],
+  })
+  // AECI-2431 (ruling 91): the Managed Plan Agreement asks monthly customers to accept every
+  // new version, so no version of it may be published without the acceptance flag.
+  .refine((v) => !legalDocumentAlwaysRequiresAcceptance(v.document) || v.requires_acceptance, {
+    message: 'Every Managed Plan Agreement version needs acceptance from customers who pay monthly',
+    path: ['requires_acceptance'],
   });
 export type PublishLegalVersionRequest = z.infer<typeof PublishLegalVersionRequestSchema>;
 
@@ -246,6 +244,12 @@ export const LegalVersionSchema = z.object({
   requires_acceptance: z.boolean(),
   summary: z.array(z.string()),
   expedited_reason: LegalExpeditedReasonSchema.nullable(),
+  /**
+   * AECI-2478: `first_version` when a document's first version was published less than 30
+   * days before its moment. Null when the full 30 days were given, or when the version was
+   * expedited (`expedited_reason`). Never set together with `expedited_reason`.
+   */
+  short_window_reason: LegalShortWindowReasonSchema.nullable(),
   pdf_key: z.string(),
   pdf_sha256: z.string(),
   pdf_bytes: z.number().int().nonnegative(),
@@ -397,6 +401,13 @@ export const AdminLegalUpcomingEntrySchema = z.object({
   effective_at: z.string(),
   /** The current version it replaces. */
   current_version: z.string(),
+  /**
+   * AECI-2478: publishing this version would publish the document's first version
+   * (`legalPublishIsFirstVersion`), so it needs only a future effective moment, not 30 days.
+   * Once the entry is published this stays as it was decided for the row: it is read with
+   * the row's own version excluded.
+   */
+  first_version: z.boolean(),
   published: LegalVersionSchema.nullable(),
   /** The notice's addresses by their latest outcome. Null when nothing is published. */
   notice_sends: LegalNoticeSendCountsSchema.nullable(),

@@ -349,6 +349,36 @@ skip_nonce_check = true
 # If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
 email_optional = false
 
+# Microsoft Sign-in (Supabase calls the provider `azure`) and LinkedIn Sign-in (`linkedin_oidc`),
+# AECI-2251 / AECI-2252. NOTE: these blocks configure ONLY the local `supabase start` stack.
+# The DEPLOYED shared auth project (ADR 0017 — ktuhnlypztujpsseujzx) enables both via the
+# dashboard (Authentication → Providers), NOT this file. See docs/environments.md →
+# "Deployed Supabase Auth: Microsoft and LinkedIn providers".
+# To test either against a local stack, set enabled = true and provide its two env vars
+# (an OAuth app whose redirect is http://127.0.0.1:54321/auth/v1/callback).
+[auth.external.azure]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_AZURE_CLIENT_ID)"
+# DO NOT commit your OAuth provider secret to git. Use environment variable substitution instead:
+secret = "env(SUPABASE_AUTH_EXTERNAL_AZURE_SECRET)"
+redirect_uri = ""
+# Blank means the `common` endpoint: any Entra tenant plus personal Microsoft accounts.
+url = ""
+skip_nonce_check = false
+# Off: an account that shares no email address fails the sign-in.
+email_optional = false
+
+[auth.external.linkedin_oidc]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_LINKEDIN_OIDC_CLIENT_ID)"
+# DO NOT commit your OAuth provider secret to git. Use environment variable substitution instead:
+secret = "env(SUPABASE_AUTH_EXTERNAL_LINKEDIN_OIDC_SECRET)"
+redirect_uri = ""
+url = ""
+skip_nonce_check = false
+# Off: an account that shares no email address fails the sign-in.
+email_optional = false
+
 # Allow Solana wallet holders to sign in to your project via the Sign in with Solana (SIWS, EIP-4361) standard.
 # You can configure "web3" rate limit in the [auth.rate_limit] section and set up [auth.captcha] if self-hosting.
 [auth.web3.solana]

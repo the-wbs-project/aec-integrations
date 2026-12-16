@@ -50,6 +50,7 @@ import {
   type RawAlgoliaProductRow,
 } from './algolia-transforms';
 import { buildProductsWhere, type ProductFilterParams } from './drizzle-helpers';
+import { maskingHideWhere } from './field-hides';
 import { mostIntegratedOrderBy, mostIntegratedWhere } from './home-stats';
 import { resolveProductOrderBy } from './sort';
 
@@ -181,7 +182,7 @@ async function termSlugs(db: Db, productId: string): Promise<Record<TermKind, st
   };
 }
 
-/** The product's active value hides, as the Algolia sync reads them (AECI-1238). */
+/** The product's masking value hides, as the Algolia sync reads them (AECI-1238, AECI-2315). */
 async function activeHides(db: Db, productId: string): Promise<string[]> {
   const rows = await db
     .select({ field: fieldHides.field })
@@ -190,7 +191,8 @@ async function activeHides(db: Db, productId: string): Promise<string[]> {
       and(
         eq(fieldHides.entityType, 'product'),
         eq(fieldHides.entityId, productId),
-        isNull(fieldHides.clearedAt),
+        // A hide its new value ended masks nothing (AECI-2315), as in the live sync.
+        maskingHideWhere(),
       ),
     );
   return rows.map((r) => r.field);

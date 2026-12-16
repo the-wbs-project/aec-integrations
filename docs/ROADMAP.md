@@ -81,6 +81,8 @@ Internal engineering with no date. That covers CI, developer experience, data ar
 
 **Parked: the Trust ladder.** The epic AECI-1329 "Trust ladder (parked)" sits in Platform. It holds the unbuilt `STAGE_3_SPEC.md` §2.1 rungs and `evidence_tier`. No project schedules it. It is parked pending Chris's ruling: schedule it as its own project, or leave it parked.
 
+**Parked: the vendor API and MCP server.** The epic AECI-2337 sits in Platform. It plans a public vendor API and an MCP server as siblings of the portal routes over one shared backend. Ruled 2026-12-16: it is the last thing we build, so the full API is built once against a finished product. The shared backend and the API come first and are the prerequisite for the MCP server. Until Chris says to start it is planning only. It is internal and appears on no roadmap an end user sees.
+
 **Governing docs.** `docs/CICD_PLAN.md`, `docs/TESTING_STRATEGY.md`, `docs/ACCESSIBILITY_AUDIT.md`, `docs/STAGE_3_SPEC.md` §2.1, §2.4 and §2.5.
 
 ---
@@ -132,7 +134,7 @@ Section numbers in the retired specs are frozen. Open issues anchor to them, and
 | §5 | AECI-244 VoiceOver and NVDA speech run. No open issue. The run is not logged | Platform |
 | §5 | AECI-1254 docs FAQ, waiting on real pilot questions | Managed |
 | §6 | Docs de-stale sweep: AECI-599 under epic AECI-1067 | Platform |
-| §7 | AECI-784 site-wide JSON-LD entity graph, AECI-785 `llms.txt`, AECI-787 RSS feed, under AECI-788 | SEO |
+| §7 | AECI-784 site-wide JSON-LD entity graph, AECI-785 `llms.txt` and AECI-1433 Markdown copies (§7.3), AECI-787 RSS feed, under AECI-788 | SEO |
 | §7.1 | The owed `/methodology` and trust-line edits at the first seated vendor. No issue yet | Pilot |
 | §10 | Vendor Performance page, epics AECI-930, AECI-931, AECI-932 | Insights |
 | §13 | AECI-715 connector coverage surface, AECI-716 reachable-lane publication | SEO |
@@ -146,7 +148,7 @@ Section numbers in the retired specs are frozen. Open issues anchor to them, and
 | §2.1 | Trust ladder: rung 2 AECi-verified, rung 3 dual-vendor, the demand-ordered queue, review trust, anti-gaming | Platform (AECI-1329, parked) |
 | §2.2 | pSEO: AECI-340 to AECI-344 | SEO |
 | §2.2 | AECI-560 sitemap split, gated on 50,000 URLs | SEO |
-| §2.3 | Stack-aware discovery. §5(3) is undecided | None. Unscheduled |
+| §2.3 | Stack-aware discovery. §5(3) is undecided for ranking. The private stack, filter and vendor totals are `docs/MY_STACK_SPEC.md` | Insights (AECI-2209 to AECI-2211) |
 | §2.4 | DX tail: AECI-533, AECI-602, AECI-621, under epic AECI-1070 | Platform |
 | §2.5 | AECI-829 status messages never announced, on sign-in, review and account. Fixed 2026-10-23 | Pilot |
 | §2.5 | AECI-830, AECI-831, AECI-832, under epic AECI-1069 | Platform |

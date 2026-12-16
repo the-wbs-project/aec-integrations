@@ -1,0 +1,16 @@
+<!-- AECI-1950: one decision pattern for every section of /admin/requests. AECI-2483:
+     each opener opens the section's dialog, never a panel under the row. -->
+@for (option of options(); track option.key) {
+<button
+  aecButton
+  variant="secondary"
+  [id]="idBase() + '-' + option.key"
+  (click)="start(option)"
+  [attr.data-decision]="option.key"
+  [disabled]="option.disabled === true"
+  aria-haspopup="dialog"
+  [attr.aria-describedby]="describedBy()"
+>
+  {{ option.label }}
+</button>
+}

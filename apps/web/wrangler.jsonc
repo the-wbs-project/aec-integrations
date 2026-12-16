@@ -4,7 +4,7 @@
  * SSR Worker scaffolded in AECI-21. Hono handles `/api/*`; everything else
  * falls through to Angular SSR (`@angular/ssr`). `nodejs_compat` is required
  * for the SSR runtime (Node polyfills used by `@angular/ssr`); see
- * `CLAUDE.md` and `docs/CICD_PLAN.md` §4.1.
+ * `AGENTS.md` and `docs/CICD_PLAN.md` §4.1.
  *
  * Tiers (promotion order): staging → demo → production. The top-level block is
  * the local-dev config; the per-PR preview tier retired on 2026-10-10 (AECI-1268).
@@ -147,9 +147,17 @@
     // "true" injects window.__AECI_BROWSER_EVIDENCE__ = { enabled: true } and the page
     // tracker posts `ran` and `interacted` to POST /api/page-views/browser-evidence.
     // Anything else is off. Declared in every block, and "true" in all four. Production
-    // turned on once Privacy Policy 1.1 was in force (AECI-1715).
+    // turned on once Privacy Policy 1.2 was in force (AECI-1715).
     // src/browser-evidence-enabled.spec.ts pins all four.
     "BROWSER_EVIDENCE_ENABLED": "true",
+    //
+    // AECI-2474: MY_STACK_ENABLED is the SSR Worker's copy of the API Worker's My stack
+    // switch (docs/MY_STACK_SPEC.md §1). Only "true" is on. Off, /account/stack renders
+    // the not-found page with a 404, no page carries an `aec-stack-*` host, and the
+    // browser never asks for the list. On, the page carries
+    // window.__AECI_MY_STACK__ = { enabled: true }. Every block must equal the same
+    // block in apps/api/wrangler.jsonc: src/my-stack-enabled.spec.ts fails otherwise.
+    "MY_STACK_ENABLED": "true",
   },
   // The local API Worker is the top-level block of apps/api/wrangler.jsonc, whose
   // `name` is `aeci-api`. `dev:bound` gives both Workers a per-workspace dev
@@ -158,6 +166,11 @@
   "env": {
     "staging": {
       "name": "aeci-web-staging",
+      // AECI-2424: the custom domain below is the only way in. No workers.dev or
+      // preview host skips the zone's WAF and headers. wrangler-public-hosts.spec.ts
+      // pins it.
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "ENV": "staging",
         // See the top-level vars note. Staging is behind Access AND non-indexable.
@@ -167,6 +180,8 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFqjXv0etxhUPRfV",
         // AECI-1714: the browser report is on. See the top-level vars note.
         "BROWSER_EVIDENCE_ENABLED": "true",
+        // AECI-2474: My stack on, as the API's staging block. See the top-level vars note.
+        "MY_STACK_ENABLED": "true",
         "COMMIT_SHA": "unknown",
         "DEPLOYED_AT": "1970-01-01T00:00:00.000Z",
         "SUPABASE_URL": "https://ktuhnlypztujpsseujzx.supabase.co",
@@ -210,19 +225,27 @@
       // (producer) enqueues on promote/moderation; this Worker issues `ctx.cache.purge()`
       // (ADR 0020 §3). Consumer only — no producer here. The queue is provisioned before
       // this deploy by the idempotent `create_queue` step in deploy.yml.
+      // AECI-2053: 5 retries, each delayed by the consumer's backoff (30 s to 300 s, set
+      // per message with `retry({ delaySeconds })`), so a purge that hit Cloudflare's
+      // purge rate limit waits it out. A message still failing after that moves to the
+      // dead-letter queue `aeci-cache-purge-dlq-{env}` for inspection; nothing consumes
+      // it. The same `create_queue` step provisions it before this deploy.
       "queues": {
         "consumers": [
           {
             "queue": "aeci-cache-purge-staging",
             "max_batch_size": 1,
-            "max_retries": 3,
+            "max_retries": 5,
             "max_concurrency": 1,
+            "dead_letter_queue": "aeci-cache-purge-dlq-staging",
           },
         ],
       },
     },
     "demo": {
       "name": "aeci-web-demo",
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "ENV": "demo",
         // Public (NOT behind Access), pre-launch — no-index. Keep "false". See
@@ -243,6 +266,8 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFqjjpvZ5o__r2fa",
         // AECI-1714: the browser report is on. See the top-level vars note.
         "BROWSER_EVIDENCE_ENABLED": "true",
+        // AECI-2474: My stack off, as the API's demo block. See the top-level vars note.
+        "MY_STACK_ENABLED": "false",
       },
       "observability": {
         "enabled": true,
@@ -280,14 +305,17 @@
           {
             "queue": "aeci-cache-purge-demo",
             "max_batch_size": 1,
-            "max_retries": 3,
+            "max_retries": 5,
             "max_concurrency": 1,
+            "dead_letter_queue": "aeci-cache-purge-dlq-demo",
           },
         ],
       },
     },
     "production": {
       "name": "aeci-web-production",
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "ENV": "production",
         // AECI-247/277 apex cutover: the app is the public home, so indexing is
@@ -312,9 +340,12 @@
         // AECI-1581: REQUIRED. The production widget's public site key (Invisible
         // mode). src/turnstile-site-key.spec.ts fails without it.
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFqjmhctjS-s0JoR",
-        // AECI-1715: on. The Privacy Policy 1.1 sentence that covers the browser
+        // AECI-1715: on. The Privacy Policy 1.2 sentence that covers the browser
         // report is in force. See the top-level vars note.
         "BROWSER_EVIDENCE_ENABLED": "true",
+        // AECI-2474: My stack OFF, as the API's production block, until the step A
+        // legal text is live (AECI-2464 flips both files). See the top-level vars note.
+        "MY_STACK_ENABLED": "false",
         "COMMIT_SHA": "unknown",
         "DEPLOYED_AT": "1970-01-01T00:00:00.000Z",
         "SUPABASE_URL": "https://ktuhnlypztujpsseujzx.supabase.co",
@@ -378,8 +409,9 @@
           {
             "queue": "aeci-cache-purge-production",
             "max_batch_size": 1,
-            "max_retries": 3,
+            "max_retries": 5,
             "max_concurrency": 1,
+            "dead_letter_queue": "aeci-cache-purge-dlq-production",
           },
         ],
       },

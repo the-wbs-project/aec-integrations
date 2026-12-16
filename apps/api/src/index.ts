@@ -18,6 +18,12 @@ import {
   createSetFieldOverrideHandler,
 } from './routes/admin-field-overrides';
 import {
+  createAdminFlowsHandler,
+  createAdminVendorFlowCorrectionsHandler,
+  createCorrectFlowHandler,
+  createLiftFlowCorrectionHandler,
+} from './routes/admin-flow-corrections';
+import {
   createAdminVendorFieldHidesHandler,
   createFieldHideStatusReplyHandler,
   createRestoreFieldHideHandler,
@@ -36,7 +42,9 @@ import { getDb } from './db/client';
 import type { Env } from './env';
 import { ApiError, errorHandler } from './errors';
 import { requireAdmin, requireAuth, requireVendor, type AuthzVariables } from './lib/authz';
+import { requireNonForgeableWrite } from './lib/same-origin';
 import { requireThreadsEnabled } from './lib/claim-threads';
+import { requireMyStackEnabled } from './lib/my-stack';
 import { resolveClaimantIdentity } from './lib/claimant-identity';
 import { sendClaimDecisionEmail, sendSeatInvite } from './lib/email';
 import { pushRequestResolutionToLinear } from './lib/linear';
@@ -50,9 +58,27 @@ import {
   createUpdateAccountHandler,
 } from './routes/account';
 import { createGetAccountReviewsHandler } from './routes/account-reviews';
+import {
+  createAddStackItemHandler,
+  createCreateStackGroupHandler,
+  createDeleteMyStackHandler,
+  createDeleteStackGroupHandler,
+  createExportMyStackHandler,
+  createGetMyStackHandler,
+  createMarkStackNoticeSeenHandler,
+  createMoveStackItemHandler,
+  createRemoveStackItemHandler,
+  createRenameStackGroupHandler,
+  createReorderStackGroupsHandler,
+  createStackMatchesHandler,
+  createStackProductsHandler,
+  createStackProductFacetsHandler,
+  createUpdateStackSettingsHandler,
+} from './routes/my-stack';
 import { createActivityArrivalHandler } from './routes/activity-arrival';
 import { createIndexNowRunnerRouter } from './routes/internal-indexnow';
 import { createAdminAuditLogHandler } from './routes/admin-audit';
+import { createAdminListDataObjectsHandler } from './routes/admin-data-objects';
 import {
   createAdminClaimAuditHandler,
   createAdminClaimDetailHandler,
@@ -61,6 +87,13 @@ import {
   createSaveClaimNotesHandler,
 } from './routes/admin-claims';
 import { createSetConnectorCatalogManagementHandler } from './routes/admin-connector-catalogs';
+import { createAdminSetConnectorKindHandler } from './routes/admin-connector-kind';
+import { createAdminSetModuleOfHandler } from './routes/admin-module-of';
+import { createAdminSetSyncFactsHandler } from './routes/admin-sync-facts';
+import {
+  createAdminDeliveredPairsHandler,
+  createAdminSetIntegrationOwnerHandler,
+} from './routes/admin-integration-owner';
 import { createAdminUpdateConnectorStubMappingHandler } from './routes/admin-connector-stub-mappings';
 import { createVendorUpdateConnectorStubMappingHandler } from './routes/vendor-connector-stub-mappings';
 import {
@@ -102,12 +135,21 @@ import {
   createAdminUserDetailHandler,
   createAdminUsersListHandler,
 } from './routes/admin-users';
+import { createAdminEraseUserHandler } from './routes/admin-user-erasure';
 import {
   createAdminRequestsListHandler,
   createModerateRequestHandler,
 } from './routes/admin-requests';
 import { createListingRequestHandler } from './routes/listing-requests';
 import { createConfirmRequestHandler } from './routes/request-confirmations';
+import {
+  createAdminClaimOffersListHandler,
+  createClaimOfferPeekHandler,
+  createCreateClaimOfferHandler,
+  createEmailOptOutHandler,
+  createEraseClaimInvitationDataHandler,
+  createUpdateClaimOfferHandler,
+} from './routes/claim-offers';
 import {
   createAdminProductRequestsListHandler,
   createDecideProductRequestHandler,
@@ -166,6 +208,11 @@ import {
   createAdminReindexSubmissionsHandler,
   createClearReindexRowHandler,
 } from './routes/admin-reindex';
+import {
+  createAdminSeoFunnelHandler,
+  createAdminSeoQueueHandler,
+  createAdminSeoTrendHandler,
+} from './routes/admin-seo';
 import { createAdminOverviewHandler } from './routes/admin-overview';
 import { createAdminTimeseriesHandler } from './routes/admin-metrics';
 import { createAdminPageViewsHandler } from './routes/admin-page-views';
@@ -196,7 +243,7 @@ import {
 import { createHealthHandler } from './routes/health';
 import {
   createIntegrationDetailHandler,
-  createIntegrationsListHandler,
+  createPairAlternativesHandler,
   createPairTimelineHandler,
   createProductPairHandler,
 } from './routes/integrations';
@@ -282,7 +329,40 @@ import {
   createRetireIntegrationHandler,
 } from './routes/vendor-integration-retire';
 import { createCreateVendorIntegrationHandler } from './routes/vendor-integration-create';
+import { createCreateSyncServicePairHandler } from './routes/vendor-sync-service-pair-create';
+import {
+  createFileVetoHandler,
+  createFileVetoObjectionHandler,
+  createListVendorVetoesHandler,
+  createWithdrawVetoHandler,
+} from './routes/vendor-sync-service-vetoes';
+import {
+  createDecidePairContestHandler,
+  createFilePairProtestHandler,
+  createListVendorPairContestsHandler,
+  createSubmitPairContestHandler,
+  createWithdrawPairContestHandler,
+  createWithdrawPairProtestHandler,
+  createReplyPairProtestHandler,
+} from './routes/vendor-pair-contests';
+import {
+  createAdminDecideVetoObjectionHandler,
+  createAdminLiftVetoHandler,
+  createAdminListVetoesHandler,
+} from './routes/admin-sync-service-vetoes';
+import {
+  createAdminDecidePairContestHandler,
+  createAdminDecidePairProtestHandler,
+  createAdminListPairContestsHandler,
+} from './routes/admin-pair-contests';
 import { createPossibleDuplicatesHandler } from './routes/vendor-integration-duplicates';
+import { createIntegrationMoveCheckHandler } from './routes/vendor-integration-move-check';
+import { createMoveIntegrationHandler } from './routes/vendor-integration-move';
+import {
+  createListVendorMoveRequestsHandler,
+  createSubmitMoveRequestHandler,
+  createWithdrawMoveRequestHandler,
+} from './routes/vendor-integration-move-requests';
 import {
   createDeleteIntegrationLinkHandler,
   createPutIntegrationLinkHandler,
@@ -292,6 +372,13 @@ import {
   createAdminRetireIntegrationHandler,
   createAdminVendorIntegrationsHandler,
 } from './routes/admin-integration-retire';
+// AECI-2452: the AECi move and the move request queue (§4.9.9).
+import {
+  createAdminMoveCheckHandler,
+  createAdminMoveIntegrationHandler,
+  createAdminMoveRequestsListHandler,
+  createDecideMoveRequestHandler,
+} from './routes/admin-integration-move';
 import {
   createAdminHideListingHandler,
   createAdminRestoreListingHandler,
@@ -329,6 +416,13 @@ import {
   createVendorClaimHandler,
 } from './routes/vendor-attestations';
 import {
+  createAddOwnerFlowHandler,
+  createChangeOwnerFlowHandler,
+  createClearOwnerFlowAnswerHandler,
+  createOwnerFlowHistoryHandler,
+  createSetOwnerFlowAnswerHandler,
+} from './routes/vendor-owner-flows';
+import {
   createDeleteThreadMessageHandler,
   createGetVendorThreadHandler,
   createListIntegrationThreadsHandler,
@@ -341,6 +435,8 @@ import {
 } from './routes/vendor-thread-by-id';
 import { createListDataObjectsHandler } from './routes/vendor-data-objects';
 import { createListVendorProductConnectorsHandler } from './routes/vendor-connectors';
+import { createVendorSharedIntegrationsHandler } from './routes/vendor-shared-integrations';
+import { createListVendorDeliveredPairsHandler } from './routes/vendor-delivered-pairs';
 import { createVendorConnectorCatalogHandler } from './routes/vendor-connector-catalog';
 import {
   createRemoveSeatHandler,
@@ -380,6 +476,16 @@ import {
 } from './routes/vendor-history';
 import { createVendorDetailHandler, createVendorsListHandler } from './routes/vendors';
 import { createVersionHandler } from './routes/version';
+import { WorkerEntrypoint } from 'cloudflare:workers';
+
+import {
+  apiCachePurgerFrom,
+  cacheableReadRoute,
+  cacheableResponse,
+  forCachedEntrypoint,
+  withApiCachePurge,
+} from './lib/api-cache';
+import { submitCount } from './posthog';
 import { queue, scheduled } from './scheduled';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -402,6 +508,14 @@ app.use('*', bookmarkMiddleware());
 // writes in `waitUntil`, throttled per isolate, never on `DELETE /api/account`.
 // A per-user service log (ADR 0022, 2026-10-02 amendment), so no audit row.
 app.use('*', activityMiddleware());
+
+// AECI-2361 / AECI-2375 (`AUTH_AND_RLS.md` §4.6): a cookie-carrying write must be JSON or
+// same-origin, so a page on another site or another `*.aecintegrations.com` host cannot
+// post one with the session attached. One registration for every router, ahead of every
+// route and its guard, so a router added later is covered without remembering to opt in.
+// Webhooks, promote and the IndexNow runner carry no cookie or a Bearer token, so they
+// pass. `write-origin.registration.spec.ts` sweeps every write in this file.
+app.use('/api/*', requireNonForgeableWrite());
 
 // AECI-101 — the root app gets the same `errorHandler()` as the Phase 2.8
 // sub-router, so the legacy routes below and the `*` fall-throughs emit the
@@ -461,6 +575,12 @@ phase28.get('/api/products/:slug/integrations/:otherSlug', createProductPairHand
 // Lazy and browser-fetched on demand, never by SSR: history is the gateable depth,
 // so it must not land in the pair page's shared edge-cache entry.
 phase28.get('/api/products/:slug/integrations/:otherSlug/timeline', createPairTimelineHandler());
+// AECI-341 / AECI-1829 / AECI-1830: the empty pair page's alternatives (moving, closest
+// matches). SSR fetches it for an empty pair only; it reads no visitor and no plan.
+phase28.get(
+  '/api/products/:slug/integrations/:otherSlug/alternatives',
+  createPairAlternativesHandler(),
+);
 
 phase28.get('/api/vendors', createVendorsListHandler());
 phase28.get('/api/vendors/:slug', createVendorDetailHandler());
@@ -472,7 +592,9 @@ phase28.get('/api/vendors/:slug', createVendorDetailHandler());
 phase28.get('/api/slug-redirects', createSlugRedirectsListHandler());
 phase28.get('/api/slug-redirects/:entity/:fromSlug', createSlugRedirectResolveHandler());
 
-phase28.get('/api/integrations', createIntegrationsListHandler());
+// AECI-2394 retired the unfiltered list `GET /api/integrations` (ruled 2026-12-07). It
+// read the whole delivered tier per call and nothing first-party called it. The bare
+// path falls to the `/api/*` catch-all 404 below.
 phase28.get('/api/integrations/:id', createIntegrationDetailHandler());
 
 phase28.get('/api/categories', createTaxonomyListHandler('categories'));
@@ -549,6 +671,20 @@ phase28.post(
   '/api/requests/confirm',
   rateLimit('token', { by: 'ip' }),
   createConfirmRequestHandler(),
+);
+// AECI-2428: the claim offer page (`/claims/offer`). `peek` answers what the page shows
+// and stamps the open; `start` is the button. POSTs, so the token never sits in an API
+// URL, and both stamp, so both carry the `token` bucket keyed by IP, as the confirm does.
+// They are not under `/api/requests/`, so zone Rule A does not cap them.
+phase28.post(
+  '/api/claim-offers/peek',
+  rateLimit('token', { by: 'ip' }),
+  createClaimOfferPeekHandler('peek'),
+);
+phase28.post(
+  '/api/claim-offers/start',
+  rateLimit('token', { by: 'ip' }),
+  createClaimOfferPeekHandler('start'),
 );
 // AECI-1368: which company a claim would land on and whether it has an owner seat
 // (`{ vendor_id, has_seats }`), so the claim form can show the routed disclosure
@@ -765,6 +901,117 @@ authAccount.post(
 // reason an erasure fails. The accepted cost is that a hammering loop reaches the
 // GoTrue seam and a `reviews`-touching batch; the control is `requireAuth()`.
 authAccount.delete('/api/account', requireAuth(), createDeleteAccountHandler());
+// AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §4). The owner is the session and nothing
+// else. Every route: the release switch `requireMyStackEnabled()` (404 unless
+// `MY_STACK_ENABLED` is "true"), then `requireAuth()`, then on writes only
+// `rateLimit('write')`. AECI-2474 put the switch first: it reads only the env, so
+// answering before the guard reveals nothing and grants nothing, and off, a signed-out
+// probe gets the catch-all's own 404, not a 401 that names a real route.
+// The reads are never limited (`docs/waf-rate-limits.md` §6). Every response is
+// `private, no-store`.
+authAccount.get(
+  '/api/account/stack',
+  requireMyStackEnabled(),
+  requireAuth(),
+  createGetMyStackHandler(),
+);
+authAccount.get(
+  '/api/account/stack/export',
+  requireMyStackEnabled(),
+  requireAuth(),
+  createExportMyStackHandler(),
+);
+// AECI-2217: the match set and the "Works with my stack" filter (§13). Reads: never
+// limited, uncached, `private, no-store`.
+authAccount.get(
+  '/api/account/stack/matches',
+  requireMyStackEnabled(),
+  requireAuth(),
+  createStackMatchesHandler(),
+);
+authAccount.get(
+  '/api/account/stack/products',
+  requireMyStackEnabled(),
+  requireAuth(),
+  createStackProductsHandler(),
+);
+// AECI-2219: the sidebar's counts while the filter is on. A read, as above.
+authAccount.get(
+  '/api/account/stack/products/facets',
+  requireMyStackEnabled(),
+  requireAuth(),
+  createStackProductFacetsHandler(),
+);
+authAccount.delete(
+  '/api/account/stack',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createDeleteMyStackHandler(),
+);
+authAccount.post(
+  '/api/account/stack/items',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createAddStackItemHandler(),
+);
+authAccount.patch(
+  '/api/account/stack/items/:itemId',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createMoveStackItemHandler(),
+);
+authAccount.delete(
+  '/api/account/stack/items/:itemId',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createRemoveStackItemHandler(),
+);
+authAccount.post(
+  '/api/account/stack/groups',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createCreateStackGroupHandler(),
+);
+authAccount.put(
+  '/api/account/stack/groups/order',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createReorderStackGroupsHandler(),
+);
+authAccount.patch(
+  '/api/account/stack/groups/:groupId',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createRenameStackGroupHandler(),
+);
+authAccount.delete(
+  '/api/account/stack/groups/:groupId',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createDeleteStackGroupHandler(),
+);
+authAccount.post(
+  '/api/account/stack/notice-seen',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createMarkStackNoticeSeenHandler(),
+);
+authAccount.patch(
+  '/api/account/stack/settings',
+  requireMyStackEnabled(),
+  requireAuth(),
+  rateLimit('write'),
+  createUpdateStackSettingsHandler(),
+);
 app.route('/', authAccount);
 
 // AECI-1208 arrival beacon. `requireAuth()` then `rateLimit('write')`, the write
@@ -799,6 +1046,8 @@ app.route('/', authActivity);
 //     `ADMIN_PANEL_SPEC.md` §9 item 7 forbids visitor-to-account correlation.
 const authAdmin = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
 authAdmin.onError(errorHandler());
+// Every admin write passes the root app's cross-site guard first (AECI-2361,
+// `AUTH_AND_RLS.md` §4.6). `admin-write-origin.registration.spec.ts` sweeps them.
 authAdmin.get('/api/admin/summary', requireAdmin(), createAdminSummaryHandler());
 authAdmin.get('/api/admin/reviews', requireAdmin(), createAdminReviewsListHandler());
 // AECI-1643: approve, reject, or remove a published review. The write is
@@ -813,16 +1062,20 @@ authAdmin.get('/api/admin/requests', requireAdmin(), createAdminRequestsListHand
 // Phase 6.6 / AECI-213: wire the real site → Linear sync (issue transition +
 // comment + site-originated `workflow_transition`) into the resolve/reject seam.
 // `pushRequestResolutionToLinear` is a silent no-op without `LINEAR_API_KEY`.
+// AECI-1950: a decision write, so `rateLimit('write')` after the guard, like every
+// other admin decision route (`docs/waf-rate-limits.md` §6.2).
 authAdmin.patch(
   '/api/admin/requests/:id',
   requireAdmin(),
+  rateLimit('write'),
   createModerateRequestHandler(getDb, pushRequestResolutionToLinear),
 );
 // AECI-1705 removed the listing request queue (`GET` and `PATCH
 // /api/admin/listing-requests`). The `listing-request-alert` email is the record.
 // AECI-1377 (§4.7.6): the product request queue on /admin/requests. A decision is
 // one batch with a race sentinel, its audit row and the vendor's portal row; the
-// decision email goes after commit. No limiter, like the requests PATCH above.
+// decision email goes after commit. The PATCH is limited like the requests PATCH
+// above (AECI-1950); the GET is a read and never is.
 authAdmin.get(
   '/api/admin/product-requests',
   requireAdmin(),
@@ -831,6 +1084,7 @@ authAdmin.get(
 authAdmin.patch(
   '/api/admin/product-requests/:id',
   requireAdmin(),
+  rateLimit('write'),
   createDecideProductRequestHandler(),
 );
 // AECI-1373 (E4.4, ADMIN_PANEL_SPEC.md §5.17): early-unassign requests, the fourth
@@ -860,19 +1114,30 @@ authAdmin.get('/api/admin/claims/:id/audit', requireAdmin(), createAdminClaimAud
 // no audit row, no `rateLimit()`. `entity_id` without `entity_type` and a lone
 // `actor_type` are 400s, because neither shape can start from an index.
 authAdmin.get('/api/admin/audit', requireAdmin(), createAdminAuditLogHandler());
+// AECI-2353: the data vocabulary, for the data list correction. A read: no rate limit.
+authAdmin.get('/api/admin/data-objects', requireAdmin(), createAdminListDataObjectsHandler());
 // Stage 2 / AECI-739: the operator note (§5.2 step 6) — a sub-resource, not a third
 // `ModerateClaimSchema.action`, because a note changes no status and is writable at
-// all four of them. One `db.batch` carrying the UPDATE + its audit row.
-authAdmin.patch('/api/admin/claims/:id/notes', requireAdmin(), createSaveClaimNotesHandler());
+// all four of them. One `db.batch` carrying the UPDATE + its audit row. A write, so
+// `rateLimit('write')` after the guard (AECI-1950).
+authAdmin.patch(
+  '/api/admin/claims/:id/notes',
+  requireAdmin(),
+  rateLimit('write'),
+  createSaveClaimNotesHandler(),
+);
 // Stage 2 / AECI-519: the claim → verified-account grant. `resolveClaimantIdentity`
 // reports `unavailable` (→503) wherever `SUPABASE_SERVICE_ROLE_KEY` is absent, which
 // is local dev (CI pushes it on staging, demo and production).
 // AECI-528 injects the real claim-decision email sender (`sendClaimDecisionEmail`,
 // `lib/email.ts`) into the post-commit seam; it fail-opens to `'skipped'` without
 // `RESEND_API_KEY`/`EMAIL_FROM`.
+// AECI-1950: a decision write, so `rateLimit('write')` after the guard. Since
+// AECI-1947 both `/admin/claims` and `/admin/claims/:id` call it.
 authAdmin.patch(
   '/api/admin/claims/:id',
   requireAdmin(),
+  rateLimit('write'),
   createModerateClaimHandler(
     getDb,
     resolveClaimantIdentity,
@@ -1014,6 +1279,45 @@ authAdmin.patch(
   rateLimit('write'),
   createUpdateAdminLogoHandler('product'),
 );
+// AECI-2036: set or clear a connector's kind, Integration platform or Sync Service
+// (`STAGE_1_5_SPEC.md` §13.13). A write, so `rateLimit('write')` after the guard.
+authAdmin.patch(
+  '/api/admin/products/:id/connector-kind',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminSetConnectorKindHandler(),
+);
+// AECI-2343: set or clear the platform a product is a module of (`STAGE_1_5_SPEC.md`
+// §14.7a). A write, so `rateLimit('write')` after the guard.
+authAdmin.put(
+  '/api/admin/products/:id/module-of',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminSetModuleOfHandler(),
+);
+// AECI-2046: a Sync Service's three curated facts (frequency, support, setup), for its
+// "What it syncs" block (`STAGE_1_5_SPEC.md` §13.13). A write: `rateLimit('write')`.
+authAdmin.patch(
+  '/api/admin/products/:id/sync-facts',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminSetSyncFactsHandler(),
+);
+// AECI-2045: every pair a connector product delivers, in both tables, without a
+// catalogue row. A read: no `rateLimit()`.
+authAdmin.get(
+  '/api/admin/products/:id/delivered-pairs',
+  requireAdmin(),
+  createAdminDeliveredPairsHandler(),
+);
+// AECI-2045: set or change the owner of a connector-delivered pair (the fortieth §2
+// exception, a MODERATION write). The `owner` contest accept's writer.
+authAdmin.put(
+  '/api/admin/integrations/:id/owner',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminSetIntegrationOwnerHandler(),
+);
 // Stage 2 / AECI-652: the admin vendor surface (§5.6). The literal sub-paths are
 // unambiguous against the bare `/:id`: Hono's trie separates them by segment count.
 authAdmin.get('/api/admin/vendors', requireAdmin(), createAdminVendorsListHandler());
@@ -1064,6 +1368,27 @@ authAdmin.get(
   requireAdmin(),
   createAdminVendorFieldOverridesHandler(),
 );
+// AECI-2139: AECi corrects one data flow on a claimed Sync Service pair, and lifts it
+// (STAGE_2_ATTESTATIONS_SPEC.md §14.10). Writes are rate-limited after the guard; the
+// two reads are not.
+authAdmin.post(
+  '/api/admin/flows/:claimId/correction',
+  requireAdmin(),
+  rateLimit('write'),
+  createCorrectFlowHandler(),
+);
+authAdmin.post(
+  '/api/admin/flow-corrections/:id/lift',
+  requireAdmin(),
+  rateLimit('write'),
+  createLiftFlowCorrectionHandler(),
+);
+authAdmin.get('/api/admin/flows', requireAdmin(), createAdminFlowsHandler());
+authAdmin.get(
+  '/api/admin/vendors/:id/flow-corrections',
+  requireAdmin(),
+  createAdminVendorFlowCorrectionsHandler(),
+);
 // AECI-1238: the admin value hide ("under review"), its restore and its status reply
 // (STAGE_2_VENDOR_PORTAL_SPEC.md §11d.7). Writes are rate-limited after the guard; the
 // per-vendor list is a read.
@@ -1096,11 +1421,61 @@ authAdmin.post(
   rateLimit('write'),
   createAdminRetireIntegrationHandler(),
 );
+// AECI-2042: endpoint vetoes on Sync Service pairs (the lift, with a required note) and
+// the existence and data flow reports AECi decides. Reads are not rate-limited.
+authAdmin.get('/api/admin/vetoes', requireAdmin(), createAdminListVetoesHandler());
+authAdmin.post(
+  '/api/admin/vetoes/:id/lift',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminLiftVetoHandler(),
+);
+// AECI-2192 (ruling 66): AECi accepts or declines a Sync Service's objection to a removal.
+authAdmin.patch(
+  '/api/admin/veto-objections/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminDecideVetoObjectionHandler(),
+);
+authAdmin.get('/api/admin/pair-contests', requireAdmin(), createAdminListPairContestsHandler());
+authAdmin.patch(
+  '/api/admin/pair-contests/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminDecidePairContestHandler(),
+);
+authAdmin.patch(
+  '/api/admin/pair-contests/:id/protest',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminDecidePairProtestHandler(),
+);
 authAdmin.post(
   '/api/admin/integrations/:id/restore',
   requireAdmin(),
   rateLimit('write'),
   createAdminRestoreIntegrationHandler(),
+);
+// AECI-2452 (STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.9): the AECi move of a row promote
+// refuses, and the move request queue on /admin/requests. Writes are rate-limited after
+// the guard; the two reads are not.
+authAdmin.get(
+  '/api/admin/integrations/:id/move-check',
+  requireAdmin(),
+  createAdminMoveCheckHandler(),
+);
+authAdmin.post(
+  '/api/admin/integrations/:id/move',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminMoveIntegrationHandler(),
+);
+authAdmin.get('/api/admin/move-requests', requireAdmin(), createAdminMoveRequestsListHandler());
+authAdmin.patch(
+  '/api/admin/move-requests/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createDecideMoveRequestHandler(),
 );
 // AECI-1238: the listing hide and restore (STAGE_2_VENDOR_PORTAL_SPEC.md §11d.6). A
 // MODERATION write on a company or product listing. Writes only, each rate-limited
@@ -1137,6 +1512,40 @@ authAdmin.post(
   requireAdmin(),
   rateLimit('write'),
   createProvisionSeatHandler(),
+);
+// AECI-2428: claim offers, a pre-approved claim link for one address
+// (`routes/claim-offers.ts`). The list is a read, so no `rateLimit()`. The create and
+// the cancel are writes, so `rateLimit('write')` after the guard.
+authAdmin.get(
+  '/api/admin/vendors/:id/claim-offers',
+  requireAdmin(),
+  createAdminClaimOffersListHandler(),
+);
+authAdmin.post(
+  '/api/admin/vendors/:id/claim-offers',
+  requireAdmin(),
+  rateLimit('write'),
+  createCreateClaimOfferHandler(),
+);
+authAdmin.patch(
+  '/api/admin/claim-offers/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createUpdateClaimOfferHandler(),
+);
+// AECI-2428, Chris's outreach rule 2: record a reply opt-out (it cancels the live
+// offer it answers), and erase an address's claim offers and opt-out on request.
+authAdmin.post(
+  '/api/admin/email-opt-outs',
+  requireAdmin(),
+  rateLimit('write'),
+  createEmailOptOutHandler(),
+);
+authAdmin.post(
+  '/api/admin/claim-offers/erase',
+  requireAdmin(),
+  rateLimit('write'),
+  createEraseClaimInvitationDataHandler(),
 );
 // AECI-1370 (E4.1): grant N complimentary or invoice licenses on the vendor's billing
 // account, through `grantLicensesStatements` (`lib/license.ts`). Idempotent on the
@@ -1232,19 +1641,35 @@ authAdmin.delete(
 // seat revoke stays on the vendor roster where the blast radius is visible.
 // Literal segment before the bare `/:id`, matching the vendors block.
 authAdmin.get('/api/admin/users', requireAdmin(), createAdminUsersListHandler());
+// A read with a body (AECI-2423): a search can be an email address, so it rides the
+// JSON body, never the URL. Registered before `/:id` only for readability: the
+// methods differ, so the two never compete.
+authAdmin.post('/api/admin/users/search', requireAdmin(), createAdminUsersListHandler());
 authAdmin.get('/api/admin/users/:id', requireAdmin(), createAdminUserDetailHandler());
 // AECI-693: the person's audit trail. A read, so no rate limit.
 authAdmin.get('/api/admin/users/:id/audit', requireAdmin(), createAdminUserAuditHandler());
+// AECI-2356: the operator erasure of a banned account, at the person's emailed
+// request. It runs the `DELETE /api/account` erasure (`runAccountErasure`). Unlike
+// that route it is rate-limited: the caller is an admin acting on someone else, so
+// the AECI-773 carve-out does not apply. The limiter sits after the guard.
+authAdmin.post(
+  '/api/admin/users/:id/erase',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminEraseUserHandler(),
+);
 // AECI-720: the per-iPaaS management cutoff. Flips `connector_catalogs.managed_by`,
 // which freezes the review lane for that catalogue: `POST /api/promote/connector-catalog`
 // then refuses every page for it with `CATALOG_VENDOR_MANAGED`. Audit-only, no
 // `workflow_instances` row (that CHECK is closed, §1.2) and NO cache purge: only the
 // uncacheable /admin surface reads `connector_catalogs`. The flag is reversible; what is
 // one-way is the DATA direction, which the promote refusal delivers. Grants no seat
-// (`STAGE_2_SPEC.md` §8.9(2)/(3)).
+// (`STAGE_2_SPEC.md` §8.9(2)/(3)). A write, so `rateLimit('write')` after the guard
+// (AECI-1950).
 authAdmin.patch(
   '/api/admin/connector-catalogs/:id',
   requireAdmin(),
+  rateLimit('write'),
   createSetConnectorCatalogManagementHandler(),
 );
 // AECI-722: the connector admin surface (§5.9), five GETs over the connector tables.
@@ -1281,9 +1706,11 @@ authAdmin.get(
 // the exact complement of the promote refusal, so the sync and this route never write
 // the same row. Audit row in the same batch (filed under the catalogue), purge of the
 // reach line's `product:*` tags post-commit. The seat holder's twin is on `authVendor`.
+// A write, so `rateLimit('write')` after the guard (AECI-1950).
 authAdmin.patch(
   '/api/admin/connector-stub-mappings/:id',
   requireAdmin(),
+  rateLimit('write'),
   createAdminUpdateConnectorStubMappingHandler(),
 );
 // Admin panel reads (AECI-574 onward). Pure reads: no audit row, no `rateLimit()`.
@@ -1297,11 +1724,10 @@ authAdmin.get('/api/admin/audience', requireAdmin(), createAdminAudienceHandler(
 authAdmin.get('/api/admin/feedback', requireAdmin(), createAdminFeedbackHandler());
 authAdmin.get('/api/admin/subscribers', requireAdmin(), createAdminSubscribersHandler());
 
-// §5.11 / AECI-946 — the Google re-crawl worklist. The GET is a plain admin read;
-// the DELETE is the Done button and carries NO `rateLimit()`, matching every other
-// `requireAdmin()` write (`waf-rate-limits.md` §6.2: hand-granted role, no
-// anonymous path, and every write audits in-batch — a limiter would only risk
-// 429-ing the burst this screen exists to support).
+// §5.11 / AECI-946 — the Google re-crawl worklist. The GET is a plain admin read.
+// The DELETE is the Done button. Since AECI-1950 it carries `rateLimit('write')` after
+// the guard, like every other admin write (`waf-rate-limits.md` §6.2). The bucket is 30
+// per 60 s per admin, well above one operator working down the list.
 authAdmin.get('/api/admin/reindex', requireAdmin(), createAdminReindexListHandler());
 // AECI-1188 — the submission history. A read: no audit row, no `rateLimit()`. The
 // literal path never meets `/:id`, which is registered for DELETE only.
@@ -1310,7 +1736,17 @@ authAdmin.get(
   requireAdmin(),
   createAdminReindexSubmissionsHandler(),
 );
-authAdmin.delete('/api/admin/reindex/:id', requireAdmin(), createClearReindexRowHandler());
+authAdmin.delete(
+  '/api/admin/reindex/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createClearReindexRowHandler(),
+);
+// §5.24 / AECI-818, AECI-823 — the search console, Panels 1 to 3. Three READS: no
+// audit row, no `rateLimit()` (ADR 0026, reads are never limited).
+authAdmin.get('/api/admin/seo/queue', requireAdmin(), createAdminSeoQueueHandler());
+authAdmin.get('/api/admin/seo/trend', requireAdmin(), createAdminSeoTrendHandler());
+authAdmin.get('/api/admin/seo/funnel', requireAdmin(), createAdminSeoFunnelHandler());
 // §5.14 / AECI-1223 — the email screen. Three READS over `notification_sends` and
 // `notification_delivery_events`; no audit row, no `rateLimit()` (reads are never
 // limited). The address search is a POST so the address rides the body and never a
@@ -1517,6 +1953,21 @@ authVendor.get(
   requireVendor(),
   createListVendorProductConnectorsHandler(),
 );
+// AECI-2345 (`STAGE_1_5_SPEC.md` §14.7b): a module's "Through {platform}" lane, the rows
+// a direct row hid, and the preview of a staged data list. A read: ownership-checked,
+// never rate-limited, outside the `/api/vendor/updates` cursor.
+authVendor.get(
+  '/api/vendor/products/:id/shared-integrations',
+  requireVendor(),
+  createVendorSharedIntegrationsHandler(),
+);
+// AECI-2045: on a Sync Service product, the pairs delivered through it that another
+// company owns or nobody owns, for the "record us as the owner" request. A read.
+authVendor.get(
+  '/api/vendor/products/:id/delivered-pairs',
+  requireVendor(),
+  createListVendorDeliveredPairsHandler(),
+);
 // AECI-1083 / `STAGE_2_SPEC.md` §8.9(1): the connector seat's own catalogue, the read
 // behind the portal's Catalogue tab. Ownership (404) then `connector` role (404) in
 // the handler; no capability, no entitlement read, and no `rateLimit()` (a read).
@@ -1586,6 +2037,13 @@ authVendor.get(
   requireVendor(),
   createPossibleDuplicatesHandler(),
 );
+// AECI-2447 (§4.9.6): the move's pre-check read. The status check the move write
+// shares (`lib/integration-move.ts`). A read: `requireVendor()` only, never a limiter.
+authVendor.get(
+  '/api/vendor/integrations/:id/move-check',
+  requireVendor(),
+  createIntegrationMoveCheckHandler(),
+);
 // AECI-1011 / ADR 0035 decision 7: a vendor CREATES an integration on one of its own
 // products. A SEAT IS THE WHOLE GATE (decision 15): no `requireCapability`. The
 // endpoint checks (own product 404, promoted counterpart 404) are in the handler. The
@@ -1596,6 +2054,82 @@ authVendor.post(
   requireVendor(),
   rateLimit('write'),
   createCreateVendorIntegrationHandler(),
+);
+// AECI-2040 (rulings 7 and 11 on AECI-2035): a Sync Service adds a pair it delivers,
+// between any two listed products, owned or not. A sibling of the create above, which
+// stays closed on connector-delivered rows for every other connector (ruling 1 of
+// 2026-09-23). A SEAT IS THE WHOLE GATE. Gate order: `requireVendor()` →
+// `rateLimit('write')` → connector is the caller's Sync Service → endpoints listed →
+// not on record, the last three inside the handler (`lib/sync-service-pair-create.ts`).
+authVendor.post(
+  '/api/vendor/sync-service-pairs',
+  requireVendor(),
+  rateLimit('write'),
+  createCreateSyncServicePairHandler(),
+);
+// AECI-2042 (rulings 8 to 10 on AECI-2035, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e): an
+// endpoint vendor's rights on a pair a Sync Service delivers. A SEAT IS THE WHOLE GATE.
+// Gate order on every write: `requireVendor()` → `rateLimit('write')` → in the handler,
+// an endpoint of the pair (else 404) → the connector is a Sync Service (else 403) → not
+// the owner (else 403). The two reads are never rate-limited.
+authVendor.post(
+  '/api/vendor/integrations/:id/veto',
+  requireVendor(),
+  rateLimit('write'),
+  createFileVetoHandler(),
+);
+authVendor.post(
+  '/api/vendor/vetoes/:id/withdraw',
+  requireVendor(),
+  rateLimit('write'),
+  createWithdrawVetoHandler(),
+);
+authVendor.get('/api/vendor/vetoes', requireVendor(), createListVendorVetoesHandler());
+// AECI-2192 (ruling 66): the Sync Service objects to a removal, on three grounds only.
+// The gate is the owner's list predicate (`vetoesOwnedByWhere`), not the endpoint gate.
+authVendor.post(
+  '/api/vendor/vetoes/:id/objections',
+  requireVendor(),
+  rateLimit('write'),
+  createFileVetoObjectionHandler(),
+);
+authVendor.post(
+  '/api/vendor/integrations/:id/pair-contests',
+  requireVendor(),
+  rateLimit('write'),
+  createSubmitPairContestHandler(),
+);
+authVendor.get('/api/vendor/pair-contests', requireVendor(), createListVendorPairContestsHandler());
+authVendor.post(
+  '/api/vendor/pair-contests/:id/withdraw',
+  requireVendor(),
+  rateLimit('write'),
+  createWithdrawPairContestHandler(),
+);
+authVendor.post(
+  '/api/vendor/pair-contests/:id/decision',
+  requireVendor(),
+  rateLimit('write'),
+  createDecidePairContestHandler(),
+);
+authVendor.post(
+  '/api/vendor/pair-contests/:id/protest',
+  requireVendor(),
+  rateLimit('write'),
+  createFilePairProtestHandler(),
+);
+authVendor.post(
+  '/api/vendor/pair-contests/:id/protest/withdraw',
+  requireVendor(),
+  rateLimit('write'),
+  createWithdrawPairProtestHandler(),
+);
+// AECI-2110 (§11e.5): the owner's one reply to a protest on a data flow report.
+authVendor.post(
+  '/api/vendor/pair-contests/:id/protest/reply',
+  requireVendor(),
+  rateLimit('write'),
+  createReplyPairProtestHandler(),
 );
 // AECI-1377 (§4.7.6): ask AECi to add the other product of an integration. A seat is
 // the whole gate, as for the create above. Under /api/vendor/*, not /api/requests/*:
@@ -1811,6 +2345,68 @@ authVendor.post(
   requireVendor(),
   rateLimit('write'),
   createRestoreIntegrationHandler(),
+);
+// AECI-2448 (§4.9.7): the owner moves its integration to another product, on either
+// table. Same gates as the retire above: `requireVendor()` → `rateLimit('write')` → the
+// status check inside the handler (`lib/integration-move.ts`), shared with the
+// pre-check read. A seat is the whole gate.
+authVendor.post(
+  '/api/vendor/integrations/:id/move',
+  requireVendor(),
+  rateLimit('write'),
+  createMoveIntegrationHandler(),
+);
+// AECI-2449 (§4.9.8): the request to AECi for a move the caller cannot make, its
+// withdraw, and the vendor's own list for Messages. Each write: `requireVendor()` →
+// `rateLimit('write')` → the status check in the handler. The list is a read.
+authVendor.post(
+  '/api/vendor/integrations/:id/move-requests',
+  requireVendor(),
+  rateLimit('write'),
+  createSubmitMoveRequestHandler(),
+);
+authVendor.post(
+  '/api/vendor/move-requests/:id/withdraw',
+  requireVendor(),
+  rateLimit('write'),
+  createWithdrawMoveRequestHandler(),
+);
+authVendor.get('/api/vendor/move-requests', requireVendor(), createListVendorMoveRequestsHandler());
+// AECI-2039: the owner of a claimed Sync Service pair maintains its data flows
+// (`routes/vendor-owner-flows.ts`). A SEAT IS THE WHOLE GATE, on any plan (AECI-2038).
+// Gate order: `requireVendor()` → `rateLimit('write')` → owner → Sync Service →
+// claimed → live, the last four inside the handler (`lib/owner-flows.ts`).
+authVendor.post(
+  '/api/vendor/owned-integrations/:id/flows',
+  requireVendor(),
+  rateLimit('write'),
+  createAddOwnerFlowHandler(),
+);
+authVendor.put(
+  '/api/vendor/owned-flows/:claimId/answer',
+  requireVendor(),
+  rateLimit('write'),
+  createSetOwnerFlowAnswerHandler(),
+);
+authVendor.delete(
+  '/api/vendor/owned-flows/:claimId/answer',
+  requireVendor(),
+  rateLimit('write'),
+  createClearOwnerFlowAnswerHandler(),
+);
+authVendor.patch(
+  '/api/vendor/owned-flows/:claimId',
+  requireVendor(),
+  rateLimit('write'),
+  createChangeOwnerFlowHandler(),
+);
+// AECI-2213: one data type's history on an owned row. A READ, so no `rateLimit`
+// (reads are never rate-limited, ADR 0026). The gate runs with `{ read: true }`: owner
+// → Sync Service, and an unclaimed or retired row may read its history.
+authVendor.get(
+  '/api/vendor/owned-integrations/:id/flows/history',
+  requireVendor(),
+  createOwnerFlowHistoryHandler(),
 );
 // AECI-1006 / ADR 0035: the claimed owner edits the integration's standard fields
 // (the eleven contestable content fields), on an `integrations` row or, since
@@ -2096,11 +2692,56 @@ app.all('*', () => {
 // per env in `wrangler.jsonc` (staging, demo and production). The cron
 // `scheduled` handler enqueues a job or runs it inline, and the `queue` consumer
 // runs queued ones (ADR 0013, `src/scheduled.ts`).
+// AECI-2259 (ADR 0060): two URL-only public reads go through the cached `CachedReads`
+// entrypoint below, with caller headers stripped (`lib/api-cache.ts`). Every entry point
+// wraps `CACHE_PURGE_QUEUE` so a page purge first purges the API cache by its tags.
 export default {
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
-  scheduled,
-  queue,
+  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
+    const purger = apiCachePurgerFrom(ctx);
+    const wrapped = withApiCachePurge(env, purger);
+    const route = cacheableReadRoute(request);
+    const cached = (ctx as { exports?: { CachedReads?: Fetcher } }).exports?.CachedReads;
+    if (route && cached) {
+      submitCount(ctx, env, request, 'aeci.api_cache.request', 1, [`route:${route}`]);
+      return cached.fetch(forCachedEntrypoint(request));
+    }
+    return app.fetch(request, wrapped, ctx);
+  },
+  scheduled: ((controller, env, ctx) =>
+    scheduled(
+      controller,
+      withApiCachePurge(env, apiCachePurgerFrom(ctx)),
+      ctx,
+    )) as typeof scheduled,
+  queue: ((batch, env, ctx) =>
+    queue(batch, withApiCachePurge(env, apiCachePurgerFrom(ctx)), ctx)) as typeof queue,
 };
+
+/**
+ * The cached read entrypoint (AECI-2259, ADR 0060). Workers Cache sits in front of it on
+ * the tiers whose `exports` block enables it (staging, demo and production), so it
+ * runs only on a miss. It serves the same Hono `app`, then makes a 200 storable
+ * (`cacheableResponse`). `purgeCache` is the RPC the purge wrapper calls: the cache is
+ * entrypoint-scoped, so the purge must run here, as `Renderer.purgeCache` does on the SSR
+ * Worker. With no cache on the tier (`this.ctx.cache` absent) it returns null.
+ */
+export class CachedReads extends WorkerEntrypoint<Env> {
+  override async fetch(request: Request): Promise<Response> {
+    const route = cacheableReadRoute(request);
+    if (route) {
+      submitCount(this.ctx, this.env, request, 'aeci.api_cache.miss', 1, [`route:${route}`]);
+    }
+    const env = withApiCachePurge(this.env, apiCachePurgerFrom(this.ctx));
+    const response = await app.fetch(request, env, this.ctx);
+    return route ? cacheableResponse(response, new URL(request.url)) : response;
+  }
+
+  purgeCache(options: { tags?: string[]; purgeEverything?: boolean }): Promise<unknown> {
+    const cache = (this.ctx as { cache?: { purge(o: unknown): Promise<unknown> } }).cache;
+    if (!cache) return Promise.resolve(null);
+    return cache.purge(options);
+  }
+}
 
 // The promote ingest Workflow (AECI-563 / ADR 0021). Wrangler resolves a Workflow's
 // `class_name` off the Worker's MAIN module, so the class must be re-exported here —

@@ -77,4 +77,74 @@ describe('requireAccess', () => {
     })({ 'Cf-Access-Jwt-Assertion': 'anything' });
     expect(res.status).toBe(403);
   });
+
+  describe('non-GET requests must be same-origin JSON (AECI-2422)', () => {
+    function postApp() {
+      const app = new Hono<{ Bindings: Env; Variables: AccessVariables }>();
+      app.use('*', requireAccess());
+      app.post('/guarded', (c) => c.json({ operator: c.get('operator') }));
+      return (headers: Record<string, string>) =>
+        app.request(
+          'https://tool.example.workers.dev/guarded',
+          { method: 'POST', headers, body: '{}' },
+          { TOOL_TOKEN: 'secret' } as Env,
+        );
+    }
+    const AUTH = { Authorization: 'Bearer secret' };
+    const JSON_TYPE = { 'content-type': 'application/json' };
+
+    it('accepts a same-origin JSON post', async () => {
+      const res = await postApp()({
+        ...AUTH,
+        ...JSON_TYPE,
+        Origin: 'https://tool.example.workers.dev',
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it('accepts a JSON post with no Origin, as curl sends it', async () => {
+      const res = await postApp()({ ...AUTH, 'content-type': 'application/json; charset=utf-8' });
+      expect(res.status).toBe(200);
+    });
+
+    // Guards: a sibling Worker on the same workers.dev subdomain is the same
+    // site, so the browser sends the Access cookie with its POST.
+    it.each([
+      'https://evil.example.workers.dev',
+      'https://example.com',
+      'http://tool.example.workers.dev',
+      'null',
+    ])('rejects a post from origin %s, valid credential or not', async (origin) => {
+      const res = await postApp()({ ...AUTH, ...JSON_TYPE, Origin: origin });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        error: {
+          code: 'CROSS_SITE_REQUEST',
+          message: "Requests must come from this tool's own page",
+        },
+      });
+    });
+
+    // Guards: the body types a cross-site HTML form can send without a preflight.
+    it.each([undefined, 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data'])(
+      'rejects content-type %s with 415',
+      async (type) => {
+        const headers: Record<string, string> = { ...AUTH };
+        if (type) headers['content-type'] = type;
+        const res = await postApp()(headers);
+        expect(res.status).toBe(415);
+        expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+          'UNSUPPORTED_MEDIA_TYPE',
+        );
+      },
+    );
+
+    it('leaves GET alone, whatever the Origin', async () => {
+      const res = await appWith({ TOOL_TOKEN: 'secret' })({
+        ...AUTH,
+        Origin: 'https://evil.example.workers.dev',
+      });
+      expect(res.status).toBe(200);
+    });
+  });
 });

@@ -4,7 +4,7 @@
  * `BROWSER_EVIDENCE_ENABLED` is a committed web Worker var, and it is the switch:
  * `"true"` injects `window.__AECI_BROWSER_EVIDENCE__`, anything else ships the
  * report dark. All four tiers are `"true"`. Production turned on only once Privacy
- * Policy 1.1 was in force (AECI-1715), in the same PR that changed this expectation.
+ * Policy 1.2 was in force (AECI-1715), in the same PR that changed this expectation.
  */
 
 import { readFileSync } from 'node:fs';
@@ -37,7 +37,7 @@ describe('wrangler.jsonc BROWSER_EVIDENCE_ENABLED (AECI-1714)', () => {
     expect(config.env[tier]?.vars?.['BROWSER_EVIDENCE_ENABLED']).toBe('true');
   });
 
-  it('production has it on, now that Privacy Policy 1.1 is in force (AECI-1715)', () => {
+  it('production has it on, now that Privacy Policy 1.2 is in force (AECI-1715)', () => {
     expect(config.env['production']?.vars?.['BROWSER_EVIDENCE_ENABLED']).toBe('true');
   });
 

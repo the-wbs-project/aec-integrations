@@ -12,16 +12,16 @@ vi.mock('../server-posthog', () => ({
 }));
 
 import { logToPosthog, submitCount } from '../server-posthog';
-import { createCachePurgeQueueHandler } from './cache-purge-queue';
+import { createCachePurgeQueueHandler, purgeRetryDelaySeconds } from './cache-purge-queue';
 
 const env = { ENV: 'staging' } as unknown as WebEnv;
 const handler = createCachePurgeQueueHandler();
 
-function makeMessage(body: CachePurgeMessage) {
+function makeMessage(body: CachePurgeMessage, attempts = 1) {
   return {
     id: 'msg-1',
     timestamp: new Date(0),
-    attempts: 1,
+    attempts,
     body,
     ack: vi.fn(),
     retry: vi.fn(),
@@ -99,6 +99,7 @@ describe('createCachePurgeQueueHandler (WC-5 / AECI-319)', () => {
     await handler(makeBatch([msg]), env, ctx);
 
     expect(msg.retry).toHaveBeenCalledTimes(1);
+    expect(msg.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
     expect(msg.ack).not.toHaveBeenCalled();
     expect(submitCount).toHaveBeenCalledWith(ctx, env, expect.any(Request), 'aeci.cache.purge', 1, [
       'source:promote',
@@ -189,5 +190,63 @@ describe('createCachePurgeQueueHandler (WC-5 / AECI-319)', () => {
 
     expect(good.ack).toHaveBeenCalledTimes(1);
     expect(bad.retry).toHaveBeenCalledTimes(1);
+  });
+  // AECI-2053: one ctx.cache.purge() call takes at most 100 operations and is rejected
+  // whole above that. Production saw 64 such rejections at 101 to 149 tags.
+  describe('100-operation chunking and delayed retry (AECI-2053)', () => {
+    const tags = (n: number) => Array.from({ length: n }, (_, i) => `integration:pair-${i}`);
+
+    it('splits a 149-tag message into calls of 100 and 49, then acks once', async () => {
+      const purgeCache = vi.fn().mockResolvedValue({ success: true, errors: [] });
+      const ctx = makeCtx(purgeCache);
+      const msg = makeMessage({ tags: tags(149), source: 'promote' });
+
+      await handler(makeBatch([msg]), env, ctx);
+
+      expect(purgeCache).toHaveBeenCalledTimes(2);
+      expect(purgeCache.mock.calls[0]![0].tags).toHaveLength(100);
+      expect(purgeCache.mock.calls[1]![0].tags).toEqual(tags(149).slice(100));
+      expect(msg.ack).toHaveBeenCalledTimes(1);
+      expect(msg.retry).not.toHaveBeenCalled();
+      expect(submitCount).toHaveBeenCalledTimes(1);
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        env,
+        expect.any(Request),
+        'aeci.cache.purge',
+        1,
+        ['source:promote', 'outcome:ok'],
+      );
+    });
+
+    it('stops at the first failed chunk and retries the message with a delay', async () => {
+      const purgeCache = vi
+        .fn()
+        .mockResolvedValueOnce({
+          success: false,
+          errors: [{ code: 1101, message: 'rate limited' }],
+        })
+        .mockResolvedValue({ success: true, errors: [] });
+      const ctx = makeCtx(purgeCache);
+      const msg = makeMessage({ tags: tags(250), source: 'promote' }, 3);
+
+      await handler(makeBatch([msg]), env, ctx);
+
+      expect(purgeCache).toHaveBeenCalledTimes(1);
+      expect(msg.ack).not.toHaveBeenCalled();
+      expect(msg.retry).toHaveBeenCalledWith({ delaySeconds: 120 });
+      expect(logToPosthog).toHaveBeenCalledWith(
+        ctx,
+        env,
+        expect.any(Request),
+        expect.objectContaining({ message: 'aeci.cache.purge.failed', attempt: 3, chunk: '1/3' }),
+      );
+    });
+
+    it('backs off 30, 60, 120, 240 seconds, then holds at 300', () => {
+      expect([1, 2, 3, 4, 5, 6, 10].map(purgeRetryDelaySeconds)).toEqual([
+        30, 60, 120, 240, 300, 300, 300,
+      ]);
+    });
   });
 });

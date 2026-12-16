@@ -4,7 +4,8 @@
  * Read-only integrity checks over the D1 catalog, run from the 04:00 UTC cron
  * (`scheduled.ts`) and summarised in the email digest (`data-quality-email.ts`).
  * **Report-only** — no auto-remediation; the digest + the per-check Datadog gauge
- * are how humans triage (§23.1).
+ * are how humans triage (§23.1). One exception: on the cron, `review_mirror_drift`
+ * re-sends the vendors whose review copy is stale (AECI-1651, `resendDrifted`).
  *
  * Each check is a pure async fn over an injected surface (the Drizzle `Db`, plus
  * an injected `fetch` for the logo probe and an injected closure for the reused
@@ -63,13 +64,19 @@ import type { AlgoliaIndexDrift } from './algolia-drift';
 import type { AlgoliaLogoReader, LogoEntity } from './algolia-unclaimed-logo';
 import { ARRIVAL_CF_COVERAGE_MIN, readArrivalCfCoverage } from './arrival-coverage';
 import { businessWindowEnd } from './business-days';
+import { readRestoresDue } from './dmca-notices';
 import { fieldHideDues } from './field-hide-dues';
+import { hideMasksSql } from './field-hides';
 import { textAsc } from './collation';
 import { HOME_STATS_WATERMARK_KEYS } from './home-stats';
 import { ACCOUNT_DELETED_ACTION, VENDOR_DELETED_ACTION } from './legal-retention-prune';
 import { liveLicenseCountSql } from './license';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { mirrorSchemaVersion, OWNERSHIP_SYNC_TIMEOUT_MS } from './ownership-sync';
+import { listPendingRetractions } from './pair-contest-retractions';
+import { checkOutboundLinksDead, checkOutboundLinksUnverifiable } from './outbound-links';
+import { checkApiCacheDrift, type ApiCacheDriftDeps } from './api-cache-drift';
+import { findTaxonomyCountDrift } from './taxonomy-counts';
 import {
   and,
   asc,
@@ -113,6 +120,7 @@ import {
   vendors,
   vendorSuspensions,
   vendorTerminationRefunds,
+  syncServicePairVetoes,
 } from '../db/schema';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -194,11 +202,21 @@ export function browserEvidenceCaptureEnabled(env: Pick<Env, 'BROWSER_EVIDENCE_E
 
 export type DataQualitySeverity = 'error' | 'warn' | 'info';
 
+/** AECI-1951: the admin vendor page a sample line is about. */
+export function adminVendorPath(id: string, tab?: 'billing'): string {
+  return tab ? `/admin/vendors/${id}?tab=${tab}` : `/admin/vendors/${id}`;
+}
+
 /** The raw finding a single check returns (before id/label/severity are attached). */
 export interface CheckFinding {
   /** One human-readable line per offending row/group (full set; the orchestrator
    *  caps the digest sample). */
   lines: string[];
+  /**
+   * AECI-1951: the admin page each line is about, by index, or `null` where none exists.
+   * The System page links the sample to it. Absent when the check links nothing.
+   */
+  links?: (string | null)[];
   /** Optional context for the digest (e.g. "sampled 20 of 120 logos"). */
   note?: string;
   /** True when the check was deliberately not run (e.g. drift with no creds). */
@@ -218,6 +236,9 @@ export interface DataQualityCheckResult {
   count: number;
   /** Up to {@link SAMPLE_LIMIT} sample lines. */
   sample: string[];
+  /** AECI-1951: the admin page of each sample line, by index, or `null`. Absent when the
+   *  check links nothing, and on a result stored before the field existed. */
+  sample_links?: (string | null)[];
   note?: string;
   skipped?: boolean;
   /** Set when the check itself threw — distinct from a clean `count: 0`. */
@@ -243,6 +264,10 @@ export interface DataQualityDeps {
   /** Whether the tier captures the browser report (`browserEvidenceCaptureEnabled`,
    *  AECI-1715). Absent or false → `browser_evidence_coverage` is skipped. */
   browserEvidenceEnabled?: boolean;
+  /** The `api_cache_drift` wiring (AECI-2259): reads through the API cache and fresh.
+   *  `undefined` → that check is skipped. Only the nightly job builds it, from the
+   *  `CachedReads` loopback (`apiCacheDriftDepsFrom`). */
+  apiCacheDrift?: ApiCacheDriftDeps;
 }
 
 /**
@@ -258,7 +283,17 @@ export interface ReviewMirrorDriftDeps {
   buildRecord: (db: Db, vendorId: string) => Promise<{ recordHash: string } | null>;
   /** Injected in specs; production is the global `fetch`. */
   fetchImpl?: typeof fetch;
+  /**
+   * The repair (AECI-1651): re-send these vendors' records through the ownership-sync
+   * queue as `backfill`. Only the 04:00 cron wires it (`scheduled.ts`). The admin
+   * `?recompute=1` view leaves it unset, so a dashboard refresh sends nothing (ADR
+   * D8). `undefined` → the check only reports. Must not throw; a throw is swallowed.
+   */
+  resend?: (vendorIds: readonly string[]) => Promise<void>;
 }
+
+/** Vendor ids per ledger read in the repair. D1 caps a statement at 100 parameters. */
+const RESEND_LEDGER_CHUNK = 90;
 
 // ───────────────────────────── individual checks ─────────────────────────────
 // Each returns a CheckFinding so it unit-tests in isolation; the CHECKS registry
@@ -293,7 +328,12 @@ export async function checkProductsWithoutVendor(db: Db): Promise<CheckFinding> 
  */
 export async function checkProductLiveUnderHiddenVendor(db: Db): Promise<CheckFinding> {
   const rows = await db
-    .selectDistinct({ slug: products.slug, name: products.name, vendor: vendors.slug })
+    .selectDistinct({
+      slug: products.slug,
+      name: products.name,
+      vendor: vendors.slug,
+      vendorId: vendors.id,
+    })
     .from(products)
     .innerJoin(productVendors, eq(productVendors.productId, products.id))
     .innerJoin(vendors, eq(vendors.id, productVendors.vendorId))
@@ -317,6 +357,8 @@ export async function checkProductLiveUnderHiddenVendor(db: Db): Promise<CheckFi
       ...rows.map((r) => `${r.name} (${r.slug}) under hidden vendor ${r.vendor}`),
       ...orphans.map((r) => `${r.name} (${r.slug}) still hidden by a restored hide`),
     ],
+    // The hidden vendor's page, where Listing visibility restores it. An orphan has none.
+    links: [...rows.map((r) => adminVendorPath(r.vendorId)), ...orphans.map(() => null)],
   };
 }
 
@@ -337,10 +379,14 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
       entityId: fieldHides.entityId,
       field: fieldHides.field,
       receivedAt: fieldHides.receivedAt,
+      masks: sql<number>`${hideMasksSql()}`,
     })
     .from(fieldHides)
     .where(
       and(
+        // Every uncleared hide, including one a new value ended (AECI-2315). A new value
+        // is not a recorded decision: it stays on this list until an admin records what
+        // AECi decided (Restore, which closes it as `corrected`) or a status reply.
         isNull(fieldHides.clearedAt),
         // Exact actions and the hide's own entity, so the probe rides
         // `audit_log_entity_idx` instead of scanning the log.
@@ -354,14 +400,50 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
     )
     .orderBy(asc(fieldHides.receivedAt), asc(fieldHides.id));
   const nowMs = now.getTime();
+  const overdue = rows.filter((r) => nowMs >= Date.parse(fieldHideDues(r.receivedAt).decideDue));
   return {
-    lines: rows.flatMap((r) => {
+    lines: overdue.map((r) => {
       const due = fieldHideDues(r.receivedAt).decideDue;
-      return nowMs >= Date.parse(due)
-        ? [`${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}`]
-        : [];
+      const ended = r.masks ? '' : ' (the value has since changed: record the decision)';
+      return `${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}${ended}`;
     }),
+    // A company's hide is on its own page under Values under review. A product or
+    // integration hide names no vendor here, so it gets no link.
+    links: overdue.map((r) => (r.entityType === 'vendor' ? adminVendorPath(r.entityId) : null)),
   };
+}
+
+/**
+ * An accepted "not offered" report whose pair still has a live listing AECi holds, past
+ * its retract-by date (AECI-2270, `ADMIN_PANEL_SPEC.md` §5.12). The Listing Accuracy
+ * Policy promises the pair is off the public site within five business days of the
+ * accept, and promote owns an AECi-held row, so only a review-app retraction removes it.
+ * It reads `listPendingRetractions`, the list `/admin/contests` shows under "To retract
+ * in the review app", so the digest and the screen's "Overdue" chip agree. Severity
+ * `error`: a listing reported as not offered is still public and a promise is late. Not
+ * a seed obligation in practice: no seed writes a pair contest.
+ */
+export async function checkPairContestRetractionOverdue(db: Db, now: Date): Promise<CheckFinding> {
+  const nowMs = now.getTime();
+  const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+  const name = (p: { name: string } | null): string => p?.name ?? '(missing product)';
+  const lines = (await listPendingRetractions(db)).flatMap((r) => {
+    const dueMs = Date.parse(r.retract_by!);
+    // Strictly past, as the screen's "Overdue" chip (`retractOverdue`).
+    if (nowMs <= dueMs) return [];
+    const days = Math.max(1, Math.ceil((nowMs - dueMs) / DAY_MS));
+    const listings = (r.key_rows ?? [])
+      .filter((k) => k.held === 'aeci' && !k.retired)
+      .map((k) => `${k.anchor} ${k.id}`)
+      .join(', ');
+    return [
+      `${name(r.pair.connector)} between ${name(r.pair.product_a)} and ${name(r.pair.product_b)}: ` +
+        `${listings}, retract by ${nyDate.format(new Date(dueMs - 1))}, ` +
+        `${days} ${days === 1 ? 'day' : 'days'} overdue`,
+    ];
+  });
+  // Each row is listed under "To retract in the review app" on /admin/contests.
+  return { lines, links: lines.map(() => '/admin/contests') };
 }
 
 /**
@@ -448,7 +530,12 @@ export async function checkPromotionStatusInvariant(db: Db): Promise<CheckFindin
       .where(ne(products.promotionStatus, PROMOTED))
       .orderBy(textAsc(products.name)),
     db
-      .select({ slug: vendors.slug, name: vendors.companyName, status: vendors.promotionStatus })
+      .select({
+        id: vendors.id,
+        slug: vendors.slug,
+        name: vendors.companyName,
+        status: vendors.promotionStatus,
+      })
       .from(vendors)
       .where(ne(vendors.promotionStatus, PROMOTED))
       .orderBy(textAsc(vendors.companyName)),
@@ -458,6 +545,7 @@ export async function checkPromotionStatusInvariant(db: Db): Promise<CheckFindin
       ...badProducts.map((r) => `product "${r.name}" (${r.slug}) — ${r.status}`),
       ...badVendors.map((r) => `vendor "${r.name}" (${r.slug}) — ${r.status}`),
     ],
+    links: [...badProducts.map(() => null), ...badVendors.map((r) => adminVendorPath(r.id))],
   };
 }
 
@@ -465,11 +553,14 @@ export async function checkPromotionStatusInvariant(db: Db): Promise<CheckFindin
 export async function checkVendorsWithoutProducts(db: Db): Promise<CheckFinding> {
   const withProduct = db.select({ id: productVendors.vendorId }).from(productVendors);
   const rows = await db
-    .select({ slug: vendors.slug, name: vendors.companyName })
+    .select({ id: vendors.id, slug: vendors.slug, name: vendors.companyName })
     .from(vendors)
     .where(notInArray(vendors.id, withProduct))
     .orderBy(textAsc(vendors.companyName));
-  return { lines: rows.map((r) => `${r.name} (${r.slug})`) };
+  return {
+    lines: rows.map((r) => `${r.name} (${r.slug})`),
+    links: rows.map((r) => adminVendorPath(r.id)),
+  };
 }
 
 /** #5 — anonymized reviews (`reviewer_id IS NULL`) missing their `anonymized_at`
@@ -618,7 +709,9 @@ export async function checkDuplicatePageTitles(db: Db): Promise<CheckFinding> {
 export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding> {
   // SQLite's one-argument `trim` strips spaces only. The web collapses every `\s`,
   // so a newline-only blurb is blank there and must be blank here.
-  const blank = (col: typeof products.description | typeof vendors.description) =>
+  const blank = (
+    col: typeof products.description | typeof products.summary | typeof vendors.description,
+  ) =>
     or(
       isNull(col),
       eq(sql`trim(${col}, ' ' || char(9) || char(10) || char(11) || char(12) || char(13))`, ''),
@@ -634,14 +727,16 @@ export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding>
       .from(products)
       .where(
         and(
+          // AECI-2198: rung 3 is `summary ?? description`.
           blank(products.description),
+          blank(products.summary),
           eq(products.integrationCount, 0),
           sql`not (${products.productRole} = 'connector' and ${powersLiveEdge})`,
         ),
       )
       .orderBy(textAsc(products.name), asc(products.id)),
     db
-      .select({ slug: vendors.slug, name: vendors.companyName })
+      .select({ id: vendors.id, slug: vendors.slug, name: vendors.companyName })
       .from(vendors)
       .where(and(blank(vendors.description), notInArray(vendors.id, withProduct)))
       .orderBy(textAsc(vendors.companyName), asc(vendors.id)),
@@ -651,6 +746,7 @@ export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding>
       ...productRows.map((r) => `product ${r.name} (${r.slug}): default meta description`),
       ...vendorRows.map((r) => `vendor ${r.name} (${r.slug}): default meta description`),
     ],
+    links: [...productRows.map(() => null), ...vendorRows.map((r) => adminVendorPath(r.id))],
   };
 }
 
@@ -710,6 +806,20 @@ export async function checkLogo404Sample(
       .filter((line): line is string => line !== null),
     note: `sampled ${candidates.length} logo URL(s)`,
   };
+}
+
+/** AECI-1060: the digest shows {@link SAMPLE_LIMIT} lines per check. Past that, the note
+ *  names the ops script that prints every line of the link-check findings. */
+export const LINK_CHECK_FULL_LIST_COMMAND =
+  'pnpm --filter @aeci/api ops:list-dead-links -- --env production';
+
+function withFullListNote(finding: CheckFinding): CheckFinding {
+  return finding.lines.length > SAMPLE_LIMIT
+    ? {
+        ...finding,
+        note: `showing ${SAMPLE_LIMIT} of ${finding.lines.length}; full list: ${LINK_CHECK_FULL_LIST_COMMAND}`,
+      }
+    : finding;
 }
 
 /** #10 — Algolia ↔ D1 index drift. Reuses the AECI-140 count
@@ -812,7 +922,7 @@ const PRODUCT_HAS_OWNER_SQL = sql`EXISTS (SELECT 1 FROM product_vendors opv JOIN
  */
 export async function checkMaintainedByWithoutOwner(db: Db): Promise<CheckFinding> {
   const unownedVendors = await db
-    .select({ slug: vendors.slug, name: vendors.companyName })
+    .select({ id: vendors.id, slug: vendors.slug, name: vendors.companyName })
     .from(vendors)
     .where(and(eq(vendors.maintainedBy, 'vendor'), isNull(vendors.ownedAt)))
     .orderBy(textAsc(vendors.companyName), asc(vendors.slug));
@@ -852,6 +962,10 @@ export async function checkMaintainedByWithoutOwner(db: Db): Promise<CheckFindin
         (r) => `product ${r.name} (${r.slug}) is vendor-maintained but no vendor owns it`,
       ),
     ],
+    links: [
+      ...unownedVendors.map((r) => adminVendorPath(r.id)),
+      ...unownedProducts.map(() => null),
+    ],
     note: `${frozenVendors?.n ?? 0} vendor(s) and ${frozenProducts?.n ?? 0} product(s) frozen by a claim end (by design, ADR 0051)`,
   };
 }
@@ -878,6 +992,7 @@ export async function checkLicenseMirrorDrift(db: Db): Promise<CheckFinding> {
   const liveCount = liveLicenseCountSql();
   const rows = await db
     .select({
+      id: vendors.id,
       slug: vendors.slug,
       name: vendors.companyName,
       verified: vendors.verified,
@@ -892,6 +1007,27 @@ export async function checkLicenseMirrorDrift(db: Db): Promise<CheckFinding> {
       r.verified
         ? `${r.name} (${r.slug}) — verified=1, no live license`
         : `${r.name} (${r.slug}) — verified=0, ${r.live} live license(s)`,
+    ),
+    links: rows.map((r) => adminVendorPath(r.id, 'billing')),
+  };
+}
+
+/**
+ * The stored taxonomy term counts disagree with a live recompute (AECI-2257). The list,
+ * detail and `/api/taxonomy` endpoints read the stored `product_count` and
+ * `integration_count`, and every catalog writer recomputes them in its own batch
+ * (`lib/taxonomy-counts.ts`). A finding is a write that skipped the recompute: raw D1
+ * SQL, the datatool, an ops script, or a new writer the lockstep scan missed. The fix
+ * is `recomputeTaxonomyCounts`, or the four statements in
+ * `@aeci/shared/taxonomy-counts` run by hand. Severity `warn` in `CHECKS`: a stale
+ * count is wrong but harmless, and the next catalog write heals it.
+ */
+export async function checkTaxonomyCountDrift(db: Db): Promise<CheckFinding> {
+  const drift = await findTaxonomyCountDrift(db);
+  return {
+    lines: drift.map(
+      (d) =>
+        `${d.facet} ${d.slug} — products ${d.storedProductCount} stored, ${d.liveProductCount} live; integrations ${d.storedIntegrationCount} stored, ${d.liveIntegrationCount} live`,
     ),
   };
 }
@@ -918,6 +1054,7 @@ export async function checkPlanEndMirrorDrift(db: Db): Promise<CheckFinding> {
   const [vendorRows, productRows] = await Promise.all([
     db
       .select({
+        id: vendors.id,
         slug: vendors.slug,
         name: vendors.companyName,
         planEndedAt: vendors.planEndedAt,
@@ -952,6 +1089,10 @@ export async function checkPlanEndMirrorDrift(db: Db): Promise<CheckFinding> {
           : `product ${r.name} (${r.slug}) — managed_ended_at empty, no live license holds it`,
       ),
     ],
+    links: [
+      ...vendorRows.map((r) => adminVendorPath(r.id, 'billing')),
+      ...productRows.map(() => null),
+    ],
   };
 }
 
@@ -964,6 +1105,7 @@ export async function checkPlanEndMirrorDrift(db: Db): Promise<CheckFinding> {
 export async function checkVendorSuspensionPastWindow(db: Db, now: Date): Promise<CheckFinding> {
   const rows = await db
     .select({
+      id: vendors.id,
       slug: vendors.slug,
       name: vendors.companyName,
       kind: vendorSuspensions.kind,
@@ -979,16 +1121,49 @@ export async function checkVendorSuspensionPastWindow(db: Db, now: Date): Promis
   const nowMs = now.getTime();
   const windowPassed = (startedAt: string) =>
     nowMs >= Date.parse(businessWindowEnd(startedAt, VENDOR_SUSPENSION_WINDOW_BUSINESS_DAYS));
+  const found = rows.flatMap((r) => {
+    const label = `${r.name} (${r.slug})`;
+    const at = (line: string) => [{ line, link: adminVendorPath(r.id) }];
+    if (r.stage2Finding !== null) {
+      if (!r.stage2NoticeSentAt) return at(`${label} — stage 2 notice not confirmed sent`);
+      return windowPassed(r.stage2NoticeSentAt) ? at(`${label} — stage 2 window has passed`) : [];
+    }
+    if (!r.noticeSentAt) return at(`${label} — notice not confirmed sent`);
+    return windowPassed(r.noticeSentAt) ? at(`${label} — stage 1 window has passed`) : [];
+  });
+  // The vendor's page, where Suspension ends or advances the case.
+  return { lines: found.map((f) => f.line), links: found.map((f) => f.link) };
+}
+
+/**
+ * An open counter-notice that needs the operator (AECI-1944): its restore is overdue, its
+ * restore window is open, or it was never forwarded to the complainant. The Terms promise
+ * to forward a counter-notice promptly and to restore 10 to 14 business days after it
+ * arrives (17 U.S.C. 512(g)). `/admin/dmca` was the only place that said so, and only to
+ * an operator who opened it. `readRestoresDue` is the predicate the Overview strip reads
+ * too. Lines carry ids and dates only, never the sender's name or contact details,
+ * because the digest is an email. `error`: a statutory deadline is running. No seed
+ * writes `dmca_notices`, so a seeded database is clean.
+ */
+export async function checkDmcaRestoreDue(db: Db, now: Date): Promise<CheckFinding> {
+  const due = await readRestoresDue(db, now);
   return {
-    lines: rows.flatMap((r) => {
-      const label = `${r.name} (${r.slug})`;
-      if (r.stage2Finding !== null) {
-        if (!r.stage2NoticeSentAt) return [`${label} — stage 2 notice not confirmed sent`];
-        return windowPassed(r.stage2NoticeSentAt) ? [`${label} — stage 2 window has passed`] : [];
+    lines: due.map((d) => {
+      const closed = d.closedAt ? ', closed with no outcome recorded' : '';
+      const label = `Counter-notice ${d.id} (notice ${d.noticeId ?? 'none'}${closed})`;
+      switch (d.clock.state) {
+        case 'overdue':
+          return `${label} — overdue, restore was due by ${d.clock.due_on}`;
+        case 'restore_window_open':
+          return `${label} — restore window open, restore by ${d.clock.due_on}`;
+        case 'awaiting_forward':
+          return d.pastDeadline
+            ? `${label} — never forwarded to the complainant, and the restore was due by ${d.clock.due_on}`
+            : `${label} — not yet forwarded to the complainant, restore due by ${d.clock.due_on}`;
       }
-      if (!r.noticeSentAt) return [`${label} — notice not confirmed sent`];
-      return windowPassed(r.noticeSentAt) ? [`${label} — stage 1 window has passed`] : [];
     }),
+    // The copyright log, where the restore and the forward are recorded.
+    links: due.map(() => '/admin/dmca'),
   };
 }
 
@@ -1027,6 +1202,7 @@ export async function checkTerminationRefundUnsettled(db: Db, now: Date): Promis
   const cutoff = new Date(now.getTime() - 86_400_000).toISOString();
   const rows = await db
     .select({
+      id: vendors.id,
       slug: vendors.slug,
       name: vendors.companyName,
       status: vendorTerminationRefunds.status,
@@ -1044,6 +1220,7 @@ export async function checkTerminationRefundUnsettled(db: Db, now: Date): Promis
     .orderBy(textAsc(vendors.companyName), asc(vendorTerminationRefunds.id));
   return {
     lines: rows.map((r) => `${r.name} (${r.slug}) — ${r.status} refund of ${r.refundCents} cents`),
+    links: rows.map((r) => adminVendorPath(r.id, 'billing')),
   };
 }
 
@@ -1106,6 +1283,72 @@ export async function checkRetiredIntegrationsUnclaimed(db: Db): Promise<CheckFi
         (r) =>
           `${r.name ?? '(unnamed)'} (${r.id}, connector_evidenced_pairs) retired ${r.retiredAt}, not vendor-held`,
       ),
+    ],
+  };
+}
+
+/**
+ * An edge row whose `vetoed_at` disagrees with `sync_service_pair_vetoes` (AECI-2042).
+ * The rule is key-wide: EVERY row on a veto's pair key (connector, A, B), in either
+ * table, carries the earliest open veto on that key's `filed_at`, or NULL when none is
+ * open. A pair row is on the key by its (connector, A, B); an `integrations` row by its
+ * `powered_by_product_id` and its two endpoints in either order. The veto, withdraw and
+ * lift batches keep every row on the key in step in the same batch, so any row here is
+ * a write that bypassed them: a row with `vetoed_at` set and no veto in force on its key
+ * is hidden for no reason, and a row with a veto in force on its key and `vetoed_at`
+ * NULL is on the public site against an endpoint vendor's veto. That includes a second
+ * row on a vetoed key beside the row the veto was filed on, and a row left on the key
+ * after the vetoed row was deleted. A veto does not need a vendor-held row (an endpoint
+ * vendor may veto an AECi-seeded pair), so this check, not
+ * `retired_integration_unclaimed`, is its invariant.
+ */
+export async function checkVetoedAtMismatch(db: Db): Promise<CheckFinding> {
+  const v = syncServicePairVetoes;
+  // The earliest open veto on the row's own key, correlated on the outer row. An
+  // `integrations` row with no connector matches no veto, so its expected value is NULL.
+  const intExpected = sql<
+    string | null
+  >`(SELECT min(${v.filedAt}) FROM ${v} WHERE ${v.endedAt} IS NULL AND ${v.connectorProductId} = ${integrations.poweredByProductId} AND ${v.productAId} = min(${integrations.sourceProductId}, ${integrations.targetProductId}) AND ${v.productBId} = max(${integrations.sourceProductId}, ${integrations.targetProductId}))`;
+  const pairExpected = sql<
+    string | null
+  >`(SELECT min(${v.filedAt}) FROM ${v} WHERE ${v.endedAt} IS NULL AND ${v.connectorProductId} = ${connectorEvidencedPairs.connectorProductId} AND ${v.productAId} = ${connectorEvidencedPairs.productAId} AND ${v.productBId} = ${connectorEvidencedPairs.productBId})`;
+  const rows = await db
+    .select({
+      id: integrations.id,
+      name: integrations.name,
+      vetoedAt: integrations.vetoedAt,
+      expected: intExpected,
+    })
+    .from(integrations)
+    .where(sql`ifnull(${integrations.vetoedAt}, '') <> ifnull(${intExpected}, '')`)
+    .orderBy(asc(integrations.id));
+  const pairs = await db
+    .select({
+      id: connectorEvidencedPairs.id,
+      name: connectorEvidencedPairs.name,
+      vetoedAt: connectorEvidencedPairs.vetoedAt,
+      expected: pairExpected,
+    })
+    .from(connectorEvidencedPairs)
+    .where(sql`ifnull(${connectorEvidencedPairs.vetoedAt}, '') <> ifnull(${pairExpected}, '')`)
+    .orderBy(asc(connectorEvidencedPairs.id));
+  const line = (
+    table: string,
+    r: { id: string; name: string | null; vetoedAt: string | null; expected: string | null },
+  ) => {
+    const label = `${r.name ?? '(unnamed)'} (${r.id}${table})`;
+    if (r.expected === null) {
+      return `${label} is hidden as vetoed, but no veto is in force on its pair`;
+    }
+    if (r.vetoedAt === null) {
+      return `${label} has a veto in force on its pair, but is on the public site`;
+    }
+    return `${label} carries vetoed_at ${r.vetoedAt}, but the earliest veto in force on its pair was filed ${r.expected}`;
+  };
+  return {
+    lines: [
+      ...rows.map((r) => line('', r)),
+      ...pairs.map((r) => line(', connector_evidenced_pairs', r)),
     ],
   };
 }
@@ -1230,7 +1473,7 @@ export async function checkArrivalCfCoverage(db: Db, now: Date): Promise<CheckFi
  *   split that no other figure is built on. A failure here is a lost attribute,
  *   not an invalidated number, and `warn` routes it to the
  *   dashboard and the digest rather than to an alert
- *   (`POST_LAUNCH_MONITORING.md` §1 row 5a). It still shows as *failing* on
+ *   (`POST_LAUNCH_MONITORING.md` §1 row 1). It still shows as *failing* on
  *   `GET /api/admin/system`, which is what AECI-876 asked for: `admin-status.ts`
  *   keys "failing" on `count > 0`, not on severity.
  * - **Thirty days and a minimum denominator**, per
@@ -1444,6 +1687,7 @@ export async function checkOwnershipSyncUnknownVendor(db: Db): Promise<CheckFind
     lines: rows.map(
       (r) => `vendor ${r.vendorId}: the review app answered 404 (unknown vendor) at ${r.createdAt}`,
     ),
+    links: rows.map((r) => adminVendorPath(r.vendorId)),
   };
 }
 
@@ -1463,6 +1707,9 @@ export async function checkOwnershipSyncUnknownVendor(db: Db): Promise<CheckFind
  * It compares hashes, not `updated_at` against the version: `updated_at` moves on
  * writes that are not mirrored (a `verified` flip, a count recompute), so a timestamp
  * comparison would page as false drift every day.
+ *
+ * When `deps.resend` is wired (the cron only), it then re-sends the stale vendors
+ * (`resendDrifted`, AECI-1651) and says so in the note.
  *
  * Skipped when the receiver URL or token is unset, or the tier still sends v1
  * (`REVIEW_APP_MIRROR_SCHEMA` is not `"2"`): a v1 tier has no hash to compare. Only a
@@ -1555,15 +1802,19 @@ export async function checkReviewMirrorDrift(
   }
 
   const lines: string[] = [...buildFailed];
+  // The two outcomes a re-send can repair: the review side holds an older record.
+  const repairable = new Map<string, string>();
   for (const [vendorId, hash] of expected) {
     const entry = held.get(vendorId);
     if (!entry) {
       lines.push(`vendor ${vendorId}: missing on the review side`);
     } else if (!entry.recordHash) {
+      repairable.set(vendorId, hash);
       lines.push(
         `vendor ${vendorId}: the review side holds no v2 record (version ${entry.version})`,
       );
     } else if (entry.recordHash !== hash) {
+      repairable.set(vendorId, hash);
       lines.push(
         `vendor ${vendorId}: hash differs (review version ${entry.version} holds ` +
           `${entry.recordHash.slice(0, 12)}, live builds ${hash.slice(0, 12)})`,
@@ -1577,7 +1828,65 @@ export async function checkReviewMirrorDrift(
       );
     }
   }
-  return { lines, note: `compared ${ids.length} owned vendor(s) in ${chunks.length} read(s)` };
+  const note = `compared ${ids.length} owned vendor(s) in ${chunks.length} read(s)`;
+  const repair = deps.resend ? await resendDrifted(db, repairable, deps.resend) : '';
+  return { lines, note: repair ? `${note}; ${repair}` : note };
+}
+
+/**
+ * The drift repair (AECI-1651). A change to the record's shape moves every owned
+ * vendor's hash, and the review side keeps the old one until a re-send. So the cron
+ * re-sends each vendor whose review copy is stale (`hash differs`, or no v2 record).
+ * The check still reports today's drift; the next day's run reads 0.
+ *
+ * The loop guard: a vendor is not re-sent when the ledger shows this exact hash was
+ * already `delivered`. The receiver then took the record and still holds another hash,
+ * so sending it again changes nothing, and the line stays until someone looks. A
+ * delivery that failed is retried on the next day's run, so a vendor is re-sent at most
+ * once a day. `missing`, `partial` and `build_failed` are never re-sent: a send cannot
+ * fix them (the receiver answers 404, already holds this hash, or there is no record).
+ *
+ * Returns the clause for the check's note, or `''` when nothing was repairable.
+ */
+async function resendDrifted(
+  db: Db,
+  repairable: ReadonlyMap<string, string>,
+  resend: (vendorIds: readonly string[]) => Promise<void>,
+): Promise<string> {
+  if (repairable.size === 0) return '';
+  const vendorIds = [...repairable.keys()];
+  const alreadyDelivered = new Set<string>();
+  for (let i = 0; i < vendorIds.length; i += RESEND_LEDGER_CHUNK) {
+    const rows = await db
+      .selectDistinct({
+        vendorId: ownershipSyncDeliveries.vendorId,
+        recordHash: ownershipSyncDeliveries.recordHash,
+      })
+      .from(ownershipSyncDeliveries)
+      .where(
+        and(
+          inArray(ownershipSyncDeliveries.vendorId, vendorIds.slice(i, i + RESEND_LEDGER_CHUNK)),
+          eq(ownershipSyncDeliveries.outcome, 'delivered'),
+          isNotNull(ownershipSyncDeliveries.recordHash),
+        ),
+      );
+    for (const row of rows) {
+      if (row.recordHash === repairable.get(row.vendorId)) alreadyDelivered.add(row.vendorId);
+    }
+  }
+  const toSend = vendorIds.filter((id) => !alreadyDelivered.has(id));
+  if (toSend.length > 0) {
+    try {
+      await resend(toSend);
+    } catch {
+      // `enqueueOwnershipSync` never throws; a test double might. The lines still report.
+    }
+  }
+  const held = alreadyDelivered.size;
+  return (
+    `re-sent ${toSend.length} vendor(s) to repair` +
+    (held > 0 ? `, ${held} not re-sent (this hash was already delivered)` : '')
+  );
 }
 
 /** Longest build error kept on a `build_failed` line; a Zod message can run long. */
@@ -1595,8 +1904,9 @@ export const LEGAL_UNPUBLISHED_WARN_DAYS = 30;
  * agreement or (AECI-1637) Terms of Service or Privacy Policy version whose effective moment is 30 days away or less, or already past, and
  * that has no `legal_versions` row. Unpublished, it never becomes the version in force
  * (`legalAgreementVersionInForce`), so the page keeps "takes effect on <date>" past the
- * date, and the 30-day notice can no longer be given in time. Publish it, or move the
- * date. `warn`: nothing false is stamped, and a seeded database has no upcoming entry, so
+ * date, and for a later version the 30-day notice can no longer be given in time. Publish
+ * it, or move the date. A document's first version (AECI-2478) may still be published up
+ * to its moment: it needs only a future date. `warn`: nothing false is stamped, and a seeded database has no upcoming entry, so
  * it is clean. Reads nothing while no entry is in the window.
  */
 export async function checkLegalAgreementUnpublished(
@@ -1630,7 +1940,7 @@ export async function checkLegalAgreementUnpublished(
         days > 0 ? `takes effect in ${days} day${days === 1 ? '' : 's'}` : 'its moment has passed';
       return `${document} ${upcoming.version} (${upcoming.effectiveOn}) ${when} and is not published: it will not switch. Publish it on /admin/legal or move the date.`;
     });
-  return { lines };
+  return { lines, links: lines.map(() => '/admin/legal') };
 }
 
 /**
@@ -1668,7 +1978,7 @@ export async function checkLegalAgreementDateMoved(
       const published = new Date(r.effectiveAt).toISOString().slice(0, 10);
       return `${r.document} ${r.version} was published for ${published} but the upcoming entry says ${entry.upcoming.effectiveOn}: it will not take effect. Move the entry back, or make the new date a new version.`;
     });
-  return { lines };
+  return { lines, links: lines.map(() => '/admin/legal') };
 }
 
 /**
@@ -1762,7 +2072,8 @@ interface CheckSpec {
 /** The checks in digest order (§23.1, less the two AECI-592 retired, plus the
  *  AECI-609 and AECI-1354 mirror guards, the AECI-868 telemetry tripwire and the
  *  AECI-1455 review-app mirror drift, the AECI-1715 browser report tripwire and the
- *  AECI-1908 maintenance-marker guard and the AECI-1914 retention-date guard). Severity
+ *  AECI-1908 maintenance-marker guard, the AECI-1914 retention-date guard and the AECI-1944
+ *  copyright restore clock). Severity
  *  drives the digest grouping and is informational on the gauge. */
 export const CHECKS: CheckSpec[] = [
   {
@@ -1864,6 +2175,23 @@ export const CHECKS: CheckSpec[] = [
     run: ({ db }) => checkLicenseMirrorDrift(db),
   },
   {
+    id: 'api_cache_drift',
+    label: 'Cached product or pair API reads that differ from a fresh build',
+    // `warn`: a stale cached read is wrong but self-healing (the check purges it, and
+    // the 24 h TTL caps it). A finding names a writer whose purge missed a tag.
+    severity: 'warn',
+    run: async ({ db, apiCacheDrift }) =>
+      apiCacheDrift
+        ? checkApiCacheDrift(db, apiCacheDrift)
+        : { lines: [], skipped: true, note: 'no CachedReads loopback in this run' },
+  },
+  {
+    id: 'taxonomy_count_drift',
+    label: 'Taxonomy terms whose stored product or integration count is stale',
+    severity: 'warn',
+    run: ({ db }) => checkTaxonomyCountDrift(db),
+  },
+  {
     id: 'plan_end_mirror_drift',
     label: 'Vendors or products whose public plan-end date disagrees with their licenses',
     severity: 'warn',
@@ -1892,6 +2220,15 @@ export const CHECKS: CheckSpec[] = [
     label: 'Retired integrations that are not vendor-held',
     severity: 'error',
     run: ({ db }) => checkRetiredIntegrationsUnclaimed(db),
+  },
+  {
+    id: 'vetoed_at_mismatch',
+    label: 'Integrations whose veto marker disagrees with the vetoes in force',
+    // `error`: either a row on a pair key an endpoint vendor vetoed is public, or a row
+    // is hidden with no veto on its key behind it (AECI-2042; key-wide since the review
+    // fix). No seed vetoes a pair, so a seed is clean.
+    severity: 'error',
+    run: ({ db }) => checkVetoedAtMismatch(db),
   },
   {
     id: 'vendor_integration_unclaimed',
@@ -1928,6 +2265,15 @@ export const CHECKS: CheckSpec[] = [
     run: ({ db, now }) => checkFieldHideDecisionOverdue(db, now),
   },
   {
+    id: 'pair_contest_retraction_overdue',
+    label: 'Reported-not-offered listings AECi holds still live past their Retract-by date',
+    // `error`: a listing reported as not offered is still public, past the Listing
+    // Accuracy Policy's five business days (AECI-2270). No seed writes pair contests, so
+    // a seeded database is clean.
+    severity: 'error',
+    run: ({ db, now }) => checkPairContestRetractionOverdue(db, now),
+  },
+  {
     id: 'legal_agreement_unpublished',
     label: 'Upcoming agreement versions due within 30 days with no publish',
     // `warn`: nothing false is stamped (an unpublished version never switches), and a
@@ -1960,6 +2306,14 @@ export const CHECKS: CheckSpec[] = [
     run: ({ db, now }) => checkPlanSnapshotOverdue(db, now),
   },
   {
+    id: 'dmca_restore_due',
+    label: 'Counter-notices overdue for a restore, in their restore window, or not yet forwarded',
+    // `error`: a statutory deadline the Terms state is running (AECI-1944). A seed
+    // obligation that costs nothing: no seed writes `dmca_notices`.
+    severity: 'error',
+    run: ({ db, now }) => checkDmcaRestoreDue(db, now),
+  },
+  {
     id: 'review_mirror_drift',
     label: 'Owned vendors whose review-app mirror differs from the live record',
     // `error`: the review app is curating from a stale copy of a vendor's own records.
@@ -1975,6 +2329,24 @@ export const CHECKS: CheckSpec[] = [
     run: ({ db, now, browserEvidenceEnabled }) =>
       checkBrowserEvidenceCoverage(db, now, browserEvidenceEnabled === true),
   },
+  {
+    id: 'outbound_links_dead',
+    label: 'Outbound links dead on two consecutive weekly checks',
+    // `warn`, never `error` (AECI-1060): a dead vendor link is a reader-trust problem,
+    // not a wrong catalog row. Not a seed obligation: the weekly check writes
+    // `outbound_link_checks` and no seed does, so a seeded database is clean.
+    severity: 'warn',
+    run: async ({ db }) => withFullListNote(await checkOutboundLinksDead(db)),
+  },
+  {
+    id: 'outbound_links_unverifiable',
+    label: 'Outbound links failing on two consecutive weekly checks (5xx, timeout)',
+    // `info` (AECI-1060): listed apart from the dead links, and never sends the digest on
+    // its own. A bot block (401, 403, 405, 429) is not failing and is never listed
+    // (AECI-2515). The id keeps its AECI-1060 name. Empty on seed.
+    severity: 'info',
+    run: async ({ db }) => withFullListNote(await checkOutboundLinksUnverifiable(db)),
+  },
 ];
 
 /**
@@ -1988,13 +2360,14 @@ export async function runDataQualityChecks(
   const results: DataQualityCheckResult[] = [];
   for (const spec of CHECKS) {
     try {
-      const { lines, note, skipped, count } = await spec.run(deps);
+      const { lines, links, note, skipped, count } = await spec.run(deps);
       results.push({
         id: spec.id,
         label: spec.label,
         severity: spec.severity,
         count: skipped ? 0 : (count ?? lines.length),
         sample: lines.slice(0, SAMPLE_LIMIT),
+        ...(links ? { sample_links: links.slice(0, SAMPLE_LIMIT) } : {}),
         ...(note ? { note } : {}),
         ...(skipped ? { skipped } : {}),
       });

@@ -107,18 +107,30 @@ describe('DocsHomeComponent', () => {
     );
   });
 
-  // AECI-987: the index widens past the 42rem reading measure. The intro keeps it.
+  // AECI-987: the index widens past the reading measure (`--measure`). The intro keeps it.
   it('takes the docs column, keeps the intro at reading measure, and runs two columns from lg', () => {
     const { host } = render();
     const canvas = host.querySelector('[data-testid="page-canvas"]');
     const inner = canvas?.firstElementChild;
-    expect(inner?.classList).not.toContain('max-w-[42rem]');
+    expect(inner?.classList).not.toContain('max-w-measure');
     expect(inner?.classList).toContain('max-w-6xl');
-    expect(host.querySelector('header')?.classList).toContain('max-w-[42rem]');
+    expect(host.querySelector('header')?.classList).toContain('max-w-measure');
     for (const id of ['docs-audiences', 'docs-all-sections']) {
       const list = host.querySelector(`[data-testid="${id}"]`);
       expect(list?.classList, id).toContain('grid');
       expect(list?.classList, id).toContain('lg:grid-cols-2');
+    }
+  });
+
+  // AECI-1803: every link on the home is a 44px target with the 3px ring.
+  it('gives every section and page link a 44px target and the 3px focus ring', () => {
+    const { host } = render();
+    const links = Array.from(host.querySelectorAll<HTMLAnchorElement>('a'));
+    expect(links.length).toBeGreaterThan(5);
+    for (const link of links) {
+      expect(link.classList, link.textContent ?? '').toContain('min-h-11');
+      expect(link.classList).toContain('focus-visible:outline-3');
+      expect(link.classList).toContain('focus-visible:outline-offset-3');
     }
   });
 });

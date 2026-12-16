@@ -4,10 +4,21 @@
  *
  * The daily scheduled job (`../scheduled.ts`, ADR 0013 cron→queue→consumer)
  * recomputes the eleven `home.*` `stats_cache` keys and upserts each as its own
- * row. A successful `POST /api/promote` also fires `runHomeStats` post-commit
- * (`routes/promote.ts`, AECI-305) so the home banner reflects a promotion at once
- * instead of lagging until the next cron. The read endpoint (4.4) and home UI
- * (4.8) consume these via `@aeci/shared` — this module is the only writer.
+ * row. A successful `POST /api/promote` or a listing hide also requests a
+ * debounced `runHomeStats(db, now, 'catalog')` post-commit (`routes/promote.ts`,
+ * AECI-305, `lib/home-stats-refresh.ts`) so the home banner reflects the catalog
+ * change at once instead of lagging until the next cron. The read endpoint (4.4)
+ * and home UI (4.8) consume these via `@aeci/shared` — this module is the only
+ * writer.
+ *
+ * Two scopes (AECI-2379). A catalog write cannot change a page-view count, so the
+ * `'catalog'` scope never reads `page_views`. The two view-ranked keys
+ * (`trending_products`, `popular_products`) are a page-view RANKING plus a catalog
+ * HYDRATION. The `'all'` scope (the daily cron) runs the ranking and stores the
+ * ranked ids in a bookkeeping row ({@link HOME_STATS_VIEW_RANKING_KEYS}). The
+ * `'catalog'` scope re-hydrates those stored ids, so a hide, rename or logo change
+ * still shows at once, and the order and counts move once a day. Before AECI-2379
+ * every promote burst re-ran the 30-day scan, about 15 times a day.
  *
  * Contract (docs/STAGE_1_SPEC.md §10, §4.1; types/schemas from AECI-176):
  *   - Eleven keys: total_integrations, integrations_added_30d, total_products,
@@ -18,7 +29,7 @@
  *     page_views, last 30d, same floor, AECI-1572; only views the traffic
  *     classifier judged a person or could not decide about, AECI-1586),
  *     recently_added_products (≤10, last 30d). The home renders only the
- *     counts and `popular_products` (the hero's "Popular:" row); the
+ *     counts and `popular_products` (the hero's "Most viewed" row); the
  *     trending/recently-added lists are computed but not rendered.
  *   - `recent_integrations` was dropped by AECI-1238. Nothing had rendered it since
  *     AECI-1573, and it carried `mechanism_name`, a value AECi can hide (§11d.7),
@@ -32,8 +43,8 @@
  *   - Empty `page_views` → empty `trending_products` and `popular_products`
  *     (`[]`), never a throw.
  *
- * No promotion filter on products/vendors/integrations — mirrors `GET /api/products`
- * / `GET /api/integrations`, which apply none either (the DB only holds promoted
+ * No promotion filter on products/vendors/integrations — mirrors `GET /api/products`,
+ * which applies none either (the DB only holds promoted
  * rows; the promote pipeline is the gate). Counting here the same way keeps the
  * home stats consistent with the list endpoints. Reviews are the one exception:
  * `total_reviews` counts only `approved` rows (the canonical `COUNTED_REVIEW_STATUS`),
@@ -68,27 +79,33 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
+import { z } from 'zod';
 
 import type { Db } from '../db/client';
 import {
   connectorEvidencedPairs,
   integrations,
-  pageViewClassifications,
-  pageViews,
   products,
   reviews,
   statsCache,
   vendors,
 } from '../db/schema';
-// AECI-745 lifted these predicates out of `analytics-digest` into their own module.
 import { claimedProductExtra } from './claimed-vendors';
 import { textAsc } from './collation';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
+import {
+  countLiveEvidencedPairs,
+  countLiveIntegrations,
+  liveEvidencedPairWhere,
+  liveIntegrationWhere,
+} from './live-integration';
 import { noHiddenEndpointOn, visibleProductWhere, visibleVendorWhere } from './listing-visibility';
-import { HUMAN, NOT_INTERNAL } from './page-view-predicates';
-import { productAttributedViews } from './product-attributed-views';
+import {
+  countProductViewsSince,
+  rankProductViews,
+  type ProductViewPopulation,
+} from './page-view-product-daily';
 import { COUNTED_REVIEW_STATUS } from './recompute-counts';
-import { TRAFFIC_CLASSIFIER_VERSION, type TrafficClass } from './traffic-classifier';
+import { type TrafficClass } from './traffic-classifier';
 import {
   productListConfig,
   toProductLink,
@@ -127,19 +144,19 @@ const TRENDING_LIMIT = 5;
  *  ingest-time bot filter (`PAGE_VIEWS_MIN_BOT_SCORE` is inert in prod). Inert at
  *  healthy traffic (the top-5 clear it many-fold); it only bites in low-traffic
  *  windows, where the key holds `[]` (for `popular_products` that sends the hero's
- *  "Popular:" row to its category fallback). Raising it never exceeds `TRENDING_LIMIT`, so the
+ *  "Most viewed" row to its category fallback). Raising it never exceeds `TRENDING_LIMIT`, so the
  *  `.max(5)` schema cap is unaffected. */
 const TRENDING_MIN_VIEWS = 3;
 
-/** "last N days" window for the home hero's "Popular:" row (AECI-1572). Longer
+/** "last N days" window for the home hero's "Most viewed" row (AECI-1572). Longer
  *  than trending so a thin month still names five products people actually read. */
 const POPULAR_WINDOW_DAYS = 30;
 
-/** How many products the "Popular:" row names (mirrored by the
+/** How many products the "Most viewed" row names (mirrored by the
  *  `home.popular_products` Zod `.max(5)` cap in `@aeci/shared`). */
 const POPULAR_LIMIT = 5;
 
-/** The classes whose views the "Popular:" row counts (AECI-1586): a person, or a
+/** The classes whose views the "Most viewed" row counts (AECI-1586): a person, or a
  *  view the classifier could not decide about. `unresolved` is in so the
  *  `TRENDING_MIN_VIEWS` floor stays reachable. Dropping it is a later ruling.
  *  Typed against `TrafficClass`, so a renamed class fails the build. */
@@ -149,23 +166,18 @@ const POPULAR_CLASSES = [
 ] as const satisfies readonly TrafficClass[];
 
 /**
- * The "Popular:" row's population (AECI-1586, ruled 2026-11-03): the view has a
+ * The "Most viewed" row's population (AECI-1586, ruled 2026-11-03): the view has a
  * classification at the current `TRAFFIC_CLASSIFIER_VERSION` in
- * {@link POPULAR_CLASSES}.
+ * {@link POPULAR_CLASSES}. A view with no row at the current version is not counted.
  *
- * `EXISTS` on purpose. A view with no row at the current version is not counted,
- * and the correlated lookup is a point read on
- * `page_view_classifications_view_version_idx` `(page_view_id, classifier_version)`,
- * so no new index is needed. It correlates on the unaliased `page_views` table,
- * the same shape as `automationClassFilterForDay`, so a caller that aliases
- * `pageViews` breaks it. Three bound parameters, whatever the data.
+ * On raw rows it is AECI-2379's day-driven list over `page_view_classifications_day_idx`
+ * (`rawPopulationPredicate` in `page-view-product-daily.ts`). On the daily rollup it
+ * is the stored class of a day built at the current version (AECI-2262).
  */
-const POPULAR_POPULATION = sql`exists (
-    select 1 from ${pageViewClassifications} as pvc
-     where pvc.page_view_id = ${pageViews.id}
-       and pvc.classifier_version = ${TRAFFIC_CLASSIFIER_VERSION}
-       and pvc.class in (${POPULAR_CLASSES[0]}, ${POPULAR_CLASSES[1]})
-  )`;
+const POPULAR_POPULATION: ProductViewPopulation = { kind: 'classes', classes: POPULAR_CLASSES };
+
+/** Trending's population: the `HUMAN` predicate (AECI-582). */
+const TRENDING_POPULATION: ProductViewPopulation = { kind: 'human' };
 
 // ---------------------------------------------------------------------------
 // Per-key compute functions (pure; exported for unit tests). A function returns
@@ -185,13 +197,13 @@ const POPULAR_POPULATION = sql`exists (
  * explain. Both tables, always.
  */
 export async function computeTotalIntegrations(db: Db): Promise<number> {
-  // Live rows only, in both tables (AECI-1010, AECI-1091).
-  const [row] = await db.select({ value: count() }).from(integrations).where(liveIntegrationWhere);
-  const [evidenced] = await db
-    .select({ value: count() })
-    .from(connectorEvidencedPairs)
-    .where(liveEvidencedPairWhere);
-  return (row?.value ?? 0) + (evidenced?.value ?? 0);
+  // Live rows only, in both tables (AECI-1010, AECI-1091). The subtraction form reads
+  // about one row per edge; the `NOT EXISTS` form read six (AECI-2393).
+  const [direct, evidenced] = await Promise.all([
+    countLiveIntegrations(db),
+    countLiveEvidencedPairs(db),
+  ]);
+  return direct + evidenced;
 }
 
 export async function computeIntegrationsAdded30d(db: Db, now: Date): Promise<number> {
@@ -388,36 +400,42 @@ export async function computeMostActiveCategory(db: Db): Promise<MostActiveCateg
 }
 
 /**
- * The most-viewed products since `since`, as `ProductListItem`s in rank order.
- * The one query behind both `trending_products` (7 days, `HUMAN`) and
- * `popular_products` (30 days, {@link POPULAR_POPULATION}). `population` is the
- * key's automation filter; `NOT_INTERNAL`, the pair attribution and the floor
- * are shared. See `computeTrendingProducts` for why each filter is here.
+ * The ids of the most-viewed products in the last `days`, in rank order: the
+ * page-view half of `trending_products` (7 days, `HUMAN`) and `popular_products`
+ * (30 days, {@link POPULAR_POPULATION}). `population` is the key's automation
+ * filter; `NOT_INTERNAL`, the pair attribution and the floor are shared. See
+ * `computeTrendingProducts` for why each filter is here.
+ *
+ * AECI-2262: closed days come from the `page_view_product_daily` rollup and only the
+ * partial first day, today and any unbuilt day from raw `page_views`
+ * (`countProductViewsSince`). The floor, the order (views descending, id ascending
+ * BINARY) and the limit are applied after the parts are summed, so the ranking is
+ * the one the single raw query produced.
+ *
+ * No visibility filter: a hidden product still ranks here and is dropped by
+ * {@link hydrateRankedProducts}. That keeps the stored ranking valid across a hide
+ * and a restore, so the `'catalog'` scope re-hydrates it to exactly what a fresh
+ * ranking over the same views would give.
  */
-async function topViewedProducts(
+async function topViewedProductIds(
   db: Db,
-  since: string,
+  now: Date,
+  days: number,
   limit: number,
-  population: SQL | undefined,
-): Promise<ProductListItem[]> {
-  const av = productAttributedViews(
-    db,
-    and(gte(pageViews.createdAt, since), population, NOT_INTERNAL),
-  );
-  const groups = await db
-    .with(av.cte)
-    .select({ productId: av.productId, value: count() })
-    .from(av.views)
-    .groupBy(av.productId)
-    .having(sql`count(*) >= ${TRENDING_MIN_VIEWS}`)
-    .orderBy(desc(count()), asc(av.productId))
-    .limit(limit);
-  const ids = groups.map((g) => g.productId).filter((id): id is string => id !== null);
+  population: ProductViewPopulation,
+): Promise<string[]> {
+  const totals = await countProductViewsSince(db, sinceIso(now, days), now, population);
+  return rankProductViews(totals, TRENDING_MIN_VIEWS, limit);
+}
+
+/** The catalog half: ranked ids to `ProductListItem`s, in the ranking's order. Reads
+ *  `products` only. A hidden or deleted product is dropped, never replaced. */
+async function hydrateRankedProducts(db: Db, ids: readonly string[]): Promise<ProductListItem[]> {
   if (ids.length === 0) return []; // no product clears the floor — expected, not a failure
   const rows: RawProductListRow[] = await db.query.products.findMany({
     ...productListConfig,
     // AECI-1238: a hidden product never ranks. Dropped like a deleted one.
-    where: and(inArray(products.id, ids), visibleProductWhere),
+    where: and(inArray(products.id, [...ids]), visibleProductWhere),
   });
   const byId = new Map<string, RawProductListRow>(rows.map((r) => [r.id, r]));
   // Reorder to the page-view ranking; drop any id whose product no longer exists.
@@ -425,6 +443,14 @@ async function topViewedProducts(
     .map((id) => byId.get(id))
     .filter((r): r is RawProductListRow => r !== undefined)
     .map(toProductListItem);
+}
+
+function rankTrendingProductIds(db: Db, now: Date): Promise<string[]> {
+  return topViewedProductIds(db, now, TRENDING_WINDOW_DAYS, TRENDING_LIMIT, TRENDING_POPULATION);
+}
+
+function rankPopularProductIds(db: Db, now: Date): Promise<string[]> {
+  return topViewedProductIds(db, now, POPULAR_WINDOW_DAYS, POPULAR_LIMIT, POPULAR_POPULATION);
 }
 
 export async function computeTrendingProducts(db: Db, now: Date): Promise<ProductListItem[]> {
@@ -455,15 +481,15 @@ export async function computeTrendingProducts(db: Db, now: Date): Promise<Produc
   // Since AECI-929 (§13 D25) a view of an integration pair page counts for BOTH of
   // its endpoint products, through `productAttributedViews`. The tiebreak is the
   // attributed id, still ascending BINARY.
-  return topViewedProducts(db, sinceIso(now, TRENDING_WINDOW_DAYS), TRENDING_LIMIT, HUMAN);
+  return hydrateRankedProducts(db, await rankTrendingProductIds(db, now));
 }
 
 /**
- * The home hero's "Popular:" row (AECI-1572): the five most-viewed products over
+ * The home hero's "Most viewed" row (AECI-1572): the five most-viewed products over
  * the last `POPULAR_WINDOW_DAYS`. Same floor, operator exclusion and pair
  * attribution as trending (`NOT_INTERNAL`, pair views count for both endpoints,
  * `TRENDING_MIN_VIEWS`). The population differs (AECI-1586): views the nightly
- * traffic classifier placed in {@link POPULAR_CLASSES} at the current version,
+ * traffic classifier placed in {@link POPULAR_CLASSES} ({@link POPULAR_POPULATION}) at the current version,
  * not the write-time `HUMAN` flag, which admits suspected automation and every
  * crawler the UA and ASN rules miss.
  *
@@ -475,15 +501,11 @@ export async function computeTrendingProducts(db: Db, now: Date): Promise<Produc
  * next recompute and refills one day at a time. Backfill the window with the bump
  * (`docs/runbooks/alerts.md`, "Backfill traffic classifications").
  *
- * Recomputed nightly with the other keys; `[]` sends the row to its category fallback.
+ * Ranked by the daily cron only (AECI-2379). A catalog write re-hydrates the stored
+ * ranking. `[]` sends the row to its category fallback.
  */
 export async function computePopularProducts(db: Db, now: Date): Promise<ProductListItem[]> {
-  return topViewedProducts(
-    db,
-    sinceIso(now, POPULAR_WINDOW_DAYS),
-    POPULAR_LIMIT,
-    POPULAR_POPULATION,
-  );
+  return hydrateRankedProducts(db, await rankPopularProductIds(db, now));
 }
 
 export async function computeRecentlyAddedProducts(db: Db, now: Date): Promise<ProductListItem[]> {
@@ -526,8 +548,65 @@ export type HomeStatsKey = (typeof HOME_STAT_KEYS)[number];
  */
 export const RETIRED_HOME_STAT_KEYS = ['home.recent_integrations'] as const;
 
+/**
+ * What a run recomputes (AECI-2379).
+ *
+ * - `'all'`: every key from scratch, the two page-view rankings included. The daily
+ *   cron and a manual run of the `stats` job.
+ * - `'catalog'`: what a catalog write can change. Reads no `page_views`: the two
+ *   view-ranked keys re-hydrate the ranking the last `'all'` run stored. The
+ *   debounced refresh after a promote or a listing hide.
+ */
+export type HomeStatsScope = 'all' | 'catalog';
+
+/** The two keys built from a page-view ranking. */
+type ViewRankedKey = 'home.trending_products' | 'home.popular_products';
+
+/**
+ * `stats_cache` bookkeeping rows: each view-ranked key's ranked product ids, BEFORE
+ * the visibility filter, as the last `'all'` run computed them. Value `{ ids }`.
+ * Not `home.*` values, so `HOME_STATS_KEY_PATTERN` readers never see them. The
+ * stale-row data-quality check does: only the daily cron writes them, so a row past
+ * 48 hours means the ranking stopped moving, which the `home.*` rows no longer show
+ * once a catalog write has re-hydrated them.
+ */
+export const HOME_STATS_VIEW_RANKING_KEYS: Record<ViewRankedKey, string> = {
+  'home.trending_products': 'home_stats_ranking_trending',
+  'home.popular_products': 'home_stats_ranking_popular',
+};
+
+const StoredRankingSchema = z.object({ ids: z.array(z.string()).max(5) });
+
+/**
+ * The ranked ids for a view-ranked key. `'all'` ranks and stores. `'catalog'` reads
+ * the stored row, and ranks and stores only when there is no usable row (the first
+ * refresh after AECI-2379 deploys, before the 07:00 cron has run). Throws to the
+ * caller's per-key catch, like any compute.
+ */
+async function viewRanking(
+  db: Db,
+  key: ViewRankedKey,
+  now: Date,
+  scope: HomeStatsScope,
+  rank: () => Promise<string[]>,
+): Promise<string[]> {
+  const rowKey = HOME_STATS_VIEW_RANKING_KEYS[key];
+  if (scope === 'catalog') {
+    const row = await db.query.statsCache.findFirst({ where: eq(statsCache.key, rowKey) });
+    const stored = StoredRankingSchema.safeParse(row?.value);
+    if (stored.success) return stored.data.ids;
+  }
+  const ids = await rank();
+  const value = { ids };
+  await db
+    .insert(statsCache)
+    .values({ key: rowKey, value, computedAt: now.toISOString() })
+    .onConflictDoUpdate({ target: statsCache.key, set: { value, computedAt: now.toISOString() } });
+  return ids;
+}
+
 /** Returns the value to validate + cache, or `null` to skip the key. */
-type StatCompute = (db: Db, now: Date) => Promise<unknown>;
+type StatCompute = (db: Db, now: Date, scope: HomeStatsScope) => Promise<unknown>;
 
 /** One compute fn per key. Typed `Record<HomeStatsKey, …>` so a key added to
  *  `HOME_STAT_KEYS` without a producer (or vice-versa) is a compile error;
@@ -541,8 +620,20 @@ const PRODUCERS: Record<HomeStatsKey, StatCompute> = {
   'home.total_contributing_firms': (db) => computeTotalContributingFirms(db),
   'home.most_integrated_product': (db) => computeMostIntegratedProduct(db),
   'home.most_active_category': (db) => computeMostActiveCategory(db),
-  'home.trending_products': (db, now) => computeTrendingProducts(db, now),
-  'home.popular_products': (db, now) => computePopularProducts(db, now),
+  'home.trending_products': async (db, now, scope) =>
+    hydrateRankedProducts(
+      db,
+      await viewRanking(db, 'home.trending_products', now, scope, () =>
+        rankTrendingProductIds(db, now),
+      ),
+    ),
+  'home.popular_products': async (db, now, scope) =>
+    hydrateRankedProducts(
+      db,
+      await viewRanking(db, 'home.popular_products', now, scope, () =>
+        rankPopularProductIds(db, now),
+      ),
+    ),
   'home.recently_added_products': (db, now) => computeRecentlyAddedProducts(db, now),
 };
 
@@ -590,9 +681,10 @@ async function computeOneKey(
   db: Db,
   key: HomeStatsKey,
   now: Date,
+  scope: HomeStatsScope,
 ): Promise<Pick<HomeStatKeyOutcome, 'status' | 'error'>> {
   try {
-    const value = await PRODUCERS[key](db, now);
+    const value = await PRODUCERS[key](db, now, scope);
     if (value === null || value === undefined) {
       return { status: 'skipped' };
     }
@@ -613,9 +705,14 @@ async function computeOneKey(
  * `statsCacheValueSchemas` check) is recorded as `failed` and the remaining keys
  * still write. Never throws — the orchestration returns a per-key outcome list
  * (with per-key wall-clock `durationMs`) the caller turns into Datadog
- * logs/metrics (4.5 / AECI-180).
+ * logs/metrics (4.5 / AECI-180). `scope` is {@link HomeStatsScope}: the same
+ * eleven keys either way, and only `'all'` reads `page_views`.
  */
-export async function runHomeStats(db: Db, now: Date): Promise<HomeStatsResult> {
+export async function runHomeStats(
+  db: Db,
+  now: Date,
+  scope: HomeStatsScope = 'all',
+): Promise<HomeStatsResult> {
   // A retired key's row would hold its last value for good and trip
   // `stale_stats_cache` 48 h later. A failed delete is retried on the next run.
   try {
@@ -626,7 +723,7 @@ export async function runHomeStats(db: Db, now: Date): Promise<HomeStatsResult> 
   const keys: HomeStatKeyOutcome[] = [];
   for (const key of HOME_STAT_KEYS) {
     const startedAt = Date.now();
-    const outcome = await computeOneKey(db, key, now);
+    const outcome = await computeOneKey(db, key, now, scope);
     keys.push({ key, durationMs: Date.now() - startedAt, ...outcome });
   }
   return { keys };

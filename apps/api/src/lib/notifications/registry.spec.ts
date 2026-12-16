@@ -54,8 +54,23 @@ const ENTRIES = Object.entries(NOTIFICATIONS) as Array<[string, NotificationEntr
  * AECI-1690 added `entitlement-expiring-operator-copy`: 96.
  * AECI-1637 added `legal-account-change`: 97.
  * AECI-1638 added `litigation-hold-reminder`: 98.
+ * AECI-2040 added `portal-sync-service-pair-create`: 99.
+ * AECI-2042 added `portal-sync-service-veto` and `portal-sync-service-pair-report`: 101.
+ * AECI-1942 added `contest-submitted-owner`: 102.
+ * AECI-2139 added `portal-flow-corrected-by-aeci` and `portal-flow-correction-lifted-by-aeci`: 104.
+ * AECI-1870 added `legal-first-effective`: 105.
+ * AECI-2229 added `pair-report-submitted-owner`: 106.
+ * AECI-2110 added `linear-owner-write-issue`: 107.
+ * AECI-2331 added `review-removed` and `review-update-removed`: 109. AECI-2339 added
+ * `review-withdrawn` and `portal-review-withdrawn`: 111. AECI-1948 added
+ * `correction-decided`: 112. AECI-2405 added `seat-login-refused-alert`: 113.
+ * AECI-2448 added `portal-integration-move`: 114.
+ * AECI-2449 added `portal-move-request-submitted`, `portal-move-request-moved` and
+ * `portal-move-request-declined`: 117.
+ * AECI-2452 added `portal-integration-moved-by-aeci`: 118.
+ * AECI-2532 added `digest-weekly`: 119.
  */
-const EXPECTED_COUNT = 98;
+const EXPECTED_COUNT = 119;
 
 const sendsEmail = (e: NotificationEntry) => e.channel === 'email' || e.channel === 'email+portal';
 
@@ -110,12 +125,23 @@ describe('notification registry shape', () => {
       // `portal-field-hidden-by-aeci` and `portal-field-hide-cleared-by-aeci`. AECI-1615
       // added `license-grant-pending` and `license-grant-pending-reminder`. AECI-1620 added
       // `legal-terms-change`. AECI-1637 added `legal-account-change`. AECI-1638 added
-      // `litigation-hold-reminder`.
-      email: 59,
+      // `litigation-hold-reminder`. AECI-2040 added `portal-sync-service-pair-create`.
+      // AECI-2042 added `portal-sync-service-veto` and `portal-sync-service-pair-report`.
+      // AECI-1942 added `contest-submitted-owner`.
+      // AECI-2139 added `portal-flow-corrected-by-aeci` and
+      // `portal-flow-correction-lifted-by-aeci`.
+      // AECI-1870 added `legal-first-effective`. AECI-2229 added
+      // `pair-report-submitted-owner`. AECI-2331 added `review-removed` and
+      // `review-update-removed`. AECI-2339 added `review-withdrawn` and
+      // `portal-review-withdrawn`. AECI-1948 added `correction-decided`. AECI-2405 added
+      // `seat-login-refused-alert`. AECI-2448 added `portal-integration-move`.
+      // AECI-2449 added the three `portal-move-request-*` notices. AECI-2452 added
+      // `portal-integration-moved-by-aeci`. AECI-2532 added `digest-weekly`.
+      email: 68,
       'email+portal': 1,
       'supabase-email': 1,
-      portal: 33,
-      linear: 4,
+      portal: 44,
+      linear: 5,
     });
   });
 
@@ -241,14 +267,20 @@ const ALWAYS_ON = [
   'contest-declined-protest-window',
   'contest-protest-opened',
   'contest-protest-reply-reminder',
+  // AECI-1942: carries the 30-day answer date.
+  'contest-submitted-owner',
   'entitlement-expiring',
   'legal-account-change',
+  // AECI-1870: a service notice the day the first versions take effect (ruling 69).
+  'legal-first-effective',
   'legal-terms-change',
   // AECI-1638: a forgotten hold keeps personal data past its period.
   'litigation-hold-reminder',
   // AECI-1705: the only record of a listing request.
   'listing-request-alert',
   'mailing-list-welcome-operator-copy',
+  // AECI-2229: carries the 30-day answer date.
+  'pair-report-submitted-owner',
   'product-request-decided',
   'review-approved',
   'review-rejected',
@@ -289,9 +321,10 @@ describe('pausable (AECI-1224)', () => {
   // AECI-1305 added `vendor-claim-nudge`: 23. AECI-1535 added `thread-help-requested`: 24.
   // AECI-1613 added `review-update-submitted` and `review-update-submitted-alert`: 26.
   // AECI-1705 made `listing-request-alert` always on, because it is the only record: 25.
-  it('pauses only what is listed: 25 pausable email entries', () => {
+  // AECI-2532 added `digest-weekly`: 26.
+  it('pauses only what is listed: 26 pausable email entries', () => {
     const pausable = ENTRIES.filter(([, e]) => e.pausable).map(([id]) => id);
-    expect(pausable).toHaveLength(25);
+    expect(pausable).toHaveLength(26);
     for (const id of pausable) expect(ALWAYS_ON).not.toContain(id);
   });
 
@@ -303,6 +336,27 @@ describe('pausable (AECI-1224)', () => {
 
   it('never uses the reserved support-copy key as an id', () => {
     expect(Object.keys(NOTIFICATIONS)).not.toContain(SUPPORT_COPY_KEY);
+  });
+});
+
+// AECI-1870 (ruling 69): the day-of notice goes to accounts, once per moment.
+describe('legal-first-effective (AECI-1870)', () => {
+  const entry = getNotification('legal-first-effective');
+
+  it('goes to every unbanned account, vendor seats included, never to a bare billing email', () => {
+    expect(entry.audience).toBe('external');
+    expect(entry.summary).toContain('every unbanned account on the tier, vendor seats included');
+    expect(entry.summary).toContain('A billing email that belongs to no account is not sent it.');
+  });
+
+  it('is a service email: no opt-out, not pausable, one per account per moment', () => {
+    expect(entry.optOut).toBe('none');
+    expect(entry.pausable).toBe(false);
+    expect(entry.dedupe).toMatch(
+      /^One email per account per effective moment: key legal-first-effective:\{YYYY-MM-DD\}:\{profileId\}\./,
+    );
+    expect(entry.dedupe).toContain('a second run sends nothing');
+    expect(entry.ledger).toEqual(['notification_sends', 'fence-column']);
   });
 });
 

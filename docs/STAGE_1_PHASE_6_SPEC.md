@@ -239,7 +239,7 @@ Per §22.5: a correction request routes to Linear + the admin dashboard; the adm
 
 ### 8.1 `GET /api/admin/requests` + actions
 
-Per `API_CONTRACTS.md` §6.10. `requireAdmin` (Phase 5 / AECI-196). `ListVendorRequestsQuerySchema` (`kind?`, `status` `open|resolved|rejected`, paginated). Plus **resolve/reject actions** → set `status` + `resolved_by`/`resolved_at`, trigger the §6.5 site→Linear sync, write a `workflowTransitionInsert()` + `auditInsert()` in the same batch.
+Per `API_CONTRACTS.md` §6.10. `requireAdmin` (Phase 5 / AECI-196). `ListVendorRequestsQuerySchema` (`kind?`, `status` `open|resolved|rejected`, paginated; `in_review` added by AECI-1948). Plus **resolve/reject actions** → set `status` + `resolved_by`/`resolved_at`, trigger the §6.5 site→Linear sync, write a `workflowTransitionInsert()` + `auditInsert()` in the same batch.
 
 ### 8.2 `/admin/requests` UI
 
@@ -256,6 +256,10 @@ Under the Phase 5 admin shell (AECI-203). Lists claims/corrections with: submitt
 > requests", and a successful resolve/reject decrements the nav badge. The API
 > (`ListVendorRequestsQuerySchema`, §8.1) is unchanged and still accepts any `kind`.
 > "Both themes" is also stale repo-wide — AECI-226 made the site light-only.
+>
+> **Superseded in part by AECI-1950 (2026-12-03).** Resolve and reject both open a confirm
+> panel, a reject needs a reason, the tabs read Open · Accepted · Declined, and a decided
+> row stays in the list. `ADMIN_PANEL_SPEC.md` §5.17a is the contract.
 
 ---
 
@@ -295,7 +299,7 @@ Parity with AECI-66 / AECI-141 / AECI-180 / AECI-206. Metrics (`aeci.*`): reques
 - **§22.1** — Slack alert line → Linear + email (no Slack).
 - **§26.3** — note the Stage-1 lean relaxation (recorded transitions, not a guarded FSM).
 - **§16 Phase 6** — expand to the 6.1–6.13 breakdown.
-- **`CLAUDE.md`** — index the Phase 6 spec; correct the "Workflow automation: n8n" stack line.
+- **`AGENTS.md`** — index the Phase 6 spec; correct the "Workflow automation: n8n" stack line.
 
 ---
 
@@ -309,7 +313,7 @@ Phase 6 leaves for Phase 7: **Resend** transactional email (the permanent home o
 
 | # | Issue | Depends on |
 |---|---|---|
-| 6.1 | Write this spec + reconcile §12 / §22.1 / §26.3 / §16 / CLAUDE.md | — |
+| 6.1 | Write this spec + reconcile §12 / §22.1 / §26.3 / §16 / AGENTS.md | — |
 | 6.2 | Lean workflow tracking — `workflowTransitionInsert()` + instances on request/review submit | 6.1 |
 | 6.3 | Retrofit `review_moderation` transitions onto Phase-5 review submit + moderation | 6.2, (Phase 5 AECI-197/204) |
 | 6.4 | Linear client + issue creation on submit (templates, labels, assignee, idempotent) + failure handling | 6.2 |

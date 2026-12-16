@@ -33,6 +33,37 @@ export const THREAD_CLOSED_REASONS = [
 export const ThreadClosedReasonSchema = z.enum(THREAD_CLOSED_REASONS);
 export type ThreadClosedReason = z.infer<typeof ThreadClosedReasonSchema>;
 
+/**
+ * Why a thread closed `claim_removed` when its claim was NOT deleted (AECI-2452,
+ * `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9, ruling 6). The close reasons are a CHECK on
+ * `claim_threads`, so a new reason would be a table recreate. A cause rides the
+ * thread's `anchor_snapshot` JSON and the close's audit and notice rows instead.
+ *
+ *   - `integration_moved`: AECi moved the integration to another product and one of
+ *     the thread's two companies left it. The claim stays on the row, between other
+ *     companies, so the thread was detached from it.
+ */
+export const THREAD_CLOSE_CAUSES = ['integration_moved'] as const;
+export const ThreadCloseCauseSchema = z.enum(THREAD_CLOSE_CAUSES);
+export type ThreadCloseCause = z.infer<typeof ThreadCloseCauseSchema>;
+
+/** Reads the close cause off a thread's `anchor_snapshot`. `null` when absent. */
+export function threadCloseCauseOf(snapshot: unknown): ThreadCloseCause | null {
+  const raw =
+    typeof snapshot === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(snapshot) as unknown;
+          } catch {
+            return null;
+          }
+        })()
+      : snapshot;
+  if (raw === null || typeof raw !== 'object') return null;
+  const parsed = ThreadCloseCauseSchema.safeParse((raw as { cause?: unknown }).cause);
+  return parsed.success ? parsed.data : null;
+}
+
 /** §15.4: plain text, 1 to 2,000 characters after trim. The review-reply rule. */
 export const THREAD_MESSAGE_BODY_MAX = 2000;
 
@@ -170,6 +201,9 @@ export type GetVendorThreadResponse = z.infer<typeof GetVendorThreadResponseSche
 export const VendorThreadByIdSchema = VendorThreadSchema.extend({
   claim_id: z.string().uuid().nullable(),
   data_object: z.object({ slug: z.string(), name: z.string() }).nullable(),
+  /** AECI-2452: why a `claim_removed` close happened when the claim was not deleted.
+   *  `null` on every other thread. Defaulted for deploy skew. */
+  closed_cause: ThreadCloseCauseSchema.nullable().default(null),
   can_write: z.boolean(),
   /** As on the claim read (AECI-1616): the caller's company has acknowledged the
    *  rules for this thread's integration and the other stamped company. `false`
@@ -266,6 +300,8 @@ export const VendorThreadListItemSchema = z.object({
   last_activity_at: z.string(),
   closed_at: z.string().nullable(),
   closed_reason: ThreadClosedReasonSchema.nullable(),
+  /** AECI-2452: as on the by-id read. Defaulted for deploy skew. */
+  closed_cause: ThreadCloseCauseSchema.nullable().default(null),
   help_requested_at: z.string().nullable(),
 });
 export type VendorThreadListItem = z.infer<typeof VendorThreadListItemSchema>;

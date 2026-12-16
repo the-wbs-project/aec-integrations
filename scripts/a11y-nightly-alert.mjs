@@ -38,7 +38,6 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 
 import {
   ASSIGNEE_EMAIL,
@@ -50,6 +49,7 @@ import {
   pickLabel,
   runUrlFromEnv,
 } from './lighthouse-alert.mjs';
+import { isEntryPoint } from './lib/is-entry-point.mjs';
 
 export const REGRESSION_LABEL = 'a11y-nightly-regression';
 export const DEFAULT_SUMMARY_PATH = 'apps/web/a11y-nightly-summary.json';
@@ -186,7 +186,10 @@ export function issueTitle(summary) {
 function totalsLine(totals) {
   if (!totals) return null;
   const n = (k) => (typeof totals[k] === 'number' ? totals[k] : 0);
-  return `${n('passed')} passed, ${n('failed')} failed, ${n('skipped')} skipped, ${n('expectedFailures')} known failures.`;
+  // `notRun` (AECI-1682): tests an interrupted run never reached. Named only when
+  // there are some, so a whole run reads as before.
+  const notRun = n('notRun') > 0 ? `, ${n('notRun')} not run` : '';
+  return `${n('passed')} passed, ${n('failed')} failed, ${n('skipped')} skipped${notRun}, ${n('expectedFailures')} known failures.`;
 }
 
 function failingSection(summary) {
@@ -386,6 +389,6 @@ export async function main(argv, env, { fetchImpl = fetch, log = console.log } =
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2), process.env);
 }

@@ -85,6 +85,7 @@ const GETTING_STARTED_SLUGS = [
   'reading-an-integration-page',
   'checking-before-you-buy',
   'taxonomy',
+  'extensions-and-modules',
 ];
 
 const TRUST_SLUGS = ['how-ranking-works', 'agreement-states', 'listing-submissions'];
@@ -557,7 +558,7 @@ describe('docs manifest', () => {
       },
     });
     expect(failures).toEqual([]);
-  });
+  }, 20_000); // Loads every lazy route table: over 5 s when the machine is loaded.
 
   // AECI-1259: the rail and every #link depend on these ids being unique and
   // derived from the heading text alone, so a rebuild never moves them.
@@ -593,7 +594,12 @@ describe('docs manifest', () => {
       'search',
       'browsing-lists',
       'the-home-page',
+      'the-browse-menu',
+      'category-audience-phase-and-trade-lists',
+      'a-vendor-page',
       'a-product-page',
+      'a-pair-page',
+      'a-pair-page-with-no-integration',
       'what-does-not-count',
       'what-a-plan-does-not-buy',
       'corrections-are-free',
@@ -689,12 +695,14 @@ describe('docs manifest', () => {
   });
 
   // AECI-1265 B2: the panel line and the Plans list, as approved 2026-10-09.
+  // AECI-2230 (ruling 65): the panel line now ties the promise to order.
   it('quotes the reworded plan panel line and the Why buyers trust the order list', () => {
     const page = getDocsPage('vendors', 'plans')!;
     const text = new DOMParser().parseFromString(page.html, 'text/html').body.textContent ?? '';
     expect(text).toContain(
-      'No plan changes where you rank or appear, or whether a review is published.',
+      'Payment never changes the order in which products are listed or returned in search, or whether a review is published.',
     );
+    expect(text).not.toContain('where you rank or appear');
     expect(text).toContain(
       "how an agreement label is worked out. Both companies' answers count the same.",
     );
@@ -762,7 +770,10 @@ describe('docs manifest', () => {
       );
     }
     const ranking = getDocsPage('trust', 'how-ranking-works')!.html;
-    expect(ranking).toContain('No plan, at any price, changes');
+    expect(ranking).toContain(
+      'Payment never changes the order in which products are listed or returned in search.',
+    );
+    expect(ranking).not.toContain('never where it appears');
   });
 
   // AECI-1265 B7: the connector contest list uses the labels the form shows.
@@ -815,7 +826,7 @@ describe('docs manifest', () => {
     // DELETE /api/account anonymizes reviews and clears the firm.
     expect(data).toContain('Your reviews stay, with no link to you.');
     const signIn = textOf('account', 'signing-in');
-    expect(signIn).toContain('Continue with Google');
+    expect(signIn).toContain('Sign in with Google');
     expect(signIn).toContain('Email me a sign-in link');
   });
 
@@ -843,7 +854,9 @@ describe('docs manifest', () => {
     // The two signals that order search, and the ruled review-count tie-break.
     expect(text).toContain('completeness decides');
     expect(text).toContain('the number of published reviews');
-    expect(text).toContain('No plan, at any price, changes');
+    expect(text).toContain(
+      'Payment never changes the order in which products are listed or returned in search.',
+    );
   });
 
   it('carries no screenshots at v0', () => {

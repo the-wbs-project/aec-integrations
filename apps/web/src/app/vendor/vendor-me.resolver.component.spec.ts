@@ -74,7 +74,6 @@ const ME: VendorMeResponse = {
     facebook_url: null,
     instagram_url: null,
     youtube_url: null,
-    crunchbase_url: null,
     wiki_url: null,
     github_org: null,
     created_at: '2026-01-01T00:00:00.000Z',

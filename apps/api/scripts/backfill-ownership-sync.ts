@@ -45,6 +45,7 @@ import {
   type BackfillOwnedVendorRow,
   type BackfillTarget,
 } from '../src/lib/backfill-ownership-sync';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 interface D1ExecResult<T> {
   results: T[];
@@ -135,7 +136,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 // Entrypoint guard — importing this module (e.g. in tests) must not run main().
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err: unknown) => {

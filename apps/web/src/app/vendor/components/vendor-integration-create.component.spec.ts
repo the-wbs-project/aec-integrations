@@ -34,6 +34,16 @@
  *      create or a claim is in flight, and a form change mid-flight is ignored.
  *  15. An own match AEC Integrations retired only opens: the restore route refuses
  *      the vendor, so it never offers Open it to restore.
+ *
+ * AECI-2454 (§4.7.5) adds:
+ *  16. A module on either side shows a card that names its platform and asks which
+ *      record the integration is for. It advises and never blocks the create.
+ *  17. Your module: "Add it on {platform} instead" links to the platform's tab with
+ *      the same other product, or switches the select where there is no tab. It
+ *      shows only when the vendor holds the platform. Keep hides the card.
+ *  18. The other product's module: "Use {platform} instead" swaps the other product
+ *      and re-runs the duplicate check. No card when the platform is your own
+ *      product, or when the platform read fails.
  */
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -68,6 +78,7 @@ const product = (id: string, name: string): ProductListItem => ({
   name,
   logo_url: null,
   product_role: 'application',
+  connector_kind: null,
   vendor: {
     id: '00000000-0000-4000-8000-000000009999',
     slug: 'v',
@@ -90,6 +101,7 @@ let api: {
   createIntegration: ReturnType<typeof vi.fn>;
   getIntegrations: ReturnType<typeof vi.fn>;
   getProduct: ReturnType<typeof vi.fn>;
+  getProductPlatform: ReturnType<typeof vi.fn>;
   createProductRequest: ReturnType<typeof vi.fn>;
 };
 
@@ -111,6 +123,7 @@ function configure(startOpen?: boolean): void {
     createIntegration: vi.fn(),
     getIntegrations: vi.fn().mockResolvedValue(VENDOR_INTEGRATIONS_FIXTURE),
     getProduct: vi.fn(),
+    getProductPlatform: vi.fn().mockResolvedValue(null),
     createProductRequest: vi.fn(),
   };
   TestBed.configureTestingModule({
@@ -955,5 +968,218 @@ describe('a likely duplicate, before the create (AECI-1953)', () => {
     expect(href(q(fixture, '[data-testid="create-result-open"]'))).toBe(
       `/products/${OWN.slug}/integrations/${CLAIMABLE.id}`,
     );
+  });
+});
+
+describe('Escape is Cancel (AECI-2133)', () => {
+  const escape = () =>
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  const trigger = (fixture: ComponentFixture<unknown>) =>
+    q<HTMLButtonElement>(fixture, '[data-testid="add-integration"]');
+
+  it('closes step 1 and returns focus to the trigger', async () => {
+    const fixture = await mount();
+    await open(fixture);
+    q<HTMLInputElement>(fixture, '#vendor-create-search')!.dispatchEvent(escape());
+    await settle(fixture);
+    expect(panel(fixture)).toBeNull();
+    expect(document.activeElement).toBe(trigger(fixture));
+  });
+
+  it('first closes an open result list on step 1, and keeps the form', async () => {
+    const fixture = await mount();
+    await open(fixture);
+    await searchFor(fixture, 'pro');
+    expect(options().length).toBeGreaterThan(0);
+    q<HTMLInputElement>(fixture, '#vendor-create-search')!.dispatchEvent(escape());
+    await settle(fixture);
+    expect(panel(fixture)).not.toBeNull();
+  });
+
+  it('closes step 2 and returns focus to the trigger', async () => {
+    const fixture = await mount();
+    await open(fixture);
+    await pickProcore(fixture);
+    await type(fixture, '#vendor-create-name', 'Summit to Procore');
+    q<HTMLInputElement>(fixture, '#vendor-create-name')!.dispatchEvent(escape());
+    await settle(fixture);
+    expect(panel(fixture)).toBeNull();
+    expect(document.activeElement).toBe(trigger(fixture));
+    expect(api.createIntegration).not.toHaveBeenCalled();
+  });
+});
+
+describe('a module on the form (AECI-2454)', () => {
+  const MODULE = VENDOR_ME_FIXTURE.products[1]!;
+  const PLATFORM = VENDOR_ME_FIXTURE.products[0]!;
+  const ownCard = (fixture: ComponentFixture<unknown>) =>
+    q(fixture, '[data-testid="create-own-module"]');
+  const otherCard = (fixture: ComponentFixture<unknown>) =>
+    q(fixture, '[data-testid="create-other-module"]');
+  const text = (node: Element | null) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+  async function mountOn(productId: string | null, routed = false) {
+    const fixture = TestBed.createComponent(VendorIntegrationCreate);
+    if (productId !== null) fixture.componentRef.setInput('contextProductId', productId);
+    if (routed) fixture.componentRef.setInput('deepLink', true);
+    await settle(fixture);
+    return fixture;
+  }
+
+  it('names the platform when your product is a module, and asks which record', async () => {
+    expect(MODULE.module_of?.id).toBe(PLATFORM.id);
+    const announce = vi.spyOn(TestBed.inject(VendorPortalAnnouncer), 'announce');
+    const fixture = await mountOn(MODULE.id);
+    await open(fixture);
+    expect(ownCard(fixture)).toBeNull();
+    await pickProcore(fixture);
+
+    const card = ownCard(fixture)!;
+    expect(text(card)).toContain(`${MODULE.name} is part of ${PLATFORM.name}.`);
+    expect(text(card)).toContain(
+      `also shows on the ${MODULE.name} page, under "Through ${PLATFORM.name}"`,
+    );
+    expect(text(card)).toContain('Which record is this integration for?');
+    expect(announce).toHaveBeenCalledWith(`${MODULE.name} is part of ${PLATFORM.name}.`);
+    const link = q<HTMLAnchorElement>(fixture, 'a[data-testid="create-own-module-platform"]')!;
+    expect(link.textContent?.trim()).toBe(`Add it on ${PLATFORM.name} instead`);
+    expect(link.getAttribute('href')).toBe(
+      `/products/${PLATFORM.slug}/integrations?create=open&counterpart=${PROCORE.slug}`,
+    );
+  });
+
+  it('never blocks the create: keeping the module files the integration on it', async () => {
+    api.createIntegration.mockResolvedValue({
+      integration: { id: '00000000-0000-4000-8000-000000000777' },
+      possible_duplicates: [],
+    });
+    const fixture = await mountOn(MODULE.id);
+    await open(fixture);
+    await pickProcore(fixture);
+    q<HTMLButtonElement>(fixture, '[data-testid="create-own-module-keep"]')!.click();
+    await settle(fixture);
+    expect(ownCard(fixture)).toBeNull();
+    await fillRequired(fixture);
+    await submit(fixture);
+    expect(api.createIntegration).toHaveBeenCalledWith(
+      expect.objectContaining({ product_id: MODULE.id, counterpart_product_id: PROCORE.id }),
+    );
+  });
+
+  it('submits with the card still showing, because it only advises', async () => {
+    api.createIntegration.mockResolvedValue({
+      integration: { id: '00000000-0000-4000-8000-000000000777' },
+      possible_duplicates: [],
+    });
+    const fixture = await mountOn(MODULE.id);
+    await open(fixture);
+    await pickProcore(fixture);
+    expect(ownCard(fixture)).not.toBeNull();
+    await fillRequired(fixture);
+    await submit(fixture);
+    expect(api.createIntegration).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches the select to the platform where the page names no product', async () => {
+    const fixture = await mountOn(null);
+    await open(fixture);
+    await type(fixture, '#vendor-create-own', MODULE.id, 'change');
+    await pickProcore(fixture);
+    const button = q<HTMLButtonElement>(
+      fixture,
+      'button[data-testid="create-own-module-platform"]',
+    )!;
+    expect(button.textContent?.trim()).toBe(`Add it on ${PLATFORM.name} instead`);
+    button.click();
+    await settle(fixture);
+    expect((q(fixture, '#vendor-create-own') as HTMLInputElement).value).toBe(PLATFORM.id);
+    expect(ownCard(fixture)).toBeNull();
+  });
+
+  it('offers only Keep when the vendor does not hold the platform', async () => {
+    const elsewhere = {
+      id: '00000000-0000-4000-8000-000000005399',
+      slug: 'far',
+      name: 'Far Platform',
+    };
+    TestBed.inject(VendorPortalStore).seed({
+      ...VENDOR_ME_FIXTURE,
+      products: [VENDOR_ME_FIXTURE.products[0]!, { ...MODULE, module_of: elsewhere }],
+    });
+    const fixture = await mountOn(MODULE.id);
+    await open(fixture);
+    await pickProcore(fixture);
+    expect(text(ownCard(fixture))).toContain(`${MODULE.name} is part of Far Platform.`);
+    expect(q(fixture, '[data-testid="create-own-module-platform"]')).toBeNull();
+    expect(q(fixture, '[data-testid="create-own-module-keep"]')).not.toBeNull();
+  });
+
+  it('shows no own card when the other product is the platform itself', async () => {
+    api.searchProducts.mockResolvedValue({
+      data: [product(PLATFORM.id, 'Procore')],
+      total: 1,
+      page: 1,
+      perPage: 8,
+    });
+    const fixture = await mountOn(MODULE.id);
+    await open(fixture);
+    await pickProcore(fixture);
+    expect(ownCard(fixture)).toBeNull();
+  });
+
+  it('names the other product’s platform and swaps to it on Use', async () => {
+    const platform = product('00000000-0000-4000-8000-000000005390', 'Big Platform');
+    api.getProductPlatform.mockResolvedValue(platform);
+    const fixture = await mount();
+    await open(fixture);
+    await pickProcore(fixture);
+    expect(api.getProductPlatform).toHaveBeenCalledWith(PROCORE.slug);
+    const card = otherCard(fixture)!;
+    expect(text(card)).toContain('Procore is part of Big Platform.');
+    expect(text(card)).toContain('Which product is this integration with?');
+    expect(ownCard(fixture)).toBeNull();
+
+    api.getProductPlatform.mockResolvedValue(null);
+    q<HTMLButtonElement>(fixture, '[data-testid="create-other-module-platform"]')!.click();
+    await settle(fixture);
+    expect(text(q(fixture, '[data-testid="create-counterpart"]'))).toContain('Big Platform');
+    expect(api.getPossibleDuplicates).toHaveBeenLastCalledWith(OWN.id, platform.id);
+    expect(otherCard(fixture)).toBeNull();
+  });
+
+  it('hides the other product’s card on Keep', async () => {
+    api.getProductPlatform.mockResolvedValue(
+      product('00000000-0000-4000-8000-000000005390', 'Big Platform'),
+    );
+    const fixture = await mount();
+    await open(fixture);
+    await pickProcore(fixture);
+    q<HTMLButtonElement>(fixture, '[data-testid="create-other-module-keep"]')!.click();
+    await settle(fixture);
+    expect(otherCard(fixture)).toBeNull();
+    expect(text(q(fixture, '[data-testid="create-counterpart"]'))).toContain('Procore');
+  });
+
+  it('shows no card when the other product’s platform is your own product', async () => {
+    api.getProductPlatform.mockResolvedValue(product(OWN.id, OWN.name));
+    const fixture = await mount();
+    await open(fixture);
+    await pickProcore(fixture);
+    expect(otherCard(fixture)).toBeNull();
+  });
+
+  it('fails open when the platform read fails', async () => {
+    api.getProductPlatform.mockRejectedValue(apiError(500, 'INTERNAL'));
+    api.createIntegration.mockResolvedValue({
+      integration: { id: '00000000-0000-4000-8000-000000000777' },
+      possible_duplicates: [],
+    });
+    const fixture = await mount();
+    await open(fixture);
+    await pickProcore(fixture);
+    expect(otherCard(fixture)).toBeNull();
+    await fillRequired(fixture);
+    await submit(fixture);
+    expect(api.createIntegration).toHaveBeenCalledTimes(1);
   });
 });

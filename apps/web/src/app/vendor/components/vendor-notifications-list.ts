@@ -1,4 +1,5 @@
 import { fieldOverrideLabel } from './field-override-labels';
+import { removalEndReasonLabel, removalReasonLabel } from './removal-labels';
 import { DatePipe, formatDate } from '@angular/common';
 import {
   Component,
@@ -14,13 +15,23 @@ import { RouterLink } from '@angular/router';
 
 import {
   isAttestationNotification,
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
   isFacetOverrideField,
+  isHttpsUrl,
   type VendorAeciOverrideNotification,
+  type VendorIntegrationMoveNotification,
+  type VendorIntegrationMoveRequestNotification,
   type VendorNotification,
   type VendorProductRequestNotification,
+  type VendorPairRightNotification,
   type ThreadClosedReason,
+  type ThreadCloseCause,
 } from '@aeci/shared';
 
+import { AecButton } from '../../shared/button/button';
+import { AecCard } from '../../shared/card/card';
+import { AecIcon } from '../../shared/icon/icon';
+import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 import { listingHideKindLabel } from '../../shared/listing-hide/listing-hide-kind-label';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorNotificationBaseline } from '../vendor-notification-baseline';
@@ -78,11 +89,23 @@ import {
  */
 @Component({
   selector: 'aec-vendor-notifications-list',
-  imports: [DatePipe, RouterLink],
+  imports: [AecButton, AecCard, AecIcon, DatePipe, NewTabIcon, RouterLink],
   styles: [':host { display: block; }'],
   template: `
-    <details class="rounded-(--radius-md) border border-(--border-default) px-4 py-3">
-      <summary class="cursor-pointer text-sm font-medium text-(--text-primary)">
+    <!-- AECI-1812: the archive disclosure is the shared white card. The summary is
+         a full-width 44px row with a focus ring of its own. -->
+    <details aecCard [class]="'group/archive p-0'">
+      <summary
+        class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-card px-6 py-4 text-sm font-semibold text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) [&::-webkit-details-marker]:hidden"
+      >
+        <!-- The marker is drawn, so it turns with the open state. -->
+        <aec-icon
+          name="chevron-right"
+          decorative
+          [size]="4"
+          class="shrink-0 text-(--text-secondary) transition-transform group-open/archive:rotate-90 motion-reduce:transition-none"
+          [mirrorRtl]="true"
+        />
         {{ summaryLabel() }}
         <!--
           The whole of the "new" affordance (§6.2): a count, on the line that is
@@ -98,9 +121,12 @@ import {
         }
       </summary>
 
-      <div class="mt-3 space-y-3" [attr.aria-busy]="loading() ? 'true' : null">
+      <div
+        class="space-y-4 border-t border-(--border-default) px-6 pt-4 pb-6"
+        [attr.aria-busy]="loading() ? 'true' : null"
+      >
         <p
-          class="max-w-prose text-xs text-(--text-secondary)"
+          class="max-w-prose text-t-13 leading-relaxed text-(--text-secondary)"
           i18n="@@vendor.attest.notify.framing.overrides"
         >
           What we noted in the last 90 days: our reminders, updates on change requests, what owners
@@ -126,8 +152,10 @@ import {
               Could not load your notifications.
             </p>
             <button
+              aecButton
+              variant="secondary"
+              compact
               type="button"
-              [class]="retryClass"
               (click)="reload()"
               i18n="@@vendor.attest.notify.retry"
             >
@@ -139,16 +167,18 @@ import {
             No notifications in the last 90 days.
           </p>
         } @else {
-          <ul class="m-0 list-none space-y-3 p-0">
+          <ul class="m-0 list-none divide-y divide-(--border-default) p-0">
             @for (notification of visible(); track notification.id) {
-              <li class="border-t border-(--border-default) pt-3 first:border-t-0 first:pt-0">
-                <p class="font-label text-sm text-(--text-primary)">
+              <li class="py-4 first:pt-0 last:pb-0">
+                <p class="text-sm font-semibold break-words text-(--text-primary)">
                   {{ titleFor(notification) }}
                 </p>
                 @if (noteFor(notification); as note) {
-                  <p class="mt-0.5 max-w-prose text-xs text-(--text-primary)">{{ note }}</p>
+                  <p class="mt-1 max-w-prose text-t-13 break-words text-(--text-primary)">
+                    {{ note }}
+                  </p>
                 }
-                <p class="mt-0.5 text-xs text-(--text-secondary)">
+                <p class="mt-1 text-t-13 text-(--text-secondary)">
                   @for (part of detailParts(notification); track $index) {
                     <span>{{ part }}</span>
                     <span aria-hidden="true"> · </span>
@@ -159,7 +189,7 @@ import {
                   <a
                     [routerLink]="link"
                     fragment="change-requests"
-                    class="mt-1 me-3 inline-block text-xs font-medium text-(--accent-primary) underline"
+                    [class]="linkClass + ' me-3'"
                     data-testid="notification-page-link"
                     i18n="@@vendor.claimAdded.notify.answer"
                     >Answer it on the integration page</a
@@ -168,7 +198,7 @@ import {
                 @if (threadLink(notification); as link) {
                   <a
                     [routerLink]="link"
-                    class="mt-1 me-3 inline-block text-xs font-medium text-(--accent-primary) underline"
+                    [class]="linkClass + ' me-3'"
                     data-testid="notification-thread-link"
                     i18n="@@vendor.thread.closedNotify.read"
                     >Read the conversation</a
@@ -177,7 +207,7 @@ import {
                 @if (reviewsLink(notification); as link) {
                   <a
                     [routerLink]="link"
-                    class="mt-1 me-3 inline-block text-xs font-medium text-(--accent-primary) underline"
+                    [class]="linkClass + ' me-3'"
                     data-testid="notification-reviews-link"
                     i18n="@@vendor.reviews.notify.open"
                     >Open the product's reviews</a
@@ -187,17 +217,27 @@ import {
                   <a
                     [routerLink]="link.path"
                     [queryParams]="link.queryParams"
-                    class="mt-1 me-3 inline-block text-xs font-medium text-(--accent-primary) underline"
+                    [class]="linkClass + ' me-3'"
                     data-testid="notification-request-link"
                     i18n="@@vendor.productRequest.notify.add"
                     >Add your integration</a
                   >
                 }
-                @if (pairPath(notification); as path) {
+                @if (sourceHref(notification); as href) {
+                  <!-- AECI-2139: the public source AECi read for a data flow correction.
+                       A third party's page: the new-tab cue and the full external rel. -->
                   <a
-                    [routerLink]="path"
-                    class="mt-1 inline-block text-xs font-medium text-(--accent-primary) underline"
-                    i18n="@@vendor.attest.notify.viewPair"
+                    [href]="href"
+                    target="_blank"
+                    rel="noopener nofollow"
+                    [class]="linkClass + ' me-3 inline-flex items-center gap-1'"
+                    data-testid="notification-source-link"
+                    ><span i18n="@@vendor.override.notify.flowSource">Read the source</span
+                    ><aec-new-tab-icon
+                  /></a>
+                }
+                @if (pairPath(notification); as path) {
+                  <a [routerLink]="path" [class]="linkClass" i18n="@@vendor.attest.notify.viewPair"
                     >View the integration page</a
                   >
                 }
@@ -278,8 +318,9 @@ export class VendorNotificationsList {
     return $localize`:@@vendor.attest.notify.new:${count}:count: new`;
   });
 
-  protected readonly retryClass =
-    'rounded-(--radius-sm) border border-(--border-default) px-3 py-1.5 text-sm font-medium text-(--text-primary) transition-colors hover:border-(--border-strong) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
+  /** A row's follow-up link: the standalone link role at 13px, Forest, underlined. */
+  protected readonly linkClass =
+    'mt-1 inline-block rounded-mark text-t-13 font-semibold text-(--accent-primary) underline underline-offset-2 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)';
 
   /** `false` where the list renders without a route of its own (the single-page
    *  concept), so the page link resolves from the portal root. */
@@ -352,6 +393,13 @@ export class VendorNotificationsList {
     };
   }
 
+  /** AECI-2139: a data flow correction's public source. https only, else no link. */
+  protected sourceHref(notification: VendorNotification): string | null {
+    if (notification.kind !== 'aeci_override') return null;
+    const url = notification.source_url ?? null;
+    return url && isHttpsUrl(url) ? url : null;
+  }
+
   /** The pair page, on every member that carries one. The review members
    *  (AECI-1180) are about a product, not a pair, so they have none. */
   protected pairPath(notification: VendorNotification): string | null {
@@ -406,9 +454,23 @@ export class VendorNotificationsList {
     if (notification.kind === 'thread_message') return [notification.data_object.name];
     // AECI-1548: the title already names the company and the row.
     if (notification.kind === 'thread_closed') return [];
+    // AECI-2453: a move names who moved it and the integration.
+    if (notification.kind === 'integration_move') {
+      return [
+        notification.by_aeci ? null : notification.owner_name,
+        notification.integration_name,
+      ].filter((part): part is string => !!part);
+    }
+    // AECI-2449: a move request names the integration. The title names the products.
+    if (notification.kind === 'integration_move_request') {
+      return [notification.integration_name].filter((part): part is string => !!part);
+    }
     // AECI-1180: a review row names the product and quotes the headline. A
     // reply-decision row names the product; its reason is the note.
     if (notification.kind === 'review') {
+      // AECI-2339: a withdrawn review is named by its product only. Its reviewer
+      // took it down, so the feed does not keep quoting it.
+      if (notification.event === 'withdrawn') return [notification.product.name];
       const title = notification.review_title;
       return [
         notification.product.name,
@@ -459,11 +521,18 @@ export class VendorNotificationsList {
                       ]
                     : notification.event === 'listing_restored'
                       ? []
-                      : // AECI-1237: a correction or a lift names the field and the record.
-                        [
-                          notification.field ? fieldOverrideLabel(notification.field) : null,
-                          notification.record_subject?.name ?? notification.integration_name,
-                        ];
+                      : // AECI-2452: a move names the integration. The note names both products.
+                        notification.event === 'integration_moved'
+                        ? [notification.integration_name]
+                        : // AECI-2139: a data flow correction names the data type and the row.
+                          notification.event === 'flow_corrected' ||
+                            notification.event === 'flow_correction_lifted'
+                          ? [notification.data_object_name, notification.integration_name]
+                          : // AECI-1237: a correction or a lift names the field and the record.
+                            [
+                              notification.field ? fieldOverrideLabel(notification.field) : null,
+                              notification.record_subject?.name ?? notification.integration_name,
+                            ];
       return parts.filter((part): part is string => !!part);
     }
     // AECI-1046: an AECi retire names AEC Integrations in the title, so the owner name
@@ -483,6 +552,12 @@ export class VendorNotificationsList {
     if (notification.kind === 'integration_update') {
       const fields = notification.fields.map(contestFieldLabelLoose).join(', ');
       return [notification.owner_name, notification.integration_name, fields].filter(
+        (part): part is string => !!part,
+      );
+    }
+    // AECI-2042: a veto or a report names the integration and who acted.
+    if (notification.kind === 'pair_right') {
+      return [notification.by_vendor_name, notification.integration_name].filter(
         (part): part is string => !!part,
       );
     }
@@ -561,8 +636,10 @@ function titleOf(notification: VendorNotification): string {
     return $localize`:@@vendor.thread.notify.title:${company}:company: sent a message about ${data}:data:`;
   }
   if (notification.kind === 'review') {
-    // AECI-1180 / `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12.
-    return $localize`:@@vendor.reviews.notify.title:A new review of your product was published`;
+    // AECI-1180 / `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12. AECI-2339: or withdrawn.
+    return notification.event === 'withdrawn'
+      ? $localize`:@@vendor.reviews.notify.withdrawn.title:A reviewer withdrew their review of your product`
+      : $localize`:@@vendor.reviews.notify.title:A new review of your product was published`;
   }
   if (notification.kind === 'review_update') {
     // AECI-1613: the reviewer's update was approved and shows under the review.
@@ -617,6 +694,16 @@ function titleOf(notification: VendorNotification): string {
         return notification.hide_clear_kind === 'corrected'
           ? $localize`:@@vendor.override.notify.fieldHideCorrected:AEC Integrations corrected a detail it had under review`
           : $localize`:@@vendor.override.notify.fieldHideRestored:AEC Integrations put a detail back on your public page`;
+      // AECI-2139: one data flow on a Sync Service integration the vendor owns.
+      case 'flow_corrected':
+        return notification.flow_redirected
+          ? $localize`:@@vendor.override.notify.flowRedirected:AEC Integrations corrected the direction of a data flow on your integration`
+          : $localize`:@@vendor.override.notify.flowRemoved:AEC Integrations removed a data flow from your integration`;
+      case 'flow_correction_lifted':
+        return $localize`:@@vendor.override.notify.flowLifted:AEC Integrations lifted its correction of a data flow`;
+      // AECI-2452 (§4.9.9): AECi moved an integration the vendor maintains.
+      case 'integration_moved':
+        return $localize`:@@vendor.override.notify.integrationMoved:AEC Integrations moved one of your integrations to another product`;
     }
   }
   if (notification.kind === 'review_response') {
@@ -630,7 +717,146 @@ function titleOf(notification: VendorNotification): string {
     }
   }
   if (notification.kind === 'product_request') return productRequestTitle(notification);
+  if (notification.kind === 'pair_right') return pairRightTitle(notification);
+  if (notification.kind === 'integration_move') return moveTitle(notification);
+  if (notification.kind === 'integration_move_request') return moveRequestTitle(notification);
   return contestNotificationTitle(notification);
+}
+
+/**
+ * The title of a move (AECI-2453, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.7), written
+ * from the recipient's seat: the product it left, joined, or kept.
+ */
+function moveTitle(notification: VendorIntegrationMoveNotification): string {
+  const from = notification.from_product.name;
+  const to = notification.to_product.name;
+  const unchanged = notification.unchanged_product.name;
+  if (notification.by_aeci) {
+    return $localize`:@@vendor.move.notify.aeci:AEC Integrations moved an integration with ${unchanged}:unchanged: from ${from}:from: to ${to}:to:`;
+  }
+  switch (notification.role) {
+    case 'left':
+      return $localize`:@@vendor.move.notify.left:An integration moved off ${from}:from:, to ${to}:to:`;
+    case 'joined':
+      return $localize`:@@vendor.move.notify.joined:An integration moved onto ${to}:to:, from ${from}:from:`;
+    case 'unchanged':
+      return $localize`:@@vendor.move.notify.unchanged:An integration with ${unchanged}:unchanged: moved from ${from}:from: to ${to}:to:`;
+  }
+}
+
+/**
+ * The title of a move request notice (AECI-2449, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8).
+ * `submitted` reaches the owner when another company asks. `moved` and `declined`
+ * reach the company that asked.
+ */
+function moveRequestTitle(notification: VendorIntegrationMoveRequestNotification): string {
+  const from = notification.from_product.name;
+  const to = notification.to_product.name;
+  switch (notification.event) {
+    case 'submitted': {
+      const who =
+        notification.requester_name ??
+        $localize`:@@vendor.moveRequest.notify.someone:Another company`;
+      return $localize`:@@vendor.moveRequest.notify.submitted:${who}:company: asked AEC Integrations to move an integration you own from ${from}:from: to ${to}:to:`;
+    }
+    case 'moved':
+      return $localize`:@@vendor.moveRequest.notify.moved:AEC Integrations moved the integration you asked about from ${from}:from: to ${to}:to:`;
+    case 'declined':
+      return $localize`:@@vendor.moveRequest.notify.declined:AEC Integrations did not move the integration you asked about from ${from}:from: to ${to}:to:`;
+  }
+}
+
+/** The note under a move request notice. A decline carries AECi's reason. */
+function moveRequestNote(notification: VendorIntegrationMoveRequestNotification): string | null {
+  switch (notification.event) {
+    case 'submitted':
+      return $localize`:@@vendor.moveRequest.notify.submitted.note:AEC Integrations decides it and tells you if it moves.`;
+    case 'moved':
+      return $localize`:@@vendor.moveRequest.notify.moved.note:Its old page address sends readers to the new page.`;
+    case 'declined':
+      return notification.reason ? reasonSentence(notification.reason) : null;
+  }
+}
+
+/** The note under a move: what of the recipient's own it cleared, in plain words. */
+function moveNote(notification: VendorIntegrationMoveNotification): string {
+  const c = notification.cleared;
+  const parts: string[] = [];
+  if (c.confirmations > 0) {
+    const n = c.confirmations;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.confirmationsOne:1 of your answers`
+        : $localize`:@@vendor.move.notify.cleared.confirmationsMany:${n}:count: of your answers`,
+    );
+  }
+  if (c.contests > 0) {
+    const n = c.contests;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.contestsOne:1 open change request`
+        : $localize`:@@vendor.move.notify.cleared.contestsMany:${n}:count: open change requests`,
+    );
+  }
+  if (c.reports > 0) {
+    const n = c.reports;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.reportsOne:1 open data flow report`
+        : $localize`:@@vendor.move.notify.cleared.reportsMany:${n}:count: open data flow reports`,
+    );
+  }
+  if (c.links > 0) {
+    const n = c.links;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.linksOne:1 of your links`
+        : $localize`:@@vendor.move.notify.cleared.linksMany:${n}:count: of your links`,
+    );
+  }
+  const address = $localize`:@@vendor.move.notify.address:Its old page address sends readers to the new page.`;
+  if (parts.length === 0) {
+    return (
+      $localize`:@@vendor.move.notify.nothingCleared:Nothing of yours on it was cleared.` +
+      ` ${address}`
+    );
+  }
+  const list = parts.join(', ');
+  return $localize`:@@vendor.move.notify.cleared:The move cleared ${list}:list:.` + ` ${address}`;
+}
+
+/**
+ * The title of a veto or Sync Service pair report event (AECI-2042, §11e.7), written
+ * from the recipient's seat.
+ */
+function pairRightTitle(notification: VendorPairRightNotification): string {
+  const by = notification.by_vendor_name ?? $localize`:@@vendor.pairRights.notify.someone:A vendor`;
+  switch (notification.event) {
+    case 'vetoed':
+      return $localize`:@@vendor.pairRights.notify.vetoed:${by}:vendor: removed an integration from its product. It is off the public site.`;
+    case 'veto_withdrawn':
+      return $localize`:@@vendor.pairRights.notify.vetoWithdrawn:${by}:vendor: withdrew its removal of an integration`;
+    case 'veto_lifted':
+      return $localize`:@@vendor.pairRights.notify.vetoLifted:AEC Integrations ended a removal of an integration`;
+    case 'report_submitted':
+      return $localize`:@@vendor.pairRights.notify.reportSubmitted:${by}:vendor: reported a wrong data flow on your integration`;
+    case 'report_withdrawn':
+      return $localize`:@@vendor.pairRights.notify.reportWithdrawn:A data flow report on your integration was withdrawn`;
+    case 'report_accepted':
+      return $localize`:@@vendor.pairRights.notify.reportAccepted:Your report on an integration was accepted`;
+    case 'report_declined':
+      return $localize`:@@vendor.pairRights.notify.reportDeclined:Your report on an integration was declined`;
+    case 'protest_filed':
+      return $localize`:@@vendor.pairRights.notify.protestFiled:AEC Integrations was asked to review your answer on a data flow`;
+    case 'protest_replied':
+      return $localize`:@@vendor.pairRights.notify.protestReplied:The owner replied to your review request on a data flow`;
+    case 'protest_withdrawn':
+      return $localize`:@@vendor.pairRights.notify.protestWithdrawn:A review request on a data flow of your integration was withdrawn`;
+    case 'protest_decided':
+      return $localize`:@@vendor.pairRights.notify.protestDecided:AEC Integrations answered a review of a data flow. Its answer is advice.`;
+    case 'objection_declined':
+      return $localize`:@@vendor.pairRights.notify.objectionDeclined:AEC Integrations did not agree with your objection. The removal stands.`;
+  }
 }
 
 /** The vendor-facing sentence for a product request decision (AECI-1377, §4.7.6
@@ -674,7 +900,12 @@ function noteOf(
             : $localize`:@@vendor.retire.notify.note.restored:It is back on the public site as it was before it was retired.`;
         // AECI-1159: the owner's row carries AECi's reason. Other rows carry none.
         const reason = notification.reason;
-        return reason ? `${note} ${reasonSentence(reason)}` : note;
+        const withReason = reason ? `${note} ${reasonSentence(reason)}` : note;
+        // AECI-2170: the owner's row says when the retire carried out a confirmed
+        // report that the integration is not offered.
+        if (!notification.existence_report_id) return withReason;
+        const report = $localize`:@@vendor.retire.notify.note.existenceReport:This followed a report that the integration is not offered.`;
+        return `${withReason} ${report}`;
       }
       return notification.event === 'retired'
         ? $localize`:@@vendor.retire.notify.note.retired:It is no longer shown on the public site. Nothing was deleted, and the owner can restore it.`
@@ -686,7 +917,9 @@ function noteOf(
     case 'claim_added':
       return $localize`:@@vendor.claimAdded.notify.note:Tell them whether it is right on the integration page.`;
     case 'review':
-      return $localize`:@@vendor.reviews.notify.note:It is live on your product's public page.`;
+      return notification.event === 'withdrawn'
+        ? $localize`:@@vendor.reviews.notify.withdrawn.note:It is off your product's public page and no longer counts in its ratings. Any reply you posted to it is no longer shown.`
+        : $localize`:@@vendor.reviews.notify.note:It is live on your product's public page.`;
     case 'review_update':
       return notification.rerated
         ? $localize`:@@vendor.reviews.notify.update.note.rerated:It shows under the original review with its own date. Its new ratings now count in your product's averages.`
@@ -714,12 +947,44 @@ function noteOf(
       return $localize`:@@vendor.thread.notify.note:Only your two companies and AEC Integrations can read it.`;
     case 'thread_closed':
       // AECI-1548 (§15.10): why it closed. The messages stay readable by its link.
-      return threadClosedNote(notification.closed_reason);
+      return threadClosedNote(notification.closed_reason, notification.cause);
+    case 'pair_right':
+      return pairRightNote(notification);
+    case 'integration_move':
+      return moveNote(notification);
+    case 'integration_move_request':
+      return moveRequestNote(notification);
   }
 }
 
+/**
+ * The note under a veto or report event (AECI-2042). Since AECI-2192 (ruling 66) a
+ * removal to the Sync Service carries the fixed reason and how to object, and an
+ * AECi end carries its ground and note. An older removal's own words still show.
+ */
+function pairRightNote(notification: VendorPairRightNotification): string | null {
+  if (notification.event === 'vetoed' && notification.reason_code) {
+    // The vendor's statement, not our finding (the legal agent's read of ruling 66).
+    const vendor =
+      notification.by_vendor_name ?? $localize`:@@vendor.pairRights.notify.someone:A vendor`;
+    const reason = removalReasonLabel(notification.reason_code);
+    return $localize`:@@vendor.pairRights.notify.vetoedNote.v2:${vendor}:vendor: gave this reason: ${reason}:reason:. The public page shows nothing about it. You can object to AEC Integrations, from Change requests, on three grounds only: the removal came from an account that should not have had access, it named the wrong product, or its reason is plainly false on its face.`;
+  }
+  if (notification.event === 'veto_lifted' && notification.end_reason) {
+    const why = removalEndReasonLabel(notification.end_reason);
+    const note = notification.reason ? ` ${reasonSentence(notification.reason)}` : '';
+    return $localize`:@@vendor.pairRights.notify.liftedNote:Why: ${why}:why:.` + note;
+  }
+  // The lift note, a declined objection's note, or an older removal's own words.
+  return notification.reason ? reasonSentence(notification.reason) : null;
+}
+
 /** One sentence on why a thread closed (AECI-1548, §15.10). No message text. */
-function threadClosedNote(reason: ThreadClosedReason): string {
+function threadClosedNote(reason: ThreadClosedReason, cause: ThreadCloseCause | null): string {
+  // AECI-2452 (§4.9.9, ruling 6): the claim stayed, but one company left the integration.
+  if (cause === 'integration_moved') {
+    return $localize`:@@vendor.thread.closedNotify.note.moved:AEC Integrations moved the integration to another product, and one of your two companies is no longer on it. The conversation is read-only, and its messages are kept.`;
+  }
   switch (reason) {
     case 'retired':
       return $localize`:@@vendor.thread.closedNotify.note.retired:The integration was retired. The conversation is read-only, and its messages are kept.`;
@@ -728,7 +993,7 @@ function threadClosedNote(reason: ThreadClosedReason): string {
     case 'claim_removed':
       return $localize`:@@vendor.thread.closedNotify.note.removed:The row was removed from the directory. The conversation is read-only, and its messages are kept.`;
     case 'not_attestable':
-      return $localize`:@@vendor.thread.closedNotify.note.notAttestable:The integration moved to a connector service, which neither company builds. The conversation is read-only, and its messages are kept.`;
+      return $localize`:@@vendor.thread.closedNotify.note.notAttestable.v3:The integration moved to a connector product, so neither product vendor can answer its data. The conversation is read-only, and its messages are kept.`;
   }
 }
 
@@ -801,6 +1066,13 @@ function overrideNote(notification: VendorAeciOverrideNotification): string {
     case 'field_corrected': {
       // AECI-1382: a facet's value is its term names joined by ", ", so it gets its
       // own sentence. A list inside "The new value, …, is live" reads as clauses.
+      // AECI-2353: the data list reads as a list of data, not of terms.
+      if (notification.field === DATA_OBJECT_LIST_OVERRIDE_FIELD) {
+        meaning = notification.value
+          ? $localize`:@@vendor.override.notify.note.correctedDataList:The list of data it holds is now ${notification.value}:data:. You cannot change it until AEC Integrations lifts the lock.`
+          : $localize`:@@vendor.override.notify.note.correctedNoDataList:AEC Integrations cleared the list of data it holds. You cannot add to it until AEC Integrations lifts the lock.`;
+        break;
+      }
       if (notification.field && isFacetOverrideField(notification.field)) {
         meaning = notification.value
           ? $localize`:@@vendor.override.notify.note.correctedTerms:The terms are now ${notification.value}:terms:. You cannot change them until AEC Integrations lifts the lock.`
@@ -815,6 +1087,27 @@ function overrideNote(notification: VendorAeciOverrideNotification): string {
     case 'field_lock_lifted':
       meaning = $localize`:@@vendor.override.notify.note.lifted:You can edit this field again. Its value is still the one AEC Integrations set.`;
       break;
+    // AECI-2139 (§14.10): the rest of the integration stays listed.
+    case 'flow_corrected':
+      meaning = notification.flow_redirected
+        ? $localize`:@@vendor.override.notify.note.flowRedirected:A public source shows this data moves the other way. Your integration page now lists it in the right direction. The rest of your integration stays listed. You cannot change this data flow until AEC Integrations lifts the correction.`
+        : $localize`:@@vendor.override.notify.note.flowRemoved:A public source shows this data flow is wrong, so your integration page no longer lists it. The rest of your integration stays listed. You cannot change this data flow until AEC Integrations lifts the correction.`;
+      break;
+    case 'flow_correction_lifted':
+      meaning = $localize`:@@vendor.override.notify.note.flowLifted:You maintain this data flow again. Your own answer on it applies again.`;
+      break;
+    // AECI-2452 (§4.9.9): what stays with it, and where it went.
+    case 'integration_moved': {
+      const from = notification.move_from_product?.name;
+      const to = notification.move_to_product?.name;
+      const moved =
+        from && to
+          ? $localize`:@@vendor.override.notify.note.movedNamed:It moved from ${from}:from: to ${to}:to:.`
+          : $localize`:@@vendor.override.notify.note.movedUnnamed:It moved to another product.`;
+      const kept = $localize`:@@vendor.override.notify.note.movedKept:Who maintains it does not change, and its data flows and your answers stay. Its old page sends readers to the new one.`;
+      meaning = `${moved} ${kept}`;
+      break;
+    }
     // AECI-1371: decision 14, the hand-back. Nothing the vendor entered is removed.
     case 'license_revoked': {
       const product = notification.license_product?.name;

@@ -28,6 +28,17 @@
  *    `0113` reaches each tier only at its next deploy. {@link visibleProductSqlIf}
  *    degrades to always-true when the column is absent, which is also correct: a
  *    database without the column cannot hold a hidden row.
+ * 4. **The endpoint subquery reads `products` through `INDEXED BY
+ *    products_hidden_idx` (AECI-2395).** Left to itself SQLite seeks the `products`
+ *    primary key once per endpoint, and D1 counts every seek as a row read, so a read
+ *    over N edges cost about 6N rows. The partial index holds only hidden products, so
+ *    a seek for a visible id finds no entry and fetches no `products` row. Measured, a
+ *    live count fell from about six rows per edge to four. `INDEXED BY` is a hard
+ *    dependency: the
+ *    statement FAILS to prepare if the index is missing, renamed or its `WHERE` no
+ *    longer implies `hidden_at IS NOT NULL`. Migration `0113` adds the index in the
+ *    same file as the column, so rule 3's column probe also proves the index.
+ *    `listing-visibility-index.spec.ts` in `apps/api` pins the name and predicate.
  */
 
 /** The column on `vendors` and `products`. */
@@ -47,12 +58,19 @@ export function visibleVendorSql(alias: string): string {
 export const HIDDEN_ENDPOINT_ALIAS = 'lh_hp';
 
 /**
+ * The partial index on `products (id) WHERE hidden_at IS NOT NULL` (migration `0113`,
+ * `schema.ts`). The endpoint subquery names it (rule 4).
+ */
+export const HIDDEN_PRODUCTS_INDEX = 'products_hidden_idx';
+
+/**
  * `NOT EXISTS` a hidden product among the given column expressions. Each expression
  * is an outer column, already qualified (`i.source_product_id`). A NULL among them
- * (an integration with no connector) matches nothing, which is the intent.
+ * (an integration with no connector) matches nothing, which is the intent. The
+ * subquery reads the partial hidden index, not the primary key (rule 4).
  */
 export function endpointsVisibleSql(columns: readonly string[]): string {
-  return `NOT EXISTS (SELECT 1 FROM products ${HIDDEN_ENDPOINT_ALIAS} WHERE ${HIDDEN_ENDPOINT_ALIAS}."id" IN (${columns.join(', ')}) AND ${HIDDEN_ENDPOINT_ALIAS}."${LISTING_HIDDEN_COLUMN}" IS NOT NULL)`;
+  return `NOT EXISTS (SELECT 1 FROM products ${HIDDEN_ENDPOINT_ALIAS} INDEXED BY ${HIDDEN_PRODUCTS_INDEX} WHERE ${HIDDEN_ENDPOINT_ALIAS}."id" IN (${columns.join(', ')}) AND ${HIDDEN_ENDPOINT_ALIAS}."${LISTING_HIDDEN_COLUMN}" IS NOT NULL)`;
 }
 
 /** The read that returns the `products` table's `CREATE TABLE` text. */

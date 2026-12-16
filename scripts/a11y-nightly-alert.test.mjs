@@ -13,6 +13,7 @@ import { after, test } from 'node:test';
 import {
   REGRESSION_LABEL,
   failingTable,
+  issueDescription,
   issueTitle,
   loadSummary,
   main,
@@ -345,4 +346,14 @@ test('--dry-run prints every payload and never calls fetch', async () => {
   const green = quiet();
   await main(['linear', '--outcome=success', '--dry-run'], ENV, { fetchImpl, log: green.log });
   assert.match(green.lines.join('\n'), /\[dry run\] Green run and no open/);
+});
+
+test('the totals line names tests the run never reached (AECI-1682)', () => {
+  const summary = {
+    found: true,
+    totals: { ...SUMMARY.totals, notRun: 3 },
+    failing: [{ title: 'Login', surfaceId: 'login', route: '/auth/login' }],
+  };
+  const text = issueDescription(summary, { sha: SHA, runUrl: RUN_URL });
+  assert.ok(text.includes('19 passed, 2 failed, 1 skipped, 3 not run, 0 known failures.'));
 });

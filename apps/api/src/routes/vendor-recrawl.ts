@@ -38,7 +38,7 @@
 
 import {
   facetUrl,
-  pairUrl,
+  pairUrls,
   productUrl,
   tradeUrl,
   tradesIndexUrl,
@@ -51,7 +51,9 @@ import type { VendorRecrawl } from './vendor-shared';
 /**
  * Product fields whose change alters what the page says.
  *
- * `description` and `usefulness`. The other four editable columns — `website`,
+ * `description`, `summary` and `usefulness`. `summary`
+ * (AECI-2198) is the hero's one line and the meta description's fallback, so a change
+ * rewrites what the page says first. The other four editable columns — `website`,
  * `tool_integrations_url`, `api_docs_url`, `logo_url` — are links and an image;
  * they change the page's furniture, not its content.
  *
@@ -66,7 +68,11 @@ import type { VendorRecrawl } from './vendor-shared';
  * is already in that vocabulary and re-deriving it would be a second place to
  * get the mapping wrong.
  */
-export const MATERIAL_PRODUCT_FIELDS: ReadonlySet<string> = new Set(['description', 'usefulness']);
+export const MATERIAL_PRODUCT_FIELDS: ReadonlySet<string> = new Set([
+  'description',
+  'summary',
+  'usefulness',
+]);
 
 /**
  * Vendor-profile fields whose change alters what the page says.
@@ -211,10 +217,12 @@ export function productVersionRecrawl(
   productSlug: string,
   counterpartSlugs: readonly string[],
 ): VendorRecrawl {
-  // Deduped on the built URL rather than on the slug: `pairUrl` sorts its two
-  // slugs, so two different counterparts can never collide, but a caller that
-  // repeats one would otherwise emit the same page twice.
-  const urls = [...new Set(counterpartSlugs.map((other) => pairUrl(base, productSlug, other)))];
+  // Deduped on the built URL rather than on the slug: two different counterparts
+  // can never collide, but a caller that repeats one would otherwise emit the same
+  // page twice. Both orientations, because each is an indexed page (AECI-340).
+  const urls = [
+    ...new Set(counterpartSlugs.flatMap((other) => pairUrls(base, productSlug, other))),
+  ];
   return {
     indexNow: urls,
     gsc: urls.map((url): GscRecrawlEntry => ({ url, reason: 'pair.updated' })),
@@ -245,13 +253,14 @@ export function attestationEditRecrawl(
   sourceSlug: string,
   targetSlug: string,
 ): VendorRecrawl {
-  const pair = pairUrl(base, sourceSlug, targetSlug);
+  // Both orientations of the pair page: each is indexed with its own canonical (AECI-340).
+  const pairs = pairUrls(base, sourceSlug, targetSlug);
   const source = productUrl(base, sourceSlug);
   const target = productUrl(base, targetSlug);
   return {
-    indexNow: [pair, source, target],
+    indexNow: [...pairs, source, target],
     gsc: [
-      { url: pair, reason: 'pair.updated' },
+      ...pairs.map((url): GscRecrawlEntry => ({ url, reason: 'pair.updated' })),
       { url: source, reason: 'product.minor' },
       { url: target, reason: 'product.minor' },
     ],

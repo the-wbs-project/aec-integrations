@@ -16,8 +16,10 @@
 
 import {
   LEGAL_PDF_MAX_BYTES,
+  LEGAL_SHORT_WINDOW_REASONS,
   type LegalExpeditedReason,
   type LegalPublishableDocument,
+  type LegalShortWindowReason,
   type LegalVersion,
 } from '@aeci/shared';
 import { and, eq } from 'drizzle-orm';
@@ -38,6 +40,16 @@ export function summaryOf(row: Pick<LegalVersionRow, 'summaryJson'>): string[] {
   }
 }
 
+/** The row's `short_window_reason` (AECI-2478). An unknown value reads as null. */
+export function shortWindowReasonOf(
+  row: Pick<LegalVersionRow, 'shortWindowReason'>,
+): LegalShortWindowReason | null {
+  const value = row.shortWindowReason ?? null;
+  return (LEGAL_SHORT_WINDOW_REASONS as readonly string[]).includes(value ?? '')
+    ? (value as LegalShortWindowReason)
+    : null;
+}
+
 /** A row as the API returns it. */
 export function toLegalVersion(row: LegalVersionRow): LegalVersion {
   return {
@@ -49,6 +61,7 @@ export function toLegalVersion(row: LegalVersionRow): LegalVersion {
     requires_acceptance: row.requiresAcceptance,
     summary: summaryOf(row),
     expedited_reason: (row.expeditedReason as LegalExpeditedReason | null) ?? null,
+    short_window_reason: shortWindowReasonOf(row),
     pdf_key: row.pdfKey,
     pdf_sha256: row.pdfSha256,
     pdf_bytes: row.pdfBytes,

@@ -736,6 +736,7 @@ const UNKNOWN_TIER = 'enterprise' as EntitlementTier;
  */
 const SPEC_PRODUCT_FIELDS: Readonly<Record<string, Capability>> = {
   description: 'product.listing.edit',
+  summary: 'product.listing.edit',
   website: 'product.listing.edit',
   logo_url: 'product.listing.edit',
   tool_integrations_url: 'product.edit',
@@ -907,6 +908,7 @@ describe('the two allow-list axes agree', () => {
       'profile.edit',
       'product.listing.edit',
       'product.categories.edit',
+      'attestation.author',
       'review.reply',
     ]);
   });

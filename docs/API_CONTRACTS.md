@@ -41,7 +41,7 @@ packages/shared/
 │   │   │                      # paginatedResponseSchema, ApiError, SortOrder
 │   │   ├── products.ts        # ProductListItem / ProductDetail / ProductsListQuery / ProductsListResponse
 │   │   ├── vendors.ts         # VendorListItem / VendorDetail / VendorsListQuery / VendorsListResponse
-│   │   ├── integrations.ts    # IntegrationListItem / ProductIntegrationItem / IntegrationDetail / ContextDirection / IntegrationsListQuery / IntegrationsListResponse
+│   │   ├── integrations.ts    # IntegrationListItem / ProductIntegrationItem / IntegrationDetail / ContextDirection / IntegrationSort
 │   │   ├── taxonomy.ts        # TaxonomyTermWithCount, Category/Audience/Phase Detail, TaxonomyResponse
 │   │   ├── page-views.ts      # PageViewPayload (POST /api/page-views)
 │   │   ├── landing.ts         # Subscribe / Feedback capture (POST /api/subscribe, /api/feedback)
@@ -129,7 +129,7 @@ export const IntegrationSortSchema = z
 Per-entity defaults (Phase 2 Spec §7.4):
 
 - `/api/products`, `/api/vendors` → `created` (i.e. created DESC, "newest first")
-- `/api/integrations` → `name` (alphabetical; groups by source product since names render as `"Source → Target"`)
+- Integrations → `name`. This was the default of `GET /api/integrations`, retired by AECI-2394 (§6.3). `IntegrationSortSchema` survives because the pair page orders its mechanisms through `resolveIntegrationOrderBy('name')`.
 
 `rating` ("Highest rated") and `reviews` ("Most reviewed") are **products-only** sorts — products are the only entity with a rating or a review count. They are offered on **every** product listing: the `/products` index **and** the four taxonomy browse pages, which share one option set (`productSortOptions()`, `apps/web/src/app/shared/listing-toolbar/`) so the two surfaces cannot drift. (Until AECI-657 the browse pages accepted only `created`/`name`/`updated` and rendered no control at all.) **`integrations` ("Most integrations") is retired (AECI-636 PR-B, 2026-09-22).** AECI-657 had added it as a sort on `products.integration_count`. The API now maps the retired value `integrations` to the default `created` before validation. So `/api/products?sort=integrations` and the taxonomy product lists return the default order, never a 400. Any other unknown value still fails validation. A page URL carrying `?sort=integrations` renders the default sort (Newest). For `rating`, products whose rating is withheld by the §5.5 gate (`review_count < 5`) sort **last** — the orderBy nulls the sort key below the threshold so a single 5★ review can't outrank a well-reviewed 4.8★ product. The §5.5 gate that nulls `rating_overall_avg` / `rating_onboarding_avg` is applied on **both** the list and detail mappers (`toProductListItem` / `toProductDetail`), so a sub-5 product never emits a misleading average and the card / table / detail surfaces stay consistent. The shared threshold constant is `RATING_VISIBILITY_MIN_REVIEWS` (`@aeci/shared`); the `rating` sort reuses it in its `CASE` guard.
 
@@ -149,6 +149,8 @@ Two consequences worth knowing before touching a sort:
 
 - **The AECI-99 `id ASC` tiebreaker became load-bearing.** `BINARY` distinguished `ADP` from `adp`; `NOCASE` reports them EQUAL, so a paginated list without a unique trailing term can drop or duplicate the row on a page boundary. Every resolver in `apps/api/src/lib/sort.ts` ends in `asc(<table>.id)`; the `GROUP BY` readouts in `admin-analytics.ts` / `admin-audience.ts` follow `textAsc(column)` with the raw `asc(column)` for the same reason.
 - **`slug` stays on `BINARY`, on purpose.** Slugs are lowercase by construction (`@aeci/shared/slug`), so the two collations agree on every row and `BINARY` can read the order straight off `vendors_slug_key`. The same holds for ids, enum tokens, ISO timestamps and `sqlite_master` names.
+
+**A case-only tie is a tie in both runtimes (AECI-1840).** `compareText` returns 0 for `Mid bridge` against `mid bridge`, as `NOCASE` does, and the caller breaks it on `id` (`compareText(a.name, b.name) || compareId(a, b)`). `packages/shared/src/text-sort-fixture.ts` is the one fixture the shared, API and web specs sort and compare. A sort with no id term leaves a case-only pair in input order.
 
 `COLLATE NOCASE` and `compareText` produce the identical order across the ASCII catalog; `apps/api/src/lib/collation.spec.ts` asserts that agreement against real SQLite rather than asserting it in prose.
 
@@ -228,16 +230,23 @@ Per-detail hydration rules:
 |---|---|---|
 | `ProductDetail` | `vendor` | `VendorLink` |
 | `ProductDetail` | `categories` / `audiences` / `phases` / `trades` | `LinkRef[]`, sorted by the API (AECI-1242): audiences A to Z, the other three by `display_order` then name. `trades` (AECI-541) is **sparse by design**: most products carry zero trade tags, so `[]` is the common, correct value, not missing data (`STAGE_1_SPEC.md` §5.5a). |
-| `ProductDetail` | `integrations_as_source` / `integrations_as_target` | `ProductIntegrationItem[]` (= `IntegrationListItem` + `context_direction` + `powered_by_product` + `data_object_slugs`). **Each array spans BOTH delivered-tier tables** (AECI-713 / `STAGE_1_5_SPEC.md` §13.1) — an edge in `integrations`, or a `connector_evidenced_pairs` row on which this product is an endpoint, discriminated by `via`. An evidenced pair is filed by its **oriented** source/target, never by which of `product_a` / `product_b` matched: the canonical order is a storage detail and carries no orientation meaning. **Both arrays are unordered** — deliberately. The rendered table interleaves them into one list sorted alphabetically by partner name (`STAGE_1_5_SPEC.md` §7.1), which SQL cannot express here: the relations can only `ORDER BY` columns of `integrations`, while the partner name lives on the joined product. Do not add an `orderBy` and assume the client inherits it. |
-| `ProductDetail` | `integrations_as_connector` | `PoweredIntegrationItem[]` (= `IntegrationListItem` + `data_object_slugs`) — edges this product **powers** as the mechanism (`powered_by_product_id`), not as an endpoint (Stage 1.5 Addendum B). No `context_direction` **by design**: the page product is neither endpoint, so it has no frame to be relative to. `data_object_slugs` (AECI-1080) means what it means on `ProductIntegrationItem`, on both arms (`integrations` and `connector_evidenced_pairs`). The hub unions it per collapsed pair row. `/api/integrations` does not carry it. |
+| `ProductDetail` | `integrations_as_source` / `integrations_as_target` | `ProductIntegrationItem[]` (= `IntegrationListItem` + `context_direction` + `powered_by_product` + `data_object_slugs` + `data_objects` + `partner_categories` + `agreement`). **Each array spans BOTH delivered-tier tables** (AECI-713 / `STAGE_1_5_SPEC.md` §13.1) — an edge in `integrations`, or a `connector_evidenced_pairs` row on which this product is an endpoint, discriminated by `via`. An evidenced pair is filed by its **oriented** source/target, never by which of `product_a` / `product_b` matched: the canonical order is a storage detail and carries no orientation meaning. **Both arrays are unordered** — deliberately. The rendered table interleaves them into one list sorted alphabetically by partner name (`STAGE_1_5_SPEC.md` §7.1), which SQL cannot express here: the relations can only `ORDER BY` columns of `integrations`, while the partner name lives on the joined product. Do not add an `orderBy` and assume the client inherits it. |
+| `ProductDetail` | `wheel_marks` | `WheelMark[]` (= `product_id` + `logo_url` + `claim_status`), optional (AECI-2018, ruling 64). One entry per partner of the two endpoint arrays above, and one per endpoint of every row in `integrations_as_connector` (a connector's wheel shows those, QA pass on AECI-2035), in no order, read off the same rows by `wheelMarksOf` (`apps/api/src/lib/drizzle-helpers.ts`). One more entry is the page product itself, for the wheel's centre. `logo_url` is a logo the wheel may show, claimed or not (ruling 64), decided by `publicLogoOf`: a claimed product's stored `products.logo_url`, the vendor's upload included; an unclaimed product's stored logo unless it is the vendor's upload (`logo_source = 'vendor'`), in which case `sourced_logo_url` or `null`, so an upload never outlives the claim (Vendor Terms 1.3). An unclaimed row read without `logo_source` gets `null`. **The wheel only.** The rows' own `source` / `target` links still go through `toProductLink`, which withholds an unclaimed logo, and no list, card, row, search record or other route carries this shape (`claim-end.spec.ts` pins both halves). A removal on objection nulls both columns, and its `product:{partner}` purge reaches the page, which carries that tag for every partner and for both endpoints of every powered row. `claim_status` drives only the wheel card's "Unclaimed" label. Absent from an older payload, which the wheel reads as no logo. |
+| `ProductDetail` | `integrations_as_connector` | `PoweredIntegrationItem[]` (= `IntegrationListItem` + `data_object_slugs`) — edges this product **powers** as the mechanism (Stage 1.5 Addendum B), whether or not it is also an endpoint. There is no `context_direction`: this bucket serves the powered view, whose pair rows exclude the page product. **The list is raw (Stage 1.5 §13.4(2), AECI-2051).** A Convention-A self-reference, a row whose `powered_by` is one of its own endpoints, is in this list AND in `integrations_as_source` or `integrations_as_target`, with the same `id`. The server does not drop it. A reader that renders or counts pairs drops rows where the page product is an endpoint (`groupPoweredIntegrations`, `countListedIntegrationRows`). A reader that counts reach keeps them (`connectedProductCount`, and the connector hero wheel, which shows the same set through `connectedProducts`). `direction` is claims-aware (QA pass on AECI-2035): the public flows' direction, else the stored one. `data_object_slugs` (AECI-1080) means what it means on `ProductIntegrationItem`, on both arms (`integrations` and `connector_evidenced_pairs`). The hub unions it per collapsed pair row. `/api/integrations` does not carry it. |
 | `ProductDetail` | `related_products` | `ProductListItem[]` |
 | `ProductDetail` | `extension_of` / `extensions` | `ProductListItem[]`, both defaulted to `[]` (AECI-710 / `STAGE_1_5_SPEC.md` §13.3b). `extension_of` is the hosts this product is built **within**; `extensions` is the products built within it. Read from `product_extensions` by `productExtensionQueries` (`apps/api/src/lib/product-extensions.ts`), two statements of the detail read's one `db.batch` (AECI-1507), each sorted by `textAsc(name)` then `id`, unbounded. **Not integrations**: never in `integrations_as_*`, never in `integration_count`, never a §13.5 lockstep site. |
+| `ProductDetail` | `module_of`, `modules`, `sibling_module_slugs`, `data_objects_held`, `platform_shared_data_objects`, `integrations_through_platform` | The `module` relation (AECI-2344, `STAGE_1_5_SPEC.md` §14.9). Every field is defaulted, so an older client parses a newer payload and the reverse. `module_of` is `ProductListItem \| null`: the platform, or `null` when the product is no module or its platform is hidden (a hidden platform is no family). `modules` is `ProductListItem[]`, A to Z by `textAsc(name)` then `id`. `sibling_module_slugs` is `string[]`, the platform's other visible modules, for cache tags only: the API response cache tags each one as `product:{slug}` (`PRODUCT_SLUG_LISTS` in `apps/api/src/lib/api-cache.ts`). `data_objects_held` is `{ slug, name }[]` in vocabulary `display_order`: on a module its stored list minus the platform's (§14.5), on a platform its own list, `[]` for a product in no family. `platform_shared_data_objects` is the platform's list, on a module only. `integrations_through_platform` is `SharedIntegrationItem[]` (= `ProductIntegrationItem` + `filed_on: ProductLink`): rows filed on the platform or a sibling that move data the module holds, minus the rows §14.8 step 7 hides: a plain row whose partner has any own row here, or a connector-delivered pair whose partner has an own row here through the same connector. A connector endpoint row (Convention A, `powered_by_product` equal to one of its endpoints) is included since AECI-2406, with the connector as its partner. Live `connector_evidenced_pairs` rows are included since AECI-2407 (§14.8 step 4), each with `via` set to its connector; the page groups them under "Via {connector}" inside the lane (§14.10). The rows are sorted by partner name (`compareText`) then `id`, across both tables. Every relative field reads from `filed_on`. Built by `productModuleQueries` and `toProductModuleFields` (`apps/api/src/lib/product-module-read.ts`): eight statements of the detail read's one `db.batch` (AECI-1507), the family as `IN (subquery)`, never a compound SELECT. The match and hide rules are `matchPlatformSharedRows` (`apps/api/src/lib/platform-shared-rows.ts`), shared with the vendor warning (§14.7b). AECi's value hides mask a shared row, and its corrections ride on it, as for a direct row (the corrections and hides keys of both delivered-tier tables widen to the family). **Not integrations of this product:** the lane is in no count, never in `integration_count`, `wheel_marks` or a §13.5 lockstep site (§14.11). Since AECI-2343, `extension_of` / `extensions` read `kind = 'extension'` rows only (§14.3), so a module never renders as "Built within". |
 | `VendorDetail` | `products` | `ProductListItem[]`, sorted A to Z by name (`compareText`, case-insensitive) then `id`, in `toVendorDetail` (AECI-1242). The junction relation cannot `ORDER BY` the product name. |
 | `IntegrationDetail` | `source` / `target` | `ProductLink` |
 | `IntegrationDetail` | `built_by_vendor` | `VendorLink \| null` |
 | `IntegrationDetail` / `ProductIntegrationItem` | `powered_by_product` | `ProductLink \| null` |
 | `ProductIntegrationItem` | `data_object_slugs` | `string[]` — the distinct `data_object` slugs the edge's claims cover (AECI-711, the depth axis). Counted by `distinctDataObjectSlugs`, the AECI-1042 rule `computeSyncHeadline` uses. `[]` when the edge has no claims, and the row then renders nothing (no "not specified" marker). Slugs, not a count, so a collapsed Via row can take the union across its edges. An unbacked vendor-added claim is excluded here and from `context_direction` (AECI-1314). That is a claim with `origin = 'vendor'`, no live `aeci` attestation and no live affirming vendor vote (`isClaimPubliclyBacked`). The pair read drops the same claims, so the row and the pair card still agree. A refuted claim (every voting vendor denies it, `isClaimRefuted`) is also excluded here, as from the pair `sync_headline` (AECI-1140). |
-| `CategoryDetail` / `AudienceDetail` / `PhaseDetail` / `TradeDetail` | `products` | `ProductListItem[]` |
+| `ProductIntegrationItem` | `data_objects` | `{ slug, name }[]` (AECI-1781): the objects in `data_object_slugs`, with their names from `taxonomy_data_objects`, the source the pair page reads. Same claim filter, so the same set. Sorted as the pair page sorts the same objects (`compareClaims`): curated `display_order`, NULLs last, then name, then slug (`compareTermsByDisplayOrder`). One object keeps one place on both pages. `display_order` is set only by AECi seeds, never by a plan, and term chips are not the product or integration lists PLAN.md §7.8 governs. Resolved on the server so the browser does not carry the vocabulary. |
+| `ProductIntegrationItem` | `partner_categories` | `{ slug, name }[]` (AECI-1781): the categories of the partner, the endpoint that is not the page product. Sorted as a product's own `categories` are (AECI-1242): curated `display_order`, NULLs last, then name, then slug (`compareTermsByDisplayOrder`), so a category chip reads the same on the partner's page and on this row. `display_order` is set only by AECi seeds. `[]` for a partner with none. Read through a nested relation on the partner slot only, so a product with 58 rows still runs one statement for them. |
+| `ProductIntegrationItem` | `partner_vendor_name` | `string \| null`, optional (AECI-1720): the company name of the partner's primary vendor, picked as the product list card picks its vendor (`pickPrimaryVendorRow`: `is_primary`, else the first). Printed as the card's and the table row's "by {vendor}" line. `null` for a partner with no vendor on record, and absent from an API that predates the field, so a client reads both as no line. Row data only: classified as a payload field by the ordering firewall, so no order, filter or count reads it. Read through the same partner-slot relation as `partner_categories`. |
+| `ProductIntegrationItem` | `partner_vendor_slug` | `string \| null`, optional (AECI-1720): the same vendor's slug. Not rendered. The product detail resolver pushes `vendor:{slug}` for it, because a vendor rename purges only that tag and the row prints the name (`CACHE_STRATEGY.md` §3). `null` with no vendor on record. Classified as a payload field by the ordering firewall. |
+| `ProductIntegrationItem` | `agreement` | `'unverified' \| 'single_source' \| 'confirmed' \| 'conflict' \| null` (AECI-1781). Ruling 2026-11-14 (Chris, asked on AECI-1781): "A", the weakest flow decides. The row's claims are rolled up by `integrationAgreement` (`packages/shared/src/agreement.ts`). Any `conflict` wins. Otherwise the weakest claim's state, in `unverified < single_source < confirmed`, so `confirmed` means every listed flow is confirmed by two companies. It covers the claims `data_objects` lists: public, not refuted. A claim marked `removed` on a versioned pair still counts, as in `data_object_slugs` since AECI-711. `null` when there are none. A flow every voting company denied is left out of the roll-up. A rolled-up `single_source` names no vendor, so its card says "Confirmed by one company". Row data only. No server order reads it, and a client sort or filter on it would be placement (`docs/design/mockups/redesign-2026-11/PLAN.md` §7.7). |
+| `CategoryDetail` / `AudienceDetail` / `PhaseDetail` / `TradeDetail` | none | No embedded relation since AECI-2334. The term carries its counts only. Its products come from `GET /api/products?{kind}_slug=` (§6.4). |
 
 Each list endpoint returns the lean `*ListItem` shape; the corresponding `*Detail` shape (returned only by the `:slug` / `:id` endpoint) extends it with the heavier hydration.
 
@@ -255,7 +264,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `MALFORMED_REQUEST` | 400 | Request body could not be parsed |
 | `UNAUTHENTICATED` | 401 | No session, or session expired. On the machine routes, a missing or wrong bearer token, or an unset secret (fail-closed): `POST /api/promote` (`REVIEW_APP_TOKEN`) and, since AECI-1476, the two `/api/internal/indexnow/*` routes (`INDEXNOW_RUNNER_TOKEN`, §6.12a) |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body exceeds the endpoint's hard size ceiling (`POST /api/promote`, AECI-563) |
-| `FORBIDDEN` | 403 | Authenticated but not authorized for this action |
+| `FORBIDDEN` | 403 | Authenticated but not authorized for this action. Also any write that carries the session cookie but is neither JSON nor same-origin, "A same-origin request is required." (`AUTH_AND_RLS.md` §4.6) |
 | `NOT_FOUND` | 404 | Resource does not exist |
 | `REVIEW_DUPLICATE` | 409 | User already reviewed this product |
 | `REVIEW_BANNED` | 403 | User is banned and cannot submit reviews |
@@ -268,18 +277,23 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `REVIEW_UPDATE_WRONG_STATE` | 409 | `PATCH /api/admin/review-updates/:id` named an update that is not in the action's from-state, or lost a race to another admin whose batch committed first. Nothing is written. `details.status` names the status found (`missing` when the row is gone) (AECI-1613, §6.10) |
 | `ENTITLEMENT_REQUIRED` | 403 | The vendor's entitlement tier does not hold the capability this write requires (code minted AECI-610, thrown since AECI-611; since AECI-1355 a write on one product checks THAT product's tier, from its own live subscription, and `details.tier` is the product's; `details: { capability, tier, fields? }` — `fields` is present only on a field-level rejection, `splitPatch` / `assertFieldsEntitled`, and since AECI-1214 that is every refusal on `PATCH /api/vendor/products/:id`). **403, not 402** — 402 Payment Required would leak a billing model into a contract that must stay payer-model-agnostic, and this table has no 402 row. **Reads are never gated**, and the gate never fires before ownership settles on a product write (a 403 there would confirm a foreign product exists). Raised only from `entitlementRequired()` in `apps/api/src/lib/authz.ts`, so the status, copy and `details` shape cannot diverge between the route-level and field-level call sites |
 | `SLUG_CONFLICT` | 409 | Slug collision detected on entity creation |
-| `GRANT_CONFLICT` | 409 | Vendor-claim grant would violate role/vendor exclusivity — the claimant account is a site `admin`, or is already linked to a different vendor (AECI-519; `details.reason` ∈ `already_admin` \| `other_vendor`). Also returned by `POST /api/vendor/seats/invites` when the address already holds a live invite, and by the invite accept when the redeemer is a site admin or belongs to another vendor (AECI-664) |
+| `GRANT_CONFLICT` | 409 | Vendor-claim grant would violate role/vendor exclusivity — the claimant account is a site `admin`, or is already linked to a different vendor (AECI-519; `details.reason` ∈ `already_admin` \| `other_vendor`). Also returned by `POST /api/vendor/seats/invites` when the address already holds a live invite, and by the invite accept when the redeemer is a site admin or belongs to another vendor (AECI-664) Also `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) for a staff address (`already_admin`) or an address that holds a seat at another vendor (`other_vendor`): the AECI-1420 check, refused when the offer is made |
 | `CATALOG_REVIEW_MANAGED` | 409 | The inverse of `CATALOG_VENDOR_MANAGED` (AECI-724). A mapping edit (`PATCH /api/admin/connector-stub-mappings/:id` or `PATCH /api/vendor/connector-stub-mappings/:id`) addressed a catalogue whose `managed_by` is still `review`, so the review-app sync authors it and its next page would overwrite the edit. Nothing is written. Re-checked inside the batch by a sentinel, so a lane reclaimed mid-request also answers this. Resolved only by an operator handing the catalogue over through `PATCH /api/admin/connector-catalogs/:id` |
+| `CONNECTOR_KIND_NOT_CONNECTOR` | 409 | `PATCH /api/admin/products/:id/connector-kind` (AECI-2036) named an `application` product. Only a `connector` or `hybrid` product carries a kind. `details.product_role` names the product's role. Nothing is written. Also answered when a promote moved the product to `application` between the read and the batch: a sentinel aborts the batch |
+| `SYNC_FACTS_NOT_SYNC_SERVICE` | 409 | `PATCH /api/admin/products/:id/sync-facts` (AECI-2046) named a product that is not a Sync Service (`isSyncService`): an `application`, an Integration platform or a connector with no kind. `details` carries `product_role` and `connector_kind`. Nothing is written. Also answered when the kind or role changed between the read and the batch: a sentinel aborts the batch |
+| `MODULE_LINK_REFUSED` | 409 | `PUT /api/admin/products/:id/module-of` (AECI-2343, `STAGE_1_5_SPEC.md` §14.7a) failed one of promote's module-link checks. `details.reason` is one of `platform_not_found` (no such product, or a hidden one), `self`, `platform_is_module`, `product_has_modules` or `pair_is_extension` (the pair already holds an extension row). Nothing is written. Also answered when the link would nest after a write between the read and the batch: a sentinel aborts the batch |
+| `CONNECTOR_KIND_SUBSCRIBED` | 409 | `PATCH /api/admin/products/:id/connector-kind` (AECI-2044) would take a product that holds a live subscription (any vendor's) from a kind that can hold one to a kind that cannot: a Sync Service to Integration platform or blank. Nothing is written. Move or end the subscription first. A sentinel in the batch answers the same when a subscription lands after the read. |
 | `MAPPING_CONFLICT` | 409 | A mapping edit would collide with another row on the same listing (AECI-724): the same product twice (`connector_stub_mappings_pair_idx`), or a second listing-level decision (`connector_stub_mappings_decision_idx`). Nothing is written. Edit the other row instead |
 | `CATALOG_VENDOR_MANAGED` | 409 | The connector catalogue a promote page addresses is **vendor-managed** on AECi, so the review lane is frozen for it and the page was not written (AECI-720). Raised from `planConnectorCatalogPage` before any statement is built, so nothing at all is committed — no rows, no `promote_jobs` ledger row, no `audit_log` row — and it reaches the caller on the job poll, not the kick-off. Re-checked inside the page's batch by a sentinel (AECI-1084), so a catalogue flipped to `vendor` between plan and commit also answers this, with the whole batch rolled back. **Not re-sendable**, which is precisely why it is an error and not a `skipped[]` entry: every connector skip kind means "this could not be resolved *yet*". A catalogue returns to review authorship only through `PATCH /api/admin/connector-catalogs/:id` |
 | `INVALID_STATE_TRANSITION` | 422 | Attempted workflow transition is not allowed from current state. Also an expired link: a seat invite past `expires_at`, and since AECI-1435 a claim confirm link past its 7 days (`POST /api/requests/confirm`, `details.reason = 'expired'`). Also `PATCH /api/admin/license-grants/:id` on a grant that is not `pending_acceptance` (AECI-1615, `details.state`). A link that expired is a real request in the wrong state, not a missing resource, so this API answers 422 rather than minting a 410 |
 | `REVIEW_ALREADY_MODERATED` | 409 | `PATCH /api/admin/reviews/:id` lost a race with another moderator: both passed the pending check, the other batch committed first, and a `changes()` sentinel rolled this one back. Nothing was written, no audit row, and no email was sent (AECI-1203). Reload the queue |
+| `CONTEST_CONNECTOR_OWNER_ONLY` | 403 | AECI-2045 (§11b.2): the vendor holding a Sync Service pair's connector product, and not its owner, filed a contest on a field other than `owner`. It may only ask to be recorded as the owner. |
 | `CONTEST_OWN_INTEGRATION` | 403 | The caller's vendor owns this integration (`built_by_vendor_id`, the vendor that offers it per AECI-1003), so it cannot contest it (AECI-1008, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b). **Exception (AECI-1225):** on a row with `origin = 'aeci'` and no `claimed_at`, the owner may file an `owner` contest ("not ours"). Any other field, a claimed row and a vendor-created row still get this code |
 | `CONTEST_DUPLICATE` | 409 | The caller's vendor already has an OPEN contest on this field of this integration. `details.contest_id` names it when known |
 | `CLAIM_ALREADY_DECIDED` | 409 | A claim decision lost a race: `PATCH /api/admin/claims/:id` (approve or reject), or an owner's `POST /api/vendor/seats/claims/:id/accept` or `/decline`. The claim was decided, or for an owner decision the 7-day fallback took it back to AECi, between the handler's read and its batch. The batch's first statement is a sentinel (`claimUndecidedSentinel`) that rolls the whole batch back: no seat, invite, workflow, transition, billing or audit row, and no email. `details.status` is the claim's status on a re-read. Reload (AECI-1333). **Also the answer to an owner's accept that the account guard turned into a system reject (AECI-1420, 2026-10-19):** the claimant's address already holds a seat on another vendor, or is a staff account, so the claim was rejected by the system and the reasoned `claim-rejected` was sent. `details.status` is `'rejected'`. No invite is written and the 409 names no other vendor |
 | `CONTEST_NOT_OPEN` | 409 | The contest is already accepted, declined or withdrawn. Also the answer to the loser of a decision race, whose batch rolls back entirely (no audit, transition or notification row) |
 | `CONTEST_ROUTED_TO_OWNER` | 409 | `PATCH /api/admin/contests/:id` on a contest the integration's owner decides, not AECi. A **stranded** owner-routed contest (owner vendor deleted) is not refused: AECi decides it (AECI-1005) |
-| `CONTEST_INTEGRATION_CHANGED` | 409 | `PATCH /api/admin/contests/:id` accept, when the integration was claimed, re-owned or deleted after the handler read it, or (AECI-1661) a private thread on the row was opened or closed while deciding an accept that makes it connector-powered; or `POST /api/vendor/contests/:id/decision`, when the caller no longer holds the integration claimed, or (AECI-1092) the contest was re-routed to AECi while deciding. The whole batch rolled back; reload and decide again (AECI-1005). *Until AECI-1663 (ruling 14, 2026-11-09) also `PATCH /api/admin/licenses/:id` `revoke` of the vendor's last live subscription, when its contests or live subscriptions changed twice mid-revoke. A revoke moves no contest now, and its second lost race answers `422 INVALID_STATE_TRANSITION` (`details.state: 'changed'`).* |
+| `CONTEST_INTEGRATION_CHANGED` | 409 | `PATCH /api/admin/contests/:id` accept, when the integration was claimed, re-owned or deleted after the handler read it, or (AECI-1661) a private thread on the row was opened or closed while deciding an accept that makes it connector-powered; or `POST /api/vendor/contests/:id/decision`, when the caller no longer holds the integration claimed, or (AECI-1092) the contest was re-routed to AECi while deciding. The whole batch rolled back; reload and decide again (AECI-1005). *Until AECI-1663 (ruling 14, 2026-11-09) also `PATCH /api/admin/licenses/:id` `revoke` of the vendor's last live subscription, when its contests or live subscriptions changed twice mid-revoke. A revoke moves no contest now, and its second lost race answers `422 INVALID_STATE_TRANSITION` (`details.state: 'changed'`).* Since the AECI-2042 review also `POST /api/vendor/integrations/:id/contests` by a Sync Service connector holder (AECI-2045), when between the authority read and the commit the row's connector changed, the connector stopped being a Sync Service, or the caller's vendor stopped holding it. Nothing filed. |
 | `CONTEST_VALUE_STALE` | 409 | `PATCH /api/admin/contests/:id` accept of a **content** contest on a **claimed** row, when the column no longer holds the value recorded at submit (almost always the owner's own edit, AECI-1006). Accepting would overwrite that change, so nothing is written. Checked on the handler's read and again inside the batch. The admin declines, or the submitter withdraws and re-files against the current value |
 | `PROTEST_NOT_AVAILABLE` | 409 | `POST /api/vendor/contests/:id/protest` when the contest cannot be protested now. `details.reason` is `aeci_routed`, `owner_unknown`, `already_protested`, `not_declined`, `owner_not_silent_yet` (with `details.opens_at`), `window_closed`, `contest_open` (the caller has another open contest on the same integration and field; checked on the read and inside the batch), or `contest_changed` for a lost race (AECI-1009, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b.12) |
 | `PROTEST_NOT_OPEN` | 409 | A protest reply, withdraw or decision on a protest that is absent, already decided or withdrawn, or that lost a race (AECI-1009) |
@@ -299,23 +313,34 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `INTEGRATION_OWNER_UNKNOWN` | 409 | The same claim or edit when no owner is on file. An owner-unknown claim goes through AECi approval instead (AECI-1003 decision 11) |
 | `INTEGRATION_CONNECTOR_POWERED` | 403 | `PUT /api/vendor/integrations/:id/links/…` on a connector-powered row (`isConnectorPoweredEdge`: `powered_by` set or a connector `mechanism_kind`), after the side check (AECI-1007). **Retire and restore no longer raise it (AECI-1091):** a claimed owner retires such a row in either table. **`PATCH /api/vendor/integrations/:id` no longer raises it (AECI-1090):** a claimed owner edits such a row. **The claim no longer raises it (AECI-1089):** the owner of a connector-powered row claims it. Since AECI-1663 (ruling 14, 2026-11-09) all three need only a seat, on any plan. On the link `PUT` a `DELETE` of the caller's own link passes, so a link stranded when promote made the row connector-powered in place can still be removed |
 | ~~`INTEGRATION_ENTITLEMENT_REQUIRED`~~ | 403 | **Retired 2026-11-09 (ruling 14, AECI-1663).** Removed from `ApiErrorCode` with its raisers. From AECI-1089 it refused an owner write on a connector-powered row (claim, edit, retire, restore, contest decision) from a vendor with no live subscription, with `details: { tier, status }`. A seat is now the whole gate on those writes, as on every integration route. No route raises it. |
+| `INTEGRATION_CONNECTOR_UNRESOLVED` | 409 | AECI-2047. The owner's claim (`POST /api/vendor/integrations/:id/claim`) of an `integrations` row typed `iPaaS` with no `powered_by_product_id`: a connector delivers it, and AECi has not promoted that connector yet. Promote would move the row to `connector_evidenced_pairs` once the connector is recorded, and a claimed row never moves. Answered after the ownership answers, so a non-owner never sees it. The guarded UPDATE carries the same predicate. Nothing is written |
 | `INTEGRATION_ALREADY_CLAIMED` | 409 | The integration is already claimed. Also the answer to the loser of two racing claims, whose batch rolls back entirely |
 | `INTEGRATION_RETIRED` | 409 | `POST /api/vendor/integrations/:id/retire` or `POST /api/admin/integrations/:id/retire` (AECI-1046) on a row already retired, and any other vendor write on a retired row: a new data-flow claim, an attestation upsert, a contest submit (including one whose batch lost a race with the retire), the owner edit `PATCH /api/vendor/integrations/:id` (AECI-1006, including one whose batch lost that race), and a per-side link `PUT` or `DELETE` (AECI-1007). Withdrawing an attestation is still allowed (AECI-1010) |
 | `INTEGRATION_NOT_RETIRED` | 409 | `POST /api/vendor/integrations/:id/restore` or `POST /api/admin/integrations/:id/restore` on a live row (AECI-1010, AECI-1046) |
-| `VENDOR_SEATS_CHANGED` | 409 | `DELETE /api/admin/vendors/:id/seats/:userId`, `PATCH /api/admin/reviewers/:id`, or (after three attempts, AECI-1106) `DELETE /api/account` on a vendor seat whose batch lost a race with another seat write on the same vendor: a double-click, a seat provisioned mid-request, or two seats removed at once. Nothing was written. Reload and try again (AECI-989). Also `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) when a seat landed, or a double-click already returned the records, between its read and its batch. Also the claim grant (`PATCH /api/admin/claims/:id`), the admin seat provision (`POST /api/admin/vendors/:id/seats`) and the invite accept (`POST /api/seat-invites/:token/accept`) when the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`). Until AECI-1663 (ruling 14, 2026-11-09) a subscription revoke that ended the vendor's last live subscription between the read and the batch answered it too (`ownerEntitlementActiveSentinel`, now deleted). Nothing was written. Try again. The invite accept also returns it when the invite was revoked or spent between its read and its batch (`inviteSpentSentinel`, AECI-1374). Nothing was written, and a retry gets the ordinary `422 INVALID_STATE_TRANSITION`. The claim grant and the admin seat provision also return it when a last-seat ban committed between their read and their batch and left `vendor-banned` subscription flags the grant did not plan to clear (`vendorBannedFlagsRaceSentinel`, AECI-1374 E4.5). Nothing was written, and the retry clears the flags. Also `POST /api/admin/vendors/:id/suspension/terminate` and `/suspend` and `/stage-2` (AECI-1623). Terminate answers it when a seat or invite landed mid-request. The rest of this sentence is AECI-1589's, moved from the last-seat ban of `PATCH /api/admin/reviewers/:id`, which AECI-1623 refuses: Terminate answers it when a subscription was granted to the vendor between its read and its batch (`noLiveLicenseSentinel`): the termination would leave a live subscription on a banned vendor, so nothing is written. The same when a lapse or a Stripe cancel ended one of the vendor's subscriptions in that window (a `changedOneRowSentinel` after each subscription UPDATE). Reload and terminate again. Also `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589) when a terminate committed between its seat read and its batch (`unbannedSeatExistsSentinel`). Nothing was granted. The same for the generic grant `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03), whose sentinel runs with `allowNoSeats`: it aborts only when the vendor has seats and every one is now banned |
+| `VENDOR_SEATS_CHANGED` | 409 | `DELETE /api/admin/vendors/:id/seats/:userId`, `PATCH /api/admin/reviewers/:id`, or (after three attempts, AECI-1106) `DELETE /api/account` or `POST /api/admin/users/:id/erase` (AECI-2356) on a vendor seat whose batch lost a race with another seat write on the same vendor: a double-click, a seat provisioned mid-request, or two seats removed at once. Nothing was written. Reload and try again (AECI-989). A vendor-seat ban with `reject_pending: true` answers it only when the re-read finds the person's pending items unchanged. When they moved, it answers `BAN_PENDING_CHANGED` instead (AECI-1949). Also `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) when a seat landed, or a double-click already returned the records, between its read and its batch. Also the claim grant (`PATCH /api/admin/claims/:id`), the admin seat provision (`POST /api/admin/vendors/:id/seats`) and the invite accept (`POST /api/seat-invites/:token/accept`) when the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`). Until AECI-1663 (ruling 14, 2026-11-09) a subscription revoke that ended the vendor's last live subscription between the read and the batch answered it too (`ownerEntitlementActiveSentinel`, now deleted). Nothing was written. Try again. The invite accept also returns it when the invite was revoked or spent between its read and its batch (`inviteSpentSentinel`, AECI-1374). Nothing was written, and a retry gets the ordinary `422 INVALID_STATE_TRANSITION`. The claim grant and the admin seat provision also return it when a last-seat ban committed between their read and their batch and left `vendor-banned` subscription flags the grant did not plan to clear (`vendorBannedFlagsRaceSentinel`, AECI-1374 E4.5). Nothing was written, and the retry clears the flags. Also `POST /api/admin/vendors/:id/suspension/terminate` and `/suspend` and `/stage-2` (AECI-1623). Terminate answers it when a seat or invite landed mid-request. The rest of this sentence is AECI-1589's, moved from the last-seat ban of `PATCH /api/admin/reviewers/:id`, which AECI-1623 refuses: Terminate answers it when a subscription was granted to the vendor between its read and its batch (`noLiveLicenseSentinel`): the termination would leave a live subscription on a banned vendor, so nothing is written. The same when a lapse or a Stripe cancel ended one of the vendor's subscriptions in that window (a `changedOneRowSentinel` after each subscription UPDATE). Reload and terminate again. Also `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589) when a terminate committed between its seat read and its batch (`unbannedSeatExistsSentinel`). Nothing was granted. The same for the generic grant `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03), whose sentinel runs with `allowNoSeats`: it aborts only when the vendor has seats and every one is now banned |
 | ~~`ENTITLEMENT_CHANGED`~~ | 409 | **Retired 2026-10-17 (AECI-1358).** Removed from `ApiErrorCode` with its only raiser, the entitlement activate. Subscriptions replaced it, and no route raises a race code of this kind. |
 | `LICENSE_SOURCE_STRIPE` | 409 | `PATCH /api/admin/licenses/:id` (AECI-1371) `extend` or `reference` on a subscription whose `source` is `stripe`. Stripe owns that subscription's term and its invoice; change them in Stripe. Nothing was written. A `revoke` of a paid subscription (by card) is allowed |
 | `LICENSE_GRANT_CONFLICT` | 409 | `POST /api/admin/vendors/:id/licenses` (AECI-1370) with a `grant_id` whose subscriptions already exist but do not match this request: another quantity, source, end date, reference, start or billing account. Also the loser of two identical grants racing past the pre-read, whose batch trips the `licenses` primary key. Nothing was written. An exact repeat is a 200 replay, never this. Reopen the form, which mints a new `grant_id`. *Since AECI-1615 (2026-11-10)* the stored grant is the `license_grants` row, and a race trips its primary key. A `grant_id` whose subscriptions were written before AECI-1615 also answers this. Same for `POST /api/admin/vendors/:id/licenses/ban-term` |
-| `LICENSE_GRANT_VERSION_CHANGED` | 409 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) naming a Managed plan agreement `version` that is not the one the grant pinned at create. The page is stale. Reload and read that version. `details.terms_version` names it. Nothing was written |
+| `LICENSE_GRANT_VERSION_CHANGED` | 409 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) naming a Managed Plan Agreement `version` that is not the one the grant pinned at create. The page is stale. Reload and read that version. `details.terms_version` names it. Nothing was written |
 | `LICENSE_GRANT_NOT_PENDING` | 422 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) on a grant that is no longer waiting: accepted, withdrawn, expired, or past its `ends_at` before the sweep marked it. Also the loser of a race with a second accept or a withdraw. `details.state` names which. Nothing was written. The admin withdraw answers `INVALID_STATE_TRANSITION` instead |
 | `LICENSE_GRANT_PRODUCTS_CHANGED` | 409 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) when a ban-term product left the vendor (its `product_vendors` row went) between the read and the batch (`productsStillJoinedSentinel`). Nothing was written. A retry lands that subscription in the pool with a `product_not_owned` warning |
 | `VENDOR_STILL_BANNED` | 409 | `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589). The vendor has no unbanned `vendor_admin` seat, so subscriptions for the ban term would land on a banned vendor. Unban a seat first. Nothing was written. Also `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03) when the vendor has `vendor_admin` seats and every one is banned. A vendor that has never been claimed has no billing account, so the grant answers `404` and is not grantable (ruled 2026-11-20, AECI-1975). A replay of a grant made before the ban is still `200` |
 | `LICENSE_PRODUCT_ALREADY_LICENSED` | 409 | `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589). A product the request names already holds a live subscription on any billing account, so a second would break `licenses_live_product_idx`. Nothing was written |
-| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A retire, restore, owner edit or claim (AECI-1089) whose batch lost a race, when the re-read finds no other refusal to give: a contest was filed on the row between the read and the batch, say, or (for a claim) promote moved the row to the other table. Nothing was written. Reload and try again (AECI-1010) |
+| `INTEGRATION_NOT_CONNECTOR_DELIVERED` | 409 | AECI-2045: `PUT /api/admin/integrations/:id/owner` named an `integrations` row no connector delivers. Its owner changes through an `owner` contest instead. |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A retire, restore, owner edit or claim (AECI-1089) whose batch lost a race, when the re-read finds no other refusal to give: a contest was filed on the row between the read and the batch, say, or (for a claim) promote moved the row to the other table. Nothing was written. Reload and try again (AECI-1010). The move (AECI-2448, §6.14) answers it too, with the re-run status check in `details` |
+| `INTEGRATION_MOVE_DUPLICATE` | 409 | AECI-2448 (§6.14): `POST /api/vendor/integrations/:id/move` when the new pair already has a record (lane 5, ruling 2). `details` is the new status check. Nothing is written |
+| `INTEGRATION_MOVE_NEEDS_AECI` | 409 | AECI-2448 (§6.14): the move changes the company on a direct row and the leaving company has a live confirmation, an open contest or an open thread on it (lane 3). `details` is the new status check. Nothing is written |
+| `INTEGRATION_MOVE_OUTCOME_CHANGED` | 409 | AECI-2448 (§6.14): the move's body said lane 1 and the status check now says lane 2. `details` is the new status check. Nothing is written |
+| `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | AECI-2448 (§6.14): the move swaps a pair's A and B order, and one data object holds both one-way flows and a two-way one, so no direction is free to rotate through. Nothing is written |
+| `INTEGRATION_MOVE_NOT_NEEDED` | 409 | AECI-2449 (§6.14): `POST /api/vendor/integrations/:id/move-requests` when the caller can make the move itself (lane 1 or 2). `details` is the status check. Nothing is written |
+| `INTEGRATION_MOVE_REQUEST_EXISTS` | 409 | AECI-2449 (§6.14): the vendor already has an open move request on the row. Nothing is written |
+| `INTEGRATION_MOVE_REQUEST_NOT_OPEN` | 409 | AECI-2449 (§6.14): `POST /api/vendor/move-requests/:id/withdraw` on a request that is no longer open, and AECI-2452's `PATCH /api/admin/move-requests/:id` on one. Nothing is written |
+| `INTEGRATION_MOVE_PROMOTE_WRITABLE` | 409 | AECI-2452 (§6.14): `POST /api/admin/integrations/:id/move` on a row promote still writes. Fix it in the review app and promote it. `details` is the status check. Nothing is written |
+| `INTEGRATION_MOVE_REQUEST_STALE` | 409 | AECI-2452 (§6.14): "Move it" on a request whose row is gone, no longer has the product to change, already has the new one, or moved after the request was filed. `details.stale_reason` is `row_gone` or `endpoint_changed`. Nothing is written |
 | `INTEGRATION_RETIRED_BY_AECI` | 403 | `POST /api/vendor/integrations/:id/restore` on a row an AECi admin retired (`retired_by = 'aeci'`). Only an admin restores an admin retire (AECI-1046, ruled 2026-09-22). Nothing is written |
 | `INTEGRATION_RETIRED_BY_OWNER` | 409 | `POST /api/admin/integrations/:id/restore` on a row its owner retired (`retired_by = 'owner'`, or NULL on a retire from before migration 0046). The owner controls its own retire, so the admin restore never undoes it (AECI-1046) |
 | `INTEGRATION_NOT_VENDOR_HELD` | 409 | `POST /api/admin/integrations/:id/retire` or `/restore` on an AECi-held row (not claimed and `origin = 'aeci'`). Promote, the review app and the retraction tools own that row, and a retire here would hide a row the next promote still writes (AECI-1046) |
-| `FIELD_LOCKED_BY_AECI` | 409 | A vendor write that would change a field AEC Integrations corrected and locked (AECI-1237, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.5): `PATCH /api/vendor/profile`, `PATCH /api/vendor/products/:id`, `PATCH /api/vendor/integrations/:id` (either anchor table), a contest submit on the field, and an owner or AECi contest accept that would write it. `details.fields` names the locked fields. A company or product body that resends the stored value of a locked field drops it rather than refusing. A locked product facet (`category_slugs`, `audience_slugs`, `phase_slugs`, `trade_slugs`, AECI-1382) compares as a set: the same slugs in any order are dropped, a different set is refused. A lock set between the handler's read and its batch aborts the batch with the same answer. Nothing is written |
+| `FIELD_LOCKED_BY_AECI` | 409 | A vendor write that would change a field AEC Integrations corrected and locked (AECI-1237, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.5): `PATCH /api/vendor/profile`, `PATCH /api/vendor/products/:id`, `PATCH /api/vendor/integrations/:id` (either anchor table), a contest submit on the field, and an owner or AECi contest accept that would write it. `details.fields` names the locked fields. A company or product body that resends the stored value of a locked field drops it rather than refusing. A locked product facet (`category_slugs`, `audience_slugs`, `phase_slugs`, `trade_slugs`, AECI-1382) or data list (`data_object_slugs`, AECI-2353) compares as a set: the same slugs in any order are dropped, a different set is refused. A lock set between the handler's read and its batch aborts the batch with the same answer. Nothing is written |
 | `FIELD_OVERRIDE_ACTIVE` | 409 | `POST /api/admin/field-overrides` on a field that already carries an unlifted lock, including one set by a racing correction (the partial unique index `field_overrides_active_key`). Lift it first (AECI-1237) |
 | `FIELD_OVERRIDE_LIFTED` | 409 | `POST /api/admin/field-overrides/:id/lift` on a lock already lifted, including a lost lift race (AECI-1237) |
 | `FIELD_OVERRIDE_NOT_VENDOR_HELD` | 409 | `POST /api/admin/field-overrides` on a record no vendor holds: a company that is not owned (`vendors.owned_at` NULL, AECI-1415), a product none of whose vendors is owned, or an integration or pair that is neither claimed nor vendor-created. Promote and the review app write it, so the correction belongs upstream (AECI-1237) |
@@ -323,15 +348,37 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `LISTING_NOT_HIDDEN` | 409 | `POST /api/admin/vendors/:id/restore` or `POST /api/admin/products/:id/restore` on a listing that is on the public site, so there is nothing to restore (AECI-1238). Nothing was written |
 | `LISTING_HIDDEN_WITH_VENDOR` | 409 | `POST /api/admin/products/:id/restore` on a product hidden with its company: its active hide is a child row, or a company joined to it is hidden (AECI-1238). Restore the company instead. Nothing was written |
 | `LISTING_CHANGED_WHILE_SAVING` | 409 | A listing hide or restore whose batch lost a race: a guarded `UPDATE` changed no row, and its sentinel aborted the batch (AECI-1238). Also `POST /api/vendor/products` and `POST /api/vendor/proposals/:id/accept` when the company's hide state changed between the read and the batch. Nothing was written. Reload and try again |
-| `FIELD_HIDE_NOT_VENDOR_HELD` | 409 | `POST /api/admin/field-hides` on a record no vendor holds, by the same held test as `FIELD_OVERRIDE_NOT_VENDOR_HELD` (AECI-1238, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). Promote and the review app write it, so the fix belongs upstream. Nothing was written |
 | `FIELD_HIDE_ACTIVE` | 409 | `POST /api/admin/field-hides` on a field that already carries an active hide, including one set by a racing hide (the partial unique index `field_hides_active_key`). Nothing was written (AECI-1238) |
 | `FIELD_HIDE_CLEARED` | 409 | `POST /api/admin/field-hides/:id/restore` or `/status-reply` on a hide already cleared, by a restore, a correction or the vendor's own edit, including a lost race. Nothing was written (AECI-1238) |
 | `INTEGRATION_NOT_CLAIMED` | 409 | Retire, restore (AECI-1010) or `PATCH /api/vendor/integrations/:id` (AECI-1006) by the recorded owner of a row it has not claimed yet. Claim first (`POST /api/vendor/integrations/:id/claim`): ownership is taken by the claim, and until then promote still writes the row, so an edit would be overwritten. Also the answer when the claim was cleared under the owner between its read and its batch |
 | `INTEGRATION_INVALID_VALUE` | 422 | `PATCH /api/vendor/integrations/:id`, and `POST /api/vendor/integrations` (AECI-1011): a value wrong for its field. Not an `http(s)` URL, not a known `mechanism_kind`, a connector-delivered kind (`iPaaS`, `integrator`), not a caller-relative direction, or a clear of `name`, `mechanism_kind` or `direction`. Also, on the PATCH (AECI-1090): any change or clear of `mechanism_kind` on a connector-powered `integrations` row, where it is frozen, and any `mechanism_kind` at all on a `connector_evidenced_pairs` row, which has no such column. `field` names the field (AECI-1006) |
+| `CONNECTOR_NOT_SYNC_SERVICE` | 422 | `POST /api/vendor/sync-service-pairs` (AECI-2040): the named connector product is the caller's, but it is not a Sync Service. An Integration platform, an unclassified connector or an `application`. Ruling 1 of 2026-09-23 stands for them: ask AECi to add the pair. `field: connector_product_id` |
+| `INTEGRATION_ALREADY_ON_RECORD` | 409 | `POST /api/vendor/sync-service-pairs` (AECI-2040): the pair is already on record through the same connector, in `connector_evidenced_pairs` (any holder) or in `integrations` (`powered_by_product_id` = the connector, either orientation), live or retired. Nothing was written. `details: { existing_id, anchor, retired, retired_by_aeci, owned_by_caller, claimed }`. A retired one is restored, never added again. `retired_by_aeci` (AECI-2268) is `true` when an admin retired it: only AEC Integrations can restore it, so the message and the portal name AEC Integrations and give the support address instead of "restore it" |
+| `INTEGRATION_VETOED` | 409 | AECI-2042 (§6.15b): an endpoint vendor's veto is in force on the row or the pair key. Answers the owner restore and the admin restore of a vetoed row, `POST /api/vendor/sync-service-pairs` for a vetoed pair key (also after the row is gone), and a report on a vetoed pair |
+| `SYNC_SERVICE_RIGHT_NOT_AVAILABLE` | 403 | AECI-2042: a veto or report on a row whose connector is not a Sync Service: a native row, an Integration platform, a blank kind. Use a field contest |
+| `SYNC_SERVICE_RIGHT_OWN_INTEGRATION` | 403 | AECI-2042: the row's owner, or a vendor holding the connector product, used an endpoint vendor's right |
+| `VETO_DUPLICATE` | 409 | AECI-2042: this vendor already has a veto in force on the pair. Nothing written |
+| `VETO_NOT_IN_FORCE` | 409 | AECI-2042: a withdraw or a lift of a veto that already ended |
+| `VETO_PAIR_CHANGED` | 409 | AECI-2042 review: `POST /api/vendor/integrations/:id/veto`, when between the gate read and the commit the row's connector or endpoints changed, the connector stopped being a Sync Service, the caller's vendor lost its last endpoint product, or it became the owner or a holder of the connector. Nothing written; reload and try again |
+| `PAIR_CONTEST_DUPLICATE` | 409 | AECI-2042: the vendor already has the same report open on the target |
+| `PAIR_CONTEST_NOT_OPEN` | 409 | AECI-2042: a decision or withdraw on a report already decided or withdrawn |
+| `PAIR_CONTEST_CHANGED` | 409 | AECI-2042: the pair or its owner changed while the decision was being saved, or, on `POST /api/vendor/integrations/:id/pair-contests`, the veto route's gate failed at commit, the owner or claim the routing read changed, or the row was retired or vetoed (review fix). AECI-2170: on an existence accept, a row on the pair key changed between the read and the commit: a row joined or left the key, or one changed owner, was claimed, or was retired (`pairKeyUnchangedSentinel`). Nothing written |
+| `PAIR_PROTEST_NOT_ALLOWED` | 409 | AECI-2042: no protest basis now (outside the §11b.12.2 windows, not owner-routed, or a protest already filed) |
+| `PAIR_PROTEST_NOT_OPEN` | 409 | AECI-2042: a decision or withdraw on a protest that is no longer open |
+| `VETO_OBJECTION_DUPLICATE` | 409 | AECI-2192 (§6.15b): an objection to this removal is already open. One open objection per removal |
+| `VETO_OBJECTION_NOT_OPEN` | 409 | AECI-2192: a decision on an objection already decided or closed, or whose removal ended meanwhile. Nothing written |
+| `FLOW_CORRECTION_NOT_AVAILABLE` | 403 | AECI-2139 (§6.15c): a flow correction on a row whose connector is not a Sync Service, or no connector delivers. The review app holds its flows |
+| `FLOW_ALREADY_CORRECTED` | 409 | AECI-2139: the flow already carries a live AECi correction, including one set by a racing request (`claim_aeci_corrections_live_key`). Lift it first. Also a redirect onto a direction AECi corrected |
+| `FLOW_CORRECTION_LIFTED` | 409 | AECI-2139: a lift of a correction already lifted. Nothing written |
+| `FLOW_CORRECTED_BY_AECI` | 409 | AECI-2139: an owner write (§6.15a) or a report accept on a flow AECi corrected. Nothing written |
+| `FLOW_DIRECTION_REMOVED_BY_OWNER` | 409 | AECI-2139: a redirect onto a direction whose flow the owner removed. Remove instead |
+| `FLOW_NO_CHANGE` | 422 | AECI-2139: a redirect to the flow's current direction |
 | `INTEGRATION_CLAIMED_DURING_PROMOTE` | 409 | Promote job error only (`GET /api/promote/jobs/:id`). An integration in the bundle was claimed after the promote planned its write and before it committed. Nothing was written; re-push with a new `jobId` (`REVIEW_APP_PROMOTE_API.md` §4b) |
 | `CONTEST_CHANGED_DURING_PROMOTE` | 409 | Promote job error only. A contest on an edge the bundle moves between `integrations` and `connector_evidenced_pairs` was filed, withdrawn or decided after the promote planned the move and before it committed. Nothing was written; re-push with a new `jobId`, and the re-push re-anchors the contests as they now stand (AECI-1110, `REVIEW_APP_PROMOTE_API.md` §3.4a) |
 | `THREAD_CHANGED_DURING_PROMOTE` | 409 | Promote job error only, product and connector-catalog arms. A private row thread on an edge the bundle moves into `connector_evidenced_pairs` or makes connector-powered in place (AECI-1541), or on a claim the push deletes, opened or closed after the promote planned the batch and before it committed. Nothing was written; re-push with a new `jobId`, and the re-push closes the threads as they now stand (AECI-1536, `REVIEW_APP_PROMOTE_API.md` §3.4a) |
-| `VENDOR_OWNED_DURING_PROMOTE` | 409 | Promote job error only (`GET /api/promote/jobs/:id`, AECI-1415). A vendor the plan treated as unowned and writes, or a product at either end of a written edge, became owned (claim approval or seat provision) after AECi planned the write and before it committed. The whole batch rolled back. Re-push with a new `jobId` and the fence skips those rows (§6.12) |
+| `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` | 409 | Promote job error only, connector-catalog arm (AECI-2439, claims AECI-2440). A mapping, surface or reach claim the page planned to replace on its natural key was moved or changed by another write after the plan read and before the commit. The replacement sentinel rolled the whole batch back. Nothing was written; re-send the page with a new `jobId`, and it re-plans against the rows as they now stand |
+| `MODULE_LINK_CHANGED_DURING_PROMOTE` | 409 | Promote job error only (AECI-2343, `STAGE_1_5_SPEC.md` §14.6). The platform the bundle links a module to became a module, or the product gained a module, after the promote planned the link and before it committed. The nesting sentinel rolled the whole batch back. Nothing was written; re-push with a new `jobId`, and the link is refused into `skipped[]` |
+| `VENDOR_OWNED_DURING_PROMOTE` | 409 | Promote job error only (`GET /api/promote/jobs/:id`, AECI-1415). A vendor the plan treated as unowned and writes, or a product at either end of a written edge, became owned (claim approval or seat provision) after AECi planned the write and before it committed. Since AECI-2041 also: the connector of a Sync Service pair written on an owned endpoint stopped being a Sync Service (role or kind) before commit. The whole batch rolled back. Re-push with a new `jobId` and the fence skips those rows (§6.12) |
 | `PRODUCT_PROPOSED_DURING_PROMOTE` | 409 | Promote job error only (`GET /api/promote/jobs/:id`, AECI-1416). Another promote stored a proposal for the same new product `ref` after AECi planned this one and before it committed (the unique index on `product_proposals.ref`). The whole batch rolled back. Re-push with a new `jobId` and the plan refuses the `ref` as already sent (§6.12, `REVIEW_APP_PROMOTE_API.md` §4a) |
 | `VENDOR_RETURNED_DURING_PROMOTE` | 409 | Promote job error only (AECI-1416). The vendor a new product was being proposed to stopped owning its records (the admin return) after AECi planned the proposal and before it committed. The whole batch rolled back. Re-push with a new `jobId` and the product is created normally (`REVIEW_APP_PROMOTE_API.md` §4a) |
 | `VENDOR_PROPOSALS_CHANGED` | 409 | `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1416) and `POST /api/admin/vendors/:id/suspension/terminate` (AECI-1589, moved there by AECI-1623, which deletes the open proposals in its batch). A promote stored a new open product proposal for the vendor between the return's read and its batch, so the return would delete a proposal its audit row does not list. Nothing was written. Reload and try again |
@@ -345,6 +392,15 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `VENDOR_HAS_SEATS` | 409 | `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) while the vendor holds any `vendor_admin` seat, banned or not. Revoke every seat first. Nothing was written |
 | `VENDOR_SUSPENDED` | 403 | Every `/api/vendor/*` call of a suspended vendor's seat, reads included (AECI-1623). `details` is `{ vendor_slug, vendor_name }`, so the portal can show the notice screen. The one route that does not answer it is `POST /api/vendor/billing/portal`. Also `409` on `POST /api/seat-invites/:token/accept` while the vendor is suspended: the invite survives a lift |
 | `VENDOR_LAST_SEAT_USE_SUSPEND` | 409 | `PATCH /api/admin/reviewers/:id` `ban` of the vendor's last unbanned seat (AECI-1623, ruled 2026-11-05). Nothing was written and no suspension started. Ending a vendor is Suspend then Terminate on `/admin/vendors/:id` |
+| `ACCOUNT_LOGIN_UNVERIFIED` | 403 | A seat grant refused because the account has a sign-in we could not confirm (AECI-2405, `AUTH_AND_RLS.md` §3.2). Raised by `POST /api/seat-invites/:token/accept`, a claim approve on `PATCH /api/admin/claims/:id`, `POST /api/admin/vendors/:id/seats` and a vendor-seat unban on `PATCH /api/admin/reviewers/:id`. A claim approved on submit by a claim offer (AECI-2428) runs the same check, on `POST /api/requests/claim`. A refusal there leaves the claim open and the route still answers `201`. `details` is `{ path }`: `invite_accept`, `claim_grant`, `claim_offer`, `admin_provision` or `seat_unban`. No seat is written. One `vendor_seat.grant_refused` audit row records the refusal. When the sign-in read itself fails the route answers `503 DEPENDENCY_FAILURE` instead and writes nothing |
+| `CLAIM_OFFER_EXISTS` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the address already has a live offer at that vendor. Cancel it first. Nothing was written |
+| `CLAIM_OFFER_OPTED_OUT` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428, 2026-12-07) when the address is in an opt-out store. `details.sources` is a subset of `opt_out_list`, `mailing_list`, `marketing_muted`, `complaint`. Overridable only with basis `contacted` and an `opt_out_override_note`. Nothing was written |
+| `CLAIM_OFFER_PARENT_UNACKNOWLEDGED` | 422 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the vendor records a parent company or is a subsidiary and the body has no `parent_ack: true`. `details.field` is `parent_ack`. Nothing was written |
+| `STACK_LIMIT` | 422 | A My stack write that would take the account past 200 items or 20 groups (AECI-2216, `MY_STACK_SPEC.md` §3): `POST /api/account/stack/items` and `POST /api/account/stack/groups` (§6.8a). `details` is `{ limit: 'items' \| 'groups', max }`. A batch sentinel holds the cap against two racing writes. Nothing was written |
+| `STACK_GROUP_DUPLICATE` | 409 | `POST /api/account/stack/groups` or `PATCH /api/account/stack/groups/:groupId` names a label another of the caller's groups already has, compared trimmed and ignoring case (AECI-2501, `MY_STACK_SPEC.md` §6). `error.field` is `label`. The response carries no label. Checked before the cap. A batch sentinel holds it against two racing writes. Nothing was written |
+| `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again. Also `POST /api/admin/vendors/:id/suspension/terminate` when the vendor has more than 100 pending review replies (AECI-2231). `details` is `{ review_responses, max }`. Nothing was written. Reject some from Review replies, then terminate again |
+| `AUTHOR_BANNED` | 409 | An approve on `PATCH /api/admin/reviews/:id`, `PATCH /api/admin/review-updates/:id` or `PATCH /api/admin/review-responses/:id` whose author is banned (`profiles.banned_at` set). The author is the review's reviewer, the update's review's reviewer, or the reply's `author_profile_id`. Also when the ban committed between the handler's read and its batch, which a sentinel then rolled back. Nothing is written. Reject and remove are not refused. Reject the item, or unban the author first (AECI-2232, `ADMIN_PANEL_SPEC.md` §5.21) |
+| `BAN_PENDING_CHANGED` | 409 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` whose batch lost a race: one of the person's pending items was decided, edited or added between the read and the batch (AECI-1949). Nothing was written, the ban included. Reload the counts and confirm again. Also `POST /api/admin/vendors/:id/suspension/terminate` when one of the vendor's pending review replies was decided or added between the read and the batch (AECI-2231). Nothing was written. Reload and terminate again |
 | `VENDOR_SUSPENSION_STATE` | 409 | `POST /api/admin/vendors/:id/suspend` when the vendor already has an open suspension, and `.../resend-notice`, `.../stage-2`, `.../cost-log`, `.../lift` and `.../terminate` when it has none (AECI-1623). Also stage 2 when it has already started, and `.../refunds/retry` when the vendor has no terminated suspension. Reload the page |
 | `VENDOR_SUSPENSION_WINDOW_OPEN` | 409 | `POST .../suspension/terminate` before the applicable stage has elapsed, or before its notice was confirmed sent, and `POST .../suspension/stage-2` before the stage 1 window has elapsed (AECI-1623). The window is 7 business days from the first confirmed send of that stage's notice. There is no early path. The message says what to wait for |
 | `VENDOR_TERMINATION_REFUND_CHANGED` | 409 | `POST .../suspension/terminate` when `expected_gross_cents` or `expected_cost_cents` no longer matches what the server computes from Stripe and the cost log (AECI-1623). Nothing was written. Reload and confirm the new numbers |
@@ -356,7 +412,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `LEGAL_PUBLISH_DISABLED` | 409 | `POST /api/admin/legal-versions` (AECI-1688) and its `/:id/notice` re-send (AECI-1620) on a tier whose `LEGAL_PUBLISH_ENABLED` var is not `"true"`: demo and production until every issue on the legal gate list has shipped and the release that sets the first effective date turns them on (AECI-1677). Checked first, before the body. Nothing is written |
 | `LEGAL_VERSION_NOT_UPCOMING` | 422 | `POST /api/admin/legal-versions` (AECI-1688) when the `version` is not the document's entry in `LEGAL_AGREEMENT_UPCOMING_VERSIONS`. `field: 'version'`. Nothing is written |
 | `LEGAL_VERSION_EXISTS` | 409 | `POST /api/admin/legal-versions` (AECI-1688) when a `legal_versions` row exists for that document and version. Also the loser of two publishes racing on the unique index `legal_versions_document_version_key`: the batch rolls back and answers this, never a `500`. `field: 'version'` |
-| `LEGAL_NOTICE_WINDOW` | 422 | `POST /api/admin/legal-versions` (AECI-1688) when the version takes effect (12:00 UTC of its `effectiveOn` day) less than 30 days from now. A Vendor Terms version with an `expedited_reason` (`law` or `error`) only has to be in the future. `field: 'version'`. `details.reason` is `passed` (the moment is not in the future: move the date, an expedited reason does not help) or `too_soon` (inside 30 days: move the date, or expedite a Vendor Terms change). Nothing is written |
+| `LEGAL_NOTICE_WINDOW` | 422 | `POST /api/admin/legal-versions` (AECI-1688) when the version takes effect (12:00 UTC of its `effectiveOn` day) less than 30 days from now. Two kinds of version only have to be in the future: a document's first version (AECI-2478, ruling 97, `legalPublishIsFirstVersion`), and a later Vendor Terms or policy version with an `expedited_reason` (`law` or `error`). `field: 'version'`. `details.reason` is `passed` (the moment is not in the future: move the date, an expedited reason does not help) or `too_soon` (inside 30 days: move the date, or expedite a Vendor Terms or policy change). A first version is never `too_soon`. Nothing is written |
 | `LEGAL_PDF_MISSING` | 409 | `POST /api/admin/legal-versions` (AECI-1688) when the CI-built PDF at `legal/<slug>/v<version>.pdf` in `UPLOADS` is absent, does not start with `%PDF-`, is over 5 MB, or the bucket is unbound. `details` is `{ pdf_key, problem }`, `problem` one of `missing`, `not_pdf`, `too_large`, `unbound`. Run `legal-pdf.yml` first. Nothing is written |
 | `LEGAL_NOTICE_NOT_MATERIAL` | 409 | `POST /api/admin/legal-versions/:id/notice` (AECI-1620) for a version published as not material: it has no notice. Nothing is written |
 | `LEGAL_NOTICE_TOO_LATE` | 422 | `POST /api/admin/legal-versions/:id/notice` (AECI-1620) once the version's `effective_at` has passed: the email says the version has not taken effect yet. Nothing is written |
@@ -366,6 +422,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `DMCA_NOTICE_CHANGED` | 409 | `PATCH /api/admin/dmca-notices/:id` (AECI-1665) when the row's `updated_at` is not the `expected_updated_at` the page sent: another tab or admin saved it first, or an account deletion cleared its account. Checked on read and again by a sentinel in the write batch. Nothing is written. Reload and edit again |
 | `LITIGATION_HOLD_EXISTS` | 409 | `POST /api/admin/litigation-holds` (AECI-1638) when an open hold of that scope already exists: the one open global hold, or an open hold for that vendor. The early read and the partial unique index both answer it. Nothing was written. |
 | `LITIGATION_HOLD_RELEASED` | 409 | `POST /api/admin/litigation-holds/:id/release` (AECI-1638) when the hold was already released, on read or by the batch's sentinel. Nothing was written. |
+| `ERASURE_ADDRESS_UNKNOWN` | 422 | `POST /api/admin/users/:id/erase` (AECI-2356) when GoTrue has no sign-in record for the account, or one with no email, and the request sent no `email`, or one the account never signed in with (`terms_acceptances.email`). The address-matched statements could not run, so nothing was erased. |
 | `PRODUCT_REQUEST_EXISTS` | 409 | `POST /api/vendor/product-requests` when the caller's vendor already has an OPEN request whose `name` matches, trimmed and case-insensitive (AECI-1377, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.6). `details.request_id` names it. A decided request does not block a new one. Also the loser of two seats asking at once: the batch rolls back and answers the same code. Nothing is written |
 | `PRODUCT_NOT_PROMOTED` | 422 | `PATCH /api/admin/product-requests/:id` with `outcome: 'added'` or `'already_listed'` whose `product_id` is not a promoted product, or names no product (AECI-1377). Create and promote the product first. `field` is `product_id`. Nothing is written |
 | `LICENSE_NOT_ASSIGNED` | 409 | `POST /api/vendor/licenses/:id/release-request` (AECI-1373) on a subscription that is ended or on no product: there is nothing to free. Also `PATCH /api/admin/license-release-requests/:id` with `action: 'approve'` when the subscription ended, was unassigned or moved to another product since the owner asked, including a change that lands between the read and the batch. Nothing is written. Decline the request instead |
@@ -374,6 +431,8 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `LICENSE_NOT_LIVE` | 409 | `POST /api/vendor/licenses/:id/assign` (AECI-1388) on a subscription that has ended. An ended subscription never goes back on a product; a new one is a new grant. Nothing is written |
 | `LICENSE_ALREADY_ASSIGNED` | 409 | `POST /api/vendor/licenses/:id/assign` (AECI-1388) on a subscription already on a product, including one assigned or ended between the read and the batch. Moving a subscription is an early-unassign request (`VENDOR_SIGNUP_PROCESS.md` §2 decision 11), never a reassign. Nothing is written |
 | `PRODUCT_ALREADY_LICENSED` | 409 | `POST /api/vendor/licenses/:id/assign` (AECI-1388) when the product already holds a live subscription from **any** vendor, a co-owner included. Pre-checked, and the loser of a race on the partial unique index `licenses_live_product_idx` gets the same `409`, never a `500`. Nothing is written. Also `POST /api/vendor/license-grants/:id/accept` (AECI-1615) when a ban-term product takes a live subscription between the read and the batch. A retry lands that subscription in the pool |
+| `PRODUCT_NOT_SUBSCRIBABLE` | 409 | `POST /api/vendor/licenses/:id/assign` (AECI-2044, ruling 6 on AECI-2035) named a product that cannot hold a Managed subscription: a `connector` whose kind is Integration platform or blank (`productTakesSubscription`). `details.product_role` and `details.connector_kind`. Nothing is written. A kind change that commits between the read and the batch trips a sentinel and answers the same. |
+| `NO_SUBSCRIBABLE_PRODUCT` | 409 | `POST /api/vendor/billing/checkout`, `POST /api/vendor/billing/licenses/add` and `POST /api/admin/vendors/:id/licenses` (AECI-2044) for a vendor that owns products and none that can hold a subscription. Before any Stripe call, and after the grant's replay and ban checks. Nothing is bought or written. A vendor with no product at all is not refused. |
 | `ADDRESS_NOT_ALLOWED_IN_URL` | 400 | `GET /api/admin/email/sends` was given an `address` parameter (AECI-1223). An address must never be in a URL, because both Workers log request URLs. Search with `POST /api/admin/email/sends/search` and the address in the body. `field: 'address'` |
 | `STRIPE_UNAVAILABLE` | 503 | The three Stripe routes (`POST /api/vendor/billing/checkout`, `/licenses/add`, `/portal`, AECI-1501) on a tier that does not sell through Stripe right now: `STRIPE_CHECKOUT_ENABLED` is not `"true"`, or `STRIPE_SECRET_KEY` or `PUBLIC_SITE_URL` is unset. The portal also raises it when its interval's config id is unset. `GET /api/vendor/billing` reports the same gate as `stripe_checkout_available: false`, so the tab never offers the button. Nothing is written |
 | `STRIPE_SUBSCRIPTION_EXISTS` | 409 | `POST /api/vendor/billing/checkout` (AECI-1501) when the billing account already has a live Stripe subscription in the requested interval, in D1 or in Stripe's own list for its customer (§6.14). Add subscriptions to it with `POST /api/vendor/billing/licenses/add`. `details.interval` names the Stripe subscription's interval. Nothing is written |
@@ -382,7 +441,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `STRIPE_PAYMENT_INCOMPLETE` | 409 | `POST /api/vendor/billing/licenses/add` (AECI-1501) when Stripe could not collect the pro-rated invoice (a declined card, an unfinished 3-D Secure check). Stripe answers the update `200` but leaves a `pending_update` and the old quantity, so no subscription lands and the card was not charged. `details.expires_at` is when Stripe drops the pending change (Unix seconds). Fix the payment method in the Customer Portal, then add again. **409, not 402**, for the reason the `ENTITLEMENT_REQUIRED` row gives: this table has no 402 row (§4.1). Nothing is written |
 | `UNUSED_SUBSCRIPTIONS_UNACKNOWLEDGED` | 409 | `POST /api/vendor/billing/checkout` and `POST /api/vendor/billing/licenses/add` (AECI-1865) when the purchase would leave subscriptions on no product (the quantity plus the live pool, less the products holding no live subscription) and the body's `unused_acknowledged` is not exactly that count (§6.14). `details.unused` names the count, with `details.pool` and `details.products_without_subscription`. Raised before any Stripe call. Re-read `GET /api/vendor/billing`, show the warning again and send the new count. Nothing is written |
 | `RATE_LIMITED` | 429 | Rate limit exceeded. Two mechanisms raise it, both in the API Worker and both carrying `Retry-After` (§4.1a): the **`rateLimit()` middleware** (`apps/api/src/rate-limit-middleware.ts`, AECI-773) for burst caps, and a **D1 `count()`** in the handler for the two windows no binding can express — `INVITE_DAILY_LIMIT` (10 per vendor per rolling 24 h) and the review cap (3 per user per rolling hour). The Cloudflare WAF rate-limit rules are a **separate layer** that never produces this code: they mitigate at the edge and return Cloudflare's own 403 block page, not a §3.3 envelope (`docs/waf-rate-limits.md` §6.4). **Reads are never rate-limited**, so no `GET` returns this |
-| `DEPENDENCY_FAILURE` | 503 | Upstream dependency (Supabase, Algolia, Linear, Stripe) failed. The Stripe routes (AECI-1501) log Stripe's request id and write nothing after the failed call. `POST /api/vendor/license-grants/:id/accept` (AECI-1615) answers it when the owner's sign-in email cannot be resolved, before any write |
+| `DEPENDENCY_FAILURE` | 503 | Upstream dependency (Supabase, Algolia, Linear, Stripe) failed. The Stripe routes (AECI-1501) log Stripe's request id and write nothing after the failed call. `POST /api/vendor/license-grants/:id/accept` (AECI-1615) answers it when the owner's sign-in email cannot be resolved, before any write. The four seat-grant routes answer it when the account's sign-ins cannot be read from Supabase (AECI-2405), before any write |
 | `INTERNAL_ERROR` | 500 | Unexpected server error. Also `POST /api/internal/indexnow/batch` when `PUBLIC_SITE_URL` does not parse (AECI-1476, §6.12a): a local fault, so the runner goes red |
 
 ### 4.1 HTTP status code conventions
@@ -489,6 +548,12 @@ export const ProductListItemSchema = z.object({
   name: z.string().min(1),
   logo_url: LogoReadUrlSchema.nullable(),
   product_role: z.enum(['application', 'connector', 'hybrid']),
+  // AECI-2036 (STAGE_1_5_SPEC.md §13.13): 'integration_platform' | 'sync_service' | null.
+  // null = unclassified ("Connector"), and always null on an `application`. Admin-set,
+  // never promoted. Not on the Algolia record yet (AECI-1662), so a card built from a
+  // search hit carries null. The public role chip and the connector page copy read it
+  // (AECI-2037, STAGE_1_5_SPEC.md §13.13 "The public labels").
+  connector_kind: ConnectorKindSchema.nullable().default(null),
   vendor: VendorLinkSchema.nullable(), // null when the product has no ProductVendor link (AECI-115)
   integration_count: z.number().int().min(0),
   review_count: z.number().int().min(0),
@@ -518,6 +583,11 @@ export const ProductUsefulnessSchema = z.object({
 
 export const ProductDetailSchema = ProductListItemSchema.extend({
   description: z.string().nullable(),
+  // AECI-2198: the hero's one line. null = the hero shows the clamped first paragraph of
+  // `description`, and the meta ladder's rung 3 falls to `description`. Masked to null
+  // while AECi hides it (`under_review` names it). Detail only: never on a list item,
+  // an Algolia record, the JSON-LD or a ranking input.
+  summary: z.string().nullable(),
   website: z.string().url().nullable(),
   tool_integrations_url: z.string().url().nullable(),
   api_docs_url: z.string().url().nullable(),
@@ -571,8 +641,33 @@ export const ProductDetailSchema = ProductListItemSchema.extend({
   //
   // Zero-defaulted so a database with no connector rows parses rather than fails.
   reachable_pair_count: z.number().int().min(0).default(0),
+  // AECI-2046 (`STAGE_1_5_SPEC.md` §13.13): a Sync Service's "What it syncs" block. Both
+  // null (or absent) unless the product is a Sync Service. Source:
+  // `packages/shared/src/api/sync-service.ts`.
+  sync_facts: SyncFactsSchema.nullable().optional(),       // { sync_frequency, sync_support,
+                                                           //   sync_setup, source_url,
+                                                           //   recorded_at }, each string | null
+  what_it_syncs: WhatItSyncsSchema.nullable().optional(),  // { pair_count, pairs_with_flows,
+                                                           //   objects: [{ slug, name, pair_count,
+                                                           //   both_ways, one_way }] }
 });
 ```
+
+**`sync_facts` and `what_it_syncs` (AECI-2046).** Both are `null` unless `isSyncService`
+holds for the product now. `sync_facts` is the three AECi-curated columns, trimmed, and
+`null` when none is recorded. `what_it_syncs` is computed per request by `rollUpWhatItSyncs`
+(`apps/api/src/lib/what-it-syncs.ts`) over the rows already loaded for
+`integrations_as_connector`: the rows with the page product as an endpoint are left out, rows
+for one pair are one pair, and the flows are the public ones after the owner's answers, minus
+refuted flows, as `data_object_slugs` counts them. `objects` is A to Z by name with
+`compareText`, the slug breaking a tie. Each object's `both_ways + one_way = pair_count`.
+`PoweredIntegrationItem` no longer carries `endpoint_categories`. AECI-2046 added it for the
+hero's category hub on a connector page, AECI-2018 removed the hub, and the QA pass on AECI-2035
+(2026-11-24) removed the field: a connector's wheel reads no categories. A
+`PoweredIntegrationItem`'s `direction` is claims-aware since the same pass. It is the public
+flows' direction when the row has any, else the stored direction, in the row's oriented
+source/target frame. That is the rule `context_direction` and the pair page apply, so the
+connector's page states the same direction as both endpoint pages.
 
 **`reachable_pair_count` is derived per request, not stored.** It is the only field on
 `ProductDetail` with no column behind it: `createProductDetailHandler` runs
@@ -615,6 +710,8 @@ export const VendorDetailSchema = VendorListItemSchema.extend({
 
 The public sort key `name` on `/api/vendors` maps to the `company_name` column server-side (vendors have no plain `name` column).
 
+**`integration_count` is the vendor's reach (AECI-1897, ruled 2026-11-23).** It counts the distinct live delivered integrations that touch any of the vendor's visible products, in both tables: an `integrations` row by source or target, and a `connector_evidenced_pairs` row by either endpoint or the connector. Who built the row does not matter. An integration between two of the vendor's own products counts once, so the figure is at least each product's `integration_count` and at most their sum. The Algolia vendor record carries the same number (`STAGE_1_5_SPEC.md` §13.5). The admin vendor detail's `integration_count` is a different number: the integrations the vendor owns (`owned_integrations.total`, see `GET /api/admin/vendors/:id`).
+
 **`headquarters` and `founded_year` pass the company-facts display rule (AECI-1635, `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.23).** `toVendorListItem` nulls an unsourced value on a vendor that does not own its record, unless an AECi correction on it still holds. The list reads those corrections in the same `Promise.all` as its hides, scoped to the two fields. `VendorDetail` spreads the list item with the detail's own corrections, so its top-level `headquarters` and `founded_year` always equal `company_facts.headquarters?.value` and `company_facts.founded_year?.value`. The hide mask runs after the rule. The vendor portal's own reads (`VendorAccount`) still return the stored value.
 
 `linkedin_url`, `x_url`, `facebook_url`, `instagram_url`, and `youtube_url` are returned verbatim from their `vendors.*` columns (the review app curates full canonical URLs and forwards them via `POST /api/promote`). All are nullable; the detail hero renders an icon for each only when its value is present.
@@ -636,7 +733,9 @@ export const IntegrationListItemSchema = z.object({
                                         // NOT collapsed to one-way/bidirectional here: a consumer
                                         // that has a context product frames it itself (the powered
                                         // hub does), and the collapse would throw that away. A
-                                        // context-FREE renderer runs it through `directionLabel()`.
+                                        // context-FREE consumer frames it on `source` and names both
+                                        // products (`pairFlowSentence()`), or collapses it with
+                                        // `presentedDirection()` for a facet or filter.
   source: ProductLinkSchema,
   target: ProductLinkSchema,
   via: ProductLinkSchema.nullable().default(null), // the connector, on a connector-evidenced pair only (AECI-721)
@@ -660,19 +759,29 @@ export const IntegrationListItemSchema = z.object({
 // §4.3 / AECI-605); a `conflict` claim still counts, since disputed is not
 // withdrawn. Precomputed server-side so the product-detail table can never
 // contradict the pair page. Only this embed carries it — the bare
-// `IntegrationListItem` used by `/api/integrations` and the home rail has no
+// `IntegrationListItem` (the powered hub's base shape) has no
 // single context product. `ContextDirectionSchema` = `['outbound','inbound','both']`.
 export const ProductIntegrationItemSchema = IntegrationListItemSchema.extend({
   context_direction: ContextDirectionSchema.nullable(),
   // The connector named by `integrations.powered_by_product_id`, for a row still
   // in `integrations` (Stage 1.5 §13.4(1), AECI-713). Product-detail embed ONLY —
-  // `/api/integrations` and the home rail have no lane to route and do not pay
+  // the bare list item has no lane to route and does not pay
   // for the join. Never set together with `via`; see the note below.
   powered_by_product: ProductLinkSchema.nullable().default(null),
   // AECI-711 depth axis: distinct data_object slugs across this edge's claims
   // (`distinctDataObjectSlugs`, the AECI-1042 rule). Slugs rather than a count so
   // the Via lane can union a collapsed row's edges. `[]` = no claims = no chip.
   data_object_slugs: z.array(z.string()).default([]),
+  // AECI-1781. The same objects, named, in the pair page's `display_order`. The
+  // partner's categories, in the sidebar's `display_order` (AECI-1242). The row's
+  // agreement, ruled 2026-11-14 ("A"): `integrationAgreement`, or null.
+  // IntegrationTermSchema = z.object({ slug: z.string(), name: z.string() }).
+  data_objects: z.array(IntegrationTermSchema).default([]),
+  partner_categories: z.array(IntegrationTermSchema).default([]),
+  // AECI-1720: the partner's primary vendor name, for the "by {vendor}" line.
+  partner_vendor_name: z.string().nullable().optional(),
+  partner_vendor_slug: z.string().nullable().optional(),
+  agreement: z.enum(AGREEMENT_STATES).nullable().default(null),
 });
 
 export const IntegrationDetailSchema = IntegrationListItemSchema.extend({
@@ -723,7 +832,7 @@ export const ProductFieldCaptionsSchema = z.object({
 
 **`under_review` (AECI-1238 PR 2, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7).** `VendorDetail`, `ProductDetail`, `ProductIntegrationItem` and `ProductPairMechanism` carry `under_review: string[]`, optional for deploy skew. It lists, sorted, the wire names of the fields AECi has hidden while it checks them. Each such field's value is `null` on the same payload: a hidden company fact is `null` in `company_facts`, and a hidden company size or ownership type is `null` in a product's `vendor_facts`, silently. A hidden field has no entry in `corrections`. Nothing else of the hide is public: no reason, note, source or date (`public-vendor-shapes.spec.ts`). The page renders "Under review. AEC Integrations is checking this detail." in the value's slot. The read is one extra statement per entity table in the page's existing batch, like the corrections. `VendorListItem` masks `headquarters` and `founded_year` the same way, with no marker, after it applies the company-facts display rule (§5.2). Search records mask too (`SEARCH_RANKING.md`).
 
-All are additive and `.optional()`, for SSR/API deploy skew: the web never Zod-parses these responses, and absent reads as no caption. `IntegrationListItem` and `PoweredIntegrationItem` carry neither, because `/api/integrations`, the home rail and the powered hub render no caption.
+All are additive and `.optional()`, for SSR/API deploy skew: the web never Zod-parses these responses, and absent reads as no caption. `IntegrationListItem` and `PoweredIntegrationItem` carry neither, because the powered hub renders no caption.
 
 **`cleared` (AECI-1628).** True when the correction's `value` is `null`, or `[]` for a facet. The page's panel then reads "{Field}: Removed by AEC Integrations on {date}" instead of "Corrected by". Until AECI-1666 the line sat in the value's slot. Defaulted, so an older API reads as a value-setting correction. The read compares each row against a read-only column map (`CAPTION_COLUMNS` in `lib/field-corrections.ts`): the lock fields plus `logo_url` on `VendorDetail` and `ProductDetail.captions`, and the contest-only `website` and `mechanism_url` on a row. A record-only row (an AECi contest accept or a held logo overwrite, `DATABASE_SCHEMA.md` §8.9) reaches these reads like any correction.
 
@@ -772,7 +881,13 @@ export type ReviewerRef = {
 
 List products with filters. Default sort `created` (DESC) per §3.2 / Phase 2 Spec §7.4.
 
+The signed-in "Works with my stack" filter, `GET /api/account/stack/products` (§6.8a), takes the same params and runs the same builder (`readProductsPage`), narrowed to the products that integrate with the caller's stack.
+
 The **four** taxonomy dimensions (`category_id` / `audience_id` / `phase_id` / `trade_id`) accept a **comma-separated UUID list** for multi-select faceting (AECI-223) — **OR within a dimension, AND across dimensions** — decoded to `string[]` by `uuidList`. The param names are unchanged, so a single id (a detail-page taxonomy chip link, or the browse-page facet sidebar's locked `{kind}_id`) is just a one-element list. `vendor_id` stays a single UUID (a non-faceted scope).
+
+**Connector type (AECI-1662).** `connector_kind` takes a **comma-separated list** of stored kinds (`integration_platform`, `sync_service`), parsed by `connectorKindList` in `packages/shared/src/api/connector-kind-schema.ts`. **OR within the list**, AND with every other filter. A product matches when its role is `connector` or `hybrid` and its stored kind is in the list, which is exactly what `connectorKindFor` reads, so an `application` holding a stale kind never matches. Values are trimmed, deduped and read in vocabulary order. An empty list or an unknown value is `400 VALIDATION_FAILED` with `error.field = 'connector_kind'`, as a bad UUID is on the taxonomy lists. It filters and never sorts: the sort, `textAsc` collation and the `id ASC` tiebreak are unchanged. It is a read, so it is never rate-limited (ADR 0026). `product_role` stays, unused by the web.
+
+**Name-prefix order for a picker (AECI-2501).** `sort=name_prefix` is for a type-ahead picker, not a browse page. With `search`, names that **start** with the text come first, then names that only contain it. Each part is A to Z by `textAsc(name)`, then `id ASC`. The prefix test is `name LIKE '<text>%' ESCAPE '\'`, which folds ASCII case as `NOCASE` does, with the text escaped so a typed `%` or `_` is literal. It matches the same `search` string the filter matched. Without `search` it is exactly `name`. Only the My stack add box asks for it (`AccountApi.searchProducts`). The portal and admin pickers keep `sort=name`, and the browse pages do not offer it (`PRODUCT_SORT_KEYS`), so a page URL carrying it renders the default order. The default sort is unchanged.
 
 **Slug filters (AECI-1508).** `category_slug` / `audience_slug` / `phase_slug` / `trade_slug` filter one dimension by a single term **slug** (`z.string().min(1).max(200)`, no list). They exist for the taxonomy browse grid's lock: the slug is in the page URL, so the SSR resolver fetches the grid in parallel with `GET /api/{kind}s/:slug` instead of waiting for the term's id. A slug is its own clause, so it ANDs with a `{kind}_id` list on the same dimension. An unknown slug returns an empty page (`total: 0`), never a 404. Sort, `textAsc` collation and the `id ASC` tiebreak are the same as for the id filters. The facet sidebar still locks by `{kind}_id`.
 
@@ -790,6 +905,7 @@ export const ProductsListQuerySchema = PageQuerySchema.extend({
   trade_slug: termSlug.optional(),
   vendor_id: z.string().uuid().optional(),
   product_role: ProductRoleSchema.optional(),
+  connector_kind: connectorKindList.optional(),    // AECI-1662 ("Connector type")
   // has_api_docs was a filter here until AECI-534. The object is not .strict(), so a
   // leftover ?has_api_docs= is stripped: ignored, not refused (as ?verified= is).
 });
@@ -801,7 +917,9 @@ export type ProductsListResponse = z.infer<typeof ProductsListResponseSchema>;
 
 #### `GET /api/products/facets`
 
-Scoped facet counts for the API-backed filter sidebar (AECI-143) on `/products` and the taxonomy browse pages — driven by the existing `/api` filter params, not Algolia, so these pages stay edge-cacheable. Takes the **same filter params** as `GET /api/products` minus the pagination/sort triple (`page`, `perPage`, `sort`); deriving the query with `.omit(...)` keeps the two shapes from drifting. That includes the `{kind}_slug` filters, which are disjunctive exactly like their `{kind}_id` siblings (a dimension's own slug is excluded from its own counts). For each taxonomy dimension (category / audience / phase / trade) it returns the product count per term under the *other* active filters (disjunctive faceting — a dimension's own filter is excluded from its own counts). Server-side Drizzle/D1 aggregation. `Cache-Control: private, no-store` like the list/detail siblings.
+Scoped facet counts for the API-backed filter sidebar (AECI-143) on `/products` and the taxonomy browse pages — driven by the existing `/api` filter params, not Algolia, so these pages stay edge-cacheable. Takes the **same filter params** as `GET /api/products` minus the pagination/sort triple (`page`, `perPage`, `sort`); deriving the query with `.omit(...)` keeps the two shapes from drifting. That includes the `{kind}_slug` filters, which are disjunctive exactly like their `{kind}_id` siblings (a dimension's own slug is excluded from its own counts). For each taxonomy dimension (category / audience / phase / trade) it returns the product count per term under the *other* active filters (disjunctive faceting — a dimension's own filter is excluded from its own counts). **`connector_kinds` (AECI-1662)** is the "Connector type" group: always both kinds, in vocabulary order, each with the count of products the `connector_kind` filter would match under the other active filters (its own `?connector_kind=` is excluded). Unclassified connectors and applications are in neither count. Server-side Drizzle/D1 aggregation. `Cache-Control: private, no-store` like the list/detail siblings.
+
+The signed-in twin, `GET /api/account/stack/products/facets` (§6.8a, AECI-2219), takes the same params plus `group_id` and runs the same builder (`readProductFacets`), narrowed by the "Works with my stack" clause. The sidebar reads it while that filter is on.
 
 ```typescript
 export const ProductFacetsQuerySchema = ProductsListQuerySchema.omit({
@@ -822,11 +940,16 @@ export const ProductFacetsResponseSchema = z.object({
   audiences: z.array(TaxonomyTermWithCountSchema),
   phases: z.array(TaxonomyTermWithCountSchema),
   trades: z.array(TaxonomyTermWithCountSchema),    // AECI-541
+  connector_kinds: z.array(                         // AECI-1662, both kinds, vocabulary order
+    z.object({ kind: ConnectorKindSchema, product_count: z.number().int().min(0) }),
+  ),
 });
 export type ProductFacetsResponse = z.infer<typeof ProductFacetsResponseSchema>;
 ```
 
 #### `GET /api/products/:slug`
+
+**Cached in the API Worker (ADR 0060, AECI-2259).** This read and the default pair read (`GET /api/products/:slug/integrations/:otherSlug` with no query string) go through the `CachedReads` entrypoint. A 200 carries `Cache-Control: public, max-age=0, s-maxage=86400, stale-while-revalidate=60` and a `Cache-Tag`, and is purged by tag before any page purge. The response body is unchanged. The SSR `/api/*` passthrough rewrites both headers to `private, no-store`, so a browser never stores it. `CACHE_STRATEGY.md` §5, "The API response cache".
 
 Returns `vendor_facts: { company_size, ownership_type }` for the primary vendor, through the same display rule (AECI-1310).
 
@@ -839,7 +962,7 @@ export type ProductDetail = z.infer<typeof ProductDetailSchema>;
 
 Errors: `NOT_FOUND` if no product matches the slug.
 
-**`claim_status` (AECI-1618, 2026-11-05).** `ProductDetail` carries `claim_status: 'claimed' | 'unclaimed'`, default `claimed` so an SSR Worker on this schema can parse an older API response. A product is claimed when any joined vendor is: `owned_at IS NOT NULL AND claim_ended_at IS NULL` (ADR 0051). The page's own `logo_url` is returned either way, and the page shows counsel's wording beside it when unclaimed. Every other product or vendor in a public response (`related_products`, vendor and product links, list cards, search records) returns `logo_url: null` while unclaimed, so the client shows the initial tile. The portal and admin reads keep the stored value. No label says Claimed.
+**`claim_status` (AECI-1618, 2026-11-05).** `ProductDetail` carries `claim_status: 'claimed' | 'unclaimed'`. It is required, with no default (AECI-1851). The API always sends it, and the web never Zod-parses this response, so the old `claimed` default only hid a missing field. A client that meets a missing `claim_status` treats it as not claimed for the logo: no subject logo, no share-card logo. A product is claimed when any joined vendor is: `owned_at IS NOT NULL AND claim_ended_at IS NULL` (ADR 0051). The page's own `logo_url` is returned either way, and the page shows counsel's wording beside it when unclaimed. While unclaimed it is a logo we may show (`publicLogoOf`, AECI-2057): when the stored logo is the vendor's upload (`logo_source = 'vendor'`), it is `sourced_logo_url`, or `null`. An upload left over from an ended claim is never returned, even before the daily removal job runs or under a hold. Every other product or vendor in a public response (`related_products`, vendor and product links, list cards, search records) returns `logo_url: null` while unclaimed, so the client shows the initial tile. The portal and admin reads keep the stored value, by an explicit choice: they map product links with `toOwnedProductLink`. The public `toProductLink` shows a logo only when the row carries a truthy `claimed`, so a public read that forgets that column hides the logo (AECI-1851). No label says Claimed. Any client that renders `ProductDetail.logo_url` off the product's own page must apply `claim_status` and show the initial tile while unclaimed, as the review form rail does (AECI-1769, `aec-logo-or-initial` `claimStatus`).
 
 **Reads (AECI-1507).** The handler makes one D1 round trip: a single `db.batch` of eight
 statements. Every statement keys on the scalar subquery `(SELECT id FROM products WHERE slug = ?)`,
@@ -847,8 +970,10 @@ so none waits on another's result. The statements are the product (the relationa
 `productDetailConfig` shape), related products, the first review page, the published vendor replies
 for that page (`IN` a subquery of the same page), the reach count, both extension directions, and
 every phase's `display_order`. An unknown slug makes the subquery `NULL`, every keyed read comes back
-empty, and the handler returns `NOT_FOUND` from the product row. `related_products` is the latest 6
-products sharing a category, ordered `created_at DESC, id ASC`, self excluded.
+empty, and the handler returns `NOT_FOUND` from the product row. `related_products` is the first 6
+products sharing a category, A to Z by name, case folded (`textAsc`), then `id ASC`, self excluded.
+The order changed from newest first in AECI-1785, which first renders the list ("Similar products").
+Ruling R1 (AECI-1732) makes a list new to a page A to Z.
 
 #### `GET /api/products/:slug/reviews`
 
@@ -896,7 +1021,7 @@ export type VendorDetail = z.infer<typeof VendorDetailSchema>;
 
 Errors: `NOT_FOUND`.
 
-**`claim_status` (AECI-1618, 2026-11-05).** `VendorDetail` carries `claim_status: 'claimed' | 'unclaimed'`, default `claimed`. A vendor is claimed while `owned_at IS NOT NULL AND claim_ended_at IS NULL`. The page's own `logo_url` is returned either way, with counsel's wording beside it when unclaimed (ADR 0051).
+**`claim_status` (AECI-1618, 2026-11-05).** `VendorDetail` carries `claim_status: 'claimed' | 'unclaimed'`, required, with no default (AECI-1851, as for `ProductDetail`). A vendor is claimed while `owned_at IS NOT NULL AND claim_ended_at IS NULL`. The page's own `logo_url` is returned either way, with counsel's wording beside it when unclaimed (ADR 0051). While unclaimed it is a logo we may show (`publicLogoOf`, AECI-2057): when the stored logo is the vendor's upload (`logo_source = 'vendor'`), it is `sourced_logo_url`, or `null`. An upload left over from an ended claim is never returned, even before the daily removal job runs or under a hold.
 
 ### 6.2a Slug redirects (AECI-978)
 
@@ -985,34 +1110,17 @@ true, where an enriched envelope makes every product read pay for the lookup.
 
 **Errors.** A failed build is the standard `500 INTERNAL_ERROR`. There is no new error code. The SSR route turns any non-200 or a missing `X-Sitemap-Base` into its own `500` with `private, no-store`, so a failure is never edge-cached.
 
-**What the build lists.** Products and vendors by slug, the pair pages (live `integrations` plus live `connector_evidenced_pairs`, one URL per unordered product pair), and the taxonomy terms. It applies the AECI-978 retired-slug filter and the AECI-546 trade floor (`isPublishedTrade`). Order is by id or slug, `BINARY`, not by name. The SSR route's own entries are the static pages and the indexable `/docs` and `/legal` pages (`STAGE_1_SPEC.md` §20.1).
+**What the build lists.** Products and vendors by slug, the pair pages (live `integrations` plus live `connector_evidenced_pairs`, both orientations of each unordered product pair since AECI-340, A to Z first), and the taxonomy terms. It applies the AECI-978 retired-slug filter and the AECI-546 trade floor (`isPublishedTrade`). Order is by id or slug, `BINARY`, not by name. The SSR route's own entries are the static pages and the indexable `/docs` and `/legal` pages (`STAGE_1_SPEC.md` §20.1).
 
 ### 6.3 Integrations
 
-#### `GET /api/integrations`
+#### `GET /api/integrations` (retired)
 
-Default sort `name` (ASC). Filter fields use the camelCase names from the Phase 2 Spec example query.
+**Retired by AECI-2394 (Chris's ruling, 2026-12-07).** The unfiltered list read every live edge in both tables on each call. On a production-size catalog that was about 24,000 rows per call. Nothing first-party called it: the web app reads `GET /api/integrations/:id` and the per-product reads, and the sitemap stopped reading it in AECI-1505.
 
-```typescript
-export const IntegrationsListQuerySchema = PageQuerySchema.extend({
-  sort: IntegrationSortSchema,                     // default 'name'
-  search: z.string().optional(),
-  sourceProductId: z.string().uuid().optional(),
-  targetProductId: z.string().uuid().optional(),
-  mechanism_kind: z.enum(['native', 'iPaaS', 'marketplace-app', 'api', 'webhook', 'partner', 'integrator']).optional(),
-                                                   // narrows to `integrations` by definition: an evidenced pair carries no kind,
-                                                   // so it matches no value of this filter and is excluded rather than returned with null (AECI-721)
-  direction: z.enum(['one-way', 'bidirectional']).optional(),   // the CONTEXT-FREE filter
-                                        // vocabulary, deliberately unchanged by AECI-921: this
-                                        // list has no context product, so `a_to_b` would name
-                                        // nothing actionable and would split one user-meaningful
-                                        // bucket in two. Widens to `IN ('a_to_b','b_to_a')` /
-                                        // `= 'both'` against the column, on BOTH arms of the union.
-});
+The route is no longer registered. A request for the bare path, with or without a query string, falls to the Worker's `/api/*` catch-all and gets the standard `404 NOT_FOUND` envelope (`message: 'API route not found'`). That matches the earlier removals, such as AECI-1705's listing request queue. No `410` convention exists. The response was never edge-cached (`private, no-store`, and the SSR `/api/*` passthrough drops `Cache-Tag`), so nothing needs a purge.
 
-export const IntegrationsListResponseSchema = paginatedResponseSchema(IntegrationListItemSchema);
-export type IntegrationsListResponse = z.infer<typeof IntegrationsListResponseSchema>;
-```
+`IntegrationsListQuerySchema`, `IntegrationsListResponseSchema` and their types went with it. `IntegrationListItemSchema` and `IntegrationSortSchema` stay, because other shapes and the pair page's mechanism order use them.
 
 #### `GET /api/integrations/:id`
 
@@ -1040,7 +1148,18 @@ The route is unfiltered on `retired_at` so a legacy link to a retired row still 
 
 The **product-PAIR read**. Consolidates every integration between two products into one context-oriented view (Stage 1.5 §7–§8). `:slug` is the **context** product; `:otherSlug` the other. Query resolves the unordered pair (matches integrations in either source/target orientation). Layer B (AECI-300) hydrates each mechanism's `data_object` claims + attestations and fills the `sync_headline`. The whole read is **one D1 round trip** (AECI-1506): the two product lookups, both anchor tables, the version rows and the `moved_to` lookup run as six statements in one `db.batch`. Both anchor tables and the version rows key on the slugs through `(SELECT id FROM products WHERE slug = ?)`. The `moved_to` lookup needs no id: `integration_endpoint_moves` is keyed on the old pair's slugs. The product lookups stay separate statements, so a missing slug is still a `NOT_FOUND` and never an empty pair.
 
-**`claim_status` on both subjects (AECI-1618, 2026-11-05).** `context_product` and `other_product` each carry `claim_status` and keep their own `logo_url`. The page shows the wording beside each subject's logo when it is unclaimed. Products elsewhere on the page, such as the rail and the integration rows, return `logo_url: null` while unclaimed.
+**`claim_status` on both subjects (AECI-1618, 2026-11-05).** `context_product` and `other_product` each carry `claim_status` and keep their own `logo_url`. While unclaimed it is a logo we may show (`publicLogoOf`, AECI-2057): when the stored logo is the vendor's upload (`logo_source = 'vendor'`), it is `sourced_logo_url`, or `null`. An upload left over from an ended claim is never returned, even before the daily removal job runs or under a hold. `claim_status` is required, with no default (AECI-1851, as for `ProductDetail`). The page shows the wording beside each subject's logo when it is unclaimed. Products elsewhere on the page, such as the rail and the integration rows, return `logo_url: null` while unclaimed.
+
+**Taxonomy and links on both subjects (AECI-1822, 2026-11-14).** `context_product` and `other_product` each also carry `categories`, `audiences`, `phases` and `trades` (`LinkRef[]`), plus `api_docs_url` and `tool_integrations_url` (`string | null`). They feed the empty pair page's cards and its "look it up yourself" row (`PLAN.md` §6.1). They are the same facts `GET /api/products/:slug` returns. Four differences from that read:
+
+- **Order.** The same as the product page, from the same comparators (AECI-1242, `taxonomy-order.ts`). Categories, phases and trades follow the curated `display_order`, NULLs last, then name. Audiences go by name. PLAN §7.8's A to Z rule governs lists of products and integrations, not one product's own terms. A test asserts the pair order equals the product page order for the same product.
+- **One read.** The terms hydrate through `productPairSubjectConfig`, inside the same `db.batch` as the two product lookups, so no round trip is added.
+- **Hidden links are masked.** `tool_integrations_url` and `api_docs_url` are in `PRODUCT_HIDE_FIELDS`. While AECi has either hidden on a product, that subject's value is `null`, as on the product page (AECI-1238, `maskPairResponse`). Since AECI-1827 the subject names each hidden field in `under_review`, as `ProductDetail` does, and its "Corrected by" entry is dropped. The empty pair page shows "Under review" in the link's slot. The product hides ride in the same `db.batch` (`productHidesQuery`). The other four fields have no hide.
+
+**`listed_integration_count` on both subjects (AECI-1827, ruling 96, 2026-11-17).** The number of rows the product's own page lists under "Integrations" and "Integrations it powers", counted by `countListedIntegrationRows` (`packages/shared`): one row per direct edge, one per (connector, partner) for Via edges, and one per distinct endpoint pair it powers. The product page's facts card prints this figure when the stored `integration_count` is 0, because that column can lag. The empty pair page applies the same rule through the same web helper (`integrationsOnRecordCount`), so the two pages print the same number. The rows load as slugs only, through the same six relations and live filters as `productDetailConfig`, inside each subject's own statement: no statement and no round trip is added. Required, with no default.
+
+**Captions on both subjects (AECI-1827, 2026-11-17).** `context_product` and `other_product` each carry an optional `captions: { managed, corrections }` (`PairSubjectCaptionsSchema`). `managed` is the product's "Maintained by" line for the Managed group (the two links, audiences, phases and trades), built by `productGroupCaptions` exactly as for `ProductDetail.captions.managed`. `corrections` are AECi's live corrections on the product, as `ProductDetail.captions.corrections` carries them, so a corrected link reads "Corrected by" and a removed one "Removed by". They come from `productCorrectionsQuery` on both product ids, in the same `db.batch`: twelve statements now. No description, profile or usefulness caption, because the pair page shows none of those fields. Optional for deploy skew: absent reads as no caption.
+- **Cache.** No new tag. The page already carries `product:{slug}` for both products, so a promote or vendor edit that changes either product's terms purges it. A rename of a term itself repaints on the TTL, exactly as on the product page, which does not tag `taxonomy` either (`CACHE_STRATEGY.md` rule 2).
 
 **Query params (AECI-303 / `STAGE_2_ATTESTATIONS_SPEC.md` §9):**
 
@@ -1150,6 +1269,12 @@ export const ProductPairMechanismSchema = z.object({
                                         // the union of the two.
   connector_vendor_id: z.string().uuid().nullable().optional(),   // AECI-933: the primary vendor
                                         // of `powered_by_product` or `via`. See below.
+  connector_kind: ConnectorKindSchema.nullable().optional(),   // AECI-2043: the kind of
+                                        // `powered_by_product` or `via`. See below.
+  connector_rating: z.object({          // AECI-2046: the connector product's own rating.
+    review_count: z.number().int().min(0),
+    rating_overall_avg: z.number().nullable(),   // null below the §5.5 five-review floor
+  }).nullable().optional(),
   claims: z.array(ProductPairClaimSchema).default([]),   // Layer B: [] for an unseeded mechanism
 });
 
@@ -1163,8 +1288,8 @@ export const SyncHeadlineSchema = z.object({
 });
 
 export const ProductPairResponseSchema = z.object({
-  context_product: ProductListItemSchema,   // both products hydrate as ProductListItem (vendor + review recap)
-  other_product: ProductListItemSchema,
+  context_product: ProductPairSubjectSchema, // ProductListItem + claim_status + the six AECI-1822 fields
+  other_product: ProductPairSubjectSchema,
   mechanisms: z.array(ProductPairMechanismSchema),
   sync_headline: SyncHeadlineSchema,
   // The page-header maintenance marker (AECI-616), folded across all mechanisms by
@@ -1227,8 +1352,39 @@ export type ProductPairResponse = z.infer<typeof ProductPairResponseSchema>;
 - **`moved_to`** (AECI-953 / `STAGE_1_5_SPEC.md` §7.2a) is `{ context_slug, other_slug }` when this pair is **empty AND its edges were re-pointed onto another product**, else `null`. A re-pointed endpoint keeps the edge's id and updates its row in place, but a pair page is keyed by two product slugs — so the URL moves and the old one used to serve 200 + `noindex` forever. The SSR resolver turns a non-null value into a **301**. Four rules: it is set **only** when both anchor tables returned nothing (a pair that lost one edge of two is smaller, not moved, and redirecting it would hide live rows); it is read from the moved edge's **live** row, so it always names a pair that currently holds that edge and a chain of moves resolves to its end; a deleted edge yields `null`, so a retraction still leaves a noindexed empty page; and it is **already oriented** for the requesting URL — the endpoint that did not move stays in the reader's frame, because §7.1's alphabetical rule is a canonical concern the destination page applies itself. It is **not** a slug alias. A retired *endpoint slug* is a different mechanism on a different branch: `slug_redirects` rewrites the pair route's path prefix on its **404**, since AECI-991 (`STAGE_1_5_SPEC.md` §7.2b). `moved_to` can only ride a 200, so it structurally cannot answer a pair URL whose endpoint product has been deleted — which is why both exist.
 - **`pricing_url`** (AECI-1154, specified 2026-09-28) is the mechanism row's pricing page link, read from `integrations` or `connector_evidenced_pairs` alike, `null` when unset. It sits beside the `pricing_model`, `maturity` and `last_reviewed_at` fields that AECI-1142 adds on its own PR, and follows the same rule: additive and `.optional()`, absent meaning `null`. It feeds the "Price" fact in the card's "At a glance" row: the price text links to it when both are set, and "See pricing" links to it when only the URL is. **Rendered since AECI-1158** (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.17.11 as-built note); the web re-checks the scheme before it sets `href`. The owner writes it (`PATCH /api/vendor/integrations/:id`). Promote never does. It is an absolute `http(s)` URL, so it renders as an ordinary external link with `rel="noopener nofollow"`, the card links' recipe. **As built:** the pair read carries it only when it is an absolute `http(s)` URL and reads anything else as `null`, as defence in depth behind the writers' own check (security review, AECI-1154).
 - **`connector_vendor_id`** (AECI-933) is the primary vendor of the mechanism's connector product: `powered_by_product` on an `integrations` row, `via` on a connector-evidenced pair. It is `null` when there is no connector or the connector has no vendor. "Primary" is `pickPrimaryVendor`, the rule behind `ProductListItem.vendor`. It has one reader, the pair page's outbound-click analytics. A curated `listing_url` / `docs_url` click on a row with no `built_by_vendor` is owned by this vendor (`VENDOR_PERFORMANCE_SPEC.md` §3.2). It is a new field rather than a vendor on `ProductLinkSchema`, which many responses share. Additive and `.optional()`, absent meaning `null`. The join is on the pair read only: `connectorEvidencedPairListConfig`, which other reads spread, stays bare.
+- **`connector_rating`** (AECI-2046) is the connector product's own approved review count and overall average, the average `null` below the five-review floor as on that product's page. `null` with no connector. The pair page prints it on a Sync Service card only, beside the two endpoint cards' ratings. The page carries the connector's `product:` tag, so a review decision on it purges the page. Additive and `.optional()`.
+- **`connector_kind`** (AECI-2043) is the kind of the mechanism's connector product, `powered_by_product` on an `integrations` row and `via` on a connector-evidenced pair, through `connectorKindFor` (`STAGE_1_5_SPEC.md` §13.13). It is `null` with no connector, for an unclassified connector, and for a product whose role is now `application`. Two readers. The pair page renders its "Not offered or endorsed by" line on `sync_service` cards only. The mapper orders the cards with it: `toProductPairResponse` keeps the read's order (integrations A to Z by name then id, then evidenced pairs the same way) and moves every `sync_service` card last, A to Z by `built_by_vendor.name` case folded, an unknown vendor last, then `id` (`orderPairMechanisms`, ruling 14 on AECI-2035). The join adds two columns to the connector read the pair already makes. `ProductLinkSchema` stays bare. Additive and `.optional()`, absent meaning `null`.
 - **Errors / status:** `NOT_FOUND` when either slug is unknown **or the two slugs are equal**. Since AECI-991 the SSR resolver turns that 404 into a **301** when either slug is mapped in `slug_redirects` — the API itself is unchanged and still answers `NOT_FOUND`. A valid-but-unconnected pair (both products exist, no integration between them) is a **200** with `mechanisms: []` — and, since AECI-953, possibly a non-null `moved_to` the SSR layer renders as a 301. The API itself never redirects. A bad `context_version` / `other_version` is **not** an error — see the degrade rule above.
-- SSR caching (pair page): detail TTL, `Cache-Tag: route:detail,pair:{min}__{max},product:{slug}×2` (see `CACHE_STRATEGY.md`). The selector params are in the route's `cacheKeyParams` (`CACHE_STRATEGY.md` §4a), and a non-default selection is `noindex` with the canonical pointing at the default pair URL (§7.2). A `moved_to` 301 is the one response on this route that carries neither — it sets its own `public, max-age=3600, s-maxage=86400` and the **old** pair's tag, because `withCacheHeaders` applies a route TTL and a path-derived tag to 2xx and 404 only. The AECI-991 retired-endpoint 301 does the same with four tags (both pair tags plus `product:` per changed slug — `CACHE_STRATEGY.md` §3 rule 6).
+- SSR caching (pair page): detail TTL, `Cache-Tag: route:detail,pair:{min}__{max},product:{slug}×2` (see `CACHE_STRATEGY.md`). The selector params are in `PAIR_PAGE_CACHE_KEY_PARAMS` in `apps/web/src/app/core/route-cache-key.ts` (`CACHE_STRATEGY.md` §4a), and a non-default selection is `noindex` with the canonical pointing at the default pair URL (§7.2). A `moved_to` 301 is the one response on this route that carries neither — it sets its own `public, max-age=3600, s-maxage=86400` and the **old** pair's tag, because `withCacheHeaders` applies a route TTL and a path-derived tag to 2xx and 404 only. The AECI-991 retired-endpoint 301 does the same with four tags (both pair tags plus `product:` per changed slug — `CACHE_STRATEGY.md` §3 rule 6).
+
+#### `GET /api/products/:slug/integrations/:otherSlug/alternatives` (AECI-341 · AECI-1829 · AECI-1830)
+
+The empty pair page's "What you would be moving" and closest matches (`STAGE_1_5_SPEC.md` §11.3 and §11.4). Public, no session. Source of truth: `packages/shared/src/api/pair-alternatives.ts` (`PairAlternativesSchema`), `createPairAlternativesHandler` in `apps/api/src/routes/integrations.ts`, `toPairAlternatives` in `apps/api/src/lib/drizzle-helpers.ts`.
+
+```typescript
+PairAlternatives = {
+  moving: { context_only: IntegrationTerm[]; both: IntegrationTerm[]; other_only: IntegrationTerm[] };
+  lanes: { context: PairAlternativeLane; other: PairAlternativeLane };
+};
+PairAlternativeLane = { anchors: LinkRef[]; matches: PairAlternativeMatch[] };
+PairAlternativeMatch = {
+  product: ProductLink; // logo withheld while unclaimed
+  vendor_name: string | null;
+  review_count: number;
+  rating_overall_avg: number | null; // null under five reviews
+  rating_onboarding_avg: number | null;
+  shared_categories: IntegrationTerm[]; // the match's categories the other product carries
+  data_objects: IntegrationTerm[]; // on the kept product's integrations with the match
+  direction: 'outbound' | 'inbound' | 'both' | null; // from the kept product's side
+  confirmed: boolean; // a label only (ruling R1)
+};
+```
+
+- **One round trip.** One statement per product, through the product page's own endpoint relations and live filters (`pairAlternativesConfig`). A match is exactly a partner the kept product's page lists.
+- **`moving`.** Each product's distinct data objects across its integrations on record, public and not refuted, as the product page lists them. Three groups, each in the data-object vocabulary's order (`display_order`, nulls last, then name). It orders nothing.
+- **A lane.** Keep one product. `anchors` are the other product's categories in its own order. A match has an integration on record with the kept product and shares at least one anchor. Neither of the pair's products is a match. Edges to one partner collapse into one match.
+- **Order (ruling R1).** Matches run A to Z by name with `compareText`, the id breaking a tie. Nothing else. No plan, license or paid input is read; the on-page ordering firewall registers it as `pair-page-closest-matches`.
+- The SSR resolver calls it for an empty pair only and embeds every match's `product:` cache tag. Errors: `NOT_FOUND` (404, either slug unknown or hidden, or the two equal), `VALIDATION_FAILED` (400, a missing slug).
 
 #### `GET /api/products/:slug/integrations/:otherSlug/timeline` (Stage 2 · AECI-303)
 
@@ -1266,7 +1422,7 @@ export const PairTimelineResponseSchema = z.object({
 
 - **This is the ONE endpoint in the system that returns retracted rows.** Every other read applies `liveAttestationsWhere`, so a withdrawn assertion neither votes nor renders as current. Its two read configs (`integrationTimelineConfig`, and `connectorEvidencedPairTimelineConfig` for claims on a connector-evidenced pair since AECI-1035) are deliberately separate for that reason, and `computeAgreement` must never be called on their output. The one engine call allowed on them is `isClaimPubliclyBacked` (AECI-1314). It decides visibility, not agreement, and counts only rows whose `retracted_at` is null.
 - **Both delivered-tier tables (AECI-1035).** The pair read and this timeline read `integrations` and `connector_evidenced_pairs` alike, and each evidenced mechanism carries its claims. An evidenced pair's claims are framed against canonical endpoint A (`product_a_id`), so `attestor` and claim `direction` come out context-relative exactly as they do on an `integrations` row.
-- **Pair-scoped, not claim-scoped**, so one browser fetch serves every provenance popover on the page. Entries are ordered `created_at` then `id` (a total order, so the render is stable regardless of D1 row order). A claim with no attestations is omitted — the browser's "does this claim have a history?" test is the absence of an entry for its id. **A claim the pair read withholds is omitted too** (AECI-1314). That is an unbacked vendor-added claim: `origin = 'vendor'`, no live `aeci` attestation and no live affirming vendor vote. Without this the timeline would publish the vendor's Yes and its Cancel. Once any company affirms it or AECi seeds it, its whole history returns, the withdrawn Yes included.
+- **Pair-scoped, not claim-scoped**, so one browser fetch serves every provenance popover on the page. Entries are ordered `created_at` then `id` (a total order, so the render is stable regardless of D1 row order). A claim with no history is omitted — the browser's "does this claim have a history?" test is the absence of an entry for its id. **The owner's answers on a Sync Service pair are history too** (AECI-2039 follow-up): `attestor` gains `'owner'`, the company that offers the pair (the mechanism's `built_by_vendor` on the pair read). Its answers, live and retracted, are interleaved by `created_at`, without version labels or a note. Only the current owner's are listed, and only while it maintains the row's flows (claimed, Sync Service). A flow the owner's live No removed is withheld whole, like an unbacked claim. **A claim the pair read withholds is omitted too** (AECI-1314). That is an unbacked vendor-added claim: `origin = 'vendor'`, no live `aeci` attestation and no live affirming vendor vote. Without this the timeline would publish the vendor's Yes and its Cancel. Once any company affirms it or AECi seeds it, its whole history returns, the withdrawn Yes included.
 - **Why it is a separate, lazy endpoint rather than inline on the pair response.** History is the gateable depth (§9.3), and the pair page is stored in a shared, URL-keyed edge cache — baking gated content into it would break §9.1a the moment AECI-304 makes the gate visitor-dependent. `/api/*` responses are `private, no-store`, which is a legal home for content that may vary per reader. It is also the only unbounded payload in the system, since the append-only log grows forever. Designed to be fetched from the browser on the first popover open, **never during SSR** — as-built 2026-09-24, no page currently calls it (see the note above).
 - Gated ⇒ `{ claims: [], diff_access: 'latest_only' }`. The latest state is already rendered in full on the free page, so withholding *history* is exactly what `STAGE_2_SPEC.md` §8.1(4) permits and no more.
 - **Errors / status:** identical to the pair read — `NOT_FOUND` on an unknown slug or two equal slugs; a valid-but-unconnected pair is a 200 with `claims: []`. No new error codes.
@@ -1297,21 +1453,26 @@ export const TaxonomyTermWithCountSchema = LinkRefSchema.extend({
   integration_count: z.number().int().min(0).optional(),
 });
 
-// Each detail extends the term with the products carrying that term.
-// Kept as three distinct schemas (not aliases) so future divergence is cheap.
-export const CategoryDetailSchema = TaxonomyTermWithCountSchema.extend({
-  products: z.array(ProductListItemSchema),
-});
+// The detail is the term with its counts. It carries no product list (AECI-2334).
+// Four exported names so future divergence is cheap.
+export const CategoryDetailSchema = TaxonomyTermWithCountSchema;
 // `AudienceDetailSchema` / `PhaseDetailSchema` / `TradeDetailSchema` follow the same shape.
 ```
+
+**No product list (AECI-2334, 2026-12-03).** The detail used to embed every product carrying the
+term as `products: ProductListItem[]`, with no limit. The browse page has drawn its grid from
+`GET /api/products?{kind}_slug=` since AECI-1508, and tags only that grid page since AECI-2056, so
+nothing read the list. It still cost one D1 read per product and was serialized into every SSR
+render's TransferState: 307 products for the Construction phase on 2026-12-02. The field is gone,
+and the handler reads the term row only. A caller that needs a term's products pages them from
+`GET /api/products` with the `{kind}_slug` filter (§6.1), which applies the same hidden-listing rule.
 
 **`integration_count`** is the number of **distinct** integrations reachable through the products
 carrying the term — an integration counts once if **either** endpoint is tagged, and once only when
 **both** are. It is therefore *not* the sum of the tagged products' own `integration_count`, which
 double-counts every integration internal to the term. It is unscoped (a property of the term, not of
-any active filter). The four taxonomy index pages **display** it on each term card and use it as the
-tiebreaker in their "Products" ordering, but it is deliberately not a primary sort key — it is a
-downstream consequence of the catalog rather than a measure of the term (`STAGE_1_SPEC.md` §5.5).
+any active filter). The four taxonomy index pages **display** it on each term card. It is not a sort
+key: their "Products" ordering is `product_count`, then name (AECI-2433, `STAGE_1_SPEC.md` §5.5).
 
 The field is **optional**, for two distinct reasons that both have to hold:
 
@@ -1320,6 +1481,12 @@ The field is **optional**, for two distinct reasons that both have to hold:
 2. `GET /api/products/facets` deliberately **omits** it. Its `product_count` is the scoped
    disjunctive count under the active filters; an unscoped integration count printed beside a scoped
    product count would invite a comparison it cannot support.
+
+**Both counts are stored columns (AECI-2257).** The list, `/:slug` detail and `GET /api/taxonomy`
+responses read `product_count` and `integration_count` off the term row. Every catalog writer
+recomputes them in its own batch, so they are current when the writer's cache purge runs
+(`DATABASE_SCHEMA.md` §5, "Stored term counts"). A list request reads one row per term. The response
+shape and values are unchanged.
 
 Consumers read it through `taxonomyIntegrationCount(term)` from `@aeci/shared`, which resolves an
 absent value to `0`. Note the asymmetry with the trades publication floor: that gate is read off
@@ -1333,10 +1500,18 @@ export const TaxonomyResponseSchema = z.object({
   audiences: z.array(TaxonomyTermWithCountSchema),
   phases: z.array(TaxonomyTermWithCountSchema),
   trades: z.array(TaxonomyTermWithCountSchema),    // AECI-541
+  total_products: z.number().int().min(0),         // AECI-1773
 });
 ```
 
 Used by the SSR Worker to populate nav, footer, and the `/categories` flat list.
+
+`total_products` (AECI-1773) feeds the Browse menu's "All products" line. It uses the same visibility
+rule as `home.total_products` on `GET /api/stats/home` (`computeTotalProducts`: hidden listings are
+not counted). The two may differ briefly while either cache refreshes: this one is computed live inside
+the KV read-through and is at most 5 minutes stale, the home stat updates daily and after each promote.
+A client must treat `total_products` as possibly absent while an older API Worker is still serving. A cached KV value written before this field fails `safeParse` and is
+refetched. This is a read and carries no rate limit.
 
 ### 6.5 Stats
 
@@ -1348,8 +1523,10 @@ yields a valid **200 with empty defaults**, never a 500: the two single-card
 fields are `null`, the scalars are `0`, and the lists are `[]`. The same fallback
 applies per-field if a cached value has drifted from its schema.
 
-`Cache-Control: private, no-store` (per `CACHE_STRATEGY.md` §4 — API responses are
-never edge-cached; daily-freshness edge caching is owned by the SSR home route).
+`Cache-Control: private, no-store` (per `CACHE_STRATEGY.md` §4: the SSR Worker never
+edge-caches API JSON, and daily-freshness edge caching is owned by the SSR home route.
+Since ADR 0060 only `GET /api/products/:slug` and the default pair read are cached, and
+only in the API Worker's own cache).
 
 The coverage counts (`total_products` / `total_vendors` / `total_reviews` /
 `total_contributing_firms`) feed the home credibility strip (AECI-271 + AECI-284,
@@ -1362,7 +1539,7 @@ suppresses each at `0` (no "0 reviews", no "0 contributing firms").
 
 The home renders the coverage counts, `integrations_added_30d` (the credibility
 row's "+{n} in the last 30 days" note) and `popular_products` (the hero's
-"Popular:" row, AECI-1572). `trending_products`, `recently_added_products`,
+"Most viewed" row, AECI-1572). `trending_products`, `recently_added_products`,
 `most_integrated_product` and `most_active_category` are still computed and
 returned, but nothing on the home renders them (AECI-1573).
 
@@ -1394,7 +1571,7 @@ export type HomeStatsResponse = {
   } | null;                              // null when the cache key is absent
   trending_products: Product[];          // top 5, each ≥ TRENDING_MIN_VIEWS (3) page-views in 7d (AECI-280 floor); not rendered
   recently_added_products: Product[];   // last 10; not rendered
-  popular_products?: Product[];          // top 5 by non-internal views classified person or unresolved in 30d, same floor (AECI-1572, AECI-1586); the hero "Popular:" row
+  popular_products?: Product[];          // top 5 by non-internal views classified person or unresolved in 30d, same floor (AECI-1572, AECI-1586); the hero "Most viewed" row
 };
 ```
 
@@ -1578,6 +1755,8 @@ Unlike the other submitter fields, the KEY is omittable: it carries `.default(''
 
 **`routed_notice_shown` (AECI-1972, ruling 61, 2026-11-19).** An optional boolean on `ClaimRequestSchema`, not on the form schema. The form sends `true` only when it showed the claimant the routed notice, which names what the owners will see: name, title, work email, LinkedIn link and note. It has no default and the key may be omitted, so a bundle loaded before the field still submits. A value that is not a boolean is `400 VALIDATION_FAILED`. Absent or `false`, a claim on a company with an owner seat is **not routed**: `routed_to_owners_at` stays NULL, no `claim-owner-review` goes, the receipt and alert are the unrouted ones, and AECi decides the claim. The audit metadata then adds `routing_withheld: 'notice_not_shown'`. The flag never routes a claim by itself: the owner-seat predicate and the AECI-1420 account check still apply. On the confirm path it rides `request_confirmations.payload` and decides at confirm with the predicate read then. Do not make it required.
 
+**`offer_token` and `approved` (AECI-2428, 2026-12-07, ADR 0062).** `ClaimRequestSchema` takes an optional `offer_token`, the token of a claim offer link (1 to 200 characters). It counts only when the session's verified email is the typed address, the typed address is the offer's, the offer is for this vendor and the offer is live. Then the claim takes the signed-in path (no confirm email) and `vendor_requests.claim_offer_id` is set. In any other case the field is ignored and the claim is an ordinary one. It is never parked on a `request_confirmations` row and never stored. The submit's batch also holds the offer's sentinel, the guarded update and a `claim_offer.claimed` audit row, so a second submit, or a cancel that committed first, rolls the whole claim back with `409 INVALID_STATE_TRANSITION` ("This invitation was already used or has ended. Nothing was sent."). All the usual checks still run: an auto-rejected address is rejected and a company with an owner seat routes the claim to its owners. With an `approve` offer, no rejection and no owner seat, `approveClaim` runs after the claim commits, in a second batch, as the offer's creator with `actorType` `system`. `RequestSubmitResponse` gains `approved?: boolean`, present only when an offer was used. `true` means the claimant holds a seat, no Linear issue was opened and no receipt was sent. `false` means the approval failed and the claim is open in AECi's queue, with the ordinary receipt sent. The web page sends an approved claimant to `/vendor/:slug`.
+
 #### `GET /api/requests/claim-target/:type/:slug` (AECI-1368)
 
 Which company a claim on `(type, slug)` would be stored against, and whether it already has a team. Public, read-only, `Cache-Control: private, no-store` (the answer changes the moment a seat is granted), no `rateLimit()` (a read, §6.3 of `waf-rate-limits.md`; zone Rule A matches `POST` only).
@@ -1599,11 +1778,14 @@ export const ClaimTargetResponseSchema = z.object({
 export const CorrectionRequestSchema = CorrectionFormSchema.extend({
   target_type: z.enum(['product', 'vendor']),
   slug: z.string().min(1),
+  pair_slug: z.string().min(1).optional(), // AECI-1828
 });
 // CorrectionFormSchema = { body (20–2000),
 //                          source_url ('' or a valid URL ≤500),
 //                          submitter_email (email, ≤200) }
 ```
+
+**`pair_slug` (AECI-1828, `STAGE_1_5_SPEC.md` §11.5).** The empty pair page's "It does exist" sends the pair's other product. On a product target the request records both products: the target, and this one in `vendor_requests.context_product_id`. The audit row carries `pair_product_id` and `pair_product_slug`, and the Linear issue reads "Pair with". A slug that resolves to no listed product, or equals the target, records a plain correction. `GET /api/admin/requests` returns it as `pair_product`.
 
 Both return `RequestSubmitResponse` (`{ request_id: string; message: string; confirmation_required: boolean }`) with HTTP `201`. A correction never waits on a link, so its `confirmation_required` is always `false` (AECI-1435). Errors: `VALIDATION_FAILED` (400), `NOT_FOUND` (404 — `(target_type, slug)` did not resolve), `MALFORMED_REQUEST` (400 — body is not JSON).
 
@@ -1717,6 +1899,8 @@ export interface AccountProfileDetails {
   firm_name: string | null;
   linkedin_url: string | null;
   audience_ids: string[];   // taxonomy_audiences ids, [] when none
+  found_via: FoundVia | null;        // AECI-2208; off-vocabulary reads as null
+  found_via_detail: string | null;   // AECI-2208; null when no channel
 }
 ```
 
@@ -1803,7 +1987,9 @@ PATCHes `listing_view_preference` alone without re-sending the display name, and
 an account-form save can't clobber the remembered view with a stale client copy
 it never held. The audit's `beforeState`/`afterState` mirror exactly the touched
 keys, except the About-you answers. Those are named in `metadata.about_you_fields` and
-their values are never audited (AECI-1869, `AUTH_AND_RLS.md` §8).
+their values are never audited (AECI-1869, `AUTH_AND_RLS.md` §8). The one exception is
+`found_via`: its channel is audited by value, and `found_via_detail` is only named (AECI-2208,
+ruling 1).
 
 `listing_view_preference` (AECI-988) is the remembered Cards/Table default for `/products`
 and the taxonomy browse surfaces (`?view=`). `null` = never toggled (the site
@@ -1824,8 +2010,14 @@ export const UpdateAccountSchema = z
     linkedin_url: LinkedInProfileUrlSchema.nullable().optional(),  // '' clears; normalized
     audience_ids: z.array(z.string().uuid()).max(10).optional(),   // replace-set
     onboarding: z.enum(['completed', 'skipped']).optional(),
+    // AECI-2208, "How did you find us?" on /welcome and /account (ANALYTICS.md §11b):
+    found_via: z.union([z.literal(''), FoundViaSchema]).nullable().optional(),
+    found_via_detail: z.string().trim().max(200).nullable().optional(),
   })
-  .refine((v) => Object.values(v).some((value) => value !== undefined));
+  .refine((v) => Object.values(v).some((value) => value !== undefined))
+  .refine((v) => v.found_via_detail === undefined || v.found_via !== undefined, {
+    path: ['found_via_detail'],
+  });
 ```
 
 **"About you" fields (AECI-1296).** They write the `profile_details` upsert and the
@@ -1837,6 +2029,15 @@ is written. `linkedin_url` must be `linkedin.com/in/<handle>` (scheme and `www.`
 stored as `https://www.linkedin.com/in/<handle>`. `onboarding` stamps
 `onboarding_completed_at` or `onboarding_skipped_at`. The response is read back from D1 after the
 batch. Enum values and the full rules are in `ACCOUNT_ONBOARDING_SPEC.md` §2 and §5.
+
+**"How did you find us?" (AECI-2208).** When `found_via` is present the server runs
+`normalizeFoundVia` on the pair and writes both `profile_details` columns: `''` or `null` clears
+both, and a detail sent with a channel that takes no follow-up is dropped. An unknown channel, a
+detail over 200 characters, or a `found_via_detail` without `found_via` is a 400
+`VALIDATION_FAILED`. The audit row carries the channel in its before and after state and names
+`found_via_detail` in `metadata.about_you_fields`, never its text (ruling 1, 2026-11-26). The read
+shapes return the pair in `details`, so `/account` shows the stored answer. `GET
+/api/admin/users/:id` `about` carries it too.
 
 Errors: `UNAUTHENTICATED`, `VALIDATION_FAILED`, `RATE_LIMITED` (429 — AECI-773 burst cap, `Retry-After: 60`).
 
@@ -1871,7 +2072,10 @@ export interface DeleteAccountResponse {
 The record that signing in accepted the Terms of Service is kept after deletion for 6 years (`DATABASE_SCHEMA.md` §8.6k, AECI-1637), and the account screen says so.
 
 Errors: `UNAUTHENTICATED`. `409 VENDOR_SEATS_CHANGED` only when a vendor seat's erasure
-lost the seat race on all three attempts. Nothing is written then (AECI-1106).
+lost the seat race on all three attempts. Nothing is written then (AECI-1106). `403 FORBIDDEN` when the
+account is banned. `requireAuth()` answers it first. The batch also opens with a guard that aborts
+if a ban committed after that check (AECI-2369). The 403 is then the same one, with the same
+message, and nothing is written.
 
 #### `GET /api/account/reviews`
 
@@ -1897,7 +2101,7 @@ and the review-form guard (`STAGE_1_PHASE_5_SPEC.md` §5.5): a non-empty result
 `VALIDATION_FAILED` `400`. (Caveat: the endpoint applies no `status` filter, so
 the result equals the server's *non-archived* duplicate rule only because no
 review-archival flow exists yet — revisit the filter if one is added. A `removed`
-review, AECI-1643, is listed and counts, exactly as the duplicate rule counts it.)
+review, AECI-1643, and a `withdrawn` one, AECI-2339, are listed and count, exactly as the duplicate rule counts them.)
 
 ```typescript
 export const AccountReviewSchema = z.object({
@@ -1906,10 +2110,11 @@ export const AccountReviewSchema = z.object({
   rating_overall: z.number().int().min(1).max(5),
   rating_onboarding: z.number().int().min(1).max(5),
   title: z.string(),
-  status: ReviewStatusSchema,                   // 'pending' | 'approved' | 'rejected' | 'removed'
+  status: ReviewStatusSchema,                   // 'pending' | 'approved' | 'rejected' | 'removed' | 'withdrawn'
   rejection_reason: z.string().nullable(),      // non-null only when rejected
   removed_at: z.string().datetime().nullable().optional(), // AECI-1643: set only when removed
   removal_reason: z.string().nullable().optional(),        // AECI-1643: shown to the reviewer
+  withdrawn_at: z.string().datetime().nullable().optional(), // AECI-2339: set only when withdrawn; the date, never the operator's note
   created_at: z.string().datetime(),
   updates: z.array(AccountReviewUpdateSchema).default([]), // AECI-1613, every status, oldest first
 });
@@ -1983,7 +2188,7 @@ export type EnsureProfileResponse = {
 };
 ```
 
-Errors: `UNAUTHENTICATED`, `RATE_LIMITED` (429 — AECI-773 `write` burst cap keyed on the verified JWT `sub`, `Retry-After: 60`). This is the last hop of every sign-in and one sign-in spends exactly one unit of the loosest bucket in the set, so a legitimate visitor never meets it.
+Errors: `UNAUTHENTICATED`, `FORBIDDEN` (403, AECI-2356: an operator erased this id, and the fenced insert refuses to re-create it; the callback signs the browser out), `RATE_LIMITED` (429 — AECI-773 `write` burst cap keyed on the verified JWT `sub`, `Retry-After: 60`). This is the last hop of every sign-in and one sign-in spends exactly one unit of the loosest bucket in the set, so a legitimate visitor never meets it.
 
 **The sign-in Terms acceptance (AECI-1637).** Signing in is the acceptance of the Terms of
 Service (Chris's ruling of 2026-11-13, `AUTH_AND_RLS.md` §3.1b). After the profile exists, this
@@ -2049,6 +2254,154 @@ links both versions from it.
 
 Errors: `UNAUTHENTICATED` (401) and a banned account (403).
 
+### 6.8a My stack (AECI-2216)
+
+A signed-in reader's private list of the catalog products their firm uses, in optional groups
+with a free-text label. The build contract is `docs/MY_STACK_SPEC.md` §3 to §6 and §13. Shapes
+are in `packages/shared/src/api/my-stack.ts`. Handlers are in `apps/api/src/routes/my-stack.ts`,
+with the shared reads, deletes and audit builder in `apps/api/src/lib/my-stack.ts`. The match set
+and the filter (AECI-2217) are in `apps/api/src/lib/my-stack-matches.ts`.
+
+**Rules for every route.**
+
+- **The release switch.** The API var `MY_STACK_ENABLED` must be exactly `"true"`, or every
+  route answers `404 NOT_FOUND` before the session guard and the limiter. Since AECI-2474 the
+  check runs first, so a signed-out caller gets the same 404 as for a route that does not exist,
+  not a `401`. It is `"true"` on local dev and staging and `"false"` on demo and production
+  until the step A legal text is live (`MY_STACK_SPEC.md` §1, §12; `docs/environments.md`).
+- **The owner is the session.** With the switch on, `requireAuth()` runs first, and the owner is
+  `c.get('auth').userId`. No path, query or body names a profile. Every body schema is
+  strict, so a stray `profile_id` key is `400 VALIDATION_FAILED` (§4.1 of the spec). A query
+  param no route reads, `profile_id` included, is ignored. A path or query id that is not the
+  caller's item or group is `404 NOT_FOUND`.
+- **Reads are never rate-limited.** Writes carry `rateLimit('write')` after the switch.
+- **Every response is `Cache-Control: private, no-store`,** errors and the download included.
+- **Audit.** Every write that changes something emits one `audit_log` row in the same
+  `db.batch`. Its entity is `profile` / the owner's id. It holds no product id, no group id and
+  no label (`MY_STACK_SPEC.md` §4.3). A write that changes nothing writes nothing and audits
+  nothing. Actions: `stack.item_added`, `stack.item_removed`, `stack.item_moved`,
+  `stack.group_created`, `stack.group_renamed`, `stack.group_deleted`,
+  `stack.groups_reordered`, `stack.deleted` (with `metadata.counts`), `stack.notice_seen`,
+  `stack.totals_switch_changed` (with the switch's before and after value).
+- **Every write answers with the whole list after the write** (`MyStackResponse`), so the page
+  never re-reads.
+
+```typescript
+export const StackProductSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string().nullable(),     // null when not listed: no link
+  logo_url: z.string().nullable(), // null when not listed or unclaimed (AECI-2510)
+  vendor_name: z.string().nullable().optional(), // AECI-2501: the primary vendor's company name
+  listed: z.boolean(),             // false: "No longer listed" (hidden or not promoted)
+});
+export const StackItemSchema = z.object({
+  id: z.string(),
+  group_id: z.string().nullable(), // null is "no group"
+  added_at: z.string(),
+  product: StackProductSchema,
+});
+export const StackGroupSchema = z.object({ id: z.string(), label: z.string(), position: z.number().int() });
+export const MyStackResponseSchema = z.object({
+  items: z.array(StackItemSchema),   // compareText on the product name, then id
+  groups: z.array(StackGroupSchema), // position, then id
+  settings: z.object({ excluded_from_totals: z.boolean(), notice_seen_at: z.string().nullable() }),
+  limits: z.object({ max_items: z.number().int(), max_groups: z.number().int(), max_label_length: z.number().int() }),
+});
+```
+
+A group label is trimmed, then 1 to 40 characters counted in code points, with no control
+characters (`StackGroupLabelSchema`). Two groups of one account may not share a label,
+compared trimmed and ignoring case (`sameStackGroupLabel`, which is `compareText`): a create or
+rename that would do so is `409 STACK_GROUP_DUPLICATE` (AECI-2501). The route checks its own read
+first, with that full rule. A sentinel in the write's batch then counts the account's groups with
+the label under `COLLATE NOCASE` and aborts above one, so two racing creates cannot both land.
+The sentinel and the cap sentinel raise the same error, so a create that aborts re-reads to answer
+the right code. A rename to the group's own label in another case is allowed. Labels created
+before AECI-2501 may already repeat. Nothing merges them.
+
+`vendor_name` (AECI-2501) is the company name of the product's primary vendor, picked as the
+product list card picks it: an `is_primary` link first, then the lowest vendor id. A correlated
+subquery in the read's own batch statement, so it adds no round trip. `null` for a product that
+is not listed, has no vendor on record, or whose company is hidden. Optional, so a page reading an
+older API shows no vendor line. The download does not carry it.
+
+| Route | Body | Success | Notes |
+| --- | --- | --- | --- |
+| `GET /api/account/stack` | none | 200 `MyStackResponse` | A read. |
+| `GET /api/account/stack/export?format=json\|csv` | none | 200, `Content-Disposition: attachment; filename="my-stack-YYYY-MM-DD.{json,csv}"` | "Download my stack" (`MY_STACK_SPEC.md` §4.7). A read. JSON is `StackExport` (`exported_at`, `items`, `groups`, `settings`). CSV columns: `product_name,product_slug,listed,group,added_at`, through `@aeci/shared/csv` (formula guard). The group label is included, because it goes to its owner. `format` absent is JSON. Any other value is `400 VALIDATION_FAILED`. |
+| `GET /api/account/stack/matches?product_ids=` | none | 200 `StackMatchesResponse` | The match count (`MY_STACK_SPEC.md` §13). A read. See "Matches and the filter" below. |
+| `GET /api/account/stack/products?<GET /api/products params>[&group_id=]` | none | 200 `ProductsListResponse` | The "Works with my stack" filter (§13). A read. See "Matches and the filter" below. |
+| `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]` | none | 200 `ProductFacetsResponse` | The sidebar's counts while the filter is on (AECI-2219). A read. See "Matches and the filter" below. |
+| `DELETE /api/account/stack` | none | 200 | Deletes every item and group of the account (§11.1). Audited `stack.deleted` with `metadata.counts`, which carries the account id a Time Travel replay needs (§11.2). An empty list writes nothing. |
+| `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed, else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not the caller's is `400 VALIDATION_FAILED` (`field: 'group_id'`). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
+| `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. |
+| `DELETE /api/account/stack/items/:itemId` | none | 200 | Deletes the row at once. |
+| `POST /api/account/stack/groups` | `{ label }` | 201 | Adds a group at the end. A label the account already uses, ignoring case: `409 STACK_GROUP_DUPLICATE`. Past 20 groups: `422 STACK_LIMIT`. |
+| `PUT /api/account/stack/groups/order` | `{ group_ids }` | 200 | Every group id the account holds, once each, in the new order. Anything else is `400 VALIDATION_FAILED` (`field: 'group_ids'`). Positions become 0, 1, 2 and so on. |
+| `PATCH /api/account/stack/groups/:groupId` | `{ label }` | 200 | Renames. The same label writes nothing. Another group's label, ignoring case: `409 STACK_GROUP_DUPLICATE`. The group's own label in another case is a rename. |
+| `DELETE /api/account/stack/groups/:groupId` | none | 200 | Deletes the group. Its products are kept and move to "no group". A product already in "no group" is not doubled. |
+| `POST /api/account/stack/notice-seen` | none | 200 | Stamps `profiles.stack_notice_seen_at` the first time (§6). A later call writes nothing. |
+| `PATCH /api/account/stack/settings` | `{ excluded_from_totals }` | 200 | The vendor-totals control, "Leave me out" and "Count me in" (§6, AECI-2501). It takes effect at the next monthly snapshot. |
+
+Errors on every route: `UNAUTHENTICATED` (401), `FORBIDDEN` (403, a banned account),
+`NOT_FOUND` (404, the switch is off, the path id is not the caller's, or a group the write named was deleted while it ran). An unexpected failure is a 500 whose logged message keeps no query params, so no log line holds a product id or a label (`MY_STACK_SPEC.md` §4.6). On the export, the
+matches and the filter also `VALIDATION_FAILED` (400) for a bad query. On writes also
+`MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400), `STACK_GROUP_DUPLICATE` (409) and
+`STACK_LIMIT` (422) where noted, and
+`RATE_LIMITED` (429, the `write` burst bucket).
+
+**Matches and the filter (AECI-2217).** Both read the caller's stack on an uncached,
+authenticated request, so the cached browse HTML never changes (§13). A product MATCHES a stack
+product when a live edge joins them: an `integrations` row or a `connector_evidenced_pairs` row
+with one endpoint on each side, in either orientation ("Every integration counts toward a match",
+§2). Live is `liveIntegrationWhere` / `liveEvidencedPairWhere`: not retired, not vetoed, and no
+hidden endpoint or connector. A self-edge never matches. A connector that only powers an edge is
+not an endpoint of it. Only listed stack products count (promoted and not hidden, §3). Id lists
+are bound as one JSON parameter through `json_each(?)`, under D1's 100-parameter cap.
+
+- `GET /api/account/stack/matches?product_ids=a,b,c` takes the ids on the loaded page,
+  comma-separated, 1 to 100 after trimming and de-duplication (`StackMatchesQuerySchema`).
+  Anything else is `400 VALIDATION_FAILED`. It answers one entry per id, in request order, an
+  unknown id with no matches. It takes no group: the client scopes the count to a group from
+  `MyStackResponse.items[].group_id`. `agreement` is the product page row's own roll-up
+  (`computeAgreement` per public, unrefuted claim, then `integrationAgreement`), across every
+  live edge to that stack product. `null` when no edge lists a flow.
+
+```typescript
+export const StackMatchSchema = z.object({
+  product: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
+  agreement: z.enum(AGREEMENT_STATES).nullable(),
+});
+export const StackMatchesResponseSchema = z.object({
+  data: z.array(z.object({
+    product_id: z.string(),
+    matches: z.array(StackMatchSchema), // compareText on the name, then id
+  })),
+});
+```
+
+- `GET /api/account/stack/products` takes every `GET /api/products` param (§6.1) plus an
+  optional `group_id` (`StackProductsQuerySchema`). It answers `ProductsListResponse`. It runs
+  the products list's own builder (`readProductsPage` in `routes/products.ts`), so paging,
+  `sort`, the facet filters and `total` behave exactly as on `GET /api/products`. The stack
+  enters only as an extra WHERE clause: it removes products and never changes their order.
+  `group_id` scopes the filter to one of the caller's groups, chosen by id. A group that is not
+  the caller's, or is unknown, is `404 NOT_FOUND`. An empty stack answers an empty page. It
+  does not report missing vendors to PostHog, because those product ids would be the match set
+  (`MY_STACK_SPEC.md` §4.4).
+- `GET /api/account/stack/products/facets` (AECI-2219) takes every `GET /api/products/facets`
+  param (§6.1) plus the same optional `group_id` (`StackProductFacetsQuerySchema`). It answers
+  `ProductFacetsResponse`. It runs the facets endpoint's own builder (`readProductFacets` in
+  `routes/product-facets.ts`) with the same stack WHERE clause as the filter, so each count is
+  the number of products the filtered list shows under that term. The terms and their order
+  are the public endpoint's. `group_id` behaves as on the filter.
+
+Neither response carries a group label, and the matches carry no group id (§5).
+
+Deleting the account deletes every stack row in the erasure batch (`DELETE /api/account` and
+the operator erasure, through `stackErasureStatements`, `AUTH_AND_RLS.md` §8).
+
 ### 6.9 Tracking
 
 #### `POST /api/page-views`
@@ -2057,11 +2410,11 @@ Lean fire-and-forget capture hook for pageviews per Phase 2 Spec §7.1. Returns 
 
 ```typescript
 export const PageViewPayloadSchema = z.object({
-  route: z.string().min(1),
+  route: z.string().min(1).max(2048),                // cap AECI-2413
   path: z.string().min(1).max(2048).optional(),      // AECI-585 — concrete path
   navigation: z.enum(['spa', 'arrival']).optional(), // AECI-585
-  entity_type: z.string().optional(),
-  entity_id: z.string().optional(),
+  entity_type: z.string().max(64).optional(),        // cap AECI-2413
+  entity_id: z.string().max(255).optional(),         // cap AECI-2413
   ref_source: z.string().max(64).optional(),         // AECI-243 campaign attribution
   ref_token: z.string().max(255).optional(),
   turnstile_token: z.string().min(1).max(2048).optional(), // AECI-1457, browser-spa only
@@ -2071,6 +2424,8 @@ export type PageViewPayload = z.infer<typeof PageViewPayloadSchema>;
 ```
 
 **Phase 4 (AECI-177) wires the write.** The handler validates the body synchronously (so a malformed body still surfaces `400`), returns `204` immediately, and inserts one `page_views` row via `ctx.waitUntil()` — the write never blocks the response (§14.2). A capture failure is logged at `warn` and swallowed; the endpoint still returns `204`. User-blocking errors are never raised.
+
+**The write goes through a queue (AECI-2260).** The request path does no D1 I/O. In `ctx.waitUntil()` it computes everything that needs the raw request: the classifications, the UA hash, the dedupe keys, the Turnstile siteverify, the session's verified user id and the raw envelope. Then it puts one message on `PAGE_VIEW_QUEUE` (`aeci-page-view-ingest-{env}`). The consumer, `apps/api/src/lib/page-view-ingest.ts`, takes up to 25 messages at a time with one consumer running. For each batch it does one dedupe probe, the entity, pair, session and owner reads (memoised per batch) and every insert in one `db.batch`, then the raw envelope. A failed batch commits nothing and is retried with backoff: 10 s doubling to 5 minutes, 20 retries. After that it goes to `aeci-page-view-ingest-dlq-{env}`, where it is kept for a replay. A row's `created_at` is the capture time carried in the message, never the insert time. A privacy-signal message is minimised before it is queued: its row arrives with every raw input already NULL, and it carries no envelope, no `ref_token`, no user id and an hour-rounded capture time. The one D1 read left on the request path is the role read for a signed-in privacy request, so that its message carries only the two role flags. With no queue bound (unit tests), or when the send fails, the same consumer code runs inline on a one-message batch.
 
 **Enrichment** (DATABASE_SCHEMA §9.1 columns): `cf_country`, `cf_colo`, `cf_asn`, `cf_as_organization`, `cf_bot_score`, `cf_verified_bot_category` from Cloudflare request context; `cf_ray` from the eyeball request's `cf-ray` header (AECI-1301); `user_agent_hash` = SHA-256 of the `User-Agent` (the raw UA is **never** stored); `locale` = the served locale (`en-US` today); and the entity columns resolved from `(entity_type, entity_id)` when the body sends them — `entity_id` is the entity's own UUID, existence-checked before storing so a stale/spoofed id becomes null rather than an FK error. **An `arrival` row with no `entity_type` is resolved from its `path` (AECI-1297).** The gateway writes arrivals on cache hits, where no resolver runs, so it sends only `{ route, path }`. The API parses `path` with `parseLandingPath` (`@aeci/shared`) and does one slug lookup in `products`, `vendors` or the matching taxonomy table. An unknown slug stores null ids and keeps the row. There is no `slug_redirects` lookup, because a retired slug 301s and the gateway never writes a 301. A pair page resolves through the pair columns below. An explicit `entity_type` in the body still wins, and `spa` rows are unchanged. **No raw IP is ever persisted** in D1 or anywhere else (§14.2 privacy). The raw store described below holds the IP only as a monthly-keyed hash.
 
@@ -2159,7 +2514,7 @@ Three behaviours are contractual, and they mirror `is_operator`'s:
 
 The SSR Worker is the **sole writer** of these headers — the `x-aeci-cf-*` set, `x-aeci-writer` and the three raw-store headers alike: on the `/api/page-views` proxy path it strips any client-supplied copies (anti-spoof) before setting fresh values. The API Worker treats them as trusted because it has no public ingress (service-binding only); it falls back to a directly-present `request.cf` for local/test runs. The three AECI-1301 headers have **no fallback**: the API Worker's own `cf-ray` and `request.cf` describe the service-binding hop, not the visitor, so a missing header stores null.
 
-**Two writers, de-duped.** The SSR Worker's **gateway** writes the arrival: `recordGatewayArrival` calls `firePageView` after `Renderer` answers, for a `200` HTML `GET` of a cacheable route. The gateway runs on every request, so edge-cache **hits are written too** (ruling 2026-10-21, AECI-1297). The browser `PageViewTracker` (AECI-151) skips the initial navigation and only counts subsequent in-app navigations. Both writers carry the same `PAGE_VIEW_CF_HEADERS` enrichment.
+**Two writers, de-duped.** The SSR Worker's **gateway** writes the arrival: `recordGatewayArrival` calls `firePageView` after `Renderer` answers, for a `200` HTML `GET` of a cacheable route. The gateway runs on every request, so edge-cache **hits are written too** (ruling 2026-10-21, AECI-1297). A Markdown copy (`/x.md`, or `Accept: text/markdown`, AECI-1433) is not an arrival: the gateway serves it before this step and counts it as `aeci.markdown.served`. The browser `PageViewTracker` (AECI-151) skips the initial navigation and only counts subsequent in-app navigations. Both writers carry the same `PAGE_VIEW_CF_HEADERS` enrichment.
 
 **One document load, one row — and the writer convention was never enough to guarantee it (AECI-743).** Until 2026-09 the paragraph above went on to claim the two writers "don't double-count". They don't double-count *each other*, which is a different and much weaker statement: production held two byte-identical rows 83 ms apart for one arrival, both `navigation: 'arrival'` with the resolver's route *pattern*, i.e. two full cacheable-branch cache-MISS renders. `handleSsr` fires `firePageView` at most once per invocation and runs once per request, so the visitor's browser simply sent the document request twice — and nothing anywhere refused the second row. Those two rows were the whole "Google — 2 views" traffic-source table and the entire corroborated-referrer population of that day's digest, i.e. a 100% error on the one figure (AECI-683's floor) chosen because a proxy pool cannot inflate it.
 
@@ -2197,7 +2552,7 @@ That split is exactly what `navigation` records, and each writer states its own 
 
 **Turnstile token (AECI-1457, ADR 0049).** `turnstile_token` is the invisible Turnstile widget's single-use token. The browser sends it on an in-app beacon only when the tier ships a `TURNSTILE_SITE_KEY`, the visitor sent no DNT/GPC signal, and the visitor's region is not excluded (AECI-1581, `CACHE_STRATEGY.md` §4a.1). While a tier is dark, or for an excluded visitor, the payload is unchanged. Five rules are contractual:
 
-- **Verified before the insert, inside the same `waitUntil`.** Siteverify (`lib/turnstile.ts`, 4 s timeout) runs after the dedupe and sampling exits, so a capture that writes no row spends no call. The verdict lands in `page_views.turnstile_verdict` and the raw envelope's `derived.turnstile_verdict`.
+- **Verified on the request, before the message is queued (AECI-2260).** Siteverify (`lib/turnstile.ts`, 4 s timeout) runs after the sampling exit. The dedupe probe moved to the queue consumer, so a duplicate in-app beacon now spends one call too. The token is a single-use credential with a 300 s life, so it is never queued. The verdict lands in `page_views.turnstile_verdict` and the raw envelope's `derived.turnstile_verdict`.
 - **Never a rejection.** `fail` means siteverify rejected the token (`invalid-input-response`). A timeout, a non-2xx, a network error or a spent token stores `unknown`. The row is written and the response is still `204`. A widget that cannot produce a token (it raises an error, or times out) sends no `turnstile_token`, so the row stores null and the metric says `verdict:absent`.
 - **`browser-spa` writes only.** A token on an `ssr-arrival` write is ignored. Landing views get their verdict from `POST /api/page-views/turnstile` below.
 - **Never stored.** Not in D1 and not in the raw envelope: `buildRawEnvelope` strips it from `body`.
@@ -2243,7 +2598,7 @@ export const TurnstileVerdictPostSchema = z.object({
 
 The browser's report about one page load (AECI-1713, epic AECI-1711): `ran` (our page script ran) or `interacted` (a person then touched the page, or clicked or pressed the key that opened an in-app page, AECI-1987, or opened this page in a new tab from another of our tabs, AECI-1988). It sets `page_views.browser_evidence` on the row the page load wrote (`DATABASE_SCHEMA.md` §9.1). Anonymous. Reached through the SSR `/api/*` passthrough with no `withForwardedCfContext` rebuild, because the ray is the body's claim. A landing view reads its ray from the document's `Server-Timing: cfray` entry. An in-app view reads it from the same entry on its own `POST /api/page-views` response, which the gateway stamps on the non-GET branch too (`CACHE_STRATEGY.md` §4a.1). A `browser-spa` row outside the held regions is already written with `ran`, so an in-app view posts only `interacted`.
 
-**Switch:** `BROWSER_EVIDENCE_ENABLED` on the API Worker. Only `"true"` turns either writer on: the `ran` on a `browser-spa` insert and this endpoint's UPDATE. Any other value, or none, leaves both columns NULL on every row. Production held it at `"false"` until Privacy Policy 1.1 was in force (the AECI-1712 entry in `apps/web/src/content/legal/README.md`, `LEGAL_COUNSEL_RECORD.md` Q37 and Q43). AECI-1715 turned it on after that, so every tier is `"true"`. Off, a well-formed post gets the same `204`, writes nothing and counts `result:disabled`.
+**Switch:** `BROWSER_EVIDENCE_ENABLED` on the API Worker. Only `"true"` turns either writer on: the `ran` on a `browser-spa` insert and this endpoint's UPDATE. Any other value, or none, leaves both columns NULL on every row. Production held it at `"false"` until Privacy Policy 1.2 was in force (the AECI-1712 entry in `apps/web/src/content/legal/README.md`, `LEGAL_COUNSEL_RECORD.md` Q37 and Q43). AECI-1715 turned it on after that, so every tier is `"true"`. Off, a well-formed post gets the same `204`, writes nothing and counts `result:disabled`.
 
 **Guard:** `rateLimit('token', { by: 'ip', tag: 'page-views' })` (`docs/waf-rate-limits.md` §6.1 and §6.2). The `page-views` sub-budget is shared with the Turnstile verdict and kept off the `token` counter that seat-invite accept and unsubscribe spend. A 429 costs one report, never a page view.
 
@@ -2358,22 +2713,29 @@ The header's caller is the shared `RoleStatus` probe (`apps/web/src/app/auth/rol
 
 ```typescript
 // `PageQuerySchema` (page/perPage), as in the code. `ReviewStatusSchema` is
-// pending | approved | rejected | removed (AECI-1643). `archived` is never listed.
+// pending | approved | rejected | removed (AECI-1643) | withdrawn (AECI-2339). `archived` is never listed.
 export const ListPendingReviewsQuerySchema = PageQuerySchema.extend({
   status: ReviewStatusSchema.default('pending'),
   sort: z.enum(['created_at', 'queue_age']).default('queue_age'),
+  // AECI-1949: one person's reviews (`reviews.reviewer_id`, `reviews_reviewer_idx`).
+  // The name matches `/api/admin/dmca?account_id=`.
+  account_id: z.string().uuid().optional(),
 });
 
 export type AdminReview = Review & {
-  status: 'pending' | 'approved' | 'rejected' | 'removed';
+  status: 'pending' | 'approved' | 'rejected' | 'removed' | 'withdrawn';
   toxicity_score: number | null;   // from the toxicity scorer (Claude), 0–100
   product: ProductRef;
+  reviewer_id?: string | null;     // AECI-1949: for the link to /admin/users/:id; null once erased
   reviewer_email: string | null;   // visible to admins only; null on anonymized reviews
+  author_banned?: boolean;         // AECI-2232: the reviewer is banned, so approve is refused
   reviewer_firm: string | null;    // AECI-284: free-text firm, admin-only moderation context
   rejection_reason: string | null;
   moderated_at: string | null;     // the approve or reject stamp; a remove keeps it
   removed_at?: string | null;      // AECI-1643: set only on a removed review
   removal_reason?: string | null;  // AECI-1643: set only on a removed review
+  withdrawn_at?: string | null;    // AECI-2339: set only on a withdrawn review
+  withdrawal_note?: string | null; // AECI-2339: the operator's internal note, admin-only
 };
 
 export type ListPendingReviewsResponse = PaginatedResponse<AdminReview>;
@@ -2385,18 +2747,22 @@ export type ListPendingReviewsResponse = PaginatedResponse<AdminReview>;
 // `rejection_reason` is THE REASON for reject and remove alike: required and
 // non-blank on both, at most 500 characters (refine keyed to `rejection_reason`,
 // `400 VALIDATION_FAILED`). On remove the handler stores it as `removal_reason`.
+// On withdraw (AECI-2339) it is the operator's note of the reviewer's request,
+// stored as `withdrawal_note` and never shown to the reviewer.
 export const ModerateReviewSchema = z.object({
-  action: z.enum(['approve', 'reject', 'remove']),
+  action: z.enum(['approve', 'reject', 'remove', 'withdraw']),
   rejection_reason: z.string().max(500).optional(),
 });
 
-// The state machine as data (AECI-1643). The admin queue reads `from` to pick a
-// card's buttons. `purges`: recompute the product's counts and purge
-// `product:{slug}` after commit.
+// The state machine as data (AECI-1643). `from` is a list since AECI-2339.
+// `reviewDecisionAccepts(action, status)` tests it. The admin queue reads it to
+// pick a card's buttons. `purges`: recompute the product's counts and purge
+// `product:{slug}` after commit. A withdraw purges only when the review was approved.
 export const REVIEW_DECISIONS = {
-  approve: { from: 'pending', to: 'approved', purges: true },
-  reject: { from: 'pending', to: 'rejected', purges: false },
-  remove: { from: 'approved', to: 'removed', purges: true },
+  approve: { from: ['pending'], to: 'approved', purges: true },
+  reject: { from: ['pending'], to: 'rejected', purges: false },
+  remove: { from: ['approved'], to: 'removed', purges: true },
+  withdraw: { from: ['pending', 'approved'], to: 'withdrawn', purges: true }, // AECI-2339
 } as const;
 
 // AECI-218 (Phase 6.11): the response is an ENVELOPE — the moderated review plus
@@ -2420,13 +2786,15 @@ export type ModerateReviewResponse = z.infer<typeof ModerateReviewResponseSchema
 
 **Owning-vendor notice (AECI-1180, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12).** An approve also writes one `notification.sent` row per owning vendor in `product_vendors`, primary or not, in the same batch (`entity_type: 'review'`, `metadata.kind = 'review'`, `metadata.vendorId` the recipient, `reviewId`, `productId`, the product's slug and name, and the review title). Each row records `metadata.notificationId = 'portal-review'` (the notification registry, `docs/NOTIFICATIONS.md`). Post-commit, each owner's unbanned `vendor_admin` seats get the `vendor-review-published` email (`docs/email.md`), one per seat under the send-ledger key `vendor-review-published:{reviewId}:{profileId}`. The loser of a moderation race writes no row and sends nothing. A reject writes no row and sends no vendor email. The response shape is unchanged.
 
-**Remove (AECI-1643, `ADMIN_PANEL_SPEC.md` §5.21).** `approved → removed`, final. One batch: the guarded `UPDATE … WHERE status = 'approved'` setting `status`, `removed_at` and `removal_reason`, the `changes()` sentinel, the `review.removed` audit row (`metadata: { source: 'admin-moderation', product_id, removal_reason }`), the `review_moderation` workflow instance moved to `current_state = 'removed'`, and the `approved → removed` transition. `moderated_at` / `moderated_by` keep the approve stamp. After commit: the product's counts are recomputed and `product:{slug}` is purged with source `moderation`. No email to the reviewer or any vendor, no `notification.sent` row, and `repeat_offender` is always `null`.
+**Remove (AECI-1643, `ADMIN_PANEL_SPEC.md` §5.21).** `approved → removed`, final. One batch: the guarded `UPDATE … WHERE status = 'approved'` setting `status`, `removed_at` and `removal_reason`, the `changes()` sentinel, the `review.removed` audit row (`metadata: { source: 'admin-moderation', product_id, removal_reason }`), the `review_moderation` workflow instance moved to `current_state = 'removed'`, and the `approved → removed` transition. `moderated_at` / `moderated_by` keep the approve stamp. After commit: the product's counts are recomputed and `product:{slug}` is purged with source `moderation`. After commit the reviewer gets the `review-removed` email with the reason, under the send-ledger key `review-removed:{reviewId}` (AECI-2331). A review with no reviewer or no address is a `skipped` send, and a failed send never changes the response. No vendor email, no `notification.sent` row, and `repeat_offender` is always `null`. The request and response shapes are unchanged.
 
-Errors: `NOT_FOUND`; `INVALID_STATE_TRANSITION` (422) if the review is not in the action's `from` state when the handler reads it (`pending` for approve and reject, `approved` for remove); `409 REVIEW_ALREADY_MODERATED` if another moderator moved it out of that state between that read and this batch, which then rolls back entirely (AECI-1203). The route carries `rateLimit('write')` after `requireAdmin()` (AECI-1643); the `GET` does not. The reviewer's decision email (`review-approved` or `review-rejected`) carries the send-ledger key `review-decision:{reviewId}`, so a review gets one decision email. A remove sends none.
+**Withdraw (AECI-2339, ruling 83, `ADMIN_PANEL_SPEC.md` §5.21).** `pending | approved → withdrawn`, final. The reviewer asked support to take the review down, and an operator records it. `rejection_reason` is required (at most 500 characters) and is stored as `withdrawal_note`. It is internal and never shown to the reviewer. One batch: the guarded `UPDATE` of `status`, `withdrawn_at` and `withdrawal_note`, the `changes()` sentinel, the `review.withdrawn` audit row (`metadata: { source: 'admin-moderation', product_id, from_status, withdrawal_note }`), the `review_moderation` workflow instance moved to `current_state = 'withdrawn'` with its transition, and, for a published review only, one `notification.sent` row per vendor that has claimed the product (`metadata.kind = 'review'`, `metadata.event = 'withdrawn'`, registry id `portal-review-withdrawn`). A published review keeps `final_outcome = 'approved'`. A pending review completes as `cancelled`. `removed_at` and `removal_reason` stay null, so a withdrawal is not a removal. For a published review the same batch also rejects each pending update and pending vendor reply on the review with `WITHDRAWN_REVIEW_REJECTION_REASON` (the manual rejects' builders, `metadata.source = 'admin-withdraw'`, the reply's vendor gets its reject notice), ends on a guard that fails if any pending child is left, and recomputes the product's review count and averages as its last statement. Any of those failing rolls the whole withdrawal back. After commit, for a published review only, `product:{slug}` is purged. Then the reviewer gets the `review-withdrawn` email under the send-ledger key `review-withdrawn:{reviewId}`, with no reason. A review with no reviewer or no address is a `skipped` send, and a failed send never changes the response. No vendor email. `repeat_offender` is always `null`. The request and response shapes are unchanged.
+
+Errors: `NOT_FOUND`; `INVALID_STATE_TRANSITION` (422) if the review is not in a state the action accepts when the handler reads it (`pending` for approve and reject, `approved` for remove, `pending` or `approved` for withdraw); `409 REVIEW_ALREADY_MODERATED` if another moderator moved it out of that state between that read and this batch, which then rolls back entirely (AECI-1203), and on a withdraw also if one of the review's pending updates or replies was decided, or a new one submitted, in that window; `409 AUTHOR_BANNED` on an approve whose reviewer is banned, nothing written (AECI-2232). The route carries `rateLimit('write')` after `requireAdmin()` (AECI-1643); the `GET` does not. The reviewer's decision email (`review-approved` or `review-rejected`) carries the send-ledger key `review-decision:{reviewId}`, so a review gets one decision email. A remove sends `review-removed` under its own key `review-removed:{reviewId}` (AECI-2331). A withdraw sends `review-withdrawn` under `review-withdrawn:{reviewId}` (AECI-2339).
 
 #### `GET /api/admin/requests`
 
-Lists vendor requests (claims and corrections). Implemented in AECI-216 (Phase 6.9).
+Lists vendor requests (claims and corrections). Implemented in AECI-216 (Phase 6.9). Since AECI-1828 each row carries `pair_product: LinkRef | null`: on a correction sent from an empty pair page, the pair's other product, shown as "Pair with"; `null` on every other row.
 Source of truth: `packages/shared/src/api/admin-requests.ts` (Zod), `apps/api/src/routes/admin-requests.ts` (handlers).
 
 ```typescript
@@ -2434,15 +2802,15 @@ Source of truth: `packages/shared/src/api/admin-requests.ts` (Zod), `apps/api/sr
 // — this section was the "pending realignment" the §6 note flags.
 export const ListVendorRequestsQuerySchema = PageQuerySchema.extend({
   kind: z.enum(['claim', 'correction']).optional(),
-  status: z.enum(['open', 'resolved', 'rejected']).default('open'),
+  // `in_review` since AECI-1948, as the claims filter has since AECI-739.
+  status: z.enum(['open', 'in_review', 'resolved', 'rejected']).default('open'),
 });
 
 export const AdminVendorRequestSchema = z.object({
   id: z.string().uuid(),
   kind: z.enum(['claim', 'correction']),
-  // `in_review` (set by the inbound Linear webhook, §6.11) is a valid row status
-  // even though it is NOT a `status` filter value above — such rows are not
-  // reachable by any filter (known gap; the default `open` view excludes them).
+  // `in_review` is set by the inbound Linear webhook (§6.11). Until AECI-1948 it was
+  // not a filter value, so those rows were reachable by no filter.
   status: z.enum(['open', 'in_review', 'resolved', 'rejected']),
   target_type: z.enum(['product', 'vendor']),
   target_id: z.string().uuid(),
@@ -2452,6 +2820,13 @@ export const AdminVendorRequestSchema = z.object({
   // `target_type` discriminator stays on the row so the UI picks `/products`
   // vs `/vendors`.
   target: LinkRefSchema.nullable(),
+  // AECI-1828: the pair's other product on a pair correction, else null.
+  pair_product: LinkRefSchema.nullable().default(null),
+  // AECI-1948: the vendor whose admin page holds the fix ({ id, name, held }). A
+  // vendor target is itself; a product target is its owned vendor (primary first,
+  // then lowest id), else its primary vendor with `held: false` (AECi holds the
+  // record). Null for a claim, a missing target, or a product with no vendor.
+  record_vendor: RequestRecordVendorSchema.nullable().default(null),
   submitter_email: z.string(),
   submitter_name: z.string().nullable(),
   submitter_role: z.string().nullable(),
@@ -2523,6 +2898,17 @@ and (post-commit, best-effort) push the change to the linked Linear issue (§6.5
 
 Errors: `NOT_FOUND` (unknown id); `INVALID_STATE_TRANSITION` (422) if the request is
 a claim, or is not `open`/`in_review` (already terminal, or a concurrent action moved it).
+
+*Since AECI-1950 (2026-12-03):* the `/admin/requests` panel always sends a `reason` with
+`reject` (`ADMIN_PANEL_SPEC.md` §5.17a). The schema still accepts a reject with no reason.
+Requiring it here is a refinement, not a one-line change, so the client is the only check
+today.
+
+*Since AECI-1948 (2026-12-03):* `resolve` may carry the optional note as `reason`. After the
+commit, a request whose guarded UPDATE moved the row (it now `RETURNING`s the id) emails the
+submitter `correction-decided` in `waitUntil`, with the trimmed `reason` as the note, under
+the key `correction-decided:{requestId}`. A lost two-admin race sends nothing. A failed send
+does not undo the decision (`ADMIN_PANEL_SPEC.md` §5.17b).
 
 *As built 2026-10-15 (AECI-1322):* this endpoint refuses every claim row
 (`kind = 'claim'`) with 422 `INVALID_STATE_TRANSITION`, for both `resolve` and
@@ -2977,6 +3363,10 @@ Errors:
   (`SUPABASE_SERVICE_ROLE_KEY` absent — local dev only, since
   AECI-530 CI-pushes it on staging/demo/production) or upstream GoTrue errored; the
   grant refuses rather than half-grant.
+- `ACCOUNT_LOGIN_UNVERIFIED` (403) — approve only. The claimant account has a sign-in we
+  could not confirm (AECI-2405). Nothing is granted and no email is sent. One
+  `vendor_seat.grant_refused` audit row is written. If the sign-in read fails the
+  route answers `DEPENDENCY_FAILURE` (503) and writes nothing. A reject never runs the check.
 - `INVALID_STATE_TRANSITION` (422) — the request is not a claim, is already terminal
   (and not an exact re-grant), or a claimed product has no vendor.
 - `NOT_FOUND` (404) — unknown request id, or the resolved vendor is missing.
@@ -3443,6 +3833,7 @@ export const AdminVendorProductsQuerySchema = PageQuerySchema;   // page / perPa
 export const AdminVendorProductRowSchema = z.object({
   id, slug, name,
   product_role: ProductRoleSchema,        // closed enum — the §5.2 payer test reads it
+  connector_kind: ConnectorKindSchema.nullable(), // AECI-2036; null when unset or `application`
   is_primary: z.boolean(),                // is this vendor the product's primary owner?
   promotion_status: z.string(),           // deliberately not an enum — see the note below
   integration_count: z.number().int().min(0),
@@ -3453,6 +3844,8 @@ export const AdminVendorProductRowSchema = z.object({
   audience_slugs: z.array(z.string()),    // read from the join tables. The admin facet
   phase_slugs: z.array(z.string()),       // correction form pre-ticks them. Four parallel
   trade_slugs: z.array(z.string()),       // reads per page (loadTaxonomySlugs).
+  data_object_slugs: z.array(z.string()), // AECI-2353: the stored data list, sorted.
+  in_product_family: z.boolean(),         // AECI-2353: a module or a platform.
 });
 
 export const AdminVendorProductsResponseSchema =
@@ -3493,6 +3886,178 @@ unique in this catalogue, and an unstable sort makes a row appear on two pages o
 
 Errors: `404 NOT_FOUND` on an unknown vendor id (never an empty successful page, which
 would read as "this vendor has no products"), plus the shared 401/403.
+
+#### `PATCH /api/admin/products/:id/connector-kind` (AECI-2036)
+
+Sets or clears one product's connector kind: Integration platform or Sync Service
+(`STAGE_1_5_SPEC.md` §13.13, AECI-2035 rulings 1 and 3). Driven by the kind control on the
+Products tab above (`ADMIN_PANEL_SPEC.md` §5.7). Behind `requireAdmin()`, then
+`rateLimit('write')`. Source: `packages/shared/src/api/connector-kind-schema.ts`.
+
+```typescript
+export const AdminSetConnectorKindSchema = z
+  .object({ connector_kind: ConnectorKindSchema.nullable() })  // null clears it
+  .strict();
+export const AdminSetConnectorKindResponseSchema = z.object({
+  id: z.string().uuid(),
+  connector_kind: ConnectorKindSchema.nullable(),
+  changed: z.boolean(),   // false: the value was already set; nothing written or purged
+});
+```
+
+| Order | Check | Answer |
+|---|---|---|
+| 1 | Body | `400 VALIDATION_FAILED`: an unknown kind, a missing key or an extra key |
+| 2 | Product exists | `404 NOT_FOUND` |
+| 3 | Role is `connector` or `hybrid` | `409 CONNECTOR_KIND_NOT_CONNECTOR` with `details.product_role` |
+| 4 | Value unchanged | `200 { changed: false }`. No write, no audit row, no purge |
+| 5 | The change takes the product from a kind that can hold a subscription to one that cannot (`productTakesSubscription`, AECI-2044) while a live subscription sits on it | `409 CONNECTOR_KIND_SUBSCRIBED`. A hybrid is never refused. A change between two kinds that both refuse is allowed |
+| 6 | One `db.batch`: a role sentinel, a no-live-subscription sentinel when step 5 applies, the `UPDATE` (with `updated_at`), the audit row | `200 { changed: true }`. A sentinel abort re-reads and answers the 409 of step 5 or step 3 |
+
+The audit row is `product.updated` with `entity_type = 'product'`, before and after
+`{ connectorKind }`, `metadata { source: 'admin-panel', fields: ['connector_kind'] }`, and
+the holder's `vendor_id` and plan when a vendor holds the product. Post-commit it purges
+`product:{slug}` and `index:products` with `source: 'moderation'`, the logo PATCH's set.
+Every page that shows the product embeds `product:{slug}` (`CACHE_STRATEGY.md` §3 rule 2).
+Since AECI-1662 it also re-indexes the product's Algolia record by id after commit
+(`syncOwnerWriteSearch` behind `dispatchHook`), because the record carries `connector_kind`
+for the "Connector type" filter. A failed sync logs
+`aeci.api.admin.connector_kind_algolia_sync_failed`, and the `updated_at` stamp puts the record
+in the next 08:00 UTC sync. An unchanged value or a refused write syncs nothing. It sends no
+vendor notice and no review-app mirror message: the kind is AECi's classification and the
+review app does not carry it. Promote never writes or clears the column
+(`REVIEW_APP_PROMOTE_API.md`).
+
+#### `PUT /api/admin/products/:id/module-of` (AECI-2343)
+
+Sets or clears the platform a product is a module of, "Part of {platform}"
+(`STAGE_1_5_SPEC.md` §14.7a, ruling 3 on AECI-2340). AECi owns the link, and promote cannot write
+a record its vendor owns, so this is AECi's direct write. No admin screen drives it yet. Behind
+`requireAdmin()`, then `rateLimit('write')`. Source:
+`packages/shared/src/api/product-relations.ts`; handler `apps/api/src/routes/admin-module-of.ts`.
+
+```typescript
+export const AdminSetModuleOfSchema = z
+  .object({ platform_product_id: z.string().uuid().nullable() })  // null clears it
+  .strict();
+export const AdminSetModuleOfResponseSchema = z.object({
+  id: z.string().uuid(),
+  platform_product_id: z.string().uuid().nullable(),
+  changed: z.boolean(),   // false: the link was already as asked; nothing written or purged
+});
+```
+
+| Order | Check | Answer |
+|---|---|---|
+| 1 | Body | `400 VALIDATION_FAILED`: not a UUID or `null`, a missing key or an extra key |
+| 2 | Product exists | `404 NOT_FOUND` |
+| 3 | Link unchanged | `200 { changed: false }`. No write, no audit row, no purge |
+| 4 | Promote's checks (`moduleLinkRefusal`): the platform exists and is not hidden, is not the product, is not itself a module, and the product has no modules | `409 MODULE_LINK_REFUSED` with `details.reason` |
+| 5 | The pair holds no `extension` row | `409 MODULE_LINK_REFUSED`, `reason: pair_is_extension`. Promote converts such a pair in one push (§14.15) |
+| 6 | One `db.batch`: a nesting sentinel (on a set), the module-row delete, the insert, the audit row | `200 { changed: true }`. A sentinel abort re-reads and answers the 409 of step 4 |
+
+The audit row is `product.module_linked` on a set or a move and `product.module_unlinked` on a
+clear, with `entity_type = 'product'`, before and after `{ moduleOf }`,
+`metadata { source: 'admin-panel', platformId }` (on a clear, the platform it left) and the holder's
+`vendor_id` and plan when a vendor holds the product. Post-commit it purges `product:{slug}` for the
+product, the old platform, the new one and every module of each (§14.12(c)), with
+`source: 'moderation'`, at most `CACHE_PURGE_QUEUE_MAX_TAGS` per message. It leaves the product's
+data-object list as stored, re-indexes nothing (no search record reads the link, §14.11), sends no
+vendor notice and sends no review-app mirror message (the link is not mirrored, §14.4).
+
+#### `PATCH /api/admin/products/:id/sync-facts` (AECI-2046)
+
+Sets or clears a Sync Service's three curated facts: how often it syncs, who supports it,
+how setup works (`STAGE_1_5_SPEC.md` §13.13, ruling 15 on AECI-2035). Driven by the facts
+form on the Products tab above (`ADMIN_PANEL_SPEC.md` §5.7). Behind `requireAdmin()`, then
+`rateLimit('write')`. Source: `packages/shared/src/api/sync-service.ts`.
+
+```typescript
+export const AdminSetSyncFactsSchema = z
+  .object({
+    sync_frequency: syncFact(120),   // string, trimmed; '' or null clears it
+    sync_support: syncFact(160),
+    sync_setup: syncFact(280),
+    source_url: HttpsUrlSchema.nullable(),  // '' reads null. Required while any fact is set
+  })
+  .strict();                         // all four keys required. Clearing every fact clears
+                                     // the source too
+export const AdminSetSyncFactsResponseSchema = SyncFactsSchema.extend({
+  id: z.string().uuid(),
+  changed: z.boolean(),              // false: nothing written, audited or purged
+});
+```
+
+| Order | Check | Answer |
+|---|---|---|
+| 1 | Body | `400 VALIDATION_FAILED`: a missing or extra key, a non-string, a value over its cap, a set fact with no `source_url`, a source that is not an https link |
+| 2 | Product exists | `404 NOT_FOUND` |
+| 3 | `isSyncService(role, kind)` | `409 SYNC_FACTS_NOT_SYNC_SERVICE` with `details.product_role` and `details.connector_kind` |
+| 4 | Every value unchanged | `200 { changed: false }`. No write, no audit row, no purge |
+| 5 | One `db.batch`: a still-a-Sync-Service sentinel, the `UPDATE` (with `updated_at`), the audit row | `200 { changed: true }`. A sentinel abort re-reads and answers step 3's 409 |
+
+The audit row is `product.updated` with `entity_type = 'product'`, before and after state
+holding only the changed fields, `metadata { source: 'admin-panel', fields: [...] }`. The
+`UPDATE` stamps `sync_facts_recorded_at`, which the response returns as `recorded_at`, and
+nulls it with the last fact. `SyncFacts` on the read is `{ sync_frequency, sync_support,
+sync_setup, source_url, recorded_at }`: the page marks the facts as ours with this source and
+date, as the Terms promise for text we write on a listing a vendor maintains.
+Post-commit it purges `product:{slug}` with `source: 'moderation'`. No Algolia sync: the
+record does not carry the facts. No vendor notice. A later kind change keeps the stored
+values and hides them from readers. Promote never writes or clears them.
+
+`AdminVendorProductRow` carries `sync_facts` (optional, the stored values whatever the kind)
+for the form.
+
+#### `GET /api/admin/products/:id/delivered-pairs` (AECI-2045)
+
+Every pair one connector product delivers, both tables, live and retired, for the "Integrations through this connector" dialog of the Products tab (`ADMIN_PANEL_SPEC.md` §5.7; "Delivered pairs" until AECI-2202). No catalogue row is needed. Behind `requireAdmin()`. No rate limit, no audit row. Source: `packages/shared/src/api/delivered-pairs.ts`.
+
+```typescript
+export const AdminDeliveredPairSchema = z.object({
+  id: z.string().uuid(),
+  anchor: z.enum(['integration', 'evidenced_pair']),
+  name: z.string().nullable(),
+  product_a: ProductLinkSchema,
+  product_b: ProductLinkSchema,
+  owner: ContestVendorRefSchema.nullable(),
+  claimed_at: z.string().nullable(),
+  retired_at: z.string().nullable(),
+  retired_by: IntegrationRetiredBySchema.nullable(),
+  endpoint_vendors: z.array(ContestVendorRefSchema),   // owner choices the console offers
+});
+export const AdminDeliveredPairsResponseSchema = z.object({
+  connector: z.object({ id, name, slug, connector_kind: ConnectorKindSchema.nullable() }),
+  connector_vendors: z.array(ContestVendorRefSchema),
+  pairs: z.array(AdminDeliveredPairSchema),             // by name, then id; at most 500
+});
+```
+
+`404 NOT_FOUND` for an unknown product. `409 CONNECTOR_KIND_NOT_CONNECTOR` for an `application` product.
+
+#### `PUT /api/admin/integrations/:id/owner` (AECI-2045)
+
+Sets or changes the owner (`built_by_vendor_id`) of one connector-delivered pair, in `integrations` or `connector_evidenced_pairs`. Behind `requireAdmin()`, then `rateLimit('write')`. Handler: `apps/api/src/routes/admin-integration-owner.ts`.
+
+```typescript
+export const AdminSetIntegrationOwnerSchema = z
+  .object({ owner_vendor_id: z.string().uuid().nullable(), reason: AdminReasonSchema })
+  .strict();
+export const AdminSetIntegrationOwnerResponseSchema = z.object({
+  changed: z.boolean(),        // false: that owner was already on file; nothing written
+  pair: AdminDeliveredPairSchema,
+});
+```
+
+| Refusal | When |
+|---|---|
+| `400 VALIDATION_FAILED` | the body shape, a missing or empty `reason` |
+| `404 NOT_FOUND` | the id is in neither table |
+| `409 INTEGRATION_NOT_CONNECTOR_DELIVERED` | an `integrations` row that `isConnectorPoweredEdge` says is not connector-delivered, or whose connector is one of its own endpoints (a Convention-A self-reference) |
+| `422 VALIDATION_FAILED` (`field: owner_vendor_id`) | no such vendor |
+| `409 INTEGRATION_CHANGED_WHILE_SAVING` | the row was claimed or re-owned between the read and the batch |
+
+**One batch, the `owner` contest accept's writer (`planOwnerReassign` in `routes/admin-contests.ts`).** The state sentinel, then `built_by_vendor_id` = the new owner, `claimed_at = NULL` and `vendor_edited_at = NULL`, the `integration.updated` audit row (entity `integration` or `connector_evidenced_pair`, `reason: 'owner-reassigned'`, `metadata.source = 'admin-owner-write'`, `metadata.adminReason`) and the re-route of every open owner-routed contest on the row to AECi. On a claimed row the batch also carries the `portal-field-overridden-by-aeci` notice to the displaced owner, with the reason, as the `owner` accept that takes a claim sends it (AECI-1159). A reassignment un-claims the row, the §11b.6 rule. A retired row is accepted: no rule refuses it. After commit: the `pair:` and `product:` purge, the by-id Algolia sync, and the ownership record re-sent for the old and the new owner (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5, ADR 0044). On an unclaimed row the next promote can write the review app's owner back, so the operator records it upstream too.
 
 #### `GET /api/admin/vendors/:id/audit` (Stage 2 — AECI-652)
 
@@ -3617,6 +4182,9 @@ export const AdminBillingAccountSchema = z.object({
   name: z.string(),
   billing_email: z.string().nullable(),        // null until an owner, AECi (AECI-1381) or checkout sets it (decision 16)
   stripe_customer_id: z.string().nullable(),
+  // AECI-1951: the customer's Stripe Dashboard page in this tier's account (live on
+  // production, the tier's sandbox elsewhere, lib/stripe-dashboard.ts). Null with no customer.
+  stripe_dashboard_url: z.string().nullable().default(null),
   created_at: z.string(),
   owner_seats: z.array(z.object({
     user_id: z.string(),
@@ -3902,8 +4470,9 @@ vendor is never sold verification and receives a catalogue-maintenance seat inst
 fences the seat from paid state. A seat holds no subscription, so `vendors.verified`, which mirrors
 live subscriptions, stays false and the pair version-diff gate it drives stays closed. Only an admin
 subscription grant (`POST /api/admin/vendors/:id/licenses`) moves it, and since AECI-1615 only once
-the grant is accepted. Connector vendors and subscriptions
-are parked (`VENDOR_SIGNUP_PROCESS.md` §2, AECI-1343).
+the grant is accepted. Connector vendors and subscriptions were parked (`VENDOR_SIGNUP_PROCESS.md`
+§2, AECI-1343). Since AECI-2044 (ruling 6, 2026-11-24) a Sync Service product may hold one and an
+Integration platform may not (`STAGE_2_PAID_TIERS_SPEC.md` §13.14).
 
 **`entitlement_granted` is `z.literal(false)`, not `z.boolean()`.** The fence expressed as a
 type: an edit that composed this path with a subscription writer could not report the truth
@@ -3959,7 +4528,8 @@ Errors:
 | 404 | `NOT_FOUND` | Unknown vendor id. Checked **before** identity resolution, so a bad id cannot orphan a provisioned `auth.users` row |
 | 409 | `GRANT_CONFLICT` | The account is a site `admin`, or is already linked to a **different** vendor. `details.reason` is `already_admin` \| `other_vendor` |
 | 409 | `VENDOR_SEATS_CHANGED` | the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`). Until AECI-1663 (ruling 14, 2026-11-09) a subscription revoke that ended the vendor's last live subscription between the read and the batch answered it too (`ownerEntitlementActiveSentinel`, now deleted). Also when a last-seat ban committed between the read and the batch and left `vendor-banned` subscription flags the provision did not plan to clear (`vendorBannedFlagsRaceSentinel`, AECI-1374 E4.5). Nothing was written. Try again |
-| 503 | `DEPENDENCY_FAILURE` | `SUPABASE_SERVICE_ROLE_KEY` absent or GoTrue errored. Refuses rather than half-provisioning |
+| 403 | `ACCOUNT_LOGIN_UNVERIFIED` | The account has a sign-in we could not confirm (AECI-2405). Nothing is provisioned. One `vendor_seat.grant_refused` audit row is written. A no-op re-provision returns before the check |
+| 503 | `DEPENDENCY_FAILURE` | `SUPABASE_SERVICE_ROLE_KEY` absent or GoTrue errored, including the read of the account's sign-ins (AECI-2405). Refuses rather than half-provisioning |
 | 400 | `VALIDATION_FAILED` | Malformed body or email (the shared `ZodError` mapping), or a missing path parameter |
 | 400 | `MALFORMED_REQUEST` | Body is not valid JSON |
 
@@ -4057,7 +4627,7 @@ Behind `requireAdmin()` and `rateLimit('write')`.
 
 *As built 2026-11-10 (AECI-1615, counsel Q5).* The grant no longer writes subscriptions. It
 writes one `license_grants` row (`DATABASE_SCHEMA.md` §8.6h), `pending_acceptance`, pinned to
-the current Managed plan agreement version, with a `license_grant.created` audit row. The
+the current Managed Plan Agreement version, with a `license_grant.created` audit row. The
 subscriptions are written only when the grant activates: an owner's
 `POST /api/vendor/license-grants/:id/accept` (§6.14), or a valid `signed_deal` block on this
 request, which activates it in the same batch. The "Writes", "Idempotent" and "Email" text
@@ -4126,7 +4696,7 @@ export const GrantLicensesResponseSchema = z.object({
     ends_at: z.string().nullable(), reference: z.string().nullable(),
     assigned_product_id: z.string().nullable(), // always null on a grant
   })),
-  warnings: z.array(z.object({ code: z.enum(['pure_connector_vendor']), message: z.string() })),
+  warnings: z.array(z.object({ code: z.enum(['pure_connector_vendor']), message: z.string() })), // always [] since AECI-2044
 });
 ```
 
@@ -4171,8 +4741,12 @@ seat read and the batch aborts it with `409 VENDOR_SEATS_CHANGED`, nothing grant
 only when the grant is predicted to flip the mirror, because the pair-page version-diff
 gate reads it. No Algolia step.
 
-**Warnings, never a gate.** A vendor whose every owned product is a connector gets a
-`pure_connector_vendor` entry in `warnings`, and the grant still writes (AECI-738).
+**No product that can hold one is refused (AECI-2044).** After the replay and ban checks, a
+vendor that owns products and none that can hold a subscription (every one an Integration
+platform or a connector with no kind) answers `409 NO_SUBSCRIBABLE_PRODUCT` and nothing is
+written. A Sync Service, an application or a hybrid passes. A vendor with no product stays
+grantable. This replaced the AECI-738 `pure_connector_vendor` warning: `warnings` stays on the
+wire and is always empty.
 
 **Email.** Post-commit in `waitUntil`, `licenses-granted` to every unbanned seat and to
 `billing_accounts.billing_email` when set, each address once, keyed
@@ -4314,7 +4888,7 @@ Nine routes under `/api/admin/vendors/:id`, each behind `requireAdmin()`. The ei
 | `POST /suspension/terminate` | `{ manual_payments: [{ license_id, paid_cents }], expected_gross_cents, expected_cost_cents }` | See below |
 | `POST /suspension/refunds/retry` | none | Retries `failed` and stranded `pending` refund rows of the newest terminated suspension that still owes a refund (else the newest terminated suspension, AECI-1985) under their original idempotency keys, then sends the statement again |
 
-**The window.** 7 business days: Monday to Friday, US federal holidays excluded as observed, dates in America/New_York. It runs from the first confirmed send of that stage's notice. A send is confirmed only on `sent`, and on `suppressed` outside production. `unknown` and `duplicate` start no clock. A refused accept on the invite page and a refused review each show their own suspended message. Before a confirmed send, each resend carries its own dedupe key, because a timed-out send holds its key. The end is computed (`lib/business-days.ts`), never stored, and falls up to an hour late and never early. A failed send leaves `notice_sent_at` NULL and no clock. `can_start_stage_2` and `can_terminate` on `VendorSuspension` say what is allowed now.
+**The window.** 7 business days: Monday to Friday, US federal holidays excluded as observed, dates in America/New_York. It runs from the first confirmed send of that stage's notice. A send is confirmed only on `sent`, and on `suppressed` outside production. `unknown` and `duplicate` start no clock. A refused accept on the invite page and a refused review each show their own suspended message. Before a confirmed send, each resend carries its own dedupe key, because a timed-out send holds its key. The end is computed (`lib/business-days.ts`), never stored, and is the exact start of the next New York day, in EST and EDT alike (AECI-2336). A failed send leaves `notice_sent_at` NULL and no clock. `can_start_stage_2` and `can_terminate` on `VendorSuspension` say what is allowed now.
 
 **Terminate.** Refuses before any write, in this order: no open suspension (`409 VENDOR_SUSPENSION_STATE`), the applicable stage has not elapsed (`409 VENDOR_SUSPENSION_WINDOW_OPEN`), `manual_payments` does not name each live invoice-paid subscription exactly (`422 VALIDATION_FAILED`, `field: manual_payments`), Stripe unreadable (`503 VENDOR_TERMINATION_STRIPE_UNAVAILABLE`), and the confirmed numbers differ (`409 VENDOR_TERMINATION_REFUND_CHANGED`). The cost is read from the non-voided log entries. One batch bans every seat, runs the ADR 0042 return, revokes invites, discards open proposals, ends every live subscription `banned`, closes the suspension `terminated` with its statement and writes one `vendor_termination_refunds` row per payment, `pending` or `manual`. It ends with seat, proposal and subscription sentinels, so a race answers `409 VENDOR_SEATS_CHANGED` or `409 VENDOR_PROPOSALS_CHANGED` and writes nothing. After commit: the ownership message and cache purge, the Stripe cancel (15 s deadline), each refund (`POST /v1/refunds` with the idempotency key `aeci-termination-refund-{row id}`), then one `vendor-terminated` email. Refund = paid x unused days / term days, minus cost, floored at zero. Cost is capped at the pre-cost refund. The period used ends on the suspension date. All money is integer cents.
 
@@ -4687,6 +5261,14 @@ AdminUsersListResponse = PaginatedResponse<AdminUserRow> & {
   reports which of the three things happened. **`'unavailable'` is the important
   one**: an empty page from a seam-down email search reads as "no such user",
   which is the false negative this surface exists to eliminate.
+- **A search never rides the URL (AECI-2423).** A term can be an email address, and
+  both Workers log request URLs. So a search is sent to
+  `POST /api/admin/users/search`, a read with a body: the same filters, sort and
+  page as this GET, in JSON, with a required `search` (trimmed, 1 to 320
+  characters, `AdminUsersSearchBodySchema`). Same response, same `requireAdmin()`,
+  no audit row and no rate limit. A GET that carries `search` answers
+  `400 VALIDATION_FAILED` and runs nothing. A POST body that is not JSON answers
+  `400 MALFORMED_REQUEST`.
 
 #### `GET /api/admin/users/:id` (AECI-692)
 
@@ -4714,6 +5296,7 @@ AdminUserDetail = {
     requests_by_email: number | null,                     // best effort — see below
     dmca_takedowns: number,                               // AECI-1665: removed or disabled copyright notices, less any restored after a counter-notice
     dmca_counter_notices: number,                         // AECI-1665: counter-notices this account filed
+    pending_moderation: { review_updates, review_responses }, // AECI-1949: see below
   },
   repeat_offender: boolean,
   about: {                             // AECI-1296, the onboarding answers
@@ -4758,6 +5341,12 @@ AdminUserDetail = {
 - **`repeat_offender`** is `counts.reviews.rejected >= REPEAT_OFFENDER_THRESHOLD`,
   computed server-side from the same shared constant the moderation queue uses, so
   the two surfaces cannot label the same person differently.
+- **`pending_moderation` (AECI-1949)** counts what a ban with `reject_pending` would reject
+  besides `reviews.pending`: pending updates to the person's own reviews, and pending vendor
+  replies they last wrote (`review_responses.author_profile_id`). It uses the predicates the
+  ban uses (`pendingModerationCountStatements` in `apps/api/src/lib/ban-reject-pending.ts`),
+  in the detail's first `db.batch`, so the form and the ban agree. It defaults to zeros for
+  deploy skew.
 - **No per-user page views, ever.** AECI-585 dropped `page_views.user_id` /
   `session_id` / `profile_role` and `ADMIN_PANEL_SPEC.md` §9 item 7 forbids
   visitor↔account correlation. There is no join column to reconstruct.
@@ -4814,6 +5403,68 @@ Errors:
   return an empty page, which reads as "no history" rather than "no such person".
 - Plus the shared `requireAdmin()` 401/403.
 
+
+#### `POST /api/admin/users/:id/erase` (AECI-2356)
+
+**Erase a banned account at the person's request.** A banned session cannot call
+`DELETE /api/account` (`requireAuth()` answers 403), so when a banned person emails support to
+ask for deletion, an operator erases the account from `/admin/users/:id`. Behind
+`requireAdmin()`, then `rateLimit('write')`. Source of truth:
+`packages/shared/src/api/admin-users.ts` and `apps/api/src/routes/admin-user-erasure.ts`.
+
+```typescript
+export const AdminEraseUserSchema = z.object({
+  note: z.string().trim().min(1).max(500) // the request: email date or ticket id
+    .refine((v) => !v.includes('@')),     // never the person's address
+  // Read only when GoTrue holds no address; accepted only if a terms_acceptances row
+  // of this account recorded it at a sign-in. Never stored.
+  email: z.string().trim().toLowerCase().email().max(320).optional(),
+});
+export const AdminEraseUserResponseSchema = z.object({
+  erased: z.literal(true),
+  auth_delete: z.enum(['deleted', 'already_gone', 'skipped_no_creds', 'failed', 'skipped_non_production']),
+});
+```
+
+- **The same erasure.** The handler calls `runAccountErasure` in `apps/api/src/routes/account.ts`,
+  the code `DELETE /api/account` runs. The batch, the seat lapse, the production-only auth-user
+  delete, the `aeci.account.erasure.auth_delete` metric and the confirmation email are the same
+  (`AUTH_AND_RLS.md` §8).
+- **The audit row.** The same `account.deleted` row, with `actor_id` = the admin, `actor_type =
+  'admin'` and `metadata = { source: 'admin', initiated_by_self: false, operator_run: true,
+  request_note }`.
+- **The ban.** The `reviewer_ban` workflow instance moves to `erased`, completed, with one
+  `banned → erased` transition, in the same batch. `banned_at` goes with the profile row.
+- **The address.** Read from GoTrue by id. A seam that cannot answer refuses the erasure, so
+  the address-matched statements never silently skip. An account with no `auth.users` row,
+  or one with no email, is refused with `422 ERASURE_ADDRESS_UNKNOWN` for the same reason: the
+  erasure would report success with those rows left, and the profile a retry needs would be gone.
+  The operator may then send `email`, under the written procedure in
+  `docs/runbooks/account-requests.md` (Chris's ruling of 2026-12-04). It is accepted only if a
+  `terms_acceptances` row of the account recorded it, and the audit row says
+  `address_source: 'operator'` rather than `'auth'`. GoTrue's address, when present, always wins.
+- **No resurrection.** Sign-in does not re-create a profile whose `account.deleted` row has
+  `operator_run: true`. `ensureProfileRow` fences its insert in the same batch, so
+  `POST /api/auth/profile/ensure` answers 403 for that id. The claim grant and the admin seat
+  provision refuse that id with `422 INVALID_STATE_TRANSITION` and fence their batch too. The
+  fence lasts as long as the audit row: four years, or six and longer while a Terms acceptance
+  names the profile (`AUTH_AND_RLS.md` §8).
+- **A race.** The batch's first statement aborts it unless the target still exists, is banned
+  and is not an admin. The handler re-reads the target and answers with what is true now.
+
+| Status | Code | When |
+|---|---|---|
+| 200 | | Erased. `auth_delete` says what happened to the sign-in record |
+| 400 | `VALIDATION_FAILED` | Blank note, a note over 500 characters, or a note with `@` |
+| 400 | `MALFORMED_REQUEST` | The body is not valid JSON |
+| 403 | `FORBIDDEN` | A cookie request that is neither same-origin nor JSON. The API refuses it before the guard, as on every write (`AUTH_AND_RLS.md` §4.6) |
+| 403 | `FORBIDDEN` | The target is the acting admin or any admin |
+| 404 | `NOT_FOUND` | No such profile, or another erasure won the race |
+| 409 | `VENDOR_SEATS_CHANGED` | A vendor seat's batch lost the seat race three times |
+| 422 | `INVALID_STATE_TRANSITION` | The account is not banned, or was reinstated mid-request |
+| 422 | `ERASURE_ADDRESS_UNKNOWN` | GoTrue has no sign-in record for the account, or one with no email, and no `email` was sent or the one sent is not an address the account signed in with. Nothing written |
+| 503 | `DEPENDENCY_FAILURE` | GoTrue could not be read, so the address is unknown. Nothing written |
+
 #### `GET /api/admin/reviewers`
 
 Lists the currently-banned reviewers (newest ban first). Implemented in AECI-218
@@ -4858,12 +5509,27 @@ export const BanReviewerSchema = z.object({
   // (mirrors ModerateReviewSchema). Stored on `profiles.ban_reason`; cleared on unban.
   // Internal (AECI-1973): the banned person's 403 reads "Account suspended", never this.
   reason: z.string().max(500).optional(),
+  // AECI-1949: also reject the person's pending items in the ban's batch (below).
+  // Only valid with `ban`; sent with `unban` it is a 400 VALIDATION_FAILED on this field.
+  reject_pending: z.boolean().optional(),
+});
+
+export const BAN_REJECT_MAX_ITEMS = 100;
+export const BAN_REJECTION_REASON =
+  'Declined because the account that submitted it can no longer post on AEC Integrations.';
+
+export const BanRejectedCountsSchema = z.object({
+  reviews: z.number().int().min(0),
+  review_updates: z.number().int().min(0),
+  review_responses: z.number().int().min(0),
 });
 
 export const BanReviewerResponseSchema = z.object({
   reviewer_id: z.string().uuid(),
   banned_at: z.string().datetime().nullable(), // null after unban
   ban_reason: z.string().nullable(),
+  // AECI-1949: what the ban rejected. All zero without `reject_pending`. Optional for deploy skew.
+  rejected: BanRejectedCountsSchema.optional(),
 });
 export type BanReviewerResponse = z.infer<typeof BanReviewerResponseSchema>;
 ```
@@ -4875,6 +5541,13 @@ export type BanReviewerResponse = z.infer<typeof BanReviewerResponseSchema>;
 (`active ↔ banned`; no terminal `final_outcome`). No cache invalidation — a ban
 changes no cacheable page (a banned reviewer's approved reviews stay visible, flagged
 internally only, §22.3).
+
+**A lost race writes nothing (AECI-2356).** The batch aborts when its guarded profile `UPDATE`
+matched no row. The handler re-reads the profile: gone answers `404 NOT_FOUND` (an operator erasure
+won), and already in the asked-for state answers `422 INVALID_STATE_TRANSITION` (a double-click).
+Before, a non-seat batch still wrote its audit row and moved the workflow, so a reinstate racing an
+erasure could reopen the erased account's closed `reviewer_ban` workflow. The workflow's states are
+now `active ↔ banned`, and `erased` (completed) after `POST /api/admin/users/:id/erase`.
 
 **Stage 2 (AECI-524):** the ban `UPDATE` is role-agnostic (the `FORBIDDEN` guardrail
 exempts only admin accounts and self), so this same endpoint bans a **`vendor_admin`
@@ -4956,10 +5629,52 @@ is still left, for example one created between the read and the batch: the ban a
 `409 VENDOR_SEATS_CHANGED` and writes nothing. A ban that leaves an unbanned seat revokes
 nothing. An unban restores no invite.
 
+**An unban of a vendor seat checks the account's sign-ins (AECI-2405).** Unbanning a
+profile that holds a `vendor_admin` seat gives the seat back, so it runs the same check as
+every other seat grant (`AUTH_AND_RLS.md` §3.2). A sign-in we could not confirm answers
+`403 ACCOUNT_LOGIN_UNVERIFIED` with `details.path = 'seat_unban'`. The profile stays banned,
+and one `vendor_seat.grant_refused` audit row is written. A failed read of the sign-ins
+answers `503 DEPENDENCY_FAILURE` and writes nothing. A ban, and the unban of a reviewer with
+no seat, never run the check.
+
+**Reject pending (AECI-1949, 2026-11-26).** A ban with `reject_pending: true` also rejects the
+person's pending items in the ban's own `db.batch`, after the ban's statements
+(`apps/api/src/lib/ban-reject-pending.ts`). It works for a reviewer and for a vendor seat.
+
+- **What it rejects.** Pending reviews by `reviews.reviewer_id`. Pending updates to those
+  reviews, through the review. Pending vendor replies the person last wrote, by
+  `review_responses.author_profile_id`. These are the sets `GET /api/admin/users/:id` counts.
+- **The same writes as a manual reject.** Each item goes through the builder its own `PATCH`
+  uses (`apps/api/src/lib/review-moderation.ts`), with its own sentinel. It writes
+  `rejection_reason = BAN_REJECTION_REASON` and its normal audit action: `review.rejected`,
+  `review_update.rejected` or `review_response.rejected`. The actor is the admin.
+  `metadata.source` is `admin-ban`, `metadata.ban_audit_id` is the ban's audit row id, and
+  `metadata.rejection_reason` is the fixed reason. A review also completes its
+  `review_moderation` workflow with a transition. A reply also writes its usual
+  `portal-review-response` `notification.sent` row to the vendor.
+- **The cap.** Above `BAN_REJECT_MAX_ITEMS` (100) items in total the route answers
+  `422 BAN_REJECT_TOO_MANY` with `details: { reviews, review_updates, review_responses, max }`.
+  Nothing is written, the ban included.
+- **A lost race aborts everything.** Any item sentinel aborts the whole batch. An item decided
+  or edited mid-ban trips its own sentinel. An item added mid-ban has none, so the batch ends with
+  `noPendingLeftSentinel`, which fails if the person still has anything pending. The route then
+  re-reads the pending set. If it moved, the answer is `409 BAN_PENDING_CHANGED`. If not, a
+  vendor-seat ban answers `409 VENDOR_SEATS_CHANGED`, and a reviewer ban rethrows the error.
+- **Email.** No `review-rejected` email (ruling 1 of 2026-11-26). Each rejected update sends
+  `review-update-rejected` after commit, with the fixed reason and the manual reject's dedupe key
+  `review-update-decision:{id}` (ruling 1a). A failed send warns and is swallowed.
+- **No recompute, reindex or purge.** Nothing pending was ever public.
+- **Metric.** `aeci.moderation.ban_rejected`, one count per kind with at least one item
+  (`OBSERVABILITY.md`).
+- **Response.** `rejected` counts what was rejected, by kind. It is all zeros without
+  `reject_pending`.
+
 Errors: `NOT_FOUND` (unknown profile id); `INVALID_STATE_TRANSITION` (422) when
 banning an already-banned reviewer, unbanning one who isn't banned, or a concurrent
 flip; `FORBIDDEN` (403) when the target is an admin account or the acting admin
-themselves (a banned admin would lock themselves out of `requireAdmin()`).
+themselves (a banned admin would lock themselves out of `requireAdmin()`);
+`VALIDATION_FAILED` (400) for `reject_pending` with `unban`; `BAN_REJECT_TOO_MANY` (422) and
+`BAN_PENDING_CHANGED` (409) above.
 
 ---
 
@@ -5067,6 +5782,7 @@ export const ReviewResponseStatusSchema = z.enum([
 
 export const ListAdminReviewResponsesQuerySchema = PageQuerySchema.extend({
   status: ReviewResponseStatusSchema.default('pending'),
+  account_id: z.string().uuid().optional(), // AECI-1949: replies this seat last wrote (`author_profile_id`)
 });
 
 export const AdminReviewResponseSchema = z.object({
@@ -5076,11 +5792,13 @@ export const AdminReviewResponseSchema = z.object({
   rejection_reason: z.string().nullable(),
   vendor: z.object({ id: z.string().uuid(), slug: z.string(), name: z.string() }),
   vendor_owns_product: z.boolean(),          // false: the reply will not render even if approved
+  author_profile_id: z.string().uuid().nullable().optional(), // AECI-1949: the author seat; null once erased
   author_email: z.string().nullable(),       // the seat that last wrote it; null when erased or the GoTrue seam fails
+  author_banned: z.boolean().optional(),     // AECI-2232: that seat is banned, so approve is refused
   product: ProductLinkSchema,                // { id, slug, name }
   review: z.object({
     id: z.string().uuid(),
-    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed']), // removed: AECI-1643
+    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn']), // removed: AECI-1643, withdrawn: AECI-2339
     title: z.string(),
     body: z.string(),
     rating_overall: z.number().int().min(1).max(5),
@@ -5131,7 +5849,7 @@ One batch: the guarded `UPDATE … WHERE id = ? AND status = <from>`, the `chang
 
 **Version guard.** The guarded `UPDATE` also carries `AND updated_at = <expected_updated_at>`. A mismatch found before the batch answers `409 REVIEW_RESPONSE_CHANGED`. A vendor write that lands inside the batch window trips the sentinel instead. The re-read then answers `REVIEW_RESPONSE_CHANGED` when the status still matches and `REVIEW_RESPONSE_WRONG_STATE` when it moved.
 
-Errors: `NOT_FOUND`; `409 REVIEW_RESPONSE_WRONG_STATE` when the row is not in the decision's from-state or another admin won the race (nothing written); `409 REVIEW_RESPONSE_CHANGED` when the status matches but `expected_updated_at` does not, because the vendor edited or resubmitted the reply since the admin's read (nothing written, `details: { status, updated_at }`); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason, or no `expected_updated_at`.
+Errors: `NOT_FOUND`; `409 REVIEW_RESPONSE_WRONG_STATE` when the row is not in the decision's from-state or another admin won the race (nothing written); `409 REVIEW_RESPONSE_CHANGED` when the status matches but `expected_updated_at` does not, because the vendor edited or resubmitted the reply since the admin's read (nothing written, `details: { status, updated_at }`); `409 AUTHOR_BANNED` on an approve whose author is banned (nothing written, AECI-2232); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason, or no `expected_updated_at`.
 
 #### `GET /api/admin/review-updates` (AECI-1613)
 
@@ -5140,6 +5858,7 @@ The reviewer-update moderation queue (`STAGE_1_SPEC.md` §4.7a, `ADMIN_PANEL_SPE
 ```typescript
 export const ListAdminReviewUpdatesQuerySchema = PageQuerySchema.extend({
   status: z.enum(['pending', 'approved', 'rejected', 'removed']).default('pending'),
+  account_id: z.string().uuid().optional(), // AECI-1949: one reviewer's updates, through the review
 });
 
 export const AdminReviewUpdateSchema = z.object({
@@ -5150,11 +5869,13 @@ export const AdminReviewUpdateSchema = z.object({
   rating_onboarding: z.number().int().min(1).max(5).nullable(),
   rejection_reason: z.string().nullable(),
   toxicity_score: z.number().nullable(),     // null when unscored
+  reviewer_id: z.string().uuid().nullable().optional(), // AECI-1949: the review's author; null once erased
   reviewer_email: z.string().nullable(),     // null when anonymized or the GoTrue seam fails
+  author_banned: z.boolean().optional(),     // AECI-2232: the reviewer is banned, so approve is refused
   product: ProductLinkSchema,                // { id, slug, name, logo_url }
   review: z.object({                         // the original review, exactly as published
     id: z.string().uuid(),
-    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed']), // removed: AECI-1643
+    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn']), // removed: AECI-1643, withdrawn: AECI-2339
     title: z.string(),
     body: z.string(),
     rating_overall: z.number().int().min(1).max(5),
@@ -5191,9 +5912,9 @@ The field is `action`, not the `decision` the reply queue uses. There is no vers
 | `reject` | `pending` | `rejected` | `review_update.rejected` | no |
 | `remove` | `approved` | `removed` | `review_update.removed` | yes |
 
-One batch: the guarded `UPDATE … WHERE id = ? AND status = <from>`, the `changes()` sentinel, the `audit_log` row (`entity_type: 'review_update'`, `metadata` `{ source: 'admin-moderation', reviewId, productId, reason? }`, and the reason in `after_state.rejection_reason` too), and on approve one `notification.sent` row per owning vendor (`metadata.kind = 'review_update'`, §6.14). Approve sets `published_at`. Remove clears it. After commit, approve and remove run `recomputeProductCounts` and then enqueue the purge with source `moderation`. `review_count` never moves. No Algolia write, no workflow row, no `reviews` statement. Approve and reject email the reviewer under the key `review-update-decision:{updateId}`. Remove sends none. The table is data in `@aeci/shared` (`REVIEW_UPDATE_DECISIONS`), which the API enforces and the web queue reads to choose its buttons.
+One batch: the guarded `UPDATE … WHERE id = ? AND status = <from>`, the `changes()` sentinel, the `audit_log` row (`entity_type: 'review_update'`, `metadata` `{ source: 'admin-moderation', reviewId, productId, reason? }`, and the reason in `after_state.rejection_reason` too), and on approve one `notification.sent` row per owning vendor (`metadata.kind = 'review_update'`, §6.14). Approve sets `published_at`. Remove clears it. After commit, approve and remove run `recomputeProductCounts` and then enqueue the purge with source `moderation`. `review_count` never moves. No Algolia write, no workflow row, no `reviews` statement. Approve and reject email the reviewer under the key `review-update-decision:{updateId}`. Remove emails the reviewer the reason (`review-update-removed`) under its own key `review-update-removed:{updateId}` (AECI-2331). The table is data in `@aeci/shared` (`REVIEW_UPDATE_DECISIONS`), which the API enforces and the web queue reads to choose its buttons.
 
-Errors: `NOT_FOUND` (`review_update`); `409 REVIEW_UPDATE_WRONG_STATE` when the row is not in the action's from-state or another admin won the race (nothing written, `details.status` from a re-read); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason.
+Errors: `NOT_FOUND` (`review_update`); `409 REVIEW_UPDATE_WRONG_STATE` when the row is not in the action's from-state or another admin won the race (nothing written, `details.status` from a re-read); `409 AUTHOR_BANNED` on an approve whose reviewer is banned (nothing written, AECI-2232); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason.
 
 #### `GET /api/admin/threads` and `GET /api/admin/threads/:id` (AECI-1539)
 
@@ -5217,6 +5938,7 @@ export const AdminThreadRowSchema = z.object({
   help_requested_at: z.string().nullable(),
   closed_at: z.string().nullable(),
   closed_reason: ThreadClosedReasonSchema.nullable(),
+  closed_cause: ThreadCloseCauseSchema.nullable().default(null), // anchor_snapshot.cause; 'integration_moved' (AECI-2466)
   created_at: z.string(),
 });
 export const AdminThreadsResponseSchema = paginatedResponseSchema(AdminThreadRowSchema);
@@ -5360,10 +6082,9 @@ the batch runs. This is **not** §26.1's scheduled-deletion exception, which all
 summary row per run: that allowance is for crons, and an operator clicking a button
 falls under the ordinary per-write invariant.
 
-**No `rateLimit()`**, matching every other `requireAdmin()` write
-(`waf-rate-limits.md` §6.2). The role is hand-granted with no anonymous path to it,
-and every write audits in-batch, so a limiter would add no protection while risking a
-429 partway through the burst this screen exists to support.
+**`rateLimit('write')` after the guard** since AECI-1950, like every other admin write
+(`waf-rate-limits.md` §6.2). The bucket is 30 per 60 s per admin. The screen clears one
+row per dialog confirm, so an operator working down the list stays well under it.
 
 No cache purge and no `workflow_instances` row. No public surface reads this table,
 and clearing a worklist row is not a workflow transition.
@@ -5452,6 +6173,288 @@ missing or unknown `outcome`;
 `NOT_FOUND` (404) when the row is already gone, which is the ordinary outcome of two
 tabs clearing the same row. `id` is `AUTOINCREMENT` and SQLite never reuses it, so a
 stale click cannot land on a different row.
+
+---
+
+#### Search console: `GET /api/admin/seo/queue`, `GET /api/admin/seo/trend`, `GET /api/admin/seo/funnel` (specified by AECI-817; queue and trend shipped by AECI-818, funnel by AECI-823)
+
+The three reads behind `/admin/seo` (`ADMIN_PANEL_SPEC.md` §5.24). AECI-818 built the queue and
+the trend. AECI-823 built the funnel.
+Contract file `packages/shared/src/api/admin-seo.ts`, handlers `apps/api/src/routes/admin-seo.ts`.
+All three register on `authAdmin` behind `requireAdmin()`.
+
+**Conventions for all three.** Read-only: no `audit_log` row (ADR 0022) and no `rateLimit()`
+(ADR 0026, reads are never limited). `private, no-store`, no `Cache-Tag`. Responses are
+validated with `validateResponseInDev`. Every URL is absolute, built with `publicSiteBase(env)`.
+Every response carries `generated_at` and `notes`, the console envelope, because a crawl count
+can be wrong in the ways §5.24.4 lists. That is the opposite of `/api/admin/reindex`, whose
+queue depth cannot be qualified. Engines are `google` and `bing` in every shape, from the start.
+
+**Note codes this surface adds to `AdminNoteCodeSchema`.** The change is additive. AECI-818 added
+the five codes the queue and the trend emit. AECI-823 added the funnel's three,
+`indexed_is_impression_lower_bound`, `search_ingest_absent` and `search_window_incomplete`.
+
+| Code | Severity | When |
+|---|---|---|
+| `crawl_coverage_is_gateway_arrivals` | `info` | Every response that reports crawl coverage. The count is the gateway's arrival rows (§5.24.4) |
+| `crawler_label_unverified` | `warn` | The window includes rows from before edge verification started. `params.since` names the date |
+| `crawl_window_clamped` | `info` | The window was clamped to `CONCRETE_PATH_SINCE`. `params.from` names the clamped start |
+| `crawler_label_includes_inspection_tool` | `info` | The figures can hold a row from before `INSPECTION_TOOL_SPLIT_SINCE`, when Google-InspectionTool got its own label (AECI-2061). On `/queue`: the window starts before it, or a Google lane item's `last_fetch_at` is before it (`queueReachesUnsplit`). On `/trend`: the oldest week minus `SEO_CRAWL_LOOKBACK_DAYS` is before it (`trendReachesUnsplit`). On `/funnel`: the window starts before it. Every response while the constant is unset. `params.since` names the date once it is set |
+| `indexed_is_impression_lower_bound` | `info` | The Google `impressed` stage is present in the funnel |
+| `search_ingest_absent` | `info` | An engine has no ingested stage in the funnel, whatever the reason, so only its two D1 stages show. `params.engine` names it |
+| `search_window_incomplete` | `warn` | Fewer of an engine's 28 click-window dates hold both a daily clicks row and a daily impressions row than the window spans, so clicks and impressions cover fewer days. `params`: `engine`, `days_recorded`, `days`, `from`, `to` |
+| `public_site_url_unset` | `warn` | `PUBLIC_SITE_URL` is unset or unparseable, so no URL can be built |
+
+##### `GET /api/admin/seo/queue` (AECI-818, shipped)
+
+Panel 1. The lane summary, plus one page of one lane's URLs.
+
+```
+GET /api/admin/seo/queue?lane=uncrawled&engine=google&page=1&perPage=25
+→ 200 {
+    generated_at: "2026-12-01T09:00:00.000Z",
+    window: { from: "2026-11-03T09:00:00.000Z", to: "2026-12-01T09:00:00.000Z", timezone: "UTC", days: 28 },
+    lanes: [
+      { lane: "reindex",               engine: "google", count: 37,  oldest_tier12_age_days: 3.2, href: "/admin/reindex" },
+      { lane: "uncrawled",             engine: "google", count: 412, oldest_tier12_age_days: null, href: null },
+      { lane: "uncrawled",             engine: "bing",   count: 96,  oldest_tier12_age_days: null, href: null }
+    ],
+    items: {
+      lane: "uncrawled",
+      engine: "google",
+      data: [
+        {
+          url: "https://www.aecintegrations.com/products/procore",
+          page_type: "product",
+          published_at: "2026-09-14T09:12:03.101Z",
+          age_days: 78,
+          last_fetch_at: null
+        }
+      ],
+      page: 1, perPage: 25, total: 412
+    },
+    notes: [ { code: "crawl_coverage_is_gateway_arrivals", severity: "info", message: "…" } ]
+  }
+```
+
+**Query.** `PageQuerySchema` plus two optional parameters. `perPage` defaults to 25
+(`SEO_QUEUE_PAGE_SIZE`), the panel's page, and is still capped at 100.
+
+| Param | Shape | Meaning |
+|---|---|---|
+| `lane` | `uncrawled` | The lane whose URLs fill `items`. Default `uncrawled`, the only listable lane. `reindex` is not accepted, because its rows live on `/api/admin/reindex`. `pairs_without_reviews` is not accepted, because it is not a lane (below) |
+| `engine` | `google` \| `bing` | Default `google` |
+
+**Pair pages with no reviews are not a lane.** Chris ruled on 2026-11-24 that they are a count
+only, shown week over week by `/trend` from the `seo.pairs_without_reviews` snapshot key. An
+operator cannot clear such a row. It clears only when a reviewer writes a review, so it is a trend
+and not a work list.
+
+**`window`** is the crawl lookback, `SEO_CRAWL_LOOKBACK_DAYS` ending at the request time, so a
+page crawled an hour ago leaves the list now. The daily snapshot uses the same length ending at
+the end of the day it files under. The window is clamped to `CONCRETE_PATH_SINCE` when it would
+start earlier. A window that ends before that instant is empty: `from` equals `to`.
+
+**`lanes`** always lists every lane in this order: re-index, Google uncrawled, Bing uncrawled.
+A lane with no rows has `count: 0`. `oldest_tier12_age_days` is set on the re-index lane
+only, and is null there when no tier-1 or tier-2 row exists. `href` is the relative admin route
+for a lane whose rows live elsewhere.
+
+**`items.data` fields.** `page_type` is `product`, `vendor`, `pair`, `category`, `audience`,
+`phase` or `trade`, an open `string` like `reindex.reason`. `published_at` is the publish anchor
+from §5.24.5, an ISO datetime or null. `age_days` is whole days since `published_at`, or null.
+`last_fetch_at` is the newest verified fetch by the lane's engine since `CONCRETE_PATH_SINCE`, or
+null.
+
+**Ordering is `published_at ASC` with nulls last, then `url ASC`.** No `sort` parameter. Every
+term is a timestamp or a URL, so all stay BINARY (§3.2). The set is built in memory from the
+catalog URL list and sliced into the page.
+
+**Envelope.** Not the bare `paginatedResponseSchema`. `items` is that schema plus `lane` and
+`engine`, nested inside the console envelope.
+
+Errors: `VALIDATION_FAILED` (400) on an unknown `lane` or `engine`. When `PUBLIC_SITE_URL` cannot be parsed the response is a 200 with `lanes: []`, an empty
+`items` and the `public_site_url_unset` note, because the tier has no public URLs to list.
+
+##### `GET /api/admin/seo/trend` (specified under AECI-822, shipped by AECI-818)
+
+Panel 2. Week over week.
+
+```
+GET /api/admin/seo/trend?weeks=12
+→ 200 {
+    generated_at: "2026-12-01T09:00:00.000Z",
+    weeks: [
+      {
+        week_start: "2026-11-23",
+        lanes: {
+          reindex_pending: 37,
+          reindex_oldest_tier12_age_days: 3.2,   // or "none", or null
+          uncrawled_google: 412,
+          uncrawled_bing: 96,
+          pairs_without_reviews: 880
+        },
+        cohort: {
+          published: 14,
+          crawled_within_days: 7,
+          open: false,
+          google: { crawled: 6, rate: 0.4286 },
+          bing: { crawled: 12, rate: 0.8571 }
+        },
+        requests_self_reported: 9
+      }
+    ],
+    notes: []
+  }
+```
+
+**Query.** `weeks`, integer 1 to 26, default `SEO_TREND_WEEKS_DEFAULT` (12). Anything else is
+`VALIDATION_FAILED` (400).
+
+**`weeks`** lists complete ISO weeks, Monday to Sunday UTC, newest first. The current week is
+never included. `week_start` is the Monday as `YYYY-MM-DD`.
+
+**`lanes`** reads `metrics_daily` on the week's Sunday. `pairs_without_reviews` is here and only
+here: it is a Panel 2 count, not a Panel 1 lane (Chris, 2026-11-24). If Sunday has no row, it reads the latest
+day in that week that has one. A key with no row in the whole week is **null**, never 0, so a
+week before the keys began reads as not recorded. Each lane is reported on its own, so one
+missing key does not null the others.
+
+**`reindex_oldest_tier12_age_days` is the exception and never falls back.** The snapshot writes no
+row for it on a day with no tier-1 or tier-2 row, and absence alone cannot tell that from a failed
+age write. So it is read against `queue.reindex_tier12_pending`, the tier-1 and tier-2 count, which
+every run writes, 0 included. It is read on the latest day in the week with a count row. A count of
+0 reads `"none"`. A count above 0 with an age row of the same `computed_at` reads the age. One run
+stamps every key it writes with the same instant, so equal stamps mean the same run. A count above
+0 with the age row missing, or stamped by another run, reads null, not recorded. A week with no
+count row reads null too, even when an age row exists. A re-run of the same day after the tier
+emptied deletes nothing, and its count of 0 makes the earlier age row read `"none"`. The count is
+not a field of its own. So the field is a number, `"none"` or null.
+
+**`cohort`** is product and vendor pages whose publish anchor falls in the week, and how many
+had a verified fetch within `SEO_CRAWL_COHORT_DAYS` of it. A fetch is matched on
+`page_views.product_id` or `vendor_id`, not on path, and on the detail route pattern
+(`page_views.path` is `/products/:slug` or `/vendors/:slug`), because ingest can set `product_id`
+on other rows too (§5.24.14 item 8). `rate` is `crawled ÷ published`, four decimals, or null
+when `published` is 0. A cohort whose fetch window has not closed yet carries the rate it has so
+far and `cohort.open: true`.
+
+**`requests_self_reported`** counts `recrawl_submissions` rows with `channel = 'gsc_manual'` and
+`outcome = 'requested'` whose `submitted_at` falls in the week. It is the operator's own answer
+in the Done dialog, not a measurement. The UI labels it so.
+
+**Notes.** `crawl_coverage_is_gateway_arrivals` on every response. `crawler_label_unverified`
+when the oldest week starts before edge verification, and `crawler_label_includes_inspection_tool`
+when the oldest week's lane snapshot lookback, 28 days before it, starts before the
+Google-InspectionTool split (AECI-2061). The cohort is matched on an entity id rather than
+`concrete_path`, so `crawl_window_clamped` never applies here.
+
+##### `GET /api/admin/seo/funnel` (AECI-823, shipped)
+
+Panel 3. The per-engine funnel over trailing 28-day windows (`ADMIN_PANEL_SPEC.md` §5.24.7).
+Derivation in `apps/api/src/lib/seo-funnel.ts`.
+
+```
+GET /api/admin/seo/funnel
+→ 200 {
+    generated_at: "2026-12-01T09:00:00.000Z",
+    day: "2026-11-30",
+    crawl_window: { from: "2026-11-03T00:00:00.000Z", to: "2026-12-01T00:00:00.000Z", timezone: "UTC", days: 28 },
+    engines: [
+      {
+        engine: "google",
+        scope: "www_page",
+        search_window: { from: "2026-10-30", to: "2026-11-26", timezone: "America/Los_Angeles", days: 28, days_recorded: 28 },
+        stages: [
+          { stage: "catalog",   count: 1532, rate: null,   measure: "measured",    source: "d1" },
+          { stage: "crawled",   count: 410,  rate: 0.2676, measure: "measured",    source: "d1" },
+          { stage: "impressed", count: 380,  rate: 0.2480, measure: "lower_bound", source: "search_console",
+            as_of: "2026-11-26" },
+          { stage: "clicked",   count: 52,   rate: 0.0031, measure: "measured",    source: "search_console",
+            impressions: 16800, position_avg: 33.4 }
+        ],
+        baseline: {
+          scope: "property",
+          current: { clicks: 60, impressions: 20100, ctr: 0.003, position_avg: 31.2,
+                     window: { from: "2026-10-30", to: "2026-11-26", timezone: "America/Los_Angeles", days: 28, days_recorded: 28 } },
+          reference: { clicks: 41, impressions: 15900, ctr: 0.003, position_avg: 31.9,
+                       window_end: "2026-09-05", window_months: 3, taken_on: "2026-09-09", impressions_rounded: true }
+        }
+      },
+      {
+        engine: "bing",
+        scope: "www",
+        search_window: null,
+        stages: [
+          { stage: "catalog", count: 1532, rate: null,   measure: "measured", source: "d1" },
+          { stage: "crawled", count: 1010, rate: 0.6593, measure: "measured", source: "d1" }
+        ],
+        baseline: null
+      }
+    ],
+    notes: [ { code: "search_ingest_absent", severity: "info", message: "…", params: { engine: "bing" } } ]
+  }
+```
+
+**Query.** None. The Google funnel is `www_page` only, because stage 3 has a source only at that
+scope: the ingest stores pages with an impression for `www.` alone (§5.24.8). The whole-property
+figures ride `baseline` instead. An unknown parameter is ignored, as on every admin read. Bing's
+`scope` is `www`, because Bing registers sites per host.
+
+**`day` and `crawl_window`.** `day` is the last complete UTC day. The D1 stages cover
+`crawl_window`, the 28 days ending at 00:00 UTC after `day`, clamped to `CONCRETE_PATH_SINCE`. They
+read the snapshot's `seo.catalog_urls` and `seo.crawled_urls_*` rows for `day`. When the 00:15
+snapshot has not yet filed `day`, the endpoint runs the same computation to the same instant.
+
+**`search_window`.** The ingested stages use Pacific dates, because the ingest files rows under
+Google's and Bing's Pacific day and the funnel does not re-cut them. The window is the 28 Pacific
+dates ending on the newest date that holds the engine's daily impressions row, within the 28 dates
+ending on `day`. It is anchored on that daily series alone. A run whose daily call failed but whose
+28-day page count was written does not move it forward. `days_recorded` counts the dates in it
+that hold both a daily clicks row and a daily impressions row. The ingest stores the two as
+separate rows, and a field the engine left out writes no row. Below 28 the engine carries
+`search_window_incomplete`. The
+window is null when no daily impressions row is in reach. Bing's `indexed` stage is a daily reading,
+not a sum, so it is read from the 28 dates ending on `day` and can be present with a null window.
+A Sunday 22:00 UTC run asks Google for days up to three Pacific days back, a Thursday, so the
+window ends two to nine days before `day`.
+
+**`stages`** are `catalog`, `crawled`, `indexed`, `impressed`, `clicked`, in that order. A stage
+with no data is **omitted**, never zero. Google never has `indexed` and Bing never has `impressed`
+(§5.24.7). `measure` is `measured`, `lower_bound` or `engine_reported`, the last meaning a figure
+the engine reports without defining it. `source` is `d1`, `search_console` or `bing_webmaster`.
+
+| Stage | Google | Bing |
+|---|---|---|
+| `catalog`, `crawled` | Always present, from D1 | Always present, from D1 |
+| `indexed` | Never | `search.bing.www.in_index`, the newest reading in the window. `as_of` is its date |
+| `impressed` | `search.google.www_page.catalog_pages_with_impressions_28d` filed on the window's end date. `as_of` is that date. A row on any other date covers other dates and is not read | Never |
+| `clicked` | Summed `www_page` clicks and impressions over the matched dates, with `position_avg` | Summed clicks and impressions over the matched dates. No `position_avg` |
+
+**Rates.** `crawled`, `indexed` and `impressed` divide by `catalog`. `clicked.rate` is CTR, the sum
+of clicks over the sum of impressions in the window, never a mean of daily ratios. Both sums cover
+only the matched dates, the dates that hold a clicks row and an impressions row. A clicks row with
+no impressions row has no denominator, and an impressions row with no clicks row is not a measured
+zero. With no matched date, `clicked` is omitted, never a 0% CTR. `position_avg`
+weights each matched day's stored average by that day's impressions, one decimal, or null when no
+matched day carried a position. Rates are rounded to four places, and are null when the denominator
+is 0. The two engines are never summed.
+
+**`baseline`** is Google's only, and is null for Bing. It is the table under the Google funnel,
+always shown (Chris, 2026-11-24). `current` sums `search.google.property.*` over the matched dates in
+that series' own 28 Pacific dates, and is null when none falls in reach. `reference` is the AECI-799 baseline from
+`ANALYTICS_BASELINE.md`, a static figure: three months ending 2026-09-05. Both are the whole
+Domain property with no host filter, so they compare. Their windows differ, so they are not like
+for like.
+
+**Notes.** `crawl_coverage_is_gateway_arrivals` on every response. `crawl_window_clamped`,
+`crawler_label_unverified` and `crawler_label_includes_inspection_tool` when `crawl_window`
+reaches past their dates.
+`indexed_is_impression_lower_bound` when the Google `impressed` stage is present.
+`search_ingest_absent` once per engine whose stages are all D1 stages, whatever the reason.
+`search_window_incomplete` once per engine whose `search_window.days_recorded` is below 28.
+
+Errors: none beyond the admin guard's 401 and 403.
 
 ---
 
@@ -5771,7 +6774,7 @@ bounded (`SWARM_MAX_CANDIDATES` caps the bound-parameter count; the 14-day
 recurrence lookback rides `page_views_operator_pair_idx`) and it is the price of
 the panel and the email leading with one number.
 
-**Status strip and `?recompute=1` (§13 D8).** The first three items are cheap
+**Status strip and `?recompute=1` (§13 D8).** The first four items are cheap
 D1/env reads and are always present. The last two need the network — the
 data-quality suite HTTP-probes logo URLs, and drift queries three Algolia indexes
 — so the default response returns them as `null` plus a `requires_recompute`
@@ -5782,6 +6785,7 @@ note, and `?recompute=1` runs them live:
 | `version` | `COMMIT_SHA` / `DEPLOYED_AT` / `ENV` | ✅ | ✅ |
 | `stats_freshness` | `MAX(stats_cache.computed_at)` over the `home.*` keys (AECI-1509), stale > 48 h | ✅ | ✅ |
 | `moderation` | pending reviews + open corrections + open claims (AECI-922; one field per Operations screen, on the `ADMIN_PANEL_SPEC.md` §5.0c predicates) | ✅ | ✅ |
+| `copyright_restores` | `{ overdue, window_open, awaiting_forward }`: open counter-notices, each counted once: `overdue` is any row past business day 14, forwarded or not; the other two are before it. From `readRestoresDue` (`apps/api/src/lib/dmca-notices.ts`, AECI-1944), the predicate the `dmca_restore_due` check reads | ✅ | ✅ |
 | `data_quality` | all §23.1 checks (`runDataQualityChecks`) | `null` | ✅ |
 | `algolia_drift` | `findAlgoliaIndexDrift` per index | `null` | ✅ |
 
@@ -5889,6 +6893,14 @@ export const AdminTimeseriesResponseSchema = z.object({
 was captured by the 00:15 cron, `live` when none was, `mixed` otherwise. **`mixed`
 is the normal case, not an edge** — the cron captures the prior COMPLETE UTC day,
 so any window reaching today has an uncovered day by construction.
+
+**The live read spans only the uncovered days (AECI-2225).** When any day is
+uncovered, one live query runs from the first uncovered day to the last, not over
+the whole window. Every live series is a per-day bucket and a captured day takes its
+stored value regardless, so the covered days cost D1 time for nothing. With a warm
+snapshot a 30-day `traffic.*` read becomes a read of today alone. `exclude_internal=1`
+and `basis=net` skip the snapshot, so for them every day is uncovered and the live
+read still spans the whole window.
 
 **`source: 'snapshot'` does not mean "final" (AECI-827 / ADR 0027).** `NOT_INTERNAL`'s
 operator retro-join is anchored on each page view's own timestamp with a symmetric
@@ -6048,6 +7060,11 @@ page (`count(*) over ()`, AECI-1492), so a page past the end still reports it. `
 for the whole window — the same figure for every dimension — so a row's share is
 computable without a second request; for `dimension=product` the groups therefore
 sum to less than it (most views are not product pages), which is deliberate.
+On the other five dimensions the groups partition the population, NULL bucket
+included, so `window_total` is read off the same grouped statement as
+`sum(count(*)) over ()` rather than counted again (AECI-2225). Its
+`excluding_internal` half is the sum of the filtered pass, which is not paginated.
+Only `dimension=product` still runs a separate window count.
 
 **NULL groups are shown, not dropped** (`key: null`): a row with no
 `referrer_source` or `cf_country` gets its own bucket, so the groups reconcile
@@ -6090,7 +7107,7 @@ export const AdminSystemResponseSchema = z.object({
   recomputed: z.boolean(),
   notes: z.array(AdminNoteSchema),
   version: AdminVersionStatusSchema,            // the API Worker's — see below
-  crons: z.array(AdminCronRunSchema),           // ALWAYS all twenty-nine (AECI-1638)
+  crons: z.array(AdminCronRunSchema),           // ALWAYS all thirty (AECI-820)
   data_quality: AdminDataQualityStatusSchema.nullable(),   // null unless ?recompute=1
   algolia: z.object({
     watermark: AdminAlgoliaWatermarkSchema.nullable(),     // null = the sync never ran
@@ -6210,7 +7227,7 @@ process wrote it. Timestamps are normalized through `Date` (an unparseable one
 drops the row to `derived`/`unknown` rather than shipping a value that fails
 `z.string().datetime()`), and an unrecognized stored `outcome` reads as null.
 
-Every row is always present (twenty-nine since AECI-1638): omitting a job would read as "not configured", a
+Every row is always present (thirty since AECI-820): omitting a job would read as "not configured", a
 different and wrong claim. The schedule strings come from
 `apps/api/src/lib/cron-schedules.ts`, which `scheduled.ts` also `switch`es on, so
 the screen and the dispatcher cannot drift; `ADMIN_CRON_JOB` in the same file maps
@@ -6227,6 +7244,11 @@ is where the answer can be **read** from, not what it costs to compute:
   'job_runs' | 'live'` and `computed_at` (the run's `finished_at`, never the
   response's own `generated_at`) so the UI cannot present a stored result as a
   fresh one. Still `null` where nothing has been stored yet.
+- **`sample_links` (AECI-1951).** Each check may carry `sample_links: (string | null)[]`
+  beside `sample`, by index: the admin path of each sample line (`/admin/vendors/:id`,
+  `/admin/vendors/:id?tab=billing`, `/admin/contests`, `/admin/dmca`, `/admin/legal`), or
+  `null`. Optional: a check that links nothing omits it, and so does a result stored before
+  the field existed (`ADMIN_PANEL_SPEC.md` §5.6).
 - **`algolia.drift` stays `null` by default.** The 09:00 run does store its drift
   rows, but serving them here would put two differently-aged drift numbers on one
   screen. Left to the recompute.
@@ -6661,11 +7683,12 @@ export const AdminAudienceFoundViaSchema = z.object({
   counts: z.array(z.object({
     channel: FoundViaSchema.nullable(),
     claims: …, listings: …, subscribers: …, feedback: …,
-    total: …,                                           // the sum of the four
+    accounts: …,                                        // AECI-2208: profile_details, the /welcome answer
+    total: …,                                           // the sum of the five
   })),
-  // The latest 100 ai_tool / search answers across the four forms, newest first.
+  // The latest 100 ai_tool / search answers across the five forms, newest first.
   details: z.array(z.object({
-    form: z.enum(['claim', 'listing', 'subscriber', 'feedback']),
+    form: z.enum(['claim', 'listing', 'subscriber', 'feedback', 'account']),
     id: z.string(),                                     // the row id on its table, as text
     channel: z.enum(['ai_tool', 'search']),
     detail: z.string(),
@@ -6683,6 +7706,12 @@ no row. No writer can produce one. `details` lists only rows with a detail, so a
 was erased on account deletion is counted but not listed. The order is `created_at DESC`, then
 `form`, then `id`. Each form's read is capped at 100 before the merge, so the list is exact. The
 detail is free text a visitor typed. The UI renders it as text.
+
+**The `account` form (AECI-2208).** `accounts` and `form: 'account'` read `profile_details`, the
+`/welcome` answer. It is windowed on that row's `created_at`, the first save or skip of the About
+you form. Its unanswered row counts every About you row with no answer, skips and `/account` saves
+included. A detail row's `id` is the `profile_id`. It is not named `signup` because `signups`
+already means mailing-list signups in this bundle.
 
 **Why this series is derived live and does not read `metrics_daily`.**
 `ADMIN_PANEL_SPEC.md` §7.1 snapshots `audience.subscribers_active` /
@@ -7191,7 +8220,7 @@ Errors: `VALIDATION_FAILED` (400) for a non-boolean `enabled`, an extra field or
 
 #### Legal versions: `GET /api/admin/legal-versions`, `POST /api/admin/legal-versions` (AECI-1688), `POST /api/admin/legal-versions/:id/notice` (AECI-1620)
 
-Record an upcoming version of the Vendor Terms, the Managed plan agreement, the Terms of Service,
+Record an upcoming version of the Vendor Terms, the Managed Plan Agreement, the Terms of Service,
 the Privacy Policy or, since AECI-1969 (ruling 54), the Listing Accuracy Policy or the Review
 Guidelines before it takes effect (`ADMIN_PANEL_SPEC.md` §5.22, `STAGE_1_SPEC.md` §27.5, ADR 0054). Table `legal_versions`
 (`DATABASE_SCHEMA.md` §8.6i). `requireAdmin()` on both; the POST adds `rateLimit('write')` after
@@ -7212,6 +8241,7 @@ export const AdminLegalUpcomingEntrySchema = z.object({
   effective_on: z.string(),                  // YYYY-MM-DD, from the upcoming map
   effective_at: z.string(),                  // ISO, 12:00 UTC of effective_on
   current_version: z.string(),               // LEGAL_AGREEMENT_, LEGAL_READER_ or LEGAL_POLICY_CURRENT_VERSIONS[document]
+  first_version: z.boolean(),                // AECI-2478: publishing it publishes the document's first version, so it needs only a future moment
   published: LegalVersionSchema.nullable(),  // the row for exactly this version, or null
   // AECI-1620: the notice's ADDRESSES, each counted once by the outcome of its latest
   // `legal-terms-change` ledger row for this version (`duplicate` rows ignored), so an
@@ -7249,14 +8279,18 @@ export const PublishLegalVersionRequestSchema = z.object({
   document: z.enum(['vendor_terms', 'managed_plan', 'terms', 'privacy', 'listing_accuracy', 'review_guidelines']),
   version: z.string().trim().min(1).max(20),
   material: z.boolean(),                     // no default; must be true for the two agreements (AECI-1977) and the two policies (AECI-1969); the page asks only for terms and privacy
-  requires_acceptance: z.boolean(),          // no default; true needs material: true; refused for privacy and the two policies
+  requires_acceptance: z.boolean(),          // no default; true needs material: true; refused for privacy and the two policies; must be true for managed_plan (AECI-2431); the page asks only for vendor_terms and terms
   summary: z.array(z.string().trim().min(1).max(300) /* one line, no \p{Cc}, \p{Cf}, U+2028, U+2029 */).min(1).max(10),
-  expedited_reason: z.enum(['law', 'error']).nullable().optional(), // Vendor Terms and, since AECI-1969, the two policies
+  expedited_reason: z.enum(['law', 'error']).nullable().optional(), // Vendor Terms and, since AECI-1969, the two policies; ignored on a first version (AECI-2478)
 }).strict();
 // 201: { legal_version: LegalVersion }
 // LegalVersion: id, document, version, effective_at, material, requires_acceptance, summary,
-//   expedited_reason, pdf_key, pdf_sha256, pdf_bytes, published_by, published_at,
+//   expedited_reason, short_window_reason, pdf_key, pdf_sha256, pdf_bytes, published_by, published_at,
 //   notice_enqueued_at, notice_vendor_count (both null in the 201: the fan-out runs after it)
+//
+// short_window_reason (AECI-2478): 'first_version' | null. 'first_version' when a document's
+// first version was published less than 30 days before its moment. Never set together with
+// expedited_reason. An unknown stored value reads as null.
 //
 // The two notice columns (AECI-1620), as the last publish or re-send left them:
 //   both null                          no fan-out recorded (not material, still queuing, or
@@ -7272,15 +8306,23 @@ export const ResendLegalNoticeResponseSchema = z.object({ legal_version: LegalVe
 **Order of checks.** `LEGAL_PUBLISH_ENABLED` first: anything but `"true"` is `409
 LEGAL_PUBLISH_DISABLED`, before the body is read. Then the body: a non-JSON body is `400
 MALFORMED_REQUEST`, and a schema miss (an extra field, a bad summary, `requires_acceptance`
-without `material`, `requires_acceptance` on a Privacy Policy or policy version, `material: false` on anything but a Terms or Privacy version, an expedited reason on anything but the Vendor Terms and the two policies) is `400 VALIDATION_FAILED`.
+without `material`, `requires_acceptance` on a Privacy Policy or policy version, `requires_acceptance: false` on a Managed Plan Agreement version (AECI-2431), `material: false` on anything but a Terms or Privacy version, an expedited reason on anything but the Vendor Terms and the two policies) is `400 VALIDATION_FAILED`.
 Then `422 LEGAL_VERSION_NOT_UPCOMING`, `409 LEGAL_VERSION_EXISTS`, `422 LEGAL_NOTICE_WINDOW` and
 `409 LEGAL_PDF_MISSING`, in that order. The window refusal carries `details.reason`: `passed` or
-`too_soon`, so the page gives the right advice. A bullet holding a control character (tab, CR,
+`too_soon`, so the page gives the right advice. **Since AECI-2478 (ruling 97, 2026-12-10) a
+document's first version needs only a future moment.** It is first when no `legal_versions` row
+of the document names another version, whatever its moment, and no committed version of it has
+an effective day in `LEGAL_AGREEMENT_EFFECTIVE_ON` or `LEGAL_READER_EFFECTIVE_ON`
+(`legalPublishIsFirstVersion`). The rows are read only when the window is short. A passed moment
+is still `passed`, and `too_soon` happens only for a later version. A first version never stores
+an expedited reason, even when the request sends one. It stores `short_window_reason =
+'first_version'` when the window was short, else NULL. The `legal_version.published` audit
+`afterState` carries the same field. A bullet holding a control character (tab, CR,
 LF), a format character (zero-width, bidi) or U+2028/U+2029 is a `400`. Summaries are stored and
 returned as unescaped plain text; every renderer escapes them. The 300 limit counts UTF-16 code
 units. The effective moment is `legalEffectiveAtMs(effectiveOn)`,
 12:00 UTC of the day, for the row and the 30-day check alike. An expedited reason is stored only
-when the window needed it, else NULL. The R2 key is built from the upcoming entry after the
+when the window needed it and the version is not a first version, else NULL. The R2 key is built from the upcoming entry after the
 upcoming check, never from the request. The PDF's size is checked on `head` before any download,
 and `pdf_sha256` and `pdf_bytes` describe the exact bytes read. Then ONE `db.batch`: the insert
 and the `legal_version.published` audit row. A unique-index race is the same `409
@@ -7298,7 +8340,7 @@ The 201 has already gone, so its body shows both columns null. Each company gets
 `notice_enqueued_at` over the consumer's expiry; the audit row then says `outcome_written: false`.
 
 **Reader documents (AECI-1637).** A `terms` or `privacy` publish follows the same checks, the
-same 30-day window and the same single batch, with no expedite. A material one fans out
+same 30-day window for a later version and the same single batch, with no expedite. A material one fans out
 through `fanOutReaderLegalNotice` instead: the audience is every unbanned account in the tier,
 one `{ kind: 'reader', legalVersionId, profileIds }` message per 25 accounts on the same
 `LEGAL_NOTICE_QUEUE`, `sendBatch()` in chunks of 100, and a `legal_notice_reader_deliveries`
@@ -7310,7 +8352,7 @@ skips `delivered` accounts, and its error copy says "accounts".
 
 **The two policies (AECI-1969, counsel Q68, ruling 54).** A `listing_accuracy` or
 `review_guidelines` publish follows the Vendor Terms path exactly: the same checks, the 30-day
-window with the same expedite, the same single batch, and the company fan-out
+window for a later version with the same expedite, the same single batch, and the company fan-out
 (`fanOutLegalNotice`) to the Vendor Terms audience, every company with an unbanned seat. The
 consumer emails every unbanned seat and the billing emails, keyed
 `legal-terms-change:{document}:{version}:{vendorId}:{hash}`, with the closing `vendor-policy`.
@@ -7378,12 +8420,13 @@ export const DmcaNoticeSchema = z.object({
   created_by, created_at, updated_by, updated_at: z.string(),
   // Counter-notice only, computed by the API (`lib/dmca-notices.ts` restoreClock). Null on a notice.
   restore_clock: z.object({
-    earliest: z.string(),   // ISO, 05:00 UTC of business day 10 after received_at (never early)
+    earliest: z.string(),   // ISO, the start of business day 10 after received_at in New York (newYorkDayStart)
     latest: z.string(),     // ISO, businessWindowEnd(received_at, 14)
     opens_on: z.string(),   // YYYY-MM-DD, the New York date of business day 10
     due_on: z.string(),     // YYYY-MM-DD, the New York date of business day 14
     state: z.enum(['awaiting_forward', 'waiting', 'restore_window_open', 'overdue',
       'court_action', 'restored', 'not_restored']),
+    past_deadline: z.boolean(), // now >= latest, whatever the state (AECI-2226)
   }).nullable(),
 });
 
@@ -7391,7 +8434,8 @@ export const DmcaNoticeSchema = z.object({
 export const DmcaNoticesResponseSchema = z.object({
   generated_at: z.string(),
   // Every matching row, unpaginated: the log gets a handful of rows a year.
-  notices: z.array(DmcaNoticeSchema),  // most urgent clock, then received_at DESC, then id
+  notices: z.array(DmcaNoticeSchema),  // most urgent clock (awaiting_forward past_deadline ranks
+                                       // with overdue), then received_at DESC, then id
   // Only with ?account_id=. The same two statements GET /api/admin/users/:id runs.
   account_counts: z.object({ dmca_takedowns: z.number(), dmca_counter_notices: z.number() }).nullable(),
 });
@@ -7419,7 +8463,9 @@ export const UpdateDmcaNoticeRequestSchema = z.object({
 counted on New York dates (`apps/api/src/lib/business-days.ts`). The receipt day never counts.
 `state` is the outcome when one is recorded, else `court_action` when `court_action_at` is set,
 else `awaiting_forward` until `forwarded_at` is set, else `waiting` before `earliest`,
-`restore_window_open` before `latest`, and `overdue` after it.
+`restore_window_open` before `latest`, and `overdue` after it. `past_deadline` is true once
+`latest` has passed, whatever the state, so an unforwarded counter-notice past business day 14 keeps
+`awaiting_forward` and still reads as late (AECI-2226).
 
 **The counts.** `dmca_takedowns` counts notices with this `account_id` whose `action` is
 `removed` or `disabled`, with no counter-notice to them whose `restore_outcome` is `restored`.
@@ -7522,7 +8568,7 @@ entry per FINAL version of each agreement (dated in `LEGAL_AGREEMENT_EFFECTIVE_O
 `legal_versions` row), newest first per document: `effective_at`, `in_force`, `published`,
 `requires_acceptance` (null without a row), `audience`, `accepted_count`, `not_yet_count`,
 and `not_yet[]` (`vendor_id`, `slug`, `company_name`, by name with `compareText`). Vendor
-Terms count every vendor with a seat (`claimed`). The Managed plan agreement counts vendors
+Terms count every vendor with a seat (`claimed`). The Managed Plan Agreement counts vendors
 with a live monthly card subscription (`monthly_card`). A company counts as accepted when it
 holds an acceptance of a final version at or after this one, from any source. A draft
 acceptance never counts. `versions` is empty while no version is final, which is today. One
@@ -7540,7 +8586,9 @@ AECi corrects one factual field on a vendor-held record and locks it, so a later
 
 `override` is `AdminFieldOverrideSchema`: the lock row, `source_url` (`null` on an older row), both reasons and the internal note, plus `entity_name`.
 
-**Fields.** `field` must be on the entity type's allow-list (`fieldOverrideFieldsFor`): company `website`, `headquarters`, `founded_year`, `ownership_type`, `parent_company`, `company_size`, `funding_stage`, `contact_email`, `phone_number` and the eight profile links; product `website`, `tool_integrations_url`, `api_docs_url` and, since AECI-1382, the four facets `category_slugs`, `audience_slugs`, `phase_slugs`, `trade_slugs`; integration the ten owner-edit fields (`name` among them), less `mechanism_kind` on a connector-powered row; pair the nine `CONNECTOR_POWERED_EDIT_FIELDS`. The value passes the vendor's own rule for the field. `direction` takes the stored frame, `a_to_b`, `b_to_a` or `both`. A facet takes only an array, and a scalar field refuses one. The array passes the vendor's `termSlugList` rule (at most 10) and is stored sorted and de-duplicated. `[]` removes every term. An unknown slug is `400 VALIDATION_FAILED` with `error.field = 'value'`, as on the vendor PATCH. The stored `value` on `override` is then the slug array.
+**Fields.** `field` must be on the entity type's allow-list (`fieldOverrideFieldsFor`): company `website`, `headquarters`, `founded_year`, `ownership_type`, `parent_company`, `company_size`, `funding_stage`, `contact_email`, `phone_number` and the eight profile links; product `website`, `tool_integrations_url`, `api_docs_url`, since AECI-1382 the four facets `category_slugs`, `audience_slugs`, `phase_slugs`, `trade_slugs`, and since AECI-2353 the data list `data_object_slugs`; integration the ten owner-edit fields (`name` among them), less `mechanism_kind` on a connector-powered row; pair the nine `CONNECTOR_POWERED_EDIT_FIELDS`. The value passes the vendor's own rule for the field. `direction` takes the stored frame, `a_to_b`, `b_to_a` or `both`. A facet takes only an array, and a scalar field refuses one. The array passes the vendor's `termSlugList` rule (at most 10) and is stored sorted and de-duplicated. `[]` removes every term. An unknown slug is `400 VALIDATION_FAILED` with `error.field = 'value'`, as on the vendor PATCH. The stored `value` on `override` is then the slug array. **The data list (AECI-2353)** takes at most `DATA_OBJECT_VOCABULARY_SIZE` (33) slugs and runs the vendor PATCH's three refusals, each `400 VALIDATION_FAILED` with `error.field = 'value'` and `details.reason`: `no_family`, `unknown` or `platform_wide` (`STAGE_1_5_SPEC.md` §14.7). `[]` on a product in no family is accepted only while it still stores a list. An alias resolves to its term, so the stored `value` is the sorted canonical slugs. The write sets `data_objects_source = 'admin'` and leaves `data_objects_edited_at` alone. It purges `product:{slug}` and `index:products`, and recomputes no taxonomy count.
+
+**`GET /api/admin/data-objects` (AECI-2353).** The data list correction's vocabulary: `200 { data_objects }`, the body of `GET /api/vendor/data-objects` (`ListDataObjectsResponseSchema`), behind `requireAdmin()`. A read, so no rate limit and no audit row. An unseeded vocabulary is an empty list.
 
 **Refusals, in order:** `400 VALIDATION_FAILED` for the shape, a missing or blank `reason`, or a field off the list (`error.field = 'field'`); `404` for an unknown record; `409 FIELD_OVERRIDE_NOT_VENDOR_HELD`; `400 VALIDATION_FAILED` with `error.field = 'field'` for a frozen `mechanism_kind`; `400 VALIDATION_FAILED` with `error.field = 'value'` for a bad value; `409 FIELD_OVERRIDE_ACTIVE`. The lift: `404`, then `409 FIELD_OVERRIDE_LIFTED`. A refusal writes nothing.
 
@@ -7550,7 +8598,7 @@ AECi corrects one factual field on a vendor-held record and locks it, so a later
 
 #### `POST /api/admin/field-hides`, `/:id/restore`, `/:id/status-reply` and `GET /api/admin/vendors/:id/field-hides` (AECI-1238 PR 2)
 
-The single-value hide: AECi hides one value on a vendor-held record while it checks it (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7, ADR 0052 amendment 2026-11-09). Zod in `packages/shared/src/api/field-hides.ts`. Handlers in `apps/api/src/routes/admin-field-hides.ts`, read and clear rules in `apps/api/src/lib/field-hides.ts`.
+The single-value hide: AECi hides one value on any record, held by a vendor or by AECi (AECI-2315), while it checks it (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7, ADR 0052 amendments 2026-11-09 and 2026-12-01). Zod in `packages/shared/src/api/field-hides.ts`. Handlers in `apps/api/src/routes/admin-field-hides.ts`, read and clear rules in `apps/api/src/lib/field-hides.ts`.
 
 | Method | Path | Gate | Success |
 |---|---|---|---|
@@ -7576,7 +8624,9 @@ export const AdminFieldHideStatusReplySchema = z.object({ note: AdminReasonSchem
 // id, entity_type, entity_id, entity_name, field, reason, internal_note, source_url,
 // received_at, vendor_id, set_by, set_at, cleared_by, cleared_at,
 // clear_kind ('restored' | 'corrected' | 'vendor_edit' | null), clear_reason,
-// hide_due, decide_due, last_status_reply ({ note, at, by } | null)
+// hide_due, decide_due, last_status_reply ({ note, at, by } | null),
+// ended_by_new_value (AECI-2315: uncleared, but the record's value changed, so it
+// masks nothing; always false on a cleared row)
 export const AdminFieldHideResponseSchema = z.object({ hide: AdminFieldHideSchema });
 export const AdminFieldHidesResponseSchema = z.object({ hides: z.array(AdminFieldHideSchema) });
 ```
@@ -7589,13 +8639,14 @@ export const AdminFieldHidesResponseSchema = z.object({ hides: z.array(AdminFiel
 
 1. `400 VALIDATION_FAILED` for the shape, a blank `reason` or `note`, a non-https `sourceUrl`, a future `receivedAt`, or a field off the list.
 2. `404` for an unknown record or hide id.
-3. `409 FIELD_HIDE_NOT_VENDOR_HELD` on a hide.
-4. `409 FIELD_HIDE_ACTIVE` on a hide.
-5. `409 FIELD_HIDE_CLEARED` on a restore or a status reply.
+3. `409 FIELD_HIDE_ACTIVE` on a hide, when an uncleared hide on the field still masks. (`FIELD_HIDE_NOT_VENDOR_HELD` was removed by AECI-2315.)
+4. `409 FIELD_HIDE_CLEARED` on a restore or a status reply.
 
-**One batch, hide.** The `field_hides` row first, so a racing hide trips the partial unique index. Then the `<entity>.field_hidden` audit row (`vendorVisibleReasonMetadata`, `receivedAt`, `sourceUrl`, `metadata.fieldHideId`) and the holder's `aeci_override` notice (`event: 'field_hidden'`). `integration.*` covers both anchor tables.
+**One batch, hide.** First the guarded clear of any uncleared hide on the field whose value has changed (`clear_kind 'corrected'`, `metadata.cause: 'value_changed'`). Then the `field_hides` row, with `hidden_value` read from the record in the same statement, so a racing hide trips the partial unique index. Then the `<entity>.field_hidden` audit row (`vendorVisibleReasonMetadata`, `receivedAt`, `sourceUrl`, `metadata.fieldHideId`) and, on a vendor-held record only, the holder's `aeci_override` notice (`event: 'field_hidden'`). `integration.*` covers both anchor tables.
 
-**One batch, restore.** The guarded audit row, the guarded `UPDATE … WHERE cleared_at IS NULL` (`clear_kind 'restored'`, `clear_reason`), and the notice (`event: 'field_hide_cleared'`, `hide_clear_kind: 'restored'`). **A status reply** writes one `<entity>.field_hide_status_reply` audit row and nothing else. Its note is internal.
+**The snapshot (AECI-2315).** A hide masks on every reader only while the record's live value equals `hidden_value`. A promote of a new value on an AECi-held record therefore ends the hide with no write to `field_hides`. The list reports it as `ended_by_new_value: true`.
+
+**One batch, restore.** The guarded audit row, the guarded `UPDATE … WHERE cleared_at IS NULL` (`clear_kind 'restored'`, `clear_reason`; `'corrected'` with `metadata.cause: 'value_changed'` when the hide no longer masks, AECI-2315: the admin is recording the decision on a value that already changed), and the notice (`event: 'field_hide_cleared'`, `hide_clear_kind: 'restored'`). **A status reply** writes one `<entity>.field_hide_status_reply` audit row and nothing else. Its note is internal.
 
 **The other clears.** `POST /api/admin/field-overrides` on a hidden field clears the hide in its own batch (`clear_kind 'corrected'`), with a `<entity>.field_hide_cleared` row and a `field_hide_cleared` notice. So does an AECi contest accept on a claimed row that writes the field. Every vendor writer of a hideable field clears it when the save changes the field (`clear_kind 'vendor_edit'`), with a guarded `UPDATE` and the audit row, and no notice (§6.14).
 
@@ -7694,13 +8745,13 @@ export const LinearWebhookSchema = z.object({
 
 Worker writes corresponding `workflow_transitions` entries (see `STAGE_1_SPEC.md` §26).
 
-**Responses.** Every handled delivery is `200 { ok: true, applied, reason }`. A bad signature is `401`, and a body that is not JSON or misses the schema is `400`. `applied: false` writes nothing. Its `reason` is one of:
+**Responses.** Every handled delivery is `200 { ok: true, applied, reason }`. A body over 1 MB (`LINEAR_WEBHOOK_MAX_BYTES`) is `413`, refused before the signature is checked. A bad signature is `401`, and so is a signed delivery whose `webhookTimestamp` is more than a minute from now, which refuses a replay as Linear's docs advise (AECI-2417). Linear retries a non-2xx delivery after 1 minute, 1 hour and 6 hours. Its docs define `webhookTimestamp` as when the webhook was sent, so a retry should pass. The docs do not say this outright. A body that is not JSON or misses the schema is `400`. `applied: false` writes nothing. Its `reason` is one of:
 
 | `reason` | When |
 |---|---|
 | `not an issue state change` | Not an `Issue` `update`, or no `state` |
 | `unmapped state type: …` | A `state.type` outside the map |
-| `unknown issue` / `request not found` | No vendor-request workflow carries this issue id |
+| `unknown issue` / `request not found` | `unknown issue`: neither a vendor-request workflow nor a vendor request carries this issue id. `request not found`: the matching workflow names a request that no longer exists. When only the request carries the issue id (the legal retention prune deleted the instance, AECI-1913), the webhook applies a state change and re-creates the instance in the same batch, under the id `restored-request-<request id>`. A concurrent delivery that restored it first makes this batch fail with a `500`, and Linear redelivers it |
 | `already in sync` | The mapped status is the row's status. Our own push echoes back here |
 | `terminal` | The request is a claim that is already `resolved` or `rejected` (AECI-1421) |
 | `claim decided on site only` | The request is an undecided claim and the issue went to Done or Canceled (AECI-1421) |
@@ -7780,7 +8831,7 @@ subscription-bearing event re-reads the Stripe subscription from Stripe and runs
 
 | Event | What it does |
 |---|---|
-| `checkout.session.completed` | Records the Managed plan agreement acceptance (`source='checkout'`, the session's `terms_version` even if superseded since, ruling R1; `profile_id` from metadata; the session's `plans_version` when it is a known Plans version, else NULL, AECI-1619), fills `stripe_customer_id` and `billing_email` when empty (audited), then syncs. A session that already has its acceptance (the reconcile backfilled it) records none. A backfill that lands mid-flight trips the session's unique key, and the sync re-plans instead of answering `500`. A new subscription sends `licenses-granted` |
+| `checkout.session.completed` | Records the Managed Plan Agreement acceptance (`source='checkout'`, the session's `terms_version` even if superseded since, ruling R1; `profile_id` from metadata; the session's `plans_version` when it is a known Plans version, else NULL, AECI-1619), fills `stripe_customer_id` and `billing_email` when empty (audited), then syncs. A session that already has its acceptance (the reconcile backfilled it) records none. A backfill that lands mid-flight trips the session's unique key, and the sync re-plans instead of answering `500`. A new subscription sends `licenses-granted` |
 | `invoice.paid` | Syncs. `billing_reason = subscription_cycle` is a renewal: `ends_at` moves and `terms_version` binds the version `loadTermsBinding` decides at the period start (ADR 0047 decision 9, AECI-1690) |
 | `invoice.payment_failed` | No subscription change (decision 13). Sends `payment-failed` to the billing email and every unbanned seat, keyed on the invoice id |
 | `customer.subscription.updated` | Syncs: quantity, period end, `cancel_at_period_end` → `vendor-cancelled` |
@@ -8056,7 +9107,13 @@ writes the very same columns, so a routine push would silently revert their work
   is about** (AECI-1415, ruling Q2), including the stored endpoints of an edge an update would move
   away from an owned product. Reported as `skipped[] { kind: 'integration' }` with
   `BLOCKED_OWNED_ENDPOINT_REASON`. An edge where the owned product is only the `poweredByProduct`
-  connector still writes. The old scope note, that an integration whose far endpoint is a claimed
+  connector still writes. **One exception (AECI-2041, ruling 7 on AECI-2035):** a pair whose
+  connector is a Sync Service (role `connector` or `hybrid`, kind `sync_service`, read from D1)
+  and neither endpoint writes to `connector_evidenced_pairs`, on an insert or an update of a pair
+  whose stored connector is a Sync Service too. A move in from `integrations`, a de-route and any
+  other connector stay refused. A sentinel at the end of the batch aborts it with
+  `VENDOR_OWNED_DURING_PROMOTE` if the connector stops being a Sync Service before commit. The
+  decision table is `REVIEW_APP_PROMOTE_API.md` §4a. The old scope note, that an integration whose far endpoint is a claimed
   vendor's product still writes, is dropped. The per-row claim fence below still applies on top
   (ADR 0035, keyed on `integrations.claimed_at`).
 - **A claimed integration is not written at all (AECI-1005).** Once its owner has
@@ -8353,7 +9410,7 @@ The handlers read a header when present and fall back to the body value otherwis
 
 #### `POST /api/subscribe`
 
-Mailing-list signup. `email` is required and unique (`mailing_list_email_key`); the rest is best-effort attribution. Idempotent: returns `created: false` when the email is already on the list **and still active**. A fresh row is assigned an opaque `unsubscribe_token` (`crypto.randomUUID()`) used by the welcome-email opt-out link (AECI-537). If the email is on the list but previously **unsubscribed** (`unsubscribed_at` set), the handler **reactivates** it — clears `unsubscribed_at`, keeps the existing token, and re-welcomes unless this address was already welcomed this UTC month (AECI-1203) — returning `created: true` (status `200`, since no new row was created). Only a genuine new insert returns `201`.
+Mailing-list signup. `email` is required and unique (`mailing_list_email_key`); the rest is best-effort attribution. Idempotent: an email already on the list **and still active** adds no row and sends nothing. A fresh row is assigned an opaque `unsubscribe_token` (`crypto.randomUUID()`) used by the welcome-email opt-out link (AECI-537). If the email is on the list but previously **unsubscribed** (`unsubscribed_at` set), the handler **reactivates** it — clears `unsubscribed_at`, keeps the existing token, and re-welcomes unless this address was already welcomed this UTC month (AECI-1203). **Every outcome answers `201 { created: true }` (AECI-2426).** A new row, a reactivation and an active duplicate look the same, so the response never reveals whether an address is on the list. Reactivation needs no confirmation email (Chris, 2026-12-07).
 
 > **Since AECI-859 this table has a ROW-level read surface** — `GET /api/admin/subscribers`
 > (§6.10) and the `/admin/subscribers` screen. `GET /api/admin/audience` had read
@@ -8383,7 +9440,7 @@ export const SubscribeSubmitSchema = z.object({
 });
 ```
 
-**`found_via` on subscribe (AECI-1063, `ANALYTICS.md` §11b).** The mailing band and `/updates` send the answer in the same POST as the email. Validation and `normalizeFoundVia` are the claim's (§6.7). A new row stores both columns. A re-subscribe never overwrites an answer. On an existing row, active or being reactivated, the handler sets `found_via = COALESCE(found_via, <new>)` and writes the detail only when `found_via` was NULL, so the pair moves together. An active address that sends an answer gets that fill as its one write, and still answers `200 { created: false }` with no emails. An active address that sends no answer makes no new write, as before. No audit row: the table stays log-class (ADR 0022).
+**`found_via` on subscribe (AECI-1063, `ANALYTICS.md` §11b).** The mailing band and `/updates` send the answer in the same POST as the email. Validation and `normalizeFoundVia` are the claim's (§6.7). A new row stores both columns. A re-subscribe never overwrites an answer. On an existing row, active or being reactivated, the handler sets `found_via = COALESCE(found_via, <new>)` and writes the detail only when `found_via` was NULL, so the pair moves together. An active address that sends an answer gets that fill as its one write, and still answers `201 { created: true }` with no emails. An active address that sends no answer makes no new write, as before. No audit row: the table stays log-class (ADR 0022).
 
 #### `POST /api/feedback`
 
@@ -8534,9 +9591,34 @@ export const VendorEntitlementBlockSchema = z.object({
   // `price` ({ managed_price_cents, message }, added 2026-10-08) was removed 2026-10-17 (AECI-1357).
 });
 
+// Each VendorProductSchema entry also carries `summary: string | null`
+// (AECI-2198), beside `description`.
 // Each VendorProductSchema entry also carries (AECI-1214):
 //   plan: VendorEntitlementBlockSchema,  // THIS product's plan, from its own license (AECI-1355)
 ```
+
+**`connector_kind` (AECI-2036).** Each `VendorProduct` carries AECi's classification of a
+connector product: `'integration_platform' | 'sync_service' | null`, defaulted to `null` for
+deploy skew. It is read-only for the vendor: no vendor body accepts it, and only
+`PATCH /api/admin/products/:id/connector-kind` (§6.10) writes it. `null` on an
+`application`.
+
+**`has_connector_catalog` (AECI-2044).** `true` when the product is `connector`-role and AECi
+holds a connector catalogue for it that the vendor may maintain (`connectorCatalogProductIds`,
+the Catalog tab's own predicate). Defaulted to `false` for deploy skew. `GET /api/vendor/me` and
+both `PATCH /api/vendor/products/:id` responses carry it. The portal shows the plan panel's
+`catalogue` state and the overview's catalogue link only for a product with it set that is not a
+Sync Service (`isCatalogueProduct`), and since AECI-2206 only when the next field is `vendor`.
+
+**`connector_catalog_managed_by` (AECI-2206).** Who maintains that catalogue:
+`'review' | 'vendor' | null` (`ConnectorManagedBySchema`, `connector_catalogs.managed_by`).
+`'review'` while AEC Integrations maintains it, `'vendor'` once an admin hands it over
+(`PATCH /api/admin/connector-catalogs/:id`, §6.10). `null` when `has_connector_catalog` is false,
+and always `null` off a `connector` product. Defaulted to `null` for deploy skew, which reads as no
+tab. Same predicate and same three responses as `has_connector_catalog`
+(`connectorCatalogManagedBy` in `lib/vendor-connector-catalog.ts`). The portal shows the Catalog
+tab (`showsCatalogTab`), the overview's catalog link and the plan panel's `catalogue` state only on
+`'vendor'` (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.16).
 
 **`hidden` (AECI-1238, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.6).** `vendor.hidden` and each `VendorProduct`'s `hidden` are `{ at, kind, reason } | null` (`VendorListingHiddenSchema`). They are set while AECi has hidden the record from the public site. `kind` is `complaint_under_review`, `lawful_order` or `defunct`. `reason` is the vendor-visible reason. The internal note is never here. The portal shows a banner from it and keeps every edit working.
 
@@ -8787,7 +9869,8 @@ export const VendorBillingLicenseSchema = z.object({
   `id` breaking ties. The dates are the stored ISO strings, as on the admin read (§6.10).
 - **`open_release_request`** is the subscription's `status = 'open'` row in
   `license_release_requests`, at most one by the partial unique index.
-- **`assignable_products`** are the products the vendor owns (`product_vendors`) that hold no
+- **`assignable_products`** are the products the vendor owns (`product_vendors`) that can hold a
+  subscription (an application, a hybrid or a Sync Service, AECI-2044) and hold no
   live subscription from **any** vendor. A co-owned product subscribed by the other owner is left
   out. Sorted by name case-insensitively, `id` breaking ties (§3.2).
 - **`pool_count`** (AECI-1865) is every live subscription on no product, counted in the same
@@ -8851,8 +9934,12 @@ caller does not own (`product_vendors`), or no such product, is `404 NOT_FOUND`.
 subscription is `409 LICENSE_NOT_LIVE`. A subscription already on a product is
 `409 LICENSE_ALREADY_ASSIGNED`: moving it is an early-unassign request (decision 11). A
 product that already holds a live subscription from any vendor, a co-owner included, is
-`409 PRODUCT_ALREADY_LICENSED`. That last check runs before the batch, and the loser of a
-race on `licenses_live_product_idx` gets the same `409`.
+`409 PRODUCT_ALREADY_LICENSED`. That check runs before the batch, and the loser of a
+race on `licenses_live_product_idx` gets the same `409`. A product that cannot hold a
+subscription, a `connector` whose kind is Integration platform or blank, is `409
+PRODUCT_NOT_SUBSCRIBABLE` with `details.product_role` and `details.connector_kind` (AECI-2044,
+ruling 6). A Sync Service, an application and a hybrid pass. A sentinel leads the batch, so a kind
+change that commits after the read answers the same `409`.
 
 **Release at renewal, in order.** Owner, shape and the subscription `404` as above. An ended
 or unassigned subscription is `409 LICENSE_NOT_ASSIGNED`. A body that matches the stored flag is
@@ -8878,7 +9965,7 @@ Source of truth: `packages/shared/src/api/vendor-billing.ts`, handler
 
 Errors: `UNAUTHENTICATED` (401) · `FORBIDDEN` (403) · `VALIDATION_FAILED` and
 `MALFORMED_REQUEST` (400) · `NOT_FOUND` (404) · `LICENSE_NOT_LIVE`, `LICENSE_ALREADY_ASSIGNED`,
-`PRODUCT_ALREADY_LICENSED` (409, assign) · `LICENSE_NOT_ASSIGNED` (409, PATCH) ·
+`PRODUCT_ALREADY_LICENSED`, `PRODUCT_NOT_SUBSCRIBABLE` (409, assign) · `LICENSE_NOT_ASSIGNED` (409, PATCH) ·
 `RATE_LIMITED` (429).
 
 #### `PUT /api/vendor/billing/email` (AECI-1389)
@@ -9021,8 +10108,10 @@ counted in the same D1 batch as the pool, after the Stripe read (`loadPurchaseCo
 count taken before the Stripe read would miss a webhook that commits during it, and that
 webhook's subscriptions would then count twice: once in the pool and once in the gap.
 Products without a subscription are the read's `assignable_products`
-predicate (`assignableProductsWhere`): owned through `product_vendors`, holding no live license
-from any vendor. The server counts both itself (`loadPurchaseCounts`) and never trusts the
+predicate (`assignableProductsWhere`): owned through `product_vendors`, able to hold a
+subscription (AECI-2044), holding no live license from any vendor. Before the gate, checkout and
+add answer `409 NO_SUBSCRIBABLE_PRODUCT` when the vendor owns products and none can hold a
+subscription (AECI-2044). The server counts both itself (`loadPurchaseCounts`) and never trusts the
 client. When `unused` is above zero and the body's `unused_acknowledged` is not exactly
 `unused`, the route answers `409 UNUSED_SUBSCRIPTIONS_UNACKNOWLEDGED` with `details.unused`,
 `details.pool` and `details.products_without_subscription`, before any Stripe write. An exact
@@ -9086,7 +10175,7 @@ and the reconcile job (E9.5) closes their gap.
    the count too. No other audit row is written on these routes.
    `consent_collection[terms_of_service]=required` with
    `custom_text[terms_of_service_acceptance][message]` = "I have read and accept the
-   Managed plan agreement." (the agreement's own box text) linking `<PUBLIC_SITE_URL>/legal/managed-plan-agreement`,
+   Managed Plan Agreement." (the agreement's own box text) linking `<PUBLIC_SITE_URL>/legal/managed-plan-agreement`,
    `custom_text[submit][message]` = `checkoutSubmitMessage`, which ends with the agreement's cap and damages exclusion (`MANAGED_PLAN_CAP_SHORT_FORM`, AECI-1617) after the renewal disclosure (`renewalDisclosureMessage`: today's
    charge, the recurring charge from the price's `unit_amount`, the date from `nextRenewalDay`,
    renewal until cancelled and how to cancel; a price with no `unit_amount` is `503 STRIPE_UNAVAILABLE`, AECI-1596),
@@ -9153,14 +10242,14 @@ Source of truth: `packages/shared/src/api/vendor-billing.ts`, handler
 Errors: `VALIDATION_FAILED` and `MALFORMED_REQUEST` (400) · `UNAUTHENTICATED` (401) ·
 `FORBIDDEN` (403) · `NOT_FOUND` (404, no billing account) · `STRIPE_SUBSCRIPTION_EXISTS`,
 `LICENSE_INTERVAL_MISMATCH` (409, checkout) · `UNUSED_SUBSCRIPTIONS_UNACKNOWLEDGED` (409,
-checkout and add, AECI-1865) · `STRIPE_SUBSCRIPTION_REQUIRED` (409, add, and
+checkout and add, AECI-1865) · `NO_SUBSCRIBABLE_PRODUCT` (409, checkout and add, AECI-2044) · `STRIPE_SUBSCRIPTION_REQUIRED` (409, add, and
 portal with no Stripe customer) · `STRIPE_PAYMENT_INCOMPLETE` (409, add whose invoice was not
 paid) · `RATE_LIMITED` (429) · `STRIPE_UNAVAILABLE`, `DEPENDENCY_FAILURE` (503).
 
 #### `POST /api/vendor/license-grants/:id/accept` (AECI-1615)
 
 An owner seat accepts a subscription AECi granted (counsel Q5; `VENDOR_SIGNUP_PROCESS.md` §3
-step 5). The Managed plan agreement says such a grant "does not start until an owner seat accepts
+step 5). The Managed Plan Agreement says such a grant "does not start until an owner seat accepts
 it in the portal, by ticking the same box". This is that accept. Source of truth:
 `packages/shared/src/api/license-grants.ts`, handler
 `apps/api/src/routes/vendor-license-grants.ts`.
@@ -9283,7 +10372,8 @@ Ordered `accepted_at DESC, id DESC`, unpaginated. A vendor holds a handful of ro
 Billing tab shows a claim row's policy versions, and links a checkout or grant row's
 "Plans page {version}" to `/docs/vendors/plans/v<version>` (AECI-1619). **Never
 carries `ip` or `user_agent`.** Those are AECi's evidence, and only the admin read returns
-them. Source of truth: `packages/shared/src/api/agreements.ts`, handler
+them. Source of truth: `packages/shared/src/api/agreement-schemas.ts` (the Zod shapes; the
+version tables stay in the zod-free `agreements.ts`, AECI-2033), handler
 `apps/api/src/routes/vendor-billing-acceptances.ts`.
 
 Errors: `UNAUTHENTICATED` (401) · `FORBIDDEN` (403, the §6.14 guard cells, or a seat that
@@ -9317,8 +10407,12 @@ export const VendorProposalSchema = z.object({
   proposed_at: z.string(),
   product: z.object({
     name: z.string(),
-    description_excerpt: z.string().nullable(),  // first 400 characters
+    description: z.string().nullable(),          // AECI-2212: whole, an accept publishes it
+    summary: z.string().nullable(),              // AECI-2198: whole, an accept publishes it
     website: z.string().nullable(),
+    tool_integrations_url: z.string().nullable(), // AECI-2212: as the accept stores it
+    api_docs_url: z.string().nullable(),         // AECI-2212: as the accept stores it
+    logo_url: z.string().nullable(),             // AECI-2212: as the accept stores it
     product_role: z.string(),
   }),
   vendors: z.array(z.object({                   // every vendor the payload names, in order
@@ -9339,6 +10433,8 @@ export const AcceptVendorProposalResponseSchema = z.object({
   dropped: z.array(z.object({ facet: /* as above */, value: z.string() })),
 });
 ```
+
+**The previewed text fields (AECI-2212).** The list and the accept read the payload through one parse. It turns a whitespace-only `description`, `website`, `toolIntegrationsUrl`, `apiDocsUrl` or `logoUrl` into `null` and keeps each of those fields otherwise as sent. The card shows those fields and the normalized summary; accept also stores other product metadata through `productEditableData`. The card reads `description` only. AECI-2212 kept a 400-character `description_excerpt` for one deploy, because the API ships before the web Worker and an open tab keeps the old bundle. AECI-2223 removed it once AECI-2212 had been in production for more than a day.
 
 **Terms are resolved find-only (ruling Q6).** Categories, audiences and phases match a stored
 term by slug, then by `slugify(name)`, as promote matches them. Trades add the alias pass. A
@@ -9404,6 +10500,7 @@ one that cannot be accepted, and a product AECi never found.
 export const CreateVendorProductSchema = z.object({
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).optional(),
+  summary: ProductSummarySchema.optional(), // AECI-2198, see §7.2
   website: editableUrl.optional(),               // http:// or https:// only
   logo_url: LogoUrlSchema.optional(),            // an uploaded /api/logos/… path
   category_slugs: z.array(termSlug).max(10).optional(),
@@ -9487,7 +10584,9 @@ Redeem it. `requireAuth()`. Returns `{ vendor_slug, vendor_name }` so the client
 
 **`profiles.work_email_verified` is decided here, not at invite time.** `computeDomainMatch(invite.email, vendors.website) === 'match'` sets it; an off-domain redeem leaves it as it was. This moved onto the accept path when the invite-time domain gate was removed: an invited address may now legitimately be off-domain, so "a redeem happened" is not a claim about employment, and the bit means what the §5 reviewer reads it to mean. Like `seat_owner`, it is never cleared — a profile that already earned it keeps it.
 
-Errors: `FORBIDDEN` (422, wrong signed-in address) · `INVALID_STATE_TRANSITION` (422, expired/revoked/already used) · `VENDOR_SUSPENDED` (409, the vendor has an open suspension, AECI-1623; the invite survives a lift) · `GRANT_CONFLICT` (409, redeemer is a site admin or already belongs to another vendor) · `VENDOR_SEATS_CHANGED` (409, the invite was revoked or spent between the handler's read and its batch (`inviteSpentSentinel`, AECI-1374); or the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`); nothing is written) · `NOT_FOUND` (404, unknown token — **with no identifier echoed back**, since the token is the identifier) · `RATE_LIMITED` (429 — AECI-773 `token` bucket, keyed by client IP and **never by the token**, `Retry-After: 10`). The sibling `GET` is deliberately NOT limited: reads are never rate-limited (`waf-rate-limits.md` §6.3).
+**The account's sign-ins are checked before the seat is written (AECI-2405).** After the email binding passes, the handler reads the account from Supabase and refuses a seat to an account with a sign-in we could not confirm (`AUTH_AND_RLS.md` §3.2). The invite stays pending, so it can be redeemed once the account is fixed.
+
+Errors: `FORBIDDEN` (422, wrong signed-in address) · `ACCOUNT_LOGIN_UNVERIFIED` (403, the account has a sign-in we could not confirm; `details.path = 'invite_accept'`; nothing is granted and one `vendor_seat.grant_refused` audit row is written) · `DEPENDENCY_FAILURE` (503, the sign-in read failed; nothing is written) · `INVALID_STATE_TRANSITION` (422, expired/revoked/already used) · `VENDOR_SUSPENDED` (409, the vendor has an open suspension, AECI-1623; the invite survives a lift) · `GRANT_CONFLICT` (409, redeemer is a site admin or already belongs to another vendor) · `VENDOR_SEATS_CHANGED` (409, the invite was revoked or spent between the handler's read and its batch (`inviteSpentSentinel`, AECI-1374); or the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`); nothing is written) · `NOT_FOUND` (404, unknown token — **with no identifier echoed back**, since the token is the identifier) · `RATE_LIMITED` (429 — AECI-773 `token` bucket, keyed by client IP and **never by the token**, `Retry-After: 10`). The sibling `GET` is deliberately NOT limited: reads are never rate-limited (`waf-rate-limits.md` §6.3).
 
 #### `GET /api/vendor/notifications`
 
@@ -9521,6 +10620,7 @@ export const VendorContestNotificationSchema = z.object({   // AECI-1008
   integration_id: z.string().uuid(),
   integration_name: z.string().nullable(),
   field: z.string(),
+  cause: z.enum(['integration_moved']).nullable().optional(), // AECI-2453: set on a closed_by_move the integration move closed
   pair_path: z.string().nullable(),
   created_at: z.string(),
 });
@@ -9582,6 +10682,7 @@ export const VendorReviewNotificationSchema = z.object({          // AECI-1180
   review_id: z.string().uuid(),
   product: NotificationProductRefSchema,  // { slug, name } at approval time
   review_title: z.string(),
+  event: z.enum(['published', 'withdrawn']).default('published'), // AECI-2339: a withdrawal of a published review
   created_at: z.string(),
 });
 export const VendorReviewResponseNotificationSchema = z.object({  // AECI-1180
@@ -9597,6 +10698,8 @@ export const VendorReviewResponseNotificationSchema = z.object({  // AECI-1180
 ```
 
 Both join `VendorNotificationSchema` ahead of the attestation member, beside `integration_create` and `claim_added`, which the union block above predates.
+
+**`kind: 'review'` with `event: 'withdrawn'` (AECI-2339, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12).** When an operator withdraws a published review at the reviewer's request, every vendor that has claimed the product gets one feed row, primary or not, with registry id `portal-review-withdrawn`. It shares the `review` kind with the publish notice, so `event` tells them apart and defaults to `published` for rows written before. The row carries the review title and the product, and no reviewer data and no reason. No email goes to the vendor.
 
 **`kind: 'review_update'` (AECI-1613, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12).** Written per owning vendor, primary or not and on every plan, in the batch that approves a reviewer's update to a review of its product. Registry id `portal-review-update`. No reviewer data and no update text. `isAttestationNotification` names it.
 
@@ -9797,7 +10900,7 @@ export const VendorRevisionsSchema = z.object({
                                          // over submitted ∪ received, under vendorContestsWhere
   catalogue: z.string().nullable().default(null), // AECI-1083: MAX(updated_at) over the caller's connector
                                          // catalogues ∪ their stubs ∪ their mapping rows, under ownedConnectorCatalogIds
-  reviews: z.string().nullable().default(null), // AECI-1176: MAX(reviews.updated_at) under vendorReviewsWhere; AECI-1657 adds MAX(removed_at) of removed reviews
+  reviews: z.string().nullable().default(null), // AECI-1176: MAX(reviews.updated_at) under vendorReviewsWhere; AECI-1657 adds MAX(coalesce(removed_at, withdrawn_at)) of removed and withdrawn reviews (AECI-2339)
                                          // ∪ MAX(review_responses.updated_at) over the caller's own replies
   threads: z.string().nullable().default(null), // AECI-1538: MAX(COALESCE(deleted_at, created_at)) over messages
                                          // ∪ MAX(closed_at) ∪ MAX(help_requested_at) over threads where the caller is vendor_a or vendor_b
@@ -9827,7 +10930,7 @@ Mechanics: twelve SELECTs for ten scopes in one `db.batch([...])` = one D1 round
 
 Errors: none beyond the guard's. A seat whose vendor row has since been deleted gets `200` with `profile: null` rather than the `404` `GET /api/vendor/me` answers — a cursor that threw would take the poll loop down with it.
 
-**The ninth scope, `reviews`, specified by AECI-1174 and built by AECI-1176** (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.13). It reports the larger of `MAX(reviews.updated_at)` over approved reviews of the caller's owned products, under `vendorReviewsWhere`, and `MAX(review_responses.updated_at)` over the caller's own replies. AECI-1613 added `MAX(review_updates.updated_at)` over approved and removed reviewer updates on those reviews. AECI-1657 added `MAX(reviews.removed_at)` over removed reviews of the caller's owned products, under `vendorRemovedReviewsWhere`, so an admin removal always moves the cursor. `.default(null)` for deploy skew. It maps to the store's `reviews` revision tick. **Co-owners' replies are not a term.** A co-owner's pending write must not move this vendor's cursor, because the timestamp would leak that it happened. The cost: a co-owner's reply being published or withdrawn does not, by itself, refresh this vendor's `other_responses`. The next own write or newly approved review does.
+**The ninth scope, `reviews`, specified by AECI-1174 and built by AECI-1176** (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.13). It reports the larger of `MAX(reviews.updated_at)` over approved reviews of the caller's owned products, under `vendorReviewsWhere`, and `MAX(review_responses.updated_at)` over the caller's own replies. AECI-1613 added `MAX(review_updates.updated_at)` over approved and removed reviewer updates on those reviews. AECI-1657 added `MAX(reviews.removed_at)` over removed reviews of the caller's owned products, under `vendorRemovedReviewsWhere`, so an admin removal always moves the cursor. AECI-2339 widened the term to `MAX(coalesce(removed_at, withdrawn_at))`, and the predicate to withdrawn reviews with `moderated_at` set, so a withdrawal of a published review moves it too. `.default(null)` for deploy skew. It maps to the store's `reviews` revision tick. **Co-owners' replies are not a term.** A co-owner's pending write must not move this vendor's cursor, because the timestamp would leak that it happened. The cost: a co-owner's reply being published or withdrawn does not, by itself, refresh this vendor's `other_responses`. The next own write or newly approved review does.
 
 #### `GET /api/vendor/recrawl-submissions` (AECI-1187)
 
@@ -9927,16 +11030,16 @@ export const UpdateVendorProfileSchema = z
     phone_number: shortText.nullable().optional(),
     logo_url: LogoUrlSchema.nullable().optional(),
     // profile URLs: linkedin_url, x_url, facebook_url, instagram_url,
-    // youtube_url, crunchbase_url, wiki_url  ·  plus github_org (shortText)
+    // youtube_url, wiki_url  ·  plus github_org (shortText)
   })
   .superRefine(/* at least one field must be present */);
 
 export const UpdateVendorProfileResponseSchema = z.object({ vendor: VendorAccountSchema });
 ```
 
-`vendors.source_url` is not a field here. It recorded where AECi's own research came from, and since AECI-533 it is no longer a declared column (the review app keeps it; AECI-1660 drops it from D1).
+`vendors.source_url` is not a field here. It recorded where AECi's own research came from, and since AECI-533 it is no longer a declared column (the review app keeps it; AECI-1660 dropped it from D1 in `0156`).
 
-The portal company form (`vendor-profile-form.ts`) offers only the five links the public vendor hero renders: LinkedIn, X, Facebook, Instagram and YouTube. `crunchbase_url`, `wiki_url` and `github_org` stay in the schema and the allow-list, but no portal control writes them until the site shows them.
+The portal company form (`vendor-profile-form.ts`) offers only the five links the public vendor hero renders: LinkedIn, X, Facebook, Instagram and YouTube. `wiki_url` and `github_org` stay in the schema and the allow-list, but no portal control writes them until the site shows them.
 
 Errors: `VALIDATION_FAILED` (empty body, or a body whose only keys are non-allow-listed — Zod strips them, so the vendor gets a clear 400 rather than a silent no-op 200), `MALFORMED_REQUEST`, `NOT_FOUND`, `ENTITLEMENT_REQUIRED` (403 — the tier lacks `profile.edit`, or lacks the capability a **specific** provided field requires, in which case `details.fields` names them; since AECI-1214 every real tier holds `profile.edit`, so a seat with no plan edits company details), `RATE_LIMITED` (429 — AECI-773 burst cap, `Retry-After: 60`).
 
@@ -9944,7 +11047,7 @@ Errors: `VALIDATION_FAILED` (empty body, or a body whose only keys are non-allow
 
 An owner seat's 30-day election to blank the text the vendor wrote after Managed ends. Order of checks: ownership `404` first, then `requireSeatOwner()`, then the window. `POST` is `rateLimit('write')` after the guard. The `GET` has no limiter.
 
-`GET` returns `{ eligible_fields, closes_at, elected_at }` (`RemovalElectionResponseSchema`). `closes_at` is null when no window is open, and `eligible_fields` is then empty. `elected_at` is the latest election on the product either way. The fields are `description`, `usefulness`, `tool_integrations_url` and `api_docs_url`.
+`GET` returns `{ eligible_fields, closes_at, elected_at }` (`RemovalElectionResponseSchema`). `closes_at` is null when no window is open, and `eligible_fields` is then empty. `elected_at` is the latest election on the product either way. The fields are `description`, `summary` (AECI-2198), `usefulness`, `tool_integrations_url` and `api_docs_url`. A vendor-created product's summary qualifies when the create named it, as its description does.
 
 `POST` takes `{}` (strict) and blanks every eligible field in one batch. It writes a `product.authored_content_removed` audit row with before and after state. `usefulness_source` and `maintained_by` do not change. After commit it purges `product:{slug}`, `vendor:{slug}` and `index:products`, sends an ownership message with reason `vendor_edit`, and moves the freshness cursor. It returns `{ removed_fields, elected_at }`.
 
@@ -9963,6 +11066,7 @@ Edits one product the caller's vendor owns. `name`/`slug` are **not** editable �
 export const UpdateVendorProductSchema = z
   .object({
     description: longText.nullable().optional(),
+    summary: ProductSummarySchema.optional(), // AECI-2198, see §7.2
     website: editableUrl.nullable().optional(),
     tool_integrations_url: editableUrl.nullable().optional(),
     api_docs_url: editableUrl.nullable().optional(),
@@ -9973,6 +11077,8 @@ export const UpdateVendorProductSchema = z
     audience_slugs: termSlugList.optional(),
     phase_slugs: termSlugList.optional(),
     trade_slugs: termSlugList.optional(),      // AECI-665, the fourth facet
+    // AECI-2345: the data a module or platform holds. Max 27, the vocabulary's size
+    data_object_slugs: z.array(termSlug).max(DATA_OBJECT_VOCABULARY_SIZE).optional(),
   })
   .superRefine(/* at least one field must be present */);
 
@@ -10002,11 +11108,12 @@ It is gated on its own **`product.usefulness.edit`** capability rather than `pro
 
 | Field | Capability | Plan |
 |---|---|---|
-| `description`, `website`, `logo_url` | `product.listing.edit` | every plan |
+| `description`, `summary`, `website`, `logo_url` | `product.listing.edit` | every plan |
 | `category_slugs` | `product.categories.edit` | every plan |
 | `tool_integrations_url`, `api_docs_url` | `product.edit` | Managed |
 | `trade_slugs`, `audience_slugs`, `phase_slugs` | `product.taxonomy.edit` | Managed |
 | `usefulness` | `product.usefulness.edit` | Managed |
+| `data_object_slugs` (AECI-2345) | `product.listing.edit` | every plan |
 
 A body naming any field the tier lacks is refused **whole** — the allowed fields are not applied either. `details.fields` lists every denied field, sorted, and `details.capability` is the first one's.
 
@@ -10020,6 +11127,107 @@ Two consequences that do **not** follow the sibling pattern:
 - **The picker is unfiltered by the publication floor.** `GET /api/taxonomy → trades` returns every seeded term; the floor gates the SEO surfaces, not tagging. Hiding a sub-floor trade from the picker would make it permanently unreachable, since a vendor tagging it is precisely how it reaches the floor.
 
 Errors: `NOT_FOUND` (unknown id **or** a product owned by another vendor — deliberately indistinguishable), `VALIDATION_FAILED` (empty body, unknown taxonomy slug, malformed URL/slug), `MALFORMED_REQUEST`, `ENTITLEMENT_REQUIRED` (403 — the tier lacks the capability of at least one sent field, per the table above; `details.fields` names every denied field and nothing is written; a denied facet carrying an unknown slug still answers 403, not 400), `RATE_LIMITED` (429 — AECI-773 `write` burst cap, `Retry-After: 60`; this write purges cache tags post-commit, so an unbounded loop here is an edge-cache purge loop). **`ENTITLEMENT_REQUIRED` is raised only after ownership settles**, so a non-owner still gets the flat 404.
+
+**`data_object_slugs` (AECI-2345, `STAGE_1_5_SPEC.md` §14.7)** is the data a module or a platform
+holds: a module's own data, or the data a platform shares with every product on it (§14.5). It
+decides which platform integrations show on a module's page, in the "Through {platform}" lane.
+
+- **Full replacement.** Absent leaves the list alone. `[]` clears it. Capped at
+  `DATA_OBJECT_VOCABULARY_SIZE`, the closed vocabulary's term count, pinned to
+  `docs/data-object-vocabulary.json` by `product-relations.spec.ts` in `@aeci/shared`.
+- **Find-only, by slug then alias,** with promote's resolver (`planDataObjectList` in
+  `apps/api/src/lib/product-relations.ts`), so both writers store the same term.
+- **Three refusals,** each `400 VALIDATION_FAILED` with `field: 'data_object_slugs'` and
+  `details.reason`, checked after ownership and the field gate and before the batch, in this
+  order:
+
+  | `details.reason` | When | `details.slugs` |
+  |---|---|---|
+  | `no_family` | The product is not a module and has no modules, so it carries no list. One exception: `[]` while a list is still stored, left over from an unlink, clears it (orchestrator ruling on AECI-2345) | absent |
+  | `unknown` | A value matches no vocabulary slug or alias | the misses, sorted |
+  | `platform_wide` | On a module, a term its platform's list holds (§14.5). A platform's own list has no such check | the values, sorted |
+
+- **One-way fence.** Sending the field sets `products.data_objects_source = 'vendor'`, even when
+  the set is unchanged, as a `usefulness` save does. Promote then stops writing the list
+  (`REVIEW_APP_PROMOTE_API.md`, `preserved[]` with `kind: 'data_objects'`). Nothing clears it.
+- **Edit stamp.** `products.data_objects_edited_at` moves only when the set changed (the AECI-1614
+  rule). The public caption reads it (AECI-2344).
+- **One batch.** The delete and `INSERT … SELECT` (`dataObjectsReplaceStmts`, unfenced), the column
+  patch and the `product.updated` audit row commit together. The audit row carries
+  `data_object_slugs` in `before_state` and `after_state` as sorted slug arrays, beside
+  `dataObjectsSource`.
+- **After commit.** The purge is the route's usual set, which includes `product:{slug}` (§14.12(c)).
+  The ownership mirror (ADR 0044) re-sends an owned record, whose v2 product content carries
+  `dataObjects`. No search record, count or sitemap reads the list (§14.11, §14.13).
+- **Lockable since AECI-2353.** AECi corrects and locks the list through
+  `POST /api/admin/field-overrides`, as it does a facet. While the lock stands, a `data_object_slugs`
+  that changes the set answers `409 FIELD_LOCKED_BY_AECI`. The same set in another order is dropped
+  from the body, so it changes nothing and is not refused.
+- **The link is read-only.** No route lets a vendor set or clear the module link. AECi sets it with
+  `PUT /api/admin/products/:id/module-of`. The vendor asks for a change through the
+  correction drawer.
+
+`VendorProduct` (on `GET /api/vendor/me` and this route's echo) carries four read fields for the
+Data tab, all defaulted so an older payload parses. Names follow `ProductDetail` (§14.9):
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `data_object_slugs` | `string[]`, default `[]` | The stored list, in vocabulary `display_order` |
+| `module_of` | `{ id, slug, name } \| null`, default `null` | The platform this product is a module of |
+| `modules` | `{ id, slug, name }[]`, default `[]` | This product's modules, A to Z by `textAsc`, then `id` |
+| `platform_shared_data_objects` | `{ slug, name }[]`, default `[]` | On a module, the platform's own list, in `display_order` |
+
+All four come from one `db.batch` of three reads per 40 products (`loadVendorProductRelations`).
+A related product is listed only when the public page would show it (`visibleProductWhere`) or the
+calling vendor owns it (security review on AECI-2345). A dropped platform takes
+`platform_shared_data_objects` with it. The PATCH checks still read the hidden relation, and a
+`platform_wide` refusal then says "the platform" rather than its name.
+
+#### `GET /api/vendor/products/:id/shared-integrations` (AECI-2345)
+
+The "Through {platform}" lane of a module the vendor owns, the rows a direct row hid, and a
+preview of a staged data list (`STAGE_1_5_SPEC.md` §14.7b). Behind `requireVendor()`, then
+ownership (`404` for a product the vendor does not own, before the query is read). A read, so
+never rate-limited, and outside the `GET /api/vendor/updates` cursor: the portal reads it when the
+Data tab mounts, after a save, and for each staged list. Source:
+`packages/shared/src/api/product-relations.ts`; handler `apps/api/src/routes/vendor-shared-integrations.ts`.
+
+```typescript
+// Query: ?data_object_slugs=a,b  (optional; absent = no preview; empty = preview of clearing)
+export const VendorSharedRowSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().min(1),
+  filed_on: VendorRelatedProductSchema,      // the platform or a sibling
+  partner: VendorRelatedProductSchema,
+  via: VendorRelatedProductSchema.nullable().default(null), // AECI-2407: the connector, or null on a plain row
+  data_objects: z.array(DataObjectTermRefSchema), // the held terms it matched on
+});
+export const VendorSharedIntegrationsResponseSchema = z.object({
+  platform: VendorRelatedProductSchema.nullable(), // null: not a module of a visible platform
+  shown: z.array(VendorSharedRowSchema),           // the lane, as the public page shows it
+  hidden: z.array(VendorSharedRowSchema.extend({ hidden_by_integration_id: z.string().uuid() })),
+  preview: z.object({
+    data_object_slugs: z.array(z.string()),        // the staged effective list, sorted
+    added: z.array(VendorSharedRowSchema),         // would join the lane
+    removed: z.array(VendorSharedRowSchema),       // would leave it
+  }).nullable(),
+});
+```
+
+- **One match.** The candidates come from the lane's own SQL (`platformSharedCandidateQueries`) and
+  the decision from `matchPlatformSharedRows`, the function product detail uses. The portal and the
+  public page cannot disagree.
+- **Two waves.** The first `db.batch` reads the family, both lists and the module's direct rows in
+  both delivered-tier tables (ids, and each row's connector for step 7). The second reads the candidates on every term the stored
+  or staged list holds, at most the vocabulary's size in bound parameters.
+- **Effective lists.** Both the stored and the staged list lose the platform's terms first (§14.5),
+  so a staged platform-wide term is dropped, not refused.
+- **Refusals.** `400 VALIDATION_FAILED`, `field: 'data_object_slugs'`: a value that is not a slug,
+  more than 100 values, or (`details.reason: 'unknown'`, `details.slugs`) a slug the vocabulary
+  does not hold.
+- **What it may name.** Only products the public page shows: the lane SQL keeps live rows with no
+  hidden endpoint, and a hidden platform is no family, so the answer is `platform: null`.
+- **Nothing is written,** and nothing is stored, notified or emailed (§14.7b).
 
 #### "Looks right": `POST /api/vendor/profile/review`, `POST /api/vendor/products/:id/review`, `POST /api/vendor/products/:id/integrations/review`
 
@@ -10094,7 +11302,7 @@ export const VendorChecklistResponseSchema = z.object({
 ```
 
 - **`status`.** `done` when the step is finished, whether or not it counts. `todo` when it is unfinished and counts. `optional` when it is unfinished and does not count.
-- **`counts`.** "Invite a colleague" never counts. "Confirm data flows" counts when the product's `plan.capabilities` holds `attestation.author`. So a finished Free product reads `done: 3, total: 3` and a Managed product reads `x` of `4`.
+- **`counts`.** "Invite a colleague" never counts. "Confirm data flows" counts when the product's `plan.capabilities` holds `attestation.author`. Since AECI-2038 (2026-11-24) every live plan holds it, so every product reads `x` of `4`. A Free product read `done: 3, total: 3` before.
 - **A step with nothing to do is `done`.** A vendor with no products has "Finish each product checklist" done.
 - **Step rules.** §13.10 and its as-built note define each one. Two readings matter to a caller. A connector-powered row counts toward "Claim or say not ours" on every plan (since ruling 14, 2026-11-09, AECI-1663; before it, only on a plan that could claim it). A row counts as answered while an `owner` contest on it is open, or accepted with `owner_vendor_id` still equal to the row's `built_by_vendor_id`, whoever filed it (AECI-1225). A declined contest counts against the vendor again. Claims on connector-powered rows never count toward "Confirm data flows", because nobody may attest them.
 - **Batched.** The vendor read is seven SELECTs in one wave for any number of products. The product read is the three-read ownership wave plus three fact reads.
@@ -10139,9 +11347,35 @@ export const VendorProductConnectorsResponseSchema = z.object({
 
 Errors: `NOT_FOUND` (unknown product, or one owned by another vendor, deliberately indistinguishable), plus the §6.14 guard errors.
 
+#### `GET /api/vendor/products/:id/delivered-pairs`
+
+AECI-2045 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.13a). On a Sync Service product, the live pairs recorded as delivered through it whose owner is not the caller, so the vendor can ask AEC Integrations to record it as the owner. Zod in `packages/shared/src/api/delivered-pairs.ts`, handler in `apps/api/src/routes/vendor-delivered-pairs.ts`, loader in `apps/api/src/lib/delivered-pairs.ts`.
+
+| Gate | Success |
+|---|---|
+| `requireVendor()` **+ ownership** of `:id` (`product_vendors`), else the flat `404`. No entitlement gate, no `vendors.verified` gate, no rate limit | `200 { pairs }`. `{ pairs: [] }` when the product is not a Sync Service (`isSyncService`) |
+
+```typescript
+export const VendorDeliveredPairSchema = z.object({
+  id: z.string().uuid(),
+  anchor: z.enum(['integration', 'evidenced_pair']),
+  name: z.string().nullable(),
+  product_a: ProductLinkSchema,      // source on integrations, product_a on a pair
+  product_b: ProductLinkSchema,
+  owner: ContestVendorRefSchema.nullable(),   // never the caller; null = nobody on file
+  claimed: z.boolean(),
+  open_request_id: z.string().uuid().nullable(), // the caller's open `owner` contest
+});
+export const ListVendorDeliveredPairsResponseSchema = z.object({
+  pairs: z.array(VendorDeliveredPairSchema),
+});
+```
+
+Rows: `connector_evidenced_pairs` with `connector_product_id = :id`, and `integrations` with `powered_by_product_id = :id` where the connector is neither endpoint (a Convention-A self-reference is a direct integration). Live only (`retired_at IS NULL`). `built_by_vendor_id` NULL or another vendor. Ordered by name case-insensitively (`compareText`), then id. The ask is the existing contest submit (`POST /api/vendor/integrations/:id/contests`) with `field: 'owner'` and `proposed_value` the caller's vendor id, under §11b.2's Sync Service authority.
+
 #### `GET /api/vendor/products/:id/connector-catalog`
 
-Stage 2.1 (AECI-1083, `STAGE_2_SPEC.md` §8.9(1), `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.16). The connector catalogue seat's own catalogue: the read behind the portal's Catalogue tab, whose edits go through the PATCH below. Zod in `packages/shared/src/api/vendor-connector-catalog.ts`, handler in `apps/api/src/routes/vendor-connector-catalog.ts`.
+Stage 2.1 (AECI-1083, `STAGE_2_SPEC.md` §8.9(1), `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.16). The connector catalogue seat's own catalogue: the read behind the portal's Catalogue tab, whose edits go through the PATCH below. Zod in `packages/shared/src/api/vendor-connector-catalog.ts`, handler in `apps/api/src/routes/vendor-connector-catalog.ts`. **Unchanged by AECI-2206:** it still answers for a `review`-managed catalogue. Since then the portal shows the tab only on a `vendor`-managed one, and only the tab's component calls this read, so the portal no longer reads a catalogue whose tab is hidden.
 
 | Gate | Success |
 |---|---|
@@ -10238,11 +11472,11 @@ Stage 2 (AECI-607, `STAGE_2_ATTESTATIONS_SPEC.md` §8.3). A product's vendor-dec
 | Method | Path | Gate | Success |
 |---|---|---|---|
 | `GET` | `/api/vendor/products/:id/versions` | ownership | `200 { versions }` |
-| `POST` | `/api/vendor/products/:id/versions` | ownership **+ `attestation.author`** | `201 { version }` |
-| `PATCH` | `/api/vendor/products/:id/versions/:versionId` | ownership **+ `attestation.author`** | `200 { version }` |
-| `DELETE` | `/api/vendor/products/:id/versions/:versionId` | ownership **+ `attestation.author`** | `204` (no body) |
+| `POST` | `/api/vendor/products/:id/versions` | ownership **+ `product.versions.edit`** | `201 { version }` |
+| `PATCH` | `/api/vendor/products/:id/versions/:versionId` | ownership **+ `product.versions.edit`** | `200 { version }` |
+| `DELETE` | `/api/vendor/products/:id/versions/:versionId` | ownership **+ `product.versions.edit`** | `204` (no body) |
 
-**Two gates, and the order is load-bearing.** Ownership is proven first and a miss is a **`404`** (the §6.14 non-disclosure rule); only then is the `attestation.author` capability checked (`requireProductCapability` since AECI-1355, over THIS product's live subscription; it was `requireCapability` over the vendor tier), and a miss there is a **`403 ENTITLEMENT_REQUIRED`** with `details: { capability: 'attestation.author', tier }`. Until AECI-623 this gate read the `vendors.verified` mirror and answered `403 FORBIDDEN`; the status is unchanged, the `code` is not. Reversed, a caller without active access probing another vendor's product would get a `403` — which still discloses nothing by itself, but the fixed order also keeps an active non-owner on the 404 path. **`GET` is not account-access-gated**: authoring requires active vendor access (`STAGE_2_ATTESTATIONS_SPEC.md` §1), so the dashboard renders a read-only tab and explains why rather than 403-ing a vendor out of its own data. The 403 copy points at the vendor-access flow and **never at ranking, placement, or search** — account access gates capability only.
+**Two gates, and the order is load-bearing.** Ownership is proven first and a miss is a **`404`** (the §6.14 non-disclosure rule); only then is the `product.versions.edit` capability checked (`requireProductCapability` since AECI-1355, over THIS product's live subscription; it was `requireCapability` over the vendor tier), and a miss there is a **`403 ENTITLEMENT_REQUIRED`** with `details: { capability: 'product.versions.edit', tier }`. The capability was `attestation.author` until AECI-2038 (2026-11-24) moved confirming data flows to every plan and kept versions on Managed under their own id. Until AECI-623 this gate read the `vendors.verified` mirror and answered `403 FORBIDDEN`; the status is unchanged, the `code` is not. Reversed, a caller without active access probing another vendor's product would get a `403` — which still discloses nothing by itself, but the fixed order also keeps an active non-owner on the 404 path. **`GET` is not account-access-gated**: authoring requires active vendor access (`STAGE_2_ATTESTATIONS_SPEC.md` §1), so the dashboard renders a read-only tab and explains why rather than 403-ing a vendor out of its own data. The 403 copy points at the vendor-access flow and **never at ranking, placement, or search** — account access gates capability only.
 
 `:versionId` must belong to `:id`; a mismatch is a `404`, so a version id cannot be probed across products.
 
@@ -10291,7 +11525,7 @@ Writes go through one `db.batch([...])` carrying the mutation and its `audit_log
 
 **Promote does not ingest versions** at launch; this surface is the only writer (`STAGE_2_ATTESTATIONS_SPEC.md` §8.3 / §11).
 
-Errors: `NOT_FOUND` (unknown product/version, a product owned by another vendor, or a version on a different product — all deliberately indistinguishable), `ENTITLEMENT_REQUIRED` (403 — owner, but the tier lacks `attestation.author`; was `FORBIDDEN` before AECI-623), `VALIDATION_FAILED` (empty body, a `label` already used on this product, a non-date stamp, an out-of-range `sort_key`), `MALFORMED_REQUEST`, `RATE_LIMITED` (429 — AECI-773 `write` burst cap on the three writes, `Retry-After: 60`; the sibling `GET` is not limited, because reads never are).
+Errors: `NOT_FOUND` (unknown product/version, a product owned by another vendor, or a version on a different product — all deliberately indistinguishable), `ENTITLEMENT_REQUIRED` (403 — owner, but the product's tier lacks `product.versions.edit`, `attestation.author` before AECI-2038; was `FORBIDDEN` before AECI-623), `VALIDATION_FAILED` (empty body, a `label` already used on this product, a non-date stamp, an out-of-range `sort_key`), `MALFORMED_REQUEST`, `RATE_LIMITED` (429 — AECI-773 `write` burst cap on the three writes, `Retry-After: 60`; the sibling `GET` is not limited, because reads never are).
 
 #### Attestations — `/api/vendor/integrations` + `/api/vendor/claims` + `/api/vendor/data-objects`
 
@@ -10451,7 +11685,7 @@ export const OwnedIntegrationSchema = z.object({
 
 **`data_object` is find-only.** The slug or alias resolves against the frozen, closed `taxonomy_data_objects` vocabulary (`docs/DATA_OBJECT_VOCABULARY.md`) — a vendor cannot mint a term any more than promote can. Unlike promote, which lands a miss in `skipped[]` because it is a batch job, an unmatched term here is a **`VALIDATION_FAILED` naming the field**. Both callers share one matcher (`apps/api/src/lib/data-object-vocabulary.ts`).
 
-**`GET /api/vendor/data-objects`** (AECI-606) serves that closed vocabulary to the dashboard, so the §6 picker offers the list rather than a text input and a vendor never submits a term the resolver will reject. Ordered by `display_order` then `slug`, **NULLs last** — the same ordering the claim lists use, so the picker's rows and the tab's lanes agree. Never paginated: a frozen 27-term list.
+**`GET /api/vendor/data-objects`** (AECI-606) serves that closed vocabulary to the dashboard, so the §6 picker offers the list rather than a text input and a vendor never submits a term the resolver will reject. Ordered by `display_order` then `slug`, **NULLs last** — the same ordering the claim lists use, so the picker's rows and the tab's lanes agree. Never paginated: a frozen 33-term list.
 
 It is the **one `/api/vendor/*` route with no `vendor_id` filter**, and that is a contract rather than an omission: `taxonomy_data_objects` is AECi-curated, has no `vendor_id` column and no vendor-owned rows, so the filter would be *vacuous*. Every caller gets a byte-identical body by construction, and a spec pins that sameness so a later "restore the missing scope filter" edit fails loudly instead of reading as a fix. `AUTH_AND_RLS.md` §4.4 carries the matching carve-out. It is not account-access-gated either — 403-ing the vocabulary would leave the read-only tab unable to label its own claims.
 
@@ -10469,7 +11703,7 @@ Writes go through one `db.batch([...])` carrying every mutation and its `audit_l
 
 **No Algolia reindex.** Claims do not feed the index; vendor edits reach search on the nightly watermark sync (`STAGE_2_SPEC.md` §8.3(5)). Dashboard copy must not promise "live in search".
 
-Errors: `NOT_FOUND` (unknown claim/integration, or one whose endpoints the caller does not own — deliberately indistinguishable; also a `DELETE` with nothing to retract), `ENTITLEMENT_REQUIRED` (403 — endpoint owner, but the caller's endpoint product lacks `attestation.author`; per product since the 2026-10-14 ruling, either endpoint for a caller owning both; `details: { capability, tier }` with the endpoint product's tier; copy points at activation and never at ranking, placement, or search. Was `FORBIDDEN` before AECI-623), `FORBIDDEN` (403 — a connector-powered edge on `POST` / `PUT`, AECI-705; checked before the capability, so no tier is promised to unlock it), `VALIDATION_FAILED` (unknown `data_object`, a duplicate claim identity, a version outside the caller's endpoint, a missing stance on `PUT`), `MALFORMED_REQUEST`, `RATE_LIMITED` (429 — AECI-773 `write` burst cap on `POST /api/vendor/claims` and the two attestation writes, `Retry-After: 60`; the two `GET`s are not limited, because reads never are). The attestation `PUT`/`DELETE` are the AECI-516 optimistic toggles, so a 429 needs no new UI — the client already applies locally and rolls back with a visible error.
+Errors: `NOT_FOUND` (unknown claim/integration, or one whose endpoints the caller does not own — deliberately indistinguishable; also a `DELETE` with nothing to retract), `ENTITLEMENT_REQUIRED` (403 — endpoint owner, but the caller's endpoint product lacks `attestation.author`. Since AECI-2038 (2026-11-24) every live tier holds it, Free included, so only a tier the build does not know is refused; per product since the 2026-10-14 ruling, either endpoint for a caller owning both; `details: { capability, tier }` with the endpoint product's tier; copy points at activation and never at ranking, placement, or search. Was `FORBIDDEN` before AECI-623), `FORBIDDEN` (403 — a connector-powered edge on `POST` / `PUT`, AECI-705; checked before the capability, so no tier is promised to unlock it), `VALIDATION_FAILED` (unknown `data_object`, a duplicate claim identity, a version outside the caller's endpoint, a missing stance on `PUT`), `MALFORMED_REQUEST`, `RATE_LIMITED` (429 — AECI-773 `write` burst cap on `POST /api/vendor/claims` and the two attestation writes, `Retry-After: 60`; the two `GET`s are not limited, because reads never are). The attestation `PUT`/`DELETE` are the AECI-516 optimistic toggles, so a 429 needs no new UI — the client already applies locally and rolls back with a visible error.
 
 **Deny needs a reason (AECI-1151, specified 2026-09-28).** A `PUT` with `asserted: false` whose `note` is missing, `null` or empty after trimming answers `400 ATTESTATION_NOTE_REQUIRED`, `field: 'note'` (§4). The rule is the shared pure function `attestationNoteProblem(asserted, note)`, called by the handler after the capability gate and the body parse, and by the portal before it sends. `UpsertVendorAttestationSchema` itself is unchanged, so a client that sends a note keeps working. Existing deny rows with no note still read as they are, and the author's next deny on that claim must carry one (`STAGE_2_ATTESTATIONS_SPEC.md` §5.2). **A note is private** to the other company and AEC Integrations (AECI-1139): `counterparty.note` here is the only vendor read that carries another company's note, and no public read carries any vendor note.
 
@@ -10558,6 +11792,87 @@ export const VendorClaimAddedNotificationSchema = z.object({
   The row never carries the note. `isAttestationNotification` must name `'claim_added'`, or the new rows would be read as attestation rows.
 
 ---
+
+#### 6.15a Owner flows on a Sync Service pair — `/api/vendor/owned-*` (AECI-2039)
+
+The owner (`built_by_vendor_id`) of a claimed row whose connector product is a Sync Service maintains its data flows, on either delivered table (`STAGE_2_ATTESTATIONS_SPEC.md` §14.10). Mounted `requireVendor()` → `rateLimit('write')`; a seat is the whole remaining gate, on any plan. Handlers: `routes/vendor-owner-flows.ts`. Shapes: `packages/shared/src/api/vendor-attestations.ts`.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /api/vendor/owned-integrations/:id/flows` | `AddOwnerFlowSchema`: `{ data_object, direction }`, strict. `direction` is framed against the row's `product_a` | `201` with a new claim (`origin = 'vendor'`, `created_by_vendor_id` = the owner) and its Yes. `200` when the flow already exists: it is confirmed instead |
+| `PUT /api/vendor/owned-flows/:claimId/answer` | `SetOwnerFlowAnswerSchema`: `{ asserted }` | `200`. `true` confirms, `false` removes the flow from public reads |
+| `DELETE /api/vendor/owned-flows/:claimId/answer` | none | `204`, also when there was no answer (then nothing is written). No portal caller since AECI-2213: a removed row comes back through the `POST`. Kept for API clients and tests |
+| `PATCH /api/vendor/owned-flows/:claimId` | `ChangeOwnerFlowSchema`: `{ direction }` | `200`. The old flow is answered No and the flow in the new direction confirmed, in one batch. The same direction is a no-op `200` |
+
+Every `200`/`201` is `OwnerFlowsResponseSchema`: `{ integration_id, flows: OwnedFlow[] }`, the row's flows after the write.
+
+**The history read (AECI-2213).** `GET /api/vendor/owned-integrations/:id/flows/history?data_object={slug}`, mounted `requireVendor()` only, with **no** `rateLimit()` (reads are never rate-limited). The gate is the one above with `{ read: true }`: it stops after the Sync Service step, so an unclaimed or retired row answers `200`. Refusals: `404`, `403 INTEGRATION_NOT_OWNER` / `409 INTEGRATION_OWNER_UNKNOWN`, `403 FORBIDDEN`, then `400 VALIDATION_FAILED` with `field: data_object` (missing or unknown). A known data type the row never carried answers `200` with no events. The answer is `OwnerFlowHistorySchema`: `{ data_object_slug, data_object_name, events }`, newest first. Each event is `{ at, kind, direction, previous_direction?, actor }`. `kind` is one of `listed` (an AECi seed), `added` (a vendor's claim; the Yes an add writes with it is folded in), `confirmed`, `removed`, `direction_changed` (a No and a Yes on two directions with the same write stamp, one event; `previous_direction` is the old one, and a claim that write created is not a separate `added`) and `cleared` (a retraction no answer superseded). `direction` is framed against the row's `product_a`. `actor` is `you` (the caller's vendor), `aeci`, or `other_company` (any other vendor, or a NULL vendor after a delete). It names companies, never people. Sources: every `claims` row on the anchor for that data object, every direction, and every `claim_owner_answers` row on them, retracted ones included, plus one `audit_log` read (`audit_log_entity_idx`) for two facts the rows do not keep. First, a claim with a `claim.converted` row (promote rule 4, `promote-claims.ts`) reads `listed` by `aeci`, whatever its `origin` is now; the conversion is not an event. Second, a `cleared` event's actor is whoever retracted: the `claim_owner_answer.retracted` row for that answer id, its `metadata.vendorId` mapped to `you` or `other_company`. A row with no vendor and an `admin`, `system` or `workflow` actor reads `aeci`. No row reads `other_company`. The answer's own `vendor_id` is who answered, which after an ownership change is not who cleared it. An accepted data flow report (§11e.4) lands as an owner answer, so it reads `confirmed` or `removed`.
+
+Refusals, in order: `404 NOT_FOUND` (unknown row, or one the caller neither owns nor has an endpoint on; on a `:claimId` route every 404 reads as the claim's, and a reach-anchored claim is a 404), `403 INTEGRATION_NOT_OWNER` or `409 INTEGRATION_OWNER_UNKNOWN` (an endpoint vendor that is not the owner), `403 FORBIDDEN` (the connector is not a Sync Service, or no connector delivers an `integrations` row), `409 INTEGRATION_NOT_CLAIMED`, `409 INTEGRATION_RETIRED`, then `400 VALIDATION_FAILED` (an unknown `data_object`, a bad body), `409 INTEGRATION_CHANGED_WHILE_SAVING` (the guarded row `UPDATE` matched nothing, re-asked through the gate first), `429 RATE_LIMITED`.
+
+**Read side.** `GET /api/vendor/integrations` adds `owned[].sync_service`, `owned[].flows_editable` and `owned[].flows` (`OwnedFlowSchema`: `id`, `data_object_slug`, `data_object_name`, `direction` framed against `product_a`, `agreement`, `origin`, `answer`: `'yes' | 'no' | null`, and since AECI-2213 `public`: whether the pair page shows the flow, `isClaimPubliclyBacked` on the claim's live attestations with the owner's vote appended, the pair read's own rule; `null` from an older API). The write responses carry the same `OwnedFlow`. The endpoint vendor's entries add `flows_maintained_by_owner`, and each claim `owner_answer`. On an entry whose row the caller OWNS and maintains the flows of (it also makes an endpoint, so the row is on this list and not in `owned`), `owner_flows` carries `{ product_a, product_b, editable, flows }`, framed exactly as `owned[]` is: directions against the row's endpoint A, not the entry's `context_product`. It is `null` on every other entry, and the portal answers through the routes above with it (follow-up, 2026-11-24). All are defaulted for deploy skew. `AgreementState` gains `owner_confirmed` on every wire that carries it (`VendorClaim`, `OwnedFlow`, `ProductPairClaim`, `ProductIntegrationItem.agreement`). The pair read's `attestations[]` never carries the owner's answer: `PairClaimAttestationSchema.source` is unchanged, and the badge names the mechanism's `built_by_vendor`.
+
+**Changed message (AECI-2039).** The AECI-705 `403 FORBIDDEN` on `POST /api/vendor/claims` and `PUT …/attestation` now reads "This integration is delivered through a connector, so neither product vendor can attest to it." Its second sentence was false on a claimed row. The contest route's "`{field}` can no longer be contested." lost "AEC Integrations keeps it up to date." for the same reason.
+
+#### 6.15b An endpoint vendor's rights on a Sync Service pair (AECI-2042)
+
+Contract: `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e. Schemas: `packages/shared/src/api/sync-service-pair-rights.ts`. A veto, withdraw and lift act on the pair KEY (connector, A, B): every row on it, in either table, leaves or returns together. `pair_public` on `VetoWriteResponse` is true when any row on the key is live after the write. `GET /api/vendor/vetoes` `received` lists vetoes on any key where the caller owns a row. Every write is `requireVendor()` (or `requireAdmin()`) → `rateLimit('write')` → the handler. The two vendor reads and the two admin reads are never rate-limited. `:id` on the `/integrations/:id/…` routes names a row in either table. Directions are the pair's canonical A/B frame (`a_to_b`, `b_to_a`, `both`) against `pair.product_a`.
+
+| Route | Body | Answer | Refusals |
+|---|---|---|---|
+| `POST /api/vendor/integrations/:id/veto` | `FileVetoSchema` `{ reason_code }`, one of `REMOVAL_REASON_CODES`: `not_supported`, `not_authorised`, `no_longer_work_with` (since AECI-2192; free text was `{ reason }` until then and is now a `400`, as is a dropped code) | `201 VetoWriteResponse { veto, pair_public }` | `404` (unknown id, or caller holds neither endpoint), `403 SYNC_SERVICE_RIGHT_NOT_AVAILABLE`, `403 SYNC_SERVICE_RIGHT_OWN_INTEGRATION`, `409 VETO_DUPLICATE`, `409 VETO_PAIR_CHANGED` (the gate failed at commit), `400` |
+| `POST /api/vendor/vetoes/:id/withdraw` | none | `200 VetoWriteResponse` | `404` (unknown, or another vendor's veto), `409 VETO_NOT_IN_FORCE` |
+| `GET /api/vendor/vetoes` | — | `200 VendorVetoesResponse { filed, received }`, newest change first, 100 per side. Since AECI-2192 `received` also lists removals on pairs whose connector product the caller holds | — |
+| `POST /api/vendor/vetoes/:id/objections` (AECI-2192) | `FileVetoObjectionSchema` `{ ground, explanation, source_url? }`: `ground` one of `OBJECTION_GROUNDS`, `explanation` 1 to 2,000, `source_url` https and required when `ground = 'reason_plainly_false'` | `201 VetoObjectionResponse { objection }` | `404` (unknown, or the caller neither owns a row on the key nor holds the connector), `409 VETO_NOT_IN_FORCE` (ended, or the gate failed at commit), `409 VETO_OBJECTION_DUPLICATE`, `400` |
+| `POST /api/vendor/integrations/:id/pair-contests` | `SubmitPairContestSchema`: `{ kind: 'existence', reason }` or `{ kind: 'data_flow', claim_id, reason, proposed_direction? }` | `201 PairContestResponse { contest }` | the veto route's gate refusals, `409 INTEGRATION_VETOED`, `409 INTEGRATION_RETIRED`, `400` (`claim_id` not on the row), `422 CONTEST_NO_CHANGE`, `409 PAIR_CONTEST_DUPLICATE`, on a data flow report `409 CONTEST_PROTEST_OPEN` (`details.contest_id`) and `409 CONTEST_COOLDOWN` (`details.until`, AECI-2110), `409 PAIR_CONTEST_CHANGED` (the gate failed at commit) |
+| `GET /api/vendor/pair-contests` | — | `200 VendorPairContestsResponse { submitted, received }` (received: owner-routed reports on the caller's pairs) | — |
+| `POST /api/vendor/pair-contests/:id/withdraw` | none | `200 PairContestResponse` | `404`, `409 PAIR_CONTEST_NOT_OPEN` |
+| `POST /api/vendor/pair-contests/:id/decision` | `DecidePairContestSchema` `{ decision, note? }` | `200 PairContestResponse` | `404` (not routed to the caller, or, since AECI-2558, the caller no longer owns the row or holds its claim, also when that changes before commit), `409 PAIR_CONTEST_NOT_OPEN`, `409 PAIR_CONTEST_CHANGED`, the owner flow gate's `403` / `409` |
+| `POST /api/vendor/pair-contests/:id/protest` | `FilePairProtestSchema` `{ reason, evidence_urls }`: reason 1 to 2,000, up to three absolute http(s) links (`evidence_urls` since AECI-2110) | `200 PairContestResponse` | `404`, `400`, `409 PAIR_PROTEST_NOT_ALLOWED` (`details.reason = 'contest_open'` while the submitter has another open report on the same flow, AECI-2110) |
+| `POST /api/vendor/pair-contests/:id/protest/withdraw` | none | `200 PairContestResponse` | `404`, `409 PAIR_PROTEST_NOT_OPEN` |
+| `POST /api/vendor/pair-contests/:id/protest/reply` (AECI-2110) | `ReplyPairProtestSchema` `{ reply, evidence_urls }`: reply 1 to 2,000, up to three links | `200 PairContestResponse` | `404` (not the snapshot owner, or no protest), `409 PROTEST_NOT_OPEN`, `409 PROTEST_REPLY_EXISTS`, `409 PROTEST_REPLY_CLOSED`, `400` |
+| `GET /api/admin/vetoes?in_force=true\|false` | — | `200 AdminVetoesResponse { data }` (adds `owner_name`, and `objection_answer_due`: `businessWindowEnd(objection.created_at, 5)` while the objection is open, else `null`), 200 rows | — |
+| `POST /api/admin/vetoes/:id/lift` | `AdminLiftVetoSchema` `{ end_reason, note }`, `end_reason` one of `REMOVAL_END_REASONS` (since AECI-2192) | `200 VetoWriteResponse` | `404`, `409 VETO_NOT_IN_FORCE`, `400` |
+| `PATCH /api/admin/veto-objections/:id` (AECI-2192) | `AdminDecideVetoObjectionSchema` `{ decision: 'accept' \| 'decline', note }` | `200 VetoObjectionResponse` | `404`, `409 VETO_OBJECTION_NOT_OPEN`, `400` |
+| `GET /api/admin/pair-contests?status=&protests=&retractions=` | — | `200 AdminPairContestsResponse { data: AdminPairContest[] }`, 200 rows. `retractions=true` (AECI-2170): the accepted existence reports whose pair key still has a live AECi-held row, one per key, earliest `retract_by` first, over the newest 200 accepted existence reports; it ignores `status` | — |
+| `PATCH /api/admin/pair-contests/:id` | `AdminDecidePairContestSchema` `{ decision, note?, source_url? }` | `200 AdminPairContestResponse { contest }` (AECI-2170: the admin shape, so the caller sees what the accept retired and what is left to retract) | `409 CONTEST_ROUTED_TO_OWNER`, `409 PAIR_CONTEST_NOT_OPEN`, `409 PAIR_CONTEST_CHANGED` (also: a row on the pair key changed before commit), `400` with `field: note` (accept without a note) or `field: sourceUrl` (existence accept without an https link) |
+| `PATCH /api/admin/pair-contests/:id/protest` | `AdminDecidePairProtestSchema` `{ decision: 'upheld' \| 'rejected', note }` | `200 AdminPairContestResponse` | `409 PAIR_PROTEST_NOT_OPEN` |
+
+`PairContest` carries `kind`, `pair` (`integration_id`, `anchor`, `name`, `connector`, `product_a`, `product_b`), `flow` (`claim_id`, `data_object_slug`, `data_object_name`, `current_direction`, `proposed_direction`) or `null`, `reason`, the submitter and owner ids and names, `routed_to`, `status`, `decision_note`, `decided_at`, `accept_mode` (`retired`, `already-retired`, `upstream-only`, `flow-removed`, `flow-redirected`), `protest`, `protest_closes_at`, `cooldown_until`, `created_at`, `updated_at`. No profile id is sent. Since AECI-2110 `protest` (`PairProtestSchema`) also carries `evidence_urls`, `reply_due_at`, `reply`, `reply_evidence_urls` and `replied_at`, each defaulted for deploy skew, and `cooldown_until` is set on the submitter's side only, while a rejected protest still bars a new report on the flow. `VendorPairRightNotification` gains the events `protest_replied` and `protest_withdrawn` and an optional `reply_due_at`. `VendorIntegration` on `GET /api/vendor/integrations` gains optional `sync_service_rights` (`SyncServiceRightsSchema`, flows in the pair frame) on a live connector-powered row a Sync Service delivers, for an endpoint vendor that is not its owner and does not hold the connector; absent reads as `null`.
+
+**`AdminPairContest` (AECI-2170)** is `PairContest` plus two admin-only fields. `key_rows` lists every row on an existence report's pair key, both tables (`PairKeyRowWireSchema`: `id`, `anchor`, `name`, `owner_vendor_id`, `owner_name`, `held: 'vendor' | 'aeci'`, `retired`), and is `null` on a data flow report or when the report's row is gone. `retract_by` is `businessWindowEnd(decided_at, 5)` on an accepted existence report whose key still has a live AECi-held row, else `null`. Vendor reads keep `PairContest`, so no vendor learns who owns another row on the key. `VendorIntegrationRetireNotification` gains `existence_report_id`: on the owner's row of an AECi retire that carried out an accepted existence report, that report's id; `null` otherwise, defaulted for deploy skew.
+
+**Changed wire (AECI-2042).** `EvidencedPairContestTarget` on `GET /api/vendor/products/:id/connectors` gains `sync_service_rights` (`SyncServiceRightsSchema`: `veto_id`, `open_reports`, `open_flow_claim_ids`, `flows`, `flows_decided_by_owner`), `null` on any other connector and for the owner, defaulted for deploy skew. `VendorNotification` gains the `pair_right` member (`VendorPairRightNotificationSchema`). `POST /api/vendor/sync-service-pairs` answers `409 INTEGRATION_VETOED` for a vetoed pair key. The owner and admin restores answer `409 INTEGRATION_VETOED` on a vetoed row.
+
+**Changed wire (AECI-2192, ruling 66).** `SyncServicePairVeto` gains `reason_code` (`null` on a removal filed before the fixed list, whose `reason` is the vendor's own words, and `unrecognised` on a stored code outside today's list, `RemovalReasonWireCodeSchema`), `end_reason` and `objection` (`VetoObjectionSchema`, the newest objection, or `null`). `VendorPairRightNotificationSchema` gains optional `reason_code` (the same wire values) and `end_reason`, and the event `objection_declined`. The vocabularies are zod-free in `packages/shared/src/api/sync-service-removal.ts`. The public `GET /api/integrations/:id` answers a removed `integrations` row with its two slugs only, as for a retired row. No public payload carries any of these fields.
+
+#### 6.15c AECi corrects one data flow on a Sync Service pair (AECI-2139)
+
+Contract: `STAGE_2_ATTESTATIONS_SPEC.md` §14.10. Schemas: `packages/shared/src/api/flow-corrections.ts`.
+Routes: `apps/api/src/routes/admin-flow-corrections.ts`. The two writes are `requireAdmin()` →
+`rateLimit('write')` → the handler. The two reads are `requireAdmin()` only. Directions are the
+row's own A/B frame (`claims.direction`).
+
+| Method and path | Body | Answer | Refusals, in order |
+|---|---|---|---|
+| `POST /api/admin/flows/:claimId/correction` | `AdminCorrectFlowSchema` `{ action: 'remove' \| 'redirect', direction?, sourceUrl, reason, internalNote? }`, strict. `direction` is required for a redirect and refused on a removal | `201 AdminFlowCorrectionResponse` | `400 VALIDATION_FAILED`, `404`, `403 FLOW_CORRECTION_NOT_AVAILABLE`, `409 INTEGRATION_NOT_CLAIMED`, `409 INTEGRATION_RETIRED`, `409 INTEGRATION_VETOED`, `409 FLOW_ALREADY_CORRECTED`, `422 FLOW_NO_CHANGE`, `409 FLOW_DIRECTION_REMOVED_BY_OWNER`, `409 INTEGRATION_CHANGED_WHILE_SAVING` (a race the gate no longer explains) |
+| `POST /api/admin/flow-corrections/:id/lift` | `AdminLiftFlowCorrectionSchema` `{ reason }` | `200 AdminFlowCorrectionResponse` | `400`, `404`, `409 FLOW_CORRECTION_LIFTED` |
+| `GET /api/admin/flows?integrationId=…` or `?pairId=…` | none | `200 AdminFlowsResponse`: the row, its endpoints, `blocked` (`not_sync_service`, `not_claimed`, `retired`, `vetoed` or `null`), and every flow with `public`, `agreement`, `owner_answer` and its live `correction` | `400` (not exactly one id), `404` |
+| `GET /api/admin/vendors/:id/flow-corrections` | none | `200 AdminFlowCorrectionsResponse`: live corrections on rows the vendor owns, newest first | `404` |
+
+`AdminFlowCorrection` carries `id`, `claim_id`, `replacement_claim_id`, `anchor_id`, `anchor`,
+`integration_name`, `data_object_slug`, `data_object_name`, `direction`, `replacement_direction`,
+`source_url`, `reason`, `internal_note`, `created_by`, `created_at` and the `retracted_*` trio.
+
+**Changed wire (AECI-2139), all additive.** `OwnedFlow.aeci_correction` (`{ reason, source_url,
+created_at }` or `null`, optional for skew). `VendorClaim.aeci_corrected` (optional boolean).
+`ProductPairMechanism.corrections` may hold `{ field: 'data_flow', date, source_url, cleared }`.
+`VendorAeciOverrideNotification` gains the events `flow_corrected` and `flow_correction_lifted`
+and the fields `data_object_name`, `source_url` and `flow_redirected`. The ownership record's
+`ownerFlows[]` gains `aeciCorrected: true` (`REVIEW_APP_PROMOTE_API.md` §4d).
+
+**The owner's routes (§6.15a)** answer `409 FLOW_CORRECTED_BY_AECI` on any write that touches a
+corrected claim, and write nothing. So does the owner's accept of a data flow report (§6.15b).
 
 #### Private row threads — `/api/vendor/claims/:claimId/thread` (AECI-1535)
 
@@ -10714,7 +12029,7 @@ Stage 2 (AECI-1008, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b). An endpoint vendor t
 
 **No capability gate.** This is the named exception to invariant 3 above.
 
-**Submit order: authority → owner → live → shape → owner field → value → duplicate.** Authority is an endpoint vendor, or (AECI-1225) the vendor named in `built_by_vendor_id`. Anyone else, or an unknown id, gets the same `404` before the body is read. The named owner of a claimed or vendor-created row gets `403 CONTEST_OWN_INTEGRATION`. Then the live check, then `400 VALIDATION_FAILED` for the body shape. A named owner sending any field other than `owner` gets `403 CONTEST_OWN_INTEGRATION`. Then `422 CONTEST_INVALID_VALUE` or `422 CONTEST_NO_CHANGE` for the value, and `409 CONTEST_DUPLICATE` for a second open contest on the same field.
+**Submit order: authority → owner → live → shape → owner field → value → duplicate.** Authority is an endpoint vendor, or (AECI-1225) the vendor named in `built_by_vendor_id`, or (AECI-2045) the vendor holding the row's connector product when that product is a Sync Service. That last one may send only `field: 'owner'` (else `403 CONTEST_CONNECTOR_OWNER_ONLY`) with its own vendor id as `proposed_value` (else `422 CONTEST_INVALID_VALUE`). Anyone else, or an unknown id, gets the same `404` before the body is read. The named owner of a claimed or vendor-created row gets `403 CONTEST_OWN_INTEGRATION`. Then the live check, then `400 VALIDATION_FAILED` for the body shape. A named owner sending any field other than `owner` gets `403 CONTEST_OWN_INTEGRATION`. Then `422 CONTEST_INVALID_VALUE` or `422 CONTEST_NO_CHANGE` for the value, and `409 CONTEST_DUPLICATE` for a second open contest on the same field.
 
 **The owner's "not ours" (AECI-1225, ruled 2026-10-05).** The vendor named in `built_by_vendor_id` may file an `owner` contest on its own row only when the row has `origin = 'aeci'` and `claimed_at IS NULL`. It routes to AECi like every `owner` contest. A named owner holding neither endpoint, such as a connector vendor, must send `context_product_id` absent or `null`, or the existing `400` applies. The submit batch carries `contestIntegrationStateSentinel`, which expects the row unclaimed and the caller as owner. If the row was claimed or re-pointed after the read, the answer is `409 CONTEST_INTEGRATION_CHANGED` and nothing is written. The audit row `integration.contest.submitted` carries `metadata.selfDisclaim: true`. There is no new route, error code or migration.
 
@@ -10882,7 +12197,7 @@ export const ClaimIntegrationResponseSchema = z.object({
 });
 ```
 
-**Order: row → ownership → state.** An unknown id, and a row whose endpoints the caller owns neither of (and which it does not own), are the same `404`. A vendor of either endpoint can already see the row, so it gets `403 INTEGRATION_NOT_OWNER` when another vendor owns it and `409 INTEGRATION_OWNER_UNKNOWN` when nobody is on file. The owner of a connector-powered row (`isConnectorPoweredEdge`, or any evidenced pair) claims it on any plan. It answered `403 INTEGRATION_CONNECTOR_POWERED` until AECI-1089, and `403 INTEGRATION_ENTITLEMENT_REQUIRED` without a live subscription until AECI-1663. An already-claimed row is `409 INTEGRATION_ALREADY_CLAIMED`.
+**Order: row → ownership → state.** An unknown id, and a row whose endpoints the caller owns neither of (and which it does not own), are the same `404`. A vendor of either endpoint can already see the row, so it gets `403 INTEGRATION_NOT_OWNER` when another vendor owns it and `409 INTEGRATION_OWNER_UNKNOWN` when nobody is on file. The owner of a connector-powered row (`isConnectorPoweredEdge`, or any evidenced pair) claims it on any plan. It answered `403 INTEGRATION_CONNECTOR_POWERED` until AECI-1089, and `403 INTEGRATION_ENTITLEMENT_REQUIRED` without a live subscription until AECI-1663. An already-claimed row is `409 INTEGRATION_ALREADY_CLAIMED`. Then, since AECI-2047, an `integrations` row typed `iPaaS` with no `powered_by_product_id` is `409 INTEGRATION_CONNECTOR_UNRESOLVED`: its connector is not recorded yet, and a claim would strand it in the wrong table (`REVIEW_APP_PROMOTE_API.md` §3.4a).
 
 **One batch.** The guarded `UPDATE … SET claimed_at, maintained_by = 'vendor', last_reviewed_at WHERE claimed_at IS NULL AND built_by_vendor_id = <caller>` on whichever table holds the row, a race sentinel right after it, an `integration.claimed` audit row (entity `integration` or `connector_evidenced_pair`; `metadata.source: 'vendor-portal'`, `reason: 'owner-claim'`, `maintenanceTransfer: true` only on the hand-changing claim, and `connectorPowered: true` with `anchor` only on the carve-out), and one `notification.sent` row (`metadata.kind: 'integration_claim'`) per vendor of either endpoint other than the owner. A lost race writes nothing and answers the refusal the re-read finds, or `409 INTEGRATION_CHANGED_WHILE_SAVING` when there is none (promote moved the row to the other table, say). After commit it purges `pair:{a}__{b}` and both `product:` tags, plus the connector's `product:` tag on a pair, and queues the pair re-crawl.
 
@@ -10939,7 +12254,7 @@ export const CreateVendorIntegrationResponseSchema = z.object({
 
 **One batch.** The INSERT (`origin = 'vendor'`, `built_by_vendor_id` = caller, `claimed_at` = now, `maintained_by = 'vendor'`, `last_reviewed_at` = now, id minted app-side), an `integration.created` audit row (`metadata.source: 'vendor-portal'`, `reason: 'vendor-create'`), one `notification.sent` row (`metadata.kind: 'integration_create'`) per vendor of either endpoint other than the caller, and both endpoints' `products.integration_count` recomputed over the row as the batch leaves it.
 
-**After commit:** a by-id Algolia sync of the integration, both products and the caller's vendor record behind `dispatchHook` (failures logged as `aeci.api.vendor.create_algolia_sync_failed`); purge `pair:{a}__{b}`, both `product:` tags, `vendor:{callerSlug}`, `index:products` and `taxonomy` through the queue and mark the sitemap dirty (AECI-1505); queue the pair and both product URLs through the IndexNow buffer and the GSC re-crawl queue, only when the caller's vendor holds a live subscription (AECI-1186; a Free seat's create queues nothing).
+**After commit:** a by-id Algolia sync of the integration, both products, the caller's vendor record and every vendor of either product (the vendor count is reach, AECI-1897) behind `dispatchHook` (failures logged as `aeci.api.vendor.create_algolia_sync_failed`); purge `pair:{a}__{b}`, both `product:` tags, `vendor:{callerSlug}`, `index:products` and `taxonomy` through the queue and mark the sitemap dirty (AECI-1505); queue the pair and both product URLs through the IndexNow buffer and the GSC re-crawl queue, only when the caller's vendor holds a live subscription (AECI-1186; a Free seat's create queues nothing).
 
 **The notification** reads on `GET /api/vendor/notifications` as `{ kind: 'integration_create', id, integration_id, integration_name, owner_name, pair_path, created_at }`.
 
@@ -10974,6 +12289,265 @@ export const PossibleDuplicatesResponseSchema = z.object({
 **The list is the create's.** The same strong-match query, oldest first, with the caller as owner and no connector. So a create run straight after returns the same `possible_duplicates`, unless a row landed in between.
 
 **Nothing else.** No audit row, no purge, no cache tag. The response is `private, no-store`. It exposes nothing new: every match sits on the caller's own product, so `GET /api/vendor/integrations` already lists it.
+
+#### Move pre-check — `GET /api/vendor/integrations/:id/move-check`
+
+AECI-2447 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.3, §4.9.4, §4.9.6). The status check of a move, read before the move. The wizard calls it with no products for step 1, then with the side to change and the new product. Zod in `packages/shared/src/api/integration-move.ts`, handler in `apps/api/src/routes/vendor-integration-move-check.ts`, the status check in `apps/api/src/lib/integration-move.ts` (`checkIntegrationMove`). The move write (AECI-2448) and the AECi move (AECI-2452) call the same function.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `GET` | `/api/vendor/integrations/:id/move-check?from_product_id=&to_product_id=` | seat; the owner, or a vendor holding an endpoint | `200 { lane, reason, status, outcome }` |
+
+**No rate limit.** It is a read (`waf-rate-limits.md` §6). No capability gate: a seat is the whole gate, as for the move.
+
+```typescript
+export const IntegrationMoveCheckQuerySchema = z
+  .object({
+    from_product_id: z.string().uuid().optional(),   // the endpoint to change
+    to_product_id: z.string().uuid().optional(),     // the new product
+  })
+  .strict()                                          // an unknown key is a 400
+  .refine(bothOrNeither);                            // one without the other: 400
+
+export const IntegrationMoveCheckResponseSchema = z.object({
+  lane: z.union([1, 2, 3, 4, 5]).nullable(),         // null when no move is named
+  reason: IntegrationMoveReasonSchema.nullable(),    // null on lane 1 and with no move
+  status: IntegrationMoveStatusSchema,               // §4.9.3
+  outcome: z.object({ kept, cleared, rekeyed }).nullable(),   // §4.9.5; null with no move
+});
+```
+
+**`reason`.** `retired`, `vetoed`, `destination_vetoed`, `duplicate` (lane 5), `connector_delivered`, `not_owner` (lane 4), `company_change` (lane 3), `items_cleared` (lane 2). Lane 1 has none. The table runs in §4.9.4's order and the first match decides.
+
+**`status`.** The row's facts are always present: `anchor` (`integration` or `evidenced_pair`), `delivery` (`direct`, `sync_service` or `other_connector`), `caller_role` (`owner` or `endpoint`), `products.a` and `products.b`, `connector`, `owner`, `claimed`, `claim_and_move`, `retired`, `vetoed`, `data_flows`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads` and `promote_writable`. The move's facts are `null` when no move is named: `from_product_id`, `to_product_id`, `to_product`, `same_company`, `in_family`, `changed_side_links`, `duplicates`, `destination_vetoed`, `frame_reversed` and `module_through`. Each duplicate is `{ id, anchor, claimed, retired, retired_by }`. `module_through` (AECI-2453, §4.9.5) is `{ module, platform }` on a move from a module to its own platform when the row has a data flow of a type the module holds and the platform does not, and the unchanged product is not itself on that platform. The module's page can then still list the row in its "Through {platform}" group. It is `null` on every other move, and defaults to `null` for deploy skew. AECI-2481 (§4.9.15) adds two row facts, each defaulted for deploy skew: `name`, the row's current name or `null`, and `name_locked`, `true` when AECi locked the row's `name` (an active `field_overrides` lock, §11d.5). The wizard reads them for the name field.
+
+**`outcome`.** Three lists of `{ item, count }`. `item` is one of `record`, `data_flows`, `owner_confirmations`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads`, `unchanged_side_links`, `changed_side_links`, `hides_and_locks` and `pair_address`. `count` is `null` for an item that is not counted. An item with nothing in it is left out. `pair_address` is always in `rekeyed`: the old pair page sends readers to the new one.
+
+**Order of refusals.**
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed id, an unknown key, or one product without the other |
+| `NOT_FOUND` | 404 | An unknown id, or a row the caller neither owns nor holds an endpoint of. One answer for both |
+| `NOT_FOUND` | 404 | A `from_product_id` that is not an endpoint of the row |
+| `VALIDATION_FAILED` | 400 | A `to_product_id` equal to either endpoint or to the connector |
+| `NOT_FOUND` | 404 | A `to_product_id` that is not a promoted, visible product. On a direct row, an endpoint owner that changes its own side to a product it does not hold (§4.9.2) gets the same answer |
+
+**How the facts are read.** The row is found in `integrations` first, then in `connector_evidenced_pairs`. `same_company` is true when every vendor holding the old product also holds the new one. The leaving company is every vendor holding the old product and not the new one, less the owner. `in_family` reads `product_extensions` rows of kind `module`. `duplicates` is `findPossibleDuplicates` on a direct row's new pair, with the row's owner, less this row. On a Sync Service row it is `findSyncServicePairBlock` on the new pair key, and a removal in force on that key sets `destination_vetoed` instead. `other_confirmations` counts live vendor attestations not by the owner, and is always `0` on a connector-delivered row. `frame_reversed` is true only on a pair whose new product sorts past the unchanged one.
+
+**Nothing else.** No audit row, no purge, no cache tag. The response is `private, no-store`. Every count is of records on a row the caller already lists.
+
+#### Move — `POST /api/vendor/integrations/:id/move`
+
+AECI-2448 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.5, §4.9.7). The owner moves its integration to another product, on either table. Zod in `packages/shared/src/api/integration-move.ts`, handler in `apps/api/src/routes/vendor-integration-move.ts`, the batch in `apps/api/src/lib/integration-move-write.ts` (`buildMoveBatch`, shared with the AECi move of §4.9.9). The handler runs `checkIntegrationMove`, the function the pre-check above calls.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `POST` | `/api/vendor/integrations/:id/move` | seat, `rateLimit('write')`; the owner on file | `200 { integration, outcome }` |
+
+```typescript
+export const MoveIntegrationSchema = z
+  .object({
+    from_product_id: z.string().uuid(),              // the endpoint to change
+    to_product_id: z.string().uuid(),                // the new product
+    expected_lane: z.union([z.literal(1), z.literal(2)]),   // the lane the wizard showed
+    name: MoveIntegrationNameSchema,                 // AECI-2481: optional new name, below
+  })
+  .strict();                                         // an unknown key is a 400
+
+export const MoveIntegrationResponseSchema = z.object({
+  integration: z.object({
+    id, anchor, lane,                                // lane 1 or 2
+    from_product_id, to_product_id,
+    products: z.object({ a, b }),                    // the endpoints after the move
+    frame_reversed: z.boolean(),                     // a pair whose A and B swapped
+    claimed_now: z.boolean(),                        // "Claim and move" claimed it first
+    claimed_at, maintained_by: 'vendor', last_reviewed_at, updated_at,
+    pair_path, previous_pair_path,                   // the old one now answers 301
+  }),
+  outcome: IntegrationMoveOutcomeSchema,             // the pre-check's three lists
+});
+```
+
+**Refusals, in order.** Every lane refusal carries the new status check, the pre-check's `200` body, in `error.details`, so the wizard re-renders its outcome step. Nothing is written for any of them.
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed body or id, or an unknown key. Then the pre-check's `400` |
+| `NOT_FOUND` | 404 | The pre-check's `404`s. Also an unchanged endpoint of a Sync Service row that is no longer listed, as the create answers |
+| `INTEGRATION_RETIRED` | 409 | Lane 5, `retired` |
+| `INTEGRATION_VETOED` | 409 | Lane 5, `vetoed` or `destination_vetoed`. `details.reason` says which |
+| `INTEGRATION_MOVE_DUPLICATE` | 409 | Lane 5, `duplicate`. `details.status.duplicates` names the matches |
+| `INTEGRATION_CONNECTOR_POWERED` | 403 | Lane 4, `connector_delivered`. Also a Sync Service row whose owner no longer holds the connector as a listed Sync Service: the read says lane 1 there, so `details.lane` is `1` |
+| `INTEGRATION_NOT_OWNER` | 403 | Lane 4, `not_owner` |
+| `INTEGRATION_MOVE_NEEDS_AECI` | 409 | Lane 3, `company_change` |
+| `INTEGRATION_MOVE_OUTCOME_CHANGED` | 409 | The check says lane 2 and the body said 1. A lane 1 result when the body said 2 moves |
+| `INTEGRATION_CONNECTOR_UNRESOLVED` | 409 | "Claim and move" on a row the claim refuses for an unrecorded connector |
+| `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | The move swaps a pair's A and B, and one data object holds both one-way flows and a two-way one. No direction is free to rotate through (below) |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check still allows the move. `details` carries it |
+| `INTEGRATION_INVALID_VALUE` | 422 | AECI-2481: `name` is empty after trimming. A name cannot be cleared. `field: 'name'`. Asked after the lane refusals |
+| `FIELD_LOCKED_BY_AECI` | 409 | AECI-2481: `name` differs from the current name and AECi locked the name, at the read or between the read and the batch. `details.fields` is `['name']` |
+
+**Rename in the move (AECI-2481, §4.9.15).** `name` is `MoveIntegrationNameSchema`, the owner edit's field (`integrationEditFieldSchema('name')`): trimmed, at most the edit's cap, and `''` read as `null`. The route applies the owner edit's rule (`integrationEditValueProblem`), so `null` is `422`. A name equal to the current one is a no-op, and no lock is asked. A changed name is written on the moved row in the guarded UPDATE, which is then also keyed on the name as read, after `fieldsUnlockedSentinel` for `name`. The `integration.endpoint_moved` row adds `metadata.name = { from, to }`. Every notice in the batch quotes the new name, the claim notices of "Claim and move" included. The owner's rename ends an AECi hide on the name, with the edit's `field_hide_cleared` row (`clearKind: 'vendor_edit'`). No field lock is written. The post-commit search sync and purge already cover the row.
+
+**One batch.** On an unclaimed row whose owner on file is the caller, the claim's own statements come first (`planOwnerClaim`, the claim route's batch). Then, in order: snapshot sentinels (the open contests, open reports, other vendors' live confirmations when they would be cleared, and on a reversed frame every claim and vendor slot are still the ones read); the destination sentinel; the guarded UPDATE and `ownerWriteSentinel`; the frame reversal; the `integration_endpoint_moves` row; the `integration.endpoint_moved` audit row; the retractions; the link re-key or delete; on a Sync Service row with a change of company the leaving company's contest and report closes; one `notification.sent` row per vendor of the three products, less the owner, `metadata.kind: 'integration_move'`; then `integration_count` for the product left and the product joined, and the taxonomy counts. The destination sentinel runs before the UPDATE, because after it the moved row sits on the new key and would match itself. A direct row's is "no strong match on the new pair". A Sync Service row's are the create's three (`syncServicePairCreateSentinels`).
+
+**The guarded UPDATE.** Keyed on the owner, `claimed_at IS NOT NULL`, `retired_at IS NULL`, `vetoed_at IS NULL`, both endpoints and the connector as read, and on a reversed frame the direction as read. It writes §13.9's maintenance transfer, `vendor_edited_at` and `updated_at`. On a pair it writes `product_a_id < product_b_id`.
+
+**A reversed frame.** Only on a pair. The row's `direction`, each claim's direction, each vendor slot, each open `direction` contest's two values and each open report's two directions are reversed. Every claim keeps its id on its real flow, so owner answers, corrections, reports and threads keyed by `claim_id` stay right. A data object with both one-way claims rotates them through `both`, because `claims_identity_key` is checked row by row. When it also has a `both` claim, no value is free, and the move is refused with `INTEGRATION_MOVE_FRAME_CONFLICT`. Each change writes `claim.reframed`, `attestation.reframed`, `integration.contest.reframed` or `integration.pair_contest.reframed`, with `metadata.cause = 'integration_moved'`.
+
+**The audit row.** `integration.endpoint_moved`, entity `integration` or `connector_evidenced_pair`, the seat as actor. `before_state` and `after_state` carry `productIds` and `productSlugs`, each sorted. `metadata` has `source: 'vendor-portal'`, `vendorId`, `lane`, `fromProductId`, `toProductId`, `sameCompany`, `inFamily`, `frameReversed`, `confirmationsReset`, and `claimAndMove`, `connectorPowered` and `anchor` when they apply.
+
+**The notice.** `metadata` names the recipient's `role` (`left`, `joined` or `unchanged`), `fromProduct`, `toProduct`, `unchangedProduct`, and `kept`, `cleared` and `rekeyed` counts of that vendor's own confirmations, contests, reports and links. A closed field contest also sends the contest's `closed_by_move` notice, with `metadata.cause = 'integration_moved'`. A closed report has no notice of its own: the move notice counts it.
+
+**In the feed (AECI-2453).** `GET /api/vendor/notifications` maps each move notice to `VendorIntegrationMoveNotificationSchema` (`packages/shared/src/api/integration-move.ts`): `kind: 'integration_move'`, `id`, `integration_id`, `integration_name`, `owner_name`, `role`, `from_product`, `to_product`, `unchanged_product`, `cleared` (`{ confirmations, contests, reports, links }`), `by_aeci` (`metadata.source === 'admin'`) and `pair_path`. A row whose metadata does not parse is skipped. The contest notice carries `cause: 'integration_moved'` on a `closed_by_move` the move closed.
+
+**After commit.** The by-id Algolia sync of the row, the three products, the connector and the owner, behind `dispatchHook`. Purge both `pair:` tags, `product:` for the three products, the connector on a delivered row and each module's platform and siblings (`extensionHostSlugs`), `vendor:{owner}`, `index:products`, `taxonomy` and `sitemap` (which marks the sitemap dirty). Both pair URLs and the product URLs are queued for re-crawl when `vendorRecrawlEnabled`. The ownership record is re-sent, reason `vendor_edit`, for every owned vendor of the new pair, the owner's `deliveredPairs[]` included, and every owned vendor of the product left.
+
+#### Move request — `POST /api/vendor/integrations/:id/move-requests`, `POST /api/vendor/move-requests/:id/withdraw`, `GET /api/vendor/move-requests`
+
+AECI-2449 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8). The request to AECi for a move the caller cannot make itself. Zod in `packages/shared/src/api/integration-move-requests.ts`, handlers in `apps/api/src/routes/vendor-integration-move-requests.ts`, statements in `apps/api/src/lib/integration-move-requests.ts`, table `DATABASE_SCHEMA.md` §8.1f. AECI-2452 decides requests.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `POST` | `/api/vendor/integrations/:id/move-requests` | seat, `rateLimit('write')` | `201 { request }` |
+| `POST` | `/api/vendor/move-requests/:id/withdraw` | seat, `rateLimit('write')`, the caller's own request | `200 { request }` |
+| `GET` | `/api/vendor/move-requests` | seat, never rate-limited | `200 { requests }`, newest first, at most 100 |
+
+```typescript
+export const CreateIntegrationMoveRequestSchema = z
+  .object({
+    from_product_id: z.string().uuid(),
+    to_product_id: z.string().uuid(),
+    note: z.string().trim().max(2000).optional(), // blank is dropped
+  })
+  .strict();
+```
+
+`:id` is the row id or the pair anchor, as on the move. `reason_code` is never in the body. It comes from the status check: lane 3 is `company_change`, lane 4 is `not_owner` or `connector_delivered`.
+
+**Refusals, in order.** Nothing is written for any of them.
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed body or id, or an unknown key such as `reason_code`. Then the pre-check's `400` |
+| `NOT_FOUND` | 404 | The pre-check's `404`s |
+| `INTEGRATION_RETIRED`, `INTEGRATION_VETOED`, `INTEGRATION_MOVE_DUPLICATE` | 409 | Lane 5, with the move's own code |
+| `INTEGRATION_MOVE_NOT_NEEDED` | 409 | Lane 1 or 2: the caller can make the move. `details` is the status check. A Sync Service owner that no longer lists its connector as a Sync Service is accepted as `connector_delivered`, because the move refuses it with `INTEGRATION_CONNECTOR_POWERED` |
+| `INTEGRATION_MOVE_REQUEST_EXISTS` | 409 | The vendor already has an open request on the row. `details.request_id` names it |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check still allows the request |
+
+**One batch.** The `correction_request` workflow instance, the insert, a sentinel that the row still exists and is neither retired nor vetoed, the `open` transition, the `integration.move_request.submitted` audit row (`after_state.has_note`, never the note), and on a `not_owner` request on a claimed row one `notification.sent` row to the owner (`portal-move-request-submitted`). The notice names the two products and the asking company, never the note.
+
+**Withdraw.** Another vendor's request or an unknown id is `404`. A request that is not `open` is `409 INTEGRATION_MOVE_REQUEST_NOT_OPEN`. One batch: the guarded UPDATE `WHERE status = 'open'`, its `changes()` sentinel, the `cancelled` transition and the `integration.move_request.withdrawn` audit row. No notice.
+
+**A retire closes open requests.** The vendor retire, the pair retire and the AECi retire set each open request on the row to `closed` in the retire batch, with `integration.move_request.closed` and the `cancelled` transition.
+
+**After commit.** The audit forward. A submit also sends the `contest-submitted-alert` email to `SUPPORT_EMAIL`, as an AECi-routed contest does (§11b.8). Nothing public changes, so neither write purges a tag.
+
+**In the feed.** `GET /api/vendor/notifications` maps the notices to `VendorIntegrationMoveRequestNotificationSchema`: `kind: 'integration_move_request'`, `event` (`submitted`, `moved` or `declined`), `request_id`, `integration_id`, `integration_name`, `from_product`, `to_product`, `requester_name` (on `submitted` only), `reason` (on `declined` only) and `pair_path`. The `moved` and `declined` notices are registered here and sent by AECI-2452.
+
+**The list.** Each `VendorIntegrationMoveRequestSchema` carries `id`, `integration_id`, `anchor`, `integration_name`, `from_product`, `to_product`, `unchanged_product`, `reason_code`, `note`, `status`, `decision_reason`, `decided_at`, `pair_path`, `created_at` and `updated_at`.
+
+#### The AECi move and the move request queue — `/api/admin/integrations/:id/move-check`, `/api/admin/integrations/:id/move`, `/api/admin/move-requests`
+
+AECI-2452 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9, `ADMIN_PANEL_SPEC.md` §5.17c). Zod in `packages/shared/src/api/admin-integration-move.ts`, handlers in `apps/api/src/routes/admin-integration-move.ts`. The batch is the owner move's `buildMoveBatch` (`apps/api/src/lib/integration-move-write.ts`) with `aeci: true`.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `GET` | `/api/admin/integrations/:id/move-check?from_product_id=&to_product_id=` | `requireAdmin`, never rate-limited | `200 { lane, reason, status, outcome }`, the vendor pre-check's shape with `caller_role: 'aeci'`, `cache-control: private, no-store` |
+| `POST` | `/api/admin/integrations/:id/move` | `requireAdmin`, then `rateLimit('write')` | `200 { integration, outcome }` |
+| `GET` | `/api/admin/move-requests?status=&page=&perPage=` | `requireAdmin`, never rate-limited | `200 { data, page, perPage, total }`, newest first, `id` breaking a tie |
+| `PATCH` | `/api/admin/move-requests/:id` | `requireAdmin`, then `rateLimit('write')` | `200 { request, lane }` |
+
+```typescript
+export const AdminMoveIntegrationSchema = z
+  .object({
+    from_product_id: z.string().uuid(),
+    to_product_id: z.string().uuid(),
+    reason: AdminReasonSchema,             // 1 to 1,000, trimmed; the owner reads it
+    internalNote: AdminInternalNoteSchema, // optional; never shown to a vendor
+    name: MoveIntegrationNameSchema,       // AECI-2481: optional new name, as on the owner move
+  })
+  .strict();
+
+export const DecideMoveRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('move'), reason: AdminReasonSchema, internalNote: AdminInternalNoteSchema, name: MoveIntegrationNameSchema }).strict(),
+  z.object({ action: z.literal('decline'), reason: AdminReasonSchema, internalNote: AdminInternalNoteSchema }).strict(),
+]);
+```
+
+There is no `expected_lane`: the console confirms through its danger form, and the route moves in the lane the status check gives at commit. `integration` carries `id`, `anchor`, `lane`, `from_product_id`, `to_product_id`, `products { a, b }`, `frame_reversed`, `same_company`, `updated_at`, `pair_path`, `previous_pair_path` and `closed_thread_ids`.
+
+**Refusals of the move, in order.** Nothing is written for any of them. Each carries the new status check in `details`.
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed body, a blank reason, or an unknown key |
+| `NOT_FOUND` | 404 | The pre-check's `404`s. On a Sync Service row, a new endpoint that is not listed |
+| `INTEGRATION_MOVE_PROMOTE_WRITABLE` | 409 | Promote still writes the row: unclaimed, `origin = 'aeci'`, not removed, and either no endpoint company owns its record or it is a Sync Service pair. The message names the review app |
+| `INTEGRATION_CONNECTOR_POWERED` | 403 | A connector that is not a Sync Service delivers the row, or its owner no longer lists the Sync Service |
+| `INTEGRATION_RETIRED`, `INTEGRATION_VETOED`, `INTEGRATION_MOVE_DUPLICATE` | 409 | The owner move's lane 5 stops |
+| `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | As on the owner move |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check finds no refusal |
+| `INTEGRATION_INVALID_VALUE` | 422 | AECI-2481: an empty `name` |
+| `FIELD_LOCKED_BY_AECI` | 409 | AECI-2481: a changed `name` on a row whose name AECi locked. Lift the lock first. The same on a request's "Move it" |
+
+**Rename (AECI-2481).** `name` on either write follows the owner move's rule above: written in the same batch, `metadata.name = { from, to }` on the `integration.endpoint_moved` row, and the new name in the owner's override notice, the generic notices and the requester's decision notice. An AECi rename sets no field lock.
+
+`not_owner` and `company_change` never stop the AECi move. On a change of company the batch also withdraws the leaving company's open contests on a direct row, and closes each open thread with it (`claim_removed`, `claim_id` null, `anchor_snapshot.cause = 'integration_moved'`, a `thread.closed` audit row and a notice to both companies with `metadata.cause`).
+
+**Audit and notices.** The `integration.endpoint_moved` row has the admin as actor and `metadata.source = 'admin'`, `reason`, `reasonVisibility = 'vendor'`, `internalNote` when given, and `ownerVendorId`. The owner gets `portal-integration-moved-by-aeci` (`kind: 'aeci_override'`, `event: 'integration_moved'`) with the reason. Every other vendor of the three products gets the generic `integration_move` notice, without it. After commit: the Algolia sync, the purge of both pairs, every product, the connector, the family and `vendor:{owner}`, the re-crawl, and the ownership record re-sent with reason `admin_edit`.
+
+**The queue.** Each row is `VendorIntegrationMoveRequestSchema` plus `vendor` (the asking company), `owner`, `connector`, `stale_reason` (`row_gone`, `endpoint_changed` or `null`) and `name_locked` (AECI-2481: AECi locked the row's name; `false` when the row is gone; defaulted for deploy skew). `integration_name` is the row's current name. A request is stale when its row is gone, the product to change is no longer on the row, the new one already is, or an `integration_endpoint_moves` row for the row is newer than the request.
+
+**Deciding.** In order: an unknown id is `404`. A request that is not `open` is `409 INTEGRATION_MOVE_REQUEST_NOT_OPEN`. A `move` on a stale request is `409 INTEGRATION_MOVE_REQUEST_STALE` with `details.stale_reason`. A `move` then runs the refusals above. One batch: the move's statements, the guarded request UPDATE to `moved` or `declined` with `decision_reason`, `decided_by` and `decided_at`, its sentinel, the workflow transition, the `integration.move_request.moved` or `.declined` audit row, and the requester's `portal-move-request-moved` or `portal-move-request-declined` notice. The decline's notice carries the reason. The internal note is on the move's `integration.endpoint_moved` row, or on the decline's audit row, never on the transition or a notice. A decline changes nothing public, so it purges nothing.
+
+#### A Sync Service adds its own pair — `POST /api/vendor/sync-service-pairs`
+
+AECI-2040 (rulings 7 and 11 on AECI-2035, 2026-11-24; `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.7). A sibling of the vendor create above, which keeps its contract: its `.strict()` body still refuses a connector. Zod in `packages/shared/src/api/sync-service-pair-create.ts`, handler in `apps/api/src/routes/vendor-sync-service-pair-create.ts`, refusals and sentinels in `apps/api/src/lib/sync-service-pair-create.ts`, the twin guard in `apps/api/src/lib/integration-twins.ts` (`findSyncServicePairBlock`).
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `POST` | `/api/vendor/sync-service-pairs` | seat, `rateLimit('write')`, `connector_product_id` a listed Sync Service the caller holds | `201 { pair }` |
+
+```typescript
+export const CreateSyncServicePairSchema = z
+  .object({
+    connector_product_id: z.string().uuid(),    // the caller's Sync Service
+    product_id: z.string().uuid(),              // any listed product; frames `direction`
+    counterpart_product_id: z.string().uuid(),  // any listed product
+    // The nine fields an owner edits on `connector_evidenced_pairs` (no
+    // `mechanism_kind`: the table has none). `name` and `direction` are required.
+    name, mechanism_name, direction, description, listing_url, docs_url,
+    pricing_model, maturity, pricing_url,
+  })
+  .strict();   // `mechanism_kind`, `origin`, `built_by_vendor_id`, … is a 400.
+               // Equal endpoints, or an endpoint equal to the connector, is a 400.
+
+export const CreateSyncServicePairResponseSchema = z.object({
+  pair: z.object({
+    id, connector_product_id,
+    product_a_id, product_b_id,      // canonical: product_a_id < product_b_id
+    origin: z.literal('vendor'),
+    owner_vendor_id,                 // the caller
+    claimed_at,                      // set: promote never writes this row
+    maintained_by: z.literal('vendor'),
+    last_reviewed_at, created_at, updated_at,
+  }),
+});
+```
+
+| Refusal | Status | When |
+|---|---|---|
+| `NOT_FOUND` | 404 | The connector is not the caller's, hidden, not promoted or missing. Or an endpoint is hidden, not promoted or missing. One answer for each, so the catalog cannot be probed |
+| `CONNECTOR_NOT_SYNC_SERVICE` | 422 | The connector is the caller's but not a Sync Service |
+| `INTEGRATION_INVALID_VALUE` | 422 | A value wrong for its field (`integrationEditValueProblem`) |
+| `INTEGRATION_ALREADY_ON_RECORD` | 409 | The pair is on record through this connector, in either table, live or retired |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A commit-time sentinel fired and the re-read finds no refusal to give |
+| `VENDOR_SUSPENDED`, `LEGAL_ACCEPTANCE_REQUIRED` | 403 | The guard's own refusals, as on every vendor write |
+
+**One batch:** three sentinels (the connector is still the caller's listed Sync Service, both endpoints are still listed, nothing blocks the pair), the INSERT, the `integration.created` audit row (entity `connector_evidenced_pair`, `metadata.reason: 'sync-service-create'`), one `notification.sent` row (`kind: 'integration_create'`, registry id `portal-sync-service-pair-create`) per vendor of either endpoint except the caller, and three count recomputes (both endpoints and the connector). After commit: by-id Algolia sync, purge `pair:{a}__{b}`, both endpoint `product:` tags, the connector's `product:` tag, `vendor:{caller}`, `index:products`, `taxonomy` and `sitemap`, queue the pair re-crawl, and re-send the ownership record.
 
 #### Product requests — `POST` + `GET /api/vendor/product-requests`
 
@@ -11043,7 +12617,7 @@ A version is in force from 12:00 UTC of its effective day (`LEGAL_AGREEMENT_EFFE
 every seat. `required`: Vendor Terms only, the company holds no acceptance of a final version
 at or after the oldest in force; the item names the newest in force. `optional`: a covered
 company and the newest published version with `requires_acceptance`, for owner seats; the
-Managed plan agreement only with a live monthly card subscription. Owner seats get the
+Managed Plan Agreement only with a live monthly card subscription. Owner seats get the
 `required` item first, then any `optional` ones. Member seats get only the `required` item.
 
 The POST checks, in order: the owner seat (`403 FORBIDDEN`), the body (`400`), the item must
@@ -11116,9 +12690,9 @@ export const RetireIntegrationResponseSchema = z.object({
 
 **Order: row → ownership → claimed → state.** The row is looked up in `integrations`, then in `connector_evidenced_pairs` (AECI-1091). The ownership answers are the claim route's (`404`, `403 INTEGRATION_NOT_OWNER`, `409 INTEGRATION_OWNER_UNKNOWN`); on a pair the two endpoints are `product_a_id` and `product_b_id`. Then `409 INTEGRATION_NOT_CLAIMED`, and the idempotency refusals `409 INTEGRATION_RETIRED` (retire) and `409 INTEGRATION_NOT_RETIRED` (restore). Since AECI-1046 a restore of a row an AECi admin retired answers `403 INTEGRATION_RETIRED_BY_AECI`. A refusal writes nothing.
 
-**One batch.** The guarded `UPDATE integrations SET retired_at, retired_by, updated_at WHERE retired_at IS [NOT] NULL AND claimed_at IS NOT NULL AND built_by_vendor_id = <caller>` (restore adds `AND (retired_by IS NULL OR retired_by = 'owner')`; retire writes `retired_by = 'owner'`, restore clears it), a race sentinel right after it; on retire, every open contest on the row closed as `withdrawn` (its own guarded UPDATE and sentinel, the workflow instance moved to `withdrawn` / `cancelled`, a `workflow_transitions` row with reason `integration retired`, an `integration.contest.withdrawn` audit row, and a `notification.sent` row to the submitter vendor with `metadata.kind: 'contest'`, `event: 'closed_by_retire'`) and a final sentinel that no open contest remains; then the `integration.retired` / `integration.restored` audit row and one `notification.sent` row (`metadata.kind: 'integration_retire'`, `event: 'retired' | 'restored'`) per vendor of either endpoint other than the owner; last, both endpoints' `products.integration_count` recomputed over the row as the batch leaves it (derived writes, no audit row). Restore reopens no contest. A lost race writes nothing and re-derives the refusal, or answers `409 INTEGRATION_CHANGED_WHILE_SAVING` when none applies.
+**One batch.** The guarded `UPDATE integrations SET retired_at, retired_by, updated_at WHERE retired_at IS [NOT] NULL AND claimed_at IS NOT NULL AND built_by_vendor_id = <caller>` (restore adds `AND (retired_by IS NULL OR retired_by = 'owner')`; retire writes `retired_by = 'owner'`, restore clears it), a race sentinel right after it; on retire, every open contest on the row closed as `withdrawn` (its own guarded UPDATE and sentinel, the workflow instance moved to `withdrawn` / `cancelled`, a `workflow_transitions` row with reason `integration retired`, an `integration.contest.withdrawn` audit row, and a `notification.sent` row to the submitter vendor with `metadata.kind: 'contest'`, `event: 'closed_by_retire'`) and a final sentinel that no open contest remains; on retire, every open move request on the row set to `closed` (AECI-2449: guarded UPDATE, sentinel, workflow to `closed` / `cancelled`, transition, `integration.move_request.closed`, no notice) and a sentinel that none remains open; then the `integration.retired` / `integration.restored` audit row and one `notification.sent` row (`metadata.kind: 'integration_retire'`, `event: 'retired' | 'restored'`) per vendor of either endpoint other than the owner; last, both endpoints' `products.integration_count` recomputed over the row as the batch leaves it (derived writes, no audit row). Restore reopens no contest. A lost race writes nothing and re-derives the refusal, or answers `409 INTEGRATION_CHANGED_WHILE_SAVING` when none applies.
 
-**After commit:** a by-id Algolia sync of the integration (a retire deletes its record, a restore re-adds it), both products and the owner vendor (`trigger:vendor` on `aeci.algolia.sync`), behind promote's `dispatchHook` watchdog, with each failed entity logged as `aeci.api.vendor.retire_algolia_sync_failed`; then purge `pair:{a}__{b}`, both `product:` tags, `vendor:{ownerSlug}`, `index:products` and `taxonomy` through the queue, mark the sitemap dirty (AECI-1505), and queue the pair and both product URLs for re-crawl so a crawler sees the pair page go `noindex`. The home stats are left to their daily cron.
+**After commit:** a by-id Algolia sync of the integration (a retire deletes its record, a restore re-adds it), both products, the owner vendor and every vendor of either product (the vendor count is reach, AECI-1897) (`trigger:vendor` on `aeci.algolia.sync`), behind promote's `dispatchHook` watchdog, with each failed entity logged as `aeci.api.vendor.retire_algolia_sync_failed`; then purge `pair:{a}__{b}`, both `product:` tags, `vendor:{ownerSlug}`, `index:products` and `taxonomy` through the queue, mark the sitemap dirty (AECI-1505), and queue the pair and both product URLs for re-crawl so a crawler sees the pair page go `noindex`. The home stats are left to their daily cron.
 
 **On a `connector_evidenced_pairs` row (AECI-1091).** A soft retire, never a delete: the table cascades into `claims` and on into `attestations`. The batch is `buildPairRetireBatch`: the guarded `UPDATE connector_evidenced_pairs SET retired_at, retired_by, updated_at` under the same guard on the pair's own columns, the race sentinel, the audit row with `entity_type: 'connector_evidenced_pair'` and `metadata { anchor: 'evidenced_pair', connectorPowered: true, connectorProductId }`, one notification per vendor of either endpoint other than the owner (same entity type), and **three** count recomputes: both endpoints and the connector. On a retire the pair's open contests (`evidenced_pair_id`, AECI-1092) close as `withdrawn` exactly as above, then `noOpenContestsSentinel` over that column; `withdrawn_contest_ids` lists them. After commit the sync and purge also cover the connector product (`product:{connectorSlug}`). The response shape is the same.
 
@@ -11152,7 +12726,7 @@ export const AdminRetireIntegrationBodySchema = z
 
 **On a pair (AECI-1091, ruling D).** The same two routes take a `connector_evidenced_pairs` id. Vendor-held means the same on the pair (`claimed_at IS NOT NULL OR origin = 'vendor'`), and the refusals, cross-refusal and reason rule are unchanged. The batch is the owner's pair batch above with the admin's guard (vendor-held, and `retired_by = 'aeci'` on restore); the owner and every vendor of either endpoint are told.
 
-**The list.** `GET /api/admin/vendors/:id/integrations` returns the rows with `built_by_vendor_id = :id` that are vendor-held, live and retired, in **both** tables since AECI-1091, ordered by the label the page shows, case-insensitively (`compareText`), then id. That label is the name, or `Source ↔ Target` for an unnamed row (AECI-1243; it used to sort first). Fields: `id`, `anchor` (`'integration'` or `'evidenced_pair'`), `name`, `source` / `target` (`{ id, slug, name }`; a pair's canonical A and B), `connector` (the pair's connector product, `null` on an `integrations` row), `connector_powered` (`isConnectorPoweredEdge`, always `true` on a pair; AECI-1237's field-correction picker reads it), `origin`, `claimed_at`, `retired_at`, `retired_by` (NULL on a retired row reads `'owner'`), `pair_path` and `updated_at`. Paged in memory, because the two tables share no SQL `ORDER BY` without a compound select and one vendor's vendor-held rows are few. `anchor`, `connector` and `connector_powered` default on parse (`'integration'`, `null`, `false`) for deploy skew. `404` for an unknown vendor. No audit row.
+**The list.** `GET /api/admin/vendors/:id/integrations` returns the rows with `built_by_vendor_id = :id` that are vendor-held, live and retired, in **both** tables since AECI-1091. With `?scope=hideable` (AECI-2315; default `held`) it adds every live row in either table whose endpoint product is joined to the vendor, held or not: the value hide's record picker. The rows are ordered by the label the page shows, case-insensitively (`compareText`), then id. That label is the name, or `Source ↔ Target` for an unnamed row (AECI-1243; it used to sort first). Fields: `id`, `anchor` (`'integration'` or `'evidenced_pair'`), `name`, `source` / `target` (`{ id, slug, name }`; a pair's canonical A and B), `connector` (the pair's connector product, `null` on an `integrations` row), `connector_powered` (`isConnectorPoweredEdge`, always `true` on a pair; AECI-1237's field-correction picker reads it), `origin`, `claimed_at`, `retired_at`, `retired_by` (NULL on a retired row reads `'owner'`), `pair_path` and `updated_at`. Paged in memory, because the two tables share no SQL `ORDER BY` without a compound select and one vendor's vendor-held rows are few. `anchor`, `connector` and `connector_powered` default on parse (`'integration'`, `null`, `false`) for deploy skew. `404` for an unknown vendor. No audit row.
 
 **The owner's view.** `GET /api/vendor/integrations` carries `retired_by` on each entry, and a `kind: 'integration_retire'` row on `GET /api/vendor/notifications` carries `retired_by` (`'owner'` for rows written before AECI-1046).
 
@@ -11202,8 +12776,8 @@ export const UpdateVendorIntegrationResponseSchema = z.object({
 
 | Row | Editable | Refused |
 |---|---|---|
-| Connector-powered `integrations` row | The ten fields of `CONNECTOR_POWERED_EDIT_FIELDS` | A change or clear of `mechanism_kind`: `422 INTEGRATION_INVALID_VALUE`, `field: 'mechanism_kind'`. It is frozen (ruling 5), because it decides the row's lane. A body repeating the stored value drops it. |
-| `connector_evidenced_pairs` row | The same ten | Any `mechanism_kind`: `422 INTEGRATION_INVALID_VALUE`, `field: 'mechanism_kind'`. The table has no such column. |
+| Connector-powered `integrations` row | The nine fields of `CONNECTOR_POWERED_EDIT_FIELDS` | A change or clear of `mechanism_kind`: `422 INTEGRATION_INVALID_VALUE`, `field: 'mechanism_kind'`. It is frozen (ruling 5), because it decides the row's lane. A body repeating the stored value drops it. |
+| `connector_evidenced_pairs` row | The same nine | Any `mechanism_kind`: `422 INTEGRATION_INVALID_VALUE`, `field: 'mechanism_kind'`. The table has no such column. |
 
 On a pair, `direction` is stored in the canonical A/B frame, with A in the source seat, and an omitted frame means the caller's own endpoint or A. The batch is the same list below, run against `connector_evidenced_pairs`, with `entity_type: 'connector_evidenced_pair'` and `metadata { connectorPowered: true, anchor: 'evidenced_pair' }` on the `integration.updated` row, as the claim writes them. On a connector-powered `integrations` row the same row carries `connectorPowered: true, anchor: 'integration'`. The purge adds the connector's `product:` tag. On a pair, the bump moves the owner's owned-rows cursor, and endpoint vendors see the edit through their notifications.
 
@@ -11240,6 +12814,95 @@ export const IntegrationLinkResponseSchema = z.object({
 
 **Links are never routes and never permissions.** Nothing reads a stored URL to decide anything, and promote never writes the table.
 
+### 6.16 Claim offers (AECI-2428)
+
+A claim offer is a link for one email address at one vendor (ADR 0062, `DATABASE_SCHEMA.md` §8.1d). The schemas are `packages/shared/src/api/claim-offers.ts`. The handlers are `apps/api/src/routes/claim-offers.ts`.
+
+#### Admin: `/api/admin/vendors/:id/claim-offers` and `/api/admin/claim-offers/:id`
+
+All five sit behind `requireAdmin()`. The four writes then take `rateLimit('write')`. The list is a read and takes none.
+
+| Route | Answer |
+|---|---|
+| `GET /api/admin/vendors/:id/claim-offers` | `200 AdminClaimOffersResponse`: `offers` (newest first), `by_label`, `parent_company` and `has_owner` |
+| `POST /api/admin/vendors/:id/claim-offers` | `201 CreateClaimOfferResponse`: `{ offer, link }`. The link exists only in this answer |
+| `PATCH /api/admin/claim-offers/:id` | `200 UpdateClaimOfferResponse`: `{ offer }` |
+| `POST /api/admin/email-opt-outs` | `201 { created: true, offer_cancelled }`, or `200 { created: false, offer_cancelled }` when the address is already listed |
+| `POST /api/admin/claim-offers/erase` | `200 { offers_deleted, opt_out_deleted }` |
+
+```typescript
+export const CLAIM_OFFER_DAYS = 30;
+export const ClaimOfferModeSchema = z.enum(['approve', 'queue']);
+export const CreateClaimOfferSchema = z.object({
+  email: z.string().trim().min(1).email().max(200).transform((v) => v.toLowerCase()),
+  mode: ClaimOfferModeSchema,
+  basis: ClaimOfferBasisSchema,                   // required: 'us' | 'group_b' | 'contacted'
+  label: z.string().trim().max(40).default(''),   // blank stores NULL
+  parent_ack: z.boolean().optional(),
+  opt_out_override_note: z.string().trim().max(1000).optional(), // only with basis 'contacted'
+});
+export const CreateEmailOptOutSchema = z.object({
+  email: /* as above */,
+  note: z.string().trim().min(1).max(1000),
+  claim_offer_id: z.string().optional(),
+});
+export const EraseClaimInvitationDataSchema = z.object({ email: /* as above */ });
+export const UpdateClaimOfferSchema = z.object({ action: z.literal('cancel') });
+export const ClaimOfferStateSchema = z.enum([
+  'created', 'opened', 'started', 'signed_in', 'claimed', 'expired', 'cancelled',
+]);
+// AdminClaimOffer: id, vendor_id, email, mode, label | null, state, created_by | null,
+//   created_at, expires_at, opened_at, started_at, signed_in_at, claimed_at, cancelled_at
+//   (each string | null), claim_request_id | null, claim_status | null (the claim's status now).
+// by_label[]: { label | null, offers, started, signed_in, claimed }.
+// parent_company: the vendor's free-text parent, or 'subsidiary', or null.
+// has_owner: the vendor has an unbanned owner seat.
+```
+
+`state` is derived by `claimOfferState`, never stored. The link is `{site origin}/claims/offer?token=…`.
+
+**Create, in this order.**
+
+1. The vendor must exist, else `404 NOT_FOUND`.
+2. A vendor that records a parent company, or is a subsidiary, needs `parent_ack: true`, else `422 CLAIM_OFFER_PARENT_UNACKNOWLEDGED`.
+3. The AECI-1420 account check. A staff address or an address that holds a seat at another vendor is `409 GRANT_CONFLICT`, with `details.reason` `already_admin` or `other_vendor`.
+4. The opt-out check (`findEmailOptOuts`). It reads `email_opt_outs`, `mailing_list.unsubscribed_at`, the account's `notification_preferences.marketing_muted_at` and `notification_delivery_events` with `event_type = 'complained'`. Any hit is `409 CLAIM_OFFER_OPTED_OUT` with `details.sources`. The override is basis `contacted` with a non-empty `opt_out_override_note`. The note is stored on the offer. The audit row says `opt_out_override: true` and never holds the note.
+5. One `db.batch`: a sentinel that aborts when an `email_opt_outs` row appeared since the check (skipped when overriding), a sentinel for a live offer, the insert and the `claim_offer.created` audit row. A live offer for the same address at the same vendor trips the sentinel and the route answers `409 CLAIM_OFFER_EXISTS`.
+
+Nothing is written on a refusal. The audit row carries the vendor id, the mode, the basis and the label, never the address, the token or its hash. It forwards post-commit.
+
+**Record an opt-out.** `POST /api/admin/email-opt-outs` inserts the address into `email_opt_outs` (source `claim_offer_reply`) with one `email_opt_out.created` audit row (entity type `email_opt_out`, no address). When `claim_offer_id` names a live offer for that address, the same batch cancels it (`claim_offer.cancelled`). Created is `201 { created, offer_cancelled }`. An address already listed is `200 { created: false, offer_cancelled: false }` with no write, unless a live offer needs cancelling. An offer id that is missing, or belongs to another address, is `404 NOT_FOUND`. A race is `409 INVALID_STATE_TRANSITION`.
+
+**Erase.** `POST /api/admin/claim-offers/erase` deletes every claim offer for the address at every vendor and its `email_opt_outs` row, with one `claim_offer.erased` audit row of counts and no address. It is the operator step for a person with no account. Returns `{ offers_deleted, opt_out_deleted }`.
+
+**Cancel.** A live offer gets `cancelled_at` and `cancelled_by` and one `claim_offer.cancelled` audit row in one batch. A claimed, expired or already cancelled offer is `422 INVALID_STATE_TRANSITION`. An unknown id is `404 NOT_FOUND`. The cancelled link behaves as an expired one.
+
+Errors also: `VALIDATION_FAILED` (400), `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `RATE_LIMITED` (429, writes only).
+
+#### Public: `POST /api/claim-offers/peek` and `POST /api/claim-offers/start`
+
+Called by the `/claims/offer?token=…` page from the browser, never on the server render, so a mail scanner that fetches the link records nothing. The token travels in the body (`ConfirmRequestSchema`, `{ token }`), never in an API URL. No session is required. Both take `rateLimit('token', { by: 'ip' })`, keyed by IP and never by the token, and are not under `/api/requests/*`, so zone Rule A does not cap them (`waf-rate-limits.md` §6.2).
+
+```typescript
+export const ClaimOfferPeekResponseSchema = z.object({
+  status: z.enum(['live', 'dead']),
+  vendor: z.object({ name: z.string(), slug: z.string() }).nullable(),
+  signed_in_match: z.boolean().optional(),
+});
+```
+
+| Call | Writes |
+|---|---|
+| `peek` | `opened_at`, once. With a session, `signed_in_match` says whether the session's address is the offered one, and a match stamps `signed_in_at`, once |
+| `start` | `started_at`, once, and `signed_in_at` on a matching session as `peek` does. The button's call, the first step that counts as interest. It answers the same shape |
+
+- **A dead offer is a `200`.** An offer that is unknown, expired, cancelled or used answers `{ status: 'dead', vendor }`. The vendor is null when the vendor row is gone or the token matched nothing. The page sends the visitor to `/vendors/:slug/claim?invitation=expired`, which says the invitation has expired and shows the normal claim form. An unknown token shows the page's not-found state.
+- **The offered address never leaves the admin surface.** No public answer carries it. A session on another address learns only that it does not match.
+- **Guarded stamps.** Each stamp is a guarded `UPDATE` that sets the column once, only on a live offer. A failed stamp warns and never fails the answer. `signed_in_match` appears only on a live offer and only when the request carried a session. No audit row (ADR 0022, 2026-12-07 amendment). Nothing here writes a claim, a seat or a cacheable page, so nothing purges.
+- **The claim itself** goes through `POST /api/requests/claim` with `offer_token` (§6.7).
+
+Errors: `MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400, a blank token), `RATE_LIMITED` (429).
+
 ## 7. Validation rules
 
 ### 7.1 General
@@ -11256,6 +12919,8 @@ When schemas don't specify, defaults apply:
 - Short text fields: max 200 chars
 - Long text fields: max 2000 chars
 - Identifiers and slugs: max 100 chars
+
+One field overrides them: `products.summary` (AECI-2198, `ProductSummarySchema` in `packages/shared/src/api/summary.ts`). Promote and both vendor routes trim it, collapse every run of whitespace, line breaks included, to one space, read an empty result as `null`, and refuse a result over **155** characters (`PRODUCT_SUMMARY_MAX`, the meta-description length) with `400 VALIDATION_FAILED`. It is never truncated. The cap is Zod-only: the column has no CHECK.
 
 ### 7.3 Numeric ranges
 

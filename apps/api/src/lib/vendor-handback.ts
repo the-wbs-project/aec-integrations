@@ -52,6 +52,9 @@
  *   loss had already moved keeps its `owner_seat_lapsed_at` stamp, and it still
  *   cannot come back: the return needs the row claimed by this owner since before
  *   the stamp, and this un-claim ends that claim. A later re-claim is newer.
+ * - Every open Sync Service data flow report still routed to this owner goes to AECi
+ *   too, for good (AECI-2558, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.4). Reports have no
+ *   seat-lapse stamp, so none of them comes back.
  * - Claims, attestations, links and contests are kept. Nothing is deleted.
  * - `last_reviewed_at` is never touched in either direction (§13.4).
  * - `vendors.verified` and the vendor's licenses are untouched here. A termination
@@ -133,7 +136,12 @@ import {
   loadVendorLicenses,
   VENDOR_BANNED_CANCEL_REASON,
 } from './license';
+import {
+  openOwnerPairReportsFor,
+  reroutePairReportsToAeciStatements,
+} from './sync-service-pair-contests';
 import { liveInvitesFor } from './vendor-seat-invites';
+import { contestWorkflowStmts } from './workflow-restore';
 
 /** Who is acting. The admin on the revoke and the ban. `null` on an account
  *  erasure (AECI-1106): the erased profile is deleted in the same batch, and
@@ -414,6 +422,17 @@ export async function seatLossOutcome(
         ne(profiles.id, excludeUserId),
       ),
     );
+  return seatLossOutcomeOf(remaining);
+}
+
+/**
+ * The decision of {@link seatLossOutcome}, from the seats that remain. Exported for the
+ * restore replay (`scripts/account-erase.ts`, AECI-2463), which reads the seats over
+ * `wrangler` and must decide exactly as the app does.
+ */
+export function seatLossOutcomeOf(
+  remaining: readonly { bannedAt: string | null }[],
+): SeatLossOutcome {
   if (remaining.length === 0) return 'vacant';
   return remaining.some((r) => r.bannedAt === null) ? 'none' : 'lapse';
 }
@@ -723,6 +742,9 @@ export async function planVendorHandback(db: Db, p: HandbackParams): Promise<Ven
           profileEditedAt: null,
           managedEditedAt: null,
           usefulnessEditedAt: sql`CASE WHEN "usefulness_source" IS NULL THEN NULL ELSE "usefulness_edited_at" END`,
+          // AECI-2343 (`STAGE_1_5_SPEC.md` §14.4): the data list's stamp, by the same
+          // one-way fence, `data_objects_source`.
+          dataObjectsEditedAt: sql`CASE WHEN "data_objects_source" IS NULL THEN NULL ELSE "data_objects_edited_at" END`,
         })
         .where(and(eq(products.id, product.id), eq(products.maintainedBy, 'vendor'))),
     );
@@ -939,6 +961,23 @@ export async function planVendorHandback(db: Db, p: HandbackParams): Promise<Ven
       source: p.source,
     });
   }
+
+  // AECI-2558: every open data flow report that waits on this owner goes to AECi too,
+  // for good. The return ends the claim, so the owner may no longer decide them.
+  const reports = reroutePairReportsToAeciStatements(
+    db,
+    await openOwnerPairReportsFor(db, p.vendorId),
+    actor,
+    p.now,
+    {
+      source: p.source,
+      reason: HANDBACK_REASON,
+      transitionReason: 'records returned to AECi: re-routed to AECi',
+    },
+  );
+  batch.stmts.push(...reports.stmts);
+  batch.audits.push(...reports.audits);
+  batch.transitions.push(...reports.transitions);
 
   batch.purgeTags = [...new Set(batch.purgeTags)];
   return { ...(await sealed(batch, db, p)), returned };
@@ -1282,18 +1321,18 @@ function rerouteContest(
   // contest first leaves the UPDATE matching nothing, and the batch must then abort
   // rather than commit a `rerouted` row and a transition for a move it did not make.
   if (move.to === 'owner') batch.stmts.push(contestRowChangedSentinel(db));
-  if (contest.workflowId) {
-    const transition: WorkflowTransitionEntry = {
-      workflowId: contest.workflowId,
-      fromState: 'open',
-      toState: 'open',
-      actorId: actor.actorId,
-      reason: move.transitionReason,
-      metadata,
-    };
-    batch.stmts.push(workflowTransitionInsert(db, transition));
-    batch.transitions.push(transition);
-  }
+  // AECI-1913: an instance the retention prune deleted is re-created and relinked.
+  const workflow = contestWorkflowStmts(db, contest, 'contest', now);
+  const transition: WorkflowTransitionEntry = {
+    workflowId: workflow.workflowId,
+    fromState: 'open',
+    toState: 'open',
+    actorId: actor.actorId,
+    reason: move.transitionReason,
+    metadata,
+  };
+  batch.stmts.push(...workflow.stmts, workflowTransitionInsert(db, transition));
+  batch.transitions.push(transition);
   batch.audits.push({
     ...actor,
     action: 'integration.contest.rerouted',

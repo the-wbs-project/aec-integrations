@@ -31,16 +31,13 @@ import { computeTotalProducts, computeTotalVendors } from '../lib/home-stats';
 import { buildCatalogSitemap } from '../lib/sitemap-build';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
-import {
-  createIntegrationDetailHandler,
-  createIntegrationsListHandler,
-  createProductPairHandler,
-} from './integrations';
+import { createIntegrationDetailHandler, createProductPairHandler } from './integrations';
 import { createProductReviewsListHandler } from './product-reviews';
 import { createProductDetailHandler, createProductsListHandler } from './products';
 import { resolveClaimTarget } from './requests';
 import { createSlugRedirectResolveHandler } from './slug-redirects';
 import { createTaxonomyDetailHandler } from './taxonomy-detail';
+import { recomputeTaxonomyCounts } from '../lib/taxonomy-counts';
 import { createVendorDetailHandler, createVendorsListHandler } from './vendors';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -238,7 +235,7 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
     ]);
   });
 
-  it('the pair page 404s through a hidden endpoint, and the integrations list drops it', async () => {
+  it('the pair page 404s through a hidden endpoint, and the detail read does too', async () => {
     const pair = createProductPairHandler(t.factory);
     const path = '/api/products/:slug/integrations/:otherSlug';
     expect((await get(path, '/api/products/procore/integrations/hidden-tool', pair)).status).toBe(
@@ -248,14 +245,6 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
     expect(live.status).toBe(200);
     // The edge powered by a hidden connector is not live either.
     expect(live.body.mechanisms.map((m: { id: string }) => m.id)).toEqual([I_LIVE]);
-
-    const list = await get(
-      '/api/integrations',
-      '/api/integrations',
-      createIntegrationsListHandler(t.factory),
-    );
-    expect(list.body.data.map((i: { id: string }) => i.id)).toEqual([I_LIVE]);
-    expect(list.body.total).toBe(1);
 
     const detail = createIntegrationDetailHandler(t.factory);
     expect(
@@ -323,6 +312,8 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
   });
 
   it('a term page lists and counts visible products only', async () => {
+    // AECI-2257: the count is stored. The hide's own batch recomputes it.
+    await recomputeTaxonomyCounts(t.db);
     const res = await get(
       '/api/categories/:slug',
       '/api/categories/pm',
@@ -332,8 +323,17 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
       ),
     );
     expect(res.status).toBe(200);
-    expect(res.body.products.map((p: { slug: string }) => p.slug)).toEqual(['procore']);
     expect(res.body.product_count).toBe(1);
+    // AECI-2334: the term response lists no products. The page's grid reads them
+    // from `/api/products?category_slug=`, so that is the list the hide must reach.
+    expect(res.body).not.toHaveProperty('products');
+    const grid = await get(
+      '/api/products',
+      '/api/products?category_slug=pm',
+      createProductsListHandler(t.factory),
+    );
+    expect(grid.body.data.map((p: { slug: string }) => p.slug)).toEqual(['procore']);
+    expect(grid.body.total).toBe(1);
   });
 
   it('the sitemap leaves out the hidden product, company and pair', async () => {

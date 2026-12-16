@@ -6,11 +6,8 @@ import {
   IntegrationListItemSchema,
   IntegrationMechanismKindSchema,
   IntegrationSortSchema,
-  IntegrationsListQuerySchema,
-  IntegrationsListResponseSchema,
 } from './integrations';
 import { MECHANISM_KINDS } from './promote';
-import { registerSchemaStructuralCases } from './schema-suite.harness';
 
 const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 
@@ -33,15 +30,16 @@ const validListItem = {
   updated_at: '2026-01-02T00:00:00.000Z',
 };
 
-// Structural cases (sort defaults/unknown-key, pagination defaults + perPage cap,
-// response page-wrap) are shared via the harness (AECI-113).
-registerSchemaStructuralCases({
-  entity: 'integrations',
-  sortSchema: IntegrationSortSchema,
-  sortDefault: 'name',
-  listQuerySchema: IntegrationsListQuerySchema,
-  listResponseSchema: IntegrationsListResponseSchema,
-  validListItem,
+// The list query and response schemas went with `GET /api/integrations` (AECI-2394).
+// The sort key stays: `resolveIntegrationOrderBy` still reads it.
+describe('IntegrationSortSchema', () => {
+  it('defaults to name', () => {
+    expect(IntegrationSortSchema.parse(undefined)).toBe('name');
+  });
+
+  it('rejects unknown keys', () => {
+    expect(IntegrationSortSchema.safeParse('not-a-real-sort').success).toBe(false);
+  });
 });
 
 describe('IntegrationListItemSchema', () => {
@@ -110,27 +108,6 @@ describe('IntegrationDetailSchema', () => {
       pricing_model: null,
       maturity: null,
     });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('IntegrationsListQuerySchema', () => {
-  it('validates sourceProductId and targetProductId as UUIDs', () => {
-    const parsed = IntegrationsListQuerySchema.parse({
-      sourceProductId: uuid(1),
-      targetProductId: uuid(2),
-    });
-    expect(parsed.sourceProductId).toBe(uuid(1));
-    expect(parsed.targetProductId).toBe(uuid(2));
-  });
-
-  it('rejects a non-UUID sourceProductId', () => {
-    const result = IntegrationsListQuerySchema.safeParse({ sourceProductId: 'nope' });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects an unknown mechanism_kind', () => {
-    const result = IntegrationsListQuerySchema.safeParse({ mechanism_kind: 'rpa' });
     expect(result.success).toBe(false);
   });
 });

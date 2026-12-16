@@ -407,8 +407,9 @@ export function createVendorUpdatesHandler(
           // `removed_at` is stamped once, at the removal, so this term moves exactly
           // then. It reads only the caller's owned products and exposes only a removal
           // time, so it is not "too wide". See `vendorRemovedReviewsWhere`.
+          // AECI-2339: a withdrawal stamps `withdrawn_at` instead, once, at the write.
           removed: sql<string | null>`(${db
-            .select({ value: max(reviews.removedAt) })
+            .select({ value: max(sql`coalesce(${reviews.removedAt}, ${reviews.withdrawnAt})`) })
             .from(reviews)
             .where(vendorRemovedReviewsWhere(db, vendorId))})`,
         })

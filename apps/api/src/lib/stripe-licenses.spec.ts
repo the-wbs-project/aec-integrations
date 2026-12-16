@@ -55,6 +55,15 @@ import {
 import { UNACCEPTED_TERMS_CHARGE_METRIC } from './terms-binding';
 import { URL_NAMESPACE, uuidv5 } from './uuidv5';
 
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
+
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
   logBatchToPosthog: vi.fn(),
@@ -1128,7 +1137,9 @@ describe('the agreement version a renewal binds (AECI-1690)', () => {
   const metricCalls = () =>
     vi.mocked(submitCount).mock.calls.filter((c) => c[3] === UNACCEPTED_TERMS_CHARGE_METRIC);
 
-  beforeEach(() => vi.mocked(submitCount).mockClear());
+  beforeEach(() => {
+    vi.mocked(submitCount).mockClear();
+  });
 
   it('monthly: a version that needs acceptance is withheld, and nothing touches Stripe', async () => {
     await publish(true);

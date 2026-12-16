@@ -151,9 +151,22 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  countRepairFilters,
+  productCountRepairSql,
+  sqlIdList,
+  UUID_RE,
+  vendorStampSql,
+} from './derived-repair.mjs';
 import { listAll, openMcpSession } from './mcp-client.mjs';
 import {
-  ddlHasColumn,
+  purgeCommand,
+  purgeSlugsSql,
+  purgeTier,
+  retractionPurgeTags,
+  TIER_HOSTS,
+} from './purge-tags.mjs';
+import {
   guardedAnchorDeleteSql,
   notVendorHeldSql,
   tableDdlOrThrow,
@@ -274,8 +287,15 @@ const HOLD_REASON =
 // same change. What ran is in the README.
 // 2026-10-01 (AECI-1170): pinned to `3 / 0 / 3` for the three promote double-create strays,
 // reset in the change that recorded the run. What ran is in the README.
+// 2026-11-26 (AECI-2095): pinned to `1 / 0 / 1` for the Procore -> Extractus by Smoothx row,
+// reset in the change that recorded the run. What ran is in the README.
+// 2026-12-01 (AECI-2320): pinned to `1 / 0 / 1` for the Enlaye -> Autodesk Forma row. The
+// pin reached main by mistake in AECI-2312's merge and was reset by AECI-2147's change. The
+// run was recorded on 2026-12-10. What ran is in the README.
+// 2026-12-01 (AECI-2147): pinned to `2 / 2 / 0` for CDE Sync's two evidenced pairs, reset
+// in the change that recorded the run. The file read `1 / 0 / 1` before it, the AECI-2320
+// pin that AECI-2312's merge committed by mistake. What ran is in the README.
 const EXPECTED = { total: 0, inPairs: 0, inIntegrations: 0 };
-
 /**
  * The cascade ceiling: the most curation data a single run is authorised to let go. ZERO,
  * so any plan that would cascade even one claim refuses until an operator raises it
@@ -334,6 +354,9 @@ const EXPECTED = { total: 0, inPairs: 0, inIntegrations: 0 };
 // 2026-10-01 (AECI-1170): raised to `10 / 10` by twin-count, per pair, object by object and
 // direction by direction: 4 = 4, 5 = 5, 1 = 1 against the three kept twins. Reset in the
 // change that recorded the run. What ran is in the README.
+// 2026-11-26 (AECI-2095): raised to `5 / 5` by Chris Walton's in-session ruling, not by
+// twin-count. The 5 AECi-seeded claims described Procore syncing with its own add-on. Reset in
+// the change that recorded the run. What ran is in the README.
 const MAX_CASCADE = { claims: 0, attestations: 0 };
 
 /**
@@ -345,28 +368,15 @@ const MAX_CASCADE = { claims: 0, attestations: 0 };
  */
 const SENTINEL_PAIR = ['unanet-crm-aec', 'viewpoint-vista'];
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Ids per `IN (…)` list. D1 has real statement limits; 50 is well inside them. */
 const ID_CHUNK = 50;
 /** Entries per write call. Each chunk is one audit row per id plus its deletes. */
 const WRITE_CHUNK = 25;
+
 /** `confirm_retractions` caps `entry_ids` at 200. */
 const CONFIRM_CHUNK = 200;
 
 // ─── SQL helpers ─────────────────────────────────────────────────────────────
-
-/**
- * Ids are interpolated, not bound — `wrangler d1 execute` has no bind parameters. That is
- * safe only because every id here came from the review app as a uuid; this assertion is
- * what keeps it that way if the source ever changes.
- */
-function sqlIdList(ids) {
-  for (const id of ids) {
-    if (!UUID_RE.test(id)) throw new Error(`Not a UUID, refusing to interpolate: ${id}`);
-  }
-  return ids.map((id) => `'${id}'`).join(',');
-}
 
 function sqlLiteral(v) {
   if (v === null || v === undefined) return 'NULL';
@@ -769,6 +779,9 @@ consume.mjs — consume the review app's retraction feed (AECI-882).
                             resolves in neither table, or alongside --detect-only /
                             --confirm-already-gone. See this file's header for the format.
   -h, --help
+
+Env: ADMIN_PURGE_TOKEN lets an --apply run purge the edge cache itself (AECI-2352).
+     Without it the run prints the POST /admin/purge calls.
 
 Exit: 0 clean · 1 refusal or pending found · 2 could not check.
 `);
@@ -1353,6 +1366,32 @@ async function main() {
   }
 
   // ─── 6. Execute ────────────────────────────────────────────────────────────
+  // Each batch is one `wrangler d1 execute --file`: the vendor stamp, the audit rows, the
+  // deletes, then the derived repairs of what those deletes moved (AECI-2224). The repairs
+  // ride in the batch because a run that stops after a batch commits re-plans only the rows
+  // still live: a later repair step would never see the products of the rows already gone.
+  // The filters are probed here, before any write, so a DDL read that fails exits before
+  // the first delete.
+  const repairFilters = countRepairFilters({
+    integrationsDdl,
+    pairsDdl,
+    productsDdl: ddlOf('products'),
+  });
+  // AECI-2257: the stored taxonomy term counts count live integrations too. The same
+  // recompute the API batches carry, from the seed file pinned to it, once the tier has
+  // migration 0140's columns. It rebuilds the whole table from live rows, so it runs once,
+  // after the last batch, and not in every batch. If a run stops partway, a later catalog
+  // write, a re-run (an empty plan still reaches this step) or the daily
+  // `taxonomy_count_drift` check repairs it. The per-product repair stays per batch because
+  // nothing else would find those products again.
+  const hasStoredTermCounts =
+    d1Read(
+      target,
+      `SELECT name FROM pragma_table_info('taxonomy_categories') WHERE name = 'product_count'`,
+    ).length > 0;
+  const termRecountSql = hasStoredTermCounts
+    ? readFileSync(join(REPO_ROOT, 'apps/api/seed/taxonomy-counts.sql'), 'utf8')
+    : '';
   const scratch = mkdtempSync(join(tmpdir(), 'aeci-retract-'));
   const deleted = [];
   const batches = chunk(plan, WRITE_CHUNK);
@@ -1364,117 +1403,97 @@ async function main() {
         metadata: { source: 'ops-cli', issue: 'AECI-1542', tool: TOOL_PATH },
       }
     : undefined;
-  for (const [i, batch] of batches.entries()) {
-    const sql = [];
-    for (const p of batch) {
-      sql.push(
-        buildAuditInsert({
-          entry: p.entry,
-          table: p.table,
-          row: p.row,
-          cascade: {
-            claims: num(p.row.claims),
-            attestations: num(p.row.attestations),
-            vendorLinks: num(p.row.vendorLinks),
-          },
-          affectedProductIds: affectedByEntry.get(p.entry.supabaseId) ?? [],
-          ruling,
-        }),
+  try {
+    for (const [i, batch] of batches.entries()) {
+      const sql = [];
+      // AECI-2193: stamp the vendors of every product on these rows, in the SAME write as
+      // their deletes (`vendorStampSql`, database clock, never at or behind the stored
+      // `vendors` watermark).
+      const batchProducts = [
+        ...new Set(batch.flatMap((p) => affectedByEntry.get(p.entry.supabaseId) ?? [])),
+      ];
+      const vendorStamp = vendorStampSql(batchProducts);
+      if (vendorStamp) sql.push(vendorStamp);
+      for (const p of batch) {
+        sql.push(
+          buildAuditInsert({
+            entry: p.entry,
+            table: p.table,
+            row: p.row,
+            cascade: {
+              claims: num(p.row.claims),
+              attestations: num(p.row.attestations),
+              vendorLinks: num(p.row.vendorLinks),
+            },
+            affectedProductIds: affectedByEntry.get(p.entry.supabaseId) ?? [],
+            ruling,
+          }),
+        );
+      }
+      // Child → parent, per table. Explicit because D1 does not guarantee FK enforcement is
+      // on for a given `wrangler d1 execute`, so this works the same with cascades on or off.
+      const intIds = batch.filter((p) => p.table === 'integrations').map((p) => p.entry.supabaseId);
+      const pairIds = batch
+        .filter((p) => p.table === 'connector_evidenced_pairs')
+        .map((p) => p.entry.supabaseId);
+      // AECI-1005 review, and AECI-1088 for pairs: every statement is scoped to the rows
+      // that are still not vendor-held AT WRITE TIME, so a claim landing after the plan
+      // keeps the row, its claims and its attestations. `verifyDeleted` then reports the
+      // survivor. Before AECI-1088 the pair DELETEs carried no guard at all.
+      if (intIds.length) {
+        sql.push(
+          ...guardedAnchorDeleteSql({
+            table: 'integrations',
+            anchorColumn: 'integration_id',
+            ph: sqlIdList(intIds),
+            keep: integrationsDeletable,
+            threadDetach,
+          }),
+        );
+      }
+      if (pairIds.length) {
+        sql.push(
+          ...guardedAnchorDeleteSql({
+            table: 'connector_evidenced_pairs',
+            anchorColumn: 'connector_evidenced_pair_id',
+            ph: sqlIdList(pairIds),
+            keep: pairsDeletable,
+            threadDetach,
+          }),
+        );
+      }
+      // AECI-2224: after the deletes, in the same write, repair `integration_count` on the
+      // products of these rows and stamp their `updated_at` with the database clock, never
+      // at or behind the stored `products` watermark, so the 08:00 Algolia sync re-indexes
+      // them.
+      sql.push(...productCountRepairSql(batchProducts, repairFilters));
+      d1Write(target, `${sql.join('\n')}\n`, scratch, `delete-${i}`);
+      deleted.push(...batch);
+      console.log(
+        `  batch ${i + 1}/${batches.length}: ${batch.length} rows (${deleted.length} total)`,
       );
     }
-    // Child → parent, per table. Explicit because D1 does not guarantee FK enforcement is
-    // on for a given `wrangler d1 execute`, so this works the same with cascades on or off.
-    const intIds = batch.filter((p) => p.table === 'integrations').map((p) => p.entry.supabaseId);
-    const pairIds = batch
-      .filter((p) => p.table === 'connector_evidenced_pairs')
-      .map((p) => p.entry.supabaseId);
-    // AECI-1005 review, and AECI-1088 for pairs: every statement is scoped to the rows
-    // that are still not vendor-held AT WRITE TIME, so a claim landing after the plan
-    // keeps the row, its claims and its attestations. `verifyDeleted` then reports the
-    // survivor. Before AECI-1088 the pair DELETEs carried no guard at all.
-    if (intIds.length) {
-      sql.push(
-        ...guardedAnchorDeleteSql({
-          table: 'integrations',
-          anchorColumn: 'integration_id',
-          ph: sqlIdList(intIds),
-          keep: integrationsDeletable,
-          threadDetach,
-        }),
-      );
+  } finally {
+    // Once, after the last batch, and also after a batch that threw: the batches that did
+    // commit moved the term counts. Best effort. A failure here is logged and never
+    // replaces the error a batch threw.
+    if (termRecountSql) {
+      try {
+        console.log('Recomputing the stored taxonomy term counts…');
+        d1Write(target, termRecountSql, scratch, 'taxonomy-counts');
+      } catch (err) {
+        console.error(
+          `\nThe taxonomy term recount failed: ${err?.message ?? err}\n` +
+            'A re-run, the next catalog write or the daily taxonomy_count_drift check repairs it.',
+        );
+      }
     }
-    if (pairIds.length) {
-      sql.push(
-        ...guardedAnchorDeleteSql({
-          table: 'connector_evidenced_pairs',
-          anchorColumn: 'connector_evidenced_pair_id',
-          ph: sqlIdList(pairIds),
-          keep: pairsDeletable,
-          threadDetach,
-        }),
-      );
-    }
-    d1Write(target, `${sql.join('\n')}\n`, scratch, `delete-${i}`);
-    deleted.push(...batch);
-    console.log(
-      `  batch ${i + 1}/${batches.length}: ${batch.length} rows (${deleted.length} total)`,
-    );
   }
 
-  // ─── 7. Count repair + updated_at bump ─────────────────────────────────────
-  // The AECI-721 rule: DELIVERED edges regardless of which table holds them. Omitting the
-  // `connector_evidenced_pairs` term would write the pre-AECI-721 answer back over a
-  // correct count. `powered_by_product_id` is NOT in the expression, matching
-  // `computeExpected` in `apps/api/src/lib/recompute-counts.ts`. Live `integrations` rows
-  // only (AECI-1010): the literal `retired_at IS NULL`, because this `.mjs` cannot import
-  // `@aeci/shared/live-integration`. `count-lockstep.spec.ts` scans for it. Probed from
-  // the DDL read in step 2, like the vendor-held columns: migration 0044 reaches each
-  // tier at its next deploy, and naming a missing column here would fail the repair
-  // AFTER the deletes above had committed. Without the column no row is retired.
-  //
-  // `updated_at` is bumped so the 08:00 incremental Algolia sync's watermark window picks
-  // these products up and the corrected count reaches their index records —
-  // `reconcile-product-counts.ts` does not bump it, which is the residue the Roofr lane
-  // recorded. The bump also moves each page's sitemap `<lastmod>`, which is correct: the
-  // content genuinely changed.
-  const liveFilter = ddlHasColumn(integrationsDdl, 'retired_at') ? 'AND retired_at IS NULL' : '';
-  // AECI-1091: the evidenced arm counts live pairs only too, probed on its own DDL
-  // (migration 0049 reaches a tier at a different promote than 0044).
-  const evidencedLiveFilter = ddlHasColumn(pairsDdl, 'retired_at') ? 'AND retired_at IS NULL' : '';
-  // AECI-1238: a row touching a hidden product is not live either, the same clause as
-  // `liveIntegrationSql` / `liveEvidencedPairSql`. Probed on `products`: migration 0113
-  // reaches each tier at its next deploy, and without the column nothing is hidden.
-  const productsDdl = ddlOf('products');
-  const hiddenEndpointFilter = (columns) =>
-    ddlHasColumn(productsDdl, 'hidden_at')
-      ? `AND NOT EXISTS (SELECT 1 FROM products lh_hp WHERE lh_hp.id IN (${columns}) AND lh_hp.hidden_at IS NOT NULL)`
-      : '';
-  const integrationsHiddenFilter = hiddenEndpointFilter(
-    'integrations.source_product_id, integrations.target_product_id, integrations.powered_by_product_id',
-  );
-  const pairsHiddenFilter = hiddenEndpointFilter(
-    'connector_evidenced_pairs.product_a_id, connector_evidenced_pairs.product_b_id, connector_evidenced_pairs.connector_product_id',
-  );
-  const now = new Date().toISOString();
-  const productIds = [...affected];
+  // ─── 7. Count repair + updated_at bump: moved into step 6 (AECI-2224) ─────
   console.log(
-    `\nRepairing integration_count + bumping updated_at on ${productIds.length} products…`,
+    `integration_count repaired and updated_at stamped on ${affected.size} products, in the delete batches.`,
   );
-  for (const [i, part] of chunk(productIds, WRITE_CHUNK).entries()) {
-    const sql = part
-      .map(
-        (pid) =>
-          `UPDATE products SET integration_count =
-             ((SELECT COUNT(*) FROM integrations
-                 WHERE (source_product_id = '${pid}' OR target_product_id = '${pid}') ${liveFilter} ${integrationsHiddenFilter})
-              + (SELECT COUNT(*) FROM connector_evidenced_pairs
-                   WHERE (product_a_id = '${pid}' OR product_b_id = '${pid}' OR connector_product_id = '${pid}') ${evidencedLiveFilter} ${pairsHiddenFilter})),
-             updated_at = '${now}'
-           WHERE id = '${pid}';`,
-      )
-      .join('\n');
-    d1Write(target, `${sql}\n`, scratch, `counts-${i}`);
-  }
 
   // ─── 8. Verify ─────────────────────────────────────────────────────────────
   const sentinelAfter = readSentinel(target);
@@ -1494,6 +1513,34 @@ async function main() {
     console.error('NOTHING has been confirmed upstream, so every entry is still in the feed');
     console.error('and a re-run will re-report it. That is the safe side of this failure.');
     return 1;
+  }
+
+  // ─── 8a. Edge-cache purge (AECI-2352) ──────────────────────────────────────
+  //
+  // After the verify, so a purge never runs ahead of a delete that did not land, and
+  // before the confirm, so a confirm that throws cannot skip it. The products and
+  // vendors are read now, after the deletes: neither is ever deleted here.
+  // A failed or skipped purge is not a refusal. The data is right, and the pages expire
+  // on their own TTL. The calls that did not run are printed here.
+  const slugSql = purgeSlugsSql([...affected]);
+  const purgeTags = retractionPurgeTags(
+    deleted.map((d) => d.row),
+    slugSql ? d1Read(target, slugSql) : [],
+  );
+  let unpurged = [];
+  if (purgeTags.length && !TIER_HOSTS[envName]) {
+    console.log(`\nCache: --env ${envName} has no edge cache to purge.`);
+  } else if (purgeTags.length) {
+    if (!process.env.ADMIN_PURGE_TOKEN) {
+      console.warn('\n⚠  Cache: ADMIN_PURGE_TOKEN unset. The purge calls are in the report.');
+    }
+    unpurged = await purgeTier(envName, purgeTags);
+    const purgedCount = purgeTags.length - unpurged.flat().length;
+    if (purgedCount) console.log(`\n✓ Cache: purged ${purgedCount} of ${purgeTags.length} tags.`);
+    if (unpurged.length) {
+      console.log(`\nCache: run these to purge the ${unpurged.flat().length} tags left:`);
+      for (const group of unpurged) console.log(purgeCommand(envName, group));
+    }
   }
 
   // ─── 9. Confirm — only now, and never in ruling mode ───────────────────────
@@ -1544,7 +1591,9 @@ async function main() {
   console.log(
     '  2. RECONCILE_ENV=production pnpm --filter @aeci/api db:reconcile-counts -- --fix --allow-production',
   );
-  console.log('  3. POST /admin/purge with the tags the README lists');
+  if (unpurged.length) {
+    console.log(`  3. run the purge calls printed above, for ${unpurged.flat().length} tags`);
+  }
   return 0;
 }
 

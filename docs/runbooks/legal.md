@@ -1,8 +1,8 @@
 # Legal runbooks
 
 Procedures for a legal event that carries its own deadline: a data breach, an accessibility barrier
-report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, a request for the ranking evidence. The last four sections run our published legal versions: the
-change notice, the acceptance screen, and the two digest checks on a version's effective date. No alert pages any of them. Alert runbooks are in
+report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, an employer's request to delete its staff's software lists, a request for the ranking evidence. A database restore runs the replay of recorded deletions here too. The last five sections run our published legal versions: the
+change notice, the day-of notice when the first versions take effect, the acceptance screen, and the two digest checks on a version's effective date. No alert pages any of them. Alert runbooks are in
 [`alerts.md`](./alerts.md). Subscription and billing procedures are in
 [`subscriptions.md`](./subscriptions.md). Counsel's answers are verbatim in
 `docs/LEGAL_COUNSEL_RECORD.md` (Q25, Q38, Q40, Q41). Where counsel did not say something, these steps say
@@ -28,17 +28,21 @@ That day is day 0. Write it on the Linear issue before anything else.
 from when to when, and how we know. Keep every log you read: copy it out before its retention ends
 (the debugging record is 7 days).
 
-**2. Decide whether it is notifiable.** Under 501.171, "personal information" that matters for us is an
-email address together with a credential that would let someone into the account. Counsel (Q41):
+**2. Decide whether it is notifiable.** Under 501.171, two kinds of "personal information" matter for us.
+The first is an email address together with a credential that would let someone into the account
+(counsel, Q41). The second is a first name or initial and last name together with "any information
+regarding an individual's geolocation" (501.171(1)(g)1.a.(VII)). The statute does not define
+geolocation, so we read it widely: a name with an IP address or any other location counts (ruling 67).
 
 | What was taken | Notifiable? |
 |---|---|
 | Email addresses with live magic-link tokens | Yes |
 | Email addresses with live session tokens (the `sb-*-auth-token` cookie, a Supabase refresh token) | Yes |
-| Email addresses with stored Google OAuth tokens | Yes. We hold none server-side; see the recorded checks |
+| Email addresses with stored Google, Microsoft or LinkedIn OAuth tokens | Yes. We hold none server-side; see the recorded checks |
 | Email addresses alone | No |
-| Names, work emails and claim records alone | No |
-| IP addresses | No |
+| A name together with an IP address or any location. Today that is a claim or grant acceptance inside its 90 days, and any record that holds both a name and a place | Yes (ruling 67) |
+| Names and work emails with no IP address and no location | No |
+| IP addresses or locations with no name | No |
 | Keyed hashes (the page-view `ip_hash`, `recipient_hash`, `user_agent_hash`) | No |
 | Expired or used tokens | No. Check the lifetime below before relying on this |
 
@@ -57,12 +61,84 @@ before the first notice goes out.
 | The nationwide consumer reporting agencies | Without unreasonable delay | More than 1,000 people affected |
 | Insurer | First, when a policy exists | None today |
 
-**5. What the individual notice says.** The date, or the estimated date range, of the breach. What
-information was involved. How to contact us. The statute also sets what the Department notice holds.
-The attorney drafts that one.
+**4a. The no-harm waiver (501.171(4)(c)).** We may skip the notice to individuals when all of these
+hold. It fits the low-harm case, such as names with IP addresses and no credential.
 
-**6. Our processors.** A processor that holds our data must tell us of a breach on its side. Counsel
-says within 10 days. The recorded checks below list which processor agreements say so.
+1. We have made an appropriate investigation.
+2. We have consulted a relevant federal, state or local law enforcement agency. This step is required,
+   not optional. Record who, when and what they said.
+3. We reasonably determine that the breach has not caused, and is not likely to cause, identity theft or
+   any other financial harm to the people affected.
+4. The determination is in writing. Keep it for at least five years.
+5. We send that written determination to the Florida Department of Legal Affairs within 30 days of
+   making it.
+
+The waiver covers the notice to individuals only. The statute does not say it excuses the notice to the
+Department, so with 500 or more Florida residents affected, send that notice anyway and explain the
+waiver in it. Other states have their own rules. Check each one in step 3 before relying on this.
+
+**5. What the individual notice says.** At a minimum (501.171(4)(e)): the date, estimated date or
+estimated date range of the breach, a description of the personal information that was or may have
+been accessed, and contact details the person can use to ask about the breach and about what we hold on
+them. Send it by email to the address on record, or by post (501.171(4)(d)). The template is below.
+
+**5a. What the Department notice says (501.171(3)(b)).** A synopsis of what happened. How many people
+in Florida were or may have been affected. Any free services we offer, with instructions. A copy of the
+individual notice, or an explanation of what we did instead. The name, address, phone number and email
+of the person who can say more. On request the Department may also ask for an incident or forensics
+report, our breach policy, and the steps taken to fix it. The attorney drafts this one.
+
+**6. Our processors.** A processor that holds our data must tell us of a breach on its side, as fast as
+practicable and no later than 10 days after it determines the breach or has reason to believe one
+happened. That duty is in the statute (501.171(6)(a)), so it binds the processor whatever its agreement
+says. The processor must also give us what we need for our own notices.
+
+- **The clock (ruling 67).** The statute does not say when our 30 days start if the breach was at a
+  processor. We take the strict reading: day 0 is the day the processor determined the breach, not the
+  day it told us. A processor that uses its full 10 days leaves us about 20. Ask the processor for its
+  determination date in writing, first thing.
+- **A late processor is our problem.** A processor's failure to give proper notice counts as a violation
+  against us (501.171(6)(b)), and the civil penalty in 501.171(9)(b) falls on the covered entity.
+- **Do not wait to be told.** A processor sends a breach notice to the contact email on our account with
+  it, not to a status page. Supabase's agreement says so (DPA §10). Resend's and Cloudflare's do not say
+  where. So the owner email on each of the three accounts must be a mailbox Chris reads. Chris also
+  subscribes to each status page, which reports outages and is a second, weaker signal. Treat a notice
+  from either as "reason to believe" and start step 1. The three are Supabase, Resend and Cloudflare,
+  the processors that can hold an email address with a live sign-in credential.
+
+### Notice to an affected person: template
+
+Adapted from the model letter in the FTC's "Data Breach Response: A Guide for Business" (August 2023).
+The FTC model is written for stolen Social Security numbers. We hold none, so its credit bureau, fraud
+alert and credit freeze paragraphs are left out. Put them back only if financial data was involved.
+Fill every bracket. Say nothing you do not know to be true. Send from a support address people already
+know, with no links other than our own site, so the notice does not read as phishing.
+
+> **Subject: Notice of data breach**
+>
+> Dear [name],
+>
+> We are writing to tell you about a data breach at AEC Integrations that involved your information.
+>
+> **What happened.** [How it happened, in plain words. The date, or the estimated date range. Whether we
+> know the information was misused.]
+>
+> **What information was involved.** [Each kind of information, for example your email address together
+> with a sign-in link that was still valid, or your name together with the IP address recorded when you
+> claimed a listing.] It did not include a password, because we do not use passwords, or any payment
+> card number, because our payment provider holds those.
+>
+> **What we are doing.** [What we did to stop it. What we changed so it does not happen again. For a
+> sign-in credential: that every session was ended and every outstanding sign-in link cancelled.]
+>
+> **What you can do.** [For a sign-in credential: sign in again, and check your account page for
+> anything you did not do. For any breach: be careful with emails that claim to come from us. We will
+> only write to you from [address], and we will never ask for a password or payment details.]
+>
+> **For more information.** Write to [support address] or [postal address]. You may also ask us what
+> information we hold about you. We will post updates at [page].
+>
+> [Name], The WBS Project, Inc.
 
 ### Recorded checks (AECI-1674)
 
@@ -76,17 +152,35 @@ sent, so a breach of logged links older than that is not notifiable. The dashboa
 can set more, which Supabase strongly discourages. The same setting governs every Supabase email link:
 magic link, signup confirmation, recovery, email change, invite. Counsel: keep it short.
 
-**Google provider tokens (checked 2026-11-11).** None are stored server-side. Supabase docs: "Provider
-tokens are intentionally not stored in your project's database"
-([social sign-in](https://supabase.com/docs/guides/auth/social-sign-in)). Our sign-in asks Google for
-default scopes only, with no offline access (`signInWithGoogle` in `apps/web/src/app/auth/auth.service.ts`),
-so no Google refresh token is issued, and no code of ours reads or saves `provider_token`. A short-lived
-Google access token can sit in the user's own session cookie after sign-in. That is on their device, not
-in any store of ours.
+**Provider tokens: Google, Microsoft and LinkedIn (Google checked 2026-11-11; Microsoft and LinkedIn added 2026-12-03 from the code and Supabase's docs, not yet re-checked against a live sign-in).**
+None are stored server-side. Supabase docs: "Provider tokens are intentionally not stored in your
+project's database" ([social sign-in](https://supabase.com/docs/guides/auth/social-sign-in)). Our sign-in
+asks each provider for `openid profile email` only, with no offline access (`signInWithProvider` in
+`apps/web/src/app/auth/auth.service.ts`), so no refresh token is issued. No code of ours reads or saves
+`provider_token`. A short-lived provider access token can sit in the user's own session cookie after
+sign-in. That is on their device, not in any store of ours. D1 holds only the sign-in email (the Terms
+acceptance record) and a display name the person confirms. No photo, provider id, locale or other claim
+is copied into D1. Microsoft and LinkedIn set up in AECI-2251 and AECI-2252 (`docs/environments.md`).
+
+**Provider data on erasure (2026-12-03).** The name and photo a provider sent live on the `auth.users`
+row in the shared Supabase Auth project, not in D1. `DELETE /api/account` deletes that row through
+`deleteAuthUser` (`apps/api/src/lib/supabase-admin.ts`, called from `apps/api/src/routes/account.ts`),
+so a LinkedIn member's data is gone with the account. The deletion runs on production only
+(`erasesSharedAuthIdentity`: `ENV === 'production'`). Staging, demo and local dev share the one auth
+project (ADR 0017), so they keep the row on purpose and count `skipped_non_production`
+(`AUTH_AND_RLS.md` §3.1 seam #3). Never test an erasure against a real person's login on a non-production tier
+and expect the identity to go.
+
+**Processor notice channels (set 2026-11-26).** Chris confirmed the owner or admin email on the
+Supabase, Cloudflare and Resend accounts is a mailbox he reads, subscribed to both status pages
+(`status.supabase.com`, `resend-status.com`), and added a Cloudflare **Incident Alerts** notification
+under Alerts → Platform Notifications. Re-check when an account owner or that mailbox changes.
 
 **Processor breach-notice terms (checked 2026-11-11 against each public DPA).** Counsel says a processor
 must tell us within 10 days. Two agreements meet that. Stripe meets it for GDPR data only. Six fix no
-deadline at all. Spur's is unread. Listed on AECI-310.
+deadline at all. Spur's is unread. Listed on AECI-310. **Accepted as they stand (ruling 67, 2026-11-26).**
+The 10 days is the processor's own duty under 501.171(6)(a), these are self-serve agreements we cannot
+negotiate, and step 6 runs our clock without relying on them.
 
 | Processor | Agreement term | Meets 10 days? |
 |---|---|---|
@@ -108,19 +202,20 @@ at our size. What to do about the gap is a decision for Chris and counsel, track
 bullets used to say single-use links "stop working within days". Since Privacy Policy 1.1 (legal
 branch 6, AECI-1363, 2026-11-18) they name three links and their lifetimes: "A sign-in link stops
 working within a day, a confirmation link after 7 days, and a seat invite 14 days after it was last
-sent." The lifetimes behind that sentence:
+sent." Since AECI-2428 (2026-12-07, ruling 92) the sentence also says a claim invitation link "stops working after 30 days, or once it is used or cancelled", and does not call it single-use. The lifetimes behind that sentence:
 
 | Link | Lifetime | Source |
 |---|---|---|
 | Sign-in (magic link) | 1 hour (3600 s, read 2026-11-12) | Supabase Auth "Email OTP Expiration" |
 | Claim and listing confirmation | 7 days | `request_confirmations.expires_at`, swept by `cron-schedules.ts` |
+| Claim invitation link (AECI-2428) | 30 days | `claim_offers.expires_at`, `CLAIM_OFFER_DAYS` in `packages/shared/src/api/claim-offers.ts` |
 | Seat invite | 14 days, reset on a re-send | `INVITE_TTL_DAYS` in `apps/api/src/lib/vendor-seat-invites.ts` |
 
-**Verdict.** The sentence now holds for all three. It names each lifetime, and the seat invite is
+**Verdict.** The sentence now holds for all four. It names each lifetime, and the seat invite is
 counted from the last send, so a re-send moves the date and the text says so. This was the open text item AECI-1681.
 A seat invite also needs a sign-in to the invited mailbox to use, so a leaked invite link alone opens
-nothing. Check the sentence again if `INVITE_TTL_DAYS`, the confirmation expiry or the Supabase
-OTP expiry changes. A longer lifetime makes the text false.
+nothing. Check the sentence again if `INVITE_TTL_DAYS`, `CLAIM_OFFER_DAYS`, the confirmation expiry or the
+Supabase OTP expiry changes. A longer lifetime makes the text false.
 
 ## Accessibility barrier report (AECI-1673)
 
@@ -149,10 +244,24 @@ Circuit, but a plaintiff can sue where any reader lives. Treat every letter as r
    |---|---|---|
    | Dated manual and tool-assisted audits | `docs/ACCESSIBILITY_AUDIT.md`, with git history as the date record | Permanent |
    | The manual pass checklist | `docs/a11y-manual-testing-checklist.md` | Permanent |
-   | Every CI axe run | GitHub Actions artifacts from `.github/workflows/deploy.yml` | 7 to 30 days, then GitHub deletes them |
+   | Every CI run attempt that started axe | `axe-run-records.jsonl` on the `axe-records` branch, one line per attempt, with git history as the date record | Permanent |
+   | Per-run reports | GitHub Actions artifacts from `.github/workflows/deploy.yml` and `.github/workflows/a11y-nightly.yml` | 7 to 30 days, then GitHub deletes them |
 
-   Download every CI artifact that still exists into the hold folder on receipt. Those are the only
-   per-run axe records, and they expire. A durable per-run record is AECI-1682.
+   Export the record into the hold folder:
+
+   ```bash
+   git fetch origin axe-records
+   git show origin/axe-records:axe-run-records.jsonl > axe-run-records.jsonl
+   ```
+
+   Each line (AECI-1682) gives the date, the commit tested, the branch and PR, the run URL with
+   its attempt, and the outcome. For a pull request the commit tested is GitHub's merge commit;
+   `headSha` is the PR head. A pull request run line and a post-merge line list every URL axe
+   scanned and every violation axe returned, including ones a spec tolerated. A nightly line lists
+   the routes its tests loaded and, apart, the routes skipped, never started, or not loaded. The nightly suite
+   does not run axe yet (AECI-1876). `docs/TESTING_STRATEGY.md` §8.5 explains every field. Still
+   download any artifact that exists: the HTML reports carry screenshots and traces the record
+   does not.
 5. **Retain an attorney before replying.** Counsel did not say what the reply should contain. It
    depends on the letter. Do not reply without one, and do not promise a fix date or a standard in
    writing without the attorney.
@@ -164,7 +273,7 @@ Use this when a notice of claimed copyright infringement, or a counter-notice, r
 
 The Terms promise four things here. We promptly notify the person who posted the material. We forward a counter-notice to the person who sent the notice. We restore the material between 10 and 14 business days after we receive the counter-notice, unless they tell us they have filed a court action. We keep a log of every notice and counter-notice, and terminate repeat infringers in appropriate circumstances. Counsel set these in Q38 (`docs/LEGAL_COUNSEL_RECORD.md`).
 
-**The log is `/admin/dmca`.** Every notice and every counter-notice gets a row there, the same day it arrives, complete or not. A counter-notice is logged against the notice it answers. The page shows each counter-notice's restore window and whether it is overdue. Business days are Monday to Friday, excluding US federal holidays, in New York time (`apps/api/src/lib/business-days.ts`). The table is `dmca_notices` (`docs/DATABASE_SCHEMA.md` §8.14). It is never public.
+**The log is `/admin/dmca`.** Every notice and every counter-notice gets a row there, the same day it arrives, complete or not. A counter-notice is logged against the notice it answers. The page shows each counter-notice's restore window and whether it is overdue. You do not have to open it to find out: the "Copyright restores" item on `/admin/overview` counts the counter-notices that are overdue, in their window, or not yet forwarded, and the 04:00 data-quality digest counts them under `dmca_restore_due` and lists up to ten examples (AECI-1944). Business days are Monday to Friday, excluding US federal holidays, in New York time (`apps/api/src/lib/business-days.ts`). The table is `dmca_notices` (`docs/DATABASE_SCHEMA.md` §8.14). It is never public.
 
 **A notice**
 
@@ -186,9 +295,9 @@ The Terms promise four things here. We promptly notify the person who posted the
 4. **Check the counter-notice.** A valid counter-notice has the elements of 17 U.S.C. 512(g)(3): a signature, the removed material and where it was, a statement under penalty of perjury of good-faith belief that it was removed by mistake or misidentification, the sender's name, address and phone number, consent to the federal district court for their address (the Southern District of Florida if they are outside the United States, as the Terms say), and a statement that they will accept service from the person who sent the notice. If one is missing, write back and say what. The clock does not start until a complete counter-notice arrives.
 5. **Log it against the notice.** Create a counter-notice row with "Counter-notice to…" set to the notice, and `received_at` set to the day it arrived. The restore window counts from that day.
 6. **Forward it to the person who sent the notice, promptly.** Send them a copy. Say we will restore the material in 10 business days unless they tell us they have filed a court action seeking to restrain the poster. Stamp `forwarded_at` on the counter-notice.
-7. **Watch the clock.** Before business day 10 the page shows "Restore window opens" with the day-10 date. From day 10 it shows "Restore by" with the day-14 date. A forwarded counter-notice past day 14 with no outcome shows "Overdue". Until you stamp `forwarded_at`, it shows as waiting to be forwarded, whatever the day. If the sender of the notice tells us they have filed a court action before we restore, stamp `court_action_at`, keep the material down, and record `not_restored`.
+7. **Watch the clock.** Before business day 10 the page shows "Restore window opens" with the day-10 date. From day 10 it shows "Restore by" with the day-14 date. A forwarded counter-notice past day 14 with no outcome shows "Overdue". Until you stamp `forwarded_at`, it shows "Waiting to be forwarded" through day 14, and "Not forwarded. Restore was due by" the day-14 date after it. Either kind of late row sorts first on the page (AECI-2226). If the sender of the notice tells us they have filed a court action before we restore, stamp `court_action_at`, keep the material down, and record `not_restored`. A counter-notice stays on the Overview's "Copyright restores" count and fails the `dmca_restore_due` data-quality check from the day it is logged until it is forwarded, and again from business day 10 until it has an outcome or a court action. Clear it by doing the step, never by stamping a date you did not act on. Closing the row does not clear it either: a counter-notice closed with no outcome stays on the count, and the digest line says "closed with no outcome recorded".
 8. **Restore, or record why not.** With no court action, put the material back between business day 10 and business day 14, never before day 10. Then set `restore_outcome` to `restored` with its date. A takedown restored this way no longer counts against the account. A removed review has no restore route in the panel. Tell Chris by business day 10, because putting it back needs an ops script.
-9. **Close the notice.** Stamp `closed_at` on each row when nothing more will happen: a `no_action` notice once you have replied, a counter-notice once its outcome is recorded, a notice once its counter-notice is closed. A takedown with no counter-notice can still draw one, so close it when you judge nothing more will come, and say why in `notes`. The three-year retention counts from `closed_at`. The job that deletes rows after three years is AECI-1905, not built yet. No row can fall due before late 2029.
+9. **Close the notice.** Stamp `closed_at` on each row when nothing more will happen: a `no_action` notice once you have replied, a counter-notice once its outcome is recorded, a notice once its counter-notice is closed. A takedown with no counter-notice can still draw one, so close it when you judge nothing more will come, and say why in `notes`. The three-year retention counts from `closed_at`. The nightly legal retention prune deletes a notice and all its counter-notices together once every one of them closed three years ago (AECI-1905). Leave a row's `closed_at` empty while anything is still pending on it. If a copyright claim or dispute is pending when a notice nears its three years, place a litigation hold (see "Litigation hold notice"): a vendor hold when the notice or a counter-notice names a vendor, otherwise a global hold. No row can fall due before late 2029.
 
 **Repeat infringers**
 
@@ -234,7 +343,7 @@ npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM profile_details WHERE profile_id = '$REVIEWER_ID'" > profile_details.json
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM reviews WHERE reviewer_id = '$REVIEWER_ID'" > reviews.json
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM review_updates WHERE review_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID')" > review_updates.json
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM audit_log WHERE actor_id = '$REVIEWER_ID' OR entity_id = '$REVIEWER_ID' OR entity_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID')" > audit_log.json
+npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM audit_log WHERE actor_id = '$REVIEWER_ID' OR entity_id = '$REVIEWER_ID' OR entity_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID') OR (action IN ('vendor_claim.granted', 'license.cancel_at_term_end_cleared') AND json_valid(metadata) AND json_extract(metadata, '$.seat_user_id') = '$REVIEWER_ID')" > audit_log.json
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM agreement_acceptances WHERE profile_id = '$REVIEWER_ID'" > agreement_acceptances.json
 ```
 
@@ -250,7 +359,7 @@ and export any rows found the same way.
 
 **b. Account deletion during the hold.** If the reviewer deletes their account, erasure nulls
 `reviews.reviewer_id` and `reviewer_firm` and stamps `anonymized_at` (`apps/api/src/routes/account.ts`), which breaks the link to the review. The export in
-step a is the record of that link. Nothing in the code blocks a self-serve deletion during a hold. Whether it should is AECI-1683, a decision.
+step a is the record of that link. Nothing in the code blocks a deletion during a hold. Ruling 45 (AECI-1683) keeps it that way: a reviewer's own deletion is never blocked or delayed. Since AECI-2396 the erasure also clears the person's name from their audit rows, and the export in step a is the record of it. The query includes the claim grants that name them as the seat (`metadata.seat_user_id`). The operator erasure of a banned account (AECI-2356) behaves the same and reads no hold. Before running it, `docs/runbooks/account-requests.md` has the operator check for a hold and run step a first.
 
 **c. Copy the raw page-view envelopes out of their 400-day lifecycle.** The hashed IP lives only in
 the raw page-view store (`docs/ANALYTICS.md` §11), whose R2 lifecycle deletes each object at 400 days.
@@ -273,6 +382,8 @@ addresses in three places, so the claim depends on the reviewer and the dates:
 |---|---|---|
 | `agreement_acceptances.ip` | The IP of a person who accepted the Vendor Terms or a plan agreement | 90 days, then the evidence job nulls it |
 | `request_confirmations.ip` | The IP of a person who submitted a claim or listing request | 7 days, then the sweep deletes the row |
+| `claim_offers.email` | The address an admin invited to claim a company, with the company and the dates it was opened, used and signed in to. No IP | 400 days after it expired or was cancelled, then the daily job deletes the row. A claimed offer stays with its claim, for as long as the account exists. Erased with the account, or by `POST /api/admin/claim-offers/erase` for a person with no account |
+| `email_opt_outs.email` | An address that asked us not to email it again, with when and a short note. No IP | Kept until the person asks us to delete it. **Account erasure does not delete it.** Only `POST /api/admin/claim-offers/erase` does |
 | Workers Logs invocation logs | Raw IPs in request headers | On until 2026-11-09 (AECI-1594), 7-day retention. Off since |
 
 Supabase Auth's own logs also record sign-in IPs for the retention of our Supabase plan. Read them in
@@ -354,14 +465,16 @@ production Cloudflare, Supabase, GitHub or PostHog access.
 records four years after the action and acceptance records six years after a vendor account ends
 (ADR 0058). Since AECI-1914 it also deletes an acceptance of a claim never approved six years
 after the claim was rejected, an acceptance with no company or claim six years after it was given,
-and the acceptances of a deleted company six years after the deletion. A litigation hold is its
-off switch, and the only one any job has.
+and the acceptances of a deleted company six years after the deletion. Since AECI-1971 it also
+deletes, four years after the action, an acceptance audit record that no acceptance names any
+more. Since AECI-1905 it also deletes a copyright notice and its counter-notices three years after
+the matter closed. A litigation hold is its off switch, and the only one any job has.
 
-1. Open `/admin/legal` and scroll to **Litigation holds**. Choose **Place a hold**.
+1. Open `/admin/legal` and scroll to **Litigation holds**. Choose **Place a hold**. The form opens in a dialog.
 2. Pick the scope. For any real legal process, start with **Everything (global)**. Narrow it to
    one vendor only once the attorney confirms the scope, as "Unsure of the scope"
-   below describes. **One vendor** when the matter is about one company: enter its vendor id from
-   `/admin/vendors`. **Everything (global)** when the matter is wider, or you do not yet know its
+   below describes. **One vendor** when the matter is about one company: type the company's name and
+   choose it from the list. **Everything (global)** when the matter is wider, or you do not yet know its
    scope. Also choose global when the matter needs a record a vendor hold does not reach (see
    step 4): a row whose only link to the company is a product, integration or claim already
    deleted, or something a former team member did before October 2026.
@@ -371,12 +484,19 @@ off switch, and the only one any job has.
    record is the company's when it names the company, is about one of its products or their
    reviews, is about an integration or connector link it built or its products take part in,
    or a claim or attestation on one, is about a claim on the company, or was written
-   by one of its current team members. The full list is `docs/DATABASE_SCHEMA.md` §8.4 "Whose row
+   by one of its current team members. Since AECI-2191 that includes Sync Service removals,
+   objections, reports and owner answers for every company on the pair: the one that filed,
+   the owner, the Sync Service and both endpoints. The full list is `docs/DATABASE_SCHEMA.md` §8.4 "Whose row
    it is, for a hold". It also keeps old released holds on the same company. A vendor hold also
    keeps that vendor's agreement acceptances and subscription grants, including the acceptances of a
    rejected claim on that company and of a deleted company with that id. An acceptance with no
    company or claim, such as a listing request's, has no vendor to hold: only a global hold keeps
-   it. A global hold keeps everything: the
+   it. An evidence-removed audit record whose acceptances are gone names no company either, so
+   only a global hold keeps it (AECI-1971). A vendor hold also keeps that company's workflow history, the record of who moved its
+   claims, contests, review moderation and seat bans, by the same kind of ties (AECI-1913,
+   `docs/DATABASE_SCHEMA.md` §8.4). It also keeps every copyright notice matter in which the
+   notice or a counter-notice names that vendor (AECI-1905). A notice that names no vendor is
+   kept only by a global hold. A global hold keeps everything: the
    nightly run records `skipped`. Check the next morning: `/admin/system` shows the
    `legal-retention-prune` row as `ok` for a vendor hold, with other records still deleted and the
    run metric tagged `audit:scoped`, or as `skipped` for a global hold.
@@ -408,9 +528,10 @@ records before they run, rather than stopping the job:
 | Raw page-view store lifecycle | R2 objects older than 400 days | Continuous |
 | Acceptance evidence removal | `agreement_acceptances.ip` and `user_agent` after 90 days | Daily 17:00 UTC |
 | Request confirmation sweep | `request_confirmations` rows past `expires_at` (7 days) | Daily 14:30 UTC |
+| Claim offer prune (AECI-2428) | `claim_offers` rows that led to no claim, 400 days after they expired or were cancelled | Daily 14:30 UTC, same job |
 | Workers Logs and traces | Everything after 7 days | Continuous |
 | GitHub Actions artifacts | Axe and e2e artifacts after 7 to 30 days | Continuous |
-| Account deletion | The user's profile, and the link from their reviews | When the user asks |
+| Account deletion | The user's profile, the link from their reviews, and their name in the audit record (AECI-2396). The audit rows stay | When the user asks, or when an operator erases a banned account at its owner's request (`account-requests.md`) |
 
 **Records no job deletes.** The plan-change ranking snapshots under `evidence/` in each `UPLOADS`
 bucket are under a 4-year R2 bucket lock (ADR 0056). Nobody can delete or overwrite them, so the hold
@@ -424,6 +545,180 @@ themselves for the hold.
 `/admin/legal`, record the end date on the Linear issue and tell everyone who got the notice.
 Four years after the release, the legal retention prune deletes the hold record and its audit
 rows, because the reason can name a person. Copy anything the matter file needs before then.
+
+## Employer asks us to delete its staff's software lists
+
+Use this when an employer asks us to delete the saved software lists ("My stack") of the people who
+work for it. Once we verify the employer, we have actual knowledge. Counsel said the deletion must
+then be fast and complete (Q59). Chris set the deadline: **10 business days from verification**. The
+contract is `docs/MY_STACK_SPEC.md` §11.2. The Privacy Policy promise is in "What we collect",
+"Saved software list".
+
+Nobody reads a list to do this. The script reads an account id and two counts per account. It never
+prints a product, a group name or an email address (§4.2). Do not query the stack tables yourself to
+check its work, not even to count rows. The script is the only standing path to them on a deployed tier
+(§4 rule 9).
+
+1. **Open a Linear issue** for the matter, as for every event here. Date the notice in a comment.
+2. **Verify the employer's identity**, as `listing-submissions.md` §4 verifies a company. The request
+   must come from an address at the employer's own domain. Check the message's
+   `Authentication-Results` header shows `dkim=pass` or `spf=pass` for that domain. If the sender
+   uses a free mailbox, WHOIS is redacted, or the registrant does not match the employer, ask for
+   proof of domain control by one of the two methods in §4. Record the method and the date verified
+   on the issue. The 10 business days start on that date.
+3. **Settle what the notice covers.** It names a domain, named people, or both. A domain covers every
+   account whose sign-in email is at that domain exactly. A subdomain needs its own `--domain`. For a
+   named person, search `/admin/users` for their full address and copy the account id from the page
+   address, the part after `/admin/users/`. Put the ids, one per line, in a file in the matter's hold
+   folder. A named person with no account needs nothing.
+4. **Check for a legal hold.** Open `/admin/legal` and read **Litigation holds**. If a hold names
+   one of these people or the employer, tell Chris before step 6.
+5. **Dry run.** Remote runs need `CLOUDFLARE_API_TOKEN` (Account, D1, Edit) and
+   `CLOUDFLARE_ACCOUNT_ID` in your shell. `--domain` also needs `SUPABASE_URL` and
+   `SUPABASE_SERVICE_ROLE_KEY` in your shell, set to the production sign-in project. With `--env`
+   the script does not read `apps/api/.dev.vars` for these two. That file names the local sign-in
+   project, where the employer's domain matches nobody. If either is missing the run stops with
+   exit code 1 and reads nothing. Set `DOMAIN` to the verified domain and run this from the repo
+   root:
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain "$DOMAIN"
+```
+
+   For named people, use `--ids-file` with the file from step 3 in place of `--domain`. Both can run,
+   one after the other. The run lists one line per account with its item and group counts, then the
+   total. It writes nothing.
+
+   **Read the `Sign-in project:` line first.** A `--domain` run prints the host of the sign-in
+   project it read, before the plan. Check it is the production project. The host is the one in
+   Supabase under Project Settings, API, Project URL.
+
+   **A domain that matches no account is a failure, not a clean result.** The run prints
+   `No sign-in account is at` the domain, exits with code 1 and deletes nothing. It never prints
+   "Nothing to do" for a domain. Check the `Sign-in project:` host, then the spelling of the domain
+   against the employer's own addresses. A subdomain needs its own `--domain`. If both are right, no
+   account signs in at that domain. Record that on the issue, skip steps 6 and 7, and send the
+   reply in step 8.
+
+   **A free mailbox domain is refused.** `--domain gmail.com`, or any domain in
+   `packages/shared/src/free-email-domains.ts`, stops with a usage error and exit code 2. No
+   employer owns one, and it would name every reader who signs in with a personal address. A notice
+   that names staff by personal address is a named-people notice: use `--ids-file`.
+
+6. **Apply, within 10 business days of verification.** Set `COUNT` to the number of accounts the dry
+   run listed and `ISSUE` to the Linear issue id:
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain "$DOMAIN" --apply --allow-production --confirm-count "$COUNT" --operator chrisw@thewbsproject.com --issue "$ISSUE"
+```
+
+   One batch deletes each account's items and groups and writes one `stack.employer_deleted` audit
+   row per account. The row holds the account id and the counts, never contents. Up to 100 accounts
+   go in one batch. A larger run uses more batches. Every account gets a row, even one with nothing
+   saved: the notice covers it, and a database restore could bring back a list it held earlier.
+   The run reads every account again at the end and must print `✓ Deleted.` If it lists an account
+   that still holds rows, run the same command again.
+7. **Record the run on the Linear issue**: the date, the number of accounts and the account id lines
+   the run printed. Ids are not list contents. The issue is the second copy a restore replay needs
+   (next section).
+8. **Reply to the employer.** Fill in the brackets, then send. Do not say how many accounts there
+   were. That would tell the employer which staff use AECi.
+
+> Subject: Your request to delete your staff's software lists
+>
+> Hello [name],
+>
+> We have deleted the saved software lists of every AECi account that signs in with an email
+> address at [domain] [and of the people you named]. Copies in our database backups age out
+> within 30 days.
+>
+> [Your name], AEC Integrations
+
+9. **Close the issue** with the reply date.
+
+**What this does not do.** It does not recompute vendor usage totals (§11.2 steps 3 and 4). No total
+exists yet. The recompute arrives with epic C, AECI-2210, and this section gains a step then. Stack
+data is never cached (§4.5), so there is nothing to purge. An account created at the domain after
+the run is not covered. A new notice is a new run.
+
+## After a D1 Time Travel restore: re-run recorded deletions
+
+A Time Travel restore of the app database brings back every row deleted after the restore point.
+That includes saved software lists their owners or an employer deleted. `docs/MY_STACK_SPEC.md`
+§11.2 says: "After any restore, re-run every whole-list, account and employer deletion recorded in
+`audit_log` after the restore point." Do this after every restore on any tier, as part of the
+restore.
+
+**The restore also deletes the audit rows that record those deletions.** So list the accounts before
+you restore, not after.
+
+1. **Before the restore**, on the tier you will restore, take two lists. Set `SINCE` to the restore
+   point as an ISO 8601 time. A bookmark does not carry its time. Record the UTC time when you take a
+   bookmark, and take the bookmark for that time with `--timestamp`. Run both listings right before
+   the restore, so no later deletion is missed. The ids go to the files. The summary lines go to the
+   terminal.
+
+   The first list is every account with a whole-list deletion (`stack.deleted`), an account deletion
+   (`account.deleted`), an employer deletion or an earlier replay after the restore point. It names
+   living accounts too.
+
+```bash
+pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env production --replay-since "$SINCE" > /tmp/stack-replay-ids.txt
+```
+
+   The second list is every account erasure (`account.deleted`) after the restore point, oldest
+   first, under a header line. The account replay refuses a file without that header, so the first
+   list can never be used to erase an account.
+
+```bash
+pnpm --silent --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --replay-since "$SINCE" > /tmp/account-replay-ids.txt
+```
+
+2. **Restore**, as `docs/environments.md` "Recovering from a bad promote" says.
+3. **Dry run the list replay**, then apply it with `--confirm-count` set to the number of accounts the
+   dry run listed. Each account gets a `stack.restore_replayed` audit row.
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay
+```
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay --apply --allow-production --confirm-count "$COUNT" --operator chrisw@thewbsproject.com
+```
+
+4. **Re-run the account erasures** (AECI-2463). The script runs the same erasure statements the app
+   runs, one batch per account, oldest first. It takes the address for the address-matched rows
+   from the newest Terms acceptance of the account, because the original erasure deleted the
+   sign-in record. Each account gets a new `account.deleted` audit row with
+   `metadata.source = 'restore-replay'`. It sends no email and touches no sign-in record. Dry run
+   it first. The plan lists each account, whether an address is recorded, and the count to pass.
+
+```bash
+pnpm --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --ids-file /tmp/account-replay-ids.txt
+```
+
+```bash
+pnpm --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --ids-file /tmp/account-replay-ids.txt --apply --allow-production --confirm-count "$COUNT" --operator chrisw@thewbsproject.com
+```
+
+   Two results need Chris. An account marked `NOT ERASED: last seat of its company` is left as it
+   is: its erasure also ends the company's claim, which the script does not plan. An account
+   marked `NO ADDRESS RECORDED` is erased without the address-matched rows (billing email, pending
+   confirmations, claim offers, found-via text), because no address is on record. Tell Chris the
+   ids in both cases. A failed account is all or nothing: run the dry run again and apply the count
+   it lists.
+5. **Delete `/tmp/stack-replay-ids.txt` and `/tmp/account-replay-ids.txt`.**
+
+**If the restore already ran without step 1**, the audit rows are gone. Rebuild the lists from two
+other copies. Employer runs are on their Linear issues (step 7 above). Self-service deletions are in
+PostHog Logs, which receives a copy of each `stack.deleted` and `account.deleted` audit row.
+A rebuilt account list must start with the line
+`# account-erase replay list: account.deleted rows only`, then hold only `account.deleted` ids,
+oldest first.
+
+Single-item edits are not replayed. Their audit rows carry no product id (§4.3), so they are lost like
+any other write after the restore point. Vendor totals are not recomputed here. That arrives with
+epic C, AECI-2210.
 
 ## Pull the ranking evidence for a product
 
@@ -586,11 +881,249 @@ delivered. For a Terms of Service or Privacy Policy version (AECI-1637) the audi
 reached for that company gets nothing. It refuses once the version has taken effect, because the
 email says it has not.
 
+**A version published close to its date leaves little time.** A document's first version may be
+published a day before its moment (AECI-2478, ruling 97). Then the notice and any re-send must
+finish before 12:00 UTC of the effective day. After the moment a queued notice is marked expired,
+and the re-send is refused. For a policy, a company whose notice was not delivered in time stays on
+the version it accepted.
+
 **What went to one address.** Hash the address and read the ledger:
 
 ```bash
 pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT created_at, outcome, dedupe_key FROM notification_sends WHERE notification_id = 'legal-terms-change' AND recipient_hash = 'HASH' ORDER BY created_at DESC LIMIT 20"
 ```
+
+## The first effective date: launch-day order (AECI-2479)
+
+Use this for the release that takes all six legal documents to their first in-force versions (ruling 74, ruling 101 in `docs/LEGAL_COUNSEL_RECORD.md`). The effective moment is 12:00 UTC on Wednesday December 16, 2026 (7:00 AM Eastern). Nobody chooses an answer on the day: the answers and summaries below are ruled.
+
+**The versions.** Vendor Terms 1.5, Managed Plan Agreement 1.2, and 1.2 for the Terms of Service, the Privacy Policy, the Listing Accuracy Policy and the Review Guidelines. Each is the upcoming file under `apps/web/src/content/legal/versions/`.
+
+### Publish answers
+
+| Document | Material | Needs acceptance |
+|---|---|---|
+| Vendor Terms 1.5 | Yes | Yes |
+| Managed Plan Agreement 1.2 | Yes (not asked) | Yes (not asked) |
+| Listing Accuracy Policy 1.2 | Yes (not asked) | Not asked |
+| Review Guidelines 1.2 | Yes (not asked) | Not asked |
+| Privacy Policy 1.2 | No | Not asked |
+| Terms of Service 1.2 | No | No |
+
+Material No on the Terms and the Privacy Policy sends no change email at publish. Readers get the "now in force" email at the moment instead. It does not stop that email, the switch or the sign-in acceptance record (checked in the build, AECI-2479).
+
+### Publish summaries
+
+Paste each list into the summary field, one line per bullet, word for word. The email already says it is the first version, so no line says it.
+
+**Vendor Terms 1.5**
+
+- It replaces every earlier draft of the Vendor Terms.
+- It covers your company's listing and the content you have already submitted.
+- An owner seat is asked to accept it in the vendor portal. Until then the portal shows only the acceptance screen. Your listing stays claimed, and there is no deadline.
+- It limits our liability, caps the indemnity you give us, and sets Florida law, Florida courts and a jury trial waiver.
+- The Listing Accuracy Policy and the Review Guidelines are part of these terms.
+
+**Managed Plan Agreement 1.2**
+
+- It covers Managed subscriptions: the price, renewal, refunds within 14 days of a charge, and what happens when Managed ends.
+- You accept it when you buy a subscription, or in the vendor portal for a subscription we grant.
+- It limits our liability to the fees you paid for that product in the last twelve months, or $100 if that is more.
+- It sets Florida law, Florida courts and a jury trial waiver.
+
+**Terms of Service 1.2**
+
+- They cover how listings are sourced, reviews, acceptable use, the license you give us for content you submit, copyright complaints and account suspension.
+- They limit our liability to $100 and set Florida law and Florida courts.
+- The Listing Accuracy Policy and the Review Guidelines are part of these terms.
+
+**Privacy Policy 1.2**
+
+- It says what we collect, why, who we share it with, how long we keep it and how to ask us to delete it.
+- We do not sell your personal data or use it for third-party advertising.
+- We honor Do Not Track and Global Privacy Control for product analytics.
+
+The second Privacy line says "third-party advertising", as the policy does. The ruled wording said "advertising". The legal agent confirms this line before the publish. With material No the Privacy summary goes into no email.
+
+**Listing Accuracy Policy 1.2**
+
+- It says where listing data comes from, who maintains an integration, how to ask for a correction and how a vendor contests a detail.
+- We hide or flag a value within two business days of a public source that shows it is wrong. We correct a confirmed error within five.
+- We do not remove an accurate listing because a vendor asks.
+
+**Review Guidelines 1.2**
+
+- They say what a valid review is, what is not allowed and how we moderate.
+- A vendor may post one moderated response to each review of its product.
+- A reviewer can add an update to a review, or withdraw it.
+
+### When each tier's PDFs are built
+
+The PDF workflow runs only from `main`, prints the text at `main`'s head, and refuses to replace an object that already exists in the tier's bucket. So each tier's PDFs are printed once per date, after the change that carries that date is on `main`:
+
+| When | Tier | Date printed | Change on `main` |
+|---|---|---|---|
+| Monday December 14, after the release merges | staging | December 15, 2026 | the release (rehearsal date) |
+| Tuesday December 15, after the date move merges | staging, again | December 16, 2026 | the date move, after step 7 below deletes the December 15 PDFs |
+| Tuesday December 15, after the date move merges | demo and production | December 16, 2026 | the date move |
+
+Demo and production are never printed while the December 15 text is on `main`. A December 15 PDF in those buckets could only be removed by hand, and after a publish never. A second run for the same version works once the object is deleted: the workflow's only guard is "the object already exists".
+
+### The rehearsal on staging (AECI-2480)
+
+The release first merges with the rehearsal date, December 15, 2026. Staging deploys it. Nobody presses the demo or production promote.
+
+Staging's rehearsal rows are cleared with a D1 Time Travel restore, not a delete script. Time Travel is always on for `aeci-app-staging`, which runs on D1's production backend, and restores to any minute in the last 30 days (Cloudflare docs, "Time Travel and backups"). Run these from the repo root, in this order.
+
+1. **Monday, once staging has deployed the release, print the staging PDFs.** One run per document:
+
+```bash
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=staging
+```
+
+2. **Check each run's summary and PDF** (legal `README.md` "Publishing an upcoming agreement version" step 4). Each PDF says "effective December 15, 2026".
+3. **Record the restore point, just before the first publish.** This is its own step: nothing is published until the time and the bookmark are saved. The first command records the UTC time. The second takes the bookmark for that exact time, because a bookmark does not carry its time and step 8 needs it. Copy both into a comment on AECI-2480 as well.
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ > /tmp/aeci-rehearsal-time.txt
+pnpm --silent --filter @aeci/api exec wrangler d1 time-travel info aeci-app-staging --env staging --timestamp "$(cat /tmp/aeci-rehearsal-time.txt)" --json > /tmp/aeci-rehearsal-bookmark.json
+cat /tmp/aeci-rehearsal-time.txt /tmp/aeci-rehearsal-bookmark.json
+```
+
+4. **Publish all six on staging** on `/admin/legal`, with the answers and summaries above. Run AECI-2480's at-publish checks. Finish before 12:00 UTC Tuesday.
+5. **Tuesday December 15, 12:00 UTC.** Staging switches. Run the rest of AECI-2480's checks.
+6. **Tuesday afternoon, merge the date move** (its own PR). It moves all six to December 16, 2026 and turns `LEGAL_PUBLISH_ENABLED` on for demo and production. Staging deploys it.
+7. **Delete staging's December 15 PDFs,** so the workflow can print them again with the new date:
+
+```bash
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/vendor-terms/v1.5.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/managed-plan-agreement/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/terms/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/privacy/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/listing-accuracy/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/review-guidelines/v1.2.pdf --remote
+```
+
+8. **List the deletions to replay, then restore.** A restore brings back rows deleted after the bookmark. So first list them, as "After a D1 Time Travel restore: re-run recorded deletions" step 1 below says, with the time from step 3 as `SINCE`:
+
+```bash
+pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env staging --replay-since "$(cat /tmp/aeci-rehearsal-time.txt)" > /tmp/stack-replay-ids.txt
+```
+
+Then restore. Wrangler asks to confirm. It prints the bookmark to undo the restore: keep it.
+
+```bash
+pnpm --filter @aeci/api exec wrangler d1 time-travel restore aeci-app-staging --env staging --bookmark="$(jq -r .bookmark /tmp/aeci-rehearsal-bookmark.json)"
+```
+
+9. **Re-apply anything the restore rewound, straight away.** The restore also rewinds any migration that reached staging after the bookmark, so the deployed build runs against an old schema until this finishes. The staging redeploy button applies pending migrations and reseeds:
+
+```bash
+gh workflow run refresh-staging.yml --ref main
+```
+
+10. **Finish the replay** once that run is green ("After a D1 Time Travel restore: re-run recorded deletions" step 3, with `--env staging`).
+
+11. **Check staging is clean.** `/admin/legal` on staging shows six upcoming versions, none published, each dated December 16, 2026.
+12. **Print the staging PDFs again,** now dated December 16, and check one says "effective December 16, 2026":
+
+```bash
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=staging
+```
+
+13. **Publish all six on staging again,** so staging switches with production on Wednesday.
+
+**What the restore does not undo.** Only the staging D1 database goes back. These stay as the rehearsal left them:
+
+- **The PDFs in `aeci-uploads-staging`.** Step 7 deletes them by hand.
+- **Queued messages.** A message still on `aeci-legal-notice-staging` or another staging queue at the restore is delivered after it, against the restored rows. Restore only after the "now in force" sends have finished: `/admin/system` shows the `legal-first-effective-notice` run finished and the card shows nothing left to deliver.
+- **Emails already sent.** They reached the support inbox (the staging redirect). They stay there.
+- **Search index state.** Any change written to the staging Algolia indexes after the bookmark stays. If a check changed a listing, reindex staging with the datatool, as `docs/environments.md` describes.
+- **Sign-in accounts.** Supabase Auth is one shared project (ADR 0017) and is never restored. A test account made during the rehearsal stays.
+- **Logs and analytics** already sent to PostHog.
+
+If a rehearsal check fails and the fix is not quick, move the date before anything is published on production.
+
+### Launch day
+
+1. **Tuesday December 15, after the date move is on `main`.** Promote to demo, then production. Then print the demo and production PDFs. A production run waits for the `production` reviewer. Check each PDF says "effective December 16, 2026".
+
+```bash
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=production
+```
+2. **Tuesday evening.** Publish all six on production with the answers and summaries above. Check each change notice on its card ("A legal change notice did not go out" if one is short). Finish every re-send before 12:00 UTC Wednesday: no notice can go after the moment.
+3. **Wednesday December 16, 12:00 UTC.** In force. Check each `/legal/<slug>` shows the new version with its effective date and no draft notice.
+4. **Check the "now in force" email**, as the next section says.
+5. **Check one owner seat sees the acceptance screen,** and that a new claim records the in-force versions.
+6. **Turn card checkout on** (`STRIPE_CHECKOUT_ENABLED`). It stays off until the moment has passed, so every checkout stamps an in-force agreement.
+7. **Rebase and merge PR #1452 last** (AECI-1715, the capture switch). That PR and its issue say "Privacy Policy 1.1". The version in force is 1.2. The PR is not edited for this.
+8. **The same day, land the bump-day cleanup change** (legal `README.md` "Announcing a new version before it takes effect" step 5), with the in-force band entry in `notices.json` (step 7). The band cannot go in earlier: `notices.json` accepts an in-force entry only for a version that is current.
+
+## The day the first versions take effect (AECI-1870)
+
+The order of the whole day, with the publish answers, is "The first effective date: launch-day order" above.
+
+Not a paging alert. Use this on the effective day of the first in-force versions, after 12:00 UTC,
+to confirm the day-of notice went out (counsel Q60, rulings 28 and 69).
+
+**What goes out.** At 12:00 UTC the `legal_first_effective_notice` job runs from the protest
+reminder's tick. For each moment in the last 7 days at which a document's first in-force version
+took effect, it queues one `legal-first-effective` email per unbanned account, vendor seats
+included, listing every document that took effect then. An owner seat also reads that the portal
+will ask it to accept the Vendor Terms, when they are in the list. A billing email with no account
+gets nothing. A later version sends nothing, and a moment more than 7 days old is never sent. The
+job then stamps `legal_versions.first_effective_notice_enqueued_at` on each row of the moment, with
+a `legal_version.first_effective_notice_enqueued` audit row, so a second run sends nothing.
+
+**Check the run.** `/admin/system` shows the `legal-first-effective-notice` row. Its `detail` lists
+each moment with its documents, the accounts queued and the rows stamped:
+
+```bash
+pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT started_at, finished_at, outcome, detail FROM job_runs WHERE job = 'legal-first-effective-notice' ORDER BY id DESC LIMIT 3"
+```
+
+```bash
+pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT document, version, effective_at, first_effective_notice_enqueued_at FROM legal_versions ORDER BY effective_at"
+```
+
+**Check the sends.** Each account's send is keyed `legal-first-effective:{YYYY-MM-DD}:{profileId}`.
+Count them by outcome an hour after the run:
+
+```bash
+pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT outcome, count(*) AS n FROM notification_sends WHERE notification_id = 'legal-first-effective' GROUP BY outcome"
+```
+
+| You see | Meaning | Do |
+|---|---|---|
+| Run `ok`, a moment `enqueued`, rows stamped, sends `sent` near the account count | Done | Nothing |
+| Run `ok` with no moment, and no row stamped | No first in-force version took effect at that moment: a version is not published, its date moved, or it is a later version | Check `/admin/legal` shows each version published with the same date. No email is owed for a later version |
+| Run `failed`, a moment `failed` with `unbound` or `send_batch` | The fan-out did not finish, so nothing was stamped | Fix the queue binding or wait for the queue. The next 12:00 run queues it again inside the 7 days, and the keys stop a second email |
+| `stale` above 0 | A first version took effect more than 7 days ago with no notice stamped | A question for Chris. The job will never send it. Any notice now is a manual decision |
+| Sends `failed` or rows missing for some accounts | A send failed after its retries (10, 20, then 30 minutes) | Read PostHog Logs for `aeci.legal_notice` with `audience:first-effective`. Re-sending is a manual decision: the job does not re-queue a stamped moment |
+
+The band is separate: a `kind: "in-force"` entry in `notices.json`, added in the bump-day change
+(`apps/web/src/content/legal/README.md`, "Announcing a new version before it takes effect" step 7).
 
 ## A company is blocked on the acceptance screen and has no working owner seat (AECI-1677)
 
@@ -617,9 +1150,9 @@ sign in." Find these companies before the effective date, not after.
 
 ## The digest reports `legal_agreement_date_moved` (AECI-1689)
 
-A Vendor Terms, Managed plan agreement, Terms of Service or Privacy Policy version (the last two since AECI-1637) was published with one effective date, and a later commit changed the upcoming entry's `effectiveOn`. The row is now in force nowhere: the page keeps the old version, new acceptances keep stamping it, and the acceptance screen asks nothing. The `/admin/legal` card shows the same alert. The notice that went out named the published date. Move the entry back to that date in a new commit and deploy it. If the published date is truly wrong, the fix is a new version, announced and published again (legal `README.md`).
+A Vendor Terms, Managed Plan Agreement, Terms of Service or Privacy Policy version (the last two since AECI-1637) was published with one effective date, and a later commit changed the upcoming entry's `effectiveOn`. The row is now in force nowhere: the page keeps the old version, new acceptances keep stamping it, and the acceptance screen asks nothing. The `/admin/legal` card shows the same alert. The notice that went out named the published date. Move the entry back to that date in a new commit and deploy it. If the published date is truly wrong, the fix is a new version, announced and published again (legal `README.md`).
 
 ## The digest reports `legal_agreement_unpublished` (AECI-1689)
 
-An upcoming Vendor Terms, Managed plan agreement, Terms of Service or Privacy Policy version (the last two since AECI-1637) is 30 days or less from its effective moment, or past it, and has no `legal_versions` row on this tier. Without the row it never becomes the version in force: the page keeps "takes effect on <date>" and new acceptances keep the old version. Publish it on `/admin/legal` (legal `README.md` "Publishing an upcoming agreement version"). The publish needs 30 days of notice, so inside 30 days move the effective date instead, unless a Vendor Terms change is expedited. In demo and production the publish is off until `LEGAL_PUBLISH_ENABLED` is turned on, so there the line is expected until that release.
+An upcoming Vendor Terms, Managed Plan Agreement, Terms of Service or Privacy Policy version (the last two since AECI-1637) is 30 days or less from its effective moment, or past it, and has no `legal_versions` row on this tier. Without the row it never becomes the version in force: the page keeps "takes effect on <date>" and new acceptances keep the old version. Publish it on `/admin/legal` (legal `README.md` "Publishing an upcoming agreement version"). A later version needs 30 days of notice, so inside 30 days move the effective date instead, unless a Vendor Terms or policy change is expedited. A document's first version needs only a future date, so publish it up to its moment (AECI-2478, ruling 97). The card on `/admin/legal` says which kind it is. In demo and production the publish is off until `LEGAL_PUBLISH_ENABLED` is turned on, so there the line is expected until that release.
 - **A hidden value is still in search.** The by-id sync failed. Check Workers Logs for the field-hide Algolia sync failure, then see "Algolia sync failed".

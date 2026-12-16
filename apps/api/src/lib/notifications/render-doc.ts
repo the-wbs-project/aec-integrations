@@ -8,7 +8,7 @@
  *
  * The output is deterministic: channels in a fixed order, ids in code-unit order within a
  * channel, and no timestamps. Ids are identifiers, not prose, so a binary order is right
- * here (`CLAUDE.md`, "Case never decides an alphabetical order" covers prose only).
+ * here (`AGENTS.md`, "Case never decides an alphabetical order" covers prose only).
  *
  * Pure: no I/O, so the spec renders a fixture registry and compares an exact string.
  */

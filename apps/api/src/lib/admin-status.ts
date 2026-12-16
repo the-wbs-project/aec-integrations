@@ -140,6 +140,7 @@ export function toDataQualityStatus(
       severity: c.severity,
       count: c.count,
       sample: c.sample,
+      ...(c.sample_links ? { sample_links: c.sample_links } : {}),
       ...(c.note ? { note: c.note } : {}),
       ...(c.skipped ? { skipped: c.skipped } : {}),
       ...(c.error ? { error: c.error } : {}),

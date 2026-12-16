@@ -41,7 +41,7 @@
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from './lib/is-entry-point.mjs';
 
 export const LINEAR_GRAPHQL_URL = 'https://api.linear.app/graphql';
 export const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
@@ -628,6 +628,6 @@ export async function main(argv, env, { fetchImpl = fetch, log = console.log } =
   return 2;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2), process.env);
 }

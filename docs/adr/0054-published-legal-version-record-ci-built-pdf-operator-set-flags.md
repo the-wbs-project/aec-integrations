@@ -9,7 +9,7 @@
 
 Counsel's Q3 answer says a change notice counts only if it names the version and its effective
 date, summarises every material change, links a fixed copy of that version and attaches a copy
-the customer can save. The Vendor Terms and the Managed plan agreement promise that. Three later
+the customer can save. The Vendor Terms and the Managed Plan Agreement promise that. Three later
 issues need one place that says a version was announced: the notice email (AECI-1620), the
 acceptance screen (AECI-1677) and reader accounts (AECI-1637).
 
@@ -35,12 +35,13 @@ for customers, or what file they would be sent.
 3. **The two flags are the operator's call, asked with no default.** `material` (the change is
    summarised and noticed) and `requires_acceptance` (an owner seat must accept before it applies:
    for the Vendor Terms a change to liability, indemnity, disputes or the content license; for the
-   Managed plan agreement a material change monthly customers click to accept). Acceptance implies
+   Managed Plan Agreement a material change monthly customers click to accept). Acceptance implies
    material. The page asks both as Yes/No radio groups with nothing chosen, and the confirmation
    says what each answer causes.
 4. **The effective moment is 12:00 UTC on the manifest's day.** One shared helper,
    `legalEffectiveAtMs`, sets `effective_at` and measures the 30-day window. Midnight UTC is the
    evening before in the Americas, which would start a version early there and shorten the notice.
+   Since the 2026-12-10 amendment the window applies to a later version only.
 5. **Publishing is switched per tier.** `LEGAL_PUBLISH_ENABLED` is `"true"` on local and staging,
    `"false"` on demo and production, so a publish cannot stand in for the legal README's list of
    issues that must ship before any effective date. Demo and production stay off until that
@@ -184,12 +185,41 @@ send the email rather than narrow the clause.
 
 ## Amendment 2026-11-20 — every agreement version is material (AECI-1977, ruling 62)
 
-Decision 2's "material" answer no longer applies to the Vendor Terms or the Managed plan
-agreement. The Vendor Terms promise the email "when we change these terms", and the Managed plan
-agreement promises it to monthly subscriptions "before a new version binds". Neither names a
+Decision 2's "material" answer no longer applies to the Vendor Terms or the Managed Plan
+Agreement. The Vendor Terms promise the email "when we change these terms", and the Managed Plan
+Agreement promises it to monthly subscriptions "before a new version binds". Neither names a
 material threshold, and the Vendor Terms' law-or-error exception changes only the timing. So the
 publish refuses `material: false` for both, the two cards ask only whether the version needs
 acceptance, and every version emails. Annual subscriptions were already told by the 45-day
 renewal notice. Only the Terms of Service and the Privacy Policy, which promise the email for a
 material change only, keep the question. The rule is `legalDocumentAlwaysMaterial`.
 
+
+## Amendment 2026-12-08 — every Managed Plan Agreement version needs acceptance (AECI-2431, ruling 91)
+
+Decision 3's "needs acceptance" answer no longer applies to the Managed Plan Agreement. Its
+"Changes to this agreement" section asks monthly customers to accept the new version in the
+portal before their next charge for a material change, and since the 2026-11-20 amendment every
+version of it is material. An operator who answered No published a version that bound monthly
+subscriptions at the next charge with no click, which the text does not allow. Chris ruled on
+2026-12-07 to keep the text and change the build. So the publish refuses
+`requires_acceptance: false` for it, and its card asks no question at all. The Vendor Terms keep
+the operator's choice, because only a rights-reducing change needs acceptance (ruling 25). The
+rule is `legalDocumentAlwaysRequiresAcceptance`. `lib/terms-binding.ts` is unchanged: it already
+holds a monthly subscription on its version until a click covers a flagged version.
+
+## Amendment 2026-12-10 — a document's first version needs only a future date (AECI-2478, ruling 97)
+
+Decision 4's 30-day window no longer applies to a document's first in-force version. Counsel's
+Q60 answer says text in a first version is not a change, so the change clause's 30 days are not
+owed. Q42 says a vendor who accepted a draft is bound by the acceptance screen, not by an email.
+Chris ruled on 2026-12-10 without a new counsel question. So the publish needs only a future
+moment for a first version. Every later version keeps the 30 days and the law-or-error expedite.
+"First" is decided from data, never from an operator's answer (`legalPublishIsFirstVersion`). No
+row of the document may name another version, whatever its moment, and no committed version of
+it may have an effective day. A row is never withdrawn, so once any version is published, every
+later one needs 30 days, even before the first takes effect. That side can only ask for more
+notice. A first version is never expedited. When its window is short, the row records
+`short_window_reason = 'first_version'` in its own nullable column (migration 0154), not in
+`expedited_reason`, so no notice calls it expedited. The change notice still goes (the
+2026-11-20 amendment), and `GET /api/admin/legal-versions` returns `first_version` per entry.

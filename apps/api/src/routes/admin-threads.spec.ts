@@ -15,6 +15,7 @@
  */
 
 import { AdminThreadDetailResponseSchema, AdminThreadsResponseSchema } from '@aeci/shared';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -198,6 +199,7 @@ describe('GET /api/admin/threads', () => {
       help_requested_at: null,
       closed_at: null,
       closed_reason: null,
+      closed_cause: null,
       created_at: '2026-10-01T00:00:00.000Z',
     });
   });
@@ -208,6 +210,22 @@ describe('GET /api/admin/threads', () => {
     expect(removed.claim_id).toBeNull();
     expect(removed.data_object).toEqual({ slug: 'drawings', name: 'Drawings' });
     expect(removed.closed_reason).toBe('claim_removed');
+    expect(removed.closed_cause).toBeNull();
+  });
+
+  it('carries the close cause of a thread a move closed, on the list and the detail (AECI-2466)', async () => {
+    await t.db
+      .update(claimThreads)
+      .set({
+        anchorSnapshot: { anchorId: I_MAIN, dataObjectId: DO_DRAWINGS, cause: 'integration_moved' },
+      })
+      .where(eq(claimThreads.id, T_REMOVED));
+    const { body } = await get('/api/admin/threads');
+    const moved = body.data.find((r: JsonBody) => r.id === T_REMOVED);
+    expect(moved.closed_reason).toBe('claim_removed');
+    expect(moved.closed_cause).toBe('integration_moved');
+    const detail = await get(`/api/admin/threads/${T_REMOVED}`);
+    expect(detail.body.thread.closed_cause).toBe('integration_moved');
   });
 
   it('keeps only threads a seat asked AECi to look at with ?help=requested', async () => {

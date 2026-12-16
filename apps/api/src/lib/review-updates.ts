@@ -77,8 +77,8 @@ export function reviewUpdateChangedSentinel(db: Db) {
 }
 
 /** Did a batch fail because {@link reviewUpdateChangedSentinel} fired? SQLite
- *  reports only "malformed JSON", and the sentinel is the only `json()` call in a
- *  decision batch, so the match is unambiguous. */
+ *  reports only "malformed JSON". An approve batch also carries the author-ban
+ *  sentinel (AECI-2232), so the route re-reads the author before trusting this. */
 export function isReviewUpdateRaceError(error: unknown): boolean {
   return causeChainMatches(error, /malformed JSON/i);
 }

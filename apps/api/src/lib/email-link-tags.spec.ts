@@ -31,6 +31,9 @@ import {
   sendAccountDeletionEmail,
   sendReviewUpdateApprovedEmail,
   sendReviewUpdateRejectedEmail,
+  sendReviewRemovedEmail,
+  sendReviewWithdrawnEmail,
+  sendReviewUpdateRemovedEmail,
   sendReviewUpdateSubmittedAlert,
   sendReviewUpdateSubmittedEmail,
   sendAttestationDigestEmail,
@@ -43,9 +46,12 @@ import {
   sendContestDeclinedProtestWindowEmail,
   sendContestProtestOpenedEmail,
   sendContestProtestReplyReminderEmail,
+  sendContestSubmittedOwnerEmail,
+  sendPairReportSubmittedOwnerEmail,
   sendClaimOwnerFallbackAlert,
   sendCronJobFailedAlert,
   sendLitigationHoldReminder,
+  sendSeatLoginRefusedAlert,
   sendStripeReconcileAlert,
   sendClaimOwnerReviewEmail,
   sendClaimOwnerReviewReminderEmail,
@@ -67,10 +73,12 @@ import {
   sendVendorTerminatedEmail,
   sendPaymentFailedEmail,
   sendRenewalCancelledEmail,
+  sendLegalFirstEffectiveEmail,
   sendLegalTermsChangeEmail,
   sendListingRequestAlert,
   sendProductRequestAlert,
   sendProductRequestDecidedEmail,
+  sendCorrectionReplyEmail,
   sendLandingSignupNotification,
   sendMailingListWelcomeEmail,
   sendProtestSubmittedAlert,
@@ -227,6 +235,26 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         reason: 'Too short',
       }),
   },
+  'review-removed': {
+    links: true,
+    send: (c) =>
+      sendReviewRemovedEmail(c, {
+        to: 'r@example.com',
+        productName: 'Revit',
+        reviewTitle: 'T',
+        reason: 'Names an employee',
+      }),
+  },
+  'review-withdrawn': {
+    links: true,
+    send: (c) =>
+      sendReviewWithdrawnEmail(c, {
+        to: 'r@example.com',
+        productName: 'Revit',
+        reviewTitle: 'T',
+        wasPublished: true,
+      }),
+  },
   'review-update-submitted': {
     links: true,
     send: (c) => sendReviewUpdateSubmittedEmail(c, { to: 'r@example.com', update: REVIEW_UPDATE }),
@@ -256,6 +284,17 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         to: 'r@example.com',
         productName: 'Revit',
         reason: 'Offers an incentive',
+      }),
+  },
+  'review-update-removed': {
+    links: true,
+    send: (c) =>
+      sendReviewUpdateRemovedEmail(c, {
+        to: 'r@example.com',
+        productName: 'Revit',
+        reviewTitle: 'T',
+        reason: 'Offers an incentive',
+        reviewPublished: true,
       }),
   },
   'vendor-review-published': {
@@ -393,6 +432,18 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         dedupeKey: 'product-request-decided:pr-1',
       }),
   },
+  'correction-decided': {
+    links: true,
+    send: (c) =>
+      sendCorrectionReplyEmail(c, {
+        to: 'sender@firm.example',
+        requestId: 'req-1',
+        listing: { name: 'MicroStation', path: '/products/microstation' },
+        sentAt: '2026-11-30T10:00:00.000Z',
+        reply: { kind: 'resolved', note: 'We updated the file formats.' },
+        dedupeKey: 'correction-decided:req-1',
+      }),
+  },
   'claim-submitted-alert': {
     links: true,
     send: (c) =>
@@ -459,6 +510,37 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         protestReason: 'No answer',
         replyDueAt: '2026-10-16T14:30:00.000Z',
         dedupeKey: 'contest-protest-opened:ct-1:t:p',
+      }),
+  },
+  'contest-submitted-owner': {
+    links: true,
+    send: (c) =>
+      sendContestSubmittedOwnerEmail(c, {
+        ...CONTEST,
+        ...SEAT,
+        submitterVendorName: 'Autodesk',
+        contestReason: 'It is one-way',
+        answerBy: '2026-10-16T14:30:00.000Z',
+        dedupeKey: 'contest-submitted-owner:ct-1:p',
+      }),
+  },
+  'pair-report-submitted-owner': {
+    links: true,
+    send: (c) =>
+      sendPairReportSubmittedOwnerEmail(c, {
+        ...SEAT,
+        reportId: 'pc-1',
+        integrationName: 'Revit and MicroStation',
+        flowName: 'Models',
+        currentDirection: 'a_to_b',
+        proposedDirection: 'both',
+        productAName: 'Revit',
+        productBName: 'MicroStation',
+        submitterVendorName: 'Autodesk',
+        reason: 'It syncs both ways',
+        answerBy: '2026-10-16T14:30:00.000Z',
+        pairSlugs: ['revit', 'microstation'],
+        dedupeKey: 'pair-report-submitted-owner:pc-1:p',
       }),
   },
   'contest-protest-reply-reminder': {
@@ -672,6 +754,20 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         attempts: 4,
       }),
   },
+  'seat-login-refused-alert': {
+    links: true,
+    send: (c) =>
+      sendSeatLoginRefusedAlert(c, {
+        to: 'support@aecintegrations.com',
+        vendorId: 'v-1',
+        vendorName: 'Bentley',
+        path: 'invite_accept',
+        reason: 'unproven_login',
+        targetUserId: 'u-1',
+        identityCount: 1,
+        dedupeKey: 'seat-login-refused-alert:u-1:2026-12-07',
+      }),
+  },
   'litigation-hold-reminder': {
     links: true,
     send: (c) =>
@@ -866,6 +962,21 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         pdfBase64: 'JVBERi0=',
         dedupeKey: 'legal-account-change:terms:1.2:u1',
         entity: { type: 'legal_version', id: 'lv2' },
+      }),
+  },
+  'legal-first-effective': {
+    links: true,
+    send: (c) =>
+      sendLegalFirstEffectiveEmail(c, {
+        to: 'reader@example.com',
+        effectiveDay: '2027-01-15',
+        documents: [
+          { document: 'terms', version: '1.2' },
+          { document: 'vendor_terms', version: '1.4' },
+        ],
+        ownerSeat: true,
+        dedupeKey: 'legal-first-effective:2027-01-15:u1',
+        entity: { type: 'legal_effective_day', id: '2027-01-15' },
       }),
   },
   'payment-failed': {

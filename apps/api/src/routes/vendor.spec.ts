@@ -14,12 +14,16 @@
 
 import { ListVendorSeatsResponseSchema, VendorMeResponseSchema } from '@aeci/shared';
 import type { CachePurgeMessage } from '@aeci/shared/cache-purge';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   auditLog,
+  connectorCatalogs,
   productAudiences,
   productCategories,
   productTrades,
@@ -30,11 +34,13 @@ import {
   taxonomyCategories,
   taxonomyPhases,
   taxonomyTrades,
+  vendorLogoUploads,
   vendorRequests,
   vendors,
 } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
+import { authoredValueHash } from '../lib/vendor-provenance';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import type { AuthzVariables, SessionLicense } from '../lib/authz';
@@ -207,6 +213,52 @@ describe('GET /api/vendor/me', () => {
     expect(body.seat_count).toBe(2);
     // SEAT is a member seat: `profiles.seat_owner` defaults to false.
     expect(body.seat_owner).toBe(false);
+  });
+
+  // AECI-2036: AECi's connector kind rides each product, read-only, null on an application.
+  it('carries connector_kind on each product', async () => {
+    expect((await call('/api/vendor/me')).body.products[0].connector_kind).toBeNull();
+    await t.db
+      .update(products)
+      .set({ productRole: 'connector', connectorKind: 'sync_service' })
+      .where(eq(products.id, PRODUCT));
+    const { body } = await call('/api/vendor/me');
+    expect(() => VendorMeResponseSchema.parse(body)).not.toThrow();
+    expect(body.products[0].connector_kind).toBe('sync_service');
+  });
+
+  // AECI-2044: the plan panel's catalogue state reads this, so it is true only for a
+  // connector AECi holds a catalogue for.
+  it('carries has_connector_catalog, true only on a connector with a catalogue', async () => {
+    expect((await call('/api/vendor/me')).body.products[0].has_connector_catalog).toBe(false);
+    await t.db.insert(connectorCatalogs).values({ id: 'recCatalog1', connectorProductId: PRODUCT });
+    // An application with a catalogue row is not the seat's product.
+    expect((await call('/api/vendor/me')).body.products[0].has_connector_catalog).toBe(false);
+    await t.db.update(products).set({ productRole: 'connector' }).where(eq(products.id, PRODUCT));
+    const { body } = await call('/api/vendor/me');
+    expect(() => VendorMeResponseSchema.parse(body)).not.toThrow();
+    expect(body.products[0].has_connector_catalog).toBe(true);
+  });
+
+  // AECI-2206: the Catalog tab shows only once the catalogue is handed to the vendor,
+  // so the product carries who maintains it.
+  it('carries connector_catalog_managed_by: null with no catalogue, then review, then vendor', async () => {
+    await t.db.update(products).set({ productRole: 'connector' }).where(eq(products.id, PRODUCT));
+    expect((await call('/api/vendor/me')).body.products[0].connector_catalog_managed_by).toBeNull();
+    await t.db.insert(connectorCatalogs).values({ id: 'recCatalog1', connectorProductId: PRODUCT });
+    expect((await call('/api/vendor/me')).body.products[0].connector_catalog_managed_by).toBe(
+      'review',
+    );
+    await t.db
+      .update(connectorCatalogs)
+      .set({ managedBy: 'vendor' })
+      .where(eq(connectorCatalogs.id, 'recCatalog1'));
+    const { body } = await call('/api/vendor/me');
+    expect(() => VendorMeResponseSchema.parse(body)).not.toThrow();
+    expect(body.products[0].connector_catalog_managed_by).toBe('vendor');
+    // An application holding the same catalogue row reads null: it has no tab.
+    await t.db.update(products).set({ productRole: 'application' }).where(eq(products.id, PRODUCT));
+    expect((await call('/api/vendor/me')).body.products[0].connector_catalog_managed_by).toBeNull();
   });
 
   it('reports seat_owner from the caller’s own profile (AECI-1387)', async () => {
@@ -461,7 +513,6 @@ describe('PATCH /api/vendor/profile', () => {
     ['facebook_url', 'https://facebook.com/autodesk', 'facebookUrl'],
     ['instagram_url', 'https://instagram.com/autodesk', 'instagramUrl'],
     ['youtube_url', 'https://youtube.com/@autodesk', 'youtubeUrl'],
-    ['crunchbase_url', 'https://crunchbase.com/organization/autodesk', 'crunchbaseUrl'],
     ['wiki_url', 'https://en.wikipedia.org/wiki/Autodesk', 'wikiUrl'],
     ['github_org', 'autodesk', 'githubOrg'],
   ];
@@ -783,6 +834,21 @@ describe('PATCH /api/vendor/products/:id — the edit stamps (AECI-1614)', () =>
     expect(JSON.stringify(audit!.beforeState)).not.toMatch(/EditedAt|edited_at/);
   });
 
+  // AECI-2206: both PATCH answers carry the catalogue's maintainer, as `/me` does, so a
+  // product edit never drops the Catalog tab from the row.
+  it('echoes connector_catalog_managed_by on a changed and an unchanged save', async () => {
+    await t.db.update(products).set({ productRole: 'connector' }).where(eq(products.id, PRODUCT));
+    await t.db
+      .insert(connectorCatalogs)
+      .values({ id: 'recCatalog1', connectorProductId: PRODUCT, managedBy: 'vendor' });
+    const changed = await send({ description: 'New blurb' });
+    expect(changed.status).toBe(200);
+    expect(changed.body.product.connector_catalog_managed_by).toBe('vendor');
+    const unchanged = await send({ description: 'New blurb' });
+    expect(unchanged.status).toBe(200);
+    expect(unchanged.body.product.connector_catalog_managed_by).toBe('vendor');
+  });
+
   it('does not stamp an unchanged resend, though the review date moves', async () => {
     expect((await send({ description: 'Old product blurb' })).status).toBe(200);
     const after = await stamps();
@@ -813,6 +879,35 @@ describe('PATCH /api/vendor/products/:id — the edit stamps (AECI-1614)', () =>
     await t.db.update(products).set({ usefulnessEditedAt: null }).where(eq(products.id, PRODUCT));
     expect((await send({ usefulness })).status).toBe(200);
     expect((await stamps()).usefulness).toBeNull();
+  });
+
+  // AECI-2198: the summary is in the description group, on Free.
+  it('saves a summary normalized to one line, stamps the description group, echoes it', async () => {
+    const res = await send({ summary: '  BIM authoring\nfor teams.  ' });
+    expect(res.status).toBe(200);
+    expect((res.body as { product: { summary: string } }).product.summary).toBe(
+      'BIM authoring for teams.',
+    );
+    const [row] = await t.db.select().from(products).where(eq(products.id, PRODUCT));
+    expect(row!.summary).toBe('BIM authoring for teams.');
+    expect((await stamps()).description).not.toBeNull();
+    const [audit] = await auditRows();
+    expect(audit!.afterState).toEqual({ summary: 'BIM authoring for teams.' });
+  });
+
+  it('refuses a summary over 155 characters with 400 and writes nothing', async () => {
+    const res = await send({ summary: 'a'.repeat(156) });
+    expect(res.status).toBe(400);
+    const [row] = await t.db.select().from(products).where(eq(products.id, PRODUCT));
+    expect(row!.summary).toBeNull();
+    expect(await auditRows()).toHaveLength(0);
+  });
+
+  it('clears a summary with an empty string', async () => {
+    await t.db.update(products).set({ summary: 'One line.' }).where(eq(products.id, PRODUCT));
+    expect((await send({ summary: '' })).status).toBe(200);
+    const [row] = await t.db.select().from(products).where(eq(products.id, PRODUCT));
+    expect(row!.summary).toBeNull();
   });
 
   it('stamps nothing for a field outside every group: the website and a category', async () => {
@@ -1348,5 +1443,83 @@ describe('PATCH /api/vendor/products/:id', () => {
       category_slugs: ['bim'],
     });
     expect(body.product.audience_slugs).toEqual(['architects']);
+  });
+});
+
+// ─── AECI-1912: durable vendor provenance ────────────────────────────────────
+
+describe('PATCH saves keep the vendor provenance on the record (AECI-1912)', () => {
+  const logo = new Uint8Array(readFileSync(join(__dirname, '../test/fixtures/logos/valid.png')));
+  const LOGO_PATH = `/api/logos/${'d'.repeat(64)}`;
+  const uploads = {
+    UPLOADS: {
+      get: vi.fn(async (key: string) =>
+        key === 'd'.repeat(64)
+          ? {
+              size: logo.length,
+              arrayBuffer: async () => Uint8Array.from(logo).buffer,
+              body: new Blob([Uint8Array.from(logo)]).stream(),
+            }
+          : null,
+      ),
+    } as unknown as R2Bucket,
+  };
+  const patchWith = (path: string, body: unknown) =>
+    call(
+      path,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+        headers: { 'content-type': 'application/json' },
+      },
+      AUTH,
+      uploads,
+    );
+  const hashes = async () =>
+    (await t.db.select().from(products).where(eq(products.id, PRODUCT)))[0]!.vendorAuthoredHashes;
+  const uploadList = () => t.db.select().from(vendorLogoUploads);
+
+  it('hashes each authored text a product save writes, and keeps the earlier keys', async () => {
+    const url = `/api/vendor/products/${PRODUCT}`;
+    expect((await patchJson(url, { description: 'New blurb' })).status).toBe(200);
+    expect((await patchJson(url, { api_docs_url: 'https://aps.autodesk.com/revit' })).status).toBe(
+      200,
+    );
+    expect(await hashes()).toEqual({
+      description: await authoredValueHash('New blurb'),
+      api_docs_url: await authoredValueHash('https://aps.autodesk.com/revit'),
+    });
+    // The hash stays out of the audit diff, which records what the vendor sent.
+    expect(JSON.stringify((await auditRows()).map((row) => row.afterState))).not.toMatch(
+      /authored|hash/i,
+    );
+  });
+
+  it('drops the key of a text the vendor clears, and touches no key for an untouched field', async () => {
+    const url = `/api/vendor/products/${PRODUCT}`;
+    await patchJson(url, { description: 'New blurb', api_docs_url: 'https://aps.autodesk.com' });
+    await patchJson(url, { description: null });
+    expect(await hashes()).toEqual({
+      api_docs_url: await authoredValueHash('https://aps.autodesk.com'),
+    });
+    await patchJson(url, { website: 'https://autodesk.example/revit' });
+    expect(Object.keys((await hashes()) ?? {})).toEqual(['api_docs_url']);
+  });
+
+  it('lists a stored logo saved on a product, once, under the saving vendor', async () => {
+    const url = `/api/vendor/products/${PRODUCT}`;
+    expect((await patchWith(url, { logo_url: LOGO_PATH })).status).toBe(200);
+    expect((await patchWith(url, { logo_url: LOGO_PATH })).status).toBe(200);
+    expect(await uploadList()).toEqual([{ vendorId: VENDOR, path: LOGO_PATH }]);
+  });
+
+  it('lists a stored logo saved on the profile, and not a cleared or linked one', async () => {
+    expect((await patchWith('/api/vendor/profile', { logo_url: LOGO_PATH })).status).toBe(200);
+    expect((await patchWith('/api/vendor/profile', { logo_url: null })).status).toBe(200);
+    expect(
+      (await patchWith('/api/vendor/profile', { logo_url: 'https://cdn.autodesk.com/a.png' }))
+        .status,
+    ).toBe(200);
+    expect(await uploadList()).toEqual([{ vendorId: VENDOR, path: LOGO_PATH }]);
   });
 });

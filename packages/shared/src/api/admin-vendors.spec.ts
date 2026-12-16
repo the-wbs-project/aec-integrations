@@ -394,6 +394,7 @@ describe('AdminVendorProductRowSchema', () => {
     slug: 'revit',
     name: 'Revit',
     product_role: 'application',
+    connector_kind: null,
     is_primary: true,
     promotion_status: 'promoted',
     integration_count: 12,
@@ -404,6 +405,8 @@ describe('AdminVendorProductRowSchema', () => {
     audience_slugs: [],
     phase_slugs: [],
     trade_slugs: ['mep'],
+    data_object_slugs: [],
+    in_product_family: false,
     listing_hide: null,
   };
 

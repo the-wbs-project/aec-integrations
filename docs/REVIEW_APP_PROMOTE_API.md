@@ -274,15 +274,16 @@ Every vendor in this array becomes a vendor **of the product** (a
 | `supabaseId` | uuid \| null | — | Present *and still resolvable* → update that vendor; absent, **or pointing at a row that no longer exists** → create (see responsibility 4). |
 | `companyName` | string | ✅ | |
 | `isPrimary` | boolean | — | Defaults to `true` for the first vendor, `false` otherwise. |
-| `description`, `website`, `headquarters`, `parentCompany`, `linkedinUrl`, `xUrl`, `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`, `phoneNumber`, `contactEmail`, `logoUrl` | string \| null | — | Free-form. `xUrl` / `facebookUrl` / `instagramUrl` / `youtubeUrl` are full canonical URLs persisted verbatim to `vendors.{x,facebook,instagram,youtube}_url` and rendered as icons in the public vendor hero; `githubOrg` is persisted as a bare handle but is not surfaced in the public vendor contract. |
+| `description`, `website`, `headquarters`, `parentCompany`, `linkedinUrl`, `xUrl`, `facebookUrl`, `instagramUrl`, `youtubeUrl`, `wikiUrl`, `githubOrg`, `phoneNumber`, `contactEmail`, `logoUrl` | string \| null | — | Free-form. `xUrl` / `facebookUrl` / `instagramUrl` / `youtubeUrl` are full canonical URLs persisted verbatim to `vendors.{x,facebook,instagram,youtube}_url` and rendered as icons in the public vendor hero; `githubOrg` is persisted as a bare handle but is not surfaced in the public vendor contract. |
 | `foundedYear` | int \| null | — | |
 | `publicPrivate` | `"public"` \| `"private"` \| null | — | |
 | `companySize` | `"1-10"` \| `"11-50"` \| `"51-200"` \| `"201-1000"` \| `"1001+"` \| null | — | AECI-1310. Absent leaves the column alone, null clears it, as every field here. |
 | `fundingStage` | `"Bootstrapped"` \| `"Pre-seed"` \| `"Seed"` \| `"Series A"` \| `"Series B"` \| `"Series C"` \| `"Series D+"` \| `"Public"` \| null | — | AECI-1310. Any other value fails validation for the whole promote, including `Acquired` and `Unknown`. Send those as null. |
+| `crunchbaseUrl` | string \| null | — | **Accepted and ignored** since AECI-2513. The column is retired. Stop sending it at your convenience. |
 | `ownershipType` | `"public"` \| `"private"` \| `"subsidiary"` \| `"nonprofit"` \| null | — | AECI-1310. Keep sending `publicPrivate`. |
 | `headquartersSourceUrl`, `foundedYearSourceUrl`, `companySizeSourceUrl`, `publicPrivateSourceUrl`, `parentCompanySourceUrl`, `fundingSourceUrl` | `http` or `https` URL \| null | — | AECI-1310. The page the fact was read from. It becomes a public link, so anything else fails validation for the whole promote. A null fact with a URL is a negative check. `publicPrivateSourceUrl` covers `ownershipType` too. |
 | `headquartersCheckedAt`, `foundedYearCheckedAt`, `companySizeCheckedAt`, `publicPrivateCheckedAt`, `parentCompanyCheckedAt`, `fundingCheckedAt` | string \| null | — | AECI-1310. When the fact was checked, as you stored it. See `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.23. |
-| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the D1 copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 drops the column. |
+| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the D1 copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 dropped the column (`0156`). |
 | `verified` | boolean | — | **Accepted and ignored (AECI-520).** `vendors.verified` is the paid vendor-portal entitlement bit: it is set when AECi approves a vendor claim and cleared only by a deliberate entitlement action, so a routine push must not move it (previously a push carrying `verified: false` could silently un-verify a paying vendor). Still accepted so your existing build keeps validating; send it or don't, the server drops it. A newly created vendor is always `verified: false`. |
 | `lastReviewedAt` | ISO-8601 string \| null | — | **The review signal (AECI-616).** Refused on a vendor-maintained record (§3.6a). Send it ONLY when a human actually re-checked this record; it becomes the date in the public "Reviewed <date>." maintenance marker. **Omitting it leaves the stored value untouched** — that is the point, so a routine re-push never re-advertises the record as freshly reviewed. `null` clears it. Rejected with a 400 if unparseable (stricter than the other free-form fields here, because a garbage value would render as *no date* and be indistinguishable from "never reviewed"). See §3.6. |
 
@@ -304,13 +305,16 @@ Omit it entirely for a vendor-only / integration-only push (§3.5). When present
 | `trades` | string[] | — | Trade names, slugs, **or aliases**. **Resolve-only, as are the three facets above.** See **`trades` resolution** below. |
 | `usefulness` | `{ audiences: UsefulnessGroup[]; phases: UsefulnessGroup[] }` \| null | — | Per-audience / per-phase narrative value. `UsefulnessGroup = { slug \| name, points: string[] }` (≥ 1 point). Omitting it leaves the stored value untouched; `null` clears it. **Not always yours to write (AECI-963)** — see the exception above and **`usefulness` resolution** below. |
 | `extensionOf` | `{ supabaseId }[]` | — | Host products this product is built within. **Must use `supabaseId`** (hosts are promoted separately). Like the other join sets, the stored hosts are **replaced** to match what you send, so omitting it clears them. Since AECI-710 the hosts render publicly ("Built within {host}", and the host's Extensions section, `STAGE_1_5_SPEC.md` §13.3b), and the post-commit purge also invalidates each named host's page. An extension is never an integration: do not also send an `integrations` edge between it and its host (review-side rubric I3). |
+| `moduleOf` | `{ supabaseId }` \| null | — | **AECI-2343 (sender AECI-2342).** The platform this product is a module of ("Part of {platform}"). Omitting it leaves the link untouched; `null` clears it; a value sets or moves it. **Must use `supabaseId`**, and never also in `extensionOf`: both are a `400 VALIDATION_FAILED` before any job starts. A value that does not resolve, names this product, names a product that is itself a module, or is sent for a product that has modules goes to `skipped[]` with `kind: "module"`, and the stored link stays. A restated link writes nothing. A set or move audits `product.module_linked`, a clear `product.module_unlinked`. Unlike `extensionOf` it is not replaced on every push, so a push that omits it keeps the link. To convert an extension into a module, drop the parent from `extensionOf` and send it as `moduleOf` in the same push. An `extensionOf` host that is the product's platform after the push is refused into `skipped[]` with `kind: "extension"` (one pair holds one kind), and the module link stays. Contract: `STAGE_1_5_SPEC.md` §14.6. |
+| `dataObjects` | string[] | — | **AECI-2343.** The data objects the module or platform holds: slugs or aliases of the `data_object` vocabulary, resolved find-only by slug then alias, as a claim's `dataObject` is. Omitting it leaves the list untouched; a value **replaces** it with the values that resolve (`[]` clears it); `null` is refused. A miss goes to `skipped[]` with `kind: "data_object"`. On a module, a value its platform's own list holds goes there too, with a "platform-wide" reason (§14.5). A product that is neither a module nor a platform after the push skips the whole field in one entry. **Fenced once a vendor or AECi edits the list** (`products.data_objects_source`): the list is not written and `preserved[]` gains `{ ref: <product ref>, kind: "data_objects" }`, advisory exactly as `usefulness` is. A restated list writes nothing; a change audits `product.data_objects_updated` with the slugs. Contract: `STAGE_1_5_SPEC.md` §14.6. |
 | `lastReviewedAt` | ISO-8601 string \| null | — | **The review signal (AECI-616).** Refused on a vendor-maintained record (§3.6a). Send ONLY when a human actually re-checked this record. **Omitting it leaves the stored value untouched.** See §3.6. |
 | `description`, `website`, `toolIntegrationsUrl`, `apiDocsUrl`, `logoUrl` | string \| null | — | |
+| `summary` | string \| null | — | **AECI-2198.** The one-line summary the product hero shows. **Omitting it leaves the stored value untouched**, and `null` clears it. Promote trims it, collapses every run of whitespace (line breaks included) to one space, and stores an empty result as `null`. Over **155** characters after that, the whole payload is refused with `400 VALIDATION_FAILED` before any job starts, as for any other field violation. It is never truncated. `NULL` makes the hero show the clamped first paragraph of `description`. The review app sends it since AECI-2200 (2026-12-01). It also comes back to you in the §4d ownership mirror (AECI-2201). |
 | `hasApiDocs` | boolean | — | **Accepted and ignored since AECI-534 (2026-11-09).** The column left the product, so a value is validated and then dropped. Stop sending it at your convenience; there is no lockstep deploy. |
 | `researchStatus` | `"pending"` \| `"in_progress"` \| `"done"` \| `"blocked"` \| null | — | Stored. The admin catalog coverage page shows its distribution. |
 | `priorityTier` | `"tier_1"` … `"tier_5"` \| null | — | |
 | `googleTrendsIndex` | int 0–100 \| null | — | **No longer sent** since AECI-655 — still accepted and still persisted, so an older sender keeps working. |
-| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the D1 copy, so promote stopped storing them. AECI-1660 drops the columns. |
+| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the D1 copy, so promote stopped storing them. AECI-1660 dropped the columns (`0156`). |
 | `priorityScore` | number \| null | — | **Accepted and ignored (AECI-533).** As above. |
 | `searchVolumeMonthly`, `redditMentions24mo` | int \| null | — | **No longer sent** since AECI-655, and **accepted and ignored** since AECI-533. As above. |
 
@@ -535,6 +539,16 @@ Four consequences worth knowing:
   permanently** (AECI-735): it is the only thing marking them as connector-delivered once the FK is
   absent, and both the AECI-705 attestation gate and the product page's "Via" lane read it. Do not
   re-key them to `native` or unset because the connector lane now has its own tables.
+  **Promote the connector first, then the pairs (AECI-2047).** An edge promoted before its
+  connector is stuck in `integrations` once its owner claims it, because a claimed row never moves
+  (§4b). So the owner's claim of an `integrations` row typed `iPaaS` with no `powered_by` is
+  refused (`409 INTEGRATION_CONNECTOR_UNRESOLVED`) until the connector is recorded. That is the
+  only form the live app can recognise: an edge typed `marketplace-app` whose connector did not
+  resolve looks like a direct integration there, and its owner can claim it. Its only trace is
+  the `unresolvedLinks[] { field: "powered_by" }` entry on the job that wrote it (§4a). So
+  promote the connector product before its pairs, and re-promote each pair's endpoints after it.
+  Treat a `powered_by` entry on a Sync Service pair as an action, not noise. The operator steps
+  are `docs/runbooks/catalog.md` "Promoting a connector and its pairs".
 - **`direction` is RE-ANCHORED, not re-encoded (amended by AECI-921).** It was a vocabulary
   translation; since AECI-921 you already send `a_to_b | b_to_a | both`, so what is left is an
   anchor change: your value is relative to **your** `sourceProduct` → `targetProduct`, while this
@@ -752,11 +766,15 @@ migration.
 A catalogue is far too large for one request, so it arrives paged, and **each page is an
 independent promote job**: its own `jobId`, its own `202`, its own poll, its own atomic
 commit. There is deliberately **no atomicity across pages** — one job ledger protects one
-commit. What makes that safe is that every write is an upsert keyed on *your* record id, so:
+commit. Upserts use *your* record id, and natural-key replacement handles re-created mappings
+and surfaces. This means:
 
 - re-sending a page is harmless, and a page re-sent with nothing changed writes **nothing**;
 - a half-finished catalogue sync is always safe to simply re-run from page one;
 - **order does not matter**, though sending stub pages before pair/mapping pages avoids skips.
+  That includes a re-created mapping or surface arriving pages before the delete of its stale
+  twin: since AECI-2439 the new row replaces the old one (see "Natural-key replacement" below).
+  Since AECI-2440 the same holds for a re-created reach claim, unless a guard below keeps the old one.
 
 **Since AECI-892 (2026-09-14) a page that changes anything also purges edge cache — and the wire
 shape is unchanged.** §13.7's endpoint reach line is the first public surface reading these tables,
@@ -939,6 +957,50 @@ Deleting a claim cascades its attestations. An id that no longer exists writes n
 vendor-origin claim is refused and reported in `skipped[]`. A private thread on a deleted claim is
 detached and closed `claim_removed`, as on the product arm (AECI-1536).
 
+#### Natural-key replacement (AECI-2439)
+
+Your record id is the upsert key, but it is not your whole identity. A mapping is also unique on
+`(stubId, productId)`, a stub-level decision on `stubId`, and a surface on `surfaceRole` within its
+catalogue. You re-key a row when you delete it and re-create it. You page deletions after every
+insert, so the re-created row can arrive pages before the delete of the stale one.
+
+When an incoming mapping or surface takes a key held by a stored row of a **different id in the
+same catalogue**, AECi deletes the stored row in the same batch and writes yours. Your row is the
+truth for your catalogue. The incoming row counts as `updated`. The stored row is named in the
+response's `replaced[]` and in the page's audit row. Your later delete of that id is then a no-op
+that still counts in `deleted`.
+
+- **Not replaced:** a row this page already deletes, a row this page re-asserts in any form, and
+  any row in another catalogue. A page naming another catalogue's stub still fails on the unique
+  index.
+- **When your page still holds the key, your new row is skipped.** If the page re-asserts the
+  stored row and that row is skipped, or stays on the same key, your new row is reported in
+  `skipped[]` as `kind: "connector-mapping"`. Re-send it once the other row moves or is deleted.
+- **A replacement is verified at commit.** If another write moves the stored row between AECi's
+  plan and its commit, the whole page fails with `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` and writes
+  nothing. Re-send it with a new `jobId`. So `replaced[]` never names a row the page did not
+  remove.
+- **Stubs and pairs are never replaced.** You never hard-delete them, and deleting one would
+  cascade its mappings, pairs and reach claims. A clash on `(catalog, slug)` or on a pair's stub
+  pair still fails the page.
+- **Reach claims are replaced too, with two guards (AECI-2440, ruled 2026-12-16).** A claim's
+  natural key is `(connectorPairId, dataObject, direction)`, which `claims_identity_key` holds to
+  one row. When an incoming claim takes the identity of a stored claim of a different id, AECi
+  deletes the stored claim in the same batch and writes yours. Its attestations go with it. It
+  is named in `replaced[]` with `entity: "claim"`, and the incoming claim counts as `updated`.
+  The stored claim is **not** replaced, and your claim is still skipped with the "claim identity
+  is unique" reason, when:
+  - the stored claim is vendor-origin, because promote never deletes a vendor's claim;
+  - the stored claim has an **open** private thread, because a re-key does not close a live
+    conversation;
+  - your page re-asserts the stored claim, or a second claim on your page asserts the identity.
+
+  A stored claim whose threads are all closed is replaced. Those threads are detached first, as
+  a `deleted.claims` delete detaches them. If a thread opens on it between AECi's plan and its
+  commit, the page fails with `THREAD_CHANGED_DURING_PROMOTE`. If another write changes the
+  stored claim in that window, the page fails with `CONNECTOR_ROW_CHANGED_DURING_PROMOTE`. Either
+  way nothing is written; re-send the page with a new `jobId`.
+
 ### Response
 
 The poll returns a result carrying `kind: "connector"` — the discriminant that tells it from a
@@ -967,6 +1029,12 @@ product bundle's ID map:
 `unchanged` is the number worth watching: a steady-state re-sync should report it for
 everything, and that is the proof the page was a true no-op.
 
+**`replaced[]`** appears only when the page replaced a stored row on its natural key (see
+"Natural-key replacement" above). Each entry is
+`{ "entity": "mapping" | "surface" | "claim", "id": "<stored id deleted>", "replacedBy": "<your id>", "key": { … } }`.
+The `key` holds `stubId` plus `productId` (or `status` for a stub-level decision), or `surfaceRole`,
+or for a claim `connectorPairId`, `dataObjectId` (AECi's resolved term id) and `direction`.
+
 **Always inspect `skipped[]`.** On a full-mirror sync a `complete` job that dropped 200
 mappings looks identical to one that dropped none. The four structural connector kinds are
 `connector-catalog`, `connector-stub`, `connector-mapping` and `connector-pair`; all four mean
@@ -979,7 +1047,9 @@ carried yet, which self-heals on the next sync. The other five are terminal and 
 catalogue (which is how a claim is stopped from writing around a vendor-managed freeze, since a
 claim carries no `catalog_id` of its own), the `data_object` missed the closed vocabulary, the
 identity is already held by another record, or the claim or attestation is vendor-authored and
-promote may not touch it. **Re-sending a page will not clear any of those five.** Read the reason
+promote may not touch it. Since AECI-2440 the identity reason only fires when the record holding
+it is vendor-origin, has an open private thread, or is re-asserted on the same page; any other
+holder is replaced. **Re-sending a page will not clear any of those five.** Read the reason
 constant, not just the count.
 
 ### One refusal that is NOT a skip: a vendor-managed catalogue (AECI-720)
@@ -1104,6 +1174,10 @@ The `result` object in full:
   on your side; it is listed so a diff of the response shape has an explanation. Note
   that re-sending an edge with its endpoints **swapped** is not a move — AECi compares
   them unordered, so an authorship-order correction never mints a redirect.
+- **`movedFromConnectorSlug`** (AECI-1897) appears on an integration result only when
+  your push **re-pointed the connector** to a different product. It names the connector
+  the edge moved away from, so AECi can refresh that connector's page and its vendor's
+  search record. Informational and optional. Nothing changes on your side.
 - **Always inspect `skipped[]`.** An entry there means AECi could **not** link
   that integration/extension (typically the other endpoint isn't promoted yet),
   could **not** resolve a usefulness group to an existing audience/phase term
@@ -1112,7 +1186,9 @@ The `result` object in full:
   integration's `ref`), or could **not** resolve a trade against the seeded
   `trade` vocabulary (`kind: "trade"`, `ref` = the product's `ref`), or could **not** resolve a
   category, audience or phase against the seeded vocabulary (`kind: "category"`,
-  `"audience"` or `"phase"`, `ref` = the product's `ref`, AECI-1048). It is not an
+  `"audience"` or `"phase"`, `ref` = the product's `ref`, AECI-1048), or could **not**
+  apply a `moduleOf` (`kind: "module"`) or a `dataObjects` value (`kind: "data_object"`),
+  both with `ref` = the product's `ref` (AECI-2343, §3 above). It is not an
   error: re-push after promoting the other product, after the referenced taxonomy
   term exists, or with a recognized `dataObject` / trade value. For the three
   facet kinds the term exists only once it is in `apps/api/seed/taxonomy.sql` on
@@ -1126,7 +1202,7 @@ The `result` object in full:
   claims and attestations that were **not** in your payload and survived anyway,
   because a vendor owns them (§5.2). It is a receipt, not a problem: an entry means
   coexistence worked. Entries are `{ ref, kind: "claim" | "attestation" |
-  "usefulness", reason, count }`, aggregated per reason, with `ref` set to the
+  "usefulness" | "data_objects", reason, count }`, aggregated per reason, with `ref` set to the
   enclosing integration's `ref`. For the ordinary promote of an unclaimed product it
   is always `[]`. Log it if you want operator visibility; never treat it as an error.
 - **`kind: "usefulness"` is the one entry that is about something you DID send
@@ -1173,6 +1249,30 @@ work every time. AECi therefore refuses those specific writes.
 
 **As built 2026-11-09 (AECI-1238, ADR 0052): promote never writes `hidden_at` or `hidden_hide_id`.** AECi hides a company or product through the admin hide routes (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.6). A hidden record that promote updates stays hidden. A **new** product joined to a hidden company that is not owned is not created. The plan skips it with a reason starting `VENDOR_HIDDEN:` (`VENDOR_HIDDEN_REASON` in `routes/promote.ts`) and writes a `promote.blocked` audit row. An integration in the same payload with that product as an endpoint is skipped with `VENDOR_HIDDEN_INTEGRATION_REASON`. The ledger rules are unchanged. An owned company keeps the proposal route below. When the owner accepts the proposal under a hidden company, the product is inserted hidden, with a child row under the company's hide. The data-quality check `product_live_under_hidden_vendor` backstops the race between a promote's plan and a hide.
 
+**Value hides (AECI-2315, ADR 0052 amendment 2026-12-01): promote never reads or writes `field_hides`.** AECi can hide one value on an AECi-held record while it checks a request (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). Promote writes that record's columns as it always has. The hide row stores a snapshot of the hidden value, and every reader masks only while the live value still equals it. So a promote that resends the same value keeps the hide, and a promote that writes a new value ends it on every reader, through promote's own purge and Algolia sync. A cross-table move keeps the hide, because readers match an integration-like hide by id across both tables. Nothing about the ingest, the ledger insert or the absence rule changed.
+
+**As built 2026-11-24 (AECI-2036): promote never writes or clears `products.connector_kind`.** The column says whether a connector is an Integration platform or a Sync Service, and an AECi admin sets it (`STAGE_1_5_SPEC.md` §13.13). `PromoteProductSchema` has no field for it and strips a `connectorKind` key, and the product upsert names its columns. A role change by promote leaves the stored value, and readers show NULL for an `application`. The ownership record (§4d) does not carry it. `promote.spec.ts` pins this.
+
+**As built 2026-11-24 (AECI-2041, ruling 7 on AECI-2035, ADR 0042's 2026-11-24 amendment): a Sync Service pair on an owned endpoint writes.** A pair that a Sync Service delivers between two other companies' products is the Sync Service's, not the endpoint vendor's record. So the owned-endpoint fence (the `BLOCKED_OWNED_ENDPOINT_REASON` row below) lets it through. The edge lands in `connector_evidenced_pairs`. Nothing on the owned product's own record is written: its fields, vendor links and taxonomy are untouched, and only its derived counts are recomputed, as for any pair. The connector's role and kind are read from the live database. You do not send the kind, and promote never writes it (the AECI-2036 paragraph above). The §4b claim fence still runs after this, so a pair the Sync Service has claimed, or created, is never written. The decision, for an edge where the new or the stored source or target is owned:
+
+| The edge | Result |
+|---|---|
+| A new pair whose connector is a Sync Service (role `connector` or `hybrid`, kind `sync_service`) that is neither endpoint | Written to `connector_evidenced_pairs` |
+| The same, with **both** endpoints owned, sent as an integration-only push (§3.5) or in an unowned endpoint's bundle | Written |
+| An update of a stored, unclaimed pair whose stored connector and new connector are both Sync Services. An omitted `poweredByProduct` inherits the stored one | Written. A re-point to a different pair or a different Sync Service is written too |
+| A pair whose connector is an Integration platform, an unclassified connector, or a product whose role is `application` | `BLOCKED_OWNED_ENDPOINT_REASON` |
+| A direct edge: no `poweredByProduct`, an explicit `null`, or a connector that does not resolve | `BLOCKED_OWNED_ENDPOINT_REASON` |
+| A connector that is one of the two endpoints (Convention A, §3.4a) | `BLOCKED_OWNED_ENDPOINT_REASON` |
+| An update that would move an `integrations` row into `connector_evidenced_pairs` | `BLOCKED_OWNED_ENDPOINT_REASON`. The row is a direct edge of the owned product, and the move deletes it |
+| An update of a stored pair whose stored connector is not a Sync Service, or whose new connector is not | `BLOCKED_OWNED_ENDPOINT_REASON` |
+| An explicit `poweredByProduct: null` on a stored Sync Service pair (a de-route) | `BLOCKED_OWNED_ENDPOINT_REASON` |
+| The payload is the connector product and sets `productRole: "application"` in the same push | `BLOCKED_OWNED_ENDPOINT_REASON`. The role the batch writes is the one that counts |
+| The pair is claimed, or vendor-created | The §4b skip, `REFUSED_CLAIMED_INTEGRATION`, as before |
+| The payload is the owned product's own bundle | The product is `BLOCKED_PRODUCT_REASON` and the edge `BLOCKED_INTEGRATION_REASON`, as before. Send the pair in the other endpoint's bundle, or as an integration-only push |
+| No endpoint is owned | Unchanged. The kind plays no part |
+
+A written exception edge carries `metadata.ownedEndpointException: "sync_service"` on its `connector_evidenced_pair.created` or `.updated` audit row. Its endpoints are left out of the commit-time ownership sentinel, because they are owned by design. Its connector, and on an update its stored connector, are guarded instead: a statement at the end of the batch aborts it when either is no longer a Sync Service at commit. The job then ends `errored` with `VENDOR_OWNED_DURING_PROMOTE` (409, §6.2), nothing is written, and a re-push under a new `jobId` gets the `BLOCKED_OWNED_ENDPOINT_REASON` skip. The ledger row stays the first statement, and a replay returns the recorded result. Code: `syncServiceExceptionApplies` in `routes/promote.ts`, `promoteSyncServiceSentinels` in `lib/claimed-vendors.ts`. Spec: `promote-sync-service-exception.spec.ts`, one test per row above.
+
 **As built 2026-10-19 (AECI-1415, ADR 0042): the fence reads stored ownership, not seats.** Before it, "claimed" meant at least one unbanned seat. A ban or a last-seat revoke made promote write the record again. That is gone. Ownership is `vendors.owned_at`, set at claim approval and at the admin seat provision, and only two things clear it: the admin "Return records to AECi" action and, since AECI-1589 (2026-11-03) and as moved by AECI-1623 (2026-11-05), Terminate of a suspended vendor. The ban of the last unbanned seat no longer clears it: that ban is refused. The unban stamps it again. Seat loss, subscription lapse and account erasure never clear it. An unowned company behaves as before. A seat without `owned_at` owns nothing. Each skip writes a `promote.blocked` audit row.
 
 What that looks like in a response:
@@ -1188,7 +1288,7 @@ What that looks like in a response:
 | You **create** a new product that would join a **hidden** company that is not owned (AECI-1238) | **Not created.** `product` is `null`. `skipped[]` gains `{ ref, kind: "product", reason }`, where `reason` starts `VENDOR_HIDDEN:`. Re-send it after AECi restores the company. |
 | An integration in that same payload touches the product skipped as `VENDOR_HIDDEN` | Skipped with `kind: "integration"` and `VENDOR_HIDDEN_INTEGRATION_REASON`, which also starts `VENDOR_HIDDEN:`. |
 | An integration in that same payload has an endpoint on an existing product this promote skipped, including as its `poweredByProduct` | Skipped with `kind: "integration"` and `BLOCKED_INTEGRATION_REASON`, "an endpoint is a product this promote refuses because its vendor owns its record". |
-| An integration whose **source or target** product is owned, whichever product the payload is about | Skipped with `kind: "integration"` and `BLOCKED_OWNED_ENDPOINT_REASON`, "the source or target product belongs to a vendor that owns its record; review-app writes to the integration are refused". It also holds when an update would move the edge away from an owned product, because the stored endpoints count. An edge where the owned product is only the `poweredByProduct` connector still writes. |
+| An integration whose **source or target** product is owned, whichever product the payload is about | Skipped with `kind: "integration"` and `BLOCKED_OWNED_ENDPOINT_REASON`, "the source or target product belongs to a vendor that owns its record; review-app writes to the integration are refused". It also holds when an update would move the edge away from an owned product, because the stored endpoints count. An edge where the owned product is only the `poweredByProduct` connector still writes. Since AECI-2041 a pair whose connector is a Sync Service also writes, on the terms of the table above. |
 | You **create** a new vendor | Never blocked, nothing vendor-owned exists yet. |
 | Anything else in the same payload | Promotes normally. |
 
@@ -1239,7 +1339,10 @@ AECI-1341).*
   product still writes, is dropped. Ownership now covers the integrations the vendor
   owns. The per-row claim fence (§4b, ADR 0035) still applies on top of it. An
   integration built by an owned vendor between two unowned products is not caught
-  by this rule, only by §4b (open question, ADR 0042).
+  by this rule, only by §4b (open question, ADR 0042). One exception since AECI-2041:
+  a pair a Sync Service delivers is not the endpoint vendor's, so it writes (the
+  table above). An endpoint vendor that does not want it uses its veto (ruling 8 on
+  AECI-2035), not this fence.
 
 **Seat loss does not hand anything back (AECI-1415, ruled 2026-10-19).** A revoke or an
 account erasure of the vendor's last seat ends the edit right only. *Excepted 2026-11-03
@@ -1297,7 +1400,9 @@ keyed per proposal per owner, so a replay sends nothing twice. The rules:
 - **What happens next (AECI-1417).** An owner seat sees the proposal on the portal's
   "Proposed products" tab (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.22) and accepts or declines it.
   **Accept** creates exactly the product you sent, linked to every vendor the payload named,
-  with no editing (ruling B). Its taxonomy is matched find-only against the terms that exist
+  with no editing (ruling B). The owner's card shows these fields before the accept: the whole
+  `description`, the `summary` (AECI-2198), `website`, `toolIntegrationsUrl`, `apiDocsUrl` and
+  `logoUrl` (AECI-2212). A whitespace-only value among them is stored as `null` on accept. Its taxonomy is matched find-only against the terms that exist
   at accept time: a category, audience, phase, trade, usefulness group or extension host that
   names nothing is dropped and listed to the owner, and no term is ever created (ruling Q6).
   So send terms that exist if you want them kept. The product is then vendor-owned and
@@ -1428,7 +1533,11 @@ production pair is vendor-held and nothing changes on your side.
   `integrations` delete already did. The consumer and the strand audit exempt vendor-held pairs.
   `ops:retract-product --delete-evidenced-pairs` refuses a vendor-held pair, with no override,
   and its delete plan re-checks at write time: it opens with a statement that aborts the run
-  if a vendor-held integration or pair entered scope after the footprint check. The datatool
+  if a vendor-held integration or pair entered scope after the footprint check. One explicit
+  exception (AECI-2047): `--withdraw-connector` withdraws a connector product with the pairs it
+  delivers, including those its own vendor holds. Any pair another vendor holds still refuses.
+  The review app learns of it from the builder's next ownership record (§4d `deliveredPairs[]`)
+  and from the upstream `delete_product` the run's follow-ups list. The datatool
   prune refuses an id that names one.
 - Promote never writes the four ownership columns on that table: `claimed_at`, `origin`,
   `retired_at` and `retired_by`. A pair promote creates, or moves in from `integrations`, is
@@ -1436,6 +1545,26 @@ production pair is vendor-held and nothing changes on your side.
   in from `integrations` carries across unchanged (§4b above).
 
 You see the same `skipped[]` entry for a fenced evidenced pair as for a fenced integration.
+
+### 4b.1 A vetoed Sync Service pair is fenced too (AECI-2042, 2026-11-24)
+
+An endpoint vendor may veto a pair a Sync Service delivers (`STAGE_2_VENDOR_PORTAL_SPEC.md`
+§11e.2). `vetoed_at` is set on every row on the vetoed pair key, in both tables, and they
+leave every public read. So the by-id fence below covers a second row on the key as well
+as the row the veto was filed on. The veto needs no
+claim, so an AECi-seeded pair can be vetoed. Promote treats a vetoed row as vendor-held for
+this fence, and never writes `vetoed_at`:
+
+| Promote write | On a vetoed row or key | How |
+|---|---|---|
+| Any write to the vetoed row, by id, in either table (content, re-point, move, claims) | Skipped, `kind: "integration"`, reason `REFUSED_VETOED_INTEGRATION` ("integration was removed from the site by an endpoint vendor; promote writes nothing to a vetoed integration"), a `promote.blocked` audit row. Checked before the claim fence, so a claimed and vetoed row names the veto | `routes/promote.ts`, the located row's `vetoed_at` |
+| A veto filed between the plan read and the batch | The batch aborts; the job errors with `INTEGRATION_CLAIMED_DURING_PROMOTE`; a re-push skips the edge | `promoteClaimFenceSentinel` and `promoteEvidencedClaimFenceSentinel` also fire on `vetoed_at IS NOT NULL` |
+| A new upstream id for the same pair, through the same connector | Skipped as `VENDOR_OWNED_TWIN` (§4c): the twin guards count a vetoed row as vendor-held (`promoteFencedIntegrationWhere`, `promoteFencedEvidencedPairWhere`) | `lib/integration-twins.ts` |
+| A new row on a vetoed pair key whose vetoed row is gone | Skipped with `REFUSED_VETOED_INTEGRATION`, with a commit-time sentinel (`openVetoOnPairKeySentinel`) | The veto row keeps the pair key (its anchor FKs are SET NULL) |
+
+When the endpoint vendor withdraws its veto, or AECi lifts it, the next promote writes the
+row as before. Spec: `vendor-sync-service-vetoes.spec.ts`, "promote never revives, overwrites
+or duplicates a vetoed pair".
 
 ## 4c. Vendor-created integrations, and the `VENDOR_OWNED_TWIN` skip (AECI-1011)
 
@@ -1516,6 +1645,19 @@ rolls back and ends `errored` with `VENDOR_OWNED_TWIN_CREATED_DURING_PROMOTE` (4
 failing on the unique index. The functions are `findVendorHeldEvidencedTwin` and
 `vendorOwnedEvidencedTwinSentinel` in `apps/api/src/lib/integration-twins.ts`.
 
+**A Sync Service's own pairs (AECI-2040, 2026-11-24).** A Sync Service now adds the pairs it
+delivers in the portal (`POST /api/vendor/sync-service-pairs`, `STAGE_2_VENDOR_PORTAL_SPEC.md`
+§4.7.7, rulings 7 and 11 on AECI-2035). Such a pair lands in `connector_evidenced_pairs` with
+`origin = 'vendor'`, its Sync Service vendor in `built_by_vendor_id` and `claimed_at` set. It is
+vendor-held, so nothing above changes for you: an edge naming its id gets §4b's `claimed` skip,
+and a push of the same pair through the same connector with no `supabaseId` gets the
+`VENDOR_OWNED_TWIN` skip with the vendor pair's id. Nothing is written beside it. As for any
+vendor-created row, the review app has no record of it until AECI-2047's ownership record lists
+it under `deliveredPairs[]`. The portal create has its own guard, the other way round: it refuses
+a pair that is already on record through the same connector, in either table, live or retired
+(`findSyncServicePairBlock` in `apps/api/src/lib/integration-twins.ts`). So a pair you promote
+first is never added again by the vendor.
+
 The two guards never search each other's table. Promote routes every write whose stated
 connector is a third product into `connector_evidenced_pairs`, and the unique index that can fail
 a promote exists on that table only.
@@ -1535,6 +1677,8 @@ both, which satisfies the order rule.**
 
 ---
 
+**As built 2026-11-26 (AECI-2198): `products.summary` is behind the same fence.** It is one of the content columns a promote writes (§3.3), so promote refuses it on an owned product with the rest. An owner's proposal accept takes it from the proposal's payload through the same projection, and stamps `description_edited_at` when it is set.
+
 ## 4d. Ownership records (live app → review app)
 
 **Status:** live side built 2026-10-20 (AECI-1418, E6b.2). The receiver is the review
@@ -1546,6 +1690,13 @@ fails when either secret is absent (ruling D4). Decision: ADR 0042, amendment 20
 the content of every vendor-owned record, so the review app's copy becomes a read-only
 mirror. The live producer sends it only where `REVIEW_APP_MIRROR_SCHEMA` is `"2"` (below).
 Production sends v2 since AECI-1455 (2026-10-27). Staging, demo and local send v1.
+
+**`products.summary` joined the v2 product content in AECI-2201.** The review app's
+receiver accepted the key first (AECI-2200, deployed 2026-12-01). The receiver treats it as
+optional. The live app always sends it, `null` when the column is empty, like every other
+content key. Adding it moved every owned vendor's `recordHash`. So the production promote
+that carries AECI-2201 needs the full ownership re-send before the next 04:00 UTC run
+(`docs/environments.md`, "After the promote").
 
 This is the one call that runs the other way. Everything above is the review app calling
 AECi. Here the AECi API Worker calls the review app, to say who owns one vendor's records
@@ -1563,8 +1714,8 @@ The live app sends one vendor's record after each of these commits:
 | Owner accepts a product proposal (AECI-1417). One record per **owned** vendor named on the created product, not only the addressed one (ruled 2026-10-20) | `proposal_accepted` |
 | Owner declines a product proposal | `proposal_declined` |
 | "Return records to AECi" (`POST /api/admin/vendors/:id/return-to-aeci`). Also Terminate of a suspended vendor (`POST /api/admin/vendors/:id/suspension/terminate`, AECI-1623, which took this over from the last-seat ban of AECI-1589), which returns the records in its batch. The records stay the vendor's text: only the operational lock clears, and the cause is `vendor-terminated` on the audit row (AECI-1974). The message reason is `records_returned`, reused because the receiver validates the enum | `records_returned` |
-| `ops:backfill-ownership-sync`, once per already-owned vendor (ruling Q7) | `backfill` |
-| A vendor-portal write that changes a mirrored field of an owned vendor's record: profile, product, versions, taxonomy, usefulness, logo, integration edit, create, claim, retire, restore, links, attestations, "Looks right", contest decisions (v2 producer, AECI-1454) | `vendor_edit` |
+| `ops:backfill-ownership-sync`, once per already-owned vendor (ruling Q7). Also the daily `review_mirror_drift` run, for each vendor whose review copy is stale (AECI-1651, below) | `backfill` |
+| A vendor-portal write that changes a mirrored field of an owned vendor's record: profile, product, versions, taxonomy, usefulness, logo, integration edit, create, claim, retire, restore, links, attestations, "Looks right", contest decisions (v2 producer, AECI-1454). Since AECI-2047 a write to a pair also re-sends its builder's record, when the builder is owned (`deliveredPairs[]`) | `vendor_edit` |
 | An AECi admin write to a mirrored field of an owned vendor's record: logo, contest decision, field correction with a lock and its lift, integration retire or restore (v2 producer, AECI-1454). Also the daily brand asset removal, after it puts the AECi logo back on a company whose claim ended (AECI-1618, no new reason, because the receiver validates the enum) | `admin_edit` |
 | An owner seat's removal election, which blanks the text the vendor wrote on a product after Managed ends (AECI-1618) | `vendor_edit` |
 
@@ -1632,7 +1783,7 @@ The review app imports or mirrors it.
 | `version` | Epoch milliseconds of the database read the record was built from. Monotonic per vendor. |
 | `asOf` | `version` as an ISO instant, for people. |
 | `products[]` | Every product joined to the vendor. Each carries its own `owner`. A product joined to any owned vendor is `vendor`-owned (ruling Q3), so a co-owned product stays `vendor` after this vendor returns its records. |
-| `integrations[]` | Every integration where one of those products is the source or the target (ruling Q2). `table` says where the id lives: `integrations` (source or target) or `connector_evidenced_pairs` (`product_a` or `product_b`), because promote routes connector-delivered edges there (§3.4a). An edge where the vendor's product is only the `poweredByProduct` connector is **not** listed. Each is `vendor`-owned when either endpoint product is owned. |
+| `integrations[]` | Every integration where one of those products is the source or the target (ruling Q2). `table` says where the id lives: `integrations` (source or target) or `connector_evidenced_pairs` (`product_a` or `product_b`), because promote routes connector-delivered edges there (§3.4a). An edge where the vendor's product is only the `poweredByProduct` connector is **not** listed here. Under v2, a pair this vendor builds is listed in `deliveredPairs[]` instead (AECI-2047, below). Each is `vendor`-owned when either endpoint product is owned. |
 | `proposals[]` | Every product proposal addressed to the vendor (AECI-1416): its `ref` (your `p:rec…`), `state` (`open`, `accepted`, `declined`), `decidedAt`, and the `productId` an accept created. Bind your record to that id. A proposal "Return records to AECi" discarded is no longer listed. |
 
 **Ids.** Every id is an AECi UUID, the `supabaseId` you store per record (§3.1). A
@@ -1670,6 +1821,8 @@ A v2 record carries every v1 field with the same meaning, plus:
 | `products[].fromProposalRef` | The `ref` (`p:rec…`) of the accepted product proposal that created this product, else `null` (AECI-1489). On every product entry, owned or not. It is set in every vendor's record that lists the product, including a co-owner that did not propose it. Live-only, and inside `recordHash`. |
 | `integrations[].content` | The integration's content (`OwnershipIntegrationContentSchema`), either table. Present exactly when that integration's `owner` is `vendor`. |
 | `integrations[].claims` | Its claim slots (`OwnershipClaimSchema`). Present exactly when `content` is. |
+| `deliveredPairs[]` | **Optional, AECI-2047.** The pairs this vendor delivers as a connector's builder: every `connector_evidenced_pairs` row whose `built_by_vendor_id` is this vendor and that `integrations[]` does not already list (it lists a pair with one of the vendor's own products as an endpoint). Live and retired rows both. Each entry has the `integrations[]` v2 shape with `table` always `connector_evidenced_pairs`. Its `owner` is the per-row hold, not the product rule: `vendor` exactly when the pair is claimed or vendor-created, which is when promote refuses it (§4b). Then `content` and `claims` are present. **Absent means none**: the live app leaves the key out when the list would be empty, so the record and `recordHash` of a vendor that delivers no pair are exactly as before. Sorted by id, inside `recordHash`. |
+| `integrations[].ownerFlows`, `deliveredPairs[].ownerFlows` | **Optional, AECI-2039 follow-up.** The owner's data flows on a row whose owner maintains them: a claimed pair whose connector product is a Sync Service (`STAGE_2_ATTESTATIONS_SPEC.md` §14.10). Present only on an entry that has `content`, and only for such a row. Absent everywhere else, so every other entry hashes as before. See "Owner flows" below. |
 | `recordHash` | Lowercase hex SHA-256 of the record's canonical JSON, without `version`, `asOf`, `reason` and `recordHash`. Store it. The versions read below echoes it. |
 
 **Content is whole state.** Every key is present, `null` when the live column is empty. Field
@@ -1680,16 +1833,28 @@ mapping. The fields promote never carries are marked *live-only* below.
 `publicPrivate`, `parentCompany`, `companySize`, `fundingStage`, `linkedinUrl`, `xUrl`,
 `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`,
 `phoneNumber`, `contactEmail`, `logoUrl`, `lastReviewedAt`, and live-only `maintainedBy`.
+`crunchbaseUrl` is retired (AECI-2513): the column is no longer declared, AECI-2516 dropped it from D1 in `0158`, and the key is always `null`. It stays
+in the record so a receiver that requires every key still accepts it. Nulling it moved the
+`recordHash` of the three owned vendors that had a value, so the AECI-2513 deploy needs a full
+`ops:backfill-ownership-sync` on production before the next 04:00 UTC run.
 `companySize` and `fundingStage` joined in AECI-1633, after your receiver accepted them
 (AECI-1624). Adding them moved every owned vendor's `recordHash`. So every tier that sends
 v2 (production only today) needs a full `ops:backfill-ownership-sync` after the deploy and
 before the next 04:00 UTC run, or `review_mirror_drift` pages. `ownershipType` is not mirrored. A vendor's
 ownership reaches you as the derived `publicPrivate`.
 
-**Product content.** `name`, `productRole`, `description`, `website`, `toolIntegrationsUrl`,
+**Product content.** `name`, `productRole`, `description`, `summary`, `website`, `toolIntegrationsUrl`,
 `apiDocsUrl`, `logoUrl`, `usefulness`, `categories`, `audiences`, `phases`, `trades`
 (slugs), `lastReviewedAt`, and live-only `slug`, `maintainedBy` and `versions`
-(`[{ label, releasedAt, sunsetAt }]` in release order).
+(`[{ label, releasedAt, sunsetAt }]` in release order). AECI-2343 adds `dataObjects`, the data
+a module or a platform holds, as slugs (the promote field of §3). **Absent means none**: the
+live app leaves the key out when the list is empty, so the record and `recordHash` of every
+vendor whose products carry no list are exactly as before. No owned product carries a list
+when AECI-2343 deploys, so the deploy moves no hash and needs no backfill. The first list
+written on an owned product (the vendor PATCH, AECI-2345) moves that vendor's hash on its own
+delivery. A receiver that does not know the key must accept the record and ignore it, as for
+rule 9, and store the `recordHash` it received. The module link is not mirrored: it is not
+vendor-editable, and you are its source.
 
 **Integration content**, either table. `name`, `sourceProduct`, `targetProduct`,
 `builtByVendor`, `poweredByProduct` (each `{ supabaseId }` or `null`), `mechanismKind`,
@@ -1707,6 +1872,17 @@ its connector, `direction` and every claim are framed to that A and B (§3.4a), 
 per slot. It is the slot's active attestation, or when none is active the most recently
 retracted one, so you learn a position was withdrawn.
 
+**Owner flows** (`OwnershipOwnerFlowSchema`, AECI-2039 follow-up). One entry per claim on the
+row: `dataObject` (slug), `direction` (`a_to_b`, `b_to_a`, `both`, framed to the row's A and B as
+the claim slots are), `origin` (`vendor` when the owner added the flow, `aeci` when it was seeded)
+and `answer`. `answer` is the owner's live answer, counted by the rule the public pages use: the
+answer's vendor is the row's owner now, the row is claimed and the connector is a Sync Service.
+`yes` shows the flow as "Confirmed by {owner}, which offers this integration". `no` removes the
+flow from every public page. `null` means the owner has not answered. Unique by
+`{ dataObject, direction }`, sorted by that key, binary, inside `recordHash`. An owner answer is
+never a claim slot: the slots keep `aeci`, `vendor_a` and `vendor_b` with their meanings, and a
+flow the owner added has no slot, because it has no attestation.
+
 **Left out on purpose:** derived and aggregate columns (`verified`, `review_count`, rating
 averages, `integration_count`), `created_at` and `updated_at`, and the curation columns you
 author yourself (`sourceUrl`, `adminNotes`, research, priority and search columns,
@@ -1721,8 +1897,9 @@ field that is neither a promote field nor listed live-only.
 **`recordHash`.** `computeOwnershipRecordHash(record)` in the shared module computes it.
 Canonical JSON sorts object keys by UTF-16 code unit at every depth, drops `undefined`, and
 keeps array order. Before hashing, the set-like arrays are sorted: products, integrations and
-proposals by id, claim slots by natural key, vendor links by product and kind, and the four
-taxonomy slug lists. Product versions and usefulness groups keep their order, because a reader
+proposals by id, claim slots by natural key, owner flows by `{ dataObject, direction }`
+(AECI-2039), vendor links by product and kind, the four taxonomy slug lists, and `dataObjects`
+when present (AECI-2343). Product versions and usefulness groups keep their order, because a reader
 sees it. You may recompute it to check a body. You must store the value you received.
 
 **Rules for a v2 receiver**, on top of rules 1 to 4 below:
@@ -1740,6 +1917,41 @@ sees it. You may recompute it to check a body. You must store the value you rece
    names the product may be a co-owner's, whose `proposals[]` does not list the proposal.
 8. **When ownership returns**, the next record carries `owner: aeci` and no content for the
    records that left vendor ownership. Keep the last mirrored values as your starting point.
+9. **`deliveredPairs[]` (AECI-2047) is additive.** A receiver that does not know the key yet must
+   accept the record and ignore it, which a non-strict parse does. Do not refuse an unknown key.
+   Store the `recordHash` you received, never one you recompute after dropping the key, or the
+   drift check reports `hash differs` for every vendor with delivered pairs. To build support:
+   bind each entry by its id like an `integrations[]` entry (create a read-only mirror row for an
+   id you never stored). Make the pair read-only while its entry says `vendor`. The same pair id
+   can also appear in an endpoint vendor's record under `integrations[]`, with the product rule's
+   `owner`. Treat the pair as read-only when either record says `vendor`. An entry that leaves the
+   list on a later record is no longer this vendor's to mirror. Never infer a delete from it.
+
+10. **`ownerFlows` (AECI-2039 follow-up) is additive.** A receiver that does not know the key
+   must accept the record and ignore it, as for rule 9, and store the `recordHash` it received. To
+   build support: store each entry's `ownerFlows` read-only with the row, replaced whole by the
+   next record. Treat an `answer: no` flow as removed from the public page, not deleted: the owner
+   can clear the answer and the flow returns. A flow with `origin: vendor` is the owner's own and
+   has no claim slot. Never infer a claim delete from a flow leaving the list.
+   AECI-2139: a flow AECi corrected on a public source carries `aeciCorrected: true`. No public
+   page shows it, whatever `answer` says, and the owner cannot change it. The key is present only
+   on a corrected flow, so every other entry hashes as before. A correction and its lift re-send
+   the owner's record (`mirrorTargets` reads `claim_aeci_correction` entries).
+
+**Rolling out `deliveredPairs[]`.** The key is in the live schema from AECI-2047. A vendor that
+delivers a pair gets a new `recordHash` at the first delivery after the deploy, so run
+`ops:backfill-ownership-sync` for those vendors after the production deploy, before the next 04:00
+UTC drift run. Every other vendor's hash is unchanged. A delivered pair's edit (a claim, an owner
+edit, a retire) now re-sends the builder's record too, when the builder is owned. The review-app
+side is a `REVIEW - ` issue: parse the key, mirror the entries, and apply rule 9.
+
+**Rolling out `ownerFlows`.** A vendor whose owned entry carries the key gets a new `recordHash` at
+its first delivery after the deploy: the builder of a claimed Sync Service pair, and an endpoint
+vendor whose owned entry lists such a pair. Run `ops:backfill-ownership-sync` for those vendors
+after the production deploy, before the next 04:00 UTC drift run. An owner flow write re-sends the
+builder's record, because its `integration.updated` audit entry names the row (`mirrorTargets`).
+The review-app side is the same `REVIEW - ` issue as rule 9 (AECI-2081): parse the key, store it,
+apply rule 10.
 
 **The flag.** The live producer sends v2 only where the per-env wrangler var
 `REVIEW_APP_MIRROR_SCHEMA` is `"2"`. Production is `"2"` since AECI-1455 (2026-10-27), after
@@ -1782,6 +1994,14 @@ Authorization: Bearer {REVIEW_APP_OWNERSHIP_TOKEN}
   because `updated_at` moves on writes that are not mirrored, such as a `verified` flip or a
   count recompute (ADR 0044). A `partial` hash match says you hold the right record. It does
   not say you applied all of it. Which parts you skipped lives on your side (AECI-1490).
+- **The daily run repairs what a re-send can fix (AECI-1651).** On the 04:00 UTC cron, after it
+  counts, the check re-sends each `hash differs` and `no v2 record` vendor as a `backfill`
+  message. A change to the record's shape moves every owned vendor's hash, so the run after that
+  deploy still pages once, and the next run reads 0. The loop guard: a vendor is not re-sent when
+  `ownership_sync_deliveries` already shows this exact hash `delivered`. You took that record and
+  still hold another hash, so a second send changes nothing, and the line stays for a person.
+  `missing`, `partial` and `build_failed` are never re-sent. The admin `?recompute=1` run only
+  reports.
 
 ### What the receiver answers
 
@@ -2035,6 +2255,12 @@ before this paragraph. Two consequences worth acting on:
 
 **It is consumed now (AECI-882, 2026-09-13).** The consumer is
 `scripts/ops/2026-09-retraction-consumer/consume.mjs`, and its README is the run record.
+Each delete batch carries its own derived repairs after its deletes: the vendor stamp
+(AECI-2193), and the `products.integration_count` recount with an `updated_at` stamp from the
+database clock (AECI-2224). A run that stops between batches loses neither. The taxonomy term
+recount rebuilds the whole table from live rows, so it runs once after the last batch, even
+when a batch fails. If it is missed, a re-run, the next catalog write or the daily
+`taxonomy_count_drift` check repairs it.
 
 **The feed cannot carry every retraction, and AECI-916 is where that bit.** A journal entry is
 written only when the deleted upstream record carried a `supabase_integration_id`. If that
@@ -2283,11 +2509,13 @@ Synchronous rejections use the standard AECi envelope:
 | `VALIDATION_FAILED` | A name that can't be turned into a URL slug (reserved or empty after normalization) — only detectable once AECi tries | Fix the name; re-push with a new `jobId`. |
 | `CATALOG_VENDOR_MANAGED` | Connector arm only (§3a). The catalogue is **vendor-managed** on AECi, so the review lane is frozen for it | **Do not retry — not with this `jobId` and not with a new one.** Stop syncing that catalogue and render it read-only your side. Only an AECi operator can return it to review authorship. |
 | `INTEGRATION_CLAIMED_DURING_PROMOTE` | An integration in the bundle was claimed by its owner after AECi planned the write and before it committed (§4b). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports that edge in `skipped[]` and commits the rest. |
-| `VENDOR_OWNED_DURING_PROMOTE` | A vendor the plan treated as unowned and writes, or a product at either end of a written edge, became owned (claim approval or seat provision) after AECi planned the write and before it committed (§4a, AECI-1415). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports those rows in `skipped[]` and commits the rest. |
+| `VENDOR_OWNED_DURING_PROMOTE` | A vendor the plan treated as unowned and writes, or a product at either end of a written edge, became owned (claim approval or seat provision) after AECi planned the write and before it committed (§4a, AECI-1415). Since AECI-2041 also: the connector of a Sync Service pair written on an owned endpoint stopped being a Sync Service before commit (§4a). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports those rows in `skipped[]` and commits the rest. |
 | `VENDOR_RETURNED_DURING_PROMOTE` | The vendor a new product was being proposed to stopped owning its records (the admin "Return records to AECi") after AECi planned the proposal and before it committed (§4a, AECI-1416). The whole batch rolled back | Re-push with a **new `jobId`**. The vendor is AECi's again, so the product is created normally. |
 | `PRODUCT_PROPOSED_DURING_PROMOTE` | Another promote stored a proposal for the same new product `ref` after AECi planned this one and before it committed (§4a, AECI-1416). The unique index on `product_proposals.ref` aborted the whole batch | Re-push with a **new `jobId`**. The re-push reports the product as already sent, with the stored `proposalId`, and commits the rest. |
 | `CONTEST_CHANGED_DURING_PROMOTE` | A contest on an edge this bundle moves between `integrations` and `connector_evidenced_pairs` was filed, withdrawn or decided after AECi planned the move and before it committed (§3.4a, AECI-1110). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push re-anchors the contests as they now stand. |
-| `THREAD_CHANGED_DURING_PROMOTE` | A private thread on an edge this bundle moves into `connector_evidenced_pairs` or makes connector-powered in place, or on a claim this push or page deletes, opened or closed after AECi planned the batch and before it committed (§3.4a, §3a, AECI-1536, AECI-1541). The whole batch rolled back | Re-push (or re-send the page) with a **new `jobId`**. The re-push closes the threads as they now stand. |
+| `THREAD_CHANGED_DURING_PROMOTE` | A private thread on an edge this bundle moves into `connector_evidenced_pairs` or makes connector-powered in place, or on a claim this push or page deletes or (AECI-2440) replaces on its natural key, opened or closed after AECi planned the batch and before it committed (§3.4a, §3a, AECI-1536, AECI-1541). The whole batch rolled back | Re-push (or re-send the page) with a **new `jobId`**. The re-push closes the threads as they now stand. |
+| `MODULE_LINK_CHANGED_DURING_PROMOTE` | The platform your `moduleOf` names became a module, or the product gained a module, after AECi planned the link and before it committed (AECI-2343, `STAGE_1_5_SPEC.md` §14.6). The nesting sentinel rolled the whole batch back | Re-push with a **new `jobId`**. The re-push refuses the link into `skipped[]` with `kind: "module"` |
+| `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` | A connector mapping, surface or reach claim your page replaces on its natural key was moved by another write after AECi planned the page and before it committed (AECI-2439, claims AECI-2440). The replacement sentinel rolled the whole batch back | Re-send the page with a **new `jobId`**. It re-plans against the rows as they now stand |
 | `VENDOR_OWNED_TWIN_CREATED_DURING_PROMOTE` | A vendor created or claimed a strong-match twin of an integration this bundle was about to insert, de-route or update, after AECi planned the write and before it committed (§4c). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports that edge as `VENDOR_OWNED_TWIN` in `skipped[]` and commits the rest, unless the edge is an UPDATE of a row that already matched the new vendor row, which the re-push writes (§4c). |
 | `INTERNAL_ERROR` | Unexpected server fault during the commit | Retry with a **new `jobId`**. The commit is a single atomic batch, so a failed job wrote nothing. Escalate if it repeats. |
 
@@ -2428,7 +2656,8 @@ is required from the review app.
   purge set.
 - **Pair pages are purged now (AECI-297).** A promote that touches an integration —
   including a claims-only re-push — emits the Stage 1.5 `pair:{min}__{max}` cache tag
-  and buffers the canonical pair URL for both search engines, so the consolidated
+  and buffers both orientations of the pair URL for both search engines (since
+  AECI-340 each is an indexed page with its own canonical), so the consolidated
   product-pair page refreshes for both orientations. **The two engines are buffered,
   not submitted, and they are buffered differently.** IndexNow gets a row in
   `indexnow_queue` for a daily cron to submit (00:05 UTC, highest tier first, since
@@ -2502,7 +2731,9 @@ at the last cron snapshot** until the next run.
 
 Now a successful promote also triggers a recompute of those `stats_cache` keys (via
 the same `runHomeStats` the cron uses), which **then** purges the home page's edge
-cache (`index:home`) so it repaints with the fresh numbers.
+cache (`index:home`) so it repaints with the fresh numbers. Since AECI-2379 that recompute
+runs the `'catalog'` scope: it reads no `page_views`, and the two view-ranked keys re-hydrate
+the ranking the daily cron stored (`lib/home-stats.ts`, `HomeStatsScope`).
 
 **Debounced since AECI-1509.** The promote does not recompute on its own. It sends one
 `{ job: 'stats', trigger: 'promote', enqueuedAt }` message onto the `aeci-stats-{env}` queue with a **60 s delay**. The
@@ -2722,6 +2953,7 @@ window, so reusing the first promote's id would just hand you back that job's ol
 - [ ] **Send a reach claim in `claims[]` on the connector arm, anchored by `connectorPairId`** (§3a, AECI-891) — never as an `integrations[]` claim. The two anchors mean different things: one says somebody built the integration, the other says only that the two ends are joinable. Send the pair before the claim, or expect a re-sendable `kind: "claim"` skip.
 - [ ] **Set `pairs[].surface` to `derived` on any pair you enumerated rather than found** (§3a, AECI-906). `unknown` promises a page exists and nobody read it; `derived` says no page exists. AECi counts `derived` toward reach and publishes it nowhere, so mislabelling it as `unknown` puts a non-existent vendor page into the publication candidate set.
 - [ ] On a synchronous 4xx, surface `error.message` / `error.field` to the curator; on 5xx, retry (same `jobId`) then escalate `trace_id`. On `status: "errored"`, surface `error.code` / `error.message` and retry with a new `jobId` (§6).
+- [ ] **Sync Service pairs (AECI-2041, AECI-2047).** Promote the connector product before its pairs, and re-promote the pairs' endpoints after it (§3.4a). Treat an `unresolvedLinks[] { field: "powered_by" }` entry on a Sync Service pair as an action. A pair on an owned endpoint writes (§4a), but an owned product's own bundle still skips its edges: when both endpoints are owned, send the pair as an integration-only push (§3.5). Accept the ownership record's optional `deliveredPairs[]` (§4d rule 9) and `ownerFlows` (§4d rule 10, AECI-2039).
 
 ## Usefulness ownership override (AECI-963)
 

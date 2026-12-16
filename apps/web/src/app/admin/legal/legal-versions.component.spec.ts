@@ -49,6 +49,7 @@ const entry = (over: Partial<AdminLegalUpcomingEntry> = {}): AdminLegalUpcomingE
   effective_on: '2027-01-15',
   effective_at: '2027-01-15T12:00:00.000Z',
   current_version: '1.3',
+  first_version: false,
   published: null,
   notice_sends: null,
   notice_deliveries: null,
@@ -64,6 +65,7 @@ const published = (over: Partial<LegalVersion> = {}): LegalVersion => ({
   requires_acceptance: true,
   summary: ['Claims end after 90 days without a seat.', 'The notice address moves.'],
   expedited_reason: null,
+  short_window_reason: null,
   pdf_key: 'legal/vendor-terms/v1.4.pdf',
   pdf_sha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
   pdf_bytes: 146_448,
@@ -165,6 +167,9 @@ async function setup(opts: Opts = {}) {
 }
 
 const text = (node: Element | null | undefined) => node?.textContent?.replace(/\s+/g, ' ').trim();
+/** A `dl` read as its terms and values, one cell after another (AECI-2128: each is its own cell). */
+const pairsText = (dl: Element | null | undefined) =>
+  dl ? [...dl.children].map((cell) => text(cell)).join(' ') : undefined;
 const card = (el: HTMLElement, doc: string) =>
   el.querySelector<HTMLElement>(`[data-testid="legal-card"][data-document="${doc}"]`)!;
 const radio = (scope: HTMLElement, doc: string, q: 'material' | 'acceptance', a: 'yes' | 'no') =>
@@ -198,7 +203,9 @@ async function openDialog(
   // AECI-1977 (ruling 62): only the Terms of Service and the Privacy Policy ask it.
   const material = radio(c, doc, 'material', answers.material);
   if (material) await choose(material, ctx.rerender);
-  await choose(radio(c, doc, 'acceptance', answers.acceptance), ctx.rerender);
+  // AECI-2431 (ruling 91): the Managed Plan Agreement card does not ask it.
+  const acceptance = radio(c, doc, 'acceptance', answers.acceptance);
+  if (acceptance) await choose(acceptance, ctx.rerender);
   await type(c, doc, 'Claims end after 90 days without a seat.', ctx.rerender);
   publishButton(c).click();
   await ctx.rerender();
@@ -248,7 +255,7 @@ describe('AdminLegalVersions', () => {
     const intro = text(el.querySelector('#admin-legal-heading + p'));
     for (const doc of [
       'Vendor Terms',
-      'Managed plan agreement',
+      'Managed Plan Agreement',
       'Listing Accuracy Policy',
       'Review Guidelines',
       'Terms of Service',
@@ -269,7 +276,11 @@ describe('AdminLegalVersions', () => {
     expect(radios).toHaveLength(2);
     expect(radio(c, 'vendor_terms', 'material', 'yes')).toBeNull();
     expect(text(c.querySelector('[data-testid="legal-agreement-notice"]'))).toBe(
-      'This agreement promises an email for every new version, so every version is a material change. Publishing emails every affected company at least 30 days before it takes effect.',
+      'This agreement promises an email for every new version, so every version is a material change. Publishing emails every affected company before it takes effect.',
+    );
+    // AECI-2478: a later version's card states the 30-day rule.
+    expect(text(c.querySelector('[data-testid="legal-window-notice"]'))).toBe(
+      'An earlier version of the Vendor Terms was already published, so this version must take effect at least 30 days after you publish it.',
     );
     expect(radios.some((r) => r.checked)).toBe(false);
     expect(publishButton(c).disabled).toBe(true);
@@ -332,7 +343,7 @@ describe('AdminLegalVersions', () => {
     const mp = card(el, 'managed_plan');
     expect(text(vt)).toContain('liability, indemnity, disputes or the content license');
     expect(text(vt)).not.toContain('pay monthly');
-    expect(text(mp)).toContain('Customers who pay monthly must then click to accept it');
+    expect(text(mp)).toContain('Customers who pay monthly must accept it in the portal');
     expect(text(mp)).not.toContain('indemnity');
     expect(vt.querySelector('aec-select')).not.toBeNull();
     expect(mp.querySelector('aec-select')).toBeNull();
@@ -381,14 +392,45 @@ describe('AdminLegalVersions', () => {
     );
   });
 
-  it('says what acceptance means for the Managed plan agreement', async () => {
+  // AECI-2431 (ruling 91): every Managed Plan Agreement version needs acceptance, so the card
+  // asks no question at all and the publish always sends the flag.
+  it('asks no question on the Managed Plan Agreement card and always publishes it as needing acceptance', async () => {
     const ctx = await setup();
-    await openDialog(ctx, { material: 'yes', acceptance: 'yes', doc: 'managed_plan' });
-    const d = dialogEl()!;
-    expect(text(d.querySelector('h2'))).toBe('Publish version 1.2 of the Managed plan agreement?');
-    expect(text(d.querySelector('[data-testid="legal-dialog-acceptance"]'))).toBe(
-      'You said it needs acceptance. Customers who pay monthly will have to click to accept version 1.2 before it applies to them.',
+    const c = card(ctx.el, 'managed_plan');
+    expect(c.querySelector('input[type="radio"]')).toBeNull();
+    expect(c.querySelector('[data-testid="legal-acceptance-question"]')).toBeNull();
+    expect(text(c)).not.toContain('Does it need acceptance?');
+    expect(text(c.querySelector('[data-testid="legal-acceptance-notice"]'))).toBe(
+      'Every version of this agreement needs acceptance. Customers who pay monthly must accept it in the portal before it applies to them. Until an owner seat accepts, their subscriptions renew on the version they are on.',
     );
+    expect(publishButton(c).disabled).toBe(true);
+    expect(text(c)).toContain('Write the summary to publish.');
+    await type(c, 'managed_plan', 'Monthly renewals now bill on the 1st.', ctx.rerender);
+    expect(publishButton(c).disabled).toBe(false);
+    publishButton(c).click();
+    await ctx.rerender();
+    const d = dialogEl()!;
+    expect(text(d.querySelector('h2'))).toBe('Publish version 1.2 of the Managed Plan Agreement?');
+    expect(text(d.querySelector('[data-testid="legal-dialog-acceptance"]'))).toBe(
+      'Every version of this agreement needs acceptance. Customers who pay monthly will have to accept version 1.2 in the portal before it applies to them.',
+    );
+    expect(text(d)).not.toContain('You said it');
+    dialogButton('Publish version').click();
+    await ctx.rerender();
+    expect(ctx.api.publish).toHaveBeenCalledWith({
+      document: 'managed_plan',
+      version: '1.2',
+      material: true,
+      requires_acceptance: true,
+      summary: ['Monthly renewals now bill on the 1st.'],
+    });
+  });
+
+  it('keeps the acceptance question on the Vendor Terms card', async () => {
+    const { el } = await setup();
+    const vt = card(el, 'vendor_terms');
+    expect(vt.querySelector('[data-testid="legal-acceptance-question"]')).not.toBeNull();
+    expect(vt.querySelector('[data-testid="legal-acceptance-notice"]')).toBeNull();
   });
 
   it('cannot be closed while the publish is in flight', async () => {
@@ -444,7 +486,7 @@ describe('AdminLegalVersions', () => {
     ],
     [
       'too_soon',
-      'This version takes effect less than 30 days from now. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.',
+      "This version takes effect less than 30 days from now, and it is not the document's first version. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.",
     ],
   ])('gives the window advice for reason %s', async (reason, expected) => {
     const ctx = await setup({
@@ -483,12 +525,14 @@ describe('AdminLegalVersions', () => {
     expect(dialogEl()).toBeNull();
     const c = card(ctx.el, 'vendor_terms');
     expect(document.activeElement?.id).toBe('admin-legal-vendor_terms-heading');
-    expect(text(c)).toContain('Published November 12, 2026 at 14:03 UTC by admin 49dd03ee');
+    expect(pairsText(c.querySelector('dl'))).toContain(
+      'Published November 12, 2026 at 14:03 UTC by admin 49dd03ee',
+    );
     expect(text(c.querySelector('[data-testid="legal-pdf"]'))).toBe(
       'legal/vendor-terms/v1.4.pdf, 143 KB, SHA-256 9f86d081884c',
     );
-    expect(text(c)).toContain('Material change Yes');
-    expect(text(c)).toContain('Needs acceptance Yes');
+    expect(pairsText(c.querySelector('dl'))).toContain('Material change Yes');
+    expect(pairsText(c.querySelector('dl'))).toContain('Needs acceptance Yes');
     expect(c.querySelector('form')).toBeNull();
     expect(text(ctx.el.querySelector('[role="status"]'))).toBe(
       'Version 1.4 of the Vendor Terms is published.',
@@ -581,7 +625,7 @@ describe('AdminLegalVersions: the change notice (AECI-1620)', () => {
       ),
     });
     const n = notice(ctx.el);
-    expect(text(n.querySelector('[data-testid="legal-notice-companies"]'))).toBe(
+    expect(pairsText(n.querySelector('[data-testid="legal-notice-companies"]'))).toBe(
       'Companies queued 9 Delivered 5 Not yet delivered 1 Not reached 3',
     );
     const items = [...n.querySelectorAll('[data-testid="legal-notice-not-reached"] li')].map(text);
@@ -683,7 +727,12 @@ describe('AdminLegalVersions: the change notice (AECI-1620)', () => {
       'An address that already got this notice for a company is not emailed again.',
     );
 
-    dialogButton('Send the notice again').click();
+    // Ruled on PR #1495: a re-send takes nothing from anyone, so it confirms with the
+    // primary button, not danger.
+    const confirm = dialogButton('Send the notice again');
+    expect(confirm.className).toContain('bg-(--accent-primary)');
+    expect(confirm.className).not.toContain('bg-(--status-error)');
+    confirm.click();
     await ctx.rerender();
     expect(text(dialogEl())).toContain('Queuing…');
     expect(dialogButton('Cancel').disabled).toBe(true);
@@ -865,7 +914,7 @@ describe('AdminLegalVersions: the reader documents (AECI-1637)', () => {
     });
     const c = card(ctx.el, 'terms');
     expect(text(c)).toContain('The last send queued 40 accounts on');
-    expect(text(c.querySelector('[data-testid="legal-notice-companies"]'))).toBe(
+    expect(pairsText(c.querySelector('[data-testid="legal-notice-companies"]'))).toBe(
       'Accounts queued 40 Delivered 38 Not yet delivered 0 Not reached 2',
     );
     expect(text(c)).toContain('Accounts not reached');
@@ -901,7 +950,7 @@ describe('AdminLegalVersions: the two policies (AECI-1969)', () => {
       expect(radio(c, doc, 'material', 'yes')).toBeNull();
       expect(c.querySelector('[data-testid="legal-acceptance-question"]')).toBeNull();
       expect(text(c.querySelector('[data-testid="legal-policy-notice"]'))).toBe(
-        'The Vendor Terms include this policy, so every version is a material change. Publishing emails every claimed company at least 30 days before it takes effect. A company the email does not reach stays on the version it accepted.',
+        'The Vendor Terms include this policy, so every version is a material change. Publishing emails every claimed company before it takes effect. A company the email does not reach stays on the version it accepted.',
       );
       expect(c.querySelector(`#admin-legal-${doc}-expedited-hint`)).not.toBeNull();
     }
@@ -931,5 +980,78 @@ describe('AdminLegalVersions: the two policies (AECI-1969)', () => {
       summary: ['A response may link a help page.'],
       expedited_reason: null,
     });
+  });
+});
+
+describe('AdminLegalVersions on the console recipe (AECI-2128)', () => {
+  it('shows the card state as a dense console chip: not published waits, published is positive', async () => {
+    const ctx = await setup({
+      data: { ...BOTH, upcoming: [entry({ published: published() }), BOTH.upcoming[1]!] },
+    });
+    const done = card(ctx.el, 'vendor_terms').querySelector('.aec-chip');
+    expect(done?.getAttribute('data-density')).toBe('dense');
+    expect(done?.getAttribute('data-tone')).toBe('positive');
+    expect(text(done)).toBe('Published');
+    const open = card(ctx.el, 'managed_plan').querySelector('.aec-chip');
+    expect(open?.getAttribute('data-tone')).toBe('waiting');
+    expect(text(open)).toBe('Not published');
+  });
+
+  it('the card opener is secondary and the publish confirm is danger, with a ghost Cancel', async () => {
+    const ctx = await setup();
+    expect(publishButton(card(ctx.el, 'vendor_terms')).className).toContain('aec-btn-secondary');
+    await openDialog(ctx, { material: 'yes', acceptance: 'no' });
+    expect(dialogButton('Publish version').className).toContain('bg-(--status-error)');
+    expect(dialogButton('Cancel').className).toContain('bg-transparent');
+  });
+});
+
+describe("AdminLegalVersions: a document's first version (AECI-2478)", () => {
+  const FIRST: AdminLegalVersionsResponse = {
+    publish_enabled: true,
+    upcoming: [entry({ first_version: true })],
+  };
+
+  it('says a first version needs only a future date, and does not offer an expedited reason', async () => {
+    const { el } = await setup({ data: FIRST });
+    const c = card(el, 'vendor_terms');
+    expect(text(c.querySelector('[data-testid="legal-window-notice"]'))).toBe(
+      'This is the first version of the Vendor Terms to be published. It only needs an effective date in the future, so it may take effect sooner than 30 days after you publish it. Every later version needs at least 30 days.',
+    );
+    expect(c.querySelector('#admin-legal-expedited-hint')).toBeNull();
+  });
+
+  it('still offers the expedited reason on a later Vendor Terms version', async () => {
+    const { el } = await setup();
+    expect(card(el, 'vendor_terms').querySelector('#admin-legal-expedited-hint')).not.toBeNull();
+  });
+
+  it('publishes a first version with no expedited reason and says why in the dialog', async () => {
+    const ctx = await setup({ data: FIRST });
+    await openDialog(ctx, { material: 'yes', acceptance: 'yes' });
+    expect(text(dialogEl()?.querySelector('[data-testid="legal-dialog-first"]'))).toBe(
+      "This is the first version of the Vendor Terms to be published, so it does not need 30 days' notice. It is never recorded as expedited.",
+    );
+    expect(text(dialogEl())).not.toContain('You gave an expedited reason');
+    dialogButton('Publish version').click();
+    await ctx.rerender();
+    expect(ctx.api.publish.mock.calls[0]?.[0]).not.toHaveProperty('expedited_reason');
+  });
+
+  it('shows why a published first version took effect inside 30 days, never as expedited', async () => {
+    const { el } = await setup({
+      data: {
+        publish_enabled: true,
+        upcoming: [
+          entry({
+            first_version: true,
+            published: published({ short_window_reason: 'first_version' }),
+          }),
+        ],
+      },
+    });
+    const pairs = pairsText(card(el, 'vendor_terms').querySelector('dl'));
+    expect(pairs).toContain('Less than 30 days because It is the first version of this document');
+    expect(pairs).not.toContain('Expedited');
   });
 });

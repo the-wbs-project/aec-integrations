@@ -216,13 +216,18 @@ describe('VendorProgramPage', () => {
       expect(titles(managed)).toEqual([
         'How teams use it',
         'Trades, audiences and phases',
-        'Integration detail buyers can check',
+        'Links to your documentation',
       ]);
-      // Ruled 2026-10-12: the integration detail body, reworded for clarity.
+      // AECI-2038: confirming data flows is on every plan, so the Free integrations
+      // line says it and the Managed line keeps only the two documentation links.
+      expect(text(free.querySelectorAll('li')[1])).toContain(
+        "Confirm which data each integration moves, and your answer counts the same as your partner's.",
+      );
       const detail = text(managed.querySelectorAll('li')[2]);
       expect(detail).toContain(
-        "Link evaluators to your integrations page and API docs. Confirm which data each integration moves, and your answer counts the same as your partner's. Buyers can check what an integration syncs before they rely on it for a project.",
+        'Link evaluators to your integrations page and API docs. The links show under Resources on your product page, so a buyer can check the details before relying on an integration for a project.',
       );
+      expect(text(managed)).not.toMatch(/confirm|data each integration/i);
       // Every line is the one shared item: the same host classes on both sections.
       const itemClasses = new Set(
         [...free.querySelectorAll('li'), ...managed.querySelectorAll('li')].map(
@@ -385,13 +390,13 @@ describe('VendorProgramPage', () => {
         "No. One claim gives you a seat on your company's account, and it covers every product your company makes. Managed is sold per product. An owner buys subscriptions on the Billing tab and puts one on each product you want on Managed.",
       );
       expect(answer(faq[3])).toBe(
-        'Managed costs $25 USD a month or $250 USD a year per product. Monthly has no commitment: cancel any time. An annual subscription renews each year unless you opt out before the renewal date. We refund in full if you ask within 14 days of the first charge. You pay by card through Stripe, from the Billing tab.',
+        'Managed costs $25 USD a month or $250 USD a year per product. Monthly has no commitment: cancel any time. An annual subscription renews each year unless you opt out before the renewal date. We refund in full if you ask within 14 days of the first charge. Where paying by card is open for your company, an owner pays by card through Stripe on the Billing tab. Otherwise, contact us.',
       );
       expect(answer(faq[4])).toBe(
         'Yes, on the monthly plan. Monthly has no commitment: cancel any time, and your subscriptions run to the end of the month you paid for. An annual subscription runs to its renewal date. If you opt out of renewal, it ends on that date.',
       );
       expect(answer(faq[5])).toBe(
-        'Each product whose subscription ends moves to Free. Your seats, sign-in and portal stay. Your listings stay published and your text stays as you left it, unless an owner seat asks us to remove it within 30 days. See when a Managed plan ends.',
+        'Each product whose subscription ends moves to Free. Your seats, sign-in and portal stay. Your listings stay published and your text stays as you left it, unless an owner seat removes it within 30 days. See when a Managed plan ends.',
       );
     });
 
@@ -491,6 +496,44 @@ describe('VendorProgramPage', () => {
       expect(host.innerHTML).not.toContain('13rem');
       const panel = host.querySelector('aec-plan-cta-panel section')!;
       expect(panel.classList).toContain('lg:grid-cols-12');
+    });
+
+    // AECI-1802: the content-page language of /about. One Bone band (the hero), one
+    // Forest feature card (the closing panel), every section row split 5:7, section
+    // headings at the Section role on an inner span.
+    it('keeps one Bone band, one Forest card, and the 5:7 rows', async () => {
+      const { host } = await setup({ plan: stub() });
+      const bands = host.querySelectorAll('aec-bone-band');
+      expect(bands).toHaveLength(1);
+      expect(bands[0].querySelector('h1')).not.toBeNull();
+      expect(bands[0].querySelector('[data-testid="vp-how"]')!.classList).toContain('aec-card');
+      // No other Bone ground on the page: the sorting panel is the shared white card.
+      // The Bone main button on the Forest card is a control, not a ground.
+      const bone = [...host.querySelectorAll('[class*="bg-(--accent-warm)"]')].filter(
+        (el) => !el.classList.contains('aec-bone-band') && !el.hasAttribute('data-variant'),
+      );
+      expect(bone).toEqual([]);
+      const sorting = host.querySelector('#vp-sorting')!;
+      expect(sorting.classList).toContain('aec-card');
+      expect(sorting.classList).toContain('bg-(--surface-base)');
+      const forest = host.querySelectorAll('[class*="bg-(--accent-primary)"].aec-card');
+      expect(forest).toHaveLength(1);
+      expect(forest[0].closest('aec-plan-cta-panel')).not.toBeNull();
+      // Spec section 11: What changes and the FAQ split 5:7, Free and Managed 4:8.
+      const splits: Record<string, string> = {
+        'vp-what-changes': 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]',
+        'vp-free': 'lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]',
+        'vp-managed': 'lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]',
+        'vp-faq': 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]',
+      };
+      for (const [id, split] of Object.entries(splits)) {
+        expect(host.querySelector(`#${id}`)!.className).toContain(split);
+        const span = host.querySelector(`#${id}-heading > span`)!;
+        expect(span.classList).toContain('text-t-36');
+      }
+      for (const id of ['vp-before', 'vp-after']) {
+        expect(host.querySelector(`[data-testid="${id}"]`)!.classList).toContain('aec-card');
+      }
     });
 
     it('shows how claiming works beside the hero copy from lg', async () => {

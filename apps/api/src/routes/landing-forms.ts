@@ -297,10 +297,11 @@ export function createSubscribeHandler(
       );
     }
 
-    // 201 only for a genuinely new row; a reactivation / no-op is 200.
-    return json({ created } satisfies LandingSubmitResult, {
-      status: inserted.length > 0 ? 201 : 200,
-    });
+    // AECI-2426: one answer for every outcome. A new row, a revived row and an
+    // address already on the list all get `201 { created: true }`, so the response
+    // never tells a caller whether an address is on the list. `created` above still
+    // decides the sends.
+    return json({ created: true } satisfies LandingSubmitResult, { status: 201 });
   };
 }
 

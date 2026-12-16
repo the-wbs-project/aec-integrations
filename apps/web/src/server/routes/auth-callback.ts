@@ -5,8 +5,9 @@
  * `profiles` row exists, and redirect to the validated `return` path.
  *
  * Cookies: `exchangeCodeForSession` writes the `sb-…-auth-token*` session
- * cookies through the Hono cookie adapter (HTTP-only, `Secure`,
- * `SameSite=Lax` — Supabase defaults). Every response here MUST go through
+ * cookies through the Hono cookie adapter: `Path=/` and `SameSite=Lax` from the
+ * Supabase defaults, `Secure` over HTTPS (AECI-2419, `sessionCookieOptions`). They
+ * are not `HttpOnly`, because the browser client reads them. Every response here MUST go through
  * the Hono context (`c.redirect`) — a bare `new Response()` would drop those
  * `Set-Cookie` headers. The session cookie stays OUT of
  * `VISITOR_STATE_COOKIES` (§4.3): `/auth/*` is non-cacheable via the
@@ -43,12 +44,14 @@
  * First sign-in goes through `/welcome` (AECI-1296). When the ensure reports
  * `created: true`, the callback sends the user to `/welcome?next=<return>`, the
  * "About you" form (`docs/ACCOUNT_ONBOARDING_SPEC.md`). A seat invitee is not
- * diverted: a `/vendor/invite/…` return goes straight to the accept page.
+ * diverted: a `/vendor/invite/…` return goes straight to the accept page. Nor is a
+ * `/claims/offer` return (AECI-2443): its claim form asks what `/welcome` would.
  *
  * Error contract for the Phase 5.3 login UI: failures land on
  * `/auth/login?error=<code>[&return=<path>]` with codes
- * `link_invalid` (provider error / failed code exchange — expired or reused
- * link), `missing_code`, `auth_not_configured`, `profile_unavailable` (the
+ * `link_invalid` (an emailed link failed: expired or reused), `provider_failed`
+ * (a Google, Microsoft or LinkedIn sign-in failed: cancelled, or no email shared,
+ * AECI-2251), `missing_code`, `auth_not_configured`, `profile_unavailable` (the
  * session was created but its profile could not be, AECI-770).
  */
 
@@ -66,10 +69,31 @@ import { createSupabaseServerClient } from '../auth/supabase-server-client';
  * service (`app/auth/auth.service.ts`); an absent/unknown value (e.g. a
  * `missing_code` hit with no method hint) tags `unknown`.
  */
-export type AuthMethod = 'google' | 'magic_link' | 'unknown';
+export type AuthMethod = 'google' | 'microsoft' | 'linkedin' | 'magic_link' | 'unknown';
+
+const KNOWN_AUTH_METHODS: readonly string[] = [
+  'google',
+  'microsoft',
+  'linkedin',
+  'magic_link',
+] satisfies readonly AuthMethod[];
 
 export function normalizeAuthMethod(raw: string | null | undefined): AuthMethod {
-  return raw === 'google' || raw === 'magic_link' ? raw : 'unknown';
+  return raw != null && KNOWN_AUTH_METHODS.includes(raw) ? (raw as AuthMethod) : 'unknown';
+}
+
+/**
+ * The error code for a sign-in that came back failed (an `error` param, or a
+ * code exchange that did not produce a session). A provider sign-in gets
+ * `provider_failed` (AECI-2251, ruling D4): the person may have cancelled the
+ * consent screen, or their account shared no email address. An emailed link
+ * keeps `link_invalid`, whose notice explains that links expire. Supabase's
+ * error strings are not matched: the method alone decides.
+ */
+export function failedSignInCode(method: AuthMethod): 'provider_failed' | 'link_invalid' {
+  return method === 'google' || method === 'microsoft' || method === 'linkedin'
+    ? 'provider_failed'
+    : 'link_invalid';
 }
 
 /**
@@ -112,16 +136,24 @@ const NO_STORE = 'private, no-store';
 /** The onboarding page a first sign-in lands on (AECI-1296). */
 export const WELCOME_PATH = '/welcome';
 
+/** The claim offer page (AECI-2428). Never diverted to `/welcome`. */
+const CLAIM_OFFER_PATH = '/claims/offer';
+
 /**
  * Where a completed sign-in redirects. A profile created by THIS sign-in goes to
  * `/welcome?next=<returnPath>` so the user can tell us about themselves first.
- * Two returns are never diverted: a seat-invite accept page, which an invitee
- * must reach first, and `/welcome` itself. `returnPath` is already narrowed by
+ * Three returns are never diverted: a seat-invite accept page, which an invitee
+ * must reach first, a claim offer page (AECI-2443), whose claim form asks what
+ * `/welcome` would, and `/welcome` itself. `returnPath` is already narrowed by
  * {@link sanitizeReturnPath}; `/welcome` re-narrows `next` before using it.
  */
 export function postSignInPath(returnPath: string, created: boolean): string {
   if (!created) return returnPath;
   if (returnPath.startsWith('/vendor/invite/')) return returnPath;
+  // AECI-2443: a claim offer's form asks for the same things `/welcome` does.
+  if (returnPath === CLAIM_OFFER_PATH || returnPath.startsWith(`${CLAIM_OFFER_PATH}?`)) {
+    return returnPath;
+  }
   if (returnPath === WELCOME_PATH || returnPath.startsWith(`${WELCOME_PATH}?`)) return returnPath;
   if (returnPath === '/') return WELCOME_PATH;
   return `${WELCOME_PATH}?${new URLSearchParams({ next: returnPath }).toString()}`;
@@ -205,7 +237,7 @@ export function isTransientEnsureError(err: unknown): boolean {
  * Emit the `aeci.auth.signin` count (AECI-206 / Phase 5.15) — one per sign-in
  * *completion* reaching the callback. `attempts = sum over outcomes`; the
  * `failed` slice's `reason` reuses the user-facing error-code vocabulary
- * (`link_invalid` / `missing_code` / `auth_not_configured` /
+ * (`link_invalid` / `provider_failed` / `missing_code` / `auth_not_configured` /
  * `profile_unavailable`). `success` fires only once the profile exists (AECI-770). Browser-side
  * *initiation* attempts (magic-link send, OAuth redirect-out) are direct
  * browser→Supabase and are a deferred RUM concern (see docs/OBSERVABILITY.md).
@@ -270,10 +302,11 @@ export function createAuthCallbackHandler(
     // survives Supabase's error redirect, so it's available on every branch.
     const method = normalizeAuthMethod(url.searchParams.get('method'));
 
-    // Supabase reports link failures (expired, already used, user-denied
-    // OAuth) as `error` / `error_description` params instead of a `code`.
+    // Supabase reports failures (an expired or used link, a cancelled consent
+    // screen, an account with no email) as `error` / `error_description` params
+    // instead of a `code`.
     if (url.searchParams.get('error')) {
-      return failSignin(c, 'link_invalid', returnPath, method);
+      return failSignin(c, failedSignInCode(method), returnPath, method);
     }
 
     const code = url.searchParams.get('code');
@@ -288,7 +321,7 @@ export function createAuthCallbackHandler(
 
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (error || !data.session) {
-      return failSignin(c, 'link_invalid', returnPath, method);
+      return failSignin(c, failedSignInCode(method), returnPath, method);
     }
 
     // The session exists, but it is only usable once its `profiles` row does

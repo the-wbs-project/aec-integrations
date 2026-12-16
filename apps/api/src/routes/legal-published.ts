@@ -3,7 +3,7 @@
  * `STAGE_1_SPEC.md` §27.3). Public and unauthenticated. A read, so no rate limit
  * (`docs/waf-rate-limits.md` §6) and no audit row.
  *
- * The legal pages have no D1. For the Vendor Terms, the Managed plan agreement and, since
+ * The legal pages have no D1. For the Vendor Terms, the Managed Plan Agreement and, since
  * AECI-1637, the Terms of Service and the Privacy Policy, an upcoming version is in force
  * from its moment only when it was published (`legalAgreementVersionInForce` /
  * `legalReaderVersionInForce` in `@aeci/shared`). The SSR Worker asks here, over the
@@ -16,7 +16,7 @@
  *
  * `Cache-Control: no-store` (the `json()` default): `now` must be fresh. No query runs
  * unless an upcoming publishable document's moment has come (`loadLegalPublishedLite`),
- * so with today's empty maps the read never touches D1.
+ * so before that moment, or with empty maps, the read never touches D1.
  */
 
 import {

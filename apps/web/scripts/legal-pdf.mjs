@@ -19,8 +19,9 @@
 //
 // CI runs it from `.github/workflows/legal-pdf.yml`, which uploads the file to R2
 // for the publish step on `/admin/legal` to hash. The page loads no webfont or
-// network resource and runs with JavaScript off, so the run needs only the Chromium binary
-// (`pnpm --filter @aeci/web exec playwright install chromium`).
+// network resource and runs with JavaScript off, so the run needs only the Chromium binary.
+// CI runs it in the Playwright container image, which ships that binary (AECI-2372).
+// Locally, install it once with `pnpm --filter @aeci/web exec playwright install chromium`.
 //
 // `--content-dir` points at another copy of `src/content/legal/` with the same
 // layout. It exists so the script can be checked against a fixture outside the

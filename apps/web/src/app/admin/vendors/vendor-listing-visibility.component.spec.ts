@@ -6,6 +6,10 @@
  * source never reaches step 2, the confirm step names exactly the products that
  * move (and counts the ones that stay hidden on their own), and a 409 that means
  * the listing moved hands the host a reload.
+ *
+ * AECI-2483: the form opens in the console's form dialog, never under the card. The
+ * overlay renders into the CDK container on `document.body`. It opens on its title,
+ * cannot be dismissed while the write is in flight, and announces only once closed.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -73,6 +77,8 @@ function makeVendor(over: Partial<AdminVendorDetail> = {}): AdminVendorDetail {
 }
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve));
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
 
 let api: {
   hideVendor: ReturnType<typeof vi.fn>;
@@ -101,7 +107,10 @@ beforeEach(() => {
     providers: [provideZonelessChangeDetection(), { provide: AdminVendorsApi, useValue: api }],
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+});
 
 async function setup(vendor: AdminVendorDetail) {
   const fixture = TestBed.createComponent(VendorListingVisibility);
@@ -111,18 +120,39 @@ async function setup(vendor: AdminVendorDetail) {
   const announce = vi.fn();
   fixture.componentInstance.changed.subscribe(changed);
   fixture.componentInstance.announce.subscribe(announce);
+  document.body.appendChild(fixture.nativeElement);
   fixture.detectChanges();
   await fixture.whenStable();
   return { fixture, el: fixture.nativeElement as HTMLElement, changed, announce };
 }
 
 async function render(fixture: ComponentFixture<unknown>): Promise<void> {
-  fixture.detectChanges();
-  await flush();
-  fixture.detectChanges();
+  for (let i = 0; i < 3; i++) {
+    fixture.detectChanges();
+    await flush();
+  }
 }
 
-function button(el: HTMLElement, text: string): HTMLButtonElement {
+/** The dialog renders into the CDK overlay on `document.body`. */
+function dialog(): HTMLElement | null {
+  return document.querySelector('[data-testid="listing-visibility-dialog"]');
+}
+
+/** Click the card's opener and wait for the dialog. */
+async function open(fixture: ComponentFixture<unknown>, el: HTMLElement, label: string) {
+  const opener = button(el, label);
+  opener.focus();
+  opener.click();
+  await render(fixture);
+  return dialog()!;
+}
+
+async function closed(fixture: ComponentFixture<unknown>): Promise<void> {
+  await closeDelay();
+  await render(fixture);
+}
+
+function button(el: Element, text: string): HTMLButtonElement {
   const found = [...el.querySelectorAll('button')].find(
     (b) => b.textContent?.replace(/\s+/g, ' ').trim() === text,
   );
@@ -130,7 +160,7 @@ function button(el: HTMLElement, text: string): HTMLButtonElement {
   return found as HTMLButtonElement;
 }
 
-function type(el: HTMLElement, id: string, value: string): void {
+function type(el: Element, id: string, value: string): void {
   const field = el.querySelector(`#${id}`) as HTMLInputElement | HTMLTextAreaElement;
   field.value = value;
   field.dispatchEvent(new Event('input'));
@@ -144,58 +174,67 @@ describe('VendorListingVisibility', () => {
   it('says the company is on the public site and offers the hide', async () => {
     const { el } = await setup(makeVendor());
     expect(squash(el)).toContain('On the public site.');
-    expect(button(el, 'Hide from the public site')).toBeTruthy();
+    expect(button(el, 'Hide from the public site').getAttribute('aria-haspopup')).toBe('dialog');
     expect(el.querySelector('[data-testid="listing-hide-form"]')).toBeNull();
+    expect(dialog()).toBeNull();
+  });
+
+  it('opens the form in a dialog on its title, with nothing under the card (AECI-2483)', async () => {
+    const { fixture, el } = await setup(makeVendor());
+    const d = await open(fixture, el, 'Hide from the public site');
+    expect(squash(d.querySelector('h2'))).toBe('Hide Autodesk, Inc. from the public site');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.querySelector('[data-testid="listing-hide-form"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="listing-hide-form"]')).toBeNull();
+    // The opener stays on the card while the dialog is open.
+    expect(el.querySelector('#detail-listing-visibility-action')).not.toBeNull();
   });
 
   it('refuses step 1 without a kind, a reason and, for a complaint, a source link', async () => {
     const { fixture, el } = await setup(makeVendor());
-    button(el, 'Hide from the public site').click();
-    await render(fixture);
-    expect(el.querySelector('[data-testid="listing-hide-form"]')).not.toBeNull();
+    const d = await open(fixture, el, 'Hide from the public site');
     // The received date defaults to today.
-    const received = el.querySelector('#detail-vendor-listing-received') as HTMLInputElement;
+    const received = d.querySelector('#detail-vendor-listing-received') as HTMLInputElement;
     expect(received.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
-    button(el, 'Continue').click();
+    button(d, 'Continue').click();
     await render(fixture);
-    expect(squash(el)).toContain('Choose why the listing is hidden.');
-    expect(squash(el)).toContain('Enter a reason for the vendor.');
+    expect(squash(d)).toContain('Choose why the listing is hidden.');
+    expect(squash(d)).toContain('Enter a reason for the vendor.');
 
     (
-      el.querySelector('#detail-vendor-listing-kind-complaint_under_review') as HTMLInputElement
+      d.querySelector('#detail-vendor-listing-kind-complaint_under_review') as HTMLInputElement
     ).click();
-    type(el, 'detail-vendor-listing-reason', 'A complaint names this listing.');
+    type(d, 'detail-vendor-listing-reason', 'A complaint names this listing.');
     await render(fixture);
-    button(el, 'Continue').click();
+    button(d, 'Continue').click();
     await render(fixture);
-    expect(squash(el)).toContain('A complaint under review needs the link to the public source.');
-    expect(el.querySelector('[data-testid="listing-hide-confirm-heading"]')).toBeNull();
+    expect(squash(d)).toContain('A complaint under review needs the link to the public source.');
+    expect(d.querySelector('[data-testid="listing-hide-confirm-heading"]')).toBeNull();
 
-    type(el, 'detail-vendor-listing-source', 'http://example.com/complaint');
+    type(d, 'detail-vendor-listing-source', 'http://example.com/complaint');
     await render(fixture);
-    button(el, 'Continue').click();
+    button(d, 'Continue').click();
     await render(fixture);
-    expect(squash(el)).toContain('Use an https:// link.');
+    expect(squash(d)).toContain('Use an https:// link.');
     expect(api.hideVendor).not.toHaveBeenCalled();
   });
 
-  it('confirms with the products that go down, then sends the hide', async () => {
+  it('confirms with the products that go down, sends the hide, closes, then announces', async () => {
     const { fixture, el, changed, announce } = await setup(makeVendor());
-    button(el, 'Hide from the public site').click();
+    const d = await open(fixture, el, 'Hide from the public site');
+    (d.querySelector('#detail-vendor-listing-kind-lawful_order') as HTMLInputElement).click();
+    type(d, 'detail-vendor-listing-received', '2026-11-08');
+    type(d, 'detail-vendor-listing-reason', 'A court order names this listing.');
+    type(d, 'detail-vendor-listing-note', 'Order 7.');
     await render(fixture);
-    (el.querySelector('#detail-vendor-listing-kind-lawful_order') as HTMLInputElement).click();
-    type(el, 'detail-vendor-listing-received', '2026-11-08');
-    type(el, 'detail-vendor-listing-reason', 'A court order names this listing.');
-    type(el, 'detail-vendor-listing-note', 'Order 7.');
-    await render(fixture);
-    button(el, 'Continue').click();
+    button(d, 'Continue').click();
     await render(fixture);
 
-    expect(squash(el.querySelector('[data-testid="listing-hide-confirm-heading"]'))).toBe(
+    expect(squash(d.querySelector('[data-testid="listing-hide-confirm-heading"]'))).toBe(
       'Hide Autodesk, Inc. from the public site?',
     );
-    const impact = el.querySelector('[data-testid="listing-visibility-impact"]');
+    const impact = d.querySelector('[data-testid="listing-visibility-impact"]');
     expect(squash(impact)).toContain('2 products are also hidden:');
     expect([...(impact?.querySelectorAll('li') ?? [])].map((li) => squash(li))).toEqual([
       'ACC',
@@ -205,7 +244,7 @@ describe('VendorListingVisibility', () => {
     // Step 2 is the only place a request leaves from.
     expect(api.hideVendor).not.toHaveBeenCalled();
 
-    button(el, 'Hide from the public site').click();
+    button(d, 'Hide from the public site').click();
     await render(fixture);
     expect(api.hideVendor).toHaveBeenCalledWith(VENDOR_ID, {
       kind: 'lawful_order',
@@ -214,9 +253,14 @@ describe('VendorListingVisibility', () => {
       receivedAt: '2026-11-08',
       sourceUrl: null,
     });
+    // Not announced while the dialog is still open: the page is hidden behind it.
+    expect(announce).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    await closed(fixture);
+    expect(dialog()).toBeNull();
     expect(changed).toHaveBeenCalledTimes(1);
     expect(announce).toHaveBeenCalledWith(expect.stringContaining('Listing hidden.'));
-    expect(el.querySelector('[data-testid="listing-hide-form"]')).toBeNull();
+    expect(document.activeElement?.id).toBe('detail-listing-visibility-action');
   });
 
   it('shows the hide, and its restore lists the products that come back', async () => {
@@ -246,26 +290,27 @@ describe('VendorListingVisibility', () => {
       el.querySelector('[data-testid="listing-visibility-source"]')?.getAttribute('href'),
     ).toBe('https://example.com/complaint');
 
-    button(el, 'Restore the listing').click();
-    await render(fixture);
+    const d = await open(fixture, el, 'Restore the listing');
+    expect(squash(d.querySelector('h2'))).toBe('Restore Autodesk, Inc. to the public site');
     // A restore asks only for the reason pair.
-    expect(el.querySelector('#detail-vendor-listing-kind-lawful_order')).toBeNull();
-    type(el, 'detail-vendor-listing-reason', 'The complaint was withdrawn.');
+    expect(d.querySelector('#detail-vendor-listing-kind-lawful_order')).toBeNull();
+    type(d, 'detail-vendor-listing-reason', 'The complaint was withdrawn.');
     await render(fixture);
-    button(el, 'Continue').click();
+    button(d, 'Continue').click();
     await render(fixture);
-    const impact = el.querySelector('[data-testid="listing-visibility-impact"]');
+    const impact = d.querySelector('[data-testid="listing-visibility-impact"]');
     expect(squash(impact)).toContain('1 product comes back with it:');
     expect([...(impact?.querySelectorAll('li') ?? [])].map((li) => squash(li))).toEqual(['ACC']);
     expect(squash(impact)).toContain('1 product is already hidden on its own and stays hidden.');
 
-    button(el, 'Put back on the public site').click();
+    button(d, 'Put back on the public site').click();
     await render(fixture);
     expect(api.restoreVendor).toHaveBeenCalledWith(VENDOR_ID, 'The complaint was withdrawn.', '');
+    await closed(fixture);
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
-  it('hands the host a reload when the listing moved under the operator', async () => {
+  it('closes, announces and hands the host a reload when the listing moved under the operator', async () => {
     api.hideVendor.mockRejectedValue(
       new HttpErrorResponse({
         status: 409,
@@ -273,38 +318,105 @@ describe('VendorListingVisibility', () => {
       }),
     );
     const { fixture, el, changed, announce } = await setup(makeVendor());
-    button(el, 'Hide from the public site').click();
+    const d = await open(fixture, el, 'Hide from the public site');
+    (d.querySelector('#detail-vendor-listing-kind-defunct') as HTMLInputElement).click();
+    type(d, 'detail-vendor-listing-reason', 'The company closed.');
     await render(fixture);
-    (el.querySelector('#detail-vendor-listing-kind-defunct') as HTMLInputElement).click();
-    type(el, 'detail-vendor-listing-reason', 'The company closed.');
+    button(d, 'Continue').click();
     await render(fixture);
-    button(el, 'Continue').click();
+    button(d, 'Hide from the public site').click();
     await render(fixture);
-    button(el, 'Hide from the public site').click();
-    await render(fixture);
+    await closed(fixture);
+    expect(dialog()).toBeNull();
     expect(announce).toHaveBeenCalledWith(
       'This listing is already hidden. The page has been reloaded.',
     );
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the form open with the error on a refusal that is not a state change', async () => {
+  it('keeps the dialog open with the error on a refusal that is not a state change', async () => {
     api.hideVendor.mockRejectedValue(
       new HttpErrorResponse({ status: 500, error: { error: { code: 'INTERNAL' } } }),
     );
-    const { fixture, el, changed } = await setup(makeVendor());
-    button(el, 'Hide from the public site').click();
+    const { fixture, el, changed, announce } = await setup(makeVendor());
+    const d = await open(fixture, el, 'Hide from the public site');
+    (d.querySelector('#detail-vendor-listing-kind-defunct') as HTMLInputElement).click();
+    type(d, 'detail-vendor-listing-reason', 'The company closed.');
     await render(fixture);
-    (el.querySelector('#detail-vendor-listing-kind-defunct') as HTMLInputElement).click();
-    type(el, 'detail-vendor-listing-reason', 'The company closed.');
+    button(d, 'Continue').click();
     await render(fixture);
-    button(el, 'Continue').click();
+    button(d, 'Hide from the public site').click();
     await render(fixture);
-    button(el, 'Hide from the public site').click();
+    await closeDelay();
     await render(fixture);
-    expect(squash(el.querySelector('[role="alert"]'))).toBe(
+    expect(dialog()).not.toBeNull();
+    expect(squash(d.querySelector('[role="alert"]'))).toBe(
       'Could not save the change. Nothing was saved. Try again.',
     );
+    expect(document.activeElement?.getAttribute('role')).toBe('alert');
     expect(changed).not.toHaveBeenCalled();
+    expect(announce).not.toHaveBeenCalled();
+  });
+});
+
+describe('VendorListingVisibility focus (AECI-2112, AECI-2483)', () => {
+  const escape = (target: EventTarget) =>
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+
+  async function toConfirm(fixture: ComponentFixture<unknown>, el: HTMLElement) {
+    const d = await open(fixture, el, 'Hide from the public site');
+    (d.querySelector('#detail-vendor-listing-kind-defunct') as HTMLInputElement).click();
+    type(d, 'detail-vendor-listing-reason', 'The company closed.');
+    await render(fixture);
+    button(d, 'Continue').click();
+    await render(fixture);
+    return d;
+  }
+
+  it('Escape closes the dialog and returns focus to its opener', async () => {
+    const { fixture, el, announce } = await setup(makeVendor());
+    const d = await open(fixture, el, 'Hide from the public site');
+    escape(d.querySelector('#detail-vendor-listing-reason')!);
+    await closed(fixture);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement?.id).toBe('detail-listing-visibility-action');
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('Cancel closes the dialog and returns focus to its opener', async () => {
+    const { fixture, el, changed } = await setup(makeVendor());
+    const d = await open(fixture, el, 'Hide from the public site');
+    button(d, 'Cancel').click();
+    await closed(fixture);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement?.id).toBe('detail-listing-visibility-action');
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('cannot be dismissed while the hide is in flight', async () => {
+    let resolve!: (v: unknown) => void;
+    api.hideVendor.mockReturnValue(new Promise((r) => (resolve = r)));
+    const { fixture, el } = await setup(makeVendor());
+    const d = await toConfirm(fixture, el);
+    button(d, 'Hide from the public site').click();
+    await render(fixture);
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    expect(d.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.disabled).toBe(true);
+    escape(d.querySelector('[data-testid="listing-hide-confirm-heading"]')!);
+    await closeDelay();
+    await render(fixture);
+    expect(dialog()).not.toBeNull();
+    resolve({ entity_type: 'vendor', entity_id: VENDOR_ID, hide: makeHide(), product_ids: [] });
+    await render(fixture);
+    await closed(fixture);
+    expect(dialog()).toBeNull();
+  });
+
+  it('the hide confirm is primary, not danger: Restore undoes it (DESIGN.md §5)', async () => {
+    const { fixture, el } = await setup(makeVendor());
+    const d = await toConfirm(fixture, el);
+    expect(button(d, 'Hide from the public site').getAttribute('data-variant')).toBe('primary');
   });
 });

@@ -41,6 +41,7 @@ import {
   AdminListingHideBodySchema,
   AdminListingHideResponseSchema,
   AdminListingRestoreBodySchema,
+  CACHE_PURGE_QUEUE_MAX_TAGS,
   type AdminListingHideResponse,
   type ListingHideEntityType,
 } from '@aeci/shared';
@@ -78,7 +79,7 @@ import {
   type ListingHideMode,
   type ListingRecord,
 } from '../lib/listing-hide';
-import { pairUrl, productUrl, publicSiteBase, vendorUrl } from '../lib/public-urls';
+import { pairUrls, productUrl, publicSiteBase, vendorUrl } from '../lib/public-urls';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { logToPosthog } from '../posthog';
 import { pairCacheTag } from './promote-pair';
@@ -94,8 +95,9 @@ import {
 
 const ADMIN_ORIGIN = { auditSource: 'admin-moderation', purgeSource: 'moderation' } as const;
 
-/** Tags per purge message (`CACHE_STRATEGY.md` §3). */
-export const LISTING_PURGE_TAG_CHUNK = 1000;
+/** Tags per purge message: the 100-operation cap on one `ctx.cache.purge()` call
+ *  (`CACHE_STRATEGY.md` §3, AECI-2053). */
+export const LISTING_PURGE_TAG_CHUNK = CACHE_PURGE_QUEUE_MAX_TAGS;
 
 /** Ids per by-id Algolia sync: inside D1's 100-parameter cap on each `IN (…)`. */
 const SYNC_ID_CHUNK = 80;
@@ -346,6 +348,9 @@ async function afterListingCommit(
             vendors: targets.vendors.slice(i, i + SYNC_ID_CHUNK),
             products: targets.products.slice(i, i + SYNC_ID_CHUNK),
             integrations: targets.integrations.slice(i, i + SYNC_ID_CHUNK),
+            // AECI-1897: the vendor count is reach, so the vendors of every
+            // counterpart and connector moved too, not only the joined companies.
+            vendorsOfProducts: targets.products.slice(i, i + SYNC_ID_CHUNK),
           },
           'aeci.api.admin.listing_hide_algolia_sync_failed',
         );
@@ -447,7 +452,8 @@ function listingRecrawl(
   if (!base || !recrawlEnabled(c.env)) return undefined;
   const vendorPages = root.entityType === 'vendor' ? [vendorUrl(base, root.record.slug)] : [];
   const productPages = changedProducts.map((p) => productUrl(base, p.slug));
-  const pairPages = footprint.pairSlugs.map(([a, b]) => pairUrl(base, a, b));
+  // Both orientations: each is an indexed page with its own canonical (AECI-340).
+  const pairPages = footprint.pairSlugs.flatMap(([a, b]) => pairUrls(base, a, b));
   return {
     indexNow: [...new Set([...vendorPages, ...productPages, ...pairPages])],
     gsc: [

@@ -77,9 +77,16 @@ SUPABASE_ANON_KEY=
 # D1 profile (apps/api/seed/auth-fixtures.sql, keyed to that account's Supabase user
 # id) must be seeded — `dev:bound` → `db:seed:local` does this automatically. A valid
 # non-admin user makes the /admin* cases FAIL (not skip); absent creds → they skip.
-# See docs/environments.md → "Local dev: Supabase auth (Phase 5)".
+# The VENDOR pair is the `vendor_admin` persona for vendor-dashboard.spec.ts (AECI-522).
+#
+# LEAVE ALL FOUR EMPTY in a Conductor workspace (AECI-2064). The Conductor keychain
+# sets them in the environment (.conductor/settings.local.toml), and an environment
+# value beats this file in both consumers. Fill them here only outside Conductor.
+# See docs/local-dev.md §9.
 SUPABASE_TEST_USER_EMAIL=
 SUPABASE_TEST_USER_PASSWORD=
+SUPABASE_VENDOR_TEST_USER_EMAIL=
+SUPABASE_VENDOR_TEST_USER_PASSWORD=
 
 # ─── PostHog (AECI-239 / Phase 7.4; renamed + demoted AECI-640) ──────────────
 # POSTHOG_PROJECT_KEY is the `phc_` project API key. It is PUBLISHABLE — the SSR

@@ -93,6 +93,10 @@
       "types": "./src/listing-visibility.ts",
       "default": "./src/listing-visibility.ts"
     },
+    "./taxonomy-counts": {
+      "types": "./src/taxonomy-counts.ts",
+      "default": "./src/taxonomy-counts.ts"
+    },
     "./landing-path": {
       "types": "./src/landing-path.ts",
       "default": "./src/landing-path.ts"
@@ -145,6 +149,10 @@
       "types": "./src/text-sort.ts",
       "default": "./src/text-sort.ts"
     },
+    "./text-sort-fixture": {
+      "types": "./src/text-sort-fixture.ts",
+      "default": "./src/text-sort-fixture.ts"
+    },
     "./version-sort": {
       "types": "./src/version-sort.ts",
       "default": "./src/version-sort.ts"
@@ -167,8 +175,9 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^3.2.4",
+    "@types/node": "^24.12.4",
+    "@vitest/coverage-v8": "^4.1.12",
     "typescript": "~5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }

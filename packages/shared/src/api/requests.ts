@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { IsoCountryCodeSchema } from '../countries';
 import { foundViaFields } from './found-via';
 import { HttpsUrlSchema } from './https-url';
+import { isHttpUrl } from './https-url-rule';
 
 /**
  * Vendor-request contracts (AECI-128): the claim & correction submission forms
@@ -15,7 +16,7 @@ import { HttpsUrlSchema } from './https-url';
  * correction}`. Where `docs/API_CONTRACTS.md` §6.7 used a different field
  * vocabulary (`entity_type/entity_id/what_is_wrong/what_should_it_say`), these
  * schemas align to the real columns instead — the doc drift is flagged for
- * reconciliation (the table is the contract per CLAUDE.md).
+ * reconciliation (the table is the contract per AGENTS.md).
  *
  * Two-layer shape per form:
  *   - `*FormSchema` — the user-entered fields only. The Angular form validates
@@ -70,9 +71,16 @@ export const CorrectionFormSchema = z.object({
     .trim()
     .min(20, 'Describe the correction in at least 20 characters.')
     .max(2000, 'Keep the correction under 2000 characters.'),
+  // AECI-2414: http or https only. A `javascript:` or `data:` URL is never a real
+  // source, and an operator screen could render it as a link.
   source_url: z.union([
     z.literal(''),
-    z.string().trim().url('Enter a valid URL (including https://).').max(500),
+    z
+      .string()
+      .trim()
+      .url('Enter a valid URL (including https://).')
+      .max(500)
+      .refine(isHttpUrl, 'Enter a link that starts with http:// or https://.'),
   ]),
   submitter_email: z
     .string()
@@ -87,6 +95,13 @@ export type CorrectionForm = z.infer<typeof CorrectionFormSchema>;
 export const CorrectionRequestSchema = CorrectionFormSchema.extend({
   target_type: RequestTargetTypeSchema,
   slug: z.string().min(1),
+  /**
+   * AECI-1828 (`STAGE_1_5_SPEC.md` §11.5): the empty pair page's "It does exist". The
+   * other product of the pair, by slug, when the target is a product. The request then
+   * records both products: the target, and this one in `context_product_id`. Optional:
+   * every other correction leaves it out.
+   */
+  pair_slug: z.string().min(1).optional(),
 });
 export type CorrectionRequest = z.infer<typeof CorrectionRequestSchema>;
 
@@ -217,6 +232,13 @@ export const ClaimRequestSchema = ClaimFormSchema.extend({
    * rides the parked payload, so a confirm by emailed link uses the submit's answer.
    */
   routed_notice_shown: z.boolean().optional(),
+  /**
+   * AECI-2428: the claim offer's link token (`api/claim-offers.ts`). It counts only
+   * when the visitor is signed in as the offered address, the typed address is that
+   * address, and the offer is live. Otherwise the claim is a normal claim. Never
+   * parked: the confirm path strips it.
+   */
+  offer_token: z.string().trim().min(1).max(200).optional(),
 });
 export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
 
@@ -317,6 +339,11 @@ export const RequestSubmitResponseSchema = z.object({
   request_id: z.string().uuid(),
   message: z.string(),
   confirmation_required: z.boolean(),
+  /**
+   * AECI-2428: true when a claim offer approved the claim on submit. The claimant
+   * holds a seat now, and the page sends them to the portal. Absent otherwise.
+   */
+  approved: z.boolean().optional(),
 });
 export type RequestSubmitResponse = z.infer<typeof RequestSubmitResponseSchema>;
 

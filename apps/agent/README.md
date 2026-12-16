@@ -228,8 +228,11 @@ A `curl` has to clear **two** gates: Cloudflare Access at the edge, and `require
 curl -sS -X POST https://aeci-agent.thewbsproject.workers.dev/admin/reindex \
   -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
   -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
-  -H "Authorization: Bearer $TOOL_TOKEN"
+  -H "Authorization: Bearer $TOOL_TOKEN" \
+  -H "content-type: application/json"
 ```
+
+The `content-type` header is required. Since AECI-2422 the gate refuses any non-GET request that is not declared JSON (415), or whose `Origin` is not this Worker's own (403). That stops another site from posting on an operator's Access cookie.
 
 Read three numbers in the response: `products_read`, `documents_written`, and `stale_deleted`. A non-empty `skipped` or `failed` array returns HTTP 207, not 200, and stale deletion is suppressed on that run by design, because deleting "everything not in the live set" after a partial build would delete good documents.
 

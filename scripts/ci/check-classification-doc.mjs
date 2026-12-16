@@ -19,7 +19,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from '../lib/is-entry-point.mjs';
 
 export const DOC_PATH = 'docs/BOT_TRAFFIC_CLASSIFICATION.md';
 
@@ -41,6 +41,7 @@ export const WATCHED_FILES = [
   'apps/api/src/lib/swarm-detection.ts',
   'apps/api/src/lib/traffic-classification-writer.ts',
   'apps/api/src/lib/traffic-classifier.ts',
+  'apps/api/src/lib/traffic-shadow-browser-evidence.ts',
   'apps/api/src/lib/traffic-shadow-candidates.ts',
   'apps/api/src/lib/traffic-shadow-coordinated.ts',
   'apps/api/src/lib/traffic-shadow.ts',
@@ -89,4 +90,4 @@ function main() {
   process.exit(1);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (isEntryPoint(import.meta.url)) main();

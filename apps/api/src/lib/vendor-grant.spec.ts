@@ -43,6 +43,7 @@ import {
 import { makeTestDb, type TestDb } from '../test/d1';
 import { type BatchStmt, type BatchTuple } from './audit';
 import { ensureBillingAccountStatements } from './billing-account';
+import { grantableForTest } from './grantable-account.testing';
 import {
   grantSeatStatements,
   provisionSeatStatements,
@@ -86,7 +87,7 @@ const grantArgs = (
   over: Partial<GrantSeatParams> = {},
 ): GrantSeatParams => ({
   billingAccountCreated: false,
-  userId: CLAIMANT_ID,
+  account: grantableForTest(CLAIMANT_ID),
   vendorId: VENDOR_ID,
   vendorPlan: { tier: 'none', status: 'none' as const },
   requestId: REQUEST_ID,
@@ -338,7 +339,7 @@ describe('grantSeatStatements owner rule (Portal §11a.4)', () => {
     const second = grantSeatStatements(
       t.db,
       grantArgs(false, {
-        userId: OTHER_ID,
+        account: grantableForTest(OTHER_ID),
         requestId: SECOND_REQUEST,
         workflowId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       }),
@@ -504,7 +505,7 @@ describe('grantSeatStatements fills an empty display_name from the claim (AECI-1
 // ─── AECI-740: the standalone provision ──────────────────────────────────────
 
 const provisionArgs = (before: ProvisionProfileBefore | null = null) => ({
-  userId: CLAIMANT_ID,
+  account: grantableForTest(CLAIMANT_ID),
   vendorId: VENDOR_ID,
   vendorPlan: { tier: 'none', status: 'none' as const },
   actorId: ADMIN_ID,

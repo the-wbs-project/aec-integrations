@@ -25,10 +25,25 @@
  */
 
 import { ApiErrorCode } from '@aeci/shared';
-import { eq, isNull, not, sql, type Column, type SQL } from 'drizzle-orm';
+import { liveEvidencedPairSql, liveIntegrationSql } from '@aeci/shared/live-integration';
+import { visibleProductSql } from '@aeci/shared/listing-visibility';
+import {
+  and,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  not,
+  or,
+  sql,
+  type Column,
+  type SQL,
+  type SQLWrapper,
+} from 'drizzle-orm';
 
 import type { Db } from '../db/client';
-import { connectorEvidencedPairs, integrations } from '../db/schema';
+import { connectorEvidencedPairs, integrations, products } from '../db/schema';
 import { ApiError } from '../errors';
 import { noHiddenEndpointOn } from './listing-visibility';
 
@@ -46,6 +61,8 @@ import { noHiddenEndpointOn } from './listing-visibility';
 /** The integration's endpoint columns, over any table object or `alias()` of it. */
 interface IntegrationEndpointColumns {
   readonly retiredAt: Column;
+  /** AECI-2042: an endpoint vendor's veto. */
+  readonly vetoedAt: Column;
   readonly sourceProductId: Column;
   readonly targetProductId: Column;
   readonly poweredByProductId: Column;
@@ -54,15 +71,17 @@ interface IntegrationEndpointColumns {
 /** The pair's endpoint columns, over the table or an `alias()` of it. */
 interface EvidencedPairEndpointColumns {
   readonly retiredAt: Column;
+  readonly vetoedAt: Column;
   readonly productAId: Column;
   readonly productBId: Column;
   readonly connectorProductId: Column;
 }
 
 /** Live over any table object carrying the columns, including an `alias()`: not
- *  retired, and no endpoint or connector hidden. */
+ *  retired, not vetoed by an endpoint vendor (AECI-2042), and no endpoint or connector
+ *  hidden. */
 export function liveIntegrationOn(t: IntegrationEndpointColumns): SQL {
-  return sql`(${isNull(t.retiredAt)} AND ${noHiddenEndpointOn([
+  return sql`(${isNull(t.retiredAt)} AND ${isNull(t.vetoedAt)} AND ${noHiddenEndpointOn([
     t.sourceProductId,
     t.targetProductId,
     t.poweredByProductId,
@@ -92,7 +111,7 @@ export const notRetiredIntegrationWhere: SQL = notRetiredIntegrationOn(integrati
 /** The evidenced arm (AECI-1091): live over `connector_evidenced_pairs`, or an
  *  `alias()` of it. The same rule as {@link liveIntegrationOn}, named apart. */
 export function liveEvidencedPairOn(t: EvidencedPairEndpointColumns): SQL {
-  return sql`(${isNull(t.retiredAt)} AND ${noHiddenEndpointOn([
+  return sql`(${isNull(t.retiredAt)} AND ${isNull(t.vetoedAt)} AND ${noHiddenEndpointOn([
     t.productAId,
     t.productBId,
     t.connectorProductId,
@@ -104,6 +123,122 @@ export const liveEvidencedPairWhere: SQL = liveEvidencedPairOn(connectorEvidence
 
 /** Not live: the exact complement of {@link liveEvidencedPairWhere}. */
 export const notLiveEvidencedPairWhere: SQL = not(liveEvidencedPairWhere);
+
+/**
+ * The live row count of `integrations`, read in about one row per row (AECI-2393).
+ *
+ * `count(*) WHERE liveIntegrationWhere` probes `products` three times for every row,
+ * once per endpoint, so it read about six rows per integration (10,600 a run on
+ * production, 2026-12). Since AECI-2395 the probe reads `products_hidden_idx`, which
+ * brought it to about four, still four times this form. This is the same number as one
+ * statement:
+ *
+ *   (not retired, not vetoed) − (not retired, not vetoed, with a hidden endpoint)
+ *
+ * The first part is one pass over the table. The second reads only the edges that
+ * touch a hidden product, through the endpoint indexes off `products_hidden_idx`.
+ * A NULL connector matches no hidden id in either form, as in the `NOT EXISTS`.
+ * `live-integration-count.spec.ts` proves the two forms agree and pins the plan.
+ */
+export async function countLiveIntegrations(db: Db): Promise<number> {
+  const notRetiredOrVetoed = and(isNull(integrations.retiredAt), isNull(integrations.vetoedAt));
+  return subtractCounts(
+    db,
+    db.select({ value: count() }).from(integrations).where(notRetiredOrVetoed),
+    db
+      .select({ value: count() })
+      .from(integrations)
+      .where(
+        and(
+          notRetiredOrVetoed,
+          or(
+            inArray(integrations.sourceProductId, hiddenProductIds(db)),
+            inArray(integrations.targetProductId, hiddenProductIds(db)),
+            inArray(integrations.poweredByProductId, hiddenProductIds(db)),
+          ),
+        ),
+      ),
+  );
+}
+
+/** {@link countLiveIntegrations} for `connector_evidenced_pairs`: the same count as
+ *  `count(*) WHERE liveEvidencedPairWhere`, at about one row per pair. */
+export async function countLiveEvidencedPairs(db: Db): Promise<number> {
+  const notRetiredOrVetoed = and(
+    isNull(connectorEvidencedPairs.retiredAt),
+    isNull(connectorEvidencedPairs.vetoedAt),
+  );
+  return subtractCounts(
+    db,
+    db.select({ value: count() }).from(connectorEvidencedPairs).where(notRetiredOrVetoed),
+    db
+      .select({ value: count() })
+      .from(connectorEvidencedPairs)
+      .where(
+        and(
+          notRetiredOrVetoed,
+          or(
+            inArray(connectorEvidencedPairs.productAId, hiddenProductIds(db)),
+            inArray(connectorEvidencedPairs.productBId, hiddenProductIds(db)),
+            inArray(connectorEvidencedPairs.connectorProductId, hiddenProductIds(db)),
+          ),
+        ),
+      ),
+  );
+}
+
+/** The hidden products' ids, read off the partial `products_hidden_idx`. */
+function hiddenProductIds(db: Db) {
+  return db.select({ id: products.id }).from(products).where(isNotNull(products.hiddenAt));
+}
+
+/** `all − touchingHidden` in ONE statement, so a write between two reads cannot
+ *  skew the difference. */
+async function subtractCounts(db: Db, all: SQLWrapper, touchingHidden: SQLWrapper) {
+  const [row] = await db.all<{ value: number }>(
+    sql`SELECT (${all}) - (${touchingHidden}) AS "value"`,
+  );
+  return Number(row?.value ?? 0);
+}
+
+/**
+ * The public vendor `integration_count`: the vendor's REACH (AECI-1897, ruled
+ * 2026-11-23, `STAGE_1_5_SPEC.md` §13.5). It counts the distinct live delivered edges
+ * that touch any of the vendor's visible products. A reader comes to learn what
+ * connects to a vendor's tools, not how many edges the vendor built.
+ *
+ *   - **Both arms.** `integrations` by source or target, and
+ *     `connector_evidenced_pairs` by either endpoint or the connector. The connector
+ *     disjunct is the product rule's §12.5 option B, so a connector vendor's count is
+ *     its reach.
+ *   - **Distinct by construction.** Each arm counts edge rows. An edge between two of
+ *     the vendor's own products satisfies the OR once, so it counts once. Summing the
+ *     stored `products.integration_count` would count it twice.
+ *   - **The index plan (AECI-1483).** The OR sits at the top level of each WHERE, one
+ *     `IN (owned set)` per endpoint column, so SQLite drives each leg off that column's
+ *     index (`integrations_source_idx`, `connector_evidenced_pairs_product_a_idx` and
+ *     the rest). Do not fold it into one correlated `EXISTS`.
+ *   - **Visible products only.** The owned set uses the `productCount` extra's test.
+ *     The live predicates already drop an edge with a hidden endpoint, so this is
+ *     the same answer stated where a reader of the set looks for it.
+ *
+ * `vendorIdSql` is the outer correlated column, qualified (`"vendors"."id"` in the
+ * relational builder): a bare `"id"` is shadowed by the subqueries' own tables.
+ *
+ * Ownership is a different question. `vendor-owned-integrations.ts` (lockstep 14b)
+ * keeps the `built_by_vendor_id` rule for the admin owner test. The datatool reindex
+ * (`buildVendorRecords`, lockstep 6b) carries the same text as raw SQL.
+ */
+export function vendorReachCountSql(vendorIdSql: string): SQL<number> {
+  const owned = `SELECT pv.product_id FROM product_vendors pv JOIN products vp ON vp.id = pv.product_id WHERE pv.vendor_id = ${vendorIdSql} AND ${visibleProductSql('vp')}`;
+  return sql<number>`((SELECT count(*) FROM integrations ri WHERE (
+      ri.source_product_id IN (${sql.raw(owned)}) OR ri.target_product_id IN (${sql.raw(owned)})
+    ) AND ${sql.raw(liveIntegrationSql('ri'))})
+    + (SELECT count(*) FROM connector_evidenced_pairs rep WHERE (
+      rep.product_a_id IN (${sql.raw(owned)}) OR rep.product_b_id IN (${sql.raw(owned)})
+        OR rep.connector_product_id IN (${sql.raw(owned)})
+    ) AND ${sql.raw(liveEvidencedPairSql('rep'))}))`;
+}
 
 /** The in-memory RETIRE test, for rows already loaded. It does not know about
  *  hidden endpoints: it backs the retire and restore refusals, which ask only
@@ -125,6 +260,19 @@ export function isLiveIntegration(row: { readonly retiredAt: string | null | und
 export function assertIntegrationLive(row: { readonly retiredAt?: string | null }): void {
   if (isLiveIntegration({ retiredAt: row.retiredAt })) return;
   throw integrationRetiredError();
+}
+
+/**
+ * The `409 INTEGRATION_VETOED` a restore of a vetoed row answers (AECI-2042). A veto
+ * is not a retire: neither the owner's restore nor the admin restore brings the row
+ * back. Only the vetoing vendor's withdraw or an AECi lift ends the veto.
+ */
+export function integrationVetoedError(): ApiError {
+  return new ApiError(
+    409,
+    ApiErrorCode.INTEGRATION_VETOED,
+    'A vendor of one of the two products removed this integration from its product. It stays off the site while that removal stands.',
+  );
 }
 
 /** The `409 INTEGRATION_RETIRED` a write on a retired row answers. */

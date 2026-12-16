@@ -2,9 +2,9 @@
  * Full-clone copy engine — makes the destination D1 an exact mirror of the source
  * (replace/mirror semantics): clear every user table on the destination, then
  * reload it from the source. Table-agnostic (driven by runtime introspection), so
- * the WHOLE database is copied, including auth-coupled and analytics tables — the
- * operator accepted that a clone across the dev↔prod Supabase boundary leaves
- * those rows logically orphaned (see the README / plan). reviews.product_id etc.
+ * the whole database is copied, including auth-coupled tables, except the log
+ * tables skipped by default (below). The operator accepted that a clone across the
+ * dev↔prod Supabase boundary leaves those rows logically orphaned (see the README / plan). reviews.product_id etc.
  * are copied verbatim, so denormalized aggregates need no recompute.
  *
  * Ordering, not deferred FKs, is the contract: deletes run child-first, inserts
@@ -13,6 +13,17 @@
  * destination clear is one atomic batch; the reload is many chunked batches, so a
  * mid-reload failure leaves the destination partially replaced — re-run to finish
  * (replace is idempotent).
+ *
+ * Log tables (`LOG_TABLES`) are skipped by default (AECI-2408): the destination's
+ * copy is still cleared, but it is not reloaded. Their rows reference parents the
+ * copy replaces (`audit_log.actor_id` → `profiles`), and in production they cost
+ * about three quarters of the query budget. No other table references a log table,
+ * so a cleared, empty log table leaves every FK valid.
+ *
+ * Saved software lists (`NEVER_COPY_TABLES`) are never copied, and no option changes
+ * that (AECI-2468, `docs/MY_STACK_SPEC.md` §4 rule 2). The destination's rows are
+ * cleared and not reloaded, like a skipped log table. A copy on another tier would
+ * outlive the owner's account deletion and an employer's deletion notice.
  *
  * Two Worker limits shape the reload, and both bit production → demo in 2026-10
  * once the analytics tables passed ~300k rows:
@@ -51,6 +62,48 @@ const MAX_READ_PAGE = 10_000;
 const STATEMENT_BYTES = 64 * 1024;
 const BATCH_BYTES = 1024 * 1024;
 const MAX_BATCH_STATEMENTS = 1000;
+/** Traffic and audit logs: cleared on the destination but not reloaded unless the
+ * caller opts in (AECI-2408). `page_view_product_daily` is NOT here: the home page
+ * reads it. Nor is `promote_jobs`: the promote ledger travels with the catalog rows
+ * it recorded (AECI-571). Only `page_view_classifications` references another of
+ * these (`page_views`), and nothing outside the list references one of them. */
+export const LOG_TABLES: readonly string[] = [
+  'page_view_classifications',
+  'page_views',
+  'audit_log',
+  'job_runs',
+];
+
+/**
+ * Per-reader saved software lists ("My stack"): cleared on the destination and NEVER
+ * reloaded. No option, request field or plan can turn this off (AECI-2468,
+ * `docs/MY_STACK_SPEC.md` §4 rule 2). A copy on another tier would survive the owner's
+ * account deletion and an employer's notice (§11), and it would put list contents and
+ * group labels in front of whoever can read that tier.
+ *
+ * `stack_items` references `stack_groups`, and both reference `profiles`. Nothing
+ * outside the list references either, so the emptied tables leave every FK valid.
+ * `copy.spec.ts` fails when a `stack_*` table in `apps/api/src/db/schema.ts` is in
+ * neither this list nor {@link STACK_TABLES_WITHOUT_ACCOUNT_DATA}.
+ */
+export const NEVER_COPY_TABLES: readonly string[] = ['stack_items', 'stack_groups'];
+
+/**
+ * `stack_*` tables that are safe to copy because they hold no account data. Adding a
+ * name here is a privacy decision: the table must have no `profile_id` and no column
+ * that names or describes one reader. `stack_usage_snapshots` (epic C, not built yet)
+ * is a product id, a month and a band, with no account id and no exact count
+ * (`docs/MY_STACK_SPEC.md` §3), so it travels with the catalog. A table that keys to a
+ * reader, `stack_email_consents` for one, belongs in {@link NEVER_COPY_TABLES}.
+ */
+export const STACK_TABLES_WITHOUT_ACCOUNT_DATA: readonly string[] = ['stack_usage_snapshots'];
+
+export interface CopyOptions {
+  /** Clear the `LOG_TABLES` on the destination but do not reload them. Default true.
+   * It has no effect on `NEVER_COPY_TABLES`, which are never reloaded. */
+  skipLogTables?: boolean;
+}
+
 /** Fixed queries outside the per-table reload: introspect (2 per database), the
  * row/byte counts (1 per database) and the destination clear (1). */
 const FIXED_QUERIES = 7;
@@ -115,7 +168,10 @@ export interface TablePlan extends TableCount {
   readPage: number;
   rowsPerStatement: number;
   statementsPerBatch: number;
-  /** Reads + insert batches + self-ref update batches this table will cost. */
+  /** True when the table is cleared on the destination but not reloaded. */
+  skipped: boolean;
+  /** Reads + insert batches + self-ref update batches this table will cost (0 when
+   * skipped). */
   queries: number;
 }
 
@@ -127,6 +183,8 @@ export type CopyDryRun =
       tables: TablePlan[];
       totalSourceRows: number;
       totalDestRows: number;
+      /** Tables cleared on the destination but not reloaded, in insert order. */
+      skippedTables: string[];
       /** Every D1 query the execute path makes, including this preflight. */
       estimatedQueries: number;
       /** Queries the copy may spend: QUERY_BUDGET less the refresh reserve. */
@@ -173,6 +231,7 @@ function sizeTable(info: TableInfo, count: TableCount, sourceBytes: number): Tab
     readPage,
     rowsPerStatement,
     statementsPerBatch,
+    skipped: false,
     queries: reads + inserts + selfRefs,
   };
 }
@@ -187,8 +246,9 @@ async function measure(
   const names = schema.insertOrder;
   const statements = names.map((name) => {
     const cols = schema.tablesByName.get(name)!.columns;
+    // A never-copied table is counted, never sized: sizing reads every column.
     const bytes =
-      withBytes && cols.length
+      withBytes && cols.length && !NEVER_COPY_TABLES.includes(name)
         ? `coalesce(sum(${cols.map((c) => `coalesce(length("${c}"),0)`).join('+')}),0)`
         : '0';
     return db.prepare(`SELECT count(*) AS n, ${bytes} AS bytes FROM "${name}"`);
@@ -233,8 +293,14 @@ async function* readPages(db: D1Database, table: string, pageSize: number): Asyn
 }
 
 /** Preflight + per-table count diff + query estimate. Default path of
- * `POST /api/copy` (no writes). */
-export async function copyDryRun(source: D1Database, dest: D1Database): Promise<CopyDryRun> {
+ * `POST /api/copy` (no writes). Skipped tables stay in the count diff, marked
+ * `skipped`, and add nothing to the estimate. `NEVER_COPY_TABLES` are skipped
+ * whatever the options say. */
+export async function copyDryRun(
+  source: D1Database,
+  dest: D1Database,
+  { skipLogTables = true }: CopyOptions = {},
+): Promise<CopyDryRun> {
   const [sourceSchema, destSchema] = [await introspect(source), await introspect(dest)];
   const messages = compareSchemas(sourceSchema, destSchema);
   if (messages.length) return { ok: false, code: 'SCHEMA_MISMATCH', messages };
@@ -242,13 +308,17 @@ export async function copyDryRun(source: D1Database, dest: D1Database): Promise<
   const sourceSizes = await measure(source, sourceSchema, true);
   const destSizes = await measure(dest, sourceSchema, false);
   const tables: TablePlan[] = [];
+  const skippedTables: string[] = [];
   let totalSourceRows = 0;
   let totalDestRows = 0;
   let estimatedQueries = FIXED_QUERIES;
   for (const table of sourceSchema.insertOrder) {
     const src = sourceSizes.get(table)!;
     const count = { table, sourceRows: src.rows, destRows: destSizes.get(table)!.rows };
-    const plan = sizeTable(sourceSchema.tablesByName.get(table)!, count, src.bytes);
+    const sized = sizeTable(sourceSchema.tablesByName.get(table)!, count, src.bytes);
+    const skip = NEVER_COPY_TABLES.includes(table) || (skipLogTables && LOG_TABLES.includes(table));
+    const plan = skip ? { ...sized, skipped: true, queries: 0 } : sized;
+    if (skip) skippedTables.push(table);
     tables.push(plan);
     totalSourceRows += plan.sourceRows;
     totalDestRows += plan.destRows;
@@ -260,6 +330,7 @@ export async function copyDryRun(source: D1Database, dest: D1Database): Promise<
     tables,
     totalSourceRows,
     totalDestRows,
+    skippedTables,
     estimatedQueries,
     queryBudget: QUERY_BUDGET - REFRESH_RESERVE,
   };
@@ -341,12 +412,18 @@ export async function copyExecute(
 
   // 2. Reload parent-first, one page in memory at a time. Inserts null self-refs;
   //    a final pass restores them (only `vendor_requests` has one, and it is small).
+  //    A skipped table stays empty: step 1 cleared it and nothing references it.
   const perTable: Record<string, number> = {};
   const deferredSelfRefUpdates: D1PreparedStatement[] = [];
   let inserted = 0;
 
   for (const sizing of plan.tables) {
     const table = schema.tablesByName.get(sizing.table)!;
+    // The never-copy check is repeated here so a hand-built plan cannot load a list.
+    if (sizing.skipped || NEVER_COPY_TABLES.includes(table.name)) {
+      perTable[table.name] = 0;
+      continue;
+    }
     let copied = 0;
     for await (const page of readPages(source, table.name, sizing.readPage)) {
       const statements: D1PreparedStatement[] = [];

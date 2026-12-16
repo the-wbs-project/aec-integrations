@@ -127,7 +127,7 @@ describe('parseAcknowledgedGuards', () => {
   });
 
   it('lists every guard the plan can report, so none is un-acknowledgeable', async () => {
-    const h = makeShimDb();
+    const h = await makeShimDb();
     try {
       seedTwins(h.raw);
       const plan = await prunePlan(h.db, [ORPHAN]);
@@ -140,8 +140,8 @@ describe('parseAcknowledgedGuards', () => {
 
 describe('prunePlan', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
     seedTwins(h.raw);
   });
   afterEach(() => h.dispose());
@@ -275,8 +275,8 @@ describe('prunePlan', () => {
 
 describe('pruneExecute', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
     seedTwins(h.raw);
   });
   afterEach(() => h.dispose());

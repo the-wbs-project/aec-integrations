@@ -34,10 +34,10 @@
  * ── AFTER COMMIT ────────────────────────────────────────────────────────────
  * The promote purge set for a created product (`cacheTagsForPromote`), a by-id Algolia
  * sync of the product and the vendor behind promote's watchdog, and the audit forward.
- * No re-crawl buffer: a new product holds no license (AECI-1186), as on an accept. No
- * ownership message to the review app (ruled 2026-10-22): the product has no review-app
- * record until the mirror (AECI-1413), and the next whole-record sync from any other
- * trigger lists it anyway.
+ * No re-crawl buffer: a new product holds no license (AECI-1186), as on an accept. The
+ * shared tail (`afterVendorWrite`) re-sends the company's ownership record to the review
+ * app on tiers running mirror schema version 2 (AECI-1413), so the review app's copy
+ * lists the new product.
  *
  * ── LIVE REVALIDATION ───────────────────────────────────────────────────────
  * No new scope. The product joins the caller's vendor, so the `products` cursor moves
@@ -71,6 +71,8 @@ import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-u
 import { isReleaseRaceError } from '../lib/license-release-requests';
 import { listingChangedError, prepareHiddenProductInsert } from '../lib/listing-hide';
 import { openProposalsFor, proposalVendorOwnedSentinel } from '../lib/product-proposals';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
+import { authoredHashesOnCreate, logoUploadInsert } from '../lib/vendor-provenance';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { assertStoredLogo } from './logos';
 import { generateSlug, isSlugUniqueViolation } from './promote';
@@ -193,6 +195,15 @@ export function createCreateVendorProductHandler(
       actor: { actorId: session.userId, actorType: auditActorType(session) },
     });
 
+    // AECI-1912: the vendor wrote this text, so its hashes go on the record. The logo goes
+    // on the vendor's upload list. Both in the same batch as the insert.
+    const authoredHashes = await authoredHashesOnCreate({
+      description: payload.description,
+      summary: payload.summary,
+    });
+    const logoUpload =
+      payload.logo_url !== undefined ? logoUploadInsert(db, vendorId, payload.logo_url) : null;
+
     const stmts: BatchStmt[] = [
       proposalVendorOwnedSentinel(db, vendorId),
       ...planProductInsert(db, {
@@ -202,17 +213,22 @@ export function createCreateVendorProductHandler(
         now,
         columns: {
           ...(payload.description !== undefined ? { description: payload.description } : {}),
+          ...(payload.summary !== undefined ? { summary: payload.summary } : {}),
           ...(payload.website !== undefined ? { website: payload.website } : {}),
           ...(payload.logo_url !== undefined
             ? { logoUrl: payload.logo_url, logoSource: 'vendor' as const }
             : {}),
+          ...(authoredHashes ? { vendorAuthoredHashes: authoredHashes } : {}),
           ...hidden.columns,
         },
         links: [{ vendorId, isPrimary: true }],
         terms: { categories: categoryTerms, audiences: [], phases: [], trades: [], hosts: [] },
       }),
       ...hidden.stmts,
+      ...(logoUpload ? [logoUpload] : []),
       auditInsert(db, vendorAuditEntry(c, audit)),
+      // AECI-2257: the new product's category joins move the stored term counts.
+      ...taxonomyCountRecomputeStmts(db),
     ];
 
     try {

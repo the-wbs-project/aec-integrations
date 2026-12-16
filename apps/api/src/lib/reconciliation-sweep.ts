@@ -434,13 +434,17 @@ export async function runReconciliationSweep(
     }));
 
   let alerted = false;
+  // AECI-1198: `LINEAR_API_KEY` is production-only, so on any other tier without it
+  // every request is stuck by design.
+  const stuckByDesign = !isProductionTier(c.env) && !c.env.LINEAR_API_KEY;
   if (persistentRows.length > 0) {
-    // The metric + high-severity log fire on EVERY sweep, unthrottled. They are the
-    // §6.2 guaranteed backstop and the PostHog alert's input, so the AECI-854 email
-    // throttle below must never gate them.
+    // The metric + log fire on EVERY sweep, unthrottled. They are the §6.2 guaranteed
+    // backstop and the PostHog alert's input, so the AECI-854 email throttle below
+    // must never gate them. The log is `error`, except where the rows are stuck by
+    // design: there it was a false error every 15 minutes, so it is `info`.
     count(c, 'aeci.linear.reconcile.persistent_failure', persistentRows.length, []);
     log(c, {
-      level: 'error',
+      level: stuckByDesign ? 'info' : 'error',
       message: `aeci.linear.reconcile.persistent_failure: ${persistentRows.length} request(s) stuck >${RECONCILE_PERSISTENT_MINUTES}m and still failing — Linear issue creation is not recovering`,
       request_ids: persistentRows.map((r) => r.requestId),
       reasons: persistentRows.map((r) => r.reason ?? 'unknown'),
@@ -462,7 +466,7 @@ export async function runReconciliationSweep(
         band: bandIndex(r.ageMinutes, ALERT_BANDS_MINUTES, ALERT_REPEAT_MINUTES) ?? 0,
       })),
     );
-    if (emailRows.length > 0 && !isProductionTier(c.env) && !c.env.LINEAR_API_KEY) {
+    if (emailRows.length > 0 && stuckByDesign) {
       // AECI-1198: `LINEAR_API_KEY` is production-only, so on any other tier every
       // request is stuck by design and the email is daily noise to the support
       // inbox. The metric and error log above still fire.

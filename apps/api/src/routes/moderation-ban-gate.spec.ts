@@ -32,6 +32,7 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import { createBanReviewerHandler } from './admin-reviewers';
 import { createVendorMeHandler } from './vendor';
+import { CLEAN_LOGINS_FOR_TEST } from '../lib/grantable-account.testing';
 
 const SUPABASE_URL = 'https://test-project.supabase.co';
 const ENV = { ENV: 'staging', SUPABASE_URL } as Env;
@@ -72,7 +73,11 @@ function makeApp() {
   const app = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
   app.onError(errorHandler());
   app.get('/api/vendor/me', requireVendor(guard), createVendorMeHandler(t.factory));
-  app.patch('/api/admin/reviewers/:id', requireAdmin(guard), createBanReviewerHandler(t.factory));
+  app.patch(
+    '/api/admin/reviewers/:id',
+    requireAdmin(guard),
+    createBanReviewerHandler(t.factory, undefined, CLEAN_LOGINS_FOR_TEST),
+  );
   return app;
 }
 

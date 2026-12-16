@@ -19,6 +19,11 @@
  * Scheduled daily, report-only, against staging + production by
  * `.github/workflows/reconcile-counts.yml`.
  *
+ * `--fix` recomputes the drifted products' aggregates and, in the same execute, stamps
+ * their `updated_at` (AECI-2299, {@link fixStatements}). The 08:00 Algolia sync reads
+ * `updated_at` as its watermark, so the stamp is what makes it rewrite each repaired
+ * product's search record. Without it the record kept ranking on the old count.
+ *
  * Usage:
  *   # report-only (exit 1 on drift) against a deployed env — needs CLOUDFLARE_API_TOKEN:
  *   RECONCILE_ENV=staging CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts
@@ -37,6 +42,7 @@ import { spawnSync } from 'node:child_process';
 
 import {
   ddlHasRetiredColumn,
+  ddlHasVetoedColumn,
   EVIDENCED_PAIRS_DDL_QUERY,
   evidencedPairsDdlOrThrow,
   INTEGRATIONS_DDL_QUERY,
@@ -57,6 +63,8 @@ import {
   type ProductCountDrift,
   type StoredProductCounts,
 } from '../src/lib/recompute-counts';
+import { recountStatements } from '../src/lib/retract-product';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 // ─── The delivered-edge count, as raw SQL ────────────────────────────────────
 // `integration_count` counts DELIVERED edges regardless of which table holds them
@@ -87,12 +95,13 @@ const EVIDENCED_COUNT_SQL = (
   productIdExpr: string,
   pairsRetiredColumn: boolean,
   hiddenColumn: boolean,
+  vetoedColumn: boolean,
 ) => `(SELECT COUNT(*)
      FROM "connector_evidenced_pairs" cep
      WHERE (cep."product_a_id" = ${productIdExpr}
         OR cep."product_b_id" = ${productIdExpr}
         OR cep."connector_product_id" = ${productIdExpr})
-       AND ${liveEvidencedPairSqlIf('cep', pairsRetiredColumn, hiddenColumn)})`;
+       AND ${liveEvidencedPairSqlIf('cep', pairsRetiredColumn, hiddenColumn, vetoedColumn)})`;
 
 /** Which of the two tables carry `retired_at` on the target (migrations `0044` and
  *  `0049`). Both default to true: the exported constants are the migrated form.
@@ -107,12 +116,16 @@ export interface RetiredColumns {
   /** Whether `products.hidden_at` exists yet (migration `0113`, AECI-1238). Optional,
    *  read as true when absent. A row touching a hidden product is not live. */
   productsHidden?: boolean;
+  /** Whether `vetoed_at` exists yet on both edge tables (migration `0132`, AECI-2042).
+   *  Optional, read as true when absent. A vetoed row is not live. */
+  vetoed?: boolean;
 }
 const MIGRATED: RetiredColumns = {
   integrations: true,
   evidencedPairs: true,
   reviewUpdates: true,
   productsHidden: true,
+  vetoed: true,
 };
 
 /** The rating one approved review `r` contributes to an average: its effective
@@ -136,8 +149,8 @@ export function driftQuery(columns: RetiredColumns = MIGRATED): string {
   p."integration_count" AS stored_integration_count,
   ((SELECT COUNT(*) FROM "integrations" i
      WHERE (i."source_product_id" = p."id" OR i."target_product_id" = p."id")
-       AND ${liveIntegrationSqlIf('i', columns.integrations, columns.productsHidden ?? true)})
-   + ${EVIDENCED_COUNT_SQL('p."id"', columns.evidencedPairs, columns.productsHidden ?? true)}) AS expected_integration_count,
+       AND ${liveIntegrationSqlIf('i', columns.integrations, columns.productsHidden ?? true, columns.vetoed ?? true)})
+   + ${EVIDENCED_COUNT_SQL('p."id"', columns.evidencedPairs, columns.productsHidden ?? true, columns.vetoed ?? true)}) AS expected_integration_count,
   p."review_count" AS stored_review_count,
   (SELECT COUNT(*) FROM "reviews" r
      WHERE r."product_id" = p."id" AND r."status" = 'approved') AS expected_review_count,
@@ -158,8 +171,8 @@ export function recomputeSql(columns: RetiredColumns = MIGRATED): string {
   return `UPDATE "products" SET
   "integration_count" = ((SELECT COUNT(*) FROM "integrations" i
      WHERE (i."source_product_id" = "products"."id" OR i."target_product_id" = "products"."id")
-       AND ${liveIntegrationSqlIf('i', columns.integrations, columns.productsHidden ?? true)})
-   + ${EVIDENCED_COUNT_SQL('"products"."id"', columns.evidencedPairs, columns.productsHidden ?? true)}),
+       AND ${liveIntegrationSqlIf('i', columns.integrations, columns.productsHidden ?? true, columns.vetoed ?? true)})
+   + ${EVIDENCED_COUNT_SQL('"products"."id"', columns.evidencedPairs, columns.productsHidden ?? true, columns.vetoed ?? true)}),
   "review_count" = (SELECT COUNT(*) FROM "reviews" r
      WHERE r."product_id" = "products"."id" AND r."status" = 'approved'),
   "rating_overall_avg" = (SELECT ROUND(AVG(${averagedRatingSql('rating_overall', columns)}), 2) FROM "reviews" r
@@ -169,6 +182,21 @@ export function recomputeSql(columns: RetiredColumns = MIGRATED): string {
 WHERE "id" IN (__IDS__);`;
 }
 export const RECOMPUTE_SQL = recomputeSql();
+
+/**
+ * The `--fix` statements for the given drifted product ids (AECI-2299): the
+ * {@link recomputeSql} repair, then a `products.updated_at` stamp on the same ids so the
+ * 08:00 watermark sync rewrites each repaired product's search record. The stamp is the
+ * watermark-safe `PRODUCT_FRESHNESS_STAMP_SQL` (`src/lib/retract-product.ts`). The pair
+ * is the retract's own recount (`recountStatements`), so the two cannot drift apart. A
+ * derived write (ADR 0022), so no audit row. Empty for no ids.
+ */
+export function fixStatements(
+  productIds: readonly string[],
+  columns: RetiredColumns = MIGRATED,
+): string[] {
+  return recountStatements({ productIds, recomputeSql: recomputeSql(columns) });
+}
 
 interface RawDriftRow {
   product_id: string;
@@ -259,8 +287,12 @@ const WRANGLER_HINT =
 /** The `review_updates` definition, or no row before migration `0108`. */
 const REVIEW_UPDATES_DDL_QUERY = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'review_updates';`;
 
+/** The slice of a target the DDL probes read. Structural, so `retract-product.ts`
+ *  can pass its own target (AECI-2249). */
+export type DdlProbeTarget = Pick<Target, 'db'> & { flags: readonly string[] };
+
 /** One table's `CREATE TABLE` text off the target. A failed read THROWS. */
-function readDdl(target: Target, query: string, table: string): unknown {
+function readDdl(target: DdlProbeTarget, query: string, table: string): unknown {
   const res = spawnSync(
     'wrangler',
     ['d1', 'execute', target.db, ...target.flags, '--json', '--command', query],
@@ -282,11 +314,15 @@ function readDdl(target: Target, query: string, table: string): unknown {
 /** Whether each table has `retired_at` yet on the target: `integrations` since
  *  AECI-1010 (`0044`), `connector_evidenced_pairs` since AECI-1091 (`0049`). An empty
  *  or failed read THROWS: "could not check" is never "no column". */
-function retiredColumnsOf(target: Target): RetiredColumns {
+export function retiredColumnsOf(target: DdlProbeTarget): RetiredColumns {
   return {
     // AECI-1613: an absent table reads as no row, so the averages use each review's
     // own rating until `0108` reaches the tier. A failed read still throws.
     reviewUpdates: readDdl(target, REVIEW_UPDATES_DDL_QUERY, 'review_updates') !== undefined,
+    // AECI-2042: `vetoed_at` (`0132`) on both edge tables. Without it no row is vetoed.
+    vetoed: ddlHasVetoedColumn(
+      integrationsDdlOrThrow(readDdl(target, INTEGRATIONS_DDL_QUERY, 'integrations')),
+    ),
     integrations: ddlHasRetiredColumn(
       integrationsDdlOrThrow(readDdl(target, INTEGRATIONS_DDL_QUERY, 'integrations')),
     ),
@@ -323,10 +359,11 @@ function runQuery(target: Target, columns: RetiredColumns): RawDriftRow[] {
   return parseWranglerJson<RawDriftRow>(res.stdout)[0]?.results ?? [];
 }
 
+/** One execute, so the recompute and its freshness stamp land together. */
 function applyFix(target: Target, productIds: string[], columns: RetiredColumns): void {
-  if (productIds.length === 0) return;
-  const inList = productIds.map((id) => `'${id.replace(/'/g, "''")}'`).join(', ');
-  const sql = recomputeSql(columns).replace('__IDS__', inList);
+  const statements = fixStatements(productIds, columns);
+  if (statements.length === 0) return;
+  const sql = statements.join('\n');
   const res = spawnSync(
     'wrangler',
     ['d1', 'execute', target.db, ...target.flags, '--command', sql],
@@ -442,6 +479,9 @@ export async function main(argv: string[]): Promise<number> {
     const ids = [...new Set(drift.map((d) => d.productId))];
     console.log(`Repairing ${ids.length} product(s) with --fix…`);
     applyFix(target, ids, columns);
+    console.log(
+      `Stamped updated_at on ${ids.length} product(s): the next search sync rewrites their records.`,
+    );
     drift = evaluateDrift(runQuery(target, columns)); // re-check after repair
   }
 
@@ -472,7 +512,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 // Entrypoint guard — importing this module (e.g. in tests) must not run main().
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err) => {

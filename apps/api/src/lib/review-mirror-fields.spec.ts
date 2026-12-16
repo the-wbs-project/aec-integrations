@@ -107,6 +107,11 @@ describe('review mirror field map: vendor inputs (AECI-1413)', () => {
     expect(unmapped).toEqual([]);
   });
 
+  it('mirrors the product summary a vendor edits (AECI-2201)', () => {
+    expect(keys(UpdateVendorProductSchema)).toContain('summary');
+    expect(coveredInputs('product')).toContain('summary');
+  });
+
   it('lists no not-mirrored input that a map entry covers or no schema sends', () => {
     const allInputs = new Set(cases.flatMap(([, schema]) => keys(schema)));
     for (const key of Object.keys(VENDOR_INPUTS_NOT_MIRRORED)) {
@@ -240,6 +245,8 @@ describe('projectRow', () => {
         audiences: [],
         phases: [],
         trades: [],
+        // AECI-2343: the builder fills it, or drops the key when the list is empty.
+        dataObjects: ['inspections'],
         versions: [],
       }),
     );

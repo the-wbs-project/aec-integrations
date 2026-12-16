@@ -13,6 +13,7 @@
  */
 import type {
   DataObjectOption,
+  VendorSharedRow,
   ListVendorIntegrationsResponse,
   OwnedIntegration,
   ProductVersion,
@@ -31,6 +32,7 @@ import type {
   ListVendorContestsResponse,
   VendorProduct,
   VendorProductConnectorsResponse,
+  ListVendorDeliveredPairsResponse,
   VendorSeat,
   ManageableSeatInvite,
   PendingSeatClaim,
@@ -74,6 +76,9 @@ const DETAIL_DEFAULTS = {
   maintained_by: 'aeci',
   last_reviewed_at: null,
   pricing_url: null,
+  // AECI-2039: no fixture row is a claimed Sync Service row.
+  flows_maintained_by_owner: false,
+  owner_flows: null,
 } as const satisfies Partial<VendorIntegration>;
 
 /** The same for each claim (AECI-1153): who added it, when, and any disagreement. */
@@ -82,6 +87,7 @@ const CLAIM_DETAIL_DEFAULTS = {
   can_delete: false,
   created_at: null,
   disagreement: null,
+  owner_answer: null,
 } as const satisfies Partial<VendorClaim>;
 
 const NOT_OWNER: Pick<
@@ -271,6 +277,7 @@ export const VENDOR_TAXONOMY_FIXTURE: TaxonomyResponse = {
       'Structural steel fabrication and erection, plus miscellaneous metals.',
     ),
   ],
+  total_products: 18,
 };
 
 /** The Managed block, as the server serves it for an active `verified` row. */
@@ -308,6 +315,7 @@ const PRIMARY_PRODUCT: VendorProduct = {
   slug: 'summit-model-coordination',
   name: 'Summit Model Coordination',
   is_primary: true,
+  summary: 'Clash detection and model coordination for multidiscipline BIM teams.',
   description:
     'Clash detection and model coordination for multidiscipline BIM teams, with issue tracking that syncs back to the authoring tools.',
   website: 'https://summitbim.example.com',
@@ -344,7 +352,22 @@ const PRIMARY_PRODUCT: VendorProduct = {
   // Sparse by design: a multidiscipline coordination tool is horizontal, so it
   // carries no trades. This is the COMMON case, and the fixture models it.
   trade_slugs: [],
+  // AECI-2345: a platform, so the preview's Data tab shows the platform view. Its own
+  // list is the data every product on it shares (`STAGE_1_5_SPEC.md` §14.5).
+  data_object_slugs: ['models', 'documents'],
+  module_of: null,
+  modules: [
+    {
+      id: '00000000-0000-4000-8000-000000005202',
+      slug: 'summit-field-issues',
+      name: 'Summit Field Issues',
+    },
+  ],
+  platform_shared_data_objects: [],
   product_role: 'application',
+  connector_kind: null,
+  has_connector_catalog: false,
+  connector_catalog_managed_by: null,
   integration_count: 14,
   review_count: 6,
   updated_at: '2026-07-18T12:00:00.000Z',
@@ -357,6 +380,7 @@ const SECONDARY_PRODUCT: VendorProduct = {
   slug: 'summit-field-issues',
   name: 'Summit Field Issues',
   is_primary: false,
+  summary: null,
   description: 'Punch-list and field-issue capture that rolls up into the coordination model.',
   website: null,
   tool_integrations_url: null,
@@ -369,7 +393,23 @@ const SECONDARY_PRODUCT: VendorProduct = {
   usefulness: null,
   // The uncommon case, so the chips render in at least one fixture path.
   trade_slugs: ['hvac-mechanical', 'electrical'],
+  // AECI-2345: a module of the primary product, so the preview's Data tab shows the
+  // "Part of" line and a picker without the platform's shared data.
+  data_object_slugs: ['punch-lists', 'rfis'],
+  module_of: {
+    id: '00000000-0000-4000-8000-000000005201',
+    slug: 'summit-model-coordination',
+    name: 'Summit Model Coordination',
+  },
+  modules: [],
+  platform_shared_data_objects: [
+    { slug: 'models', name: 'Models' },
+    { slug: 'documents', name: 'Documents' },
+  ],
   product_role: 'application',
+  connector_kind: null,
+  has_connector_catalog: false,
+  connector_catalog_managed_by: null,
   integration_count: 3,
   review_count: 0,
   updated_at: '2026-07-02T09:30:00.000Z',
@@ -405,7 +445,6 @@ export const VENDOR_ME_FIXTURE: VendorMeResponse = {
     facebook_url: null,
     instagram_url: null,
     youtube_url: null,
-    crunchbase_url: null,
     wiki_url: null,
     github_org: 'summit-bim',
 
@@ -482,8 +521,8 @@ export const VENDOR_ME_UNVERIFIED_FIXTURE: VendorMeResponse = {
 
 /**
  * The connector catalogue-maintenance seat (AECI-724, `STAGE_2_SPEC.md` §8.9): a
- * pure iPaaS vendor handed a seat by the AECI-740 provision, so NO entitlement row
- * (`status: null`) and one `connector`-role product. The plan panel renders its
+ * pure iPaaS vendor with NO license (`status: null`) and one Integration platform
+ * product AECi holds a catalogue for (AECI-2044). The plan panel renders its
  * `catalogue` state for this, never the `none` upsell.
  */
 export const VENDOR_ME_CONNECTOR_SEAT_FIXTURE: VendorMeResponse = withProductPlans({
@@ -500,6 +539,14 @@ export const VENDOR_ME_CONNECTOR_SEAT_FIXTURE: VendorMeResponse = withProductPla
       slug: 'agave',
       name: 'Agave',
       product_role: 'connector',
+      // AECI-2044: the seat is an Integration platform's, with a catalogue to maintain.
+      connector_kind: 'integration_platform',
+      has_connector_catalog: true,
+      // AECI-2206: handed to the vendor, so the Catalog tab shows.
+      connector_catalog_managed_by: 'vendor',
+      // AECI-2345: a connector is in no platform family, so it has no Data tab.
+      data_object_slugs: [],
+      modules: [],
       integration_count: 0,
       review_count: 0,
     },
@@ -684,6 +731,11 @@ export const VENDOR_ME_LARGE_CATALOG_FIXTURE: VendorMeResponse = {
     slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     name,
     is_primary: i === 0,
+    // AECI-2345: the last product was unlinked from its platform and kept its list, so
+    // the preview shows the leftover-list notice and its "Clear the list" button.
+    ...(i === LARGE_CATALOG_NAMES.length - 1
+      ? { module_of: null, modules: [], platform_shared_data_objects: [] }
+      : {}),
   })),
 };
 
@@ -745,8 +797,8 @@ const NO_PRODUCT_STEPS: ProductChecklistFixtureState = {
 
 /**
  * One product's checklist, scored the way AECI-1217 scores it: "Confirm data
- * flows" counts only when the product's plan holds `attestation.author`, and a
- * finished step reads `done` whether or not it counts.
+ * flows" counts only when the product's plan holds `attestation.author` (every live
+ * plan since AECI-2038), and a finished step reads `done` whether or not it counts.
  */
 export function productChecklistFixture(
   product: VendorProduct,
@@ -935,9 +987,71 @@ export const VENDOR_PENDING_SEAT_CLAIMS_FIXTURE: readonly PendingSeatClaim[] = [
  * (`docs/DATA_OBJECT_VOCABULARY.md` §4), for the same reason the trades fixture
  * above says so: the facet is find-only, and an invented slug is precisely the
  * state the vocabulary exists to prevent — a picker offering a term the server
- * will reject. Note `issues` is deliberately NOT here: it is one of the five
- * terms the vocabulary holds out, so it is not seeded and would not resolve.
+ * will reject. Do not add a held-out term (`forms` or `safety-incidents`, §2):
+ * neither is seeded, so neither would resolve. `transmittals` and
+ * `materials-deliveries` never shipped under those slugs. They became
+ * `correspondence` and `materials` (AECI-2351).
  */
+/**
+ * AECI-2345 (`STAGE_1_5_SPEC.md` §14.7b): the integrations filed on the fixture platform
+ * (Summit Model Coordination) that its module, Summit Field Issues, can show under
+ * "Through Summit Model Coordination". Each carries the one data object it moves, which
+ * the preview fake matches against a list. `hiddenBy` marks a row whose partner already
+ * has a direct row on the module, so ruling 10 hides it; the id is that direct row.
+ */
+export const VENDOR_SHARED_ROWS_FIXTURE: readonly (VendorSharedRow & {
+  hiddenBy: string | null;
+})[] = [
+  {
+    id: '00000000-0000-4000-8000-000000005301',
+    name: 'Summit Model Coordination ↔ Procore',
+    filed_on: {
+      id: '00000000-0000-4000-8000-000000005201',
+      slug: 'summit-model-coordination',
+      name: 'Summit Model Coordination',
+    },
+    partner: { id: '00000000-0000-4000-8000-000000005311', slug: 'procore', name: 'Procore' },
+    via: null,
+    data_objects: [{ slug: 'rfis', name: 'RFIs' }],
+    hiddenBy: null,
+  },
+  {
+    id: '00000000-0000-4000-8000-000000005302',
+    name: 'Summit Model Coordination → Bluebeam Revu',
+    filed_on: {
+      id: '00000000-0000-4000-8000-000000005201',
+      slug: 'summit-model-coordination',
+      name: 'Summit Model Coordination',
+    },
+    partner: {
+      id: '00000000-0000-4000-8000-000000005312',
+      slug: 'bluebeam-revu',
+      name: 'Bluebeam Revu',
+    },
+    via: null,
+    data_objects: [{ slug: 'punch-lists', name: 'Punch Lists' }],
+    hiddenBy: '00000000-0000-4000-8000-000000005320',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000005303',
+    name: 'Summit Model Coordination ↔ Acumatica',
+    filed_on: {
+      id: '00000000-0000-4000-8000-000000005201',
+      slug: 'summit-model-coordination',
+      name: 'Summit Model Coordination',
+    },
+    partner: { id: '00000000-0000-4000-8000-000000005313', slug: 'acumatica', name: 'Acumatica' },
+    // AECI-2407: a connector-delivered pair, named by its connector in the preview.
+    via: {
+      id: '00000000-0000-4000-8000-000000005314',
+      slug: 'agave-erp-sync',
+      name: 'Agave ERP Sync',
+    },
+    data_objects: [{ slug: 'drawings', name: 'Drawings' }],
+    hiddenBy: null,
+  },
+];
+
 export const VENDOR_DATA_OBJECTS_FIXTURE: readonly DataObjectOption[] = [
   {
     slug: 'models',
@@ -1549,6 +1663,9 @@ export const INTEGRATION_OWNED_VIA_CONNECTOR: VendorIntegration = {
 export const VENDOR_OWNED_INTEGRATIONS_FIXTURE: readonly OwnedIntegration[] = [
   {
     id: '00000000-0000-4000-8000-000000005319',
+    sync_service: false,
+    flows_editable: false,
+    flows: [],
     anchor: 'evidenced_pair',
     pricing_url: null,
     name: 'Summit Model Coordination and Procore via Agave',
@@ -1574,6 +1691,9 @@ export const VENDOR_OWNED_INTEGRATIONS_FIXTURE: readonly OwnedIntegration[] = [
   },
   {
     id: '00000000-0000-4000-8000-00000000531a',
+    sync_service: false,
+    flows_editable: false,
+    flows: [],
     anchor: 'evidenced_pair',
     pricing_url: null,
     name: null,
@@ -1919,6 +2039,11 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     license_product: null,
     hide_kind: null,
     hide_clear_kind: null,
+    data_object_name: null,
+    source_url: null,
+    flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-1),
   },
   {
@@ -1938,6 +2063,11 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     license_product: null,
     hide_kind: null,
     hide_clear_kind: null,
+    data_object_name: null,
+    source_url: null,
+    flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-3),
   },
   {
@@ -1957,6 +2087,11 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     license_product: null,
     hide_kind: null,
     hide_clear_kind: null,
+    data_object_name: null,
+    source_url: null,
+    flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-5),
   },
   {
@@ -1976,6 +2111,11 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     license_product: { slug: 'summit-field-issues', name: 'Summit Field Issues' },
     hide_kind: null,
     hide_clear_kind: null,
+    data_object_name: null,
+    source_url: null,
+    flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-6),
   },
 ];
@@ -2077,6 +2217,11 @@ export const VENDOR_PRODUCT_CONNECTORS_FIXTURE: Readonly<
             context_direction: 'outbound',
             powered_by_product: null,
             data_object_slugs: [],
+            data_objects: [],
+            partner_categories: [],
+            partner_vendor_name: null,
+            partner_vendor_slug: null,
+            agreement: null,
           },
         ],
         // AECI-1092: the delivered pair can be contested from here. Kroo's vendor
@@ -2108,6 +2253,7 @@ export const VENDOR_PRODUCT_CONNECTORS_FIXTURE: Readonly<
             owner: { id: '00000000-0000-4000-8000-000000005540', name: 'Kroo' },
             is_owner: false,
             retired: false,
+            sync_service_rights: null,
           },
         ],
         reachable: [
@@ -2180,6 +2326,7 @@ export const INTEGRATION_PROCORE_DETAIL: VendorIntegration = {
     }),
     {
       id: '00000000-0000-4000-8000-000000005325',
+      owner_answer: null,
       integration_id: INTEGRATION_PROCORE.id,
       data_object_slug: 'documents',
       data_object_name: 'Documents',
@@ -2251,6 +2398,7 @@ export const INTEGRATION_OWNED_CLAIMED: VendorIntegration = {
   claims: [
     {
       id: '00000000-0000-4000-8000-000000005371',
+      owner_answer: null,
       integration_id: '00000000-0000-4000-8000-00000000531c',
       data_object_slug: 'models',
       data_object_name: 'Models',
@@ -2275,6 +2423,7 @@ export const INTEGRATION_OWNED_CLAIMED: VendorIntegration = {
     },
     {
       id: '00000000-0000-4000-8000-000000005372',
+      owner_answer: null,
       integration_id: '00000000-0000-4000-8000-00000000531c',
       data_object_slug: 'rfis',
       data_object_name: 'RFIs',
@@ -2605,4 +2754,156 @@ export const VENDOR_CHECKOUT_ACCEPTANCE_FIXTURE: VendorAgreementAcceptance = {
   review_guidelines_version: null,
   plans_page_version: PLANS_PAGE_CURRENT_VERSION,
   plans_page_sha256: plansPageSha256(PLANS_PAGE_CURRENT_VERSION),
+};
+
+// ─── AECI-2045: a Sync Service product and its pairs ────────────────────────
+
+/** The preview vendor's Sync Service product: no catalogue, so no Catalog tab. */
+export const SYNC_SERVICE_PRODUCT: VendorProduct = {
+  ...SECONDARY_PRODUCT,
+  id: '00000000-0000-4000-8000-000000005260',
+  slug: 'summit-sync',
+  name: 'Summit Sync',
+  is_primary: false,
+  description: 'A finished sync between field and accounting products, run by Summit BIM.',
+  category_slugs: [],
+  trade_slugs: [],
+  product_role: 'connector',
+  connector_kind: 'sync_service',
+  has_connector_catalog: false,
+  connector_catalog_managed_by: null,
+  integration_count: 0,
+  review_count: 0,
+  plan: FREE_PLAN,
+};
+
+/** The Free Summit vendor with the Sync Service product added (AECI-2045). */
+export const VENDOR_ME_SYNC_SERVICE_FIXTURE: VendorMeResponse = withProductPlans({
+  ...VENDOR_ME_FIXTURE,
+  vendor: { ...VENDOR_ME_FIXTURE.vendor, verified: false },
+  entitlement: FREE_PLAN,
+  products: [...VENDOR_ME_FIXTURE.products, SYNC_SERVICE_PRODUCT],
+});
+
+const SYNC_LINK = {
+  id: SYNC_SERVICE_PRODUCT.id,
+  slug: SYNC_SERVICE_PRODUCT.slug,
+  name: SYNC_SERVICE_PRODUCT.name,
+  logo_url: null,
+};
+const OTHER_QUICKBOOKS = {
+  id: '00000000-0000-4000-8000-000000005262',
+  slug: 'quickbooks-online',
+  name: 'QuickBooks Online',
+  logo_url: null,
+};
+const OTHER_BUSINESS_CENTRAL = {
+  id: '00000000-0000-4000-8000-000000005269',
+  slug: 'business-central',
+  name: 'Business Central',
+  logo_url: null,
+};
+
+/** The two pairs Summit Sync delivers that Summit owns: one claimed, with flows the
+ *  owner keeps, and one still unclaimed. */
+export const VENDOR_SYNC_OWNED_FIXTURE: readonly OwnedIntegration[] = [
+  {
+    id: '00000000-0000-4000-8000-000000005263',
+    anchor: 'evidenced_pair',
+    name: 'Procore and Acumatica',
+    mechanism_kind: null,
+    mechanism_name: 'Summit Sync',
+    product_a: OTHER_PROCORE,
+    product_b: OTHER_ACUMATICA,
+    connector: SYNC_LINK,
+    connector_powered: true,
+    claimed_at: '2026-11-20T00:00:00.000Z',
+    retired_at: null,
+    retired_by: null,
+    contestable_fields: {
+      ...EMPTY_CONTESTABLE_FIELDS,
+      name: 'Procore and Acumatica',
+      mechanism_name: 'Summit Sync',
+      direction: 'both',
+      description: 'Keeps commitments, change orders and invoices in step between the two.',
+      listing_url: 'https://summitbim.example.com/sync/procore-acumatica',
+      docs_url: 'https://summitbim.example.com/docs/sync/procore-acumatica',
+      pricing_model: 'Per project, billed yearly',
+      maturity: 'Generally available',
+      owner: SUMMIT_VENDOR.id,
+    },
+    pricing_url: 'https://summitbim.example.com/sync/pricing',
+    sync_service: true,
+    flows_editable: true,
+    flows: [
+      {
+        id: '00000000-0000-4000-8000-000000005264',
+        data_object_slug: 'commitments',
+        data_object_name: 'Commitments',
+        direction: 'outbound',
+        agreement: 'owner_confirmed',
+        origin: 'aeci',
+        answer: 'yes',
+        public: true,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000005265',
+        data_object_slug: 'invoices',
+        data_object_name: 'Invoices',
+        direction: 'inbound',
+        agreement: 'unverified',
+        origin: 'aeci',
+        answer: null,
+        public: true,
+      },
+    ],
+  },
+  {
+    id: '00000000-0000-4000-8000-000000005266',
+    anchor: 'evidenced_pair',
+    name: null,
+    mechanism_kind: null,
+    mechanism_name: null,
+    product_a: OTHER_PROCORE,
+    product_b: OTHER_QUICKBOOKS,
+    connector: SYNC_LINK,
+    connector_powered: true,
+    claimed_at: null,
+    retired_at: null,
+    retired_by: null,
+    contestable_fields: {
+      ...EMPTY_CONTESTABLE_FIELDS,
+      owner: SUMMIT_VENDOR.id,
+    },
+    pricing_url: null,
+    sync_service: true,
+    flows_editable: false,
+    flows: [],
+  },
+];
+
+/** The pairs Summit Sync delivers whose recorded owner is not Summit (AECI-2045). */
+export const VENDOR_DELIVERED_PAIRS_FIXTURE: ListVendorDeliveredPairsResponse = {
+  pairs: [
+    {
+      id: '00000000-0000-4000-8000-000000005267',
+      anchor: 'evidenced_pair',
+      name: null,
+      product_a: OTHER_AUTODESK_BUILD,
+      product_b: OTHER_ACUMATICA,
+      owner: null,
+      claimed: false,
+      open_request_id: null,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000005268',
+      anchor: 'evidenced_pair',
+      name: 'Procore and Business Central',
+      product_a: OTHER_PROCORE,
+      product_b: OTHER_BUSINESS_CENTRAL,
+      owner: { id: '00000000-0000-4000-8000-00000000526a', name: 'Ledgerline' },
+      claimed: false,
+      open_request_id: null,
+    },
+  ],
 };

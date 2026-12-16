@@ -26,7 +26,7 @@ pnpm build
 | `pnpm install` | Install dependencies. |
 | `pnpm dev` | Boots the AECi app: SSR Worker on `:8788` and private API Worker on `:8787`, bound. Alias for `pnpm dev:bound`. Uses `.dev.vars` for secrets. |
 | `pnpm typecheck` | Type check across the monorepo. |
-| `pnpm lint` | The `CLAUDE.md` size gate (`scripts/check-claude-md-size.mjs`), the `NOTIFICATIONS.md` drift check, the `alerts.json` runbook-pointer gate (`scripts/check-alert-runbook-pointers.mjs`), ESLint across all packages, the `apps/web` source-constraint guards, and Prettier `--check`. |
+| `pnpm lint` | The `AGENTS.md` size gate (`scripts/check-agents-md-size.mjs`), the `NOTIFICATIONS.md` drift check, the `alerts.json` runbook-pointer gate (`scripts/check-alert-runbook-pointers.mjs`), ESLint across all packages, the `apps/web` source-constraint guards, and Prettier `--check`. |
 | `pnpm lint:fix` | ESLint `--fix` across all packages plus Prettier `--write`. |
 | `pnpm format` | Prettier `--write .` |
 | `pnpm format:check` | Prettier `--check .` |
@@ -92,9 +92,45 @@ Two scripts split the lanes.
   starting at `8790/8789` (`scripts/dev-launch.sh`), stepping up in twos, so it never touches
   the reserved conductor pair. It prints the URL it chose.
 
+**`dev:agent` claims its pair before it binds (AECI-2007).** A port that nothing listens on is
+not yet free. The build and the API's migrations take a minute or more before wrangler binds, so
+two launchers that scan in the same second used to both pick `8790`. The second stack then failed,
+or `/_version` briefly answered for the other workspace.
+
+- Each launcher now claims its SSR and API ports with a lock before the build. The lock is one
+  symlink per port in `$TMPDIR/aeci-dev-ports`. Set `AECI_DEV_LOCK_DIR` to use another directory.
+- Creating the link either succeeds or fails, so only one launcher wins a port. The link names the
+  launcher's pid and workspace.
+- The scan skips a pair another live launcher holds and prints a `· dev:agent` line saying whose
+  it is.
+- A link whose launcher has died is taken over. The launcher removes its own links when it exits,
+  on Ctrl-C and on `SIGTERM` too. If a `· dev:agent` line names a pid that is not a launcher, the
+  pid was reused after a crash: delete that port's link from the lock directory.
+- A pinned pair takes the same lock. If another live launcher holds it, the launcher stops before
+  the build and names the holder.
+- Agents that run in parallel and need a fixed URL should pin their own pair with
+  `AECI_WEB_PORT` and `AECI_API_PORT`, one distinct pair per agent. The lock then catches a clash
+  at once instead of a minute into the boot.
+- Only `dev:agent` takes the lock. A stack started another way, or by a launcher older than this
+  change, is still caught by the port check and the retry below.
+
+**`dev:agent` retries a lost port race (AECI-2014).** The API runs local migrations for about a
+minute before wrangler binds. A sibling workspace can take the chosen port in that gap. When
+wrangler then fails with `Address already in use`, the launcher prints a `↻ dev:agent` line,
+re-scans from the next pair up, and relaunches without rebuilding.
+
+- It tries at most three times in total. Set `AECI_DEV_RETRIES` to change the bound.
+- A pinned pair (`AECI_WEB_PORT` set by the caller) never retries. It exits with a hint.
+- Read the **last** `▶ dev:agent →` line for the live pair. After a retry, earlier lines are stale.
+- The full output of the current attempt is also in `.wrangler/dev-launch.log`.
+- Stopping the launcher stops the whole stack. It forwards Ctrl-C and `SIGTERM` to every
+  `workerd` it started.
+- `scripts/dev-launch.test.mjs` covers the scan, the lock, the retry, the bound, the pinned case
+  and teardown, with fake `pnpm` and `lsof`. It runs in `pnpm test:scripts`.
+
 The port override is plumbed through `AECI_WEB_PORT` and `AECI_API_PORT`. Each app's
-`dev:preview` and `playwright.config.ts` honor them. Both default to `8788/8787`, so direct
-`pnpm dev:bound`, CI and e2e are unchanged, and each gets its own registry too.
+`dev:preview` honors its port; Playwright uses `AECI_WEB_PORT` to find the SSR Worker.
+The ports default to `8788/8787`, and each workspace gets its own registry too.
 
 **Running e2e in an agent workspace needs one variable.** Boot with `pnpm dev:agent`, then set
 `AECI_WEB_PORT` to the web port it printed:
@@ -104,9 +140,17 @@ AECI_WEB_PORT=8790 pnpm test:e2e
 ```
 
 Playwright finds the running stack on that port and reuses it. The config and every spec take
-their origin from `apps/web/e2e/base-url.ts`, so none of them falls back to 8788 (AECI-1449). `AECI_API_PORT` is
-not needed, because the specs reach the API through the SSR Worker. Set `PLAYWRIGHT_BASE_URL`
-only to target a deployed tier.
+their origin from `apps/web/e2e/base-url.ts`, so none of them falls back to 8788 (AECI-1449).
+Most specs reach the API through the SSR Worker. The browser-evidence spec also contacts the API
+Worker's Local Explorer directly: it assumes the API port is one below the web port unless
+`AECI_API_PORT` is set. Set that variable when the stack uses a different API port.
+Set `PLAYWRIGHT_BASE_URL` to target a deployed tier or an already-running stack without
+Playwright managing its server; local-only specs such as browser evidence then skip.
+
+If nothing answers on a non-default `AECI_WEB_PORT`, the run stops at once with a message. It does
+not boot `pnpm dev:bound` itself, because the API Worker would default to the reserved 8787
+(AECI-1955). Restart `pnpm dev:agent` and use the port it prints. Playwright can boot
+`dev:bound` on the default 8788; CI starts the stack separately and sets `PLAYWRIGHT_BASE_URL`.
 
 **An agent that needs to boot the app in a workspace uses `pnpm dev:agent`.** It does not use
 `pnpm dev:conductor`, `pnpm dev` or `pnpm dev:bound`. Leave the constant pair for the human.
@@ -117,6 +161,30 @@ only to target a deployed tier.
 its own isolated dev registry, which is gitignored. Both Workers in a workspace share it, so the
 `env.API` service binding still resolves. No two workspaces share names, so there is no
 cross-workspace SIGTERM and no binding cross-talk.
+
+Wrangler reads `WRANGLER_REGISTRY_PATH` and falls back to `~/.config/.wrangler/registry` only
+when it is unset. `dev:agent` runs `dev:bound`, so two agent stacks in two workspaces never
+share a registry. Two stacks started from the same workspace do share one, and they collide on
+names. Use one stack per workspace.
+
+### 3.2a `Worker "dev-registry-proxy" not found` (AECI-2066)
+
+The symptom: the SSR Worker logs `[ServerApiError]: Worker "dev-registry-proxy" not found. Make
+sure it is running locally.` After that, `/api/health` answers 503 and pages fail with 404 or
+503. The stack does not recover on its own.
+
+The registry was not the cause. A wrangler older than 4.156 broke the binding after a `workerd`
+crash. Wrangler restarts a crashed `workerd` on its own. On that restart, its bundled miniflare
+routed the `env.API` binding to its own internal proxy Worker, named `dev-registry-proxy`,
+instead of to `aeci-api`. No Worker has that name, so every call failed until the stack was
+restarted. Upstream fixed it in miniflare `5.20261023.3-beta` (workers-sdk #16327), which ships
+with wrangler 4.156.0. The repo pins wrangler `^4.170.0`.
+
+- The crash itself is still possible on a loaded machine. Look for `The Workers runtime crashed
+  unexpectedly and is being restarted` in `.wrangler/dev-launch.log`.
+- With the fixed wrangler, the binding works again once the runtime has restarted.
+- If you still see the message, check the version with `pnpm --filter @aeci/web exec wrangler
+  --version`, then restart the stack.
 
 ### 3.3 Freshness (stale `dist`)
 
@@ -142,9 +210,11 @@ its own pair.
 lsof -nP -iTCP -sTCP:LISTEN | grep workerd
 ```
 
+After a `kill -9`, a stale `.wrangler/registry` folder breaks the service binding with "Network connection lost", and deleting that folder fixes it.
+
 ## 4. Local tracing
 
-Wrangler (pinned `^4.123.0`) captures OpenTelemetry traces for every local Worker invocation.
+Wrangler (pinned `^4.170.0`) captures OpenTelemetry traces for every local Worker invocation.
 They cover the handler lifecycle, outbound `fetch()`, and binding calls (D1, KV, R2, DO,
 Queues). There is no SDK, no config and no code change. The traces are exposed over a read-only
 SQL endpoint, so the debug loop for a local failure is to query the runtime rather than add a
@@ -265,7 +335,7 @@ and CI agents, get them automatically. Commit any changes under `.agents/skills/
   - Check (step 4.5, AECI-550): once a plan exists, it reviews the plan against that contract
     before any code is written. Findings are rated CRITICAL, MAJOR or MINOR. It is advisory,
     not blocking.
-  - Two rules keep it usable rather than noisy. The precedence chain is `CLAUDE.md`
+  - Two rules keep it usable rather than noisy. The precedence chain is `AGENTS.md`
     constraints, then ADRs, then the superseding spec, then the companion doc, then
     `STAGE_1_SPEC.md` last. Verify-before-flag means every finding must cite a doc and a code
     artifact, so a stale doc yields an advisory MINOR instead of a false blocker.
@@ -414,3 +484,44 @@ the staging sandbox, so the portal configuration ids in `apps/api/wrangler.jsonc
 A `stripe trigger` fixture carries no `billing_account_id`, so the route answers
 `200 { outcome: 'unlinked' }`; a 404 from the forwarder means the wrong port. Per-tier
 secrets and the checkout gate are in `environments.md` §Stripe secrets per tier.
+
+## 9. Signed-in e2e and a11y locally (AECI-2064)
+
+The signed-in Playwright specs mint a real Supabase session for two test accounts. They cover
+the admin, account, review and vendor portal surfaces, and the accessibility nightly. Without
+the credentials, `mintSessionCookies` in `apps/web/e2e/auth-session.ts` returns null and every
+one of those specs **skips**. A skipped suite looks like a pass, so check for it.
+
+**The one way to supply them is the Conductor keychain.** `.conductor/settings.local.toml`
+lists four keys as `conductor-keychain`. Conductor sets them in every workspace's environment,
+cloud ones included.
+
+| Key | Account | D1 profile (`apps/api/seed/auth-fixtures.sql`) |
+| --- | --- | --- |
+| `SUPABASE_TEST_USER_EMAIL` / `SUPABASE_TEST_USER_PASSWORD` | `test@thewbsproject.com` | `role='admin'` |
+| `SUPABASE_VENDOR_TEST_USER_EMAIL` / `SUPABASE_VENDOR_TEST_USER_PASSWORD` | `vendor@thewbsproject.com` | `role='vendor_admin'`, fixture vendor `...061` |
+
+The values are the same as the GitHub secrets of the same names that `deploy.yml` uses.
+
+Leave the four keys empty in `apps/web/.dev.vars`. An environment value wins over that file in
+both consumers:
+
+- `apps/web/playwright.config.ts` fills a key from `.dev.vars` only when the environment has
+  none. The a11y nightly config imports the same code.
+- `apps/web/scripts/mint-dev-session.mjs` runs under `node --env-file=.dev.vars`, which never
+  overrides a variable that is already set.
+
+Do not put the passwords in the main checkout's `.dev.vars` either. Conductor copies that file
+into every workspace, which is how the empty values spread in the first place.
+
+**Check that it works.** Run `pnpm dev:agent` and note the web port it prints. Then run the
+signed-in specs against that port. The example uses `8790`; replace it with your port.
+
+```bash
+AECI_WEB_PORT=8790 pnpm --filter @aeci/web test:e2e authed-console vendor-dashboard
+```
+
+The specs run and pass, and no `[auth-session] Missing env` line prints. That line, or a
+`Sign-in failed` line, means a keychain entry is missing or wrong. Outside Conductor, set the
+four keys in your shell or in `apps/web/.dev.vars`. Account and seed detail:
+`environments.md` "Local dev: Supabase auth (Phase 5)", step 5.

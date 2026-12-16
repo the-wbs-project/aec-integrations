@@ -37,6 +37,7 @@ import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { profiles, vendorSeatInvites } from '../db/schema';
 import { auditInsert, type BatchStmt } from './audit';
+import type { GrantableAccount } from './authz';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
 import { ONE_ROW } from './integration-claims';
 
@@ -441,8 +442,9 @@ export interface AcceptInviteParams {
   inviteId: string;
   vendorId: string;
   email: string;
-  /** The REDEEMER — resolved from the verified JWT `sub`, never from the body. */
-  userId: string;
+  /** The REDEEMER — resolved from the verified JWT `sub`, never from the body — as
+   *  proof it passed the sign-in check (`assertGrantableAccount`, AECI-2405). */
+  account: GrantableAccount;
   actorType: AuditLogEntry['actorType'];
   now: string;
   /** Is the invited address on the vendor's own registrable domain? The caller
@@ -505,6 +507,7 @@ export interface AcceptInviteParams {
  * its failures), and a plain UPDATE would report success having changed nothing.
  */
 export function acceptInviteStatements(db: Db, p: AcceptInviteParams): SeatInviteBatch {
+  const { userId } = p.account;
   // A brand-new seat is never an owner; an EXISTING seat keeps whatever it had, so
   // redeeming can only ever add access, never strip an owner's management bit.
   const resultingSeatOwner = p.profileBefore?.seatOwner ?? false;
@@ -514,13 +517,13 @@ export function acceptInviteStatements(db: Db, p: AcceptInviteParams): SeatInvit
     p.domainMatched || (p.profileBefore?.workEmailVerified ?? false);
 
   const auditEntry: AuditLogEntry = {
-    actorId: p.userId,
+    actorId: userId,
     actorType: p.actorType,
     action: 'vendor_seat.invite_accepted',
     vendorId: p.vendorId,
     vendorPlan: p.vendorPlan,
     entityType: 'profile',
-    entityId: p.userId,
+    entityId: userId,
     beforeState: {
       role: p.profileBefore?.role ?? null,
       vendor_id: p.profileBefore?.vendorId ?? null,
@@ -558,7 +561,7 @@ export function acceptInviteStatements(db: Db, p: AcceptInviteParams): SeatInvit
       db
         .insert(profiles)
         .values({
-          id: p.userId,
+          id: userId,
           role: VENDOR_ADMIN_ROLE,
           vendorId: p.vendorId,
           seatOwner: false,

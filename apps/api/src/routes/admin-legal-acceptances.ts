@@ -9,7 +9,7 @@
  *
  * ── WHO IS COUNTED ──────────────────────────────────────────────────────────────
  * Vendor Terms: every vendor with at least one seat (`claimed`), suspended ones included.
- * Managed plan agreement: the vendors holding a live monthly card subscription
+ * Managed Plan Agreement: the vendors holding a live monthly card subscription
  * (`monthly_card`), the only companies the screen asks (counsel Q3). A company counts as
  * accepted when it holds an acceptance of a final version at or after this one, the rule
  * the screen uses (`acceptanceCovers` in `lib/legal-acceptance.ts`). An acceptance of a

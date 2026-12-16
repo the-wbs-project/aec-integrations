@@ -16,7 +16,7 @@
  *      that need them. See {@link enqueueGscRecrawl} for the conflict rule,
  *      which also carries `reason` and `source` along with the tier because an
  *      operator reads them.
- *   2. **Nothing ages out.** `indexnow_queue` has a seven-day staleness sweep
+ *   2. **Nothing ages out.** `indexnow_queue` has a nine-day staleness sweep
  *      because a missed ping is recoverable — the sitemap covers the URL anyway.
  *      A row dropped from *this* table is work no human ever saw. There is no
  *      `deleteStale*` here and there must not be one.

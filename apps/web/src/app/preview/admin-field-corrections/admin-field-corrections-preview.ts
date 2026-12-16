@@ -7,6 +7,7 @@ import type {
   AdminSetFieldOverrideInput,
   AdminVendorIntegrationsResponse,
   AdminVendorProductsResponse,
+  ListDataObjectsResponse,
   TaxonomyResponse,
   TaxonomyTermWithCount,
 } from '@aeci/shared';
@@ -105,6 +106,7 @@ const TAXONOMY: TaxonomyResponse = {
   audiences: [term('general-contractors', 'General Contractors', 11), term('owners', 'Owners', 12)],
   phases: [term('construction', 'Construction', 21), term('closeout', 'Closeout', 22)],
   trades: [term('electrical', 'Electrical', 31), term('mechanical', 'Mechanical', 32)],
+  total_products: 0,
 };
 
 // eslint-disable-next-line @angular-eslint/use-injectable-provided-in -- component-provided preview fake
@@ -125,6 +127,7 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
           slug: 'agave-erp-sync',
           name: 'Agave ERP Sync',
           product_role: 'connector',
+          connector_kind: null,
           is_primary: true,
           promotion_status: 'promoted',
           integration_count: 3,
@@ -135,6 +138,8 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
           audience_slugs: ['general-contractors'],
           phase_slugs: [],
           trade_slugs: [],
+          data_object_slugs: [],
+          in_product_family: false,
           listing_hide: null,
         },
       ],
@@ -146,6 +151,15 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
 
   override async getTaxonomy(): Promise<TaxonomyResponse> {
     return TAXONOMY;
+  }
+
+  override async getDataObjects(): Promise<ListDataObjectsResponse> {
+    return {
+      data_objects: [
+        { slug: 'rfis', name: 'RFIs', description: null },
+        { slug: 'submittals', name: 'Submittals', description: null },
+      ],
+    };
   }
 
   override async listIntegrations(): Promise<AdminVendorIntegrationsResponse> {

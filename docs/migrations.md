@@ -26,7 +26,7 @@ How to write, test, and ship a schema change in this repo.
 
 The legacy migration system below is **Supabase CLI**, now scoped to the Supabase Auth project. Migration files live in `supabase/migrations/` as numbered SQL files; the live one is the auth-only baseline. The app database's drift gate is the D1/Drizzle check (`drift-check.yml`, AECI-264) described in [§0](#0-d1--drizzle-the-target-workflow); there is no longer a Postgres `schema.prisma` drift gate.
 
-This document is the source of truth for the workflow. The constraints in [`CLAUDE.md`](../CLAUDE.md) ("Constraints that aren't negotiable") incorporate the rules below by reference.
+This document is the source of truth for the workflow. The constraints in [`AGENTS.md`](../AGENTS.md) ("Constraints that aren't negotiable") incorporate the rules below by reference.
 
 ---
 
@@ -66,7 +66,7 @@ Rules:
   `apps/api/seed/catalog.sql` (local-dev only; staging/prod re-promote from
   the review app via `POST /api/promote`).
 - **Per-env apply** (**all four tiers**) is wired into CI: the deploy lanes
-  (`deploy.yml`, `promote-to-demo.yml`, `promote-to-prod.yml`) run
+  (`deploy.yml`, `refresh-staging.yml`, `promote-to-demo.yml`, `promote-to-prod.yml`) run
   `scripts/d1-apply-migrations.sh <db> <env>`, which
   applies `wrangler d1 migrations apply aeci-app-<env> --env <env> --remote` and
   reconciles the three reference-data seeds. The helper **retries each remote D1
@@ -153,6 +153,14 @@ statement. `0040_wealthy_the_professor.sql` is the most recent one and the clear
 example: one nullable `profiles` column with a CHECK, where the generated recreate would have
 `DROP TABLE profiles` and NULL `reviews.reviewer_id` on every row. `apps/api/src/test/migration-0040.spec.ts`
 is the tripwire that fails if the body is ever regenerated.
+
+**What does NOT recreate (checked on AECI-2343, `0147_product_relations.sql`).** A new column with
+a Drizzle `enum` and a `.default()` (`text('kind', { enum: [...] }).notNull().default('extension')`)
+and a new partial unique index (`uniqueIndex(...).on(...).where(sql\`...\`)`) on an existing table
+generate a bare `ALTER TABLE … ADD … DEFAULT … NOT NULL` and a `CREATE UNIQUE INDEX … WHERE`. The
+enum emits no CHECK, so there is nothing to recreate. A new table whose FK points at a vocabulary
+with `onDelete: 'restrict'` is a plain `CREATE TABLE`, but it adds a RESTRICT child to that
+vocabulary: pin the vocabulary's inbound FKs in `d1.spec.ts`, as `taxonomy_data_objects` now is.
 
 #### Renumbering a migration (parallel epic branches)
 
@@ -330,6 +338,21 @@ npx wrangler d1 execute aeci-app-preview --env preview --remote --command \
 `main`'s `0016`–`0020`, whose numbers are unchanged. The out-of-order apply that follows (stage-2's
 seven were applied before `main`'s back-fill) is inert by the same disjoint-objects check above.
 
+##### AECI-2035, the Sync Services epic (`0129`–`0132` → `0130`–`0133`, 2026-11-26)
+
+`main` took `0129_lyrical_dragon_man` (AECI-1913, one partial index on `vendor_requests`) while the
+epic held `0129`–`0132`. `main` keeps its number. The epic's four moved up one, slugs kept:
+`0130_heavy_ender_wiggin`, `0131_vengeful_texas_twister`, `0132_brown_banshee`, `0133_conscious_payback`.
+The sets were disjoint (the epic never touched `vendor_requests`), so each epic snapshot was grafted:
+`main`'s `vendor_requests` definition copied in, `prevId` re-chained onto `main`'s `0129`, and each
+snapshot's diff from its parent checked to equal the epic's original diff. The SQL bodies are
+byte-identical. `db:generate` reports no changes. No remote tier had applied the epic's migrations, so
+no `d1_migrations` row needed renaming.
+
+AECI-2192 (`0134_shocking_xorn` → `0135_shocking_xorn`, 2026-11-26): `main` took `0134_crawl_path_index`
+(AECI-818, one partial index on `page_views`). Disjoint sets again. `db:generate` on `main`'s `meta/` wrote a
+byte-identical body, so its snapshot was kept, the slug restored, and the body left untouched. No remote tier had applied it.
+
 ##### Reserved numbers
 
 **Settled — nothing is reserved.** `aeci-515` (Paid Tiers) generated `vendor_entitlements`
@@ -344,6 +367,36 @@ keeping: **check `apps/api/migrations/` rather than trusting a number written in
 regenerated body was verified byte-identical to the hand-authored original and emitted no
 destructive statements — the check that matters, given the generator has previously re-emitted
 `DROP TABLE claims` when a snapshot chain was renamed rather than regenerated.
+
+### Every path that deploys the API Worker (AECI-2069)
+
+Every path that ships API Worker code applies the tier's pending migrations first. The order is
+load-bearing. `lib/seo-queue.ts` pins `INDEXED BY page_views_crawl_path_idx`, created by
+`0134_crawl_path_index.sql`. SQLite refuses a query whose pinned index does not exist. Code ahead
+of that migration 500s `GET /api/admin/seo/queue` and loses the nightly `seo.*` and `queue.*`
+snapshot metrics, which cannot be rebuilt for a missed day. Any later `INDEXED BY`, new column
+read or new table read carries the same dependency.
+
+| Path | Trigger | Migrates before the API deploys? |
+|---|---|---|
+| `deploy.yml` `deploy-staging` | push to `main` | Yes. "Apply D1 migrations (staging)", then "Deploy API", same job. A failed migrate stops the job. |
+| `refresh-staging.yml` | dispatch, `main` only | Yes, since AECI-2069. Before that it deployed with no migrate step. |
+| `promote-to-demo.yml` `deploy-demo-workers` | dispatch | Yes. "Apply D1 migrations (demo)", then "Deploy API (demo)". |
+| `promote-to-prod.yml` `deploy-prod-workers` | dispatch + approval | Yes. "Apply D1 migrations (production)", then "Deploy API (production)". |
+| `apps/api` `deploy:{staging,demo,production}` | manual | Yes, since AECI-2069, through `scripts/api-manual-deploy.sh`. It refuses a dirty tree or a HEAD not merged into `origin/main`, runs `scripts/d1-apply-migrations.sh`, then refuses to deploy unless `wrangler d1 migrations list` reports none pending. That last check exists because `apply` exits 0 when its prompt is declined. Tests: `scripts/api-manual-deploy.test.mjs`. The bare `deploy` and root `deploy:api` were removed. |
+| PR preview | — | Retired (AECI-1268). No path deploys a branch's API Worker or applies a branch's migration to a remote D1. |
+| `wrangler rollback` (auto-rollback steps, failure runbooks) | failure | Not needed. It ships older code, and §3.2 keeps older code valid on the newer schema. |
+| `scripts/ops/2026-09-wbs-account-move/{cutover,deploy-rehearsal}.sh` | one-off, finished | No. Historical. Do not reuse them as a deploy path. |
+
+A new deploy path must call `scripts/d1-apply-migrations.sh` before its `wrangler deploy` of
+`apps/api`. Add it to this table.
+
+**Residual: replica lag.** Reads use the `'first-unconstrained'` session (§ "Read replication"
+below), and production has read replicas. A replica can trail the primary's new index for a
+short window after the migrate step. The admin SEO route can 500 in that window and then
+recovers on its own. The nightly snapshot runs hours after any deploy, so it is not exposed.
+No code change covers this. If a pinned-index read ever serves a public route, pin that read to
+`'first-primary'` or ship the index one deploy ahead of the code.
 
 ### Read replication (D1 Sessions API — AECI-250)
 
@@ -371,6 +424,9 @@ change and no `wrangler.jsonc` change.
 
 - The same four scripts run from the repo root without the filter as `pnpm db:generate`, `pnpm db:migrate:local`, `pnpm db:seed:local` and `pnpm db:setup:local`. `db:setup:local` runs the migrate and then the seed.
 - `apps/api`'s `dev` and `dev:preview` scripts run `pnpm db:setup:local` before booting `wrangler dev`, so `pnpm dev` and `dev:preview` always start against a migrated and seeded local D1.
+- `db:seed:local` applies every seed file in one `wrangler d1 execute` call (`apps/api/scripts/seed-local.mjs`, AECI-2409). The files and their order are in `apps/api/scripts/lib/local-seeds.mjs`. A new seed file goes in that list as well as getting its own `db:seed:<name>:local` script; `src/seed-local-ci.spec.ts` fails when it is missing. Each wrangler call costs a process and a Miniflare start, so one call saves about 40 s per boot.
+- `migrations apply --local` also starts a Miniflare per migration, so a fresh local D1 takes about a minute to migrate. CI restores a migrated database from the Actions cache when available, or migrates it before boot on a cache miss (`.github/actions/local-d1`, `docs/CICD_PLAN.md` §3.1). Boot still runs the no-op migration check.
+- `db:migrate:local` sets `CI=1`. In a real terminal, such as the Conductor Run window, wrangler otherwise stops at an "About to apply N migration(s)… continue? (Y/n)" prompt. Under `pnpm --parallel` that prompt is buried in the output, so the boot looks hung and the API Worker never starts. The SSR Worker then logs `Worker "aeci-api" not found`. `CI=1` makes wrangler accept the prompt itself.
 - The retired Supabase-CLI, `prisma migrate` and `prisma db pull` workflow no longer applies to the app DB.
 
 ---
@@ -439,7 +495,7 @@ If the live API code can't tolerate the schema after the migration applies but b
 
 Each migration must leave the DB in a state the previously-deployed Worker code can still run against.
 
-**Dropping a column is always two phases with Drizzle, even when no code reads it.** Drizzle names every column a table declares in each `SELECT` it builds, and in each `INSERT` (it sends `null` for an unset one). So the deployed Worker "reads" a column for as long as its `schema.ts` declares it. Phase one removes the column from `schema.ts` and ships the generated migration hand-edited to a no-op, so the snapshot moves and drift-check passes. Phase two is a `drizzle-kit generate --custom` migration holding the real `DROP COLUMN`, merged only after phase one is live on every tier. Otherwise the window between migrate and deploy, and any rollback, fails every query on the table. AECI-1397 is the worked example: `0093_absent_black_bolt.sql` (the no-op, guarded by `src/test/migration-0093.spec.ts`) and `0094` (the drops of `vendor_requests.plan_interest` and `listing_requests.plan_interest`). AECI-1258 is the second: `0096_motionless_captain_cross.sql` (no-op, `migration-0096.spec.ts`) stops declaring `reviews.verified_work_email`, and AECI-1533 ships the `0099` drop (`0097` went to AECI-1063 and `0098` to AECI-1305; the numbers in the 0096 file and spec comments predate those). AECI-534 is the third: `0110_acoustic_mastermind.sql` (no-op, `migration-0110.spec.ts`) stops declaring `products.has_api_docs`. Chris approved the drop on the issue on 2026-11-11 (§3.3), and `0117_drop_has_api_docs.sql` ships it (tripwire `migration-0117.spec.ts`; `migration-0110.spec.ts` stays, because it runs only up to `0110`). `has_api_docs` has no index, FK or CHECK, and drizzle-kit generated a plain `DROP COLUMN` for it with no `__new_products` recreate. AECI-533 is the fourth, and the widest: `0111_daily_giant_girl.sql` (no-op, `migration-0111.spec.ts`) stops declaring 16 review-app curation columns on `products` and `vendors`, and AECI-1660 ships the drop. It left `research_status`, `priority_tier` and `google_trends_index` declared, because each carries a CHECK or an index and would force the `products` recreate §3.3a warns about.
+**Dropping a column is always two phases with Drizzle, even when no code reads it.** Drizzle names every column a table declares in each `SELECT` it builds, and in each `INSERT` (it sends `null` for an unset one). So the deployed Worker "reads" a column for as long as its `schema.ts` declares it. Phase one removes the column from `schema.ts` and ships the generated migration hand-edited to a no-op, so the snapshot moves and drift-check passes. Phase two is a `drizzle-kit generate --custom` migration holding the real `DROP COLUMN`, merged only after phase one is live on every tier. Otherwise the window between migrate and deploy, and any rollback, fails every query on the table. AECI-1397 is the worked example: `0093_absent_black_bolt.sql` (the no-op, guarded by `src/test/migration-0093.spec.ts`) and `0094` (the drops of `vendor_requests.plan_interest` and `listing_requests.plan_interest`). AECI-1258 is the second: `0096_motionless_captain_cross.sql` (no-op, `migration-0096.spec.ts`) stops declaring `reviews.verified_work_email`, and AECI-1533 shipped the drop as `0157_drop_verified_work_email.sql` (tripwire `migration-0157.spec.ts`). The `0097` in the 0096 file and spec comments predates the renumbering. AECI-534 is the third: `0110_acoustic_mastermind.sql` (no-op, `migration-0110.spec.ts`) stops declaring `products.has_api_docs`. Chris approved the drop on the issue on 2026-11-11 (§3.3), and `0117_drop_has_api_docs.sql` ships it (tripwire `migration-0117.spec.ts`; `migration-0110.spec.ts` stays, because it runs only up to `0110`). `has_api_docs` has no index, FK or CHECK, and drizzle-kit generated a plain `DROP COLUMN` for it with no `__new_products` recreate. AECI-533 is the fourth, and the widest: `0111_daily_giant_girl.sql` (no-op, `migration-0111.spec.ts`) stops declaring 16 review-app curation columns on `products` and `vendors`, and AECI-1660 shipped the drop as `0156_drop_review_app_curation_columns.sql`: sixteen plain `DROP COLUMN`s, no recreate (tripwire `migration-0156.spec.ts`). It left `research_status`, `priority_tier` and `google_trends_index` declared, because each carries a CHECK or an index and would force the `products` recreate §3.3a warns about. AECI-2513 is the fifth: `0155_stop_declaring_crunchbase_url.sql` (no-op, `migration-0155.spec.ts`) stops declaring `vendors.crunchbase_url`, and AECI-2516 shipped the drop as `0158_drop_crunchbase_url.sql` (tripwire `migration-0158.spec.ts`). Every phase-one tripwire stays, because each runs only up to its own migration.
 
 ### 3.3 Destructive changes require explicit approval
 
@@ -501,13 +557,51 @@ recreate of that table deletes every message. That is why its three CHECKs are h
 constraints, guarded by `migration-0100.spec.ts`. `claim_thread_reads.profile_id` also cascades from
 `profiles`. Carry each of these through the matching recreate. `d1.spec.ts` pins all four lists.
 
+**`claims` gained a second cascade child on 2026-11-24.** AECI-2039's `0131_vengeful_texas_twister.sql`
+added `claim_owner_answers` (`DATABASE_SCHEMA.md` §5a.2a), a plain `CREATE TABLE`. Its `claim_id` is
+`ON DELETE CASCADE`, so a recreate of `claims` now empties it as well as `attestations`. Carry both. It
+exists because a fourth `attestations.source` value would have been a CHECK change on `attestations`, which is
+this section's dangerous case. `d1.spec.ts` pins the `claims` child list.
+
+**`claims` gained a third cascade child, and a second SET NULL child, on 2026-11-26.** AECI-2139's
+`0138_tense_franklin_richards.sql` added `claim_aeci_corrections` (`DATABASE_SCHEMA.md` §5a.2c), a plain
+`CREATE TABLE` with two indexes and no CHECK. Its `claim_id` is `ON DELETE CASCADE` and its
+`replacement_claim_id` is `ON DELETE SET NULL`, so a recreate of `claims` empties it. Carry it. It exists
+because a new `claims.origin` or `attestations.source` value would have been a CHECK change on a cascade
+parent. `retract-product` probes it (`CLAIM_AECI_CORRECTIONS_TABLE_SQL`), the 0131 convention for a table a
+later migration added. `d1.spec.ts` pins the `claims` child list.
+
+**Both edge tables and `claims` gained children on 2026-11-24.** AECI-2042's `0132_brown_banshee.sql`
+added `sync_service_pair_contests` (CASCADE from `integrations`, `connector_evidenced_pairs` and `claims`) and
+`sync_service_pair_vetoes` (SET NULL from both edge tables, CASCADE from `products`), two plain `CREATE TABLE`s,
+and `vetoed_at` on both edge tables, two plain `ADD COLUMN`s (`DATABASE_SCHEMA.md` §5a.2b). A recreate of either
+edge table now deletes every report and detaches every veto, so carry both. They exist because a new
+`integration_field_challenges.field` value would have been a CHECK change on a cascade child. `d1.spec.ts` pins
+all three child lists.
+
+**`products` gained a derived cascade child on 2026-12-06.** AECI-2262's `0148_page_view_product_daily.sql`
+added `page_view_product_daily` (`DATABASE_SCHEMA.md` §9.18) and its ledger, two plain `CREATE TABLE`s. Its
+`product_id` is `ON DELETE CASCADE`, so a recreate of `products` empties it. Nothing is lost for good: the
+rollup is rebuilt from `page_views`. The nightly `traffic-classify` run restores the last 32 days. Older days
+come back through the traffic classification backfill, which rebuilds each day it touches.
+
+
+**`profiles` gained two cascade children, and `products` a third, on 2026-12-09.** AECI-2216's
+`0152_my_stack.sql` added My stack (`DATABASE_SCHEMA.md` §7.5): `stack_groups` and `stack_items`, two plain
+`CREATE TABLE`s, and two plain `ADD COLUMN`s on `profiles` with no CHECK. Both tables' `profile_id` is
+`ON DELETE CASCADE`, and so is `stack_items.product_id`. A recreate of `profiles` or `products` in
+generated order would delete every reader's saved list, and nothing rebuilds it. Carry both tables through
+either recreate. `stack_items.group_id` cascades from `stack_groups` too. `d1.spec.ts` pins the `profiles`
+and `products` child lists.
 **The contest table itself was rebuilt on 2026-09-23, safely.** AECI-1092's `0050_rainy_puma.sql` rebuilt `integration_field_challenges` to give it a second, nullable anchor (`evidenced_pair_id`) and a sum-form exactly-one CHECK. That is `0032`'s safe case: nothing holds an FK into the contest table, so its DROP fires nothing. The generated file still needed four hand edits: the D1 pragma, an explicit-column copy (the generated `INSERT … SELECT` read the new column from the old table), and the two column-level protest CHECKs from `0047`, which drizzle-kit cannot see and dropped. The copy also carries AECI-989's `owner_seat_lapsed_at` (main's `0048`) on both sides, so a stamped contest keeps its stamp. `src/test/migration-0050.spec.ts` guards all of it, and `d1.spec.ts` now pins the contest table's empty child list. The rebuild also made the contest table a leaf cascade child of `connector_evidenced_pairs`, so the next recreate of that table must carry contests as well as `claims` → `attestations`. `d1.spec.ts` pins that list too.
 
 **`reviews` gained its first cascade child on 2026-10-02.** AECI-1175's `0058_last_typhoid_mary.sql` added `review_responses.review_id` with `ON DELETE CASCADE`, for vendor replies to reviews. The next recreate of `reviews` in drizzle-kit's generated order would delete every reply, so it needs a carry table. `d1.spec.ts` pins the list, and pins `review_responses` itself as childless.
 
 **`reviews` gained a second cascade child on 2026-11-06.** AECI-1613's `0108_melted_landau.sql` added `review_updates.review_id` with `ON DELETE CASCADE`, for reviewer updates to published reviews. So a recreate of `reviews` must now carry both `review_responses` and `review_updates` through carry tables, or it deletes every reply and every update. `0108` itself is a pure `CREATE TABLE`, and its status CHECK is a hand-written column constraint, the AECI-1005 pattern below, guarded by `migration-0108.spec.ts`. `d1.spec.ts` pins the two-child list, and pins `review_updates` as childless.
 
-**`reviews` was rebuilt for the first time on 2026-11-09, with both children carried.** AECI-1643's `0109_curvy_richard_fisk.sql` widens `reviews_status_check` to admit `removed` and adds `removed_at` and `removal_reason`. It is the dangerous class, one level deep: the generated order keeps every review and deletes every reply and every update (measured in `migration-0109.spec.ts`, not assumed). The committed file follows `0033`: carry `reviews`, `review_responses` and `review_updates` into `__carry_*` tables, empty both children explicitly, drop and create `reviews`, restore all three with explicit column lists, drop the carries. It has two more hand edits. The generated `INSERT … SELECT` read the two new columns from the old table, and the generated table silently dropped `verified_work_email`, which `0096` stopped declaring but whose phase-two drop (AECI-1533) has not shipped. `0109` carries that column verbatim. Earlier text here said `reviews` was rebuilt in `0027`. It was not: `0027` rebuilt `integrations`. `migration-0109.spec.ts` asserts conservation of all three tables on seeded data, the widened CHECK, the unchanged unique index, both cascades and both hand-written child CHECKs.
+**`reviews` was rebuilt for the first time on 2026-11-09, with both children carried.** AECI-1643's `0109_curvy_richard_fisk.sql` widens `reviews_status_check` to admit `removed` and adds `removed_at` and `removal_reason`. It is the dangerous class, one level deep: the generated order keeps every review and deletes every reply and every update (measured in `migration-0109.spec.ts`, not assumed). The committed file follows `0033`: carry `reviews`, `review_responses` and `review_updates` into `__carry_*` tables, empty both children explicitly, drop and create `reviews`, restore all three with explicit column lists, drop the carries. It has two more hand edits. The generated `INSERT … SELECT` read the two new columns from the old table, and the generated table silently dropped `verified_work_email`, which `0096` stopped declaring but whose phase-two drop (AECI-1533) had not shipped. `0109` carries that column verbatim. AECI-1533 later dropped it in `0157` as a plain `DROP COLUMN`. Earlier text here said `reviews` was rebuilt in `0027`. It was not: `0027` rebuilt `integrations`. `migration-0109.spec.ts` asserts conservation of all three tables on seeded data, the widened CHECK, the unchanged unique index, both cascades and both hand-written child CHECKs.
+
+**`reviews` was rebuilt a second time on 2026-12-03, on the `0109` recipe.** AECI-2339's `0146_mixed_squirrel_girl.sql` widens `reviews_status_check` to admit `withdrawn` and adds `withdrawn_at` and `withdrawal_note`, for a withdrawal at the reviewer's request (ruling 83). The risk is the same as `0109`: the generated order keeps every review and deletes every reply and every update. The committed file carries `reviews`, `review_responses` and `review_updates` through `__carry_*` tables, empties both children, drops and creates `reviews`, restores all three with explicit column lists and drops the carries. The two new columns restore as `NULL`. `verified_work_email` is carried verbatim, because its drop (AECI-1533) had still not shipped. It shipped later as `0157`. `migration-0146.spec.ts` is `migration-0109.spec.ts` moved forward. It asserts conservation of all three tables, that the generated order is the hazard, that `withdrawn` is accepted and an unknown status is refused, that the unique index still ignores only `archived`, and that both cascades and both child CHECKs survive.
 
 **The alternative to a CHECK recreate: a hand-written COLUMN constraint on an added column (AECI-1005).** `0044_slippery_edwin_jarvis.sql` adds `integrations.claimed_at`, `origin` and `retired_at` as three plain `ADD COLUMN`s, and `origin` needed a closed vocabulary (`'aeci' | 'vendor'`). SQLite accepts a `CHECK` on `ALTER TABLE … ADD COLUMN` and verifies it against existing rows, so the constraint went into the migration by hand as `origin text DEFAULT 'aeci' NOT NULL CONSTRAINT "integrations_origin_check" CHECK (…)`. It is **deliberately absent from `schema.ts`**: a table-level `check()` there is what makes drizzle-kit render a recreate, and a recreate of `integrations` is the dangerous class above. Two costs come with it. drizzle-kit cannot see the constraint, so its snapshot does not record it; and the next recreate of `integrations` that drizzle-kit generates from `schema.ts` would silently drop it. `src/test/migration-0044.spec.ts` asserts the constraint is still in the live DDL, so that drop fails CI instead of shipping. Use this pattern for a new closed-vocabulary column on a table with cascade children; it does not help with narrowing a CHECK that already exists. **AECI-1046 used it a second time**: `0046_absurd_ozymandias.sql` adds `integrations.retired_by text CONSTRAINT "integrations_retired_by_check" CHECK ("retired_by" IN ('owner', 'aeci'))`. A NULL passes the CHECK, so existing rows need no value, and no backfill was written. `src/test/migration-0046.spec.ts` asserts both hand-written constraints are in the live DDL. **AECI-1088 used it on a second table**: `0049_majestic_mentallo.sql` adds the same four ownership columns to `connector_evidenced_pairs`, a cascade parent of `claims` and, through them, of `attestations`. It is four plain `ADD COLUMN`s, with `origin` carrying `CONSTRAINT "connector_evidenced_pairs_origin_check"` and `retired_by` carrying `CONSTRAINT "connector_evidenced_pairs_retired_by_check"`, both by hand and neither in `schema.ts`. drizzle-kit emitted no recreate for it. `src/test/migration-0049.spec.ts` is the tripwire: it asserts the file is four `ADD COLUMN`s, that a seeded pair keeps its claim and attestation across the migration, and that both constraints are in the live DDL.
 
@@ -610,7 +704,7 @@ PR review verifies these are all aligned. CI applies the migration to staging at
 
 ## 8. CI / CD
 
-For the **app database (D1)** this is the live story, not this legacy section: CI applies migrations with `wrangler d1 migrations apply` on merge to `main` (**staging**, in the `deploy-staging` job; the `migrate-preview` job was retired 2026-10-10, AECI-1268), on demo promote (**demo**) and on prod approval (**production**) — all three remote tiers, all through `scripts/d1-apply-migrations.sh`. See [§0](#0-d1--drizzle-the-target-workflow) and `docs/CICD_PLAN.md` §5.
+For the **app database (D1)** this is the live story, not this legacy section: CI applies migrations with `wrangler d1 migrations apply` on merge to `main` (**staging**, in the `deploy-staging` job; the `migrate-preview` job was retired 2026-10-10, AECI-1268), on a `refresh-staging` dispatch (**staging**), on demo promote (**demo**) and on prod approval (**production**) — all three remote tiers, all through `scripts/d1-apply-migrations.sh`. The per-path table is §0 "Every path that deploys the API Worker". See [§0](#0-d1--drizzle-the-target-workflow) and `docs/CICD_PLAN.md` §5.
 
 The legacy `supabase db push` flow described here applied to the Postgres app schema and is retired (AECI-278). Any remaining Supabase **Auth** baseline reconciliation is the manual `supabase migration repair` decommission step (§10), not a CI auto-apply.
 

@@ -74,16 +74,16 @@ const VENDOR_FOOTPRINT = Object.fromEntries(
 
 /** A fake `wrangler`. A `kv` call succeeds. A `d1 execute … --command <sql>` answers from
  *  the SQL's shape: a table probe, the identity lookup, or else the footprint row. The
- *  delete batch gets the footprint row too, which the CLI only counts. */
+ *  edge-scope read and the delete batch get the footprint row too. The CLI finds no
+ *  edge in it, and only counts the batch. */
 function fakeWrangler(footprint: object) {
   return (cmd: string, args: readonly string[]): SpawnResult => {
     expect(cmd).toBe('wrangler');
     if (args[0] === 'kv') return ok([]);
     const sql = args[args.indexOf('--command') + 1] ?? '';
-    if (sql.includes('"sqlite_master"')) {
-      return sql.startsWith('SELECT "sql"')
-        ? ok([{ sql: 'CREATE TABLE "t" ("id" text)' }])
-        : ok([]);
+    // The reconciler's probes (AECI-2249) leave the names unquoted.
+    if (/"?sqlite_master"?/.test(sql)) {
+      return /^SELECT "?sql"?/.test(sql) ? ok([{ sql: 'CREATE TABLE "t" ("id" text)' }]) : ok([]);
     }
     if (sql.startsWith('SELECT "id", "slug", "name"')) return ok([PRODUCT]);
     if (sql.startsWith('SELECT "id", "slug", "company_name"')) return ok([VENDOR]);
@@ -110,7 +110,11 @@ describe.each([
   ['retract-vendor', retractVendor, ['--id', 'v-1', '--local'], VENDOR_FOOTPRINT],
 ] as const)('%s', (_name, main, baseArgs, footprint) => {
   const apply = [...baseArgs, '--apply', '--confirm-count', '1', '--skip-algolia'];
-  beforeEach(() => spawnSyncMock.mockImplementation(fakeWrangler(footprint)));
+  // A block body: Vitest runs a function returned from beforeEach as its teardown,
+  // and mockImplementation returns the mock itself (AECI-1933).
+  beforeEach(() => {
+    spawnSyncMock.mockImplementation(fakeWrangler(footprint));
+  });
 
   it('a dry run does not mark the sitemap dirty', async () => {
     expect(await main([...baseArgs])).toBe(0);
@@ -124,7 +128,14 @@ describe.each([
     expect(puts).toHaveLength(1);
     expect(puts[0]?.slice(0, 4)).toEqual(['kv', 'key', 'put', SITEMAP_DIRTY_KEY]);
     expect(Number.isNaN(Date.parse(puts[0]?.[4] ?? ''))).toBe(false);
-    expect(puts[0]?.slice(5)).toEqual(['--binding', 'TAXONOMY_KV', '--local']);
+    // AECI-2300: the local binding has both ids, so wrangler needs `--preview false`.
+    expect(puts[0]?.slice(5)).toEqual([
+      '--binding',
+      'TAXONOMY_KV',
+      '--local',
+      '--preview',
+      'false',
+    ]);
     const out = log.join('\n');
     expect(out).toContain('✓ D1:');
     expect(out).toContain('✓ Sitemap: marked dirty');
@@ -144,5 +155,6 @@ describe.each([
     expect(out).toContain('✗ Sitemap: could not mark sitemap:dirty (exit 1). auth error');
     expect(out).toContain('1. Mark the sitemap dirty. The CLI');
     expect(out).toContain('pnpm exec wrangler kv key put sitemap:dirty');
+    expect(out).toContain('--binding TAXONOMY_KV --local --preview false');
   });
 });

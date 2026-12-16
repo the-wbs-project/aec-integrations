@@ -39,7 +39,7 @@ Phase 2 builds on the following ground truth, all landed in Phase 1:
 - **Layout shell**: header / footer / nav with i18n + theme (AECI-32)
 - **End-to-end SSR + cache plumbing** validated by Hello World (AECI-36)
 
-The non-negotiables baked into every Phase 1 task continue: zoneless, i18n-wrap every string, render correctly in the single light theme (this line read "light and dark" until AECI-600; AECI-226 removed the dark theme and `dark:` variants are now a lint failure — see §11.4 below and `CLAUDE.md` §"Light only (Stage 1)"), RLS-aware, no public API surface (the API Worker is not a separately-exposed/documented API product and has no public ingress on its own hostname — the SSR Worker reaches it via the service binding, and its same-origin `/api/*` passthrough is the sanctioned browser read path; see §7), and a per-request database client — which at the time meant Prisma Accelerate and, since ADR 0016 / AECI-278, means Drizzle over the D1 binding via `getDb(env)`. Prisma is fully removed and its imports now fail `pnpm lint`.
+The non-negotiables baked into every Phase 1 task continue: zoneless, i18n-wrap every string, render correctly in the single light theme (this line read "light and dark" until AECI-600; AECI-226 removed the dark theme and `dark:` variants are now a lint failure — see §11.4 below and `AGENTS.md` §"Light only (Stage 1)"), RLS-aware, no public API surface (the API Worker is not a separately-exposed/documented API product and has no public ingress on its own hostname — the SSR Worker reaches it via the service binding, and its same-origin `/api/*` passthrough is the sanctioned browser read path; see §7), and a per-request database client — which at the time meant Prisma Accelerate and, since ADR 0016 / AECI-278, means Drizzle over the D1 binding via `getDb(env)`. Prisma is fully removed and its imports now fail `pnpm lint`.
 
 ---
 
@@ -65,8 +65,8 @@ The non-negotiables baked into every Phase 1 task continue: zoneless, i18n-wrap 
 - `GET /api/vendors/:slug` — full vendor detail with hydrated products
 - `GET /api/vendors` — paginated index
 - `GET /api/integrations/:id` — full integration detail with both product LinkRefs
-- `GET /api/integrations` — paginated index, filterable by source/target
-- `GET /api/categories/:slug` — category browse, products listed
+- `GET /api/integrations` — paginated index, filterable by source/target. _Retired 2026-12-07 by AECI-2394 (`API_CONTRACTS.md` §6.3)._
+- `GET /api/categories/:slug` — category browse, products listed. Superseded by AECI-2334: the term detail no longer lists products, and the browse grid reads them from `GET /api/products?category_slug=` (`API_CONTRACTS.md` §6.4)
 - `GET /api/audiences/:slug` — audience browse
 - `GET /api/phases/:slug` — phase browse
 - `GET /api/taxonomy` — full taxonomy lists for nav/footer
@@ -229,7 +229,9 @@ Phase 2 ships only the immutability default; the rename action and redirect tabl
 > learned to read the map.
 >
 > **Two things this section promised are still unbuilt.** The admin **"rename slug" action** — rows
-> are seeded by migration or inserted by an operator, with no UI. And the **search-recall** half this
+> are seeded by migration or inserted by an operator, with no UI. Since AECI-1960 the operator path is
+> one command, `ops:rename-slug`, which writes the rename, the redirect and the audit row in one batch
+> (`docs/runbooks/catalog.md` "Rename a live slug"). And the **search-recall** half this
 > section never considered: an immutable slug keeps the URL alive but does nothing for a reader who
 > searches the *old name*. That is option A of §2.6 and it is still unchosen (**AECI-863**).
 
@@ -287,7 +289,7 @@ GET /api/vendors
 GET /api/vendors/:slug
   → VendorDetail | 404
 
-GET /api/integrations
+GET /api/integrations          (retired 2026-12-07, AECI-2394)
   query: ?page=1&perPage=24&sort=name|created (default: name ASC)
          &sourceProductId=&targetProductId=
   → { data: IntegrationListItem[], page, perPage, total }
@@ -347,7 +349,7 @@ Cache-Tag purge is available on all Cloudflare plans as of April 2025. The Pro p
 
 ### 8.2 Tag vocabulary
 
-Cache-Tag values are comma-separated strings, ≤ 16 KB per response, no spaces.
+Cache-Tag values are comma-separated strings, ≤ 16 KB per response, no spaces. Since AECI-2025 a page whose tags would pass Cloudflare's limits (16 KB, 1,000 tags, 1,024 characters a tag) never fails: it keeps its most important tags and is cached for 60 s, or is not stored at all. `CACHE_STRATEGY.md` §3 rule 11 governs.
 
 | Tag | Attached to |
 |---|---|
@@ -433,7 +435,7 @@ Every page sets:
   |---|---|---|---|
   | Product detail | `{name} integrations` | the bare product name | `Connecteam integrations · AEC Integrations` |
   | Vendor detail | `{name} products and integrations` | `{name} integrations` (`@@vendors.detail.meta.titleShort`), then the bare company name | `Autodesk products and integrations · AEC Integrations` |
-  | Product-PAIR | `{context} and {other} integrations` (`@@pair.meta.title`, orientation-framed) | `{context} + {other} integration` (`@@pair.meta.titleShort`), then `{context} + {other}` (`@@pair.meta.titleNames`) | `Revit and Procore integrations · AEC Integrations`; a long pair renders `Arcoro Workforce Management + Procore Project Management` |
+  | Product-PAIR | `{context} integrations with {other}` (`@@pair.meta.title.directional`, orientation-framed since AECI-340) | `{context} + {other} integrations` (`@@pair.meta.titleShort.directional`), then `{context} + {other}` (`@@pair.meta.titleNames`) | `Revit integrations with Procore · AEC Integrations`; a long pair renders `Arcoro Workforce Management + Procore Project Management` |
   | Taxonomy browse | `{term} tools` | the bare term (added by `MetaService`) | `Scheduling tools · AEC Integrations` |
   | Index (`/products`, `/categories`, …) | the facet name | none | `Products · AEC Integrations` |
 
@@ -493,7 +495,11 @@ Every page sets:
      boilerplate that is byte-identical on every page.
   3. **The entity's own description**, truncated to ~155 chars — the pre-AECI-802 rule, now reached
      only by an entity with nothing to compose from. It is still unique text, and a composed
-     sentence there would only advertise the absence.
+     sentence there would only advertise the absence. **On a product it is
+     `summary ?? description`** (AECI-2198, ruling 3, 2026-11-26): the one-line summary
+     is at most 155 characters, so it fits whole. The composed sentence stays rung 2 above it. A
+     summary AECi hid while it checks it arrives masked to `null`, so the rung falls
+     back to `description`. `default_meta_description` reads both columns.
   4. `@@meta.defaultDescription`. Last resort, and now genuinely last.
 
   Four rules the ladder must keep:
@@ -509,6 +515,9 @@ Every page sets:
   - **The vendor number is `product_count`, never `integration_count`.** A vendor's
     `integration_count` counts integrations that vendor *built* (`built_by_vendor_id`), not
     integrations across its products, and it is zero for almost every vendor.
+    *(AECI-1897, 2026-11-23: the public vendor `integration_count` now counts the distinct live
+    integrations touching any of the vendor's products, so that reason no longer holds. The
+    snippet still uses `product_count`. Changing it is a separate SEO decision.)*
   - **The trust line must not claim verification.** `/methodology` states that vendor accounts opened in
     September 2026, that most claims and integrations are still recorded by AEC Integrations, and
     that readers will see "Listed by AEC Integrations" nearly everywhere (wording since AECI-1142; "Unverified · AECi" from AECI-1023) (`STAGE_2_5_SPEC.md` §7.1). A snippet saying

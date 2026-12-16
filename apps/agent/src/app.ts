@@ -83,7 +83,7 @@ app.get('/health', (c) => c.json({ status: 'ok' }));
  * `GET /` — the internal test chat page.
  *
  * It is a developer tool, not a product surface: no i18n, no design system, no
- * framework, no npm dependency. The rules in `CLAUDE.md` that govern rendered UI
+ * framework, no npm dependency. The rules in `AGENTS.md` that govern rendered UI
  * apply to `apps/web`, and this is not that. It posts to the agent mounts below
  * and reads the reply from the documented SSE updates stream.
  *

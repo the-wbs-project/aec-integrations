@@ -96,6 +96,10 @@ export const DmcaRestoreClockSchema = z.object({
   /** `YYYY-MM-DD`, the New York date of business day 14. For display. */
   due_on: z.string(),
   state: DmcaRestoreClockStateSchema,
+  /** True once business day 14 has ended (`now >= latest`), whatever the state (AECI-2226).
+   *  An unforwarded counter-notice keeps `awaiting_forward` past its deadline, so the state
+   *  alone cannot say a restore is late. The list sorts and labels these rows as overdue. */
+  past_deadline: z.boolean(),
 });
 export type DmcaRestoreClock = z.infer<typeof DmcaRestoreClockSchema>;
 

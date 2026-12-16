@@ -9,9 +9,10 @@
  *     The batch opens by re-testing `claim_ended_at` and every update re-tests it, so a
  *     re-seat wins. A co-owned product another claimed vendor holds is skipped: we cannot
  *     tell which vendor wrote its logo. `logo_source = 'admin'` is AECi's and stays.
- *  2. R2. Hashes come from those rows and from the vendor's audit history, because a
- *     replaced upload stays readable. Only `/api/logos/<hash>` paths touch R2, and a hash
- *     goes only when no stored logo references it. An unsaved draft has no record, so it
+ *  2. R2. Hashes come from those rows and from the vendor's upload list
+ *     (`vendor_logo_uploads`, AECI-1912), because a replaced upload stays readable. Only
+ *     `/api/logos/<hash>` paths touch R2, and a hash goes only when no stored logo
+ *     references it. An unsaved draft has no record, so it
  *     cannot be attributed and stays. It was never shown publicly.
  *  3. The purges and the ownership messages, for the whole run.
  *  4. `brand_assets_removed_at`, last, so a failure at any step leaves the company due.
@@ -32,6 +33,7 @@ import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { vendorAuditStamp } from './audit-vendor';
 import { loadProductsClaimedByAnother } from './claimed-vendors';
 import { ONE_ROW } from './integration-claims';
+import { vendorUploadedLogoPaths } from './vendor-provenance';
 
 export const BRAND_ASSET_REMOVAL_RUN_METRIC = 'aeci.brand_assets.removal.run';
 export const BRAND_ASSET_REMOVAL_SOURCE = 'brand-asset-removal';
@@ -251,44 +253,15 @@ export async function deleteUnreferencedLogos(
   return keys.length;
 }
 
-/** Stored logos this vendor set, from its audit history, plus whether an earlier run of
- *  this job already cleared rows (its purges may still be owed). */
+/** Stored logos this vendor set, plus whether an earlier run of this job already cleared
+ *  rows (its purges may still be owed). The record is `vendor_logo_uploads` (AECI-1912).
+ *  The vendor's edit history no longer counts (AECI-2333): the backfill moved it onto the
+ *  record on every tier. */
 async function vendorLogoHistory(
   db: Db,
   vendorId: string,
-  productIds: readonly string[],
 ): Promise<{ urls: string[]; priorRemoval: boolean }> {
-  const hasLogo = sql`(json_extract(${auditLog.afterState}, '$.logoUrl') LIKE '/api/logos/%' OR json_extract(${auditLog.beforeState}, '$.logoUrl') LIKE '/api/logos/%')`;
-  const edits = and(
-    eq(auditLog.actorType, 'user'),
-    inArray(auditLog.action, ['vendor.updated', 'product.updated']),
-    hasLogo,
-  );
-  const select = () => ({ before: auditLog.beforeState, after: auditLog.afterState });
-  const rows = (
-    await Promise.all([
-      db
-        .select(select())
-        .from(auditLog)
-        .where(and(eq(auditLog.entityType, 'vendor'), eq(auditLog.entityId, vendorId), edits)),
-      ...chunk(productIds).map((ids) =>
-        db
-          .select(select())
-          .from(auditLog)
-          .where(and(eq(auditLog.entityType, 'product'), inArray(auditLog.entityId, ids), edits)),
-      ),
-    ])
-  ).flat();
-  const urls: string[] = [];
-  for (const row of rows) {
-    const after = row.after as { logoUrl?: unknown } | null;
-    const before = row.before as { logoUrl?: unknown; logoSource?: unknown } | null;
-    if (typeof after?.logoUrl === 'string') urls.push(after.logoUrl);
-    // A before-state is the vendor's only when the vendor had set it.
-    if (before?.logoSource === 'vendor' && typeof before.logoUrl === 'string') {
-      urls.push(before.logoUrl);
-    }
-  }
+  const urls: string[] = await vendorUploadedLogoPaths(db, vendorId);
   // A retry's rows are clean already, so what it cleared comes from its own audit row.
   const removals = await db
     .select({ metadata: auditLog.metadata })
@@ -389,11 +362,7 @@ export async function runBrandAssetRemoval(
     try {
       const plan = await planBrandAssetRows(db, vendor);
       counts.coOwnedSkipped += plan.skippedProductIds.length;
-      const history = await vendorLogoHistory(
-        db,
-        vendor.id,
-        plan.productSlugs.map((row) => row.id),
-      );
+      const history = await vendorLogoHistory(db, vendor.id);
       if (plan.rows.length > 0) {
         const entry: AuditLogEntry = {
           actorId: null,

@@ -2,7 +2,7 @@
 
 **Audience:** LLMs and humans performing pre-merge code review.
 **Scope:** All changes in this branch against the base branch.
-**Companion documents:** `STAGE_1_SPEC.md` (intent), `API_CONTRACTS.md` (contracts), `DATABASE_SCHEMA.md` (data layer), `CLAUDE.md` (stack constraints), `ANGULAR_STYLE_GUIDE.md` (Angular + TypeScript conventions, lint enforcement), `UNIT_TESTING_GUIDE.md` (test standards), `CODE_REVIEW_EXEMPTIONS.md` (findings the team has consciously accepted or deferred).
+**Companion documents:** `STAGE_1_SPEC.md` (intent), `API_CONTRACTS.md` (contracts), `DATABASE_SCHEMA.md` (data layer), `AGENTS.md` (stack constraints), `ANGULAR_STYLE_GUIDE.md` (Angular + TypeScript conventions, lint enforcement), `UNIT_TESTING_GUIDE.md` (test standards), `CODE_REVIEW_EXEMPTIONS.md` (findings the team has consciously accepted or deferred).
 
 **Pre-implementation half:** this document reviews a **diff**. The **plan** gets reviewed earlier, by step 4.5 of the `spec-anchor` skill (`.agents/skills/spec-anchor/plan-check.md`), which rates findings 🔴 CRITICAL / 🟡 MAJOR / 🔵 MINOR against the same governing docs. The vocabulary is deliberately different so you can tell at a glance which reviewer produced a block.
 
@@ -33,11 +33,13 @@ The most distinctive concern for this codebase. Code that diverges from the spec
 
 - Does the diff implement what the linked spec section describes?
 - If the diff modifies behavior covered by a spec section, does the spec get updated in the same PR?
-- If the PR adds or renames a `docs/*.md` (or root doc) that governs work, is it added to the `CLAUDE.md` source-of-truth table in the same PR? (No orphaned governing docs — see AECI-106.)
+- If the PR adds or renames a `docs/*.md` (or root doc) that governs work, is it added to the `AGENTS.md` source-of-truth table in the same PR? (No orphaned governing docs — see AECI-106.)
 - If the diff changes how traffic is classified, does `docs/BOT_TRAFFIC_CLASSIFICATION.md` change in the same PR, including Part 1 where it is affected? `classification-doc-check.yml` goes red when a watched file (`WATCHED_FILES` in `scripts/ci/check-classification-doc.mjs`) changes without the doc, but it cannot judge the edit or the opt-out. Missing, or a `**Classification doc:** no rule impact` line on a change that has one, is a **MAJOR**.
-- If the diff changes a surface the product docs describe (`apps/web/src/content/docs/**`, rendered at `/docs/*`), does the matching docs page change in the same PR? The vendor guide names portal controls by their labels, so a relabelled button makes it wrong. This is the sync rule of `STAGE_2_PRODUCT_DOCS_SPEC.md` §4 (added with the vendor tranche, AECI-1104).
+- If the diff changes a surface the product docs describe (`apps/web/src/content/docs/**`, rendered at `/docs/*`), does the matching docs page change in the same PR? The vendor guide names portal controls by their labels, so a relabelled button makes it wrong. Walk the diff against the `docs/HELP_IMPACT_REVIEW.md` §3 trigger map and read the PR's `**Help impact:**` line (`none` / `text`). A diff that makes a help page wrong with no page change, or a missing or placeholder verdict, is **MAJOR**; `help-impact-check.yml` reads the line, not the diff. A `text` verdict on Plans or How ranking works is also a legal `text` verdict (see "Legal documents"). This is the sync rule of `STAGE_2_PRODUCT_DOCS_SPEC.md` §4 (vendor tranche AECI-1104; verdict AECI-2441).
 - Does the code use the entity types, error codes, and field names defined in `API_CONTRACTS.md` and `DATABASE_SCHEMA.md`?
-- Does the code respect the constraints in `CLAUDE.md` (DB access is Drizzle over the D1 `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter; atomic writes use `db.batch([...])`; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / pg adapter / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
+- Does the code respect the constraints in `AGENTS.md` (DB access is Drizzle over the D1 `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter; atomic writes use `db.batch([...])`; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / pg adapter / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
+
+- Does the diff add a form opened from a button in a list row, a table row or a card, and show it inline under that row or card? It opens in a dialog instead, in the vendor portal and the admin console alike (`DESIGN.md` "The Detached-Form Rule", ruled 2026-11-27, extended to the console by AECI-2482). The model is a Spartan `BrnDialog` that opens on its title, cannot be dismissed while it sends, closes on success and announces once closed (`vendor/components/vendor-logo-field.ts`). In the console, reuse the shared `AdminFormDialog` (`admin/console/admin-form-dialog.ts`, AECI-2483), never a hand copy. A new inline one is **MAJOR**. A confirmation that asks for no entry may stay inline beside its button.
 
 - Does a page the diff touches behave like the other pages with the same pattern (paging, filters, sort, view toggle, empty/loading/error states)? A difference nobody has ruled on is **MAJOR**: raise it with Chris rather than fixing or accepting it silently. `DESIGN.md` "The Same-Behavior Rule".
 
@@ -54,7 +56,7 @@ The `/legal/*` pages are public promises, and the two vendor agreements are acce
 - Does the change add a fact a legal page should state but does not contradict one? **MAJOR** until the text is in the PR or a linked legal issue exists under §27.2.
 - Did the plan carry a `decision` verdict, and is Chris's ruling recorded on the issue? An unruled `decision` is a **BLOCKER**: the work was not his to approve by building it.
 - Unsure whether a sentence is made false? Ask the legal agent (`docs/LEGAL_IMPACT_REVIEW.md` §6) and quote its answer in the finding. Its read does not replace Chris's ruling or counsel.
-- If the diff touches `apps/web/src/content/legal/`: `last_updated` moved; a version bump with archive and `## Change history` line when the document is in force; `LEGAL_AGREEMENT_CURRENT_VERSIONS` for the two agreements; the counsel step on the issue (`legal/README.md`). `docs/PRICING_RULES.md` and the Managed plan agreement still agree.
+- If the diff touches `apps/web/src/content/legal/`: `last_updated` moved; a version bump with archive and `## Change history` line when the document is in force; `LEGAL_AGREEMENT_CURRENT_VERSIONS` for the two agreements; Chris's ruling on the issue, and sign-off fields that claim no counsel approval (ruling 95, `legal/README.md`). `docs/PRICING_RULES.md` and the Managed Plan Agreement still agree.
 
 ### Bugs and logic errors
 
@@ -80,6 +82,7 @@ The `/legal/*` pages are public promises, and the two vendor agreements are acce
 - `.dev.vars` or `.env` files added to commits
 - SQL constructed via string concatenation (use Drizzle's query builder or parameterized `sql` templates, never interpolation)
 - Banned-user enforcement missing on write paths
+- A `<form>` that is not `method="dialog"` or `method="get" action="/search"`, or a form `(submit)` handler that calls `preventDefault` without a replay guard (use `(aecSubmit)`). Before hydration a GET form submits natively and GETs the page with every answer in the address, which the edge log and PostHog keep. A form the component submits takes `method="dialog"`. A no-JS search form takes `method="get" action="/search"`. A new form component gets a route in `e2e/forms-before-hydration.spec.ts`. A new page that reuses a listed component needs none (DESIGN.md "Forms are inert before hydration", AECI-1919). The lint guard `form-declares-method` catches the attribute, not the missing spec line.
 
 ### Authorization model
 
@@ -87,6 +90,7 @@ The `/legal/*` pages are public promises, and the two vendor agreements are acce
 - Worker code using the Supabase service role key without justification (defeats RLS)
 - Role check missing or wrong (`role === 'admin'` vs `role === 'vendor_admin'` mix-up)
 - Vendor-scoped operations not checking `vendor_id` matches the authenticated user
+- Does the diff add a **new** `/api/vendor/*` write? Its domain rules and its `db.batch` belong in a function under `apps/api/src/lib/` that takes `db` and the actor as plain values, so a caller that is not a web route can reach the same rules. The handler parses the body, runs the ownership or seat check and calls it. The model is `applyMappingEdit` in `lib/connector-mapping-edit.ts`, which the vendor and admin routes share. Where the function must stamp a vendor audit row, pass the stamp in as `commitVetoChange` does, and take `metadata.source` as a parameter, not a constant. A new vendor write whose rules live only in the handler is **MINOR**. Existing writes are not rewritten for this. The reason is the parked vendor API and MCP server (AECI-2337): the 2026-12-15 audit found 71 vendor writes and none callable without the request context.
 - Worker route writes to a table that has a permissive RLS policy for the calling user but the code uses the Supabase service-role key instead of the user's JWT (defeats RLS, masks auth-model violations). See `AUTH_AND_RLS.md` §3.1 (the split-identity seam register) for the operations that legitimately require service role — anything outside that list should use a JWT-scoped client, and a new service-role call should be added to that register in the same PR.
 
 ### Performance
@@ -262,6 +266,7 @@ looks sorted, so nothing but review or a test catches them.
 - State mutations that propagate incorrect data downstream
 - Missing cleanup of subscriptions, timers, observers, or event listeners
 - API request payload that doesn't match the documented contract
+- **A merge left git conflict markers** (AECI-1720). A merge of `main` into a long-lived branch once left them in a published archive of "How ranking works", and no gate read that file. `pnpm lint` now runs `scripts/check-conflict-markers.mjs` over every tracked file. Still check by eye that a PR with a merge commit changes no archived version file (`apps/web/src/content/legal/versions/`, `apps/web/src/content/docs/*/versions/`). The freeze specs hold their hashes, and an edit there is a **BLOCKER**.
 - Promote mappings (review app → D1) that break the overwrite rules in `DATABASE_SCHEMA.md` §13.4. No column is protected by name. A push overwrites a field it sends, leaves an omitted key untouched, and clears on an explicit `null` (`REVIEW_APP_PROMOTE_API.md` §3.1, §5). What protects a value set in D1 is the per-record fences: owned vendors (§4a), claimed and vendor-created integrations (§4b, §4c). Two columns also carry their own fence: `logo_source` and `usefulness_source` (§3.2, §3.3). Flag a change that weakens any of them.
 
 ### AI-authored code red flags
@@ -305,6 +310,7 @@ Use exactly one of these. Nothing in between.
 - Accessibility violation that axe-core would catch
 - Error handling gap that will silently swallow real errors
 - A legal page that should state a new fact and does not, with no text step or linked legal issue; a PR with no `**Legal impact:**` verdict
+- A `/docs/*` help page made wrong with no page change in the PR; a PR with no `**Help impact:**` verdict (`docs/HELP_IMPACT_REVIEW.md`)
 - New endpoint missing rate limiting where the spec requires it (`docs/waf-rate-limits.md` §6.2 is the endpoint map, and §6.3 names the two invariants — reads are never limited, and `rateLimit()` goes after the authz guard, never globally)
 
 Below MAJOR is not reported. Don't suggest renaming variables, optimizing trivial code paths, or making style adjustments. The CI gate handles formatting.
@@ -368,5 +374,6 @@ Before posting the review, verify:
 6. The summary matches what you actually checked
 7. You loaded `CODE_REVIEW_EXEMPTIONS.md` and applied every active entry before composing the review — and you noted any expired entries at the bottom
 8. You read the PR's `**Legal impact:**` line and walked the diff against `docs/LEGAL_IMPACT_REVIEW.md` §3, and the summary says so
+9. You read the PR's `**Help impact:**` line and walked the diff against `docs/HELP_IMPACT_REVIEW.md` §3
 
 A review that flags 30 minor things and misses the real bug is worse than a review that says "approved" with no thought. Calibrate.

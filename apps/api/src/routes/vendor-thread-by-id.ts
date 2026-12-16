@@ -49,6 +49,7 @@ import {
   VendorThreadListQuerySchema,
   type GetVendorThreadByIdResponse,
   type ListVendorThreadsResponse,
+  threadCloseCauseOf,
   type ThreadClosedReason,
   type VendorThreadListStatus,
 } from '@aeci/shared';
@@ -145,6 +146,7 @@ export function createGetVendorThreadByIdHandler(
           found.dataObjectSlug !== null && found.dataObjectName !== null
             ? { slug: found.dataObjectSlug, name: found.dataObjectName }
             : null,
+        closed_cause: threadCloseCauseOf(found.thread.anchorSnapshot),
         can_write: canWrite,
         acknowledged,
       },
@@ -209,6 +211,7 @@ export function createListVendorThreadsHandler(
           vendorBId: claimThreads.vendorBId,
           closedAt: claimThreads.closedAt,
           closedReason: claimThreads.closedReason,
+          anchorSnapshot: claimThreads.anchorSnapshot,
           helpRequestedAt: claimThreads.helpRequestedAt,
           dataObjectSlug: taxonomyDataObjects.slug,
           dataObjectName: taxonomyDataObjects.name,
@@ -254,6 +257,7 @@ export function createListVendorThreadsHandler(
           last_activity_at: r.lastActivityAt,
           closed_at: r.closedAt,
           closed_reason: (r.closedReason as ThreadClosedReason | null) ?? null,
+          closed_cause: threadCloseCauseOf(r.anchorSnapshot),
           help_requested_at: r.helpRequestedAt,
         };
       }),

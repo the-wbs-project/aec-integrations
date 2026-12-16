@@ -74,7 +74,9 @@
 > - **New buyer page** `getting-started/checking-before-you-buy` (B4). `claiming-your-listing` opens
 >   with what buyers see when a vendor claims (B5).
 > - **The plan panel line** is "No plan changes where you rank or appear, or whether a review is
->   published." (B2). The Plans list drops "what we verify" and ends on how an agreement label is
+>   published." (B2). *(Superseded 2026-11-26, AECI-2230: the line now reads "Payment never
+>   changes the order in which products are listed or returned in search, or whether a review is
+>   published.")* The Plans list drops "what we verify" and ends on how an agreement label is
 >   worked out.
 > - **"Cannot be bought" is stated in full once**, on `how-ranking-works` (B6). Elsewhere a page
 >   says how the order or label is worked out and links there. "Not bought" on `agreement-states`
@@ -231,7 +233,7 @@ No new Worker, no new schema, no new bindings, no migration.
 ## 4. Technique (the authoring model)
 
 - **Docs-as-code.** Same repo, same branch model, same PR review. Git history is the version log (the `STAGE_1_SPEC.md` §27.3 rule the legal pages already follow). No CMS, no database-backed content.
-- **The sync rule.** A PR that changes a documented surface updates that surface's doc page in the same PR. It is in `docs/CODE_REVIEW_CHECKLIST.md` §Spec alignment, and it is the main defense against the staleness that motivates the in-SPA choice. The internal link check is the second defense (AECI-1254). It runs in the `ng test` component specs, which a PR into `main` must pass, as the `only links to docs pages and app routes that exist` case in `docs-content.component.spec.ts`. Every `/docs` href in the Markdown must be a page, section index or the docs home the manifest serves, and a `#fragment` must be a heading id on that page. Every other href starting with `/` must match a route in `app.routes.ts`, lazy children included, with `:param` segments matching any one segment. A path only the SSR Worker answers, such as a 301, fails: link the canonical URL. `http(s)` and `mailto:` links are not checked. A relative or bare `#fragment` link fails. A failure names the `.md` file, the href and the reason. The helpers are in `docs-link-check.harness.ts`.
+- **The sync rule.** A PR that changes a documented surface updates that surface's doc page in the same PR. It is in `docs/CODE_REVIEW_CHECKLIST.md` §Spec alignment, and it is the main defense against the staleness that motivates the in-SPA choice. `docs/HELP_IMPACT_REVIEW.md` is the how-to: its trigger map names the code each page depends on, and every plan and PR states a `**Help impact:**` verdict. The internal link check is the second defense (AECI-1254). It runs in the `ng test` component specs, which a PR into `main` must pass, as the `only links to docs pages and app routes that exist` case in `docs-content.component.spec.ts`. Every `/docs` href in the Markdown must be a page, section index or the docs home the manifest serves, and a `#fragment` must be a heading id on that page. Every other href starting with `/` must match a route in `app.routes.ts`, lazy children included, with `:param` segments matching any one segment. A path only the SSR Worker answers, such as a 301, fails: link the canonical URL. `http(s)` and `mailto:` links are not checked. A relative or bare `#fragment` link fails. A failure names the `.md` file, the href and the reason. The helpers are in `docs-link-check.harness.ts`.
 - **Voice.** Per `PRODUCT.md`: plain, trust-first, no marketing gloss in reference content. Docs state what paid does *not* buy as plainly as what it does.
 - **Say what the reader can do, not how the plumbing works.** Help pages never describe reindexing, IndexNow, crawler pings, cache purges or other site-operations mechanics (Chris, 2026-10-08). If a reader needs to know when a change appears, say what they will see, not why.
 - **Assemble, never invent.** Every sentence must be true of the shipped site on the day it merges. The six do-not-say items in `STAGE_2_5_SPEC.md` §7.1 apply to every page.
@@ -257,7 +259,8 @@ sidebar toggle, with disjoint URL spaces.
 │  ├─ about-aec-integrations         — the directory, dual-vendor verification, who curates
 │  ├─ reading-an-integration-page    — the product-PAIR page: claims, attestations, agreement states
 │  ├─ checking-before-you-buy        — reading the labels for a buying decision, what to ask each vendor (AECI-1265)
-│  └─ taxonomy                       — mechanisms, data objects, trades (the four facets)
+│  ├─ taxonomy                       — mechanisms, data objects, trades (the four facets)
+│  └─ extensions-and-modules         — Extension ("Built within"), Module ("Part of") and Member (not linked), each with its test question. Extension has two live examples. Module has none until AECI-2347 seeds the first links, because no published text may be ahead of the site (Chris, 2026-12-03); the "Through {platform}" lane: where its rows come from, why some platform rows do not show, why its count is separate (AECI-2346, `STAGE_1_5_SPEC.md` §14.14). Member is named as a kind we do not link, never as a live label
 ├─ trust/                            — SHIPPED (AECI-1249), indexable
 │  ├─ how-ranking-works              — purely algorithmic; what paid does NOT buy, stated in full here only. Is the STAGE_2_5_SPEC §2 step 3 ranking-method page
 │  ├─ agreement-states               — unverified / single-source / confirmed / conflict, plainly
@@ -266,7 +269,7 @@ sidebar toggle, with disjoint URL spaces.
 │  ├─ writing-a-review               — dual reviews: product quality vs onboarding experience
 │  └─ requests-and-corrections       — requesting an integration, correcting a listing
 ├─ account/                          — SHIPPED (AECI-1250), indexable
-│  ├─ signing-in                     — magic link + Google, common failure modes, an expired session
+│  ├─ signing-in                     — magic link + Microsoft, LinkedIn and Google, common failure modes, an expired session
 │  └─ your-data                      — links /legal/privacy; deletion/erasure path
 └─ faq                               — AECI-1254 (Stage 2.5 since 2026-10-13): seeded from real pilot-vendor questions, not invented
 ```
@@ -280,7 +283,7 @@ on neither the General home nor its sidebar):
 ├─ claiming-your-listing             — what buyers see, the claim form, what we check, outcomes (moved from the help center, AECI-1271)
 ├─ your-seat                         — sign-in, portal tabs, owners vs members, invites, removal, your account and your seat
 ├─ your-dashboard                    — the company and product tabs, the Vendor Overview (glance band, Getting started, What needs you), a product's overview, the plan-ended banner, live updates (AECI-1251)
-├─ editing-profile-and-products      — company profile fields, logos, product Profile tab by plan, the four facet tabs, "How teams use it", when an edit shows, the company fields no public page shows, AECi locks (AECI-1251)
+├─ editing-profile-and-products      — company profile fields, logos, product Profile tab by plan, the four facet tabs, "How teams use it", the data a product holds on the Data tab and how to ask for the "Part of" link to change (AECI-2346), when an edit shows, the company fields no public page shows, AECi locks (AECI-1251)
 ├─ notifications-and-messages        — the Messages tab's four parts, every email a seat can get, the daily reminder switch (AECI-1251); the two conversation notices and the digest's conversations line (AECI-1547)
 ├─ confirming-integration-data       — "Confirming integration data": Yes/No/Change on a data flow, add a data flow, the private conversation on a row (`STAGE_2_ATTESTATIONS_SPEC.md` §15, AECI-1547: who sees it, writing, deleting, the help ask, closes, the Conversations list, retention), agreement states, what happens next (was `attesting-an-integration`, 301 since AECI-1267)
 ├─ owning-an-integration             — claim, edit, per-side links, retire/restore, create (AECI-1023, ADR 0035)
@@ -350,7 +353,7 @@ Everything under `/docs/vendors`, which since AECI-1271 is the vendor guide alon
    | Changes page | `vendor/history/vendor-history-page.ts` | `change-history` |
 
 2. ~~Does the vendor guide organize by task or by tier?~~ **Answered: by task** (AECI-1104). Seat-only and plan-gated actions are marked on each task page rather than split into tiers.
-3. ~~Header nav entry or footer-only at launch?~~ **Answered: footer-only, as a Help column** (2026-10-08). The header's primary row is public-directory-only, width-budgeted and closed, so a new secondary destination goes to the footer (`DESIGN.md` §Navigation, The Overflow Rule). The Help column holds "Help center" (`/docs`), "Getting started" and "How ranking works" from AECI-1252, and "Vendor guide" (`/docs/vendors/overview`), shipped by AECI-1253 on 2026-10-12. It is not called "For vendors": that label is the Company column's link to `/vendor-program` (AECI-1283). Since AECI-1265 that link has a page to land on: `/docs/vendors/overview`, the vendor guide's first page since AECI-1271. Chris: easy to readjust. Promoting `/docs` into the header row later is a deliberate re-measure at 1024px, not a default.
+3. ~~Header nav entry or footer-only at launch?~~ **Answered: footer-only, as a Help column** (2026-10-08). The header's primary row is public-directory-only, width-budgeted and closed, so a new secondary destination goes to the footer (`DESIGN.md` §Navigation, The Overflow Rule). The Help column holds "Help center" (`/docs`), "Getting started" and "How ranking works" from AECI-1252, and "Vendor guide" (`/docs/vendors/overview`), shipped by AECI-1253 on 2026-10-12. It is not called "For vendors": that label is the Company column's link to `/vendor-program` (AECI-1283). Since AECI-1265 that link has a page to land on: `/docs/vendors/overview`, the vendor guide's first page since AECI-1271. Chris: easy to readjust. Promoting `/docs` into the header row later is a deliberate re-measure at 1024px, not a default. **Updated 2026-11-14: clash 26 (`docs/design/mockups/redesign-2026-11/records/design-rulings.md`) puts "How we rank" in the header row. It links `/docs/trust/how-ranking-works`, one of the Help column's pages, which stays in the footer too. The header link ships with AECI-1771. The rest of the help center stays footer-only.**
 4. **What does the FAQ actually need?** Collect the real questions from the first pilot cohort (AECI-1105) rather than inventing them. AECI-1254 writes it after that. It is Stage 2.5 work since 2026-10-13, outside this epic.
 
 ## 8. Epic decomposition (2026-10-08)

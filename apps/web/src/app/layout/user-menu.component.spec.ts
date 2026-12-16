@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import { AdminStatus } from '../admin/admin-status';
 import { AdminSummaryStore } from '../admin/admin-summary.store';
 import { AuthService } from '../auth/auth.service';
@@ -256,5 +257,34 @@ describe('UserMenu trigger', () => {
     const button = trigger(render().nativeElement as HTMLElement);
     expect(button.getAttribute('aria-label')).toBe('Account menu');
     expect(button.getAttribute('aria-haspopup')).toBe('dialog');
+  });
+
+  // AECI-2501: "My stack" sits between Account and Admin portal, only while the tier's
+  // switch is on (`MY_STACK_ON`, mock-up 6b). The panel mounts in a CDK overlay on
+  // click, so these open it and read the overlay container.
+  async function openPanel(): Promise<HTMLElement> {
+    const fixture = render();
+    isAdmin.set(true);
+    fixture.detectChanges();
+    trigger(fixture.nativeElement as HTMLElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    return document.querySelector<HTMLElement>('.cdk-overlay-container')!;
+  }
+
+  it('lists My stack between Account and Admin portal while the switch is on', async () => {
+    TestBed.overrideProvider(MY_STACK_ON, { useValue: true });
+    const panel = await openPanel();
+    const link = panel.querySelector<HTMLAnchorElement>('[data-testid="user-menu-my-stack"]');
+    expect(link?.getAttribute('href')).toBe('/account/stack');
+    const names = [...panel.querySelectorAll('a')].map((a) => a.textContent!.trim());
+    expect(names).toEqual(['Account', 'My stack', 'Admin portal']);
+  });
+
+  it('has no My stack link while the switch is off', async () => {
+    TestBed.overrideProvider(MY_STACK_ON, { useValue: false });
+    const panel = await openPanel();
+    expect(panel.querySelector('a')?.textContent?.trim()).toBe('Account');
+    expect(panel.querySelector('[data-testid="user-menu-my-stack"]')).toBeNull();
   });
 });

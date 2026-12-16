@@ -26,7 +26,8 @@ import {
   LEGAL_READER_KNOWN_VERSIONS,
   LEGAL_READER_UPCOMING_VERSIONS,
 } from './agreements';
-import { compareLegalVersions, legalEffectiveAtMs } from './legal-versions';
+import { compareLegalVersions } from './legal-versions';
+import { legalEffectiveAtMs } from './legal-moment';
 
 describe('LEGAL_AGREEMENT_KNOWN_VERSIONS (AECI-1500)', () => {
   it('ends with the current version of every agreement', () => {
@@ -98,7 +99,7 @@ describe('LEGAL_AGREEMENT_EFFECTIVE_ON (AECI-1677)', () => {
   // They may never count as acceptances of a version in force, so they stay null for good:
   // the effective-date change bumps to a new version instead.
   it.each([
-    ['vendor_terms', ['1.0', '1.1', '1.2', '1.3']],
+    ['vendor_terms', ['1.0', '1.1', '1.2', '1.3', '1.4']],
     ['managed_plan', ['1.0', '1.1']],
   ] as const)('keeps the draft versions of %s undated for good', (document, drafts) => {
     const map = LEGAL_AGREEMENT_EFFECTIVE_ON[document] as Record<string, string | null>;
@@ -136,11 +137,15 @@ describe('reader documents (AECI-1637)', () => {
     }
   });
 
-  it('every version today is a draft, and nothing is upcoming, so a sign-in records nothing', () => {
+  it('every known version is a draft, and the only upcoming ones are the first in-force versions', () => {
     for (const d of LEGAL_READER_DOCUMENTS) {
       for (const day of Object.values(LEGAL_READER_EFFECTIVE_ON[d])) expect(day).toBeNull();
+      // AECI-2479: the upcoming version is never one of the pinned drafts.
+      const upcoming = LEGAL_READER_UPCOMING_VERSIONS[d];
+      if (upcoming) {
+        expect(LEGAL_READER_KNOWN_VERSIONS[d] as readonly string[]).not.toContain(upcoming.version);
+      }
     }
-    expect(LEGAL_READER_UPCOMING_VERSIONS).toEqual({});
   });
 
   it('the sign-in line is the text the ruling of 2026-11-13 names', () => {
@@ -158,7 +163,7 @@ describe('portalAcceptanceLabel (AECI-1677)', () => {
         .replace('the company named above', 'Bentley'),
     );
     expect(portalAcceptanceLabel('managed_plan', '1.2', 'Bentley')).toBe(
-      'I have read and accept the Managed plan agreement, version 1.2, on behalf of Bentley.',
+      'I have read and accept the Managed Plan Agreement, version 1.2, on behalf of Bentley.',
     );
   });
 });
@@ -176,10 +181,14 @@ describe('compareLegalVersions (AECI-1677)', () => {
 // list, so a claim made then must be able to record it.
 describe('isKnownLegalPolicyVersion', () => {
   it('accepts a known version and the upcoming one, and nothing else', () => {
-    const upcoming = { listing_accuracy: { version: '1.1', effectiveOn: '2027-03-31' } };
+    const upcoming = { listing_accuracy: { version: '1.2', effectiveOn: '2027-03-31' } };
     expect(isKnownLegalPolicyVersion('listing_accuracy', '1.0', upcoming)).toBe(true);
-    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1', upcoming)).toBe(true);
-    expect(isKnownLegalPolicyVersion('review_guidelines', '1.1', upcoming)).toBe(false);
-    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1')).toBe(false);
+    // AECI-2312 made 1.1 current, so a claim may record it with or without an upcoming one.
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1')).toBe(true);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.2', upcoming)).toBe(true);
+    expect(isKnownLegalPolicyVersion('review_guidelines', '1.2', upcoming)).toBe(false);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.3', upcoming)).toBe(false);
+    // The default map's upcoming entry (AECI-2479) counts, a version past it does not.
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.3')).toBe(false);
   });
 });

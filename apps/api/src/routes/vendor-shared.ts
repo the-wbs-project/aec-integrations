@@ -31,6 +31,7 @@ import { VENDOR_ADMIN_ROLE } from '../lib/claimed-vendors';
 import type { GscRecrawlEntry } from '../lib/gsc-recrawl-priority';
 import { enqueueGscRecrawlUrls } from '../lib/gsc-recrawl-queue';
 import { enqueueIndexNowUrls, indexNowEntriesByTier } from '../lib/indexnow-queue';
+import { PRODUCT_HIDDEN_ACTION } from '../lib/listing-hide';
 import {
   enqueueRecrawlCauses,
   type RecrawlCause,
@@ -132,6 +133,22 @@ export function sessionProductPlan(
 }
 
 /**
+ * True when the row's builder already named the vendor the row is ABOUT, which need
+ * not be the acting vendor. Neither session stamp touches such a row:
+ *
+ * - `notification.sent` names its recipient.
+ * - `product.hidden` on a portal create (`prepareHiddenProductInsert`) names the hidden
+ *   company the product went in under. On a proposal accept that can be another linked
+ *   company (AECI-2548).
+ *
+ * The forward in {@link afterVendorWrite} runs entries through the same stamp, so
+ * leaving these alone keeps the PostHog copy equal to the D1 row.
+ */
+function isSubjectStamped(entry: Pick<AuditLogEntry, 'action'>): boolean {
+  return entry.action === NOTIFICATION_SENT_ACTION || entry.action === PRODUCT_HIDDEN_ACTION;
+}
+
+/**
  * Stamp a listing write's audit entries with its cause product's plan (AECI-1376).
  *
  * The cause product is the one whose license decides search-engine resubmission
@@ -141,7 +158,7 @@ export function sessionProductPlan(
  * BEFORE the entries reach `auditInsert`, which reads the plan when it builds the
  * statement. A `null` cause (a company profile edit, an integration whose owner
  * holds neither endpoint) stamps nothing, and the page falls back to the vendor
- * plan. A `notification.sent` row is about its recipient and is left alone.
+ * plan. A row about another party ({@link isSubjectStamped}) is left alone.
  */
 export function stampCauseProductPlan(
   c: VendorContext,
@@ -151,7 +168,7 @@ export function stampCauseProductPlan(
   if (causeProductId === null) return;
   const plan = sessionProductPlan(c, causeProductId);
   for (const entry of Array.isArray(entries) ? entries : [entries as AuditLogEntry]) {
-    if (entry.action === NOTIFICATION_SENT_ACTION) continue;
+    if (isSubjectStamped(entry)) continue;
     entry.productPlan = plan;
   }
 }
@@ -168,10 +185,11 @@ export function stampCauseProductPlan(
  * product's plan (AECI-1376).
  */
 export function vendorAuditEntry(c: VendorContext, entry: AuditLogEntry): AuditLogEntry {
-  // A `notification.sent` row in a vendor write's batch is ABOUT its recipient,
-  // not the actor: its builder already set `vendorId` to the vendor being told.
-  // Stamping the acting vendor over it would file the notice under the sender.
-  if (entry.action === NOTIFICATION_SENT_ACTION) return entry;
+  // A `notification.sent` row is ABOUT its recipient, and a portal create's
+  // `product.hidden` row is about the hidden company. Each builder already set
+  // `vendorId` to that party. Stamping the acting vendor over it would file the row
+  // under the wrong vendor (AECI-2548 for the hide row's forward).
+  if (isSubjectStamped(entry)) return entry;
   // Stamp the caller's own entry object rather than a copy. `auditInsert` mints
   // the row id onto the object it is handed (AECI-1184), and the post-commit
   // recrawl cause linkage reads that id off the entry the handler still holds.

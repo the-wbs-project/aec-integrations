@@ -80,6 +80,7 @@ import {
   vendors,
 } from '../db/schema';
 import type { Env } from '../env';
+import { stripeCustomerDashboardUrl } from '../lib/stripe-dashboard';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { listVendorAcceptances } from '../lib/agreement-acceptances';
@@ -248,6 +249,7 @@ export function createAdminVendorBillingHandler(
             name: account.name,
             billing_email: account.billingEmail,
             stripe_customer_id: account.stripeCustomerId,
+            stripe_dashboard_url: stripeCustomerDashboardUrl(c.env, account.stripeCustomerId),
             created_at: account.createdAt,
             owner_seats: ownerRows.map((row) => ({
               user_id: row.id,

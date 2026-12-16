@@ -32,10 +32,16 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { D1_ENVS } from '../2026-09-algolia-integration-watermark-reset/args.mjs';
-
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const API_DIR = join(REPO_ROOT, 'apps', 'api');
+
+/** The D1 databases this audit reads, with the wrangler flags for each. Inlined when the
+ *  watermark-reset script it came from moved to `db:algolia-reset-watermark` (AECI-1960). */
+const D1_ENVS = {
+  staging: { db: 'aeci-app-staging', flags: ['--env', 'staging'] },
+  demo: { db: 'aeci-app-demo', flags: ['--env', 'demo'] },
+  production: { db: 'aeci-app-production', flags: ['--env', 'production'] },
+};
 
 /** Must match `indexPrefixForEnv` in `packages/shared/src/algolia.ts`. */
 const INDEX_PREFIX = { staging: 'staging', demo: 'demo', production: 'production' };

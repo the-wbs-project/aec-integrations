@@ -33,8 +33,10 @@ vi.mock('../posthog', async (importOriginal) => ({
 
 import {
   auditLog,
+  listingHides,
   productAudiences,
   productCategories,
+  productDataObjects,
   productExtensions,
   productProposals,
   productTrades,
@@ -43,6 +45,7 @@ import {
   profiles,
   taxonomyAudiences,
   taxonomyCategories,
+  taxonomyDataObjects,
   taxonomyPhases,
   taxonomyTrades,
   vendors,
@@ -50,9 +53,11 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import { syncIndexTargets } from '../lib/algolia-sync';
+import { PRODUCT_HIDDEN_ACTION } from '../lib/listing-hide';
 import { resetAlgoliaWriteGuardWarning } from '../lib/algolia-write-guard';
 import type { AuthzVariables } from '../lib/authz';
 import type { DbFactory } from '../lib/handler-utils';
+import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import { wrappedFactory } from '../test/racing-factory';
@@ -256,6 +261,10 @@ describe('GET /api/vendor/proposals', () => {
     const id = await propose('p:recOpenRoads', FULL);
     const { status, body } = await list();
     expect(status).toBe(200);
+    // AECI-2223: the deprecated 400-character excerpt is gone from the wire, not just stripped
+    // by the schema. The card reads only `description` (AECI-2212).
+    const raw = body as { proposals: { product: Record<string, unknown> }[] };
+    expect(raw.proposals[0]!.product).not.toHaveProperty('description_excerpt');
     const parsed = ListVendorProposalsResponseSchema.parse(body);
     expect(parsed.truncated).toBe(false);
     expect(parsed.proposals).toHaveLength(1);
@@ -264,7 +273,7 @@ describe('GET /api/vendor/proposals', () => {
       id,
       product: {
         name: 'OpenRoads Designer',
-        description_excerpt: 'Civil design for roads.',
+        description: 'Civil design for roads.',
         website: 'https://bentley.example/openroads',
         product_role: 'application',
       },
@@ -295,6 +304,45 @@ describe('GET /api/vendor/proposals', () => {
       { facet: 'usefulness', value: 'no-such-phase', name: null, exists: false },
       { facet: 'extension', value: HOST, name: 'MicroStation', exists: true },
     ]);
+  });
+
+  // AECI-2198: an accept publishes the summary, so the preview carries it whole.
+  it('carries the proposed summary whole in the preview, and null when none was sent', async () => {
+    await propose('p:recOpenRoads', { name: 'OpenRoads', summary: 'Civil design for roads.' });
+    await propose('p:recOther', { name: 'Other Tool' });
+    const parsed = ListVendorProposalsResponseSchema.parse((await list()).body);
+    const byName = new Map(parsed.proposals.map((p) => [p.product.name, p.product]));
+    expect(byName.get('OpenRoads')!.summary).toBe('Civil design for roads.');
+    expect(byName.get('Other Tool')!.summary).toBeNull();
+  });
+
+  // AECI-2212: an accept publishes the whole description, both doc links and the logo, so
+  // the preview carries each one as sent.
+  it('carries the whole description, both doc links and the logo, and null for each one not sent', async () => {
+    const long = `${'Civil design for roads and corridors. '.repeat(30)}The end.\n\nSecond paragraph.`;
+    await propose('p:recOpenRoads', {
+      name: 'OpenRoads',
+      description: long,
+      toolIntegrationsUrl: 'https://bentley.example/openroads/integrations',
+      apiDocsUrl: 'https://bentley.example/openroads/api',
+      logoUrl: 'https://cdn.example/openroads.png',
+    });
+    await propose('p:recOther', { name: 'Other Tool', description: '   ' });
+    const parsed = ListVendorProposalsResponseSchema.parse((await list()).body);
+    const byName = new Map(parsed.proposals.map((p) => [p.product.name, p.product]));
+    expect(long.length).toBeGreaterThan(400);
+    expect(byName.get('OpenRoads')).toMatchObject({
+      description: long,
+      tool_integrations_url: 'https://bentley.example/openroads/integrations',
+      api_docs_url: 'https://bentley.example/openroads/api',
+      logo_url: 'https://cdn.example/openroads.png',
+    });
+    expect(byName.get('Other Tool')).toMatchObject({
+      description: null,
+      tool_integrations_url: null,
+      api_docs_url: null,
+      logo_url: null,
+    });
   });
 
   it('is empty for a vendor with none, and leaves out decided and other vendors’ proposals', async () => {
@@ -392,8 +440,15 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
         (r) => r.hostProductId,
       ),
     ).toEqual([HOST]);
-    expect(await t.db.select().from(taxonomyCategories)).toEqual(termsBefore.categories);
-    expect(await t.db.select().from(taxonomyPhases)).toEqual(termsBefore.phases);
+    // No term minted or edited. Only the stored counts move (AECI-2257), in the batch.
+    const termOnly = <T extends { productCount: number; integrationCount: number }>(rows: T[]) =>
+      rows.map(({ productCount: _p, integrationCount: _i, ...term }) => term);
+    const categoriesAfter = await t.db.select().from(taxonomyCategories);
+    expect(termOnly(categoriesAfter)).toEqual(termOnly(termsBefore.categories));
+    expect(termOnly(await t.db.select().from(taxonomyPhases))).toEqual(
+      termOnly(termsBefore.phases),
+    );
+    expect(categoriesAfter.map((c) => c.productCount)).toEqual([1]);
 
     // The decision.
     expect(await proposalRow(id)).toMatchObject({
@@ -445,6 +500,173 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
     });
   });
 
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.6, §14.17 ruling 4): an accept applies the module
+  // link and the data list with promote's checks, so a proposed module lands linked.
+  it('links a proposed module and writes its data list, dropping what promote would refuse', async () => {
+    const PLATFORM = u(40);
+    await t.db
+      .insert(products)
+      .values({ id: PLATFORM, slug: 'itwin', name: 'iTwin', promotionStatus: 'promoted' });
+    await t.db.insert(taxonomyDataObjects).values([
+      { id: u(41), slug: 'projects', name: 'Projects' },
+      { id: u(42), slug: 'models', name: 'Models', aliases: ['BIM'] },
+    ]);
+    await t.db.insert(productDataObjects).values({ productId: PLATFORM, dataObjectId: u(41) });
+    const id = await propose('p:recModule', {
+      name: 'iTwin Experience',
+      moduleOf: { supabaseId: PLATFORM },
+      dataObjects: ['BIM', 'projects', 'nope'],
+    });
+
+    const preview = (await list()).body.proposals[0].terms.filter(
+      (t: { facet: string }) => t.facet === 'module' || t.facet === 'data_object',
+    );
+    expect(preview).toEqual([
+      { facet: 'module', value: PLATFORM, name: 'iTwin', exists: true },
+      { facet: 'data_object', value: 'BIM', name: 'Models', exists: true },
+      { facet: 'data_object', value: 'projects', name: null, exists: false },
+      { facet: 'data_object', value: 'nope', name: null, exists: false },
+    ]);
+
+    const { status, body } = await accept(id);
+    expect(status).toBe(200);
+    expect(body.dropped).toEqual([
+      { facet: 'data_object', value: 'projects' },
+      { facet: 'data_object', value: 'nope' },
+    ]);
+    const pid = body.product.id as string;
+    expect(
+      await t.db.select().from(productExtensions).where(eq(productExtensions.productId, pid)),
+    ).toEqual([expect.objectContaining({ hostProductId: PLATFORM, kind: 'module' })]);
+    expect(
+      (
+        await t.db.select().from(productDataObjects).where(eq(productDataObjects.productId, pid))
+      ).map((r) => r.dataObjectId),
+    ).toEqual([u(42)]);
+    const [row] = await t.db.select().from(products).where(eq(products.id, pid));
+    expect(row!.dataObjectsEditedAt).not.toBeNull();
+    expect(row!.dataObjectsSource).toBeNull();
+    const actions = (await audits()).filter((a) => a.entityId === pid).map((a) => a.action);
+    expect(actions).toEqual(
+      expect.arrayContaining(['product.module_linked', 'product.data_objects_updated']),
+    );
+    // The platform's page lists the new module (§14.12(c)).
+    const tags = queueSend.mock.calls.flatMap(([m]) => (m as { tags: string[] }).tags);
+    expect(tags).toContain('product:itwin');
+  });
+
+  it('drops a module link to a platform that is itself a module, and the list with it', async () => {
+    const PLATFORM = u(40);
+    const PARENT = u(43);
+    await t.db.insert(products).values([
+      { id: PLATFORM, slug: 'itwin', name: 'iTwin', promotionStatus: 'promoted' },
+      { id: PARENT, slug: 'bentley-infra', name: 'Bentley Infra', promotionStatus: 'promoted' },
+    ]);
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: PLATFORM, hostProductId: PARENT, kind: 'module' });
+    await t.db.insert(taxonomyDataObjects).values({ id: u(42), slug: 'models', name: 'Models' });
+    const id = await propose('p:recNested', {
+      name: 'iTwin Nested',
+      moduleOf: { supabaseId: PLATFORM },
+      dataObjects: ['models'],
+    });
+    const { status, body } = await accept(id);
+    expect(status).toBe(200);
+    expect(body.dropped).toEqual([
+      { facet: 'module', value: PLATFORM },
+      { facet: 'data_object', value: 'models' },
+    ]);
+    const pid = body.product.id as string;
+    expect(
+      await t.db.select().from(productExtensions).where(eq(productExtensions.productId, pid)),
+    ).toEqual([]);
+  });
+
+  it('refuses with 409 when the platform becomes a module between the read and the batch', async () => {
+    const PLATFORM = u(40);
+    const PARENT = u(43);
+    await t.db.insert(products).values([
+      { id: PLATFORM, slug: 'itwin', name: 'iTwin', promotionStatus: 'promoted' },
+      { id: PARENT, slug: 'bentley-infra', name: 'Bentley Infra', promotionStatus: 'promoted' },
+    ]);
+    const id = await propose('p:recRace', {
+      name: 'iTwin Racer',
+      moduleOf: { supabaseId: PLATFORM },
+    });
+    const { status, body } = await accept(id, {
+      factory: raceBeforeDecision(() =>
+        t.db
+          .insert(productExtensions)
+          .values({ productId: PLATFORM, hostProductId: PARENT, kind: 'module' }),
+      ),
+    });
+    expect(status).toBe(409);
+    expect(body).toMatchObject({
+      error: { code: 'MODULE_LINK_REFUSED', details: { reason: 'platform_is_module' } },
+    });
+    expect((await proposalRow(id)).decision).toBeNull();
+  });
+
+  // AECI-2198: the projection carries the summary, and it earns the stamp.
+  it('creates the proposed summary with the description stamp', async () => {
+    const id = await propose('p:recOpenRoads', {
+      name: 'OpenRoads',
+      summary: 'Civil design for roads.',
+    });
+    const { status, body } = await accept(id);
+    expect(status).toBe(200);
+    const [row] = await t.db.select().from(products).where(eq(products.id, body.product.id));
+    expect(row!.summary).toBe('Civil design for roads.');
+    expect(row!.descriptionEditedAt).not.toBeNull();
+  });
+
+  // AECI-2212: the preview and the accept read one normalized product, so a blank value
+  // the card shows no row for is never published either.
+  it('stores a whitespace-only description, website, doc link or logo as null, as the preview shows it', async () => {
+    const id = await propose('p:recOpenRoads', {
+      name: 'OpenRoads',
+      description: '  \n ',
+      website: ' ',
+      toolIntegrationsUrl: '   ',
+      apiDocsUrl: '\t',
+      logoUrl: ' ',
+    });
+    const [preview] = ListVendorProposalsResponseSchema.parse((await list()).body).proposals;
+    expect(preview!.product).toMatchObject({
+      description: null,
+      website: null,
+      tool_integrations_url: null,
+      api_docs_url: null,
+      logo_url: null,
+    });
+    const { status, body } = await accept(id);
+    expect(status).toBe(200);
+    const [row] = await t.db.select().from(products).where(eq(products.id, body.product.id));
+    expect(row).toMatchObject({
+      description: null,
+      website: null,
+      toolIntegrationsUrl: null,
+      apiDocsUrl: null,
+      logoUrl: null,
+    });
+  });
+
+  it('stores the doc links and logo exactly as the preview shows them', async () => {
+    const id = await propose('p:recOpenRoads', {
+      name: 'OpenRoads',
+      toolIntegrationsUrl: 'https://bentley.example/openroads/integrations',
+      apiDocsUrl: 'https://bentley.example/openroads/api',
+      logoUrl: 'https://cdn.example/openroads.png',
+    });
+    const [preview] = ListVendorProposalsResponseSchema.parse((await list()).body).proposals;
+    const { body } = await accept(id);
+    const [row] = await t.db.select().from(products).where(eq(products.id, body.product.id));
+    expect(row!.toolIntegrationsUrl).toBe(preview!.product.tool_integrations_url);
+    expect(row!.apiDocsUrl).toBe(preview!.product.api_docs_url);
+    expect(row!.logoUrl).toBe(preview!.product.logo_url);
+  });
+
   it('suffixes a colliding slug with the first vendor’s slug, as promote does', async () => {
     await t.db.insert(products).values({ id: u(21), slug: 'openroads', name: 'OpenRoads' });
     const id = await propose('p:recOpenRoads', { name: 'OpenRoads' });
@@ -469,6 +691,44 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
     expect(status).toBe(409);
     expect(body.error.code).toBe(ApiErrorCode.VENDOR_NOT_OWNED);
     expect((await proposalRow(id)).decision).toBeNull();
+  });
+
+  it('forwards the product.hidden row under the hidden partner, as stored (AECI-2548)', async () => {
+    const id = await propose('p:recOpenRoads', { name: 'OpenRoads' });
+    const HIDE = u(70);
+    const HIDDEN_AT = '2026-11-01T00:00:00.000Z';
+    await t.db.insert(listingHides).values({
+      id: HIDE,
+      entityType: 'vendor',
+      entityId: PARTNER,
+      kind: 'complaint_under_review',
+      reason: 'A complaint is under review.',
+      receivedAt: '2026-10-31',
+      sourceUrl: 'https://example.test/complaint',
+      setAt: HIDDEN_AT,
+    });
+    await t.db
+      .update(vendors)
+      .set({ hiddenAt: HIDDEN_AT, hiddenHideId: HIDE })
+      .where(eq(vendors.id, PARTNER));
+    vi.mocked(logBatchToPosthog).mockClear();
+
+    const { status } = await accept(id);
+    expect(status).toBe(200);
+
+    const [stored] = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, PRODUCT_HIDDEN_ACTION));
+    expect(stored!.vendorId).toBe(PARTNER);
+    const events = vi.mocked(logBatchToPosthog).mock.calls.flatMap((args) => args[3]);
+    const hidden = events.filter((e) => e.action === PRODUCT_HIDDEN_ACTION);
+    expect(hidden).toEqual([expect.objectContaining({ vendor_id: PARTNER })]);
+    expect(hidden[0]!.vendor_tier).toBeUndefined();
+    // The caller's own rows still carry the caller.
+    expect(events.find((e) => e.action === PROPOSAL_ACCEPTED_ACTION)).toMatchObject({
+      vendor_id: OWNED,
+    });
   });
 
   it('refuses when a linked vendor is gone, rather than create a half-linked product', async () => {

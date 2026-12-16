@@ -8,6 +8,8 @@ import {
 } from '@aeci/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createRequestContext } from './server/request-context';
+
 import { ACCESSIBILITY_STATEMENT_PUBLISHED } from './app/accessibility/accessibility-published';
 import type { LegalUpcomingEntry } from './app/legal/legal-manifest';
 import type { LegalNotice } from './app/legal/legal-notices';
@@ -15,6 +17,7 @@ import {
   DEFAULT_LOCALE,
   LOCALES,
   NOT_FOUND_TTL,
+  RENDER_FAILURE_RETRY_AFTER_S,
   VISITOR_STATE_COOKIES,
   applyCfContextHeaders,
   buildCacheControl,
@@ -25,19 +28,31 @@ import {
   LEGAL_UNCERTAIN_TTL,
   legalPageTtl,
   createApp,
+  neverEdgeCachedApi,
   hasSessionCookie,
   isAdminPath,
   isVendorPath,
   isCacheableRoute,
   isNeverCacheablePath,
   isPreviewPath,
+  isAccountPath,
   isReviewPath,
   stripLocalePrefix,
   stripVisitorStateCookies,
+  TAG_OVERFLOW_TTL,
+  TIER_B_LOG_INTERVAL_MS,
+  rendererNullResponse,
+  resetTierBLogSampling,
+  tagOverflowTtl,
   type Bindings,
   type SsrRenderer,
 } from './server-runtime';
-import { CONTENT_SECURITY_POLICY, PERMISSIONS_POLICY, REFERRER_POLICY } from './server/seo-headers';
+import {
+  CONTENT_SECURITY_POLICY,
+  CROSS_ORIGIN_OPENER_POLICY,
+  PERMISSIONS_POLICY,
+  REFERRER_POLICY,
+} from './server/seo-headers';
 
 // ─── Test fixtures ─────────────────────────────────────────────────────────
 
@@ -118,6 +133,20 @@ function viaGateway(
 
 // ─── Pure helper unit tests ────────────────────────────────────────────────
 
+/**
+ * Runs a test with only `Date` faked to a quiet instant: no legal effective moment and no
+ * notice boundary falls within a day of it. The cacheable branch caps every TTL at the next
+ * real legal moment (`LEGAL_UPCOMING`), so a test that asserts a route's full TTL on the real
+ * clock fails in the window before each moment (AECI-2479).
+ */
+async function onQuietClock<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 14, 12) });
+  try {
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
 describe('LOCALES', () => {
   it('matches angular.json i18n.locales for Phase 1 (en-US only)', () => {
     expect(LOCALES).toEqual([{ locale: 'en-US', prefix: '', dir: 'ltr' }]);
@@ -252,6 +281,8 @@ describe('cacheControlForRoute', () => {
     '/auth/login',
     '/account',
     '/account/settings',
+    // AECI-2218 — My stack is a reader's private list.
+    '/account/stack',
     // AECI-1296 — the onboarding form renders the user's own answers.
     '/welcome',
     // AECI-203 — the admin surface is non-cacheable (fail-closed classifier).
@@ -386,6 +417,21 @@ describe('capTtlAtLegalNoticeBoundary (AECI-1592)', () => {
   it('leaves the TTL alone with no notices', () => {
     expect(capTtlAtLegalNoticeBoundary(STATIC_TTL, opens, [])).toBe(STATIC_TTL);
   });
+
+  // AECI-1870: the in-force notice opens at 00:00 UTC of its day and closes 14 days on.
+  it('caps at both boundaries of an in-force notice', () => {
+    const inForce: LegalNotice = {
+      kind: 'in-force',
+      effectiveDate: '2027-01-15',
+      effectiveDateLabel: 'January 15, 2027',
+      documents: [{ slug: 'terms', version: '1.2' }],
+    };
+    const start = Date.UTC(2027, 0, 15);
+    const end = Date.UTC(2027, 0, 29);
+    expect(capTtlAtLegalNoticeBoundary(STATIC_TTL, start - 10 * MINUTE, [inForce]).edge).toBe(600);
+    expect(capTtlAtLegalNoticeBoundary(STATIC_TTL, end - 10 * MINUTE, [inForce]).edge).toBe(600);
+    expect(capTtlAtLegalNoticeBoundary(STATIC_TTL, end, [inForce])).toBe(STATIC_TTL);
+  });
 });
 
 // AECI-1689: an upcoming version becomes current at 12:00 UTC of its day, with no
@@ -460,6 +506,11 @@ describe('legal effective-moment TTL (AECI-1689)', () => {
       edge: 60,
       browser: 0,
     });
+    // AECI-2237: the `/legal` index shows the version in force too.
+    expect(legalPageTtl(STATIC_TTL, '/legal', moment, true, [entry], [])).toEqual({
+      edge: 60,
+      browser: 0,
+    });
   });
 
   it("today's data: the /legal/* TTL is the route's", () => {
@@ -485,16 +536,17 @@ describe('legal effective-moment TTL (AECI-1689)', () => {
     expect(res.headers.get('Vary')).toBe('Accept-Language');
   });
 
-  it('the cacheable branch keeps the 24 h TTL on a legal page that read fine', async () => {
-    const { binding } = recordingApiBinding();
-    const app = createApp({ ssrRenderer: fixedRenderer(htmlResponse('<html></html>')) });
-    const res = await app.fetch(
-      new Request('https://www.aecintegrations.com/legal/vendor-terms'),
-      binding as unknown as Bindings,
-      fakeExecutionContext(),
-    );
-    expect(res.headers.get('Cache-Control')).toBe('public, max-age=3600, s-maxage=86400');
-  });
+  it('the cacheable branch keeps the 24 h TTL on a legal page that read fine', () =>
+    onQuietClock(async () => {
+      const { binding } = recordingApiBinding();
+      const app = createApp({ ssrRenderer: fixedRenderer(htmlResponse('<html></html>')) });
+      const res = await app.fetch(
+        new Request('https://www.aecintegrations.com/legal/vendor-terms'),
+        binding as unknown as Bindings,
+        fakeExecutionContext(),
+      );
+      expect(res.headers.get('Cache-Control')).toBe('public, max-age=3600, s-maxage=86400');
+    }));
 });
 
 describe('buildCacheControl', () => {
@@ -869,45 +921,46 @@ describe('createApp cookie-stripping on cacheable routes (AC: §9.1a)', () => {
     expect(seen).toContain('sb-access-token=abc');
   });
 
-  it('sets Cache-Control + the SEO/security header set on the cacheable branch (AECI-89)', async () => {
-    const { binding } = recordingApiBinding();
-    const app = createApp({
-      ssrRenderer: fixedRenderer(
-        new Response('<html>home</html>', {
-          status: 200,
-          headers: {
-            'content-type': 'text/html',
-            vary: 'Cookie', // upstream tries to set a forbidden Vary — middleware must strip it
-          },
-        }),
-      ),
-    });
+  it('sets Cache-Control + the SEO/security header set on the cacheable branch (AECI-89)', () =>
+    onQuietClock(async () => {
+      const { binding } = recordingApiBinding();
+      const app = createApp({
+        ssrRenderer: fixedRenderer(
+          new Response('<html>home</html>', {
+            status: 200,
+            headers: {
+              'content-type': 'text/html',
+              vary: 'Cookie', // upstream tries to set a forbidden Vary — middleware must strip it
+            },
+          }),
+        ),
+      });
 
-    const res = await app.fetch(
-      new Request('https://www.aecintegrations.com/'),
-      binding as unknown as Bindings,
-      fakeExecutionContext(),
-    );
+      const res = await app.fetch(
+        new Request('https://www.aecintegrations.com/'),
+        binding as unknown as Bindings,
+        fakeExecutionContext(),
+      );
 
-    expect(res.status).toBe(200);
-    // WC-3 (AECI-317) — home is an index-class route, so the TTL opts into the
-    // `stale-while-revalidate` / `stale-if-error` resilience directives.
-    expect(res.headers.get('cache-control')).toBe(
-      'public, max-age=300, s-maxage=900, stale-while-revalidate=60, stale-if-error=86400',
-    );
+      expect(res.status).toBe(200);
+      // WC-3 (AECI-317) — home is an index-class route, so the TTL opts into the
+      // `stale-while-revalidate` / `stale-if-error` resilience directives.
+      expect(res.headers.get('cache-control')).toBe(
+        'public, max-age=300, s-maxage=900, stale-while-revalidate=60, stale-if-error=86400',
+      );
 
-    // AC #1: the three headers are present on a representative cacheable route.
-    const vary = res.headers.get('vary') ?? '';
-    expect(vary).toBe('Accept-Language');
-    expect(res.headers.get('link')).toContain('</sitemap.xml>; rel=sitemap');
-    expect(res.headers.get('content-security-policy')).toContain(
-      "script-src 'self' 'unsafe-inline'",
-    );
+      // AC #1: the three headers are present on a representative cacheable route.
+      const vary = res.headers.get('vary') ?? '';
+      expect(vary).toBe('Accept-Language');
+      expect(res.headers.get('link')).toContain('</sitemap.xml>; rel=sitemap');
+      expect(res.headers.get('content-security-policy')).toContain(
+        "script-src 'self' 'unsafe-inline'",
+      );
 
-    // AC #2: the forbidden Vary values are never emitted (delete-then-set).
-    expect(vary).not.toMatch(/cookie/i);
-    expect(vary).not.toMatch(/user-agent/i);
-  });
+      // AC #2: the forbidden Vary values are never emitted (delete-then-set).
+      expect(vary).not.toMatch(/cookie/i);
+      expect(vary).not.toMatch(/user-agent/i);
+    }));
 });
 
 describe('createApp Cache-Tag header (AECI-56, CACHE_STRATEGY.md §2–3)', () => {
@@ -1415,6 +1468,115 @@ describe('createApp /preview/* public-tier gate', () => {
   });
 });
 
+describe('/api/* passthrough is never stored by the SSR cache (AECI-2259)', () => {
+  it('turns a public, tagged API read into private, no-store with no Cache-Tag', async () => {
+    const { binding, calls } = recordingApiBinding(
+      new Response('{"slug":"revit"}', {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'Cache-Control': 'public, max-age=0, s-maxage=300',
+          'Cache-Tag': 'route:api-cache,product:revit',
+        },
+      }),
+    );
+    const app = createApp({ ssrRenderer: fixedRenderer(new Response('unused')) });
+    const res = await app.fetch(
+      new Request(
+        'https://www.aecintegrations.com/api/products/revit/integrations/x?context_version=2024',
+        {
+          headers: { cookie: 'sb-x=1' },
+        },
+      ),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(res.headers.get('cache-tag')).toBeNull();
+    expect(await res.text()).toBe('{"slug":"revit"}');
+    // The passthrough still forwards the request untouched, cookies included.
+    expect(calls[0]!.headers.get('cookie')).toBe('sb-x=1');
+  });
+
+  it('leaves an ordinary private API response alone', async () => {
+    const original = new Response('{}', { headers: { 'Cache-Control': 'private, no-store' } });
+    expect(neverEdgeCachedApi(original)).toBe(original);
+  });
+});
+
+describe('failed navigation answers 503, never a cached 404 (AECI-2254)', () => {
+  /**
+   * What `server.ts` does when a resolver rethrows an API 5xx: Angular returns `null`,
+   * `provideNavigationFailureFlag` has set the flag, and `rendererNullResponse` maps it.
+   */
+  const failingRenderer: SsrRenderer = async (_req, ctx) => {
+    ctx.navigationFailed = true;
+    return rendererNullResponse(ctx);
+  };
+
+  it('rendererNullResponse: a miss stays a plain 404', () => {
+    const res = rendererNullResponse(createRequestContext({} as never));
+    expect(res.status).toBe(404);
+    expect(res.headers.get('retry-after')).toBeNull();
+  });
+
+  it('rendererNullResponse: a failed navigation is a no-store 503 with Retry-After', () => {
+    const ctx = createRequestContext({} as never);
+    ctx.navigationFailed = true;
+    const res = rendererNullResponse(ctx);
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe(String(RENDER_FAILURE_RETRY_AFTER_S));
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  for (const path of [
+    '/categories',
+    '/vendors/adp',
+    '/products/acculynx',
+    '/this-route-does-not-exist',
+  ]) {
+    it(`API 500 on ${path} → 503, no-store, no Cache-Tag`, async () => {
+      const { binding } = recordingApiBinding();
+      const app = createApp({ ssrRenderer: failingRenderer });
+      const res = await app.fetch(
+        new Request(`https://www.aecintegrations.com${path}`),
+        binding as unknown as Bindings,
+        fakeExecutionContext(),
+      );
+      expect(res.status).toBe(503);
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+      expect(res.headers.get('cache-tag')).toBeNull();
+      expect(res.headers.get('retry-after')).toBe(String(RENDER_FAILURE_RETRY_AFTER_S));
+      expect(res.headers.get('content-security-policy')).not.toBeNull();
+    });
+  }
+
+  it('a 5xx render cannot make itself cacheable through RESPONSE_INIT headers', async () => {
+    const { binding } = recordingApiBinding();
+    const app = createApp({
+      ssrRenderer: fixedRenderer(
+        new Response('<html>boom</html>', {
+          status: 500,
+          headers: {
+            'Content-Type': 'text/html',
+            'Cache-Control': 'public, s-maxage=3600',
+            'Cache-Tag': 'product:acculynx',
+          },
+        }),
+      ),
+    });
+    const res = await app.fetch(
+      new Request('https://www.aecintegrations.com/products/acculynx'),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(500);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(res.headers.get('cache-tag')).toBeNull();
+  });
+});
+
 describe('createApp 404 handling (AC: §9.1b, not the pinned-404 trap)', () => {
   it('returns HTTP 404 with NOT_FOUND_TTL + route:404 tag for unknown (non-cacheable) routes', async () => {
     // AECI-62 — the global `**` wildcard route is non-cacheable per the
@@ -1464,6 +1626,10 @@ describe('createApp 404 handling (AC: §9.1b, not the pinned-404 trap)', () => {
     ['/account/missing', false],
     ['/auth/missing', false],
     ['/search', false],
+    // AECI-1848 — the email token pages.
+    ['/unsubscribe', false],
+    ['/claims/confirm', false],
+    ['/notifications/mute', false],
   ])('keeps a 404 on %s private and untagged (AECI-1442)', async (path, needsSession) => {
     const { binding } = recordingApiBinding();
     const app = createApp({
@@ -1489,6 +1655,7 @@ describe('createApp security headers on every SSR render (AECI-1478)', () => {
     expect(res.headers.get('content-security-policy')).toBe(CONTENT_SECURITY_POLICY);
     expect(res.headers.get('referrer-policy')).toBe(REFERRER_POLICY);
     expect(res.headers.get('permissions-policy')).toBe(PERMISSIONS_POLICY);
+    expect(res.headers.get('cross-origin-opener-policy')).toBe(CROSS_ORIGIN_OPENER_POLICY);
   }
 
   it('stamps them on a cacheable 200', async () => {
@@ -1544,6 +1711,29 @@ describe('createApp security headers on every SSR render (AECI-1478)', () => {
   });
 });
 
+// AECI-1848 review — the skip link keeps the whole query on a render the edge will not store,
+// so the runtime must say which branch it rendered on.
+describe('request context edgeCacheable (AECI-1848)', () => {
+  it.each([
+    ['/contact?topic=add-product', false],
+    ['/products/acme', true],
+  ])('%s renders with edgeCacheable %s', async (path, expected) => {
+    const { binding } = recordingApiBinding();
+    let seen: boolean | undefined;
+    const renderer: SsrRenderer = async (_req, ctx) => {
+      seen = ctx.edgeCacheable;
+      return htmlResponse('<p>ok</p>');
+    };
+    const app = createApp({ ssrRenderer: renderer });
+    await app.fetch(
+      new Request(`https://www.aecintegrations.com${path}`),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(seen).toBe(expected);
+  });
+});
+
 describe('isNeverCacheablePath (AECI-1442)', () => {
   it.each([
     '/auth',
@@ -1557,6 +1747,13 @@ describe('isNeverCacheablePath (AECI-1442)', () => {
     '/vendor/acme',
     '/search',
     '/search/x',
+    '/unsubscribe',
+    '/unsubscribe/x',
+    '/claims/confirm',
+    '/claims/confirm/x',
+    '/claims/offer',
+    '/notifications/mute',
+    '/notifications/mute/x',
   ])('is true for %s', (path) => {
     expect(isNeverCacheablePath(path)).toBe(true);
   });
@@ -1571,6 +1768,12 @@ describe('isNeverCacheablePath (AECI-1442)', () => {
     '/authors',
     '/accounts',
     '/searching',
+    '/unsubscribed',
+    '/claims',
+    '/claims/confirmation',
+    '/claims/offers',
+    '/notifications',
+    '/notifications/muted',
     '/this-route-does-not-exist',
   ])('is false for %s', (path) => {
     expect(isNeverCacheablePath(path)).toBe(false);
@@ -2547,13 +2750,92 @@ describe('CF context forwarding for page-views (AECI-177)', () => {
     const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
 
     const original = new Request('https://www.aecintegrations.com/api/health', {
-      headers: { 'x-aeci-cf-country': 'SPOOF' },
+      headers: { 'x-aeci-locale': 'en-US' },
     });
     await app.fetch(original, binding as unknown as Bindings, fakeExecutionContext());
 
-    // The passthrough hands the raw request straight to the binding.
+    // With no trusted header to drop, the passthrough hands the raw request
+    // straight to the binding.
     expect(calls).toHaveLength(1);
     expect(calls[0]).toBe(original);
+  });
+
+  // AECI-2376 — the API routes on the percent-decoded path, so the strip cannot
+  // depend on the raw path matching a known route.
+  it('replaces a forged writer stamp on a percent-encoded POST /api/page%2Dviews', async () => {
+    const { binding, calls } = recordingApiBinding(new Response(null, { status: 204 }));
+    const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
+
+    await app.fetch(
+      new Request('https://www.aecintegrations.com/api/page%2Dviews', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-aeci-writer': 'ssr-arrival',
+          'x-aeci-cf-country': 'SPOOF',
+          'x-aeci-client-ip': '203.0.113.9',
+          'x-aeci-cf-raw': 'Zm9yZ2Vk',
+        },
+        body: JSON.stringify({ route: '/products/procore' }),
+      }),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+
+    expect(calls).toHaveLength(1);
+    const forwarded = calls[0]!;
+    expect(forwarded.headers.get('x-aeci-writer')).toBe('browser-spa');
+    expect(forwarded.headers.get('x-aeci-cf-country')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-client-ip')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-cf-raw')).toBeNull();
+  });
+
+  it('strips forged lead-capture geo on a percent-encoded POST /api/%73ubscribe', async () => {
+    const { binding, calls } = recordingApiBinding(new Response(null, { status: 204 }));
+    const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
+
+    await app.fetch(
+      new Request('https://www.aecintegrations.com/api/%73ubscribe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-aeci-cf-city': 'Forged City' },
+        body: JSON.stringify({ email: 'a@example.com' }),
+      }),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers.get('x-aeci-cf-city')).toBeNull();
+  });
+
+  it('strips every trusted header from an ordinary /api/* passthrough', async () => {
+    const { binding, calls } = recordingApiBinding();
+    const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
+
+    await app.fetch(
+      new Request('https://www.aecintegrations.com/api/health', {
+        headers: {
+          'x-aeci-cf-country': 'SPOOF',
+          'x-aeci-writer': 'ssr-arrival',
+          'x-aeci-eyeball-url': 'https://evil.example/',
+          'x-aeci-cf-not-yet-named': '1',
+          'x-aeci-locale': 'en-US',
+          cookie: 'sb-session=abc',
+        },
+      }),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+
+    expect(calls).toHaveLength(1);
+    const forwarded = calls[0]!;
+    expect(forwarded.headers.get('x-aeci-cf-country')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-writer')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-eyeball-url')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-cf-not-yet-named')).toBeNull();
+    // A client hint and the session cookie are not trusted headers, so they travel.
+    expect(forwarded.headers.get('x-aeci-locale')).toBe('en-US');
+    expect(forwarded.headers.get('cookie')).toBe('sb-session=abc');
   });
 });
 
@@ -2906,6 +3188,116 @@ describe('createApp review-route auth gate (AECI-200)', () => {
     expect(res.headers.get('location')).toBe(
       `/auth/login?return=${encodeURIComponent('/account?utm_source=email')}`,
     );
+  });
+
+  // AECI-2218: My stack is private. A logged-out visitor never reaches its render.
+  it('bounces a logged-out /account/stack to login, no-store (AECI-2218)', async () => {
+    const { binding } = recordingApiBinding();
+    const app = createApp({
+      ssrRenderer: fixedRenderer(new Response('SSR shouldn’t run for a logged-out visitor')),
+    });
+    const req = new Request('https://www.aecintegrations.com/account/stack', {
+      headers: { cookie: 'theme=dark' },
+    });
+    const env = { ...binding, MY_STACK_ENABLED: 'true' } as unknown as Bindings;
+    const res = await app.fetch(req, env, fakeExecutionContext());
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/auth/login?return=%2Faccount%2Fstack');
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  it('matches /account and /account/stack only (AECI-2218)', () => {
+    expect(isAccountPath('/account', true)).toBe(true);
+    expect(isAccountPath('/account/', true)).toBe(true);
+    expect(isAccountPath('/account/stack', true)).toBe(true);
+    expect(isAccountPath('/account/stack/', true)).toBe(true);
+    expect(isAccountPath('/account/stacks', true)).toBe(false);
+    expect(isAccountPath('/account/stack/x', true)).toBe(false);
+  });
+
+  // AECI-2474: with the switch off, `/account/stack` is not a route, like `/account/nope`.
+  it('matches /account but not /account/stack while My stack is off (AECI-2474)', () => {
+    expect(isAccountPath('/account', false)).toBe(true);
+    expect(isAccountPath('/account/', false)).toBe(true);
+    expect(isAccountPath('/account/stack', false)).toBe(false);
+    expect(isAccountPath('/account/stack/', false)).toBe(false);
+  });
+
+  // AECI-2474: with `MY_STACK_ENABLED` off on the SSR Worker, `/account/stack` must be
+  // indistinguishable from `/account/nope`, signed in or out (`MY_STACK_SPEC.md` §1).
+  describe('/account/stack and the My stack switch (AECI-2474)', () => {
+    /** Stands in for Angular: `**` renders the not-found page unless the stack route matches. */
+    function switchAwareRenderer(seen: boolean[]): SsrRenderer {
+      return async (req, ctx) => {
+        seen.push(ctx.myStackEnabled);
+        const { pathname } = new URL(req.url);
+        if (pathname === '/account/stack' && ctx.myStackEnabled) {
+          return htmlResponse('<html><head><title>My stack</title></head><body></body></html>');
+        }
+        return htmlResponse(
+          '<html><head><title>Not found · AEC Integrations</title></head><body></body></html>',
+          404,
+        );
+      };
+    }
+
+    async function get(path: string, env: Record<string, unknown>, cookie: string) {
+      const seen: boolean[] = [];
+      const { binding } = recordingApiBinding();
+      const app = createApp({ ssrRenderer: switchAwareRenderer(seen) });
+      const req = new Request(`https://www.aecintegrations.com${path}`, { headers: { cookie } });
+      const res = await app.fetch(
+        req,
+        { ...binding, ...env } as unknown as Bindings,
+        fakeExecutionContext(),
+      );
+      return { res, body: await res.text(), seen };
+    }
+
+    const OFF_TIERS = [{}, { MY_STACK_ENABLED: 'false' }, { MY_STACK_ENABLED: 'TRUE' }];
+    const VISITORS = [
+      { who: 'signed out', cookie: 'theme=dark' },
+      { who: 'signed in', cookie: 'sb-proj-auth-token=session' },
+    ];
+
+    it.each(OFF_TIERS.flatMap((env) => VISITORS.map((v) => ({ env, ...v }))))(
+      '$who, env $env: /account/stack answers exactly as /account/nope',
+      async ({ env, cookie }) => {
+        const stack = await get('/account/stack', env, cookie);
+        const nope = await get('/account/nope', env, cookie);
+
+        expect(stack.res.status).toBe(404);
+        expect(stack.res.status).toBe(nope.res.status);
+        expect(stack.body).toBe(nope.body);
+        expect(stack.body).not.toContain('My stack');
+        expect(stack.res.headers.get('location')).toBeNull();
+        expect(stack.res.headers.get('set-cookie')).toBeNull();
+        expect([...stack.res.headers.entries()]).toEqual([...nope.res.headers.entries()]);
+        // The render was told the switch is off, so Angular's route cannot match.
+        expect(stack.seen).toEqual([false]);
+      },
+    );
+
+    it('tells the render the switch is on when it is, and keeps the sign-in bounce', async () => {
+      const signedIn = await get(
+        '/account/stack',
+        { MY_STACK_ENABLED: 'true' },
+        'sb-proj-auth-token=session',
+      );
+      expect(signedIn.seen).toEqual([true]);
+      expect(signedIn.res.status).toBe(200);
+
+      const signedOut = await get('/account/stack', { MY_STACK_ENABLED: 'true' }, 'theme=dark');
+      expect(signedOut.res.status).toBe(303);
+      expect(signedOut.seen).toEqual([]);
+    });
+
+    it('tells a cacheable render the switch too, so a browse page can leave out the host', async () => {
+      const off = await get('/products', { MY_STACK_ENABLED: 'false' }, 'theme=dark');
+      const on = await get('/products', { MY_STACK_ENABLED: 'true' }, 'theme=dark');
+      expect(off.seen).toEqual([false]);
+      expect(on.seen).toEqual([true]);
+    });
   });
 
   it('bounces a logged-out /welcome to login with the whole URL as return (AECI-1296)', async () => {
@@ -3434,5 +3826,218 @@ describe('privacy signal on the page-view writes (AECI-1386)', () => {
     expect(h.get('sec-gpc')).toBe('1');
     expect(h.get(PAGE_VIEW_CF_HEADERS.country)).toBe('US');
     expect(h.get(PAGE_VIEW_WRITER_HEADER)).toBe('browser-spa');
+  });
+});
+
+// ─── AECI-2025: a page never fails on its Cache-Tag list ───────────────────
+
+describe('createApp Cache-Tag overflow tiers (AECI-2025)', () => {
+  let fetchSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 202 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    resetTierBLogSampling();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function envWithTelemetry(): Bindings {
+    const { binding } = recordingApiBinding();
+    return {
+      ...binding,
+      POSTHOG_PROJECT_KEY: 'phc_test_token',
+      ENV: 'staging',
+    } as unknown as Bindings;
+  }
+
+  function truncatedMetricPosts(): number {
+    return fetchSpy.mock.calls.filter(
+      (call) =>
+        String(call[0]).endsWith('/i/v1/metrics') &&
+        String(call[1]!.body).includes('aeci.cache.tags.truncated'),
+    ).length;
+  }
+
+  const uuid = (i: number): string => `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`;
+
+  /** A product page pushing `n` partner rows of four embedded entities each. */
+  function partnerRenderer(n: number): SsrRenderer {
+    return async (_req, ctx) => {
+      ctx.embedded.push({ type: 'vendor', slug: 'procore-technologies', lead: true });
+      for (let i = 0; i < n; i++) {
+        const pad = String(i).padStart(4, '0');
+        ctx.embedded.push({ type: 'integration', id: uuid(i) });
+        ctx.embedded.push({ type: 'integration', id: uuid(100_000 + i) });
+        ctx.embedded.push({ type: 'product', slug: `partner-product-number-${pad}` });
+        ctx.embedded.push({ type: 'vendor', slug: `partner-vendor-${pad}` });
+      }
+      return new Response('<html>product</html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
+    };
+  }
+
+  async function get(renderer: SsrRenderer): Promise<Response> {
+    const app = createApp({ ssrRenderer: renderer });
+    return app.fetch(
+      new Request('https://www.aecintegrations.com/products/procore'),
+      envWithTelemetry(),
+      fakeExecutionContext(),
+    );
+  }
+
+  function truncatedLogs(): string[] {
+    return fetchSpy.mock.calls
+      .filter((call) => String(call[0]).endsWith('/i/v1/logs'))
+      .map((call) => String(call[1]!.body))
+      .filter((body) => body.includes('aeci.cache.tags.truncated'));
+  }
+
+  it('Tier A: a 400-partner page returns 200, cached for 60 s with a cut tag list', async () => {
+    const res = await get(partnerRenderer(400));
+    expect(res.status).toBe(200);
+    const tag = res.headers.get('Cache-Tag')!;
+    expect(tag.length).toBeLessThanOrEqual(16_384);
+    expect(tag.split(',').length).toBeLessThanOrEqual(1_000);
+    expect(tag).toContain('product:partner-product-number-0399');
+    expect(res.headers.get('Cache-Control')).toBe(
+      'public, max-age=0, s-maxage=60, stale-while-revalidate=60, stale-if-error=86400',
+    );
+    expect(res.headers.get('Vary')).toBe('Accept-Language');
+    expect(await res.text()).toBe('<html>product</html>');
+
+    const metric = otlpMetric(fetchSpy, 'aeci.cache.tags.truncated');
+    expect(metric?.type).toBe(1);
+    expect(metric!.tags).toEqual(
+      expect.arrayContaining(['route_class:detail', 'reason:degraded_ttl']),
+    );
+    const logs = truncatedLogs();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('degraded_ttl');
+    expect(logs[0]).toContain('/products/procore');
+    expect(logs[0]).toContain('integration:800');
+  });
+
+  it('Tier B: a 600-partner page returns 200 and is not edge-cached', async () => {
+    const res = await get(partnerRenderer(600));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(res.headers.get('Cache-Tag')).toBeNull();
+    // Still a public page: the SEO and security header set is on it.
+    expect(res.headers.get('Vary')).toBe('Accept-Language');
+    expect(res.headers.get('Content-Security-Policy')).toBe(CONTENT_SECURITY_POLICY);
+    expect(await res.text()).toBe('<html>product</html>');
+
+    const metric = otlpMetric(fetchSpy, 'aeci.cache.tags.truncated');
+    expect(metric!.tags).toEqual(
+      expect.arrayContaining(['route_class:detail', 'reason:uncacheable_product_tags_dropped']),
+    );
+    expect(truncatedLogs()[0]).toContain('uncacheable_product_tags_dropped');
+  });
+
+  it('Tier B: counts every render but logs a path once per interval', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 10, 24, 12));
+    for (let i = 0; i < 3; i++) await get(partnerRenderer(600));
+    expect(truncatedMetricPosts()).toBe(3);
+    expect(truncatedLogs()).toHaveLength(1);
+
+    now.mockReturnValue(Date.UTC(2026, 10, 24, 12) + TIER_B_LOG_INTERVAL_MS);
+    await get(partnerRenderer(600));
+    expect(truncatedMetricPosts()).toBe(4);
+    const logs = truncatedLogs();
+    expect(logs).toHaveLength(2);
+    // The second line says how many renders the sample skipped.
+    expect(logs[1]).toContain('skipped_since_last_log');
+    expect(logs[1]).toMatch(/skipped_since_last_log[^0-9]*2/);
+  });
+
+  it('Tier A logs every render', async () => {
+    await get(partnerRenderer(400));
+    await get(partnerRenderer(400));
+    expect(truncatedLogs()).toHaveLength(2);
+  });
+
+  it('a normal page keeps the 15-minute TTL and its full tag list, and logs nothing', () =>
+    onQuietClock(async () => {
+      const res = await get(partnerRenderer(20));
+      expect(res.headers.get('Cache-Control')).toBe(
+        'public, max-age=0, s-maxage=900, stale-while-revalidate=60, stale-if-error=86400',
+      );
+      expect(res.headers.get('Cache-Tag')!.split(',')).toHaveLength(2 + 1 + 20 * 4);
+      expect(otlpMetric(fetchSpy, 'aeci.cache.tags.truncated')).toBeUndefined();
+      expect(truncatedLogs()).toEqual([]);
+    }));
+});
+
+describe('tagOverflowTtl (AECI-2025)', () => {
+  it('caps the edge at 60 s, the browser at 0, and stale-while-revalidate at 60 s', () => {
+    expect(TAG_OVERFLOW_TTL).toEqual({ edge: 60, browser: 0 });
+    expect(
+      tagOverflowTtl({ edge: 900, browser: 300, staleWhileRevalidate: 120, staleIfError: 86_400 }),
+    ).toEqual({ edge: 60, browser: 0, staleWhileRevalidate: 60, staleIfError: 86_400 });
+  });
+
+  it('keeps a shorter TTL, and adds no stale-while-revalidate a route did not have', () => {
+    expect(tagOverflowTtl({ edge: 30, browser: 0 })).toEqual({ edge: 30, browser: 0 });
+  });
+
+  // The runtime applies `tagOverflowTtl` to what `legalPageTtl` returns. Whichever is
+  // smaller wins, in both directions.
+  describe('composed after legalPageTtl', () => {
+    const DETAIL_TTL = { edge: 900, browser: 0, staleWhileRevalidate: 60, staleIfError: 86_400 };
+    const entry: LegalUpcomingEntry = {
+      slug: 'vendor-terms',
+      version: '1.4',
+      effectiveOn: '2027-03-31',
+    };
+    const moment = Date.UTC(2027, 2, 31, 12);
+
+    it('the legal cap wins when the moment is under 60 s away', () => {
+      const legal = legalPageTtl(
+        DETAIL_TTL,
+        '/products/procore',
+        moment - 30_000,
+        false,
+        [entry],
+        [],
+      );
+      expect(legal.edge).toBe(30);
+      expect(tagOverflowTtl(legal)).toEqual({ ...DETAIL_TTL, edge: 30, browser: 0 });
+    });
+
+    it('the overflow TTL wins when the moment is further away', () => {
+      const legal = legalPageTtl(
+        DETAIL_TTL,
+        '/products/procore',
+        moment - 600_000,
+        false,
+        [entry],
+        [],
+      );
+      expect(legal.edge).toBe(600);
+      expect(tagOverflowTtl(legal)).toEqual({ ...DETAIL_TTL, edge: 60, browser: 0 });
+    });
+
+    it('an uncertain legal page with a cut tag list leaves on a minute, through the app', async () => {
+      const { binding } = recordingApiBinding();
+      const renderer: SsrRenderer = async (_req, ctx) => {
+        ctx.legalStateUncertain = true;
+        for (let i = 0; i < 1_200; i++) ctx.embedded.push({ type: 'integration', id: `i-${i}` });
+        return htmlResponse('<html>legal</html>');
+      };
+      const res = await createApp({ ssrRenderer: renderer }).fetch(
+        new Request('https://www.aecintegrations.com/legal/vendor-terms'),
+        binding as unknown as Bindings,
+        fakeExecutionContext(),
+      );
+      // The static legal route has no stale-while-revalidate, and the cap adds none.
+      expect(res.headers.get('Cache-Control')).toBe('public, max-age=0, s-maxage=60');
+      expect(res.headers.get('Cache-Tag')!.split(',').length).toBeLessThanOrEqual(1_000);
+    });
   });
 });

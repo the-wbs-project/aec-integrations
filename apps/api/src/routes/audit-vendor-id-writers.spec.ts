@@ -44,10 +44,14 @@ const STAMPED_DOWNSTREAM: Record<string, string> = {
     '`sealed()` stamps every row with `p.vendorId` and its plan before the inserts are built',
   'lib/integration-contests.ts':
     'reroute rows are stamped by their callers: `admin-licenses.ts` (the last-license revoke), `admin-contests.ts`, `sealed()` in `vendor-handback.ts`, and `vendorAuditEntry` on the vendor routes',
+  'lib/sync-service-pair-contests.ts':
+    'the AECI-2558 reroute rows are stamped by their callers: `admin-contests.ts` (owner change) and `sealed()` in `vendor-handback.ts` (return to AECi)',
   'lib/integration-claims.ts':
     'claim rows are written only by vendor routes, through `vendorAuditEntry`',
   'lib/integration-owner-writes.ts':
     'owner-write rows are written only by vendor routes, through `vendorAuditEntry`',
+  'lib/integration-move-write.ts':
+    "every non-ledger row passes through the caller's `stampEntry` in `buildMoveBatch`: `vendorAuditEntry` on the vendor route (AECI-2448), the admin stamp on the AECi move (AECI-2452)",
   'lib/integration-create.ts':
     'create rows are written only by `vendor-integration-create.ts`, through `vendorAuditEntry`',
   'routes/admin-contests.ts':
@@ -272,14 +276,15 @@ describe('every audit row about a vendor names the vendor (AECI-1192)', () => {
 
   it('resolves an action map built from another map (NAME: OTHER.key)', () => {
     // `REVIEW_RESPONSE_DECISION_ACTIONS` aliases `REVIEW_RESPONSE_ACTIONS.*`. If this
-    // fails, the admin reply-decision writer has dropped out of rule 2 again.
+    // fails, the admin reply-decision writer has dropped out of rule 2 again. The writer
+    // is the shared builder since AECI-1949 (manual reject and the ban both use it).
     expect(vendorActionsIn('REVIEW_RESPONSE_DECISION_ACTIONS[payload.decision]').sort()).toEqual([
       'review_response.approved',
       'review_response.rejected',
       'review_response.removed',
     ]);
     expect(
-      vendorActionWriters().some((w) => w.path === 'routes/admin-review-responses.ts' && w.stamped),
+      vendorActionWriters().some((w) => w.path === 'lib/review-moderation.ts' && w.stamped),
     ).toBe(true);
   });
 

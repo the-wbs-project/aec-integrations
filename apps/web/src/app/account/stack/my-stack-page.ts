@@ -1,0 +1,822 @@
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  linkedSignal,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { Meta, Title } from '@angular/platform-browser';
+import { RouterLink } from '@angular/router';
+import {
+  BrnDialog,
+  BrnDialogClose,
+  BrnDialogContent,
+  BrnDialogDescription,
+  BrnDialogTitle,
+  BrnDialogTrigger,
+} from '@spartan-ng/brain/dialog';
+
+import {
+  ApiErrorCode,
+  STACK_MAX_GROUPS,
+  STACK_MAX_ITEMS,
+  type MyStackResponse,
+  type StackGroup,
+  type StackItem,
+} from '@aeci/shared';
+import { compareText } from '@aeci/shared/text-sort';
+
+import { Analytics, type StackEditChange } from '../../analytics/analytics';
+import { ADD_PRODUCT_TOPIC } from '../../contact/contact-topics';
+import { NotFound } from '../../not-found/not-found';
+import { AecSelect, type AecSelectOption } from '../../shared/aec-select/aec-select';
+import { AecBreadcrumb, type BreadcrumbItem } from '../../shared/breadcrumb/breadcrumb';
+import { AecButton } from '../../shared/button/button';
+import { AecCard } from '../../shared/card/card';
+import { EmptyState } from '../../shared/empty-state/empty-state';
+import { FIELD_ERROR_CLASS, FIELD_LABEL_CLASS } from '../../shared/form-field/form-field-classes';
+import { AecIcon } from '../../shared/icon/icon';
+import {
+  ProductCombobox,
+  type ProductComboboxItem,
+  type ProductComboboxSearch,
+} from '../../shared/product-combobox/product-combobox';
+import { RowActionsMenu, type RowAction } from '../../shared/row-actions-menu/row-actions-menu';
+import { AccountApi } from '../account-api';
+import { MyStackStore, isStackLimit } from './my-stack-store';
+import { StackGroupForm } from './stack-group-form';
+import { StackItemRow, stackRowId } from './stack-item-row';
+import { STACK_PRIVACY_FRAGMENT, StackNotice } from './stack-notice';
+import { StackPageMatches } from './stack-page-matches';
+import { StackTotalsControl } from './stack-totals-control';
+
+/** The list shows the "Filter your list" box from this many products (§6, phase 2). */
+export const STACK_FILTER_FROM = 15;
+
+/** What the inline undo line can put back. */
+type Undo =
+  | { readonly kind: 'item'; readonly item: StackItem }
+  | { readonly kind: 'group'; readonly group: StackGroup; readonly index: number };
+
+/** One line in a group: a saved product, or the undo line where a removed one was. */
+type Row =
+  | { readonly kind: 'item'; readonly item: StackItem }
+  | { readonly kind: 'undo'; readonly item: StackItem };
+
+/**
+ * One block of the list. `group` is a saved group. `ungrouped` holds the products in no
+ * group and has a heading only once a group exists (`loose` is the same block with no
+ * heading). `group-undo` is the undo line where a deleted empty group was.
+ */
+interface Section {
+  readonly key: string;
+  readonly kind: 'group' | 'ungrouped' | 'loose' | 'group-undo';
+  readonly group: StackGroup | null;
+  readonly rows: readonly Row[];
+  /** Products saved in the block, whatever the filter shows. */
+  readonly count: number;
+  /** Products the filter shows in the block. The same as `count` with no filter. */
+  readonly shown: number;
+}
+
+const GROUP_ACTION = {
+  rename: 'rename',
+  up: 'up',
+  down: 'down',
+  delete: 'delete',
+} as const;
+
+/**
+ * `/account/stack` (AECI-2218, rebuilt by AECI-2507 to the mock-ups signed off on
+ * 2026-12-10, `docs/design/mockups/my-stack-2026-12/` screens 3a to 3i and 4,
+ * `docs/MY_STACK_SPEC.md` §6 "The stack page"): the reader's own My stack.
+ *
+ * ── LAYOUT ──────────────────────────────────────────────────────────────────
+ * The title and a one-line lead. The add box, full width. The list, with a sidebar
+ * holding the privacy card (the totals control) and the downloads. "Delete my stack" is a
+ * quiet link at the foot of the page. An empty stack shows `aec-empty-state` in place of
+ * the list, and the add box takes focus.
+ *
+ * ── PRIVATE, NEVER CACHED ─────────────────────────────────────────────────
+ * The SSR Worker sends a signed-out visitor to sign in (`isAccountPath`), and every
+ * `/account/*` path is never cacheable (`isNeverCacheablePath`). The server paints the
+ * loading shell only. The list loads in `afterNextRender`, from the browser, through
+ * `MyStackStore` (§4.5). When the API answers `404` because `MY_STACK_ENABLED` is off,
+ * the page shows the site's "not found" page, so the feature looks absent.
+ *
+ * ── FEEDBACK AND UNDO ──────────────────────────────────────────────────────
+ * Every save shows a visible status as well as the polite live region. A removed product
+ * turns into "Removed Revit. Undo" in place, and an empty group that was deleted turns
+ * into the same line. The line clears on the next action or when the reader leaves.
+ * Undo saves the product again, into the same group. A group that holds products asks
+ * first (mock-up 3g). A move says "Moved to Field tools." on the moved row, and focus
+ * follows the row (ruling R4).
+ *
+ * ── WORDS AND PRIVACY ───────────────────────────────────────────────────────
+ * Group wording never suggests an office, a location or a deal (§5). Analytics get the
+ * change kind and counts only (§4.4): no product id, no label, no match set.
+ *
+ * ── ACCESSIBILITY ─────────────────────────────────────────────────────────
+ * One polite live region announces each change. Each row and each group has one actions
+ * menu (`RowActionsMenu`). Reordering is "Move up" and "Move down", so it needs no drag.
+ * Focus lands on what the action produced: the undo button, the moved row, the group's
+ * menu. Both confirmations are title-first Spartan dialogs (`DESIGN.md` "Dialogs").
+ */
+@Component({
+  selector: 'aec-my-stack-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    AecBreadcrumb,
+    AecButton,
+    AecCard,
+    AecIcon,
+    AecSelect,
+    BrnDialog,
+    BrnDialogClose,
+    BrnDialogContent,
+    BrnDialogDescription,
+    BrnDialogTitle,
+    BrnDialogTrigger,
+    EmptyState,
+    NgTemplateOutlet,
+    NotFound,
+    ProductCombobox,
+    RouterLink,
+    RowActionsMenu,
+    StackGroupForm,
+    StackItemRow,
+    StackNotice,
+    StackTotalsControl,
+  ],
+  providers: [StackPageMatches],
+  templateUrl: './my-stack-page.html',
+})
+export class MyStackPage {
+  protected readonly store = inject(MyStackStore);
+  protected readonly matches = inject(StackPageMatches);
+  private readonly api = inject(AccountApi);
+  private readonly analytics = inject(Analytics);
+  private readonly doc = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
+  private readonly titleSvc = inject(Title);
+  private readonly metaSvc = inject(Meta);
+
+  protected readonly maxItems = STACK_MAX_ITEMS;
+  protected readonly filterFrom = STACK_FILTER_FROM;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  protected readonly errorClass = FIELD_ERROR_CLASS;
+  protected readonly privacyFragment = STACK_PRIVACY_FRAGMENT;
+  protected readonly addProductTopic = ADD_PRODUCT_TOPIC;
+  protected readonly linkClass =
+    'text-(--accent-primary) underline underline-offset-2 hover:text-(--accent-primary-hover)';
+
+  protected readonly crumbs: readonly BreadcrumbItem[] = [
+    { label: $localize`:@@myStack.crumb.account:Your account`, link: '/account' },
+    { label: $localize`:@@myStack.crumb.stack:My stack` },
+  ];
+
+  protected readonly csvUrl = this.api.stackExportUrl('csv');
+  protected readonly jsonUrl = this.api.stackExportUrl('json');
+
+  private readonly combobox = viewChild(ProductCombobox);
+  private readonly groupDeleteDialog = viewChild<BrnDialog>('groupDeleteDialog');
+
+  /** The first read has not settled. */
+  protected readonly loading = computed(() => {
+    const a = this.store.availability();
+    return a === 'unknown' || a === 'loading';
+  });
+
+  /** The page's one polite live region. */
+  protected readonly announcement = signal('');
+
+  protected readonly loadStatus = computed(() => {
+    if (this.loading()) return $localize`:@@myStack.loadStatus.loading:Loading your stack…`;
+    if (this.store.availability() === 'ready') {
+      return $localize`:@@myStack.loadStatus.loaded:Your stack has loaded.`;
+    }
+    return '';
+  });
+
+  protected readonly itemCount = computed(() => this.store.items().length);
+  protected readonly groupCount = computed(() => this.store.groups().length);
+  protected readonly full = computed(() => this.itemCount() >= STACK_MAX_ITEMS);
+  protected readonly groupsFull = computed(() => this.groupCount() >= STACK_MAX_GROUPS);
+  /** Nothing saved at all: the empty state shows, and the delete link hides. */
+  protected readonly empty = computed(() => this.itemCount() === 0 && this.groupCount() === 0);
+
+  // ─── Transient feedback ──────────────────────────────────────────────────
+  /** The inline undo line, or `null`. Cleared by the next action. */
+  protected readonly undo = signal<Undo | null>(null);
+  /** The row that just moved, and where to. Cleared by the next action. */
+  protected readonly moved = signal<{ itemId: string; label: string } | null>(null);
+  /** The visible status line under the list header: saving, saved, or a failure. */
+  protected readonly listStatus = signal('');
+  protected readonly editError = signal('');
+  /** One write at a time on the list, so two edits never race. */
+  protected readonly busy = signal(false);
+
+  // ─── Add a product ───────────────────────────────────────────────────────
+  protected readonly addGroupChoice = signal<string | null>(null);
+  /** The add box's group, or `null` for Ungrouped. Falls back once a group is deleted. */
+  protected readonly addGroupId = computed(() => {
+    const id = this.addGroupChoice();
+    return id !== null && this.store.groups().some((g) => g.id === id) ? id : null;
+  });
+  protected readonly adding = signal(false);
+  protected readonly addError = signal('');
+  /** The visible line under the add box after a save. */
+  protected readonly addStatus = signal('');
+  /** The query whose search found nothing, for the "Ask us to list it" line. */
+  protected readonly noMatchQuery = signal('');
+  protected readonly search: ProductComboboxSearch = (query) => this.api.searchProducts(query);
+  /** Saved products show in the results as "In your stack" and cannot be added again. */
+  protected readonly savedIds = computed(() => [...this.store.savedProductIds()]);
+
+  /** "Ungrouped", then each group, for the add box's picker. */
+  protected readonly groupOptions = computed<AecSelectOption[]>(() => [
+    { value: null, label: this.ungroupedLabel },
+    ...this.store.groups().map((g) => ({ value: g.id, label: g.label })),
+  ]);
+
+  // ─── Groups ──────────────────────────────────────────────────────────────
+  protected readonly newGroupOpen = signal(false);
+  protected readonly newGroupError = signal('');
+  /** The group whose header is the rename form, or `null`. */
+  protected readonly renamingId = signal<string | null>(null);
+  protected readonly renameError = signal('');
+  /** The group the delete dialog asks about. */
+  protected readonly pendingGroupDelete = signal<StackGroup | null>(null);
+  private readonly newGroupForm = viewChild<StackGroupForm>('newGroupForm');
+  private readonly renameForm = viewChild<StackGroupForm>('renameForm');
+
+  // ─── Filter your list (phase 2) ──────────────────────────────────────────
+  protected readonly showFilter = computed(() => this.itemCount() >= STACK_FILTER_FROM);
+  /**
+   * The box's text. It clears whenever the box hides or shows again (AECI-2476), so a
+   * list that drops below {@link STACK_FILTER_FROM} and grows back never filters by
+   * text the reader can no longer see.
+   */
+  protected readonly filter = linkedSignal({ source: this.showFilter, computation: () => '' });
+  private readonly activeFilter = computed(() =>
+    this.showFilter() ? this.filter().trim().toLocaleLowerCase() : '',
+  );
+  /** True while the box filters the list: each group header reads "2 of 4 products". */
+  protected readonly filtering = computed(() => this.activeFilter() !== '');
+
+  // ─── Delete the whole list ───────────────────────────────────────────────
+  protected readonly deleting = signal(false);
+  protected readonly deleteFailed = signal(false);
+  protected readonly groupDeleting = signal(false);
+  protected readonly groupDeleteFailed = signal(false);
+
+  protected readonly ungroupedLabel = $localize`:@@myStack.group.ungrouped:Ungrouped`;
+
+  /** The list's blocks, in order, with the undo line where the removed thing was. */
+  protected readonly sections = computed<Section[]>(() => {
+    const items = this.store.items();
+    const groups = this.store.groups();
+    const undo = this.undo();
+    const needle = this.activeFilter();
+    const known = new Set(groups.map((g) => g.id));
+    const shown = (item: StackItem) =>
+      needle === '' ||
+      item.product.name.toLocaleLowerCase().includes(needle) ||
+      (item.product.vendor_name ?? '').toLocaleLowerCase().includes(needle);
+
+    const rowsFor = (groupId: string | null): { rows: Row[]; count: number; shown: number } => {
+      const own = items.filter((i) => i.group_id === groupId);
+      const rows: Row[] = own.filter(shown).map((item) => ({ kind: 'item', item }));
+      const shownCount = rows.length;
+      if (undo?.kind === 'item') {
+        const home =
+          undo.item.group_id !== null && known.has(undo.item.group_id) ? undo.item.group_id : null;
+        if (home === groupId) {
+          const at = rows.findIndex(
+            (r) => compareText(r.item.product.name, undo.item.product.name) > 0,
+          );
+          rows.splice(at < 0 ? rows.length : at, 0, { kind: 'undo', item: undo.item });
+        }
+      }
+      return { rows, count: own.length, shown: shownCount };
+    };
+
+    const out: Section[] = groups.map((group) => ({
+      key: group.id,
+      kind: 'group',
+      group,
+      ...rowsFor(group.id),
+    }));
+    if (undo?.kind === 'group') {
+      out.splice(Math.min(undo.index, out.length), 0, {
+        key: `undo-${undo.group.id}`,
+        kind: 'group-undo',
+        group: undo.group,
+        rows: [],
+        count: 0,
+        shown: 0,
+      });
+    }
+    const loose = rowsFor(null);
+    if (loose.rows.length > 0) {
+      out.push({
+        key: 'ungrouped',
+        kind: groups.length > 0 ? 'ungrouped' : 'loose',
+        group: null,
+        ...loose,
+      });
+    }
+    // The filter hides a group with nothing to show. Without one, every group shows,
+    // an empty group included.
+    return needle === '' ? out : out.filter((s) => s.kind === 'group-undo' || s.rows.length > 0);
+  });
+
+  /** The filter is on and nothing on the list matches it. */
+  protected readonly filterMissed = computed(
+    () => this.activeFilter() !== '' && this.sections().every((s) => s.rows.length === 0),
+  );
+
+  constructor() {
+    this.titleSvc.setTitle($localize`:@@myStack.metaTitle:My stack · AEC Integrations`);
+    // A private, per-reader page. Never indexed.
+    this.metaSvc.updateTag({ name: 'robots', content: 'noindex' });
+    // Browser only. A fresh read on every visit: another tab may have changed it.
+    afterNextRender(() => {
+      void this.store.load(true).then(() => {
+        // An empty stack: the add box is the call to action (mock-up 3a).
+        if (this.store.availability() === 'ready' && this.empty()) {
+          this.focusAfterRender('stack-add-product');
+        }
+      });
+    });
+  }
+
+  protected retry(): void {
+    void this.store.load(true);
+  }
+
+  // ─── Add ─────────────────────────────────────────────────────────────────
+
+  protected onQueryChange(query: string): void {
+    if (query !== this.noMatchQuery()) this.noMatchQuery.set('');
+  }
+
+  protected async onPicked(product: ProductComboboxItem): Promise<void> {
+    if (this.adding()) return;
+    this.clearTransient();
+    this.adding.set(true);
+    this.addError.set('');
+    this.addStatus.set($localize`:@@myStack.status.saving:Saving…`);
+    const groupId = this.addGroupId();
+    const outcome = await this.store.save(product.id, 'stack_page', groupId);
+    this.adding.set(false);
+    switch (outcome) {
+      case 'added': {
+        const text =
+          groupId === null
+            ? $localize`:@@myStack.add.done:Added ${product.name}:NAME: to your stack.`
+            : $localize`:@@myStack.add.doneGroup:Added ${product.name}:NAME: to ${this.groupLabel(groupId)}:GROUP:.`;
+        this.addStatus.set(text);
+        this.announce(text);
+        break;
+      }
+      case 'limit':
+        this.addStatus.set('');
+        this.addError.set(
+          $localize`:@@myStack.add.limit:Your stack holds ${STACK_MAX_ITEMS}:MAX: products, the most it can. Remove one to add another.`,
+        );
+        break;
+      case 'off':
+        this.addStatus.set('');
+        break;
+      default:
+        this.addStatus.set('');
+        this.addError.set($localize`:@@myStack.add.failed:Could not add that product. Try again.`);
+    }
+    // Focus stays in the box, so the reader adds the next one (mock-up 3h).
+    this.combobox()?.focus();
+  }
+
+  /**
+   * Enter on a result marked "In your stack" (AECI-2476). Nothing is added,
+   * so the line under the box says why, in place of any earlier "Added …".
+   */
+  protected onSavedPicked(): void {
+    if (this.adding()) return;
+    this.clearTransient();
+    const text = $localize`:@@myStack.add.already:Already in your stack.`;
+    this.addStatus.set(text);
+    this.announce(text);
+  }
+
+  // ─── Items ───────────────────────────────────────────────────────────────
+
+  protected async moveItem(item: StackItem, groupId: string | null): Promise<void> {
+    if (groupId === item.group_id) return;
+    this.clearTransient();
+    const ok = await this.edit('item_moved', () => this.api.moveStackItem(item.id, groupId));
+    if (!ok) return;
+    this.listStatus.set('');
+    const label = this.groupLabel(groupId);
+    // When the target already held the product, the API drops the moved row: the one
+    // left is the target's.
+    const landed =
+      this.store.items().find((i) => i.product.id === item.product.id && i.group_id === groupId) ??
+      null;
+    if (landed) {
+      this.moved.set({ itemId: landed.id, label });
+      this.focusAfterRender(stackRowId(landed.id));
+    }
+    this.announce(
+      $localize`:@@myStack.item.movedLive:Moved ${item.product.name}:NAME: to ${label}:GROUP:.`,
+    );
+  }
+
+  protected async removeItem(item: StackItem): Promise<void> {
+    this.clearTransient();
+    const ok = await this.edit('item_removed', () => this.api.removeStackItem(item.id));
+    if (!ok) return;
+    this.listStatus.set('');
+    this.undo.set({ kind: 'item', item });
+    this.announce(
+      $localize`:@@myStack.item.removedLive:Removed ${item.product.name}:NAME: from your stack. Undo is where it was.`,
+    );
+    this.focusAfterRender('stack-undo');
+  }
+
+  // ─── Undo ────────────────────────────────────────────────────────────────
+
+  protected async undoLast(): Promise<void> {
+    const undo = this.undo();
+    if (!undo || this.busy()) return;
+    if (undo.kind === 'item') await this.undoRemove(undo.item);
+    else await this.undoGroupDelete(undo.group, undo.index);
+  }
+
+  /** Save the product again, into its group if that group is still there. */
+  private async undoRemove(item: StackItem): Promise<void> {
+    const groupId =
+      item.group_id !== null && this.store.groups().some((g) => g.id === item.group_id)
+        ? item.group_id
+        : null;
+    this.busy.set(true);
+    this.editError.set('');
+    this.listStatus.set($localize`:@@myStack.status.saving:Saving…`);
+    const outcome = await this.store.save(item.product.id, 'stack_page', groupId);
+    this.busy.set(false);
+    if (outcome !== 'added') {
+      this.listStatus.set('');
+      if (outcome !== 'off') this.editError.set(this.saveFailedText());
+      return;
+    }
+    this.undo.set(null);
+    const text = $localize`:@@myStack.item.restored:${item.product.name}:NAME: is back in your stack.`;
+    this.listStatus.set(text);
+    this.announce(text);
+    const back = this.store
+      .items()
+      .find((i) => i.product.id === item.product.id && i.group_id === groupId);
+    if (back) this.focusAfterRender(stackRowId(back.id));
+  }
+
+  /** Add the group again under its name, then put it back in its place. */
+  private async undoGroupDelete(group: StackGroup, index: number): Promise<void> {
+    const ok = await this.edit('group_created', () => this.api.createStackGroup(group.label));
+    if (!ok) return;
+    // The group is back. A second press would only meet the duplicate refusal.
+    this.undo.set(null);
+    const groups = this.store.groups();
+    const added = groups.find((g) => g.label === group.label) ?? groups.at(-1) ?? null;
+    if (added && index < groups.length - 1) {
+      const ids = groups.map((g) => g.id).filter((id) => id !== added.id);
+      ids.splice(index, 0, added.id);
+      await this.edit('groups_reordered', () => this.api.reorderStackGroups(ids));
+    }
+    this.undo.set(null);
+    const text = $localize`:@@myStack.group.restored:The group ${group.label}:LABEL: is back.`;
+    this.listStatus.set(text);
+    this.announce(text);
+    if (added) this.focusAfterRender(this.groupActionsId(added.id));
+  }
+
+  // ─── Groups ──────────────────────────────────────────────────────────────
+
+  protected toggleNewGroup(): void {
+    if (this.newGroupOpen()) {
+      this.closeNewGroup();
+      return;
+    }
+    this.clearTransient();
+    this.renamingId.set(null);
+    this.newGroupError.set('');
+    this.newGroupOpen.set(true);
+  }
+
+  protected closeNewGroup(): void {
+    this.newGroupOpen.set(false);
+    this.newGroupError.set('');
+    this.focusAfterRender('stack-new-group-button');
+  }
+
+  protected async createGroup(label: string): Promise<void> {
+    if (this.busy()) return;
+    this.newGroupError.set('');
+    this.busy.set(true);
+    this.listStatus.set($localize`:@@myStack.status.saving:Saving…`);
+    try {
+      await this.store.write(() => this.api.createStackGroup(label));
+      this.analytics.stackEdited({ change: 'group_created', ...this.store.counts() });
+      this.newGroupOpen.set(false);
+      const text = $localize`:@@myStack.group.created:Added the group ${label}:LABEL:.`;
+      this.listStatus.set(text);
+      this.announce(text);
+      const created = this.store.groups().at(-1);
+      this.focusAfterRender(created ? this.groupActionsId(created.id) : 'stack-new-group-button');
+    } catch (err) {
+      this.listStatus.set('');
+      this.newGroupError.set(
+        isDuplicate(err)
+          ? this.duplicateText(label)
+          : isStackLimit(err)
+            ? $localize`:@@myStack.group.limit:You can have up to ${STACK_MAX_GROUPS}:MAX: groups.`
+            : $localize`:@@myStack.group.createFailed:Could not add the group. Try again.`,
+      );
+      this.newGroupForm()?.focus();
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Each group header's menu, by group id. The first has no Move up, the last no
+   *  Move down. */
+  protected readonly groupActions = computed(() => {
+    const groups = this.store.groups();
+    return new Map(
+      groups.map((group, i): [string, RowAction[]] => {
+        const actions: RowAction[] = [
+          { id: GROUP_ACTION.rename, label: $localize`:@@myStack.group.rename:Rename` },
+        ];
+        if (i > 0) {
+          actions.push({ id: GROUP_ACTION.up, label: $localize`:@@myStack.group.up:Move up` });
+        }
+        if (i < groups.length - 1) {
+          actions.push({
+            id: GROUP_ACTION.down,
+            label: $localize`:@@myStack.group.down:Move down`,
+          });
+        }
+        actions.push({
+          id: GROUP_ACTION.delete,
+          label: $localize`:@@myStack.group.delete:Delete group`,
+          destructive: true,
+          divided: true,
+        });
+        return [group.id, actions];
+      }),
+    );
+  });
+
+  protected groupActionsLabel(group: StackGroup): string {
+    return $localize`:@@myStack.group.actions:Actions for the ${group.label}:LABEL: group`;
+  }
+
+  protected groupActionsId(groupId: string): string {
+    return `stack-group-actions-${groupId}`;
+  }
+
+  /** Runs inside the menu item's click, so the delete dialog may open from here. */
+  protected onGroupAction(group: StackGroup, id: string): void {
+    switch (id) {
+      case GROUP_ACTION.rename:
+        this.clearTransient();
+        this.newGroupOpen.set(false);
+        this.renameError.set('');
+        this.renamingId.set(group.id);
+        break;
+      case GROUP_ACTION.up:
+        void this.moveGroup(group, -1);
+        break;
+      case GROUP_ACTION.down:
+        void this.moveGroup(group, 1);
+        break;
+      case GROUP_ACTION.delete:
+        this.askDeleteGroup(group);
+        break;
+    }
+  }
+
+  protected cancelRename(group: StackGroup): void {
+    this.renamingId.set(null);
+    this.renameError.set('');
+    this.focusAfterRender(this.groupActionsId(group.id));
+  }
+
+  protected async saveRename(group: StackGroup, label: string): Promise<void> {
+    if (this.busy()) return;
+    this.renameError.set('');
+    this.busy.set(true);
+    this.listStatus.set($localize`:@@myStack.status.saving:Saving…`);
+    try {
+      await this.store.write(() => this.api.renameStackGroup(group.id, label));
+      this.analytics.stackEdited({ change: 'group_renamed', ...this.store.counts() });
+      this.renamingId.set(null);
+      const text = $localize`:@@myStack.group.renamed:Renamed the group to ${label}:LABEL:.`;
+      this.listStatus.set(text);
+      this.announce(text);
+      this.focusAfterRender(this.groupActionsId(group.id));
+    } catch (err) {
+      this.listStatus.set('');
+      this.renameError.set(isDuplicate(err) ? this.duplicateText(label) : this.saveFailedText());
+      this.renameForm()?.focus();
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Move a group one place up (`-1`) or down (`1`). Focus stays on its menu button. */
+  protected async moveGroup(group: StackGroup, step: -1 | 1): Promise<void> {
+    this.clearTransient();
+    const ids = this.store.groups().map((g) => g.id);
+    const from = ids.indexOf(group.id);
+    const to = from + step;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    [ids[from], ids[to]] = [ids[to]!, ids[from]!];
+    const ok = await this.edit('groups_reordered', () => this.api.reorderStackGroups(ids));
+    if (!ok) return;
+    const text = $localize`:@@myStack.group.moved:Moved ${group.label}:LABEL: to position ${to + 1}:POSITION: of ${ids.length}:TOTAL:.`;
+    this.listStatus.set(text);
+    this.announce(text);
+    this.focusAfterRender(this.groupActionsId(group.id));
+  }
+
+  /** An empty group goes at once, with undo. One that holds products asks first. */
+  private askDeleteGroup(group: StackGroup): void {
+    if (this.groupItemCount(group.id) === 0) {
+      void this.deleteEmptyGroup(group);
+      return;
+    }
+    this.clearTransient();
+    this.groupDeleteFailed.set(false);
+    this.pendingGroupDelete.set(group);
+    this.groupDeleteDialog()?.open();
+  }
+
+  private async deleteEmptyGroup(group: StackGroup): Promise<void> {
+    this.clearTransient();
+    const index = this.store.groups().findIndex((g) => g.id === group.id);
+    const ok = await this.edit('group_deleted', () => this.api.deleteStackGroup(group.id));
+    if (!ok) return;
+    this.listStatus.set('');
+    this.undo.set({ kind: 'group', group, index });
+    this.announce(
+      $localize`:@@myStack.group.deletedEmptyLive:Deleted the group ${group.label}:LABEL:. Undo is where it was.`,
+    );
+    this.focusAfterRender('stack-undo');
+  }
+
+  protected async onConfirmGroupDelete(dialog: BrnDialog): Promise<void> {
+    const group = this.pendingGroupDelete();
+    if (!group || this.groupDeleting()) return;
+    this.groupDeleting.set(true);
+    this.groupDeleteFailed.set(false);
+    const count = this.groupItemCount(group.id);
+    const ok = await this.edit('group_deleted', () => this.api.deleteStackGroup(group.id));
+    this.groupDeleting.set(false);
+    if (!ok) {
+      this.editError.set('');
+      this.groupDeleteFailed.set(true);
+      return;
+    }
+    dialog.close();
+    this.pendingGroupDelete.set(null);
+    const text =
+      count === 1
+        ? $localize`:@@myStack.group.deletedOne:Deleted the group ${group.label}:LABEL:. Its product is now in Ungrouped.`
+        : $localize`:@@myStack.group.deletedMany:Deleted the group ${group.label}:LABEL:. Its ${count}:COUNT: products are now in Ungrouped.`;
+    this.listStatus.set(text);
+    this.announce(text);
+    this.focusListHeading();
+  }
+
+  // ─── Download and delete ─────────────────────────────────────────────────
+
+  protected onDownload(format: 'json' | 'csv'): void {
+    this.analytics.stackDownloaded({ format, ...this.store.counts() });
+  }
+
+  protected onOpenDeleteStack(): void {
+    this.clearTransient();
+    this.deleteFailed.set(false);
+  }
+
+  protected async onConfirmDelete(dialog: BrnDialog): Promise<void> {
+    if (this.deleting()) return;
+    this.deleting.set(true);
+    this.deleteFailed.set(false);
+    const deleted = this.store.counts();
+    try {
+      await this.store.write(() => this.api.deleteStack());
+      this.analytics.stackDeleted(deleted);
+      dialog.close();
+      this.clearTransient();
+      this.listStatus.set('');
+      this.announce($localize`:@@myStack.delete.done:Your stack is deleted.`);
+      this.focusAfterRender('stack-add-product');
+    } catch {
+      this.deleteFailed.set(true);
+    } finally {
+      this.deleting.set(false);
+    }
+  }
+
+  // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  protected groupLabel(groupId: string | null): string {
+    if (groupId === null) return this.ungroupedLabel;
+    return this.store.groups().find((g) => g.id === groupId)?.label ?? '';
+  }
+
+  protected groupItemCount(groupId: string): number {
+    return this.store.items().filter((i) => i.group_id === groupId).length;
+  }
+
+  protected movedLabel(itemId: string): string | null {
+    const moved = this.moved();
+    return moved?.itemId === itemId ? moved.label : null;
+  }
+
+  protected worksWith(productId: string): number | null {
+    return this.matches.others()?.get(productId) ?? null;
+  }
+
+  protected inputValue(event: Event): string {
+    return (event.target as HTMLInputElement).value;
+  }
+
+  /** The undo line, the moved mark and the last status last until the next action (§6). */
+  private clearTransient(): void {
+    this.undo.set(null);
+    this.moved.set(null);
+    this.listStatus.set('');
+    this.editError.set('');
+    this.addError.set('');
+    this.addStatus.set('');
+  }
+
+  /** Run one list edit. Analytics get the change kind and the counts after it. */
+  private async edit(
+    change: StackEditChange,
+    call: () => Promise<MyStackResponse>,
+  ): Promise<boolean> {
+    if (this.busy()) return false;
+    this.busy.set(true);
+    this.editError.set('');
+    this.listStatus.set($localize`:@@myStack.status.saving:Saving…`);
+    try {
+      await this.store.write(call);
+      this.analytics.stackEdited({ change, ...this.store.counts() });
+      return true;
+    } catch {
+      this.listStatus.set('');
+      if (this.store.availability() !== 'off') this.editError.set(this.saveFailedText());
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private saveFailedText(): string {
+    return $localize`:@@myStack.edit.failed:Could not save that change. Try again.`;
+  }
+
+  private duplicateText(label: string): string {
+    const taken = this.store.groups().find((g) => compareText(g.label, label.trim()) === 0);
+    return $localize`:@@myStack.group.duplicate:You already have a group called ${taken?.label ?? label}:LABEL:.`;
+  }
+
+  private announce(text: string): void {
+    this.announcement.set(text);
+  }
+
+  private focusListHeading(): void {
+    this.focusAfterRender('stack-list-heading');
+  }
+
+  /** Focus an element once the change that renders it has painted. */
+  private focusAfterRender(id: string): void {
+    afterNextRender(() => this.doc.getElementById(id)?.focus(), { injector: this.injector });
+  }
+}
+
+/** The API's `409 STACK_GROUP_DUPLICATE` (`API_CONTRACTS.md` §4). */
+function isDuplicate(err: unknown): boolean {
+  if (!(err instanceof HttpErrorResponse) || err.status !== 409) return false;
+  const body = err.error as { error?: { code?: unknown } } | null;
+  return body?.error?.code === ApiErrorCode.STACK_GROUP_DUPLICATE;
+}

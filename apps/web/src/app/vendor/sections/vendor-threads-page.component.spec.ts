@@ -35,6 +35,7 @@ function item(n: number, over: Partial<VendorThreadListItem> = {}): VendorThread
     last_activity_at: '2026-10-20T10:00:00.000Z',
     closed_at: null,
     closed_reason: null,
+    closed_cause: null,
     help_requested_at: null,
     ...over,
   };

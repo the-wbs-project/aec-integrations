@@ -14,6 +14,7 @@
  * test target (`@angular/localize/init` comes in with the build's polyfills).
  * Vitest's node environment has no such global.
  */
+import { STACK_AUDIT_ACTIONS } from '@aeci/shared';
 import { describe, expect, it } from 'vitest';
 
 import { describeAuditAction, isKnownAuditAction } from './audit-action-labels';
@@ -32,6 +33,10 @@ const EMITTED_ACTIONS = [
   'product.created',
   'product.updated',
   'product.extension_created',
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.6): promote, proposal accept and the admin link route.
+  'product.module_linked',
+  'product.module_unlinked',
+  'product.data_objects_updated',
   'integration.created',
   'integration.updated',
   // AECI-1008. `declined` is templated (`integration.contest.${status}`) in both
@@ -150,6 +155,9 @@ const EMITTED_ACTIONS = [
   'license.expiry_stamp_reconciled',
   // AECI-1356, lib/entitlement-expiry.ts.
   'license.expiry_warned',
+  // AECI-2216 (routes/my-stack.ts): read from the one list, so a new stack action
+  // without a label fails here.
+  ...Object.values(STACK_AUDIT_ACTIONS),
 ] as const;
 
 describe('describeAuditAction', () => {

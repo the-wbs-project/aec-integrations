@@ -1,6 +1,15 @@
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, LOCALE_ID, afterNextRender, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  Injector,
+  LOCALE_ID,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import type {
@@ -9,39 +18,85 @@ import type {
   LicenseReleaseRequestStatus,
 } from '@aeci/shared';
 
+import { AecButton } from '../../shared/button/button';
+import { Chip } from '../../shared/chip/chip';
 import { AdminSummaryStore } from '../admin-summary.store';
+import {
+  CONSOLE_CAPTION_CLASS,
+  CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
+  CONSOLE_TABLE,
+} from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
+import { AdminDisclosureButton } from '../console/disclosure-button';
+import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
+import { QUEUE_BODY_CLASS, QUEUE_DETAIL_GRID_CLASS } from '../reviews/queue-classes';
 import { formatTermDate } from '../../shared/term-date/format-term-date';
 import { AdminRequestsApi } from './admin-requests-api';
+import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
+import {
+  RequestDecision,
+  type RequestDecisionChoice,
+  type RequestDecisionOption,
+} from './request-decision';
+import { RequestDecisionPanel } from './request-decision-panel';
+import { RequestStatusTabs, type RequestTab, type SectionTab } from './request-status-tabs';
 
 /** One request covers the backlog. The API caps `perPage` at 100. */
 const PAGE_SIZE = 100;
 
-/** The decision form open on one row. */
+/** The two decisions on an open row. */
 type Decision = 'approve' | 'decline';
 
-/** What the API's refusal means for the open form. */
+/** What the API's refusal means for the open panel. */
 type Refusal = 'decided' | 'license_moved' | 'failed';
+
+/** Each tab's API status (AECI-1950: Approved is Accepted). */
+const TAB_STATUS: Record<SectionTab, LicenseReleaseRequestStatus> = {
+  open: 'open',
+  accepted: 'approved',
+  declined: 'declined',
+};
 
 /**
  * Early-unassign requests (AECI-1373, `docs/ADMIN_PANEL_SPEC.md` §5.17 and
- * `VENDOR_SIGNUP_PROCESS.md` decision 11): the fourth section of `/admin/requests`. An
+ * `VENDOR_SIGNUP_PROCESS.md` decision 11): the third section of `/admin/requests`. An
  * owner seat asked AECi to take a license off its product before renewal.
  *
- * Each open row has two decisions, each behind one inline form on that row.
+ * Each open row has two decisions, through the page's one decision pattern
+ * (`RequestDecision`, AECI-1950, §5.17a), each in the section's one dialog (AECI-2483).
  * **Approve** confirms what it does: the license comes off the product now and goes
- * back to the vendor's pool, still live, with its term dates unchanged, and the product
- * is on Free until a license is assigned to it. **Decline** takes a required reason,
- * which the vendor is shown.
+ * back to the vendor's pool, still live, with its term dates unchanged, and the
+ * product is on Free until a license is assigned to it. **Decline** takes a required
+ * reason, which the vendor is shown. A decided row stays in the list with its outcome
+ * chip and outcome line. The dialog closes first, then the row changes and focus
+ * moves to that line, because the openers it had are gone.
  *
- * `409 RELEASE_REQUEST_NOT_OPEN` (another admin decided it first) announces "Already
- * decided" and reloads the list without touching the badge: the winner already
- * decremented it. `409 LICENSE_NOT_ASSIGNED` keeps the approve form open and says the
+ * `409 RELEASE_REQUEST_NOT_OPEN` (another admin decided it first) closes the dialog,
+ * announces "Already decided" and reloads the list without touching the badge: the
+ * winner already decremented it. `409 LICENSE_NOT_ASSIGNED` keeps the dialog open and says the
  * license is no longer on that product, so the operator declines instead. The section
- * keeps its own polite region, like the sections above it.
+ * keeps its own polite region, like the section above it.
  */
 @Component({
   selector: 'aec-license-release-queue',
-  imports: [DatePipe, RouterLink],
+  imports: [
+    AdminDialogBody,
+    AdminDisclosureButton,
+    AdminFormDialog,
+    AecButton,
+    Chip,
+    DatePipe,
+    RequestDecision,
+    RequestDecisionPanel,
+    RequestStatusTabs,
+    RouterLink,
+  ],
   host: { class: 'mt-14 block' },
   templateUrl: './license-release-queue.html',
 })
@@ -49,37 +104,62 @@ export class LicenseReleaseQueue {
   private readonly api = inject(AdminRequestsApi);
   private readonly summaryStore = inject(AdminSummaryStore);
   private readonly locale = inject(LOCALE_ID);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
+
+  // AECI-2111: the console recipe and the queues' shared detail-row classes.
+  protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
+  protected readonly labelClass = CONSOLE_LABEL_CLASS;
+  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
+  protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
+  protected readonly detailGridClass = QUEUE_DETAIL_GRID_CLASS;
+  protected readonly bodyClass = QUEUE_BODY_CLASS;
+  /** Disclosure, product, vendor, subscription, submitted, status. */
+  protected readonly columnCount = 6;
+  /** The API's maximum for a decline reason. */
+  protected readonly reasonMaxLength = 1000;
+  protected readonly reasonHint = $localize`:@@admin.licenseReleases.reason.hint:The vendor sees this reason. The subscription stays on the product until renewal.`;
+
+  /** The rows whose detail is open. */
+  private readonly openIds = signal<ReadonlySet<string>>(new Set());
 
   protected readonly rows = signal<readonly AdminLicenseReleaseRequest[]>([]);
   protected readonly total = signal(0);
   protected readonly truncated = computed(() => this.total() > this.rows().length);
-  /** Bumped per `load()`, so a response for an earlier filter never lands last. */
+  /** Bumped per `load()`, so a response for an earlier tab never lands last. */
   private loadSeq = 0;
-  protected readonly status = signal<LicenseReleaseRequestStatus>('open');
+  protected readonly tab = signal<SectionTab>('open');
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
   protected readonly liveMessage = signal('');
 
-  /** The row whose decision form is open, and which decision. One at a time. */
-  protected readonly openId = signal<string | null>(null);
-  protected readonly decision = signal<Decision | null>(null);
-  protected readonly reason = signal('');
-  protected readonly pending = signal(false);
+  /** The row and decision the dialog shows. Kept until `(closed)`, so the dialog's
+   *  content does not vanish while it closes. */
+  protected readonly dialogId = signal<string | null>(null);
+  protected readonly dialogKey = signal<string | null>(null);
+  protected readonly dialogRow = computed(
+    () => this.rows().find((r) => r.id === this.dialogId()) ?? null,
+  );
+  protected readonly dialogOption = computed(
+    () =>
+      this.decisionOptions()
+        .get(this.dialogId() ?? '')
+        ?.find((o) => o.key === this.dialogKey()) ?? null,
+  );
+  /** The row whose decision is running. */
+  protected readonly pendingId = signal<string | null>(null);
+  /** The dialog's refusal. */
   protected readonly formError = signal<string | null>(null);
+  /** The decided row, applied once the dialog has closed. */
+  private decidedOnClose: AdminLicenseReleaseRequest | null = null;
 
-  protected readonly statusOptions: ReadonlyArray<{
-    key: LicenseReleaseRequestStatus;
-    label: string;
-  }> = [
-    { key: 'open', label: $localize`:@@admin.requests.filter.status.open:Open` },
-    { key: 'approved', label: $localize`:@@admin.licenseReleases.filter.approved:Approved` },
-    { key: 'declined', label: $localize`:@@admin.licenseReleases.filter.declined:Declined` },
-  ];
-
-  protected readonly primaryClass =
-    'inline-flex items-center justify-center rounded-(--radius-md) bg-(--accent-primary) px-5 py-2 text-sm font-bold text-(--surface-base) transition-colors hover:bg-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary) disabled:cursor-not-allowed disabled:opacity-50';
-  protected readonly secondaryClass =
-    'inline-flex items-center justify-center rounded-(--radius-md) border border-(--border-strong) bg-(--surface-base) px-5 py-2 text-sm font-bold text-(--text-primary) transition-colors hover:bg-(--surface-sunken) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary) disabled:cursor-not-allowed disabled:opacity-50';
+  /** Each row's decisions, built once per list so the panel's input stays stable. */
+  protected readonly decisionOptions = computed(
+    () => new Map(this.rows().map((r) => [r.id, this.buildOptions(r)])),
+  );
 
   constructor() {
     afterNextRender(() => void this.load());
@@ -91,7 +171,7 @@ export class LicenseReleaseQueue {
     this.loadFailed.set(false);
     try {
       const res = await this.api.listLicenseReleaseRequests({
-        status: this.status(),
+        status: TAB_STATUS[this.tab()],
         page: 1,
         perPage: PAGE_SIZE,
       });
@@ -105,81 +185,89 @@ export class LicenseReleaseQueue {
     }
   }
 
-  protected setStatus(status: LicenseReleaseRequestStatus): void {
-    if (this.status() === status) return;
-    this.status.set(status);
-    this.cancel();
+  protected setTab(tab: RequestTab): void {
+    // This section shows no In review tab (AECI-1948), so the tab group never emits it.
+    if (tab === 'in_review') return;
+    if (this.tab() === tab) return;
+    this.tab.set(tab);
+    this.formError.set(null);
     void this.load();
   }
 
-  protected start(row: AdminLicenseReleaseRequest, kind: Decision): void {
-    this.openId.set(row.id);
-    this.decision.set(kind);
-    this.reason.set('');
+  /** A row's decision: open the dialog. Runs in the opener's click, never an effect. */
+  protected openDecision(id: string, key: string): void {
+    this.dialogId.set(id);
+    this.dialogKey.set(key);
     this.formError.set(null);
+    this.decidedOnClose = null;
+    this.dialog().open();
   }
 
-  protected cancel(): void {
-    this.openId.set(null);
-    this.decision.set(null);
-    this.reason.set('');
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). A decided row
+   * changes now, the region announces, and focus goes to the row's outcome line. After
+   * a lost race the list reloads first. Cancel leaves focus on the opener.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const id = this.dialogId();
+    const key = this.dialogKey();
+    const decided = this.decidedOnClose;
+    this.decidedOnClose = null;
+    this.dialogId.set(null);
+    this.dialogKey.set(null);
     this.formError.set(null);
-  }
-
-  protected onReason(event: Event): void {
-    this.reason.set((event.target as HTMLTextAreaElement).value);
-    this.formError.set(null);
-  }
-
-  protected async submit(event: Event, row: AdminLicenseReleaseRequest): Promise<void> {
-    event.preventDefault();
-    const kind = this.decision();
-    if (!kind || this.pending()) return;
-    this.formError.set(null);
-
-    let body: DecideLicenseReleaseRequest;
-    if (kind === 'decline') {
-      const reason = this.reason().trim();
-      if (reason === '') {
-        this.formError.set(
-          $localize`:@@admin.licenseReleases.error.reason:Enter a reason. The vendor sees it.`,
-        );
-        return;
-      }
-      body = { action: 'decline', reason };
-    } else {
-      body = { action: 'approve' };
+    if (decided) {
+      this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
     }
+    if (result.message) this.liveMessage.set(result.message);
+    if (result.reload) await this.load();
+    if (!id) return;
+    this.refocus([
+      `license-release-${id}-outcome`,
+      `license-release-${id}-${key}`,
+      'admin-license-releases-heading',
+    ]);
+  }
 
-    this.pending.set(true);
+  protected async decide(
+    row: AdminLicenseReleaseRequest,
+    choice: RequestDecisionChoice,
+  ): Promise<void> {
+    if (this.pendingId()) return;
+    const kind = choice.key as Decision;
+    const body: DecideLicenseReleaseRequest =
+      kind === 'decline' ? { action: 'decline', reason: choice.reason } : { action: 'approve' };
+
+    this.formError.set(null);
+    this.pendingId.set(row.id);
     try {
-      await this.api.decideLicenseReleaseRequest(row.id, body);
-      this.drop(row.id);
+      const decided = await this.api.decideLicenseReleaseRequest(row.id, body);
       this.summaryStore.decrement('requests');
-      this.liveMessage.set(this.doneMessage(kind, this.productName(row)));
-      this.cancel();
+      this.decidedOnClose = decided;
+      this.pendingId.set(null);
+      this.dialog().finish(this.doneMessage(kind, this.productName(row)));
     } catch (err) {
+      this.pendingId.set(null);
       switch (refusalOf(err)) {
         case 'decided':
           // Another admin got there first. The badge is theirs to have decremented.
-          this.cancel();
-          this.liveMessage.set(
+          this.dialog().finish(
             $localize`:@@admin.licenseReleases.announce.alreadyDecided:Already decided. The list has been reloaded.`,
+            { reload: true },
           );
-          void this.load();
           break;
         case 'license_moved':
-          this.formError.set(
+          this.fail(
+            row.id,
             $localize`:@@admin.licenseReleases.error.licenseMoved:The subscription is no longer on this product. Decline the request instead.`,
           );
           break;
         default:
-          this.formError.set(
+          this.fail(
+            row.id,
             $localize`:@@admin.requests.action.failed:Something went wrong. Please try again.`,
           );
       }
-    } finally {
-      this.pending.set(false);
     }
   }
 
@@ -229,13 +317,6 @@ export class LicenseReleaseQueue {
     }
   }
 
-  protected formLabel(kind: Decision, row: AdminLicenseReleaseRequest): string {
-    const name = this.productName(row);
-    return kind === 'approve'
-      ? $localize`:@@admin.licenseReleases.form.approve:Approve the early unassign of ${name}:NAME:`
-      : $localize`:@@admin.licenseReleases.form.decline:Decline the early unassign of ${name}:NAME:`;
-  }
-
   protected approveSummary(row: AdminLicenseReleaseRequest): string {
     const name = this.productName(row);
     return $localize`:@@admin.licenseReleases.approve.summary:The subscription comes off ${name}:NAME: now and goes back to the vendor's pool. It stays live and its term dates do not change. ${name}:NAME: is on the Free plan until a subscription is put on it.`;
@@ -247,13 +328,93 @@ export class LicenseReleaseQueue {
       : $localize`:@@admin.licenseReleases.announce.declined:Request for ${name}:NAME: declined. The vendor has been told.`;
   }
 
-  private drop(id: string): void {
-    this.rows.update((list) => list.filter((r) => r.id !== id));
-    this.total.update((n) => Math.max(0, n - 1));
+  /** The chip tone for a request status. Exhaustive: a new status fails to compile. */
+  protected statusTone(status: LicenseReleaseRequestStatus) {
+    let key: AdminStatusKey;
+    switch (status) {
+      case 'open':
+        key = 'open';
+        break;
+      case 'approved':
+        key = 'approved';
+        break;
+      case 'declined':
+        key = 'declined';
+        break;
+    }
+    return adminStatusTone(key);
+  }
+
+  /** The exact outcome in words, for the row's chip. */
+  protected statusLabel(status: LicenseReleaseRequestStatus): string {
+    switch (status) {
+      case 'open':
+        return $localize`:@@admin.requests.filter.status.open:Open`;
+      case 'approved':
+        return $localize`:@@admin.licenseReleases.filter.approved:Approved`;
+      case 'declined':
+        return $localize`:@@admin.licenseReleases.filter.declined:Declined`;
+    }
+  }
+
+  protected isOpen(id: string): boolean {
+    return this.openIds().has(id);
+  }
+
+  protected toggleRow(id: string): void {
+    this.openIds.update((ids) => {
+      const next = new Set(ids);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  /** The row's name, true open or closed: `aria-expanded` carries the state. */
+  protected rowLabel(row: AdminLicenseReleaseRequest): string {
+    const product = this.productName(row);
+    const vendor = row.vendor?.name ?? $localize`:@@admin.productRequests.gone:No longer on record`;
+    return $localize`:@@admin.licenseReleases.row.label:Early-unassign request for ${product}:product: from ${vendor}:vendor:`;
+  }
+
+  private buildOptions(row: AdminLicenseReleaseRequest): readonly RequestDecisionOption[] {
+    const name = this.productName(row);
+    return [
+      {
+        key: 'approve',
+        kind: 'accept',
+        label: $localize`:@@admin.licenseReleases.action.approve:Approve`,
+        formLabel: $localize`:@@admin.licenseReleases.form.approve:Approve the early unassign of ${name}:NAME:`,
+        summary: this.approveSummary(row),
+        confirmLabel: $localize`:@@admin.licenseReleases.confirm.approve:Approve and free the subscription`,
+        busyLabel: $localize`:@@admin.licenseReleases.approving:Approving…`,
+        disabled: this.licenseMoved(row),
+      },
+      {
+        key: 'decline',
+        kind: 'decline',
+        label: $localize`:@@admin.licenseReleases.action.decline:Decline`,
+        formLabel: $localize`:@@admin.licenseReleases.form.decline:Decline the early unassign of ${name}:NAME:`,
+        summary: $localize`:@@admin.licenseReleases.decline.summary:The request is declined and the vendor is told the reason.`,
+        confirmLabel: $localize`:@@admin.licenseReleases.confirm.decline:Decline request`,
+        busyLabel: $localize`:@@admin.licenseReleases.declining:Declining…`,
+      },
+    ];
+  }
+
+  /** Show a refusal in the open dialog and move focus to it: the disabled confirm
+   *  dropped it (AECI-1994). The dialog renders in the CDK overlay, outside this
+   *  component, so the id is looked up on the document. */
+  private fail(id: string, message: string): void {
+    this.formError.set(message);
+    afterNextRender(
+      { write: () => this.document.getElementById(`license-release-${id}-error`)?.focus() },
+      { injector: this.injector },
+    );
   }
 }
 
-/** Map a failed decision to what the form does next. */
+/** Map a failed decision to what the panel does next. */
 function refusalOf(err: unknown): Refusal {
   if (!(err instanceof HttpErrorResponse)) return 'failed';
   const code = (err.error as { error?: { code?: unknown } } | null)?.error?.code;

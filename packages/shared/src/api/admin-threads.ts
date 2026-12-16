@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { PageQuerySchema, paginatedResponseSchema } from './common';
-import { ThreadClosedReasonSchema } from './vendor-threads';
+import { ThreadCloseCauseSchema, ThreadClosedReasonSchema } from './vendor-threads';
 
 /**
  * The admin read of private row threads (AECI-1539, `STAGE_2_ATTESTATIONS_SPEC.md`
@@ -59,6 +59,12 @@ export const AdminThreadRowSchema = z.object({
   help_requested_at: z.string().nullable(),
   closed_at: z.string().nullable(),
   closed_reason: ThreadClosedReasonSchema.nullable(),
+  /**
+   * What closed it, beyond the reason, read off `anchor_snapshot` (AECI-2466). Today
+   * only `integration_moved`: AECi moved the integration and one of the two companies
+   * left it (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9). Its reason is `claim_removed`.
+   */
+  closed_cause: ThreadCloseCauseSchema.nullable().default(null),
   created_at: z.string(),
 });
 export type AdminThreadRow = z.infer<typeof AdminThreadRowSchema>;

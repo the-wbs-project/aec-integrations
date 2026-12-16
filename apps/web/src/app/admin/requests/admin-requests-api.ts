@@ -15,12 +15,17 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  AdminIntegrationMoveRequest,
   AdminLicenseReleaseRequest,
   AdminProductRequest,
   DecideLicenseReleaseRequest,
+  DecideMoveRequest,
+  DecideMoveRequestResponse,
   DecideProductRequest,
   ListLicenseReleaseRequestsQuery,
   ListLicenseReleaseRequestsResponse,
+  ListAdminMoveRequestsQuery,
+  ListAdminMoveRequestsResponse,
   ListProductRequestsQuery,
   ListProductRequestsResponse,
   ProductsListResponse,
@@ -105,6 +110,34 @@ export class AdminRequestsApi {
         input,
       ),
     );
+  }
+
+  /** `GET /api/admin/move-requests` (AECI-2452): vendors asking AECi to move an
+   *  integration they cannot move themselves. */
+  listMoveRequests(
+    query: Partial<ListAdminMoveRequestsQuery> = {},
+  ): Promise<ListAdminMoveRequestsResponse> {
+    let params = new HttpParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined) params = params.set(key, String(value));
+    }
+    return firstValueFrom(
+      this.http.get<ListAdminMoveRequestsResponse>('/api/admin/move-requests', { params }),
+    );
+  }
+
+  /** `PATCH /api/admin/move-requests/:id`: move the integration, or decline. */
+  async decideMoveRequest(
+    id: string,
+    input: DecideMoveRequest,
+  ): Promise<AdminIntegrationMoveRequest> {
+    const res = await firstValueFrom(
+      this.http.patch<DecideMoveRequestResponse>(
+        `/api/admin/move-requests/${encodeURIComponent(id)}`,
+        input,
+      ),
+    );
+    return res.request;
   }
 
   /** The product picker's search for an Added or Already listed decision: the PUBLIC

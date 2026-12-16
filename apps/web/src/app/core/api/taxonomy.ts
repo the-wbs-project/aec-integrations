@@ -41,7 +41,8 @@ export const KIND_PATH_SEGMENT: Record<TaxonomyKind, string> = {
 
 /**
  * Fetch a taxonomy term (category / audience / phase / trade) by slug, with its
- * tagged products embedded. Returns `null` on the canonical `NOT_FOUND`
+ * counts and no product list (AECI-2334: the browse grid reads its products from
+ * `/api/products`). Returns `null` on the canonical `NOT_FOUND`
  * envelope (HTTP 404 with `error.code === 'NOT_FOUND'`) so the resolver can
  * render the inline NotFound panel without try/catch noise. Any other API
  * error rethrows.

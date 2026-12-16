@@ -7,6 +7,7 @@ import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../shared/form-field/form-field-classes';
+import { AecEarlyInput } from '../shared/form-field/early-input';
 
 /**
  * The claim form's identity fields (AECI-847, AECI-1293): name, title, LinkedIn
@@ -24,13 +25,17 @@ import {
  *
  * `idPrefix` keeps the ids unique when two forms could share a page. The claim page
  * and drawer keep the shipped `claim` prefix, so `#claim-name` and friends are unchanged.
+ *
+ * The field errors are not `role="alert"` (AECI-1859): a press reveals them together,
+ * and a screen reader would speak only the last. The host focuses the first bad field
+ * after the render, and that field's `aria-describedby` reads its error.
  */
 @Component({
   selector: 'aec-claimant-fields',
-  imports: [FormField],
+  imports: [FormField, AecEarlyInput],
   host: { class: 'block space-y-6' },
   template: `
-    <div class="space-y-1.5">
+    <div class="space-y-2">
       <label
         [attr.for]="idPrefix() + '-name'"
         [class]="labelClass"
@@ -51,7 +56,6 @@ import {
         <p
           [id]="idPrefix() + '-name-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.name.error"
         >
           Your name is required.
@@ -59,7 +63,7 @@ import {
       }
     </div>
 
-    <div class="space-y-1.5">
+    <div class="space-y-2">
       <label
         [attr.for]="idPrefix() + '-title'"
         [class]="labelClass"
@@ -80,7 +84,6 @@ import {
         <p
           [id]="idPrefix() + '-title-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.title.error"
         >
           Your title is required.
@@ -88,7 +91,7 @@ import {
       }
     </div>
 
-    <div class="space-y-1.5">
+    <div class="space-y-2">
       <label
         [attr.for]="idPrefix() + '-linkedin'"
         [class]="labelClass"
@@ -124,7 +127,6 @@ import {
         <p
           [id]="idPrefix() + '-linkedin-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.linkedin.error"
         >
           Enter a LinkedIn profile URL, starting with https://www.linkedin.com/in/
@@ -132,7 +134,7 @@ import {
       }
     </div>
 
-    <div class="space-y-1.5">
+    <div class="space-y-2">
       <label
         [attr.for]="idPrefix() + '-email'"
         [class]="labelClass"
@@ -148,8 +150,17 @@ import {
         [formField]="email()"
         [attr.aria-invalid]="email()().touched() && email()().invalid() ? 'true' : null"
         [attr.aria-describedby]="emailDescribedBy()"
-        [class]="inputClass"
+        [class]="lockedInputClass"
       />
+      @if (emailLocked()) {
+        <p
+          [id]="idPrefix() + '-email-locked'"
+          class="text-xs text-(--text-secondary)"
+          i18n="@@requests.claim.email.locked"
+        >
+          Your invitation is for this address, so it cannot be changed here.
+        </p>
+      }
       <!-- Work-email nudge (VENDOR_PROGRAM_PAGE_SPEC.md §15.2). Advisory: the claim
            still submits. The live region exists from first render so the notice is
            announced when it appears, without the interruption of role="alert". -->
@@ -157,7 +168,7 @@ import {
         @if (personalEmail()) {
           <p
             [id]="idPrefix() + '-email-personal'"
-            class="rounded-(--radius-md) bg-(--accent-warm) px-3 py-2 text-xs text-(--accent-secondary-deep)"
+            class="rounded-panel bg-(--accent-warm) px-3 py-2 text-xs text-(--accent-secondary-deep)"
             i18n="@@requests.claim.email.personal"
           >
             This looks like a personal email address. Please use your work email if you have one. We
@@ -166,18 +177,13 @@ import {
         }
       </div>
       @if (showError(email())) {
-        <p
-          [id]="idPrefix() + '-email-error'"
-          [class]="errorClass"
-          role="alert"
-          i18n="@@requests.email.invalid"
-        >
+        <p [id]="idPrefix() + '-email-error'" [class]="errorClass" i18n="@@requests.email.invalid">
           Enter a valid email address.
         </p>
       }
     </div>
 
-    <div class="space-y-1.5">
+    <div class="space-y-2">
       <label
         [attr.for]="idPrefix() + '-legal-name'"
         [class]="labelClass"
@@ -191,14 +197,20 @@ import {
         autocomplete="organization"
         [formField]="legalName()"
         [attr.aria-invalid]="legalName()().touched() && legalName()().invalid() ? 'true' : null"
-        [attr.aria-describedby]="showError(legalName()) ? idPrefix() + '-legal-name-error' : null"
+        [attr.aria-describedby]="legalNameDescribedBy()"
         [class]="inputClass"
       />
+      <p
+        [id]="idPrefix() + '-legal-name-hint'"
+        class="text-xs text-(--text-secondary)"
+        i18n="@@requests.claim.legalName.hint"
+      >
+        The name used on contracts and invoices. Change it if it is different.
+      </p>
       @if (showError(legalName())) {
         <p
           [id]="idPrefix() + '-legal-name-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.legalName.error"
         >
           The company's legal name is required.
@@ -217,9 +229,17 @@ export class ClaimantFields {
   readonly legalName = input.required<FieldTree<string>>();
   /** Id stem for every control and message. The claim page and drawer use `claim`. */
   readonly idPrefix = input('claim');
+  /**
+   * AECI-2428: a claim offer's form. The email is the signed-in, offered address, and
+   * the offer counts only for it, so the field is read-only and says why.
+   */
+  readonly emailLocked = input(false);
 
   protected readonly labelClass = FIELD_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
+  /** AECI-2443: the offer's locked address reads as locked. The form schema sets
+   *  `readonly` (the `[formField]` binding owns the attribute), and this styles it. */
+  protected readonly lockedInputClass = `${FIELD_INPUT_CLASS} read-only:bg-(--surface-sunken) read-only:text-(--text-secondary)`;
 
   /**
    * The address is well formed and at a free mailbox domain (`FREE_EMAIL_DOMAINS`).
@@ -233,10 +253,17 @@ export class ClaimantFields {
 
   protected readonly emailDescribedBy = computed(() => {
     const ids: string[] = [];
+    if (this.emailLocked()) ids.push(this.idPrefix() + '-email-locked');
     if (this.personalEmail()) ids.push(this.idPrefix() + '-email-personal');
     if (this.showError(this.email())) ids.push(this.idPrefix() + '-email-error');
     return ids.length ? ids.join(' ') : null;
   });
+
+  protected readonly legalNameDescribedBy = computed(() =>
+    this.showError(this.legalName())
+      ? `${this.idPrefix()}-legal-name-hint ${this.idPrefix()}-legal-name-error`
+      : `${this.idPrefix()}-legal-name-hint`,
+  );
 
   protected showError(field: FieldTree<string>): boolean {
     return field().touched() && !!field().getError('standardSchema');

@@ -101,7 +101,9 @@ function makeRc(env: Env): { rc: PromoteRunCtx; settled: () => Promise<void> } {
   return { rc, settled: async () => void (await Promise.all(tasks)) };
 }
 
-beforeEach(() => vi.mocked(logBatchToPosthog).mockClear());
+beforeEach(() => {
+  vi.mocked(logBatchToPosthog).mockClear();
+});
 afterEach(() => vi.useRealTimers());
 
 describe('dispatchPromoteHooks — audit forwards', () => {

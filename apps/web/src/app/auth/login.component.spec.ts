@@ -1,4 +1,4 @@
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, type WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { SIGN_IN_TERMS_LINE } from '@aeci/shared';
@@ -30,7 +30,7 @@ interface AuthMock {
   hasSessionCookie: ReturnType<typeof vi.fn>;
   sessionSnapshot: ReturnType<typeof vi.fn>;
   sendMagicLink: ReturnType<typeof vi.fn>;
-  signInWithGoogle: ReturnType<typeof vi.fn>;
+  signInWithProvider: ReturnType<typeof vi.fn>;
 }
 
 /**
@@ -54,7 +54,7 @@ function makeAuthMock(
       fullName: null,
     })),
     sendMagicLink: vi.fn(async () => undefined),
-    signInWithGoogle: vi.fn(async () => undefined),
+    signInWithProvider: vi.fn(async () => undefined),
   };
 }
 
@@ -138,17 +138,49 @@ describe('LoginPage', () => {
     expect(form.compareDocumentPosition(line!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  // AECI-1805: a focused flow. Every state sits in one shared card in a narrow column.
+  it('puts the form, the sign-in buttons and the Terms line in one shared card', async () => {
+    const { el } = await setup();
+    const section = el.querySelector('section')!;
+    expect(section.classList).toContain('max-w-md');
+    expect(section.classList).toContain('mx-auto');
+    const cards = el.querySelectorAll('.aec-card');
+    expect(cards.length).toBe(1);
+    const card = cards[0];
+    expect(card.classList).toContain('shadow-card');
+    for (const sel of ['h1', 'form', '[data-testid="login-terms-line"]', 'button[type="button"]']) {
+      expect(card.contains(el.querySelector(sel)), sel).toBe(true);
+    }
+    expect(el.querySelectorAll('h1').length).toBe(1);
+    // The brand mark takes its Clay from the token, not a hex fill.
+    expect(el.querySelector('[fill="#E89668"]')).toBeNull();
+  });
+
+  it('keeps the "Check your email" message in the same card', async () => {
+    const { fixture, el } = await setup();
+    typeEmail(fixture, 'pm@example.com');
+    await settle();
+    fixture.detectChanges();
+    await submitForm(fixture);
+    const card = el.querySelector('.aec-card')!;
+    expect(card.querySelector('h1')?.textContent).toContain('Check your email');
+  });
+
   it('shows the Terms line even when sign-in is unavailable', async () => {
     const { el } = await setup({ configured: false });
     expect(el.querySelector('[data-testid="login-terms-line"]')).not.toBeNull();
   });
 
-  it('renders a labeled email input and the Google button', async () => {
+  it('renders a labeled email input and the provider buttons', async () => {
     const { el } = await setup();
     const label = el.querySelector('label[for="login-email"]');
     expect(label, 'a real <label for="login-email"> must exist').not.toBeNull();
+    // AECI-2003: the Label role, 13px at 600 in secondary ink, not a 14px hand copy.
+    expect(label!.classList).toContain('text-t-13');
+    expect(label!.classList).toContain('text-(--text-secondary)');
+    expect(label!.classList).not.toContain('text-t-14');
     expect(el.querySelector('#login-email')).not.toBeNull();
-    expect(el.textContent).toContain('Continue with Google');
+    expect(el.textContent).toContain('Sign in with Google');
     expect(el.querySelector('button[type="submit"]')?.textContent).toContain(
       'Email me a sign-in link',
     );
@@ -157,7 +189,7 @@ describe('LoginPage', () => {
   it('marks the Google logo decorative so the button keeps a single accessible name', async () => {
     const { el } = await setup();
     const google = [...el.querySelectorAll('button[type="button"]')].find((b) =>
-      b.textContent?.includes('Continue with Google'),
+      b.textContent?.includes('Sign in with Google'),
     ) as HTMLButtonElement;
     const logo = google.querySelector('svg');
     expect(logo, 'the Google "G" mark must render inside the button').not.toBeNull();
@@ -188,6 +220,31 @@ describe('LoginPage', () => {
     expect(document.activeElement).toBe(el.querySelector('#login-email'));
   });
 
+  // AECI-831 A6, moved from `auth-login.spec.ts` (AECI-2027): with an empty email the
+  // submit stays in the tab order, and pressing it shows the error and focuses the field.
+  it('keeps submit enabled with an empty email, then pressing it shows the error and focuses the field', async () => {
+    const { fixture, el, auth } = await setup();
+
+    const button = el.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    // What a screen reader reads is the description at the moment focus lands.
+    let describedAtFocus: string | null = null;
+    el.addEventListener('focusin', (e) => {
+      describedAtFocus = (e.target as HTMLElement).getAttribute('aria-describedby');
+    });
+
+    button.click();
+    await settle();
+    fixture.detectChanges();
+    expect(describedAtFocus).toBe('login-email-error');
+    expect(auth.sendMagicLink).not.toHaveBeenCalled();
+    expect(el.querySelector('#login-email-error')).not.toBeNull();
+    expect(document.activeElement).toBe(el.querySelector('#login-email'));
+    // AECI-1859: focus lands once the error is wired, so the focus reads it.
+    expect(document.activeElement?.getAttribute('aria-describedby')).toBe('login-email-error');
+    expect(el.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  });
+
   it('surfaces the email error once the field is touched', async () => {
     const { fixture, el } = await setup();
     typeEmail(fixture, 'nope');
@@ -196,7 +253,11 @@ describe('LoginPage', () => {
 
     const error = el.querySelector('#login-email-error');
     expect(error).not.toBeNull();
-    expect(error?.getAttribute('role')).toBe('alert');
+    // AECI-1859: a field error is not an alert. The field's description reads it.
+    expect(error?.getAttribute('role')).toBeNull();
+    expect(el.querySelector('#login-email')?.getAttribute('aria-describedby')).toBe(
+      'login-email-error',
+    );
   });
 
   it('sends the magic link with the validated return path and shows the confirmation', async () => {
@@ -258,13 +319,13 @@ describe('LoginPage', () => {
   it('threads the validated return path into the Google flow', async () => {
     const { el, auth } = await setup({ returnParam: '/vendors/acme' });
     const google = [...el.querySelectorAll('button[type="button"]')].find((b) =>
-      b.textContent?.includes('Continue with Google'),
+      b.textContent?.includes('Sign in with Google'),
     ) as HTMLButtonElement;
     google.click();
     await settle();
 
-    expect(auth.signInWithGoogle).toHaveBeenCalledTimes(1);
-    expect(auth.signInWithGoogle).toHaveBeenCalledWith('/vendors/acme');
+    expect(auth.signInWithProvider).toHaveBeenCalledTimes(1);
+    expect(auth.signInWithProvider).toHaveBeenCalledWith('google', '/vendors/acme');
   });
 
   it('shows the retryable error notice when the magic link fails', async () => {
@@ -287,7 +348,7 @@ describe('LoginPage', () => {
     const notice = el.querySelector('[role="alert"]');
     expect(notice?.textContent).toContain("couldn't finish setting up your account");
     const google = [...el.querySelectorAll('button[type="button"]')].find((b) =>
-      b.textContent?.includes('Continue with Google'),
+      b.textContent?.includes('Sign in with Google'),
     ) as HTMLButtonElement;
     expect(google.disabled).toBe(false);
   });
@@ -340,10 +401,158 @@ describe('LoginPage', () => {
     const submitBtn = el.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
     const google = [...el.querySelectorAll('button[type="button"]')].find((b) =>
-      b.textContent?.includes('Continue with Google'),
+      b.textContent?.includes('Sign in with Google'),
     ) as HTMLButtonElement;
     expect(google.disabled).toBe(true);
   });
+});
+
+/** The three provider buttons, in DOM order. */
+function providerButtons(el: HTMLElement): HTMLButtonElement[] {
+  return [...el.querySelectorAll<HTMLButtonElement>('button[type="button"]')].filter((b) =>
+    /Sign in with|Redirecting to/.test(b.textContent ?? ''),
+  );
+}
+
+function buttonByLabel(el: HTMLElement, label: string): HTMLButtonElement {
+  const button = providerButtons(el).find((b) => b.textContent?.includes(label));
+  if (!button) throw new Error(`no button labelled ${label}`);
+  return button;
+}
+
+// AECI-2251 / AECI-2252: Microsoft, LinkedIn, Google, then the email form (ruling D2).
+describe('LoginPage — sign-in providers', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    localStorage.removeItem(LAST_SIGN_IN_METHOD_KEY);
+  });
+
+  it('orders the buttons Microsoft, LinkedIn, Google, above the email form', async () => {
+    const { el } = await setup();
+    const labels = providerButtons(el).map((b) => b.textContent!.replace(/\s+/g, ' ').trim());
+    expect(labels).toEqual([
+      'Sign in with Microsoft',
+      'Sign in with LinkedIn',
+      'Sign in with Google',
+    ]);
+    const form = el.querySelector('form')!;
+    for (const button of providerButtons(el)) {
+      expect(button.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('names all three providers in the subtitle', async () => {
+    const { el } = await setup();
+    expect(el.textContent?.replace(/\s+/g, ' ')).toContain(
+      "No password needed. Sign in with Microsoft, LinkedIn or Google, or we'll email you a link.",
+    );
+  });
+
+  it('gives every button the same recipe as the Google button', async () => {
+    const { el } = await setup();
+    const classes = providerButtons(el).map((b) => b.className);
+    expect(new Set(classes).size).toBe(1);
+    for (const button of providerButtons(el)) {
+      expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+      expect(button.querySelector('span')?.classList).toContain('whitespace-nowrap');
+    }
+  });
+
+  it("keeps Microsoft's four fixed logo colours", async () => {
+    const { el } = await setup();
+    const fills = [...buttonByLabel(el, 'Sign in with Microsoft').querySelectorAll('svg rect')].map(
+      (r) => r.getAttribute('fill'),
+    );
+    expect(fills).toEqual(['#F25022', '#7FBA00', '#00A4EF', '#FFB900']);
+  });
+
+  it('keeps LinkedIn Blue on the "in" mark', async () => {
+    const { el } = await setup();
+    const path = buttonByLabel(el, 'Sign in with LinkedIn').querySelector('svg path');
+    expect(path?.getAttribute('fill')).toBe('#0A66C2');
+  });
+
+  for (const [label, provider] of [
+    ['Sign in with Microsoft', 'azure'],
+    ['Sign in with LinkedIn', 'linkedin_oidc'],
+    ['Sign in with Google', 'google'],
+  ] as const) {
+    it(`starts the ${provider} flow from "${label}" with the validated return path`, async () => {
+      const { el, auth } = await setup({ returnParam: '/vendors/acme' });
+      buttonByLabel(el, label).click();
+      await settle();
+      expect(auth.signInWithProvider).toHaveBeenCalledTimes(1);
+      expect(auth.signInWithProvider).toHaveBeenCalledWith(provider, '/vendors/acme');
+    });
+  }
+
+  it('disables all three buttons while one redirect is in flight', async () => {
+    const { fixture, el, auth } = await setup();
+    // A redirect that never resolves: the browser is navigating away.
+    auth.signInWithProvider.mockImplementationOnce(() => new Promise<void>(() => undefined));
+    buttonByLabel(el, 'Sign in with LinkedIn').click();
+    await settle();
+    fixture.detectChanges();
+    const buttons = providerButtons(el);
+    expect(buttons.map((b) => b.disabled)).toEqual([true, true, true]);
+    expect(buttons[1].textContent).toContain('Redirecting to LinkedIn…');
+    expect(buttons[0].textContent).toContain('Sign in with Microsoft');
+    buttons[0].click();
+    await settle();
+    expect(auth.signInWithProvider).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-enables the buttons and shows the retry notice when a redirect fails to start', async () => {
+    const { fixture, el, auth } = await setup();
+    auth.signInWithProvider.mockRejectedValueOnce(new Error('boom'));
+    buttonByLabel(el, 'Sign in with Microsoft').click();
+    await settle();
+    fixture.detectChanges();
+    expect(providerButtons(el).map((b) => b.disabled)).toEqual([false, false, false]);
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('Something went wrong');
+  });
+
+  it('explains a failed provider sign-in (provider_failed)', async () => {
+    const { el } = await setup({ errorParam: 'provider_failed' });
+    const alerts = el.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      "Sign-in didn't go through. You may have cancelled it, or your account didn't share an email address with us. Try again, or choose another option.",
+    );
+    expect(providerButtons(el).every((b) => !b.disabled)).toBe(true);
+  });
+
+  for (const [method, label] of [
+    ['microsoft', 'Sign in with Microsoft'],
+    ['linkedin', 'Sign in with LinkedIn'],
+    ['google', 'Sign in with Google'],
+  ] as const) {
+    it(`marks "${label}" as Last used for ${method}`, async () => {
+      localStorage.setItem(LAST_SIGN_IN_METHOD_KEY, method);
+      const { el } = await setup();
+      expect(el.querySelectorAll('#login-last-used')).toHaveLength(1);
+      for (const button of providerButtons(el)) {
+        expect(button.getAttribute('aria-describedby')).toBe(
+          button.textContent?.includes(label) ? 'login-last-used' : null,
+        );
+      }
+      expect(el.querySelector('button[type="submit"]')?.hasAttribute('aria-describedby')).toBe(
+        false,
+      );
+    });
+  }
+
+  for (const [label, method] of [
+    ['Sign in with Microsoft', 'microsoft'],
+    ['Sign in with LinkedIn', 'linkedin'],
+  ] as const) {
+    it(`remembers ${method} when its flow starts`, async () => {
+      const { el } = await setup();
+      buttonByLabel(el, label).click();
+      await settle();
+      expect(localStorage.getItem(LAST_SIGN_IN_METHOD_KEY)).toBe(method);
+    });
+  }
 });
 
 describe('LoginPage — "Last used" badge', () => {
@@ -363,7 +572,7 @@ describe('LoginPage — "Last used" badge', () => {
     const badge = el.querySelector('#login-last-used');
     expect(badge?.textContent?.trim()).toBe('Last used');
     const google = Array.from(el.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Continue with Google'),
+      b.textContent?.includes('Sign in with Google'),
     );
     expect(google?.getAttribute('aria-describedby')).toBe('login-last-used');
     expect(el.querySelector('button[type="submit"]')?.hasAttribute('aria-describedby')).toBe(false);
@@ -387,7 +596,7 @@ describe('LoginPage — "Last used" badge', () => {
   it('remembers Google when the Google flow starts', async () => {
     const { el } = await setup();
     const google = Array.from(el.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Continue with Google'),
+      b.textContent?.includes('Sign in with Google'),
     ) as HTMLButtonElement;
     google.click();
     await settle();
@@ -464,5 +673,65 @@ describe('LoginPage — silent resume', () => {
 
     expect(auth.sessionSnapshot).not.toHaveBeenCalled();
     expect(el.querySelector('#login-email')).not.toBeNull();
+  });
+});
+
+/**
+ * AECI-1858 (WCAG 4.1.3): a live region inserted with its text already in place is
+ * not announced. Each status region here is mounted, empty, before its state
+ * changes, and the change only swaps the text of the node that was already there.
+ */
+describe('LoginPage — status regions stay mounted (AECI-1858)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  type Signals = { resuming: WritableSignal<boolean>; unavailable: WritableSignal<boolean> };
+  const signals = (fixture: ComponentFixture<unknown>) =>
+    fixture.componentInstance as unknown as Signals;
+
+  it('fills the existing resume region when the resume starts', async () => {
+    const { fixture, el } = await setup({ returnParam: '/vendor/summit-bim/overview' });
+    const region = el.querySelector('[data-testid="login-resume-status"]');
+    expect(region?.getAttribute('role')).toBe('status');
+    expect(region?.textContent?.trim()).toBe('');
+
+    signals(fixture).resuming.set(true);
+    fixture.detectChanges();
+
+    const after = el.querySelector('[data-testid="login-resume-status"]');
+    expect(after).toBe(region);
+    expect(after?.textContent?.trim()).toBe("One moment. We're picking up where you left off.");
+    // The visible sentence is hidden from assistive tech, so it is not read twice.
+    const visible = [...el.querySelectorAll('[aria-hidden="true"]')].find((p) =>
+      p.textContent?.includes('One moment.'),
+    );
+    expect(visible).toBeDefined();
+    expect(el.querySelectorAll('[role="status"]')).toHaveLength(1);
+  });
+
+  it('empties the resume region again when the resume falls back to the form', async () => {
+    const { el } = await setup({
+      returnParam: '/vendor/summit-bim/overview',
+      cookie: true,
+      signedIn: false,
+    });
+    expect(el.querySelector('[data-testid="login-resume-status"]')?.textContent?.trim()).toBe('');
+  });
+
+  it('fills the existing unavailable region when the browser finds no config', async () => {
+    const { fixture, el } = await setup();
+    const region = el.querySelector('[data-testid="login-unavailable"]');
+    expect(region?.getAttribute('role')).toBe('status');
+    expect(region?.classList.contains('sr-only')).toBe(true);
+    expect(region?.textContent?.trim()).toBe('');
+
+    signals(fixture).unavailable.set(true);
+    fixture.detectChanges();
+
+    const after = el.querySelector('[data-testid="login-unavailable"]');
+    expect(after).toBe(region);
+    expect(after?.classList.contains('sr-only')).toBe(false);
+    expect(after?.textContent?.trim()).toBe(
+      'Sign-in is temporarily unavailable. Please try again later.',
+    );
   });
 });

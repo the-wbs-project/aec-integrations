@@ -7,10 +7,10 @@
 import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConsentService, type ConsentState } from './consent';
-import { ConsentBanner, bannerHeldOn } from './consent-banner';
+import { ConsentBanner, bannerHeldOn, fontsSettled } from './consent-banner';
 
 @Component({ template: '' })
 class Blank {}
@@ -80,15 +80,80 @@ describe('ConsentBanner', () => {
     expect(el.querySelector('#consent-accept')).toBeNull();
   });
 
-  it('lets clicks beside the card reach the page and reserves space below the footer', async () => {
+  it('lets clicks beside the card reach the page', async () => {
     const { fixture, el } = create('unknown');
     await hydrate(fixture);
     const region = el.querySelector('[role="region"]') as HTMLElement;
     expect(region.classList).toContain('pointer-events-none');
     expect((region.firstElementChild as HTMLElement).classList).toContain('pointer-events-auto');
-    const spacer = region.previousElementSibling as HTMLElement;
-    expect(spacer.getAttribute('aria-hidden')).toBe('true');
-    expect(spacer.style.height).toBe(`${region.offsetHeight}px`);
+  });
+
+  // AECI-2503: the in-flow reserve moved to the app shell, keyed with the footer, and
+  // reads `--aec-consent-reserve` (asserted below). The banner renders no spacer.
+  it('renders no in-flow spacer of its own', async () => {
+    const { fixture, el } = create('unknown');
+    await hydrate(fixture);
+    const region = el.querySelector('[role="region"]') as HTMLElement;
+    expect(region.previousElementSibling).toBeNull();
+  });
+
+  // AECI-1818 (WCAG 2.4.11): the banner publishes its height on <html> so the unlayered
+  // `html[data-consent-reserve]` rule in `src/index.html` keeps a focused control clear of it.
+  // jsdom has no layout and no ResizeObserver, so both are stubbed with a 120px banner.
+  describe('focus is not hidden under the banner', () => {
+    const root = document.documentElement;
+
+    function withLayout(): void {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe(): void {}
+          disconnect(): void {}
+        },
+      );
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(120);
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      root.removeAttribute('data-consent-reserve');
+      root.style.removeProperty('--aec-consent-reserve');
+    });
+
+    it('publishes its height on <html> while it shows', async () => {
+      withLayout();
+      const { fixture } = create('unknown');
+      await hydrate(fixture);
+      expect(root.hasAttribute('data-consent-reserve')).toBe(true);
+      expect(root.style.getPropertyValue('--aec-consent-reserve')).toBe('120px');
+    });
+
+    it('clears it when the visitor decides', async () => {
+      withLayout();
+      const { fixture, el } = create('unknown');
+      await hydrate(fixture);
+      (el.querySelector('#consent-accept') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(root.hasAttribute('data-consent-reserve')).toBe(false);
+      expect(root.style.getPropertyValue('--aec-consent-reserve')).toBe('');
+    });
+
+    it('never sets it when a decision was already made', async () => {
+      withLayout();
+      const { fixture } = create('denied');
+      await hydrate(fixture);
+      expect(root.hasAttribute('data-consent-reserve')).toBe(false);
+    });
+
+    it('clears it when the banner is destroyed', async () => {
+      withLayout();
+      const { fixture } = create('unknown');
+      await hydrate(fixture);
+      fixture.destroy();
+      expect(root.hasAttribute('data-consent-reserve')).toBe(false);
+    });
   });
 
   // AECI-1637 (legal agent 2026-11-20): one "Accept" on the Terms tick-box page.
@@ -126,5 +191,45 @@ describe('ConsentBanner', () => {
     expect(bannerHeldOn('/auth/terms-of-x')).toBe(false);
     expect(bannerHeldOn('/auth/login')).toBe(false);
     expect(bannerHeldOn('/legal/terms')).toBe(false);
+  });
+
+  // AECI-2521: the banner opens once the web fonts are in, so its text never re-wraps
+  // under the reader. The wait is capped.
+  describe('fontsSettled', () => {
+    const docWith = (ready: Promise<unknown> | undefined) =>
+      ({ fonts: ready ? { ready } : undefined }) as unknown as Document;
+
+    it('waits for pending fonts', async () => {
+      let done!: () => void;
+      const ready = new Promise<void>((r) => (done = r));
+      let settledYet = false;
+      const p = fontsSettled(docWith(ready), 10_000).then(() => (settledYet = true));
+      await settle();
+      expect(settledYet).toBe(false);
+      done();
+      await p;
+      expect(settledYet).toBe(true);
+    });
+
+    it('opens anyway after the cap when a font never arrives', async () => {
+      vi.useFakeTimers();
+      try {
+        let settledYet = false;
+        const p = fontsSettled(docWith(new Promise(() => {})), 3000).then(
+          () => (settledYet = true),
+        );
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(settledYet).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await p;
+        expect(settledYet).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('resolves at once without the Font Loading API', async () => {
+      await expect(fontsSettled(docWith(undefined), 10_000)).resolves.toBeUndefined();
+    });
   });
 });

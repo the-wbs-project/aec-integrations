@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,7 @@ import { Analytics } from '../analytics/analytics';
 import { AuthService } from '../auth/auth.service';
 import { AccountApi } from './account-api';
 import { AccountPage } from './account';
+import { FoundViaField } from '../shared/found-via/found-via-field';
 import { ProfileDetailsForm } from './profile-details/profile-details-form';
 
 const PROFILE: AccountProfileResponse = {
@@ -403,6 +405,39 @@ describe('AccountPage', () => {
     ).toBe(false);
   });
 
+  it('shows a withdrawn review as Withdrawn, with the date, no reason and no update button (AECI-2339)', async () => {
+    const api = makeApiMock();
+    api.listReviews.mockResolvedValue(
+      reviewsPage([
+        {
+          id: 'review-4',
+          product: { id: 'prod-4', name: 'Procore', slug: 'procore' },
+          rating_overall: 4,
+          rating_onboarding: 4,
+          title: 'Changed my mind',
+          status: 'withdrawn',
+          rejection_reason: null,
+          removed_at: null,
+          removal_reason: null,
+          withdrawn_at: '2026-12-03T12:00:00.000Z',
+          created_at: '2026-10-01T00:00:00.000Z',
+          updates: [],
+        },
+      ]),
+    );
+    const { el } = await setup(api);
+    const row = el.querySelector('#your-reviews li.py-4') as HTMLElement;
+    expect(row.querySelector('aec-review-status-badge')?.textContent?.trim()).toBe('Withdrawn');
+    const notice = row.querySelector('[data-testid="account-review-withdrawn"]');
+    expect(notice?.textContent).toContain('We withdrew this review at your request on');
+    expect(notice?.textContent).toContain('Dec 3, 2026');
+    expect(notice?.textContent).toContain('still your one review of this product');
+    expect(row.querySelector('[data-testid="account-review-removed"]')).toBeNull();
+    expect(
+      [...row.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Add an update'),
+    ).toBe(false);
+  });
+
   it('shows no removal notice on a review that was not removed', async () => {
     const { el } = await setup();
     expect(el.querySelector('[data-testid="account-review-removed"]')).toBeNull();
@@ -521,7 +556,7 @@ describe('AccountPage', () => {
     // Retention link. AECI-1915: a space separates the sentence from the link.
     const kept = el.querySelector('[data-testid="account-delete-kept"]');
     expect(kept?.textContent?.replace(/\s+/g, ' ')).toContain(
-      'We also keep the record of what you submitted or changed, any agreement you accepted for a company, and what the law requires us to keep, such as a record tied to a legal request. Read the Retention',
+      'We also keep the record of what you submitted or changed, any agreement you accepted for a company, and what the law requires us to keep, such as a record tied to a legal request. Our record of the emails we sent you keeps your address, in a scrambled form, for up to 400 days. Our analytics provider also keeps copies of our records of what you did. Copies of what you sent us stay in our request tracker and support mailbox until we remove them by hand. Read the Retention',
     );
     const link = kept?.querySelector('a');
     expect(link?.getAttribute('href')).toBe('/legal/privacy');
@@ -544,6 +579,13 @@ describe('AccountPage', () => {
     expect(dialogLine?.textContent?.replace(/\s+/g, ' ')).toContain(
       'with your name removed. The text may still identify you.',
     );
+    // The destructive confirmation is the shared danger button, not a primary.
+    const confirm = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Delete my account',
+    ) as HTMLButtonElement;
+    expect(confirm.getAttribute('data-variant')).toBe('danger');
+    expect(confirm.getAttribute('type')).toBe('button');
+    expect(confirm.className).toContain('bg-(--status-error)');
     // Ruling 59 reaches the dialog, and it lists the same kept records as the page.
     const description = document.querySelector('[brnDialogDescription]');
     expect(description?.textContent?.replace(/\s+/g, ' ')).toContain(published);
@@ -552,6 +594,31 @@ describe('AccountPage', () => {
     expect(dialogKept?.textContent?.replace(/\s+/g, ' ')).toContain(
       'what the law requires us to keep, such as a record tied to a legal request.',
     );
+    // AECI-2392 (ruling 87): the email send record and the analytics provider's copies.
+    expect(dialogKept?.textContent?.replace(/\s+/g, ' ')).toContain(
+      'Our record of the emails we sent you keeps your address, in a scrambled form, for up to 400 days. Our analytics provider also keeps copies of our records of what you did.',
+    );
+    // AECI-2396 (ruling 88): the request tracker and support mailbox copies.
+    expect(dialogKept?.textContent?.replace(/\s+/g, ' ')).toContain(
+      'Copies of what you sent us stay in our request tracker and support mailbox until we remove them by hand.',
+    );
+  });
+
+  // ── AECI-2383 (ruling 86): withdraw a review before deleting the account ──
+  it('tells the reader, on the page and in the dialog, to withdraw a review before deleting', async () => {
+    const { fixture, el } = await setup();
+    const withdraw =
+      "If you want a review taken down, ask us to withdraw it before you delete your account. After that, we may not be able to confirm it's yours.";
+    const line = el.querySelector('#delete-account [data-testid="account-delete-withdraw"]');
+    expect(line?.textContent?.replace(/\s+/g, ' ').trim()).toBe(withdraw);
+    const trigger = Array.from(el.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Delete account',
+    ) as HTMLButtonElement;
+    trigger.click();
+    await settle();
+    fixture.detectChanges();
+    const dialogLine = document.querySelector('[data-testid="account-delete-dialog-withdraw"]');
+    expect(dialogLine?.textContent?.replace(/\s+/g, ' ').trim()).toBe(withdraw);
   });
 
   // ── AECI-1637: the sign-in Terms acceptance record is kept ────────────
@@ -608,6 +675,97 @@ describe('AccountPage', () => {
     expect(done.el.querySelector('[data-testid="about-you"]')).not.toBeNull();
   });
 
+  // AECI-2208 (ruling 2): "How did you find us?" is the last About you question on
+  // /account too, filled with the stored answer.
+  describe('How did you find us?', () => {
+    const DETAILS = {
+      company_type: 'engineer' as const,
+      company_size: null,
+      primary_role: 'IT' as const,
+      firm_name: null,
+      linkedin_url: null,
+      audience_ids: [],
+      found_via: 'ai_tool' as const,
+      found_via_detail: 'best estimating integrations',
+    };
+
+    it('shows the field filled with the stored answer', async () => {
+      const api = makeApiMock();
+      api.getProfile.mockResolvedValue({ ...PROFILE, onboarding: 'completed', details: DETAILS });
+      const { el } = await setup(api);
+      const about = el.querySelector('[data-testid="about-you"]')!;
+      const field = about.querySelector('aec-found-via-field');
+      expect(field).not.toBeNull();
+      expect(field!.textContent).toContain('ChatGPT, Claude, Perplexity or another AI tool');
+      expect(about.querySelector<HTMLInputElement>('[data-testid="found-via-detail"]')!.value).toBe(
+        'best estimating integrations',
+      );
+      // It relays to the About you live region rather than adding its own.
+      expect(field!.querySelector('[role="status"]')).toBeNull();
+    });
+
+    it('sends the pair with the About you save', async () => {
+      const api = makeApiMock();
+      api.getProfile.mockResolvedValue({ ...PROFILE, onboarding: 'completed', details: DETAILS });
+      api.updateProfile.mockImplementation(async () => ({
+        ...PROFILE,
+        onboarding: 'completed',
+        details: DETAILS,
+      }));
+      const { fixture, el } = await setup(api);
+      (el.querySelector('[data-testid="about-you"]') as HTMLFormElement).dispatchEvent(
+        new Event('submit'),
+      );
+      await settle();
+      fixture.detectChanges();
+      expect(api.updateProfile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          found_via: 'ai_tool',
+          found_via_detail: 'best estimating integrations',
+        }),
+      );
+      // Already completed, so no onboarding event fires.
+      expect(onboardingCompletedSpy).not.toHaveBeenCalled();
+    });
+
+    it('clearing the choice sends a clear for both columns', async () => {
+      const api = makeApiMock();
+      api.getProfile.mockResolvedValue({ ...PROFILE, onboarding: 'completed', details: DETAILS });
+      api.updateProfile.mockImplementation(async () => ({
+        ...PROFILE,
+        onboarding: 'completed',
+        details: { ...DETAILS, found_via: null, found_via_detail: null },
+      }));
+      const { fixture, el } = await setup(api);
+      const field = fixture.debugElement.query(By.directive(FoundViaField))
+        .componentInstance as unknown as { choose(v: string | null): void };
+      field.choose(null);
+      fixture.detectChanges();
+      expect(el.querySelector('[data-testid="found-via-detail"]')).toBeNull();
+      (el.querySelector('[data-testid="about-you"]') as HTMLFormElement).dispatchEvent(
+        new Event('submit'),
+      );
+      await settle();
+      fixture.detectChanges();
+      expect(api.updateProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ found_via: '', found_via_detail: '' }),
+      );
+    });
+
+    it('announces the follow-up box in the About you live region', async () => {
+      const api = makeApiMock();
+      api.getProfile.mockResolvedValue({ ...PROFILE, onboarding: 'completed' });
+      const { fixture, el } = await setup(api);
+      const field = fixture.debugElement.query(By.directive(FoundViaField))
+        .componentInstance as unknown as { choose(v: string | null): void };
+      field.choose('search');
+      fixture.detectChanges();
+      expect(el.querySelector('[data-testid="about-status"]')!.textContent?.trim()).toBe(
+        'A follow-up question appeared: What did you search for?',
+      );
+    });
+  });
+
   it('"Not now" records a skip and hides the card', async () => {
     const api = makeApiMock();
     api.getProfile.mockResolvedValue({ ...PROFILE, onboarding: 'pending' });
@@ -632,6 +790,8 @@ describe('AccountPage', () => {
         firm_name: 'Acme',
         linkedin_url: null,
         audience_ids: [],
+        found_via: null,
+        found_via_detail: null,
       },
     });
     api.updateProfile.mockImplementation(async () => ({ ...PROFILE, onboarding: 'completed' }));
@@ -650,7 +810,7 @@ describe('AccountPage', () => {
       }),
     );
     expect(onboardingCompletedSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ source: 'account', company_type: 'engineer' }),
+      expect.objectContaining({ source: 'account', company_type: 'engineer', found_via: null }),
     );
     expect(el.querySelector('[data-testid="onboarding-card"]')).toBeNull();
   });
@@ -717,6 +877,42 @@ describe('AccountPage', () => {
     expect(el.querySelector('#profile')?.contains(el.querySelector('#about-you'))).toBe(true);
     // The controls keep a form measure while the panel takes the column.
     expect(el.querySelector('#account-display-name')?.closest('.max-w-2xl')).not.toBeNull();
+  });
+
+  // AECI-1806: each section is the shared card, and the display name is on the field recipe.
+  it('draws every section as the shared card and the display name on the field recipe', async () => {
+    const api = makeApiMock();
+    api.getProfile.mockResolvedValue({ ...PROFILE, onboarding: 'pending' });
+    const { el } = await setup(api);
+    for (const sel of [
+      '[data-testid="onboarding-card"]',
+      '#profile',
+      '#your-reviews',
+      '#delete-account',
+    ]) {
+      const section = el.querySelector(sel)!;
+      expect(section.classList, sel).toContain('aec-card');
+      expect(section.classList, sel).toContain('shadow-card');
+    }
+    expect(el.querySelectorAll('h1').length).toBe(1);
+    const input = el.querySelector('#account-display-name')!;
+    expect(input.classList).toContain('aec-field-control');
+    expect(input.classList).toContain('w-full');
+  });
+
+  it('ties the display-name error to its field with the shared error recipe', async () => {
+    const { el, fixture } = await setup();
+    const input = el.querySelector('#account-display-name') as HTMLInputElement;
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    (el.querySelector('#profile form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const error = el.querySelector('#account-display-name-error')!;
+    expect(error.classList).toContain('aec-field-error');
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe('account-display-name-error');
   });
 
   it("puts each review row's date beside its status badge", async () => {

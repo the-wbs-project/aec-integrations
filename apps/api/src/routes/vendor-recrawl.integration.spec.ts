@@ -307,9 +307,12 @@ describe('POST /api/vendor/products/:id/versions — re-crawl buffering', () => 
     expect(res.status).toBe(201);
 
     const urls = (await gscRows()).map((r) => r.url).sort();
+    // Both orientations of each pair: each is an indexed page (AECI-340).
     expect(urls).toEqual([
       `${BASE}/products/autodesk-build/integrations/procore`,
+      `${BASE}/products/procore/integrations/autodesk-build`,
       `${BASE}/products/procore/integrations/sage-300`,
+      `${BASE}/products/sage-300/integrations/procore`,
     ]);
     expect((await indexNowRows()).map((r) => r.url).sort()).toEqual(urls);
   });
@@ -324,7 +327,8 @@ describe('POST /api/vendor/products/:id/versions — re-crawl buffering', () => 
   it('records the versioned product on every cause (AECI-1184)', async () => {
     await postVersion();
     const causes = await t.db.select().from(recrawlQueueCauses);
-    expect(causes.length).toBe(4);
+    // Four pair pages (two pairs, both orientations), one cause per engine each.
+    expect(causes.length).toBe(8);
     expect(causes.every((r) => r.productId === PRODUCT && r.vendorId === VENDOR)).toBe(true);
   });
 

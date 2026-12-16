@@ -6,7 +6,7 @@ handler lifecycle, outbound `fetch()`, and **binding calls (D1, KV, R2, Durable 
 Queues)**; Miniflare assembles them into a SQLite-backed trace store and exposes a
 **read-only SQL endpoint** over the Local Explorer API.
 
-This repo pins **wrangler ^4.123.0** (AECI-548), which additionally brings batched trace
+This repo pins **wrangler ^4.170.0** (^4.123.0 since AECI-548), which additionally brings batched trace
 writes (4.120.0 — lower per-request overhead) and the improved Local Explorer Observability
 views, including trace lookup by ID (4.119.0).
 
@@ -37,7 +37,8 @@ apps/web dev:preview: The Local Explorer API is available at http://localhost:87
 apps/api dev:preview: The Local Explorer API is available at http://localhost:8789/cdn-cgi/local/explorer/api
 ```
 
-`scripts/dev-launch.sh` also prints the pair on its first line:
+`scripts/dev-launch.sh` also prints the pair it chose. If a port race forced a retry, the last
+such line is the live pair (`docs/local-dev.md` §3.1):
 
 ```
 ▶ dev:agent → SSR http://localhost:8790  ·  API :8789 (proxied via http://localhost:8790/api/*)
@@ -434,6 +435,8 @@ collector actually misbehaves.
 
 Deployed tiers also run Cloudflare Workers traces since 2026-11-03, a separate record from this local
 store. `docs/OBSERVABILITY.md` §Not a pipe: production traces and D1 query logs.
+For CPU or memory on a deployed Worker, capture an on-demand profile instead.
+`docs/OBSERVABILITY.md` §Not a pipe: on-demand profiling of a deployed Worker.
 
 They are complementary, not alternatives. Do not add local-trace assumptions to a PostHog
 dashboard, and do not expect a local span to explain deployed behaviour.
@@ -466,7 +469,7 @@ records `outcome = 'ok'`; read `error.type` / `http.response.status_code` out of
 
 ## References
 
-- `CLAUDE.md` §"Build and dev workflow" — the short version and the port rules
+- `AGENTS.md` §"Build and dev workflow" — the short version and the port rules
 - `docs/OBSERVABILITY.md` — the production PostHog pipes
 - [Local Explorer](https://developers.cloudflare.com/workers/local-development/local-explorer/) ·
   [Your agent can now debug Workers with local tracing](https://blog.cloudflare.com/local-tracing/)

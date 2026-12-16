@@ -17,6 +17,7 @@ import {
   ProductsListQuerySchema,
   ProductsListResponseSchema,
   type ProductDetail,
+  type ProductsListQuery,
   type ProductsListResponse,
 } from '@aeci/shared';
 import { and, asc, count, desc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -36,6 +37,7 @@ import {
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
+import { textAsc } from '../lib/collation';
 import { reachablePartnerProductIdsQuery, toReachablePartnerIds } from '../lib/connector-reach';
 import {
   buildProductsWhere,
@@ -63,6 +65,11 @@ import {
 } from '../lib/field-corrections';
 import { reportMissingVendors, validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { productExtensionQueries } from '../lib/product-extensions';
+import {
+  inModuleFamilyOf,
+  productModuleQueries,
+  withProductModuleFields,
+} from '../lib/product-module-read';
 import { groupVendorResponses, publishedVendorResponsesQuery } from '../lib/review-responses';
 import {
   attachReviewExtras,
@@ -71,6 +78,45 @@ import {
 } from '../lib/review-updates';
 import { resolveProductOrderBy } from '../lib/sort';
 import { orderUsefulness, phaseDisplayOrdersQuery, toPhaseOrderMap } from '../lib/usefulness-order';
+
+/**
+ * One page of the products list: the filters, the sort, the paging and the total. The
+ * one builder behind `GET /api/products` and the "Works with my stack" filter
+ * (`GET /api/account/stack/products`, AECI-2217), so the two cannot drift.
+ *
+ * `narrow` is an extra WHERE clause ANDed onto the filters. It can only remove
+ * products. It never reaches the ORDER BY, which comes from `query.sort` alone (and the
+ * `search` text, for the picker-only `name_prefix`)
+ * (`MY_STACK_SPEC.md` §13: the filter changes which products appear, never their order).
+ */
+export async function readProductsPage(
+  db: Db,
+  query: ProductsListQuery,
+  narrow?: SQL,
+): Promise<ProductsListResponse> {
+  const filters = buildProductsWhere(db, query);
+  const where = narrow ? and(filters, narrow) : filters;
+  const orderBy = resolveProductOrderBy(query.sort, query.search);
+  const offset = (query.page - 1) * query.perPage;
+
+  const [rows, countRows] = await Promise.all([
+    db.query.products.findMany({
+      ...productListConfig,
+      where,
+      orderBy,
+      limit: query.perPage,
+      offset,
+    }),
+    db.select({ value: count() }).from(products).where(where),
+  ]);
+
+  return {
+    data: rows.map(toProductListItem),
+    page: query.page,
+    perPage: query.perPage,
+    total: countRows[0]?.value ?? 0,
+  };
+}
 
 export function createProductsListHandler(
   dbFor: DbFactory = getDb,
@@ -81,27 +127,7 @@ export function createProductsListHandler(
     );
 
     const { db } = dbFor(c.env);
-    const where = buildProductsWhere(db, query);
-    const orderBy = resolveProductOrderBy(query.sort);
-    const offset = (query.page - 1) * query.perPage;
-
-    const [rows, countRows] = await Promise.all([
-      db.query.products.findMany({
-        ...productListConfig,
-        where,
-        orderBy,
-        limit: query.perPage,
-        offset,
-      }),
-      db.select({ value: count() }).from(products).where(where),
-    ]);
-
-    const body: ProductsListResponse = {
-      data: rows.map(toProductListItem),
-      page: query.page,
-      perPage: query.perPage,
-      total: countRows[0]?.value ?? 0,
-    };
+    const body = await readProductsPage(db, query);
 
     reportMissingVendors(c, body.data);
 
@@ -128,9 +154,12 @@ function productIdBySlug(db: Db, slug: string): SQL {
 }
 
 /**
- * Baseline `related_products`: the latest 6 products sharing at least one
- * category with the page product, excluding itself. `id` tiebreaks equal
- * timestamps, which promote writes in bulk. A product with no category has none.
+ * `related_products`: the first 6 products, A to Z by name, sharing at least one
+ * category with the page product, excluding itself. Ruling R1 (AECI-1732): the list
+ * was never on a page before AECI-1785, so it is a new list and reads A to Z. The
+ * name is case-folded (`textAsc`) and `id` breaks a tie, so the cut at six is total.
+ * Neither input reads a plan: a rename is a correction request, and category
+ * membership is a Free capability. A product with no category has none.
  */
 function relatedProductsQuery(db: Db, productId: SQL) {
   const pageCategories = db
@@ -151,7 +180,7 @@ function relatedProductsQuery(db: Db, productId: SQL) {
           .where(inArray(productCategories.categoryId, pageCategories)),
       ),
     ),
-    orderBy: [desc(products.createdAt), asc(products.id)],
+    orderBy: [textAsc(products.name), asc(products.id)],
     limit: 6,
   });
 }
@@ -181,6 +210,7 @@ export function createProductDetailHandler(
       .orderBy(desc(reviews.createdAt), asc(reviews.id))
       .limit(EMBED_REVIEWS_PAGE_SIZE);
     const extensionQueries = productExtensionQueries(db, productId);
+    const moduleQueries = productModuleQueries(db, productId);
 
     // One `db.batch`, so one D1 round trip (AECI-1507). Every statement keys on
     // the slug subquery, so none waits on another's result.
@@ -201,6 +231,14 @@ export function createProductDetailHandler(
       integrationHideRows,
       evidencedHideRows,
       vendorHideRows,
+      moduleOfRows,
+      moduleRows,
+      siblingRows,
+      dataObjectRows,
+      sharedAsSourceRows,
+      sharedAsTargetRows,
+      sharedPairsAsARows,
+      sharedPairsAsBRows,
     ] = await db.batch([
       // `findMany` with `limit: 1`, never `findFirst`: drizzle 0.45's D1 batch maps
       // an empty `findFirst` result as `[undefined]` and throws, so an unknown slug
@@ -244,6 +282,10 @@ export function createProductDetailHandler(
         or(
           eq(integrations.sourceProductId, productId),
           eq(integrations.targetProductId, productId),
+          // §14.10 (AECI-2344): a "Through {platform}" row carries its corrections as a
+          // direct row does, so the key widens to the family as the hides key does.
+          inModuleFamilyOf(db, productId, integrations.sourceProductId),
+          inModuleFamilyOf(db, productId, integrations.targetProductId),
         ),
       ),
       evidencedPairCorrectionsQuery(
@@ -251,6 +293,10 @@ export function createProductDetailHandler(
         or(
           eq(connectorEvidencedPairs.productAId, productId),
           eq(connectorEvidencedPairs.productBId, productId),
+          // AECI-2407: a connector-delivered pair in the "Through {platform}" lane, filed
+          // on the platform or a sibling, carries its corrections as on its own page.
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productAId),
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productBId),
         ),
       ),
       // AECi's active value hides (AECI-1238 §11d.7), masked below: the product, every
@@ -263,6 +309,10 @@ export function createProductDetailHandler(
           eq(integrations.sourceProductId, productId),
           eq(integrations.targetProductId, productId),
           eq(integrations.poweredByProductId, productId),
+          // §14.8 (AECI-2344): the "Through {platform}" lane's rows, filed on the
+          // platform or a sibling. A hide masks a shared row as it masks a direct one.
+          inModuleFamilyOf(db, productId, integrations.sourceProductId),
+          inModuleFamilyOf(db, productId, integrations.targetProductId),
         ),
       ),
       evidencedPairHidesQuery(
@@ -271,6 +321,10 @@ export function createProductDetailHandler(
           eq(connectorEvidencedPairs.productAId, productId),
           eq(connectorEvidencedPairs.productBId, productId),
           eq(connectorEvidencedPairs.connectorProductId, productId),
+          // AECI-2407: the lane's connector-delivered pairs. A hide masks them as it
+          // masks the pair on its own record's page.
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productAId),
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productBId),
         ),
       ),
       vendorHidesQuery(
@@ -286,23 +340,52 @@ export function createProductDetailHandler(
           inArray(fieldHides.field, ['company_size', 'ownership_type']),
         ),
       ),
+      // §14.5, §14.8, §14.9 (AECI-2344): the module relation, the data lists and the
+      // "Through {platform}" lane's superset. Eight statements on the slug subquery, so
+      // they add no round trip. See `lib/product-module-read.ts`. AECI-2407: the last
+      // two read the connector-delivered pairs.
+      moduleQueries.moduleOf,
+      moduleQueries.modules,
+      moduleQueries.siblings,
+      moduleQueries.dataObjects,
+      moduleQueries.sharedAsSource,
+      moduleQueries.sharedAsTarget,
+      moduleQueries.sharedPairsAsA,
+      moduleQueries.sharedPairsAsB,
     ]);
 
     if (!row) throw notFoundError('product', { slug });
 
-    const detail = maskProductDetail(
-      toProductDetail(
-        row,
-        relatedProducts,
-        attachReviewExtras(
-          reviewRows,
-          groupVendorResponses(replyRows),
-          groupReviewUpdates(updateRows),
-        ),
-        toReachablePartnerIds(reachRows),
-        { hosts: extensionHosts, extensions },
-        groupCorrections(productCorrections, integrationCorrections, evidencedCorrections),
+    const corrections = groupCorrections(
+      productCorrections,
+      integrationCorrections,
+      evidencedCorrections,
+    );
+    const unmasked = toProductDetail(
+      row,
+      relatedProducts,
+      attachReviewExtras(
+        reviewRows,
+        groupVendorResponses(replyRows),
+        groupReviewUpdates(updateRows),
       ),
+      toReachablePartnerIds(reachRows),
+      { hosts: extensionHosts, extensions },
+      corrections,
+    );
+    // §14.5, §14.8, §14.9, §14.14 (AECI-2344): the module relation, the lane and the
+    // "Data it holds" caption, applied before the hides so a shared row is masked too.
+    const detail = maskProductDetail(
+      withProductModuleFields(unmasked, row, corrections, {
+        moduleOf: moduleOfRows,
+        modules: moduleRows,
+        siblings: siblingRows,
+        dataObjects: dataObjectRows,
+        sharedAsSource: sharedAsSourceRows,
+        sharedAsTarget: sharedAsTargetRows,
+        sharedPairsAsA: sharedPairsAsARows,
+        sharedPairsAsB: sharedPairsAsBRows,
+      }),
       groupHides(productHideRows, integrationHideRows, evidencedHideRows, vendorHideRows),
     );
     const body: ProductDetail = {
@@ -315,6 +398,8 @@ export function createProductDetailHandler(
       ...body.related_products,
       ...body.extension_of,
       ...body.extensions,
+      ...(body.module_of ? [body.module_of] : []),
+      ...body.modules,
     ]);
 
     validateResponseInDev(c.env, () => {

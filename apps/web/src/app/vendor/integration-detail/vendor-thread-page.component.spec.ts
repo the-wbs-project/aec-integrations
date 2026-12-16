@@ -37,6 +37,7 @@ function detached(over: Partial<VendorThreadById> = {}): VendorThreadById {
     vendor_b: OTHER,
     closed_at: '2026-10-30T00:00:00.000Z',
     closed_reason: 'claim_removed',
+    closed_cause: null,
     help_requested_at: null,
     created_at: '2026-10-01T00:00:00.000Z',
     messages: [

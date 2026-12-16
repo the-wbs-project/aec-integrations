@@ -36,20 +36,6 @@ import {
 } from './gsc-recrawl-priority';
 
 /**
- * How long a buffered URL may wait before the drain drops it instead of
- * submitting it.
- *
- * Seven days is not a freshness judgement, it is a containment one. If IndexNow
- * stays hostile the buffer would otherwise grow without limit, and an unbounded
- * D1 table is a worse failure than a missed ping — the sitemap has covered the URL
- * for six days by then, and `<lastmod>` is the discovery path that does not depend
- * on an upstream accepting us. Dropped rows are counted and emitted
- * (`aeci.indexnow.expired`) rather than silently discarded, because a non-zero
- * expiry count is itself the finding.
- */
-export const INDEXNOW_QUEUE_MAX_AGE_DAYS = 7;
-
-/**
  * How long after IndexNow ACCEPTED a URL the drain holds that URL back (AECI-1130).
  *
  * Bing refused every daily submission from 2026-10-13 with a 429, which IndexNow
@@ -59,12 +45,41 @@ export const INDEXNOW_QUEUE_MAX_AGE_DAYS = 7;
  * inside this window is deferred, not dropped: it stays queued with its causes,
  * and the first drain after the window closes sends it.
  *
- * It cannot race {@link INDEXNOW_QUEUE_MAX_AGE_DAYS}. A row that exists after an
- * acceptance was queued after it, so the row is younger than the resend window
- * when it becomes sendable. Equal windows are what guarantee that, so change
- * them together.
+ * It is shorter than {@link INDEXNOW_QUEUE_MAX_AGE_DAYS} on purpose (AECI-2437).
+ * The hold runs from the time the accepted send was recorded, and the expiry
+ * sweep runs from the row's `queued_at`. The daily send is a GitHub Actions run
+ * that starts late by a varying amount, so it is not at the same time each day.
+ * With equal windows a held row could be skipped by a send that started a few
+ * minutes before its hold ended, then swept the next morning, unsent.
  */
 export const INDEXNOW_RESEND_MIN_DAYS = 7;
+
+/**
+ * How many days a buffered URL outlives its resend hold (AECI-2437).
+ *
+ * Two days gives a held row at least one daily send after its hold ends, with a
+ * day to spare for a late or refused send. It is not a delivery promise: a row
+ * the notice service refuses, or that no daily send reaches, for the whole
+ * {@link INDEXNOW_QUEUE_MAX_AGE_DAYS} is still dropped. Plans 1.9 states it so.
+ */
+export const INDEXNOW_EXPIRY_MARGIN_DAYS = 2;
+
+/**
+ * How long a buffered URL may wait before the drain drops it instead of
+ * submitting it.
+ *
+ * Nine days is not a freshness judgement, it is a containment one. If IndexNow
+ * stays hostile the buffer would otherwise grow without limit, and an unbounded
+ * D1 table is a worse failure than a missed ping — the sitemap has covered the URL
+ * for eight days by then, and `<lastmod>` is the discovery path that does not depend
+ * on an upstream accepting us. Dropped rows are counted and emitted
+ * (`aeci.indexnow.expired`) rather than silently discarded, because a non-zero
+ * expiry count is itself the finding.
+ *
+ * It is the resend hold plus {@link INDEXNOW_EXPIRY_MARGIN_DAYS}, so 9. Never set it
+ * at or below the hold: a held row would then expire unsent.
+ */
+export const INDEXNOW_QUEUE_MAX_AGE_DAYS = INDEXNOW_RESEND_MIN_DAYS + INDEXNOW_EXPIRY_MARGIN_DAYS;
 
 /**
  * Rows per D1 READ, not per submission.
@@ -188,7 +203,7 @@ function insertChunk(db: Db, chunk: readonly IndexNowEntry[], queuedAt: string, 
       //
       // `queued_at` and `source` are deliberately absent from `set`. Keeping the
       // original `queued_at` keeps oldest-first ordering inside a tier honest, and
-      // keeps the seven-day expiry measured from the first buffering.
+      // keeps the nine-day expiry measured from the first buffering.
       setWhere: sql`excluded.priority < ${indexnowQueue.priority}`,
     })
     .returning({ id: indexnowQueue.id, queuedAt: indexnowQueue.queuedAt });

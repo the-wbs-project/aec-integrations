@@ -11,7 +11,8 @@
  *   - A `phase2` surface skips when the fixture product is absent from the D1 the
  *     app reads. Same probe as `phase2-a11y.spec.ts`.
  */
-import { expect, request as playwrightRequest, test } from '@playwright/test';
+import { request as playwrightRequest } from '@playwright/test';
+import { expect, test } from '../e2e/fixtures';
 import { authEnvMissing, mintSessionCookies, type SessionPersona } from '../e2e/auth-session';
 import { E2E_BASE_URL as BASE_URL } from '../e2e/base-url';
 import { FIXTURE, SURFACES, personaCredentials } from './surfaces';

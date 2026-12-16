@@ -12,6 +12,17 @@
  *
  * The UI page itself isn't gated here (the edge Access gates it; it carries no
  * secrets) — only the mutating `/api/*` routes are.
+ *
+ * Every non-GET request also has to look like it came from this Worker's own
+ * page (AECI-2422), checked before either credential. The browser sends the
+ * Access cookie on a POST from any site, and sibling `*.thewbsproject.workers.dev`
+ * Workers count as the same site, so SameSite alone does not stop them. Two rules:
+ *
+ *   - An `Origin` header, when sent, must equal this request's own origin. A
+ *     browser always sends it on a POST. curl and CI send none and pass.
+ *   - The body must be declared `application/json`. A cross-site form can only
+ *     send the three CORS-safe types, so a forged form post fails here even if
+ *     the `Origin` check were ever loosened.
  */
 import { timingSafeEqual } from '@aeci/shared/timing-safe-equal';
 import type { MiddlewareHandler } from 'hono';
@@ -61,6 +72,35 @@ export async function verifyAccessJwt(
   return typeof payload['email'] === 'string' ? payload['email'] : 'access-user';
 }
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** The rejection for a non-GET request that did not come from this Worker's own
+ * page, or `null` when it may proceed (AECI-2422). */
+export function crossSiteRejection(
+  method: string,
+  requestUrl: string,
+  origin: string | undefined,
+  contentType: string | undefined,
+): { status: 403 | 415; code: string; message: string } | null {
+  if (SAFE_METHODS.has(method.toUpperCase())) return null;
+  if (origin !== undefined && origin !== new URL(requestUrl).origin) {
+    return {
+      status: 403,
+      code: 'CROSS_SITE_REQUEST',
+      message: "Requests must come from this tool's own page",
+    };
+  }
+  const mediaType = (contentType ?? '').split(';')[0]?.trim().toLowerCase();
+  if (mediaType !== 'application/json') {
+    return {
+      status: 415,
+      code: 'UNSUPPORTED_MEDIA_TYPE',
+      message: 'Send the request with content-type: application/json',
+    };
+  }
+  return null;
+}
+
 /** Hono middleware gating the mutating routes. Sets `c.get('operator')`. */
 export function requireAccess(): MiddlewareHandler<{
   Bindings: Env;
@@ -68,6 +108,17 @@ export function requireAccess(): MiddlewareHandler<{
 }> {
   return async (c, next) => {
     const env = c.env;
+
+    // 0. Same-origin JSON only for anything that is not a read (AECI-2422).
+    const rejected = crossSiteRejection(
+      c.req.method,
+      c.req.url,
+      c.req.header('Origin'),
+      c.req.header('Content-Type'),
+    );
+    if (rejected) {
+      return c.json({ error: { code: rejected.code, message: rejected.message } }, rejected.status);
+    }
 
     // 1. Shared-secret bearer (curl / CI / local dev).
     const bearer = extractBearer(c.req.header('Authorization'));

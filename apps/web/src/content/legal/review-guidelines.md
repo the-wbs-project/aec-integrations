@@ -1,25 +1,25 @@
 ---
 title: Review Guidelines
-version: 1.0
+version: 1.1
 effective_date:
-last_updated: November 18, 2026
-counsel_approved_by: pending sign-off
-counsel_approved_on: pending sign-off
+last_updated: December 3, 2026
+counsel_approved_by: not approved; final attorney read waived by Chris Walton (ruling 78)
+counsel_approved_on: not approved; waived December 2, 2026
 linear_issue: AECI-308
 ---
 
-> **Draft, pending legal review.** This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date.
+> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.
 
-Reviews are the heart of AEC Integrations. They help architecture, engineering, and construction teams understand how an integration behaves in practice, both how well the product works and what onboarding is really like. An integration is a listing of how two products connect. A review is of an integration, and it rates each product's part in it. These guidelines explain what makes a valid review, what is not allowed, and how moderation works. By submitting a review you agree to these guidelines and to our [Terms of Service](/legal/terms).
+Reviews are the heart of AEC Integrations. They help architecture, engineering, and construction teams understand how a product behaves in practice, both how well it works and what onboarding is really like. A review is of one product. You may write one review of each product, and you add to it later with an update, as described under Updating your review. These guidelines explain what makes a valid review, what is not allowed, and how moderation works. By submitting a review you agree to these guidelines and to our [Terms of Service](/legal/terms).
 
 ## What makes a good review
 
 A valid review is **first-hand, specific, and honest**:
 
-- Write about an integration you have actually used. Describe what you were trying to do, what worked, and what didn't.
+- Write about a product you have actually used. Describe what you were trying to do, what worked, and what didn't.
 - Separate the two things we ask about: how well the **product** performs, and what the **onboarding** experience was like. They are different, and both matter.
 - Be concrete. "The sync dropped custom parameters on round-trip" helps a reader far more than "it's bad".
-- Do not review a product your employer makes or competes with. Disclose any other relationship that could color your view, for example if you are a reseller, a consultant, or a former employee. A disclosed relationship of that kind does not bar your review; working for the vendor or a competitor does.
+- Do not review a product your employer makes or competes with. Disclose any other relationship that could color your view, for example if you are a reseller, a consultant, or a former employee. Say so in the text of your review. A disclosed relationship of that kind does not bar your review; working for the vendor or a competitor does.
 
 ## What is not allowed
 
@@ -33,13 +33,13 @@ We remove, and may decline to publish, reviews that contain:
 - **Spam, advertising, or promotional content**, links intended to manipulate, or off-topic material.
 - **Conflicts of interest**: reviews of a product by people who work for the vendor or for a competitor, with or without disclosure, and any other undisclosed relationship.
 
-We apply these rules the same way to every review whatever its rating, and we keep a record of each decision. We do not remove an honest review on an unproven claim that it was paid for or written by an insider; we ask the reviewer to confirm use and disclose first.
+We apply these rules the same way to every review whatever its rating, and we keep a record of each decision. We do not remove an honest review on an unproven claim that it was paid for or written by an insider. We first ask the reviewer to confirm they used the product and to tell us of any relationship with the vendor. If they work for the vendor or a competitor, we remove the review.
 
 ## Moderation process
 
-Every submitted review enters a moderation queue before it is published. An update to a published review goes through the same moderation before it is published. We apply automated anti-abuse and content checks and human review against these guidelines. We may approve a review, decline it, or ask for clarification, at our discretion. Approved reviews are published as the **opinion of the reviewer**; they are not statements of fact by the operator and are not our endorsement (see our [Terms of Service](/legal/terms)).
+Every submitted review enters a moderation queue before it is published. An update to a published review goes through the same moderation before it is published. We apply automated anti-abuse and content checks and human review against these guidelines. We may approve a review, decline it, or ask for clarification, at our discretion. Approved reviews are published as the **opinion of the reviewer**; they are not statements of fact by the operator and are not our endorsement (see our [Terms of Service](/legal/terms)). A published review shows its title, its date, its two ratings and its text, and your role, your years using the product and whether you would recommend it, if you gave them. Apart from what you write, it does not show your name, your email address or your firm. Our [Privacy Policy](/legal/privacy) says when we may disclose who wrote a review.
 
-We may remove a published review at any time if it later appears to breach these guidelines, or redact the part that breaches them, for example personal data or confidential information. We never reword a review. Where a part cannot be removed without changing the meaning, we remove the whole review instead. We may also suspend the ability to submit reviews where we detect abuse. We aim to be fair and consistent, but we do not guarantee that any particular review will be published or kept online.
+We may remove a published review at any time if it later appears to breach these guidelines, or redact the part that breaches them, for example personal data or confidential information. We never reword a review. Where a part cannot be removed without changing the meaning, we remove the whole review instead. When we remove a published review, we tell you why. We may also suspend the ability to submit reviews where we detect abuse. We aim to be fair and consistent, but we do not guarantee that any particular review will be published or kept online.
 
 ## Updating your review
 
@@ -50,9 +50,13 @@ You may add a dated update to a review of yours that we have published, for exam
 - **It is not a new review.** A product's review count does not change.
 - **The same rules apply.** We check every update against these guidelines before it is published. We may decline an update, or remove a published one, and we tell you why. You may add a new update after we decide.
 
+## Withdrawing your review
+
+You can withdraw a review of yours, whether it is published or still in moderation. Email [support@aecintegrations.com](mailto:support@aecintegrations.com) from the address on your account and name the review. We take it off the site and out of the product's ratings and review count. Any updates to it and any vendor response come down with it. If the review was published and the vendor has claimed the product, we tell the vendor that a review was withdrawn. We keep the withdrawn review, unpublished, to prevent abuse. A withdrawn review is still your one review of that product, so you cannot post a new one.
+
 ## Vendor responses
 
-The vendor of each product in a reviewed integration may post one public response to each published review. Any company that has claimed its product may reply, on any plan. Whether a company replies never affects whether a review is published or how a product ranks.
+The vendor of the reviewed product may post one public response to each published review. Any company that has claimed its product may reply, on any plan. Whether a company replies never affects whether a review is published or how a product ranks.
 
 - **Labeled.** A response appears after the review text, in its own panel labeled "Response from" the company's name, with the date it was published. It is never mixed with the reviewer's words.
 - **Moderated before publication.** We check every response against these guidelines before anyone sees it. An edited response goes back through moderation and is hidden until we approve the change.
@@ -72,4 +76,5 @@ We may update these guidelines from time to time. The current version and its ef
 
 ## Change history
 
-- **Version 1.0** (this version): draft, not yet in force. A plain-language pass opened replies to every claimed vendor and banned insider reviews. After counsel's read: a review is removed rather than edited where redaction would change its meaning, a vendor may invite an updated review, and the rules are applied evenly with records kept. On November 6, 2026 we added "Updating your review": a reviewer may add a dated update, the original stays visible, the latest approved ratings count toward the product's averages, and updates are moderated like reviews. After a second drafting pass: we remove confidential information when a report shows it is confidential, without interpreting private contracts, and a disclosed relationship does not bar a review. Later: a response appears after the review text, in its own labeled panel, and is never mixed with the reviewer's words.
+- **Version 1.1** (this version): draft, not yet in force.
+- [Version 1.0](/legal/review-guidelines/v1.0): draft, never in force. Superseded December 1, 2026.

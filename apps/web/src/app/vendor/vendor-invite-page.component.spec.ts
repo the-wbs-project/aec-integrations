@@ -66,6 +66,40 @@ describe('VendorInvitePage', () => {
     return fixture;
   }
 
+  it('renders an h1 while the invite loads, so route focus lands on a heading (AECI-2009)', () => {
+    const fixture = TestBed.createComponent(VendorInvitePage);
+    fixture.detectChanges();
+    const h1 = fixture.nativeElement.querySelector('h1') as HTMLElement | null;
+    expect(h1?.textContent?.trim()).toBe('Your invite');
+    http.expectOne(`/api/seat-invites/${TOKEN}`).flush(preview());
+  });
+
+  it('moves focus from the loading h1 to the result h1 when the invite loads (AECI-2009)', async () => {
+    const fixture = TestBed.createComponent(VendorInvitePage);
+    const main = document.createElement('main');
+    main.id = 'main';
+    main.appendChild(fixture.nativeElement);
+    document.body.appendChild(main);
+    fixture.detectChanges();
+    // Where RouteFocus leaves focus after a client navigation to this page.
+    const loading = fixture.nativeElement.querySelector('h1') as HTMLElement;
+    loading.tabIndex = -1;
+    loading.focus();
+    http.expectOne(`/api/seat-invites/${TOKEN}`).flush(preview());
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const result = fixture.nativeElement.querySelector('h1') as HTMLElement;
+    expect(result.textContent).toContain('Join your team');
+    expect(document.activeElement).toBe(result);
+    main.remove();
+  });
+
+  it('leaves focus alone when it was not in the card (a fresh page load)', async () => {
+    const fixture = await render(preview());
+    expect(fixture.nativeElement.contains(document.activeElement)).toBe(false);
+  });
+
   it('previews a live invite and offers a real button, redeeming nothing yet', async () => {
     const fixture = await render(preview());
     expect(fixture.nativeElement.textContent).toContain('Summit BIM');
@@ -128,6 +162,37 @@ describe('VendorInvitePage', () => {
     expect(text).toContain("This account can't join this team");
     expect(text).toContain('another company');
     expect(text).toContain('different email address');
+    expect(text).not.toContain("couldn't load this invite");
+    // The preview cannot describe this refusal, so the page must not re-read it.
+    http.expectNone(`/api/seat-invites/${TOKEN}`);
+    expect(fixture.nativeElement.querySelector('button')).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('explains a 403 ACCOUNT_LOGIN_UNVERIFIED on accept and points at support (AECI-2405)', async () => {
+    const fixture = await render(preview());
+    (fixture.nativeElement.querySelector('button') as HTMLButtonElement).click();
+
+    http.expectOne(`/api/seat-invites/${TOKEN}/accept`).flush(
+      {
+        error: {
+          code: 'ACCOUNT_LOGIN_UNVERIFIED',
+          message: 'unverified',
+          details: { path: 'invite_accept' },
+        },
+        trace_id: 't',
+      },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement.textContent as string).replace(/\s+/g, ' ');
+    expect(text).toContain(
+      'We could not confirm one of the sign-in methods on your account. Nothing was changed. Email support@aecintegrations.com from this address and we will fix it.',
+    );
+    const link = fixture.nativeElement.querySelector('a') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('mailto:support@aecintegrations.com');
     expect(text).not.toContain("couldn't load this invite");
     // The preview cannot describe this refusal, so the page must not re-read it.
     http.expectNone(`/api/seat-invites/${TOKEN}`);

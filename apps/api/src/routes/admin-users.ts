@@ -49,9 +49,11 @@ import {
   AdminUserAuditResponseSchema,
   AdminUserDetailSchema,
   AdminUsersListQuerySchema,
+  AdminUsersSearchBodySchema,
   AdminUsersListResponseSchema,
   ApiErrorCode,
   REPEAT_OFFENDER_THRESHOLD,
+  storedFoundVia,
   type AdminUserAuditScope,
   type AdminUserAuthAccount,
   type AdminUserCounts,
@@ -60,6 +62,7 @@ import {
   type AdminUserPendingInvite,
   type AdminUserRow,
   type AdminUserSeat,
+  type AdminUsersListQuery,
   type AdminUsersListResponse,
   type SortOrder,
 } from '@aeci/shared';
@@ -114,6 +117,7 @@ import {
   type ListAllAuthRecords,
 } from '../lib/supabase-admin';
 import { VENDOR_ADMIN_ROLE } from '../lib/claimed-vendors';
+import { pendingModerationCountStatements } from '../lib/ban-reject-pending';
 import { accountCountStatements } from '../lib/dmca-notices';
 
 type AdminUserContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
@@ -130,6 +134,33 @@ function requiredParam(c: AdminUserContext, name: string): string {
 
 function parseQuery<T>(c: AdminUserContext, schema: { parse: (input: unknown) => T }): T {
   return schema.parse(Object.fromEntries(new URL(c.req.url).searchParams));
+}
+
+/**
+ * The list's query: from the URL on `GET /api/admin/users`, from the JSON body
+ * on `POST /api/admin/users/search` (AECI-2423). A search term can be an email
+ * address, and both Workers log request URLs, so the GET refuses one rather than
+ * quietly running it.
+ */
+async function readListQuery(c: AdminUserContext): Promise<AdminUsersListQuery> {
+  if (c.req.method === 'POST') {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      throw new ApiError(400, ApiErrorCode.MALFORMED_REQUEST, 'Body must be JSON');
+    }
+    return AdminUsersSearchBodySchema.parse(raw);
+  }
+  if (new URL(c.req.url).searchParams.has('search')) {
+    throw new ApiError(
+      400,
+      ApiErrorCode.VALIDATION_FAILED,
+      'Send a search in the body of POST /api/admin/users/search, never in the URL',
+      { field: 'search' },
+    );
+  }
+  return parseQuery(c, AdminUsersListQuerySchema);
 }
 
 /**
@@ -246,7 +277,7 @@ export function createAdminUsersListHandler(
   listAllRecords: ListAllAuthRecords = listAllAuthUserRecords,
 ): (c: AdminUserContext) => Promise<Response> {
   return async (c) => {
-    const query = parseQuery(c, AdminUsersListQuerySchema);
+    const query = await readListQuery(c);
     const { db } = dbFor(c.env);
 
     const search = query.search?.trim();
@@ -427,6 +458,8 @@ export function createAdminUserDetailHandler(
       audienceRows,
       dmcaTakedowns,
       dmcaCounterNotices,
+      pendingUpdates,
+      pendingResponses,
     ] = await db.batch([
       db
         .select({
@@ -450,6 +483,8 @@ export function createAdminUserDetailHandler(
           linkedinUrl: profileDetails.linkedinUrl,
           onboardingCompletedAt: profileDetails.onboardingCompletedAt,
           onboardingSkippedAt: profileDetails.onboardingSkippedAt,
+          foundVia: profileDetails.foundVia,
+          foundViaDetail: profileDetails.foundViaDetail,
         })
         .from(profiles)
         .leftJoin(vendors, eq(vendors.id, profiles.vendorId))
@@ -483,6 +518,9 @@ export function createAdminUserDetailHandler(
         .orderBy(textAsc(taxonomyAudiences.name), asc(taxonomyAudiences.id)),
       // AECI-1665: the copyright counts, from the predicates `/admin/dmca?account=` uses.
       ...accountCountStatements(db, userId),
+      // AECI-1949: what a ban's `reject_pending` would reject besides the pending
+      // reviews, from the predicates the ban itself uses.
+      ...pendingModerationCountStatements(db, userId),
     ]);
 
     const profile = profileRows[0];
@@ -583,6 +621,10 @@ export function createAdminUserDetailHandler(
         requests_by_email: requestsByEmail,
         dmca_takedowns: dmcaTakedowns[0]?.value ?? 0,
         dmca_counter_notices: dmcaCounterNotices[0]?.value ?? 0,
+        pending_moderation: {
+          review_updates: pendingUpdates[0]?.value ?? 0,
+          review_responses: pendingResponses[0]?.value ?? 0,
+        },
       },
       // Server-computed from the same constant the moderation queue uses, so the
       // two surfaces cannot label the same person differently.
@@ -599,6 +641,10 @@ export function createAdminUserDetailHandler(
           : profile.onboardingSkippedAt
             ? 'skipped'
             : 'pending',
+        // AECI-2208: the About you "How did you find us?" answer. An
+        // off-vocabulary value (no CHECK) reads as `null`.
+        found_via: storedFoundVia(profile.foundVia),
+        found_via_detail: profile.foundViaDetail,
       },
     };
 

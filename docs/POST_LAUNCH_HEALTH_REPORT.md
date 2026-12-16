@@ -30,7 +30,7 @@ nil-to-negligible. The value is a known zero to accrue against.
 | Whether a "human" page view really is one | ⚠️ **partial, and now says so out loud** | `is_bot` is a hand-maintained ASN list written once at ingest. Since AECI-624 the panel annotates each row with what the network is *registered as* (`ADMIN_PANEL_SPEC.md` §7.6) without altering `is_bot` — but PeeringDB has no usable signal for ~25% of our traffic. Since **AECI-683** the digest and `/admin/overview` print a **corroborated floor** (named external referrer) beside the upper and lower bounds, and report what the operator-pair retro-join removed. On the one day decomposed so far, the honest figure was **8 views / 7 visitors against a headline of 102** — so this row is closer to answered than it has ever been, and the answer is that the headline is roughly an order of magnitude high. **AECI-743** then found the floor itself could be inflated by a double-fire — one arrival written twice — fixed at ingest from 2026-09-01, with two published days corrected in the entry below. **Since AECI-1460 (2026-10-23)** the floor and the bounds are retired from both surfaces. The D19 traffic classes answer this row now, and the operator-pair figure sits on their internal line |
 | Algolia query latency / error rate | ⚠️ live but low-sample, **and narrowing** | browser RUM `aeci.search.query` — **retiring** (ADR 0024 §3.9): `status` / `duration_ms` / `results_bucket` fold into the `search_performed` PostHog event, which is on the **consented** slice, where the RUM action saw every search |
 | **PostHog** pageviews + signup funnel | ✅ live | `__AECI_POSTHOG__` injected in prod HTML since 2026-08-12. Since **AECI-640** the `phc_` token is a committed wrangler var, not a secret — there is no provisioning step left to fail. Production is the only tier on project 354071 |
-| **RUM Core Web Vitals** (field LCP/CLS/INP) | ✅ live | `__AECI_DD__` injected in prod HTML since 2026-08-12. **Dual-run (ADR 0024):** PostHog `$web_vitals` is the successor and covers a *wider* sample (Tier 2 anonymous slice — every visitor, DNT/GPC included); Datadog RUM is deleted at AECI-651 |
+| **Field Core Web Vitals** (LCP/CLS/INP) | ✅ live | PostHog `$web_vitals` (ADR 0024), on the Tier 2 anonymous slice: every visitor, DNT and GPC included. It needs a project-settings toggle (`POST_LAUNCH_MONITORING.md` §0a). Datadog RUM and its `__AECI_DD__` global were removed at AECI-651 |
 | **Error tracking** (browser exceptions) | ⚠️ **not yet capturing** | PostHog error tracking is an **operator toggle that is still off on both projects** — a provisioning gap, not a code gap. Source maps already upload before every deploy (AECI-646) |
 
 ---
@@ -41,7 +41,7 @@ nil-to-negligible. The value is a known zero to accrue against.
 ## <YYYY-MM-DD> — <week N / first month>
 
 **Prod SHA / deploy:** <sha> · <deployedAt>
-**Analytics injection (§0 gate):** <output of `curl … | grep __AECI_(POSTHOG|DD)__`>
+**Analytics injection (§0 gate):** <output of `curl … | grep __AECI_POSTHOG__`>
 
 **Errors / APM:** <5xx rate; any spikes>
 **Edge cache hit rate:** <%; per route_class notes>
@@ -61,14 +61,14 @@ nil-to-negligible. The value is a known zero to accrue against.
 
 ## Entries
 
-## PENDING-1.1-EFFECTIVE-DATE — AECI-1715: production browser-evidence capture on
+## 2026-12-16 — AECI-1715: production browser-evidence capture on
 
 **Capture change, not a snapshot.** This entry dates a seam in the production `page_views` series.
 From this deploy, production rows can carry `browser_evidence` (`ran` or `interacted`). Rows written
 before it are NULL in both columns, so the columns are not comparable across the seam.
 
 **Prod SHA / deploy:** `PENDING-DEPLOY-SHA` (replace with the SHA and its `deployedAt` from `GET /api/version`)
-**Privacy Policy 1.1 in force from:** PENDING-1.1-EFFECTIVE-DATE, 12:00 UTC. The deploy came after it.
+**Privacy Policy 1.2 in force from:** 2026-12-16, 12:00 UTC. The deploy came after it.
 
 **What turned on.** `BROWSER_EVIDENCE_ENABLED` is `"true"` in the production block of both Workers.
 The SSR Worker injects `window.__AECI_BROWSER_EVIDENCE__`, the page tracker posts `ran` and
@@ -89,6 +89,38 @@ read the second morning.
 20-row minimum are starting values. AECI-1715 records the first reading.
 **Actions / follow-ups:** day-7 blocker-loss read on AECI-1715. Day-14 shadow run (AECI-1716,
 AECI-2013).
+
+## 2026-11-26 — AECI-2061: classifier `tc-2026.11.3`, a `Google-InspectionTool` label
+
+**Version change, not a snapshot.** `NAMED_BOTS` gains `Google-InspectionTool`, above the `Googlebot`
+rule, mapped to `purpose_monitoring`. The `Googlebot` rule loses the `google-inspectiontool` token. It
+applies to rows captured from the deploy forward. No class or family rule changes.
+
+**The shadow run moves nothing, by construction.** The classifier reads the stored `bot_name`, and no
+stored row has the new label. Both labels are `ua_self_declared` named crawlers, so a row that moves
+from one to the other stays Identified. Only its purpose changes, and only when Cloudflare did not
+verify it. A production shadow run was not made for this entry.
+
+**The three §3c metrics.**
+
+| Metric | Result |
+|---|---|
+| False exclusions | None possible. The rule only renames rows that already had `is_bot = 1` from the `Googlebot` rule. |
+| Missed automation | None added. No row changes `is_bot`. |
+| Unresolved share | Unchanged. The class stays Identified. |
+
+**Side effects from the deploy forward.**
+
+- The 05:00 digest's crawler table gains a `Google-InspectionTool` line on days it fetched, and the
+  `Googlebot` line loses those rows. The bot total is unchanged.
+- The search console's Google crawl predicate (`ADMIN_PANEL_SPEC.md` §5.24.4) no longer counts a live
+  test as a crawl. Rows written before the deploy keep `Googlebot` and cannot be split.
+- Backfill surviving page-view days at the new classifier version after each tier deploy, following
+  `runbooks/alerts.md`, "Backfill traffic classifications". Until the trailing 30 days are backfilled,
+  the home page's "Most viewed" row falls back to categories and refills one day at a time.
+- `INSPECTION_TOOL_SPLIT_SINCE` in `lib/seo-queue.ts` is `null` until the production date is recorded
+  (`POST_LAUNCH_MONITORING.md` §3, "Search console tunables"). Until then every crawl read carries
+  `crawler_label_includes_inspection_tool`.
 
 ## 2026-11-05 — AECI-1626: classifier `tc-2026.11.2`, a `Claude-User` label
 

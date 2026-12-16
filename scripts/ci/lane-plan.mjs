@@ -33,7 +33,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from '../lib/is-entry-point.mjs';
 
 export const API_PACKAGE = '@aeci/api';
 export const WEB_PACKAGE = '@aeci/web';
@@ -43,7 +43,7 @@ const PACKAGE_PATH = /^(apps|packages)\/[^/]+\//;
 
 /**
  * Returns the files that force the full lane. Markdown outside a package changes no
- * lint, typecheck or unit outcome: the lite lint still runs the CLAUDE.md size gate,
+ * lint, typecheck or unit outcome: the lite lint still runs the AGENTS.md size gate,
  * the NOTIFICATIONS.md drift check and a whole-repo Prettier check. Every other
  * root-level file (lockfile, root package.json, tsconfig, ESLint or Prettier config,
  * .github/**, scripts/**, docs/*.json read by the API specs) can change any package.
@@ -226,6 +226,6 @@ function main() {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   main();
 }

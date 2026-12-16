@@ -54,15 +54,7 @@ import { isNull } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb, type Db } from '../db/client';
-import {
-  attestations,
-  claims,
-  connectorEvidencedPairs,
-  integrations,
-  mailingList,
-  products,
-  vendors,
-} from '../db/schema';
+import { attestations, claims, mailingList, products, vendors } from '../db/schema';
 import type { Env } from '../env';
 import { json } from '../http';
 import {
@@ -110,8 +102,9 @@ import {
   windowsForDay,
 } from '../lib/analytics-digest';
 import { readAdminQueueCounts } from '../lib/admin-queue-counts';
+import { countRestoresDue, readRestoresDue } from '../lib/dmca-notices';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from '../lib/live-integration';
+import { countLiveEvidencedPairs, countLiveIntegrations } from '../lib/live-integration';
 
 // The `requireAdmin()` gate (index.ts) enforces access and sets `c.get('auth')`,
 // but this handler reads no auth context — so it is typed on Bindings alone,
@@ -176,6 +169,7 @@ export function createAdminOverviewHandler(
       notes,
       classificationDay,
       classificationSeries,
+      restoresDue,
     ] = await Promise.all([
       countViewsExcludingInternal(db, dayW, 'bot', filter),
       countUniqueVisitorsBoth(db, dayW, 'human', filter),
@@ -205,6 +199,9 @@ export function createAdminOverviewHandler(
       // AECI-1346. The 30-day class chart, its seam, and the prior day the class
       // deltas compare against. One grouped read.
       readClassificationSeries(db, chartW),
+      // AECI-1944. The copyright restore clock, on the predicate the
+      // `dmca_restore_due` data-quality check reads, so the two cannot disagree.
+      readRestoresDue(db, now),
     ]);
 
     // AECI-1346. §3d collection-method changes for this tier (`ENV`; a local run
@@ -305,6 +302,7 @@ export function createAdminOverviewHandler(
           open_requests: queueDepths.pending_requests,
           open_claims: queueDepths.pending_claims,
         },
+        copyright_restores: countRestoresDue(restoresDue),
         data_quality: dataQuality,
         algolia_drift: algoliaDrift,
       },
@@ -459,12 +457,13 @@ function methodSeamNotes(rows: readonly CollectionMethodChange[]): AdminNote[] {
 async function catalogTotals(db: Db) {
   const [p, i, v, cl, at, ep] = await Promise.all([
     countAll(db, products),
-    // Live rows only, in both tables (AECI-1010, AECI-1091).
-    countAll(db, integrations, liveIntegrationWhere),
+    // Live rows only, in both tables (AECI-1010, AECI-1091), via the cheap live count
+    // (AECI-2393): the same number as `count(*)` under the live predicate.
+    countLiveIntegrations(db),
     countAll(db, vendors),
     countAll(db, claims),
     countAll(db, attestations),
-    countAll(db, connectorEvidencedPairs, liveEvidencedPairWhere),
+    countLiveEvidencedPairs(db),
   ]);
   return { products: p, integrations: i + ep, vendors: v, claims: cl, attestations: at };
 }

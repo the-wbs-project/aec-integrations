@@ -91,7 +91,9 @@ describe('HomeFeedbackForm', () => {
     await settle();
     fixture.detectChanges();
 
-    expect(el.querySelector('#home-feedback-fields-error')?.getAttribute('role')).toBe('alert');
+    // AECI-1859: not an alert. It would speak while the visitor is on the next field.
+    expect(el.querySelector('#home-feedback-fields-error')).not.toBeNull();
+    expect(el.querySelector('#home-feedback-fields-error')?.getAttribute('role')).toBeNull();
     const features = el.querySelector('#home-feedback-features') as HTMLTextAreaElement;
     expect(features.getAttribute('aria-invalid')).toBe('true');
     expect(features.getAttribute('aria-describedby')).toBe('home-feedback-fields-error');
@@ -165,7 +167,11 @@ describe('HomeFeedbackForm', () => {
     await settle();
     fixture.detectChanges();
 
-    expect(el.querySelector('#home-feedback-email-error')?.getAttribute('role')).toBe('alert');
+    // AECI-1859: not an alert, which cut into the typing. The field's description reads it.
+    expect(el.querySelector('#home-feedback-email-error')?.getAttribute('role')).toBeNull();
+    expect(el.querySelector('#home-feedback-email')?.getAttribute('aria-describedby')).toBe(
+      'home-feedback-email-error',
+    );
     expect((el.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(true);
   });
 

@@ -11,7 +11,7 @@
  * (`scripts/a11y-known-failures.test.mjs`). So does a call whose first
  * argument is not a literal `'AECI-<n>'`.
  */
-import { test } from '@playwright/test';
+import { test } from '../e2e/fixtures';
 
 /** The annotation type the summary reporter reads. */
 export const KNOWN_FAILURE_ANNOTATION = 'known-failure';

@@ -82,6 +82,51 @@ describe('LegalPage', () => {
     expect(host.textContent).toContain('Version 1.1');
   });
 
+  it('puts the hero on the one Bone band and the body on the page wrap at a rem measure (AECI-1804)', () => {
+    const { host } = render('terms');
+    const bands = host.querySelectorAll('aec-bone-band');
+    expect(bands).toHaveLength(1);
+    expect(bands[0].querySelector('h1')).not.toBeNull();
+    const article = host.querySelector('article.aec-prose');
+    // rem, not ch: a ch measure re-wraps when the web font swaps in.
+    expect(article?.classList).toContain('max-w-measure');
+    expect(article?.className).not.toMatch(/\dch\]/);
+    expect(article?.parentElement?.classList).toContain('max-w-[1328px]');
+    // The h1 is the Headline role: no size utility the unlayered h1 rule would kill.
+    expect(host.querySelector('h1')?.className).not.toMatch(/text-\d?xl|font-normal/);
+  });
+
+  // AECI-1720 layout pass: the article keeps `--measure`, and from lg the "On this
+  // page" list fills the column beside it. Its words are the page's own h2s.
+  it('lists the page headings beside the article and gives each a stable id', () => {
+    const { host } = render('terms');
+    const article = host.querySelector('article.aec-prose')!;
+    const h2s = Array.from(article.querySelectorAll('h2'));
+    expect(h2s.length).toBeGreaterThan(5);
+    for (const h of h2s) expect(h.id).toMatch(/^[a-z0-9-]+$/);
+    expect(h2s.find((h) => h.textContent?.trim() === 'Change history')?.id).toBe('change-history');
+    const toc = host.querySelector('aec-page-toc')!;
+    expect(toc.className).toContain('hidden');
+    expect(toc.className).toContain('lg:block');
+    expect(toc.className).toContain('lg:sticky');
+    expect(toc.parentElement).toBe(article.parentElement);
+    const links = Array.from(toc.querySelectorAll('nav a'));
+    expect(links.map((a) => a.textContent?.trim())).toEqual(h2s.map((h) => h.textContent?.trim()));
+    // An absolute path plus the fragment, never a bare #id (<base href> trap).
+    links.forEach((a, i) =>
+      expect(a.getAttribute('href')).toMatch(new RegExp(`^/.*#${h2s[i].id}$`)),
+    );
+  });
+
+  it('draws the version callouts on the control radius with in-text links (AECI-1804)', () => {
+    const { host } = render('terms', '1.0');
+    const notice = host.querySelector('[data-testid="legal-superseded"]');
+    expect(notice?.classList).toContain('rounded-control');
+    const link = notice?.querySelector('a');
+    expect(link?.classList).toContain('underline');
+    expect(link?.classList).toContain('hover:text-(--accent-primary-hover)');
+  });
+
   it('hides the effective-date chip while the draft frontmatter leaves it blank', () => {
     const { host } = render('terms');
     expect(host.textContent).not.toContain('Effective');
@@ -96,7 +141,9 @@ describe('LegalPage', () => {
     // marked produced block structure the global .aec-prose styles target.
     expect(article!.querySelector('h2')).not.toBeNull();
     expect(article!.querySelector('ul')).not.toBeNull();
-    expect(article!.querySelector('blockquote')?.textContent).toContain('pending legal review');
+    expect(article!.querySelector('blockquote')?.textContent).toContain(
+      'This document is a draft and is not yet in force.',
+    );
     // The sanitizer keeps anchor hrefs, so internal cross-links survive.
     expect(article!.querySelector('a[href="/legal/review-guidelines"]')).not.toBeNull();
   });
@@ -196,8 +243,12 @@ describe('LegalPage', () => {
   const ONE_DIRECTIONAL =
     'This section limits what we can owe you. It does not limit what you owe us.';
   const OLD_ONE_DIRECTIONAL = 'that exclusion applies only to claims against us';
-  // The portal plan panel's sentence, as `/docs/vendors/plans` quotes it.
-  const RANKING = 'No plan changes where you rank or appear, or whether a review is published.';
+  // Ruling 65 (AECI-2230, counsel Q71): the ranking promise both agreements carry.
+  const RANKING =
+    'Payment never changes the order in which products are listed or returned in search. ' +
+    'A paid plan lets a vendor edit more of its own listing, such as the trades, audiences and ' +
+    'phases tagged on its product, which can help it match more searches and appear on more ' +
+    'category pages. No plan changes whether a review is published.';
 
   function paragraphs(article: Element): string[] {
     return Array.from(article.querySelectorAll('p')).map((p) =>
@@ -207,6 +258,19 @@ describe('LegalPage', () => {
 
   function h2s(article: Element): string[] {
     return Array.from(article.querySelectorAll('h2')).map((h) => h.textContent?.trim() ?? '');
+  }
+
+  /** The text from one h2 up to the next, whitespace collapsed. */
+  function sectionText(article: Element, heading: string): string {
+    const parts: string[] = [];
+    let node = Array.from(article.querySelectorAll('h2')).find(
+      (h) => h.textContent?.trim() === heading,
+    )?.nextElementSibling;
+    while (node && node.tagName !== 'H2') {
+      parts.push(node.textContent ?? '');
+      node = node.nextElementSibling;
+    }
+    return parts.join(' ').replace(/\s+/g, ' ');
   }
 
   it('governing law in the ToS is the shared sentence with the consumer-law exception', () => {
@@ -225,6 +289,80 @@ describe('LegalPage', () => {
     expect(article.textContent).not.toContain(OLD_ONE_DIRECTIONAL);
   });
 
+  it('the ToS carries the AECI-2355 sections and sentences (ruling 84)', () => {
+    const article = render('terms').host.querySelector('article.aec-prose')!;
+    const headings = h2s(article);
+    // Suspension sits after Copyright complaints, General terms before Contact.
+    expect(headings.indexOf('Suspending or closing your account')).toBe(
+      headings.indexOf('Copyright complaints') + 1,
+    );
+    expect(headings.indexOf('General terms')).toBe(headings.indexOf('Contact') - 1);
+    const text = (article.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('at our sole discretion and without prior notice,');
+    expect(text).not.toContain('sole discretion and without notice');
+    // AECI-2383 reworded the crawl exception. Its new wording is pinned below.
+    expect(text).not.toContain('except that you may crawl the pages our robots.txt file allows');
+    expect(text).toContain('Our Privacy Policy explains how we handle personal data.');
+    // We cannot reach an anonymous reader, so a transfer is told to account holders only.
+    expect(text).toContain('and we will tell account holders if we do.');
+    expect(text).not.toContain('and we will tell you if we do.');
+    expect(text).not.toMatch(/Privacy Policy[^.]*part of these terms/);
+    expect(text).not.toContain('in place of');
+    // Q35: no shortened limitation period. Ruling 13: no jury waiver or arbitration here.
+    expect(text).not.toMatch(/within one year|limitation period/i);
+    expect(text.toLowerCase()).not.toContain('arbitrat');
+    expect(text.toLowerCase()).not.toContain('class action');
+    // Plain hrefs to the static files, never a router link.
+    expect(article.querySelector('a[href="/third-party-notices.txt"]')).not.toBeNull();
+    expect(article.querySelector('a[href="/robots.txt"]')).not.toBeNull();
+    expect(article.querySelector('a[href="/legal/privacy"]')).not.toBeNull();
+    // The repeat-infringer sentence stays in Copyright complaints.
+    expect(text).toContain(
+      'We will terminate the accounts of repeat infringers in appropriate circumstances',
+    );
+  });
+
+  it('the ToS carries the AECI-2383 co-pilot edits (ruling 86)', () => {
+    const article = render('terms').host.querySelector('article.aec-prose')!;
+    const text = (article.textContent ?? '').replace(/\s+/g, ' ');
+    // 1. A second suspension ground. Still no notice, reason or appeal.
+    expect(text).toContain(
+      'We may suspend or close your account if you break these terms or the policies that are part of them, or if we reasonably need to do so to protect the service or the people who use it, or to comply with the law.',
+    );
+    const suspension = sectionText(article, 'Suspending or closing your account');
+    expect(suspension).toContain('Closing an account means suspending it for good.');
+    expect(suspension).not.toMatch(/\b(appeal|we will notify|we will tell you why)\b/i);
+    // 2. Survival, naming the sections by their headings.
+    expect(text).toContain(
+      'The content license under Acceptable use, the Disclaimers and limitation of liability section and the Disputes section still apply after your account is closed or deleted.',
+    );
+    // 3. Transfer names a merger.
+    expect(text).toContain(
+      'We may transfer these terms if we sell, merge or reorganize the service, and we will tell account holders if we do.',
+    );
+    // 4. A robots.txt-following crawler may crawl. Bulk copying to build a rival stays barred.
+    expect(text).toContain(
+      'except that a crawler that follows our robots.txt file may crawl the pages it allows, so that search and answer engines can read and cite them;',
+    );
+    expect(text).toContain(
+      'copy our listings in bulk to build another directory or dataset, even from pages our robots.txt file allows; or',
+    );
+    // 5. Where the 30-day notice goes. No rule on when it counts as received.
+    expect(text).toContain(
+      'You send notice to us by email to support@aecintegrations.com, or by post to the notice address in the opening of these terms. We send notice to you at the email address on your account.',
+    );
+    expect(text).not.toMatch(/counts as received|deemed (received|given)/i);
+    // 6. Withdraw first. "May not", because the send ledger can still link an address (AECI-2384).
+    expect(text).toContain(
+      'Withdraw a review before you delete your account, because after that we may not be able to confirm it is yours.',
+    );
+    // Declined (ruling 86): fees, third-party beneficiaries, indemnity, jury waiver,
+    // force majeure, a shortened claim period (Q35, Fla. Stat. 95.03).
+    expect(text).not.toMatch(
+      /attorneys?'? fees|third-party beneficiar|indemnif|\bjury\b|force majeure|within one year/i,
+    );
+  });
+
   describe.each(['vendor-terms', 'managed-plan-agreement'] as const)(
     '%s (AECI-1359/1360)',
     (slug) => {
@@ -235,7 +373,9 @@ describe('LegalPage', () => {
         expect(host.textContent).toContain('Last updated');
         expect(host.textContent).not.toContain('Effective');
         const article = host.querySelector('article.aec-prose')!;
-        expect(article.querySelector('blockquote')?.textContent).toContain('pending legal review');
+        expect(article.querySelector('blockquote')?.textContent).toContain(
+          'This document is a draft and is not yet in force.',
+        );
       });
 
       it('carries the shared governing law, the ranking sentence, and no arbitration', () => {
@@ -246,8 +386,9 @@ describe('LegalPage', () => {
         expect(article.textContent).toContain(ONE_DIRECTIONAL);
         expect(article.textContent).not.toContain('This limit covers our liability only');
         expect(article.textContent).not.toContain(OLD_ONE_DIRECTIONAL);
-        expect(article.textContent).toContain(RANKING);
-        expect(h2s(article)).toContain('Plans never affect ranking or reviews');
+        expect(paragraphs(article).some((p) => p.startsWith(RANKING))).toBe(true);
+        expect(article.textContent).not.toContain('where you rank or appear');
+        expect(h2s(article)).toContain('Plans, listing order and reviews');
         expect(article.textContent?.toLowerCase()).not.toContain('arbitration');
         expect(article.textContent?.toLowerCase()).not.toContain('class action');
         // Sits under the ToS and references it rather than restating it.
@@ -264,7 +405,7 @@ describe('LegalPage', () => {
         'Truthfulness',
         'Your content and our license to publish it',
         'We may edit or remove content',
-        'Plans never affect ranking or reviews',
+        'Plans, listing order and reviews',
         'When Managed ends on a product',
         'Seats and revocation',
         'Disputes',
@@ -300,7 +441,7 @@ describe('LegalPage', () => {
       'If you give up your claim',
       'Limit of liability',
       'Changes to this agreement',
-      'Plans never affect ranking or reviews',
+      'Plans, listing order and reviews',
       'Renewal notice',
       'No promise of results',
       'Term and survival',
@@ -353,7 +494,8 @@ describe('LegalPage', () => {
       'the trades, audiences and phases it serves',
       'integrations page and API docs',
       'confirm which data each',
-      'We notify search engines when you update',
+      'We notify search engines after you update',
+      'so not every update leads to a notice',
       'A notice does not decide whether or when a search engine crawls, indexes or ranks the page.',
       'As on every plan, owner seats can also reply to reviews',
       'reply to reviews',
@@ -370,8 +512,9 @@ describe('LegalPage', () => {
     const heading = Array.from(article.querySelectorAll('h2')).find(
       (h) => h.textContent?.trim() === 'Renewal notice',
     )!;
-    let list: Element | null = heading.nextElementSibling;
-    while (list && list.tagName !== 'UL') list = list.nextElementSibling;
+    // The body after a heading is a `display: contents` run (AECI-1720 heading ids),
+    // so the list is inside the heading's next sibling.
+    const list = heading.nextElementSibling?.querySelector('ul') ?? null;
     const items = Array.from(list!.querySelectorAll('li')).map((li) => li.textContent?.trim());
     expect(items).toEqual([
       'the renewal or end date,',
@@ -508,6 +651,13 @@ describe('LegalPage', () => {
         lastUpdated: 'February 1, 2027',
       },
       html: '<h2>What changes</h2><p>New text.</p>',
+      blocks: [
+        {
+          heading: { id: 'what-changes', text: 'What changes', level: 2 },
+          html: '<p>New text.</p>',
+        },
+      ],
+      headings: [{ id: 'what-changes', text: 'What changes' }],
       effectiveOn: '2027-03-31',
     };
     const lookup: LegalDocLookup = {
@@ -518,8 +668,19 @@ describe('LegalPage', () => {
           : getLegalVersion(slug, version),
     };
 
+    // A current text in force (a dated `effective_date`), so a current version applies.
+    const datedLookup: LegalDocLookup = {
+      ...lookup,
+      current: (slug) => {
+        const doc = getLegalDoc(slug);
+        return doc && slug === 'vendor-terms'
+          ? { ...doc, frontmatter: { ...doc.frontmatter, effectiveDate: 'January 15, 2027' } }
+          : doc;
+      },
+    };
+
     it('opens with the effective date and links the current version', () => {
-      const { host } = render('vendor-terms', '9.0', lookup);
+      const { host } = render('vendor-terms', '9.0', datedLookup);
       const opener = host.querySelector('[data-testid="legal-upcoming"]');
       expect(opener?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
         'This version takes effect on March 31, 2027. Until then the current version applies.',
@@ -530,6 +691,17 @@ describe('LegalPage', () => {
       expect(host.textContent).toContain('Version 9.0');
       expect(host.textContent).toContain('Effective March 31, 2027');
       expect(host.querySelector('article.aec-prose')?.textContent).toContain('New text.');
+    });
+
+    // AECI-2234: the current text is a draft, so no current version applies.
+    it('a first version over a draft says it is the first and links no current version', () => {
+      const { host } = render('vendor-terms', '9.0', lookup);
+      const opener = host.querySelector('[data-testid="legal-upcoming"]');
+      expect(opener?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        'This version takes effect on March 31, 2027. It is the first version of the Vendor Terms to take effect.',
+      );
+      expect(opener?.querySelector('a')).toBeNull();
+      expect(opener?.textContent).not.toMatch(/current version|draft/i);
     });
 
     it('sets robots noindex and canonicalises to the current version', () => {
@@ -585,7 +757,9 @@ describe('LegalPage', () => {
 
     it('lists nothing after the body without an upcoming entry, or on an archive', () => {
       expect(
-        render('vendor-terms').host.querySelector('[data-testid="legal-upcoming-history"]'),
+        render('vendor-terms', undefined, lookup, []).host.querySelector(
+          '[data-testid="legal-upcoming-history"]',
+        ),
       ).toBeNull();
       expect(
         render('vendor-terms', '1.2', lookup, [ENTRY]).host.querySelector(
@@ -629,8 +803,16 @@ describe('LegalPage', () => {
       expect(announcement(render('terms', undefined, lookup, [ENTRY]).host)).toBeNull();
     });
 
-    it('no page announces anything with the real, empty manifest', () => {
-      expect(announcement(render('vendor-terms').host)).toBeNull();
+    it('no page announces anything with an empty manifest', () => {
+      expect(announcement(render('vendor-terms', undefined, lookup, []).host)).toBeNull();
+    });
+
+    // AECI-2479: the real manifest announces each document's first in-force version.
+    it('the real manifest announces the first in-force version on each current page', () => {
+      for (const entry of LEGAL_UPCOMING) {
+        const text = announcement(render(entry.slug).host)?.textContent?.replace(/\s+/g, ' ');
+        expect(text, entry.slug).toContain(`Version ${entry.version} takes effect on`);
+      }
     });
 
     // AECI-1689: from its moment (and, for an agreement, its publish) the upcoming
@@ -694,13 +876,17 @@ describe('LegalPage', () => {
 
   describe('## Change history (AECI-1361)', () => {
     it('is the last section of every current page, and links each archived version', () => {
+      // One render per page: each is a full legal document, the slowest render in the lane
+      // (AECI-2138). The terms page is checked inside the loop rather than rendered again.
+      expect(LEGAL_SLUGS).toContain('terms');
       for (const slug of LEGAL_SLUGS) {
         const article = render(slug).host.querySelector('article.aec-prose')!;
         expect(h2s(article).at(-1), slug).toBe('Change history');
         expect(article.textContent, slug).toContain(`Version ${currentLegalVersion(slug)}`);
+        if (slug === 'terms') {
+          expect(article.querySelector('a[href="/legal/terms/v1.0"]')).not.toBeNull();
+        }
       }
-      const terms = render('terms').host.querySelector('article.aec-prose')!;
-      expect(terms.querySelector('a[href="/legal/terms/v1.0"]')).not.toBeNull();
     });
 
     it('the ToS "Changes to these terms" paragraph points at the on-page history', () => {
@@ -849,7 +1035,8 @@ describe('LegalPage', () => {
 
     it('currentLegalVersion reads the frontmatter', () => {
       expect(currentLegalVersion('terms')).toBe('1.1');
-      expect(currentLegalVersion('vendor-terms')).toBe('1.3');
+      expect(currentLegalVersion('vendor-terms')).toBe('1.4');
+      expect(currentLegalVersion('review-guidelines')).toBe('1.1');
       expect(currentLegalVersion('managed-plan-agreement')).toBe('1.1');
     });
   });

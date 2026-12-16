@@ -44,8 +44,16 @@ import { REVIEW_RESPONSE_ENTITY_TYPE } from './review-responses';
 import { REVIEW_UPDATE_ENTITY_TYPE } from './review-updates';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
 
-/** The registry id a review-approval feed row records. */
-export type ReviewPortalNotificationId = Extract<PortalNotificationId, 'portal-review'>;
+/** The registry id a review feed row records: published (approve) or withdrawn
+ *  (AECI-2339). */
+export type ReviewPortalNotificationId = Extract<
+  PortalNotificationId,
+  'portal-review' | 'portal-review-withdrawn'
+>;
+
+/** `metadata.event` on a `review` row. Absent on rows written before AECI-2339,
+ *  which are all `published`. */
+export type ReviewNotificationEvent = 'published' | 'withdrawn';
 
 /** The registry id a reply-decision feed row records. */
 export type ReviewResponsePortalNotificationId = Extract<
@@ -96,11 +104,13 @@ export interface NotifiedProduct {
   name: string;
 }
 
-/** What a `review` row records. Every field is a snapshot taken at approval. */
+/** What a `review` row records. Every field is a snapshot taken at the write. */
 export interface ReviewNotificationMetadata {
   kind: typeof REVIEW_NOTIFICATION_KIND;
   /** The registry entry (AECI-1199). */
   notificationId: ReviewPortalNotificationId;
+  /** AECI-2339. Absent means `published`. */
+  event?: ReviewNotificationEvent;
   vendorId: string;
   reviewId: string;
   productId: string;
@@ -161,7 +171,31 @@ export async function loadReviewOwners(db: Db, productId: string): Promise<Revie
  * failed batch leaves none. `entity_type` is `review` and `entity_id` the review.
  */
 export function reviewApprovedNotifications(
+  notification: Extract<ReviewPortalNotificationId, 'portal-review'>,
+  actor: Actor,
+  owners: readonly ReviewOwner[],
+  review: { id: string; title: string; product: NotifiedProduct },
+): AuditLogEntry[] {
+  return reviewNotifications(notification, undefined, actor, owners, review);
+}
+
+/**
+ * The `notification.sent` rows for one withdrawn published review (AECI-2339,
+ * ruling 83): one per vendor that has claimed the product. Push them into the
+ * withdraw batch after the guarded `UPDATE`. A review withdrawn while still in
+ * moderation writes none: no vendor ever saw it.
+ */
+export function reviewWithdrawnNotifications(
+  actor: Actor,
+  owners: readonly ReviewOwner[],
+  review: { id: string; title: string; product: NotifiedProduct },
+): AuditLogEntry[] {
+  return reviewNotifications('portal-review-withdrawn', 'withdrawn', actor, owners, review);
+}
+
+function reviewNotifications(
   notification: ReviewPortalNotificationId,
+  event: ReviewNotificationEvent | undefined,
   actor: Actor,
   owners: readonly ReviewOwner[],
   review: { id: string; title: string; product: NotifiedProduct },
@@ -170,6 +204,7 @@ export function reviewApprovedNotifications(
     const metadata: ReviewNotificationMetadata = {
       kind: REVIEW_NOTIFICATION_KIND,
       notificationId: notification,
+      ...(event ? { event } : {}),
       vendorId: owner.vendorId,
       reviewId: review.id,
       productId: review.product.id,

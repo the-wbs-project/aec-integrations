@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
@@ -8,6 +8,7 @@ import {
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -21,14 +22,18 @@ import {
 } from '@aeci/shared';
 
 import { AdminLegalApi } from './admin-legal-api';
-
-/** The console's button styles, as the suspension section and the publish form use them. */
-const BUTTON_BASE =
-  'cursor-pointer rounded-(--radius-sm) border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
-export const HOLD_BUTTON = `${BUTTON_BASE} border-(--border-default) text-(--text-primary)`;
-export const HOLD_CONFIRM_BUTTON = `${BUTTON_BASE} border-(--text-primary) bg-(--text-primary) text-(--surface-base)`;
-export const HOLD_INPUT =
-  'mt-2 w-full rounded-(--radius-sm) border border-(--border-default) bg-(--surface-base) px-3 py-2 text-sm text-(--text-primary) disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
+import { AecButton } from '../../shared/button/button';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import { FIELD_LABEL_CLASS } from '../../shared/form-field/form-field-classes';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
+import { CONSOLE_LABEL_CLASS } from '../console/console-table';
+import { AdminRecordPicker, type AdminRecordOption } from '../console/record-picker';
+import { LEGAL_CLASSES } from './legal-classes';
 
 /** The message for a failed hold write, in plain words. */
 export function holdErrorMessage(error: unknown): string {
@@ -58,6 +63,9 @@ type Load =
   | { state: 'error' }
   | { state: 'ready'; data: LitigationHoldsResponse };
 
+/** What the dialog shows: the place form, or one hold's release form. */
+type DialogFor = { mode: 'place' } | { mode: 'release'; hold: LitigationHold };
+
 /**
  * "Litigation holds" on `/admin/legal` (AECI-1638, `ADMIN_PANEL_SPEC.md` §5.22b, ADR 0058).
  * A hold stops the legal retention prune: a vendor hold keeps that vendor's audit,
@@ -65,24 +73,38 @@ type Load =
  * AECI-1970), and a global hold keeps everything. Its own component, apart from the publish form and "Who has accepted".
  *
  * The list loads in `afterNextRender`, a read that is never rate-limited. Place and release
- * are inline forms with a required reason, the suspension section's idiom, because each
- * can be undone by the other. A write answers with the hold, then the list is re-read.
- * Results go to the section's own polite live region.
+ * each need a required reason. AECI-2483: both open in the console's form dialog
+ * (`DESIGN.md` "The Detached-Form Rule"), one instance at the section root so a re-read
+ * cannot destroy it. A write answers with the hold, the list is re-read, then the dialog
+ * closes. The result goes to the section's own polite live region once it has closed.
  */
 @Component({
   selector: 'aec-admin-litigation-holds',
-  imports: [DatePipe, RouterLink],
+  imports: [
+    AdminDialogBody,
+    AdminFormDialog,
+    AdminRecordPicker,
+    AecButton,
+    AecFormSubmit,
+    DatePipe,
+    RouterLink,
+  ],
   host: { class: 'block' },
   templateUrl: './litigation-holds.html',
 })
 export class AdminLitigationHolds {
   private readonly api = inject(AdminLegalApi);
+  private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
 
-  protected readonly buttonClass = HOLD_BUTTON;
-  protected readonly confirmClass = HOLD_CONFIRM_BUTTON;
-  protected readonly inputClass = HOLD_INPUT;
+  protected readonly c = LEGAL_CLASSES;
+  /** A field's label or a radio group's legend: the Label role. */
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  /** A term in a hold's facts. */
+  protected readonly dtClass = CONSOLE_LABEL_CLASS;
   protected readonly reasonMax = ADMIN_REASON_MAX;
   protected readonly matterMax = LITIGATION_HOLD_MATTER_MAX;
 
@@ -98,10 +120,34 @@ export class AdminLitigationHolds {
   });
   protected readonly globalOpen = computed(() => this.open().some((h) => h.scope === 'global'));
 
+  // ── The dialog ─────────────────────────────────────────────────────────────
+  /** What the dialog shows. Kept until `(closed)`, so the body does not vanish while
+   *  the dialog closes. */
+  protected readonly dialogFor = signal<DialogFor | null>(null);
+  /** The button that opened the dialog: focus goes back to it, or past it if it is gone. */
+  private openerId: string | null = null;
+  protected readonly dialogTitle = computed(() =>
+    this.dialogFor()?.mode === 'release'
+      ? $localize`:@@admin.legal.holds.release.title:Release this hold?`
+      : $localize`:@@admin.legal.holds.place.title:Place a litigation hold`,
+  );
+  protected readonly dialogSubtitle = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'release' ? this.scopeLabel(d.hold) : null;
+  });
+  protected readonly dialogDescription = computed(() =>
+    this.dialogFor()?.mode === 'release'
+      ? $localize`:@@admin.legal.holds.release.description:The retention prune resumes on its next run. A new hold brings back nothing the prune deletes in between.`
+      : $localize`:@@admin.legal.holds.place.description:The retention prune keeps what the hold covers until the hold is released.`,
+  );
+
   // ── Place form ─────────────────────────────────────────────────────────────
-  protected readonly placeOpen = signal(false);
   protected readonly scope = signal<LitigationHoldScope>('vendor');
-  protected readonly vendorId = signal('');
+  /** AECI-1951: the vendor chosen in the type-ahead, not a pasted id. */
+  protected readonly vendor = signal<AdminRecordOption | null>(null);
+  protected readonly vendorLabel = $localize`:@@admin.legal.holds.place.vendorPicker:Vendor (required)`;
+  protected readonly vendorHint = $localize`:@@admin.legal.holds.place.vendorPickerHint:Type the company name, then choose it from the list.`;
+  protected readonly vendorRequired = $localize`:@@admin.legal.holds.place.vendorPickerRequired:Choose the vendor.`;
   protected readonly reason = signal('');
   protected readonly matter = signal('');
   protected readonly placeShowErrors = signal(false);
@@ -109,7 +155,6 @@ export class AdminLitigationHolds {
   protected readonly placeError = signal('');
 
   // ── Release form, one hold at a time ───────────────────────────────────────
-  protected readonly releasingId = signal<string | null>(null);
   protected readonly releaseReason = signal('');
   protected readonly releaseShowError = signal(false);
   protected readonly releasing = signal(false);
@@ -133,35 +178,59 @@ export class AdminLitigationHolds {
     void this.fetch();
   }
 
-  private focus(selector: string): void {
-    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(), {
-      injector: this.injector,
-    });
+  /** Focus the first of `selectors` rendered in the dialog, tried in order. The body
+   *  renders in the overlay on `document.body`, not inside this host. */
+  private focus(...selectors: string[]): void {
+    afterNextRender(
+      () => {
+        const root =
+          this.document.querySelector<HTMLElement>('[data-testid="admin-hold-dialog"]') ??
+          this.host.nativeElement;
+        for (const selector of selectors) {
+          const target = root.querySelector<HTMLElement>(selector);
+          if (target) {
+            target.focus();
+            return;
+          }
+        }
+      },
+      { injector: this.injector },
+    );
   }
 
   protected textOf(event: Event): string {
     return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
   }
 
+  /**
+   * The dialog has closed and the page is visible again: announce in the section's
+   * region, then focus the opener, or "Place a hold", or the heading. A release removes
+   * its card, so its button is gone by now.
+   */
+  protected onDialogClosed(result: AdminFormDialogResult): void {
+    const openerId = this.openerId;
+    this.openerId = null;
+    this.dialogFor.set(null);
+    if (result.message) this.liveMessage.set(result.message);
+    this.refocus([openerId, 'admin-hold-place-open', 'admin-legal-holds-h']);
+  }
+
   // ── Place ──────────────────────────────────────────────────────────────────
 
   protected openPlace(): void {
     this.scope.set('vendor');
-    this.vendorId.set('');
+    this.vendor.set(null);
     this.reason.set('');
     this.matter.set('');
     this.placeShowErrors.set(false);
     this.placeError.set('');
-    this.placeOpen.set(true);
-    this.focus('#admin-hold-scope-vendor');
-  }
-
-  protected cancelPlace(): void {
-    this.placeOpen.set(false);
+    this.openerId = 'admin-hold-place-open';
+    this.dialogFor.set({ mode: 'place' });
+    this.dialog().open();
   }
 
   protected vendorMissing(): boolean {
-    return this.scope() === 'vendor' && !this.vendorId().trim();
+    return this.scope() === 'vendor' && !this.vendor();
   }
 
   protected async submitPlace(): Promise<void> {
@@ -178,19 +247,19 @@ export class AdminLitigationHolds {
       const scope = this.scope();
       await this.api.placeHold({
         scope,
-        vendor_id: scope === 'vendor' ? this.vendorId().trim() : null,
+        vendor_id: scope === 'vendor' ? (this.vendor()?.id ?? null) : null,
         reason,
         matter_reference: this.matter().trim() || null,
       });
-      this.placeOpen.set(false);
-      this.liveMessage.set(
+      await this.fetch();
+      this.dialog().finish(
         scope === 'global'
           ? $localize`:@@admin.legal.holds.announce.placedGlobal:Global hold placed. The retention prune deletes nothing until it is released.`
           : $localize`:@@admin.legal.holds.announce.placedVendor:Vendor hold placed. That vendor's records are kept. Other records are deleted on schedule.`,
       );
-      await this.fetch();
     } catch (error) {
       this.placeError.set(holdErrorMessage(error));
+      this.focus('#admin-hold-place-failed');
     } finally {
       this.placing.set(false);
     }
@@ -199,15 +268,12 @@ export class AdminLitigationHolds {
   // ── Release ────────────────────────────────────────────────────────────────
 
   protected openRelease(hold: LitigationHold): void {
-    this.releasingId.set(hold.id);
     this.releaseReason.set('');
     this.releaseShowError.set(false);
     this.releaseError.set('');
-    this.focus(`[id="admin-hold-release-${hold.id}"]`);
-  }
-
-  protected cancelRelease(): void {
-    this.releasingId.set(null);
+    this.openerId = `admin-hold-release-open-${hold.id}`;
+    this.dialogFor.set({ mode: 'release', hold });
+    this.dialog().open();
   }
 
   protected async submitRelease(hold: LitigationHold): Promise<void> {
@@ -222,13 +288,13 @@ export class AdminLitigationHolds {
     this.releaseError.set('');
     try {
       await this.api.releaseHold(hold.id, reason);
-      this.releasingId.set(null);
-      this.liveMessage.set(
+      await this.fetch();
+      this.dialog().finish(
         $localize`:@@admin.legal.holds.announce.released:Hold released. The retention prune resumes on its next run.`,
       );
-      await this.fetch();
     } catch (error) {
       this.releaseError.set(holdErrorMessage(error));
+      this.focus(`[id="admin-hold-release-failed-${hold.id}"]`);
     } finally {
       this.releasing.set(false);
     }

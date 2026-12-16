@@ -1,11 +1,12 @@
 import { Component, Injectable } from '@angular/core';
 
-import type {
-  AdminReview,
-  ListPendingReviewsQuery,
-  ListPendingReviewsResponse,
-  ModerateReviewInput,
-  ModerateReviewResponse,
+import {
+  REVIEW_DECISIONS,
+  type AdminReview,
+  type ListPendingReviewsQuery,
+  type ListPendingReviewsResponse,
+  type ModerateReviewInput,
+  type ModerateReviewResponse,
 } from '@aeci/shared';
 
 import { AdminReviewsApi } from '../../admin/reviews/admin-reviews-api';
@@ -86,8 +87,7 @@ class PreviewAdminReviewsApi extends AdminReviewsApi {
   }
   override async moderate(id: string, input: ModerateReviewInput): Promise<ModerateReviewResponse> {
     const row = REVIEWS.find((r) => r.id === id) ?? review({ id });
-    const to =
-      input.action === 'approve' ? 'approved' : input.action === 'reject' ? 'rejected' : 'removed';
+    const to = REVIEW_DECISIONS[input.action].to;
     return { review: { ...row, status: to }, repeat_offender: null };
   }
 }

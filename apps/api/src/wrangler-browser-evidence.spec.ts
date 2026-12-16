@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  * this tier. Wrangler vars are not inherited across environments, so a block that loses
  * the var silently reads as off, and the check goes quiet on exactly the tier it guards.
  *
- * All four blocks are "true". Production turned on only once Privacy Policy 1.1 was in
+ * All four blocks are "true". Production turned on only once Privacy Policy 1.2 was in
  * force (epic AECI-1711), in the same change as the web Worker's var. Turning a tier off
  * again flips both Workers' vars together and edits this spec.
  */

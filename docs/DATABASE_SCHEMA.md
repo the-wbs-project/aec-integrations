@@ -133,7 +133,9 @@ Tables grouped by domain:
 - `vendor_requests` — incoming claim and correction requests
 - `listing_requests` — typed-in listings from the claim dialog, a product or company not in the catalog (§8.1a, AECI-1293)
 - `request_confirmations`: anonymous claims and listing requests waiting on the emailed link (§8.1c, AECI-1435, ADR 0043)
+- `claim_offers`: a claim link an admin makes for one email address at one vendor (§8.1d, AECI-2428, ADR 0062)
 - `product_requests` — a seated vendor asking AECi to add the other product of an integration (§8.1b, AECI-1377)
+- `integration_move_requests`: a vendor asking AECi to move an integration it cannot move itself (§8.1f, AECI-2449)
 - `workflow_instances` — multi-step process tracking
 - `workflow_transitions` — state transitions for workflows
 - `audit_log` — every state-changing event
@@ -142,14 +144,14 @@ Tables grouped by domain:
 - `billing_accounts` — one per vendor; the account Managed subscriptions are sold on (§8.6b, AECI-1350)
 - `licenses` — one Managed slot on a billing account, optionally assigned to a product (§8.6c, AECI-1350)
 - `license_grants` — an AECi grant of subscriptions, waiting for an owner's accept or a recorded signed deal; no license exists until it activates (§8.6h, AECI-1615)
-- `legal_versions` — one announced version of the Vendor Terms, the Managed plan agreement, the Terms of Service or the Privacy Policy: summary, the two operator answers, and the PDF fingerprint (§8.6i, AECI-1688, AECI-1637)
+- `legal_versions` — one announced version of the Vendor Terms, the Managed Plan Agreement, the Terms of Service or the Privacy Policy: summary, the two operator answers, and the PDF fingerprint (§8.6i, AECI-1688, AECI-1637)
 - `legal_notice_deliveries` — where each company's change notice for a published legal version stands: queued, delivered, no recipients, dropped or expired (§8.6j, AECI-1620)
 - `legal_notice_reader_deliveries` — where each account's change notice for a published Terms of Service or Privacy Policy version stands (§8.6l, AECI-1637)
 - `terms_acceptances` — one acceptance of one Terms of Service version, by sign-in line or, for a rights-reducing version, by a ticked box; evidence that survives account deletion, pruned six years after it (§8.6k, AECI-1637, AECI-1718)
 - `license_release_requests` — an owner's request to unassign a subscription before its term ends, decided by AECi (§8.6e, AECI-1373)
 - `product_proposals` — a new product promote found under an owned vendor, held for the owner to accept or decline (§8.6f, AECI-1416)
 - `stripe_events` — one row per Stripe webhook event handled; the idempotency ledger (§8.6g, AECI-1500)
-- `agreement_acceptances` — one acceptance of one version of the vendor terms or the Managed plan agreement; evidence that survives erasure (§8.6d, AECI-1362)
+- `agreement_acceptances` — one acceptance of one version of the vendor terms or the Managed Plan Agreement; evidence that survives erasure (§8.6d, AECI-1362)
 - `vendor_seat_invites` — pending self-serve seat invites; an INTENT, never an account — Stage 2 (AECI-664)
 - `integration_field_challenges` — a vendor's contest of one integration field; a request, never the value (§8.7, AECI-1008)
 - `integration_vendor_links` — each endpoint vendor's own listing and docs link on an integration; web links, never permissions (§8.8, AECI-1007)
@@ -224,7 +226,6 @@ create table vendors (
   facebook_url text,
   instagram_url text,
   youtube_url text,
-  crunchbase_url text,
   wiki_url text,
   github_org text,
   phone_number text,
@@ -238,9 +239,10 @@ create table vendors (
   -- Operational
   verified boolean not null default false, -- DENORMALIZED MIRROR of licenses (§8.6c). true IFF a live license exists on any of the vendor's billing accounts (reconcileVerifiedMirror in apps/api/src/lib/license.ts; the admin license grant and revoke are the only routes that move it). It mirrored vendor_entitlements (§8.6) until AECI-1375 (2026-10-17) retired the last route that wrote that table; migration 0082 dropped the table (AECI-1358, 2026-10-17). Enforced by an ESLint sole-writer rule + the daily license_mirror_drift check (entitlement_mirror_drift retired 2026-10-17, AECI-1375). No route handler writes it; promote cannot (AECI-520). See STAGE_2_PAID_TIERS_SPEC §2.1.
   promotion_status text not null default 'pending' check (promotion_status in ('pending', 'ready', 'promoted', 'retracted', 'rejected')),
-  -- AECI-533 (0111, no-op): source_url, admin_notes and the five vqs_* score columns are
-  -- no longer declared in schema.ts. They are review-app curation data that nothing here
-  -- read. They stay physically in D1 until AECI-1660 drops them (docs/migrations.md §3.2).
+  -- Dropped: source_url, admin_notes and the five vqs_* score columns, review-app curation
+  -- data that nothing here read (AECI-533 undeclared them in 0111; AECI-1660 dropped them in
+  -- 0156). crunchbase_url likewise (AECI-2513 undeclared it in 0155; AECI-2516 dropped it in
+  -- 0158). docs/migrations.md §3.2.
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -317,6 +319,7 @@ create table products (
   slug text unique not null,
   name text not null,
   description text,
+  summary text, -- AECI-2198 (0136): the hero's one line, NULL = the clamped first paragraph of description. Single line, <= 155 chars after trim and whitespace collapse; the cap is Zod-only (PRODUCT_SUMMARY_MAX), NO CHECK. Shares description_edited_at. Promote writes it when the key is present. Hideable, not lockable. Never Algolia, a card, JSON-LD or a ranking input
   website text,
 
   -- Documentation and integrations
@@ -329,9 +332,12 @@ create table products (
   -- Narrative content
   usefulness text, -- JSON: slug-based {audiences,phases} narrative; shape in API_CONTRACTS §5.1
   usefulness_source text, -- NULL: promote-owned; vendor/admin: locally managed (AECI-963)
+  data_objects_source text, -- AECI-2343 (0147): the product_data_objects fence, as usefulness_source. Bare ADD COLUMN, no CHECK
+  vendor_authored_hashes text, -- AECI-1912 (0144): JSON {column: sha256 of the value a vendor last saved}. Bare ADD COLUMN, no CHECK
 
   -- Classification
   product_role text not null default 'application' check (product_role in ('application', 'connector', 'hybrid')),
+  connector_kind text, -- AECI-2036 (0130): 'integration_platform' | 'sync_service' | NULL ("Connector"). Admin-set, connector/hybrid only. NO CHECK; Zod validates. Promote never writes it
 
   -- Brandfetch / logo
   logo_url text, -- HTTPS image URL or /api/logos/<sha256>
@@ -355,11 +361,11 @@ create table products (
   priority_tier text check (priority_tier in ('tier_1', 'tier_2', 'tier_3', 'tier_4', 'tier_5')),
   google_trends_index integer check (google_trends_index between 0 and 100),
 
-  -- AECI-533 (0111, no-op): tool_integration_check_notes, research_notes, priority_score,
+  -- Dropped: tool_integration_check_notes, research_notes, priority_score,
   -- score_computed_at, search_volume_monthly, search_checked_at, reddit_mentions_24mo,
-  -- reddit_checked_at and admin_notes are no longer declared in schema.ts. Promote
-  -- accepts and ignores the matching payload fields. They stay physically in D1 until
-  -- AECI-1660 drops them (docs/migrations.md §3.2).
+  -- reddit_checked_at and admin_notes (AECI-533 undeclared them in 0111; AECI-1660 dropped
+  -- them in 0156). Promote accepts and ignores the matching payload fields
+  -- (docs/migrations.md §3.2).
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -389,6 +395,8 @@ create index products_hidden_idx on products(id) where hidden_at is not null; --
 
 **The listing hide (AECI-1238, migration `0113_listing_hides.sql`).** The same two columns as on `vendors` (§4.1). A company hide writes them on every product joined through `product_vendors`, so a product read tests the product's own column and never joins to its company. An integration or evidenced pair that touches a hidden product is not live (`STAGE_1_5_SPEC.md` §13.5).
 
+**`products_hidden_idx` is named in SQL (AECI-2395).** The live predicate's hidden-endpoint probe reads it by name: `NOT EXISTS (SELECT 1 FROM products lh_hp INDEXED BY products_hidden_idx WHERE …)`. Without the hint SQLite seeks the primary key once per endpoint, and D1 counts each seek as a row read. With it, a seek for a visible id lands in an index that holds only hidden products, so it fetches no `products` row. A live count fell from about six rows read per edge to four. `INDEXED BY` is a hard dependency. A statement fails to prepare if the index is dropped or renamed, or if its `WHERE` stops implying `hidden_at IS NOT NULL`. So do not rename, drop or re-predicate this index without changing `HIDDEN_PRODUCTS_INDEX` in `packages/shared/src/listing-visibility.ts` in the same change. `apps/api/src/lib/listing-visibility-index.spec.ts` fails if the name, the column or the predicate drifts, in `schema.ts` or in the migrated database.
+
 `promoted_at` (AECI-581 / `ADMIN_PANEL_SPEC.md` §13 D6) is the **first**-promote timestamp, and the "first" is the whole point. `POST /api/promote` re-asserts `promotion_status='promoted'` on its **update** branch too, and `product.updated` outnumbers `product.created` roughly 2.7:1 — so a naive `promoted_at = now` there would mean *last* promoted and buy nothing over `updated_at`. It is therefore set **once**, via `COALESCE("promoted_at", ?)` inside the existing promote batch (`apps/api/src/routes/promote.ts`), which preserves an existing value and fills only a NULL with no extra read.
 
 It buys nothing *today*, and that is expected: `products.created_at` already answers the same question exactly, because promote is D1's only INSERT path into `products` and retraction is a hard delete (`ADMIN_PANEL_SPEC.md` §4's correction — the "a row sits at `'ready'` before going live" claim describes the **review app's** lifecycle, not AECi's). The column is future-proofing: the moment a Tier-1 retract endpoint introduces a real un-promote → re-promote cycle, `created_at` stops tracking go-live and the history cannot be reconstructed retroactively. Backfilled `:= created_at` — **exact**, no approximation — by `scripts/ops/backfill-products-promoted-at.sql`, run once per environment. Not indexed: nothing filters or sorts on it yet.
@@ -411,17 +419,36 @@ Not indexed: it is read with the row, never filtered on.
 
 **Two writers since AECI-963, arbitrated by `usefulness_source`.** Promote (`REVIEW_APP_PROMOTE_API.md` §3.3) owns the column while `usefulness_source IS NULL`. A vendor editing the block through `PATCH /api/vendor/products/:id` sets it to `'vendor'`, after which promote stops writing the column — tested inside the SQL UPDATE, not from a planning read, so a vendor save landing mid-promote still wins. This is the `logo_source` mechanism (AECI-955 / ADR 0032) applied to narrative copy; ADR 0033 records why ownership moved. `'admin'` is declared and has no writer today. Promote never writes `usefulness_source`, and nothing clears it back to NULL, so the transition is one-way by construction. Since AECI-1316 the column is also read: `GET /api/products/:slug` returns it, and the product page labels a `'vendor'` section "Written by {vendor}".
 
+**The connector kind (AECI-2036, migration `0130_heavy_ender_wiggin.sql`).** `connector_kind` tells a Sync Service from an Integration platform, the two public kinds under the one `connector` role (`STAGE_1_5_SPEC.md` §13.13, AECI-2035 rulings 1 and 3). Values are `integration_platform` and `sync_service`. NULL is unclassified and reads as "Connector". The migration is one bare `ALTER TABLE … ADD COLUMN`, as `usefulness_source` was in 0042. The Drizzle `enum` emits no SQL CHECK, and the column must never gain one: a CHECK recreates `products`, and the recreate cascades (`docs/migrations.md` §0). `ConnectorKindSchema` (`packages/shared/src/api/connector-kind-schema.ts`) is the only validation. One writer: `PATCH /api/admin/products/:id/connector-kind`, which refuses an `application` product (`API_CONTRACTS.md`). Promote has no field for it, so it never writes or clears it, and the review app does not carry it. Readers go through `connectorKindFor` (`packages/shared/src/api/connector-kind.ts`), so an `application` row or a value outside the vocabulary reads as NULL. Promote reads it (never writes it) for one decision since AECI-2041: a pair whose connector is a Sync Service may be written on an owned endpoint (`REVIEW_APP_PROMOTE_API.md` §4a). The read is `isSyncService`, and a sentinel at the end of the promote batch re-checks it at commit. Not indexed: nothing filters on it yet. Not on the Algolia record yet (AECI-1662).
+
+**The Sync Service facts (AECI-2046).** `sync_frequency`, `sync_support` and `sync_setup` are three nullable text columns: how often a Sync Service syncs, who supports it, and how setup works (`STAGE_1_5_SPEC.md` §13.13, ruling 15 on AECI-2035). AECi curates them. The migration is three bare `ALTER TABLE … ADD COLUMN`s, with no CHECK, for the reason `connector_kind` has none. `AdminSetSyncFactsSchema` (`packages/shared/src/api/sync-service.ts`) is the only validation: trimmed, a blank stored as NULL, at most 120, 160 and 280 characters. One writer: `PATCH /api/admin/products/:id/sync-facts`, which refuses a product that is not a Sync Service (`API_CONTRACTS.md`). No vendor route writes them. Promote has no field for them, so it never writes or clears them. A later kind change leaves them stored, and `toProductDetail` reads them out only while `isSyncService` holds. Two more nullable text columns go with them: `sync_facts_source_url`, the https link the facts come from (required by the write while any fact is set), and `sync_facts_recorded_at`, stamped when the write changes them. The Terms promise that text we write on a listing a vendor maintains is marked as ours "with its source and date", and the block prints both. Both clear with the last fact. Not indexed and not on the Algolia record.
+
 **The edit stamps and the plan-end mirror (AECI-1614, migration `0104_smart_human_robot.sql`).** Four nullable ISO text columns, no CHECK, no index, read by the public field captions (`apps/api/src/lib/field-captions.ts`). `updated_at` and `last_reviewed_at` cannot back a caption date, because promote, an override and "Looks right" move them.
 
 | Column | Moves when | Cleared when |
 |---|---|---|
-| `description_edited_at` | a vendor write changes `description` | return to AECi, unless an owned co-owner still holds the product |
+| `description_edited_at` | a vendor write changes `description` or `summary` (AECI-2198: one edit group) | return to AECi, unless an owned co-owner still holds the product |
 | `profile_edited_at` | a vendor write changes `website` or the set of categories | as `description_edited_at` |
 | `usefulness_edited_at` | a vendor write changes `usefulness` | return to AECi, only while `usefulness_source` is NULL (a proposal accept). A set source is one-way (ADR 0033) |
 | `managed_edited_at` | a vendor write changes `tool_integrations_url` or `api_docs_url`, or the set of trades, audiences or phases | as `description_edited_at` |
+| `data_objects_edited_at` | AECI-2343 (0147, `STAGE_1_5_SPEC.md` §14.4): a vendor write changes the data-object list (AECI-2345), or a proposal accept writes one | return to AECi, only while `data_objects_source` is NULL, as `usefulness_edited_at` |
 | `managed_ended_at` | the product loses its last live license: an end, or an early unassign, which dates it at the unassign | a live license reaches it |
 
 A stamp moves only on a real change, so an unchanged resend leaves it. The vendor writers are `PATCH /api/vendor/products/:id` and the shared product insert behind the owner's create and a proposal accept. AECi corrections, including a facet lock's trim of `usefulness`, never stamp. Stamps stay out of the audit before and after, as `updated_at` does. `managed_ended_at` is written by the license builders in the license's own batch (`reconcileManagedMirror`, `lib/license.ts`). It pins `updated_at`, so a plan event never reaches the Algolia watermark or a public sort. A carried product does not move. The §13.4 firewall bars ranking from all four, and `plan_end_mirror_drift` compares the mirror with `licenses`. The backfill is `scripts/ops/2026-11-field-caption-backfill/`.
+
+**Vendor-authored hashes (AECI-1912, migration `0144_vendor_provenance.sql`).** `vendor_authored_hashes` is JSON that maps a column name to the SHA-256 of the value a vendor seat last saved there. The keys are `description`, `summary`, `tool_integrations_url` and `api_docs_url`. It holds no copy of the text. The vendor product edit and the vendor create write it in the same batch as the save, with `json_set` and `json_remove` in SQL so two saves keep each other's keys. A save that clears a field drops its key. The removal election reads it (`STAGE_2_5_SPEC.md` §12.2): a field is the vendor's while the hash of the stored value matches, so any AECi or promote write ends that with no write here. The election drops the keys of the fields it blanks. It stays out of the audit before and after state. The helpers are `apps/api/src/lib/vendor-provenance.ts`. The column must stay a bare `ADD COLUMN` (`docs/migrations.md` §0). The backfill in `scripts/ops/2026-12-vendor-provenance-backfill/` filled it for earlier saves on every tier on 2026-12-03 (AECI-2333), so the election no longer reads the audit history.
+
+### 4.2a `vendor_logo_uploads` (AECI-1912, migration 0144)
+
+```sql
+create table vendor_logo_uploads (
+  vendor_id text not null,
+  path text not null, -- '/api/logos/<64 hex>', a stored upload this vendor seat saved
+  primary key (vendor_id, path)
+);
+```
+
+One row per stored logo a vendor seat saved: the profile edit, the product edit and the vendor create each insert it with `INSERT OR IGNORE` in the save's own batch. A cleared logo or an HTTPS link writes nothing. The brand asset removal job reads it to find a vendor's replaced uploads after its claim ends (`STAGE_2_5_SPEC.md` §11, ADR 0051). It carries **no FK**, so a `vendors` recreate cannot cascade it away, and nothing deletes from it: a row whose object is already gone costs one no-op R2 delete. It is a derived record of audited edits, exempt from audit rows (ADR 0022 consolidated list). Admin uploads are not listed, because they are AECi's.
 
 ### 4.3 `integrations`
 
@@ -499,6 +526,10 @@ create table integrations (
   origin text not null default 'aeci' check (origin in ('aeci', 'vendor')),
   retired_at text,
   retired_by text check (retired_by in ('owner', 'aeci')),
+  -- AECI-2042 (0132): an endpoint vendor's veto in force, denormalised from
+  -- sync_service_pair_vetoes (earliest open filed_at, else NULL). Part of liveness.
+  -- Plain ADD COLUMN, no CHECK.
+  vetoed_at text,
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -647,6 +678,16 @@ no redirect. Contract: `STAGE_1_5_SPEC.md` §7.2a.
    would have to be added to both and kept in lockstep across the AECI-888 cross-table
    move. Both arms write this one table.
 
+**A product slug rename rewrites these rows (AECI-1960).** The old pair URL first 301s to
+the renamed slug through `slug_redirects`, and the empty pair there looks up its moves
+under the new slug. So `ops:rename-slug` rewrites the old slug to the new one in both slug
+columns, in the same batch as the rename and before its audit row. CASE expressions keep
+each pair canonical, so a row whose order flips swaps its columns and the CHECK holds. A
+row whose rewrite already exists for the same edge would break the primary key, and one
+pairing the new slug with itself would break the CHECK. Both are deleted first, and the
+audit row's `metadata.endpoint_moves` records the rewritten and dropped counts. The AECI-1495
+and AECI-1574 renames ran before this, without the rewrite.
+
 **There is no `moved_to`, deliberately.** The destination is resolved at read time from
 the moved edge's **live** row (`apps/api/src/lib/pair-redirect.ts`). That makes a chain
 of moves resolve to its end with no chain-walking code, makes a deleted edge produce no
@@ -751,16 +792,18 @@ answer, so adding a second retirement never requires rewriting the first and a r
 follows one redirect rather than one per rename. A cycle resolves to nothing at all —
 returning the last link before the loop would 301 into a loop the edge then caches.
 
-**Writers.** None in code. Rows are seeded by migration or inserted by an operator; there
-is no admin action yet (the §6.2 "rename slug" action is still unbuilt).
+**Writers.** No Worker code. Rows are seeded by migration, inserted by an operator, or
+written by the `ops:rename-slug` command (AECI-1960). There is no admin action yet (the §6.2
+"rename slug" action is still unbuilt).
 
 **A live slug rename uses the same map (AECI-1495).** Coda's rebrand to Superhuman was a
-rename, not a retirement: the rows stay and only the slug changes. An ops script renames
-`vendors.slug` and `products.slug` in place, seeds the mapping, bumps `updated_at` by hand
-(raw SQL skips `$onUpdate`, and the Algolia sync is a delta on it), and writes a
-`vendor.updated` / `product.updated` audit row with the slug in `before_state` /
-`after_state`. It is not a migration because a migration only changes data migrations
-created. The procedure is `docs/runbooks/catalog.md`, "Rename a live slug". Consumers besides
+rename, not a retirement: the rows stay and only the slug changes. Since AECI-1960 the
+`ops:rename-slug` command does it in one batch: it renames `vendors.slug` or `products.slug`
+in place, stamps `updated_at` with the watermark-safe freshness stamp (raw SQL skips
+`$onUpdate`, and the Algolia sync is a delta on it), deletes any mapping FROM the new slug,
+seeds the mapping from the old one, and writes a `vendor.updated` / `product.updated` audit
+row with the slug in `before_state` / `after_state`. It is not a migration because a
+migration only changes data migrations created. The procedure is `docs/runbooks/catalog.md`, "Rename a live slug". Consumers besides
 the resolvers are the three discovery channels, which all withhold a `from_slug` because a
 URL that only redirects should not be advertised or submitted for crawling: `sitemap.xml`,
 the IndexNow drain, and `gsc_recrawl_queue` (§9.8) — see `CACHE_STRATEGY.md` §3 rule 6 for
@@ -776,6 +819,8 @@ Closed vocabularies. **Code-managed reference data** — the vocabulary lives in
 
 Guards remain for seed and manual edits, listed in `docs/API_CONTRACTS.md` §3.2: a build-time slug/`slugify` round-trip plus description assertion (`apps/api/src/test/taxonomy-seed-slugs.spec.ts`), the runtime `taxonomy_missing_description` data-quality check, and `displayOrderAsc`. The signal for a drifted vocabulary is `aeci.api.promote.skipped` tagged `kind:category`, `audience` or `phase` (`docs/OBSERVABILITY.md`).
 
+**Stored term counts (AECI-2257, migration `0143_taxonomy_stored_counts.sql`).** `taxonomy_categories`, `taxonomy_audiences`, `taxonomy_phases` and `taxonomy_trades` each carry `product_count` and `integration_count`. They are derived: visible tagged products, and live integrations with either endpoint tagged, counted once (`integrations` arm only, the X3 gap in `STAGE_1_5_SPEC.md` §13.5). The SQL lives once in `packages/shared/src/taxonomy-counts.ts`. Every catalog writer recomputes all four tables in its own `db.batch`, after its mutation, through `taxonomyCountRecomputeStmts` (`apps/api/src/lib/taxonomy-counts.ts`). The writers are promote, the vendor product PATCH, the admin facet lock, the vendor product create, the proposal accept, integration retire and restore, the vendor integration create, the Sync Service pair create, the pair veto, the listing hide and unhide, and `ops:retract-product`. The integration arm is a `UNION` of the source and target index lookups. An `OR` across the two columns scanned all of `integrations` per term on production. The recompute leaves `updated_at` alone. The migration backfills the columns, and `seed/taxonomy-counts.sql` runs last in `db:seed:local`. `taxonomy-counts.spec.ts` pins both copies to the shared SQL and scans for writers that skip it. The `taxonomy_count_drift` data-quality check is the backstop. These are derived columns, so they carry no audit row (ADR 0022). Before AECI-2257 the list endpoints computed both counts per term per request, and were 82% of all rows read on prod D1.
+
 ### 5.1 `taxonomy_categories`
 
 ```sql
@@ -785,6 +830,8 @@ create table taxonomy_categories (
   name text not null,
   description text,
   display_order integer,
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -801,6 +848,8 @@ create table taxonomy_audiences (
   name text not null,
   description text,
   display_order integer,
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -817,6 +866,8 @@ create table taxonomy_phases (
   name text not null,
   description text,
   display_order integer,
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -836,6 +887,8 @@ create table taxonomy_trades (
   description text not null,   -- non-null: /trades/:slug is an SEO landing page
   display_order integer,
   aliases jsonb,               -- resolver + search metadata: alternate/colloquial names
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -868,7 +921,7 @@ create index taxonomy_data_objects_slug_idx on taxonomy_data_objects(slug);
 ```
 
 - **D1 specifics.** `id` is `TEXT` (deterministic UUIDv5 of the `slug`); `aliases` is `TEXT` in JSON mode (a JSON array of strings). Seeded from `apps/api/seed/data-objects.sql` (idempotent `ON CONFLICT(slug) DO UPDATE`, applied to every env).
-- **Source of truth** for the vocabulary is `docs/DATA_OBJECT_VOCABULARY.md` (§4) / its hand-maintained mirror `docs/data-object-vocabulary.json` — a frozen, closed 27-term list (20 at Stage 1.5; seven added 2026-09-06, AECI-793).
+- **Source of truth** for the vocabulary is `docs/DATA_OBJECT_VOCABULARY.md` (§4) / its hand-maintained mirror `docs/data-object-vocabulary.json` — a frozen, closed 33-term list (20 at Stage 1.5; seven added 2026-09-06, AECI-793; three added 2026-12 for AECI-2335 and three for AECI-2351).
 - **`aliases`** is resolver metadata: the promote ingest (AECI-297) resolves a claim's `dataObject` find-only by slug **then** alias (`STAGE_1_5_SPEC.md` §6.2). It never drives ranking or display.
 
 ---
@@ -977,11 +1030,171 @@ create index attestations_claim_idx on attestations(claim_id, updated_at);
 - **Ownership is not the whole gate: the EDGE must also be attestable** (AECI-705, `STAGE_2_ATTESTATIONS_SPEC.md` §14). A **connector-powered** integration — `integrations.powered_by_product_id IS NOT NULL` **or** `integrations.mechanism_kind = 'iPaaS'` — refuses `POST`/`PUT` with a **403**, because neither endpoint vendor built the plumbing and the connector holds no attestation seat. **No schema change**: the predicate reads two columns that have existed since `0000_init`, and nothing queries on it (every caller already has the row), so `integrations_powered_by_idx` and `integrations_mechanism_kind_idx` are untouched. `DELETE` is deliberately exempt, since promote can set `powered_by_product_id` *after* a vendor has attested. Note the two columns sit on different axes and nothing cross-validates them — `mechanism_kind` describes the edge, `products.product_role` the product — which is why the predicate is a union rather than either column alone.
 - **`attested_by_vendor_id` records which identity filled the slot**, because `confirmed` requires **two distinct** identities: one company owning both endpoints of an integration can affirm both slots and must still render as one-sided (`STAGE_2_ATTESTATIONS_SPEC.md` §4). Deleting the vendor nulls the column and keeps the historical assertion — and because that leaves a **live row with no identity**, `computeAgreement` folds every null-identity vote into a single voter bucket so orphans can never add up to `confirmed`.
 - **Who reads `retracted_at`.** Both claim-loading read configs — `integrationPairConfig` (the pair page) and `productDetailIntegrationConfig` (the product-detail direction readout) — filter `retracted_at is null` via the shared `liveAttestationsWhere` in `apps/api/src/lib/drizzle-helpers.ts` (AECI-605). `computeAgreement` re-checks the column itself, so the shared engine stays safe for callers that assemble attestations another way. Nothing reads `deprecated_at` as a gate.
-- **Agreement is computed, never stored** (§3.4, ADR 0018; `packages/shared/src/agreement.ts`) — four states, `unverified | single_source | confirmed | conflict`.
+- **Agreement is computed, never stored** (§3.4, ADR 0018; `packages/shared/src/agreement.ts`) — five states since AECI-2039 added `owner_confirmed` (§5a.2a), `unverified | single_source | confirmed | conflict`.
 - **When a disagreement was raised is computed too, and needs no column** (AECI-1153, specified 2026-09-28). The vendor read's `disagreement.raised_at` is the start of the claim's current unbroken run of `conflict` (`API_CONTRACTS.md` §6.14). Because supersession is retract-then-insert under one timestamp and nothing deletes a vendor row short of a cascade, `created_at` and `retracted_at` on this table replay every past agreement exactly. A stored `conflict_since` was rejected for three reasons: agreement is never stored (ADR 0018), so a stored start would be derived state that every attestation writer must keep in step; an `ON DELETE SET NULL` on `attested_by_vendor_id` can end a conflict with no application code to update it; and the replay costs one extra read, for conflict claims only.
 - **`note` is never public** (AECI-779, AECI-1139; `STAGE_1_5_SPEC.md` §3.3, `STAGE_2_ATTESTATIONS_SPEC.md` §4.3). An `aeci`-sourced note is **curation-internal**: the AECI-299 seed pass wrote machine-prefixed research annotations there. A **vendor**-authored note, affirm or deny, is seen only by the other company (the portal's `counterparty`), its author (`mine`) and AECi (the `attestation.*` audit row). The public pair and timeline read configs in `apps/api/src/lib/drizzle-helpers.ts` do not select the column, and both mappers return `note: null`. The column stores every note unchanged; the rule is a read rule, not a constraint, so it covers rows written before it.
 - **Ingest** replaces a claim's attestations to exactly match the promote payload, inside the same `db.batch([...])` as the rest of the transaction (§6.2, the §26.1 audit-in-tx invariant). AECI-604 scopes that replacement to `source = 'aeci'` so vendor rows survive a re-promote.
 - **The version FKs are the precise form of the date stamps, not a replacement** (migration 2, AECI-607 — §5a.3 below). `introduced_version_id` / `deprecated_version_id` point at a row on the **attesting side's own endpoint product** — a `vendor_a` attestation stamps versions of product A — which keeps versioning inside the same authority boundary as the slot rule. The FK cannot express that on its own; the write path enforces it through `resolveAttestationSlots`. `introduced_at` / `deprecated_at` stay as the **coarse fallback** for every claim carrying no version data, which today is all of them: promote does not ingest versions (`STAGE_2_ATTESTATIONS_SPEC.md` §8.3 / §11). `on delete set null` means removing a version degrades a stamp to "no version data" — it never deletes the vendor's assertion, and it is not a back door to erasing one.
+
+### 5a.2a `claim_owner_answers` (AECI-2039, migration 0131)
+
+The owner's answer on a data flow of a Sync Service pair (`STAGE_2_ATTESTATIONS_SPEC.md` §14.10). A plain `CREATE TABLE`: no existing table changed, so no recreate.
+
+```sql
+create table claim_owner_answers (
+  id           text primary key,
+  claim_id     text not null references claims(id) on delete cascade,
+  vendor_id    text references vendors(id) on delete set null,
+  asserted     integer not null,          -- 1 confirms; 0 removes the flow from public reads
+  retracted_at text,
+  created_at   text not null,
+  updated_at   text not null
+);
+create unique index claim_owner_answers_live_key on claim_owner_answers(claim_id) where retracted_at is null;
+create index claim_owner_answers_claim_idx on claim_owner_answers(claim_id, updated_at);
+```
+
+- **Why not a fourth `attestations.source`.** `attestations_source_check` is a CHECK; changing it recreates `attestations` (`docs/migrations.md` §0). An `aeci` row would say AEC Integrations said it, and `vendor_a` / `vendor_b` speak for endpoint vendors.
+- **One live row per claim**, retract-then-insert, the retract first in the batch, as on `attestations`.
+- **When it counts** (`apps/api/src/lib/owner-flows.ts`): the connector product is a Sync Service, the anchor row is claimed, `vendor_id` is the row's `built_by_vendor_id` now, and the row is live. Readers append it to the claim's attestation list as an in-memory `source = 'owner'` entry. It is never written to `attestations`.
+- **A child of `claims`.** A recreate of `claims` would empty it too (`docs/migrations.md` §3.3a). `retract-product` deletes it explicitly before the claims; `retract-vendor` nulls `vendor_id`.
+- **Writers.** `routes/vendor-owner-flows.ts` only. Promote never writes it.
+  Since AECI-2042 a data flow report accept (`routes/vendor-pair-contests.ts`) writes it through the same logic, in the decision's batch.
+
+### 5a.2c `claim_aeci_corrections` (AECI-2139, migration 0138)
+
+AECi's correction of one data flow on a claimed Sync Service pair (`STAGE_2_ATTESTATIONS_SPEC.md` §14.10). A plain `CREATE TABLE`: no existing table changed, so no recreate, and no CHECK.
+
+```sql
+create table claim_aeci_corrections (
+  id                   text primary key,
+  claim_id             text not null references claims(id) on delete cascade,   -- the flow AECi corrected
+  replacement_claim_id text references claims(id) on delete set null,          -- the right-direction flow, or null for a removal
+  reason               text not null,     -- shown to the owner
+  internal_note        text,              -- never shown to a vendor
+  source_url           text not null,     -- the verifiable public source; Zod (HttpsUrlSchema) owns the rule
+  created_by           text references profiles(id) on delete set null,
+  retracted_at         text,
+  retracted_by         text references profiles(id) on delete set null,
+  retracted_reason     text,              -- the lift reason, shown to the owner
+  created_at           text not null,
+  updated_at           text not null
+);
+create unique index claim_aeci_corrections_live_key on claim_aeci_corrections(claim_id) where retracted_at is null;
+create index claim_aeci_corrections_claim_idx on claim_aeci_corrections(claim_id, updated_at);
+```
+
+- **Why its own table.** `claim_owner_answers` counts an answer only while its vendor is the owner now. A correction is AECi's finding and counts whoever owns the row. A new `claims.origin` or `attestations.source` value would be a CHECK change on a cascade parent (`docs/migrations.md` §0).
+- **Effect.** A live row withholds `claim_id` from every public read. Readers append an in-memory `source = 'aeci_correction'` entry through `withOwnerVote` (`apps/api/src/lib/owner-flows.ts`). It is never written to `attestations`.
+- **One live row per claim.** A lift stamps `retracted_at`, `retracted_by` and `retracted_reason`. Nothing deletes a row except `retract-product` and the `claims` cascade.
+- **A child of `claims`, twice.** `claim_id` cascades, so a recreate of `claims` empties it. `replacement_claim_id` is SET NULL. `retract-product` deletes rows on either FK before the claims, and probes the table (`CLAIM_AECI_CORRECTIONS_TABLE_SQL`).
+- **Two FKs to `profiles`**, both SET NULL and nulled explicitly by the `DELETE /api/account` batch (`AUTH_AND_RLS.md` §8). The correction survives as AECi's record.
+- **Writers.** `routes/admin-flow-corrections.ts` only. Promote never writes it.
+
+### 5a.2b `sync_service_pair_vetoes` and `sync_service_pair_contests` (AECI-2042, migration 0132)
+
+An endpoint vendor's rights on a pair a Sync Service delivers (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11e). Two plain `CREATE TABLE`s; the only change to existing tables is `vetoed_at` on `integrations` and `connector_evidenced_pairs`, two plain `ADD COLUMN`s. No CHECK on an existing table changes.
+
+```sql
+create table sync_service_pair_vetoes (
+  id text primary key,
+  integration_id text references integrations(id) on delete set null,
+  evidenced_pair_id text references connector_evidenced_pairs(id) on delete set null,
+  connector_product_id text not null references products(id) on delete cascade,
+  product_a_id text not null references products(id) on delete cascade,
+  product_b_id text not null references products(id) on delete cascade,
+  vendor_id text references vendors(id) on delete set null,
+  vendor_name text,
+  reason text not null,
+  filed_by text references profiles(id) on delete set null,
+  filed_at text not null,
+  ended_at text,
+  ended_how text,   -- 'withdrawn' | 'lifted'
+  ended_by text references profiles(id) on delete set null,
+  end_note text,
+  created_at text not null, updated_at text not null,
+  check ((integration_id is null) or (evidenced_pair_id is null)),
+  check (product_a_id < product_b_id),
+  check (ended_how is null or ended_how in ('withdrawn', 'lifted'))
+);
+create unique index sync_service_pair_vetoes_open_key
+  on sync_service_pair_vetoes(connector_product_id, product_a_id, product_b_id, vendor_id)
+  where ended_at is null;
+
+create table sync_service_pair_contests (
+  id text primary key,
+  kind text not null,                -- 'existence' | 'data_flow'
+  integration_id text references integrations(id) on delete cascade,
+  evidenced_pair_id text references connector_evidenced_pairs(id) on delete cascade,
+  claim_id text references claims(id) on delete cascade,   -- data_flow only
+  current_direction text, proposed_direction text,          -- the pair's A/B frame
+  reason text not null,
+  submitter_vendor_id text not null references vendors(id) on delete cascade,
+  submitted_by text references profiles(id) on delete set null,
+  routed_to text not null,           -- 'owner' | 'aeci', frozen at submit
+  owner_vendor_id text references vendors(id) on delete set null,
+  status text not null default 'open',
+  decision_note text, decided_by text references profiles(id) on delete set null, decided_at text,
+  accept_mode text,
+  protest_status text, protest_basis text, protest_reason text,
+  protested_by text references profiles(id) on delete set null, protested_at text,
+  protest_decision_note text, protest_decided_by text references profiles(id) on delete set null,
+  protest_decided_at text,
+  -- AECI-2110, migration 0140 (eight plain ADD COLUMNs, every FK SET NULL):
+  protest_evidence text,              -- JSON array, up to three http(s) links
+  protest_reply_due_at text,          -- protested_at + 14 days, stored
+  protest_reply text, protest_reply_evidence text,
+  protest_replied_by text references profiles(id) on delete set null, protest_replied_at text,
+  workflow_id text references workflow_instances(id) on delete set null,
+  protest_workflow_id text references workflow_instances(id) on delete set null,
+  created_at text not null, updated_at text not null
+  -- CHECKs: exactly one anchor; kind; claim_id iff data_flow; proposed_direction;
+  -- routed_to; status; protest_status; protest_basis.
+);
+```
+
+- **Workflow pointers (AECI-2110).** `workflow_id` and `protest_workflow_id` point at `correction_request` instances, as on `integration_field_challenges` (§8.7). A report filed before migration 0140 has NULL, and its next step creates the instance under `restored-pair-report-{id}` (or `restored-pair-protest-{id}`), the rule for an instance the retention prune deleted (`lib/workflow-restore.ts`).
+
+- **Why the veto keeps the pair key.** Its anchor FKs are `SET NULL`, so a veto keeps refusing a re-create of the pair (by a Sync Service or by promote) after the row it was filed on is deleted.
+- **`vetoed_at` is the reader's column, and its rule is key-wide.** On every row on a veto's pair key it holds the earliest open veto on that key's `filed_at`, or NULL. A `connector_evidenced_pairs` row is on the key by its (`connector_product_id`, `product_a_id`, `product_b_id`). An `integrations` row is on it by `powered_by_product_id` and its source and target in either order. Every veto, withdraw and lift batch recomputes it from this table on every row on the key (`vetoedAtKeyRecompute`), not only on the anchor. Every count, id set and public read filters it through the live predicates (`lib/live-integration.ts`). The `vetoed_at_mismatch` data-quality check (severity `error`) reports a row that disagrees with the rule. When the anchor row is deleted the veto keeps its key, and the other rows on it keep `vetoed_at`. No migration: the indexes `sync_service_pair_vetoes_key_idx`, `connector_evidenced_pairs_pair_idx` and `integrations_powered_by_idx` serve the key reads.
+- **Why a reports table.** `integration_field_challenges.field` has a CHECK over twelve field names (§8.7). An existence or data flow report is not a field, and changing that CHECK recreates a cascade child of both edge tables. No partial unique index holds "one open report per submitter, kind and target", because two of its columns are NULL on most rows; the submit batch's sentinel holds it.
+- **Cascade.** `sync_service_pair_contests` is a cascade child of both edge tables and of `claims`; `sync_service_pair_vetoes` is a SET NULL child of both edge tables. `d1.spec.ts` pins both lists. Nothing references either table.
+- **Writers.** `routes/vendor-sync-service-vetoes.ts`, `routes/admin-sync-service-vetoes.ts` (through `lib/sync-service-veto-write.ts`), `routes/vendor-pair-contests.ts`, `routes/admin-pair-contests.ts`, and the `DELETE /api/account` erasure (the profile columns). Promote never writes them, nor `vetoed_at`. Nothing public reads them.
+
+### 5a.2c The removal's fixed reason and `sync_service_veto_objections` (AECI-2192, migration 0135)
+
+Ruling 66 on AECI-2035, after counsel's Q73 and Q74 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.2a, §11e.2b). Migration `0135_shocking_xorn.sql`: one plain `CREATE TABLE` and two plain `ADD COLUMN`s on `sync_service_pair_vetoes`. No CHECK on an existing table changes, so nothing is recreated.
+
+```sql
+alter table sync_service_pair_vetoes add reason_code text;  -- REMOVAL_REASON_CODES: 'not_supported' | 'not_authorised' | 'no_longer_work_with'; NULL on a row before 0135
+alter table sync_service_pair_vetoes add end_reason text;   -- REMOVAL_END_REASONS; set by an AECi lift or an accepted objection
+
+create table sync_service_veto_objections (
+  id text primary key,
+  veto_id text not null references sync_service_pair_vetoes(id) on delete cascade,
+  vendor_id text references vendors(id) on delete set null,   -- the objecting vendor
+  vendor_name text,
+  ground text not null,          -- 'unauthorised_account' | 'wrong_product' | 'reason_plainly_false'
+  explanation text not null,
+  source_url text,               -- required when ground = 'reason_plainly_false'
+  filed_by text references profiles(id) on delete set null,
+  status text not null default 'open',  -- 'open' | 'accepted' | 'declined' | 'closed'
+  decision_note text,
+  decided_by text references profiles(id) on delete set null,
+  decided_at text,
+  created_at text not null, updated_at text not null
+  -- CHECKs: ground; status; source_url present on reason_plainly_false.
+);
+create unique index sync_service_veto_objections_open_key
+  on sync_service_veto_objections(veto_id) where status = 'open';
+```
+
+- **No CHECK on the two new veto columns.** Drizzle's `enum` option on `text()` types them and emits no CHECK. `FileVetoSchema` and `AdminLiftVetoSchema` are the only validation they get. So the legal agent's change to the reason list (2026-11-26: `not_offered_for_product` dropped, `ended` renamed `no_longer_work_with`) needed no migration. A stored value outside the list reads as `unrecognised`, never as its stored text.
+- **`reason` stays NOT NULL.** A new row stores the code's English label there. An older row keeps the vendor's own words and a NULL `reason_code`. Neither is read by a public reader.
+- **The time is `filed_at`**, which 0132 already stored.
+- **`closed`** marks an open objection whose removal ended another way (a withdraw, or a lift that was not its accept), in the same batch.
+- **Cascade and erasure.** A cascade child of its veto, which is deleted only when one of its three products is. `vendor_id` is SET NULL (`lib/retract-vendor.ts`). `filed_by` and `decided_by` are SET NULL and nulled explicitly by the `DELETE /api/account` batch (`AUTH_AND_RLS.md` §8).
+- **Writers.** `routes/vendor-sync-service-vetoes.ts` (file) and `routes/admin-sync-service-vetoes.ts` (decide, and the close on a lift). The withdraw closes one too.
 
 ### 5a.3 `product_versions`
 
@@ -1093,26 +1306,92 @@ create index product_vendors_vendor_idx on product_vendors(vendor_id);
 
 ### 6.5 `product_extensions`
 
-For plug-ins and add-ons that extend a host product (e.g. SketchUp extensions, Revit add-ins).
+One product-to-product relation with a kind (`STAGE_1_5_SPEC.md` §14.2). `extension` is a plug-in
+or add-on built within a host (a Revit add-in, §13.3b). `module` is a product that runs on a
+platform's API and tenant ("Part of {platform}", Addendum D, AECI-2343). `member` is specified and
+reserved, and no code writes it.
 
 ```sql
 create table product_extensions (
-  product_id uuid not null references products(id) on delete cascade, -- the extension
-  host_product_id uuid not null references products(id) on delete cascade, -- the host
+  product_id uuid not null references products(id) on delete cascade, -- the child
+  host_product_id uuid not null references products(id) on delete cascade, -- the parent: host or platform
+  kind text not null default 'extension', -- 'extension' | 'module' (AECI-2343, 0147). No CHECK
   constraint product_extensions_differ check (product_id <> host_product_id),
   created_at timestamptz not null default now(),
   primary key (product_id, host_product_id)
 );
 
 create index product_extensions_host_idx on product_extensions(host_product_id);
+-- AECI-2343: one platform per module. Does not limit extension rows.
+create unique index product_extensions_module_key on product_extensions(product_id) where kind = 'module';
 ```
 
-**Writer and readers.** Promote is the only writer: it deletes the product's rows and re-inserts
-the payload's `extensionOf` hosts in the same batch (`REVIEW_APP_PROMOTE_API.md` §3). The public
-reader is product detail (AECI-710, `STAGE_1_5_SPEC.md` §13.3b): `productExtensionQueries` builds
-both directions as two statements of the detail read's one `db.batch` (AECI-1507), using the
-primary key for hosts and `product_extensions_host_idx` for extensions. An extension is **not** an
-integration, so no `integration_count` expression reads this table.
+**`kind` (migration `0147_product_relations.sql`).** A bare `ALTER TABLE … ADD` with the default,
+plus the partial unique index. No recreate, no backfill: every pre-existing row reads `extension`
+through the default. The Drizzle `enum` emits no SQL CHECK and the column must never gain one (a
+CHECK recreates the table, `docs/migrations.md` §0). `PRODUCT_RELATION_KINDS` in
+`packages/shared/src/api/product-relations.ts` is the vocabulary. The primary key stays
+`(product_id, host_product_id)`, so one pair holds one kind. A product may be an extension of one
+parent and a module of another. Nesting is refused by the writers, not by SQL: a module's platform
+is never itself a module, and a product with modules never becomes one.
+
+**Writers.** All of them scope by kind except retraction.
+
+| Writer | What it writes |
+|---|---|
+| Promote (`routes/promote.ts`, `REVIEW_APP_PROMOTE_API.md` §3) | Deletes the product's `kind = 'extension'` rows and re-inserts `extensionOf`. Writes the module row from `moduleOf` separately, only when it changes. The scoped delete is what keeps a module link through every push |
+| Proposal accept (`vendor-proposal-accept.ts`, §8.6f) | Inserts the new product's `extensionOf` hosts (default kind) and its `moduleOf` row |
+| `PUT /api/admin/products/:id/module-of` (`API_CONTRACTS.md`) | Sets or clears one product's module row. AECi's write for an owned record promote refuses |
+| Retraction (`retract-product.ts`) | Deletes every row on either side, of every kind |
+
+The shared checks and statements live in `apps/api/src/lib/product-relations.ts`.
+
+**Readers.** Product detail (AECI-710, `STAGE_1_5_SPEC.md` §13.3b): `productExtensionQueries` builds
+both extension directions as two statements of the detail read's one `db.batch` (AECI-1507), each
+scoped to `kind = 'extension'`, using the primary key for hosts and `product_extensions_host_idx`
+for extensions. The module reads (`module_of`, `modules`, the data lists and the "Through
+{platform}" lane, §14.9) are `productModuleQueries` in `apps/api/src/lib/product-module-read.ts`:
+eight statements of the same batch, each scoped to `kind = 'module'` and to a visible platform (AECI-2344).
+Two of them read `connector_evidenced_pairs` for the lane (AECI-2407).
+The promote purge reads `extensionHostSlugs`: the parents of every kind, plus a module's siblings
+(`CACHE_STRATEGY.md` §3 rule 7). Neither relation is an integration, so no `integration_count`
+expression reads this table.
+
+### 6.5a `product_data_objects`
+
+The data objects a module or a platform holds (`STAGE_1_5_SPEC.md` §14.4, AECI-2343, migration
+`0147_product_relations.sql`). A module's list is the data it holds. A platform's list is the data
+every one of its modules shares (§14.5). A product in no family carries none, and every writer
+refuses one.
+
+```sql
+create table product_data_objects (
+  product_id uuid not null references products(id) on delete cascade,
+  data_object_id uuid not null references taxonomy_data_objects(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  primary key (product_id, data_object_id)
+);
+
+create index product_data_objects_data_object_idx on product_data_objects(data_object_id);
+```
+
+- **The product side cascades,** as every product join does. **The vocabulary side restricts,** as
+  `claims.data_object_id` does, so deleting a term a list names fails loudly instead of emptying
+  the list. `apps/api/src/test/d1.spec.ts` pins both, and the inbound foreign keys of
+  `taxonomy_data_objects`.
+- **The fence.** `products.data_objects_source` (`vendor` | `admin`, nullable, no CHECK) is the
+  `usefulness_source` shape (ADR 0033). NULL means promote owns the list. Non-null means a local
+  editor wrote it, and promote stops writing it. Promote's delete and insert each carry
+  `(SELECT data_objects_source FROM products WHERE id = ?) IS NULL`, so a vendor edit that lands
+  between the plan and the commit still wins. Nothing clears it.
+- **The stamp.** `products.data_objects_edited_at` backs the public caption (§4.5.8 of
+  `STAGE_2_VENDOR_PORTAL_SPEC.md`). See the edit-stamp table under `products`.
+- **Writers.** Promote while the fence is open and the record is not owned. A proposal accept. The
+  vendor PATCH (AECI-2345), which sets the fence to `vendor`. An AECi correction through the facet
+  lock (AECI-2353), which sets it to `admin` and leaves `data_objects_edited_at` alone. Retraction
+  deletes the rows.
+- **The ownership mirror** carries the list as the product content field `dataObjects`
+  (`REVIEW_APP_PROMOTE_API.md` §4d), absent when the list is empty.
 
 ---
 
@@ -1187,6 +1466,15 @@ create table profiles (
   banned_at timestamptz,
   ban_reason text,
 
+  -- My stack (AECI-2216, docs/MY_STACK_SPEC.md §6, §7.5 below). 1 leaves the
+  -- account's list out of every vendor total. Written only by
+  -- PATCH /api/account/stack/settings. Integer boolean, no CHECK (a CHECK on
+  -- profiles recreates the table, docs/migrations.md §0).
+  stack_excluded_from_totals integer not null default 0,
+  -- When the first-save notice was shown. Null until then. Written only by
+  -- POST /api/account/stack/notice-seen.
+  stack_notice_seen_at text,
+
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -1223,6 +1511,8 @@ create table profile_details (
   linkedin_url text,             -- private, normalized https://www.linkedin.com/in/<handle>
   onboarding_completed_at text,  -- set by a save
   onboarding_skipped_at text,    -- set by "Skip for now" or "Not now"
+  found_via text,                -- AECI-2208 (0137): FoundViaSchema channel from the About you form, or null
+  found_via_detail text,         -- AECI-2208 (0137): follow-up, <=200, only for a follow-up channel
   created_at text not null,
   updated_at text not null
 );
@@ -1244,14 +1534,22 @@ create index profile_audiences_audience_idx on profile_audiences(audience_id);
   (`packages/shared/src/api/profile-details.ts`). A list changes without a migration.
 - **Domain state.** Every write goes through `PATCH /api/account` with its `profile.updated`
   audit row in the same batch. `ensureProfileRow` never writes here.
-- **No values in the audit record (AECI-1869).** The `profile.updated` row names the touched
-  answers in `metadata.about_you_fields` and never holds their values. Erasure keeps audit rows,
+- **No values in the audit record (AECI-1869), one exception.** The `profile.updated` row names
+  the touched answers in `metadata.about_you_fields` and never holds their values. The exception
+  is `found_via` (AECI-2208, Chris's ruling 1 of 2026-11-26): its channel is in the before and
+  after state, by value. `found_via_detail` is only named. Erasure keeps audit rows,
   and the Privacy Policy says the answers go with the account. Older rows require
   `scripts/ops/2026-11-about-you-audit-scrub/` after deployment to each environment.
   Its README tracks completion (`AUTH_AND_RLS.md` §8).
-- **Private.** No search, ranking, Algolia or public read. The admin user detail is the one
-  reader besides the user's own `/account`.
+- **Private.** No search, ranking, Algolia or public read. The user's `/account` and the admin
+  user detail read the answers; the admin audience report also reads found-via counts and
+  selected follow-up answers.
 - **Erasure** is by cascade (`AUTH_AND_RLS.md` §8).
+- **Self-reported attribution (AECI-2208).** Migration `0137` adds `found_via` and
+  `found_via_detail`, two nullable `ADD COLUMN`s with no CHECK, so no recreate. They hold the
+  About you answer to "How did you find AEC Integrations?" (`ANALYTICS.md` §11b), asked on
+  `/welcome` and `/account`. The row cascades on erasure. The audit record keeps the channel, by
+  value, and never the follow-up text.
 
 **Trigger:** create a profile row automatically when a user signs up via Supabase Auth.
 
@@ -1295,19 +1593,24 @@ create table reviews (
   -- `removed` (AECI-1643, migration 0109): an admin took an approved review down
   -- (STAGE_1_SPEC.md §22.1, ADMIN_PANEL_SPEC.md §5.21). Final. Not `archived`, which
   -- §17 reserves for reviews of a later-rejected product.
-  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'archived', 'removed')),
+  -- `withdrawn` (AECI-2339, ruling 83, migration 0146): an operator withdrew a pending
+  -- or approved review at its reviewer's request. Final. Not a removal: `removed_at` and
+  -- `removal_reason` stay null. The unique index below ignores only `archived`, so a
+  -- withdrawn review still blocks a re-post.
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn')),
   rejection_reason text,
   moderated_at timestamptz, -- the approve or reject stamp; a remove keeps it
   moderated_by uuid references profiles(id),
   toxicity_score smallint, -- from the toxicity scorer (Claude), populated on submission
   removed_at timestamptz, -- AECI-1643: set with status = 'removed'; the vendor `reviews` cursor reads it (AECI-1657)
   removal_reason text,    -- AECI-1643: required on remove, shown to the reviewer on /account
+  withdrawn_at timestamptz, -- AECI-2339: set with status = 'withdrawn'; the vendor `reviews` cursor reads it, and /account shows the date
+  withdrawal_note text,     -- AECI-2339: required on withdraw. The operator's internal record of the request. Admin-only: never on /account or any vendor read
 
-  -- verified_work_email: no code ever set it, so its "Verified reviewer" label never
-  -- rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
-  -- (0096 is a no-op). The physical DROP COLUMN (AECI-1533) has NOT shipped: the
-  -- column is still in the live table, `integer DEFAULT false NOT NULL`. The 0109
-  -- recreate carries it verbatim so its drop stays AECI-1533's own change.
+  -- verified_work_email (dropped): no code ever set it, so its "Verified reviewer" label
+  -- never rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
+  -- (0096 is a no-op). The 0109 and 0146 recreates carried it verbatim, and AECI-1533
+  -- dropped it with a plain DROP COLUMN in 0157.
 
   -- Localization
   locale text not null default 'en-US',
@@ -1385,14 +1688,19 @@ create index review_responses_vendor_updated_idx on review_responses(vendor_id, 
   (`products` → `reviews` → `review_responses`). **This was the first cascade child of `reviews`.
   Since AECI-1613 there are two: this table and `review_updates` (§7.4).** A future rebuild of
   `reviews` in drizzle-kit's generated order would delete every reply and every reviewer update.
-  The first rebuild of `reviews` is AECI-1643's `0109`, which carries both children through
-  `__carry_*` tables (`docs/migrations.md` §3.3a). (Earlier text here said `reviews` was rebuilt in
+  The first rebuild of `reviews` is AECI-1643's `0109`, and the second is AECI-2339's `0146`.
+  Both carry both children through `__carry_*` tables (`docs/migrations.md` §3.3a). (Earlier text here said `reviews` was rebuilt in
   `0027`. It was not: `0027` rebuilt `integrations`.) AECI-1175 added this table to the
   cascade-children assertion in `apps/api/src/test/d1.spec.ts`, and AECI-1613 added the second.
 - **Two more inbound FKs to `profiles`.** `author_profile_id` and `moderated_by` are both
   `ON DELETE SET NULL` and are also nulled explicitly in the erasure batch
   (`AUTH_AND_RLS.md` §8). The reply survives its author's erasure. It is the vendor's record, not
   the person's.
+- **`author_profile_id` has no index, on purpose (AECI-1949).** The per-person reads (the
+  `/admin/review-responses?account=` filter, the `GET /api/admin/users/:id` pending count and a
+  ban's `reject_pending`) filter on it together with `status`, which
+  `review_responses_status_updated_idx` serves. One seat's replies are a handful of rows, so the
+  extra predicate needs no index of its own.
 - **Nothing ranks on this table.** No count, aggregate, Algolia attribute, sort key or
   `listing_tier` input reads it (`STAGE_2_PAID_TIERS_SPEC.md` §3.2).
 
@@ -1462,6 +1770,76 @@ create index review_updates_review_status_published_idx on review_updates(review
   reader. No count, Algolia attribute, sort key or `listing_tier` input names it
   (`STAGE_2_PAID_TIERS_SPEC.md` §3.2 assertion 6).
 
+
+### 7.5 `stack_groups` and `stack_items` (AECI-2216, migrations `0152_my_stack` and `0153_stack_items_profile_idx`)
+
+"My stack": a signed-in reader's private list of the catalog products their firm uses, in
+optional groups with a free-text label. Contract: `docs/MY_STACK_SPEC.md` §3 to §6, §11.
+Routes: `API_CONTRACTS.md` §6.8a. The migration is purely additive: two `CREATE TABLE`s, their
+indexes, and two plain `ADD COLUMN`s on `profiles` (§7.1). No table is rebuilt. `0153` (AECI-2468) is
+one `CREATE INDEX` and nothing else.
+
+**Do not query these two tables on staging, demo or production (AECI-2473).** Not to debug, and not
+even to count rows. A person or an agent may look only in the three cases the Privacy Policy names, and
+records each use on a Linear issue. `docs/MY_STACK_SPEC.md` §4 rule 9, `docs/AUTH_AND_RLS.md` §4.5a.
+
+```sql
+create table stack_groups (
+  id text primary key,
+  profile_id text not null references profiles(id) on delete cascade,
+  label text not null,        -- trimmed, 1 to 40 characters; the cap is in Zod only
+  position integer not null,  -- display order, 0-based
+  created_at text not null,
+  updated_at text not null
+);
+create index stack_groups_profile_idx on stack_groups(profile_id, position);
+
+create table stack_items (
+  id text primary key,
+  profile_id text not null references profiles(id) on delete cascade,
+  product_id text not null references products(id) on delete cascade,
+  group_id text references stack_groups(id) on delete cascade,  -- null is "no group"
+  added_at text not null
+);
+-- Unique on (profile, product, group). SQLite treats NULLs as distinct in a UNIQUE
+-- index, so "no group" takes its own partial index.
+create unique index stack_items_profile_product_group_uq
+  on stack_items(profile_id, product_id, group_id) where group_id is not null;
+create unique index stack_items_profile_product_nogroup_uq
+  on stack_items(profile_id, product_id) where group_id is null;
+create index stack_items_group_idx on stack_items(group_id) where group_id is not null;
+create index stack_items_product_idx on stack_items(product_id);
+-- 0153 (AECI-2468). The plain index for every read by account. Both unique indexes
+-- above are partial, so neither can serve `where profile_id = ?` on its own.
+create index stack_items_profile_group_idx on stack_items(profile_id, group_id);
+```
+
+- **Only the owner reads a row.** No admin page, admin endpoint, export, data-quality check or
+  ops script reads list rows or labels (`MY_STACK_SPEC.md` §4.2). Admin reports may show counts.
+  Search, ranking and every public read are firewalled from both tables
+  (`lib/ranking-firewall.spec.ts`).
+- **A product can sit in several groups, and once in "no group".** The vendor total (step C)
+  counts an account once per product.
+- **A hidden product keeps its row.** It reads as "No longer listed" (`stackListedOn`: hidden, or
+  not promoted). A retracted product is deleted outright, and its item rows cascade away with it
+  (`lib/retract-product.ts`, `MY_STACK_SPEC.md` §3).
+- **Reads by account use `stack_items_profile_group_idx`.** The list read, the item cap, the match
+  subquery, the employer script's count and the erasure delete all filter on `profile_id`. Before
+  `0153` each one scanned the table. `lib/my-stack-plan.spec.ts` pins the query plans.
+- **Never copied between tiers.** The data tool clears both tables on the destination and never
+  reloads them (`NEVER_COPY_TABLES` in `apps/datatool/src/copy.ts`, `MY_STACK_SPEC.md` §4 rule 2).
+- **Deleting a group keeps its products.** The route moves them to "no group" first. The
+  `group_id` cascade is a backstop only.
+- **Caps: 200 items and 20 groups per account,** in the routes, held against races by a batch
+  sentinel (`422 STACK_LIMIT`).
+- **Two more inbound FKs to `profiles`,** both `ON DELETE CASCADE`. The erasure batch also
+  deletes both tables' rows explicitly, before its audit row (`stackErasureStatements`,
+  `AUTH_AND_RLS.md` §8, `MY_STACK_SPEC.md` §11.1).
+- **Audit rows hold no contents.** Every write emits a `stack.*` row whose entity is the
+  owner's profile, with no product id, group id or label (§8.4 action list below,
+  `MY_STACK_SPEC.md` §4.3).
+- **Retention.** Kept while the account exists. Deleted with the list or the account (ruling 56).
+
 ---
 
 ## 8. Operations and workflow tables
@@ -1482,7 +1860,8 @@ migration. See Phase 2 Spec §5.2.
 `target_type = 'product'`, so every claim reader (`resolveTargetVendor` on approve,
 the `/admin/claims` enrichment, the vendor portal's `vendorRequestsWhere`, the §6.7
 sweep and the stale-claim check) keeps handling both. Corrections keep their
-product or vendor target.
+product or vendor target. A correction from an empty pair page also records the
+pair's other product in `context_product_id` (AECI-1828), shown as "Pair with".
 
 **Claims routed to the owners (AECI-1368, 2026-10-15).** A claim on a company that
 already has an unbanned owner seat is stored with `routed_to_owners_at` set, and
@@ -1508,6 +1887,11 @@ CHECK, on this table and on `listing_requests`, `mailing_list` and `feedback`. A
 CHECK would make the next vocabulary change a recreate of a table with `SET NULL`
 children. The `vendor_request.created` audit metadata carries `found_via` only,
 never the detail (`ANALYTICS.md` §2). `toAdminClaim` surfaces both.
+
+**A claim records the claim offer it used (AECI-2428, 2026-12-07).** Migration `0150` adds
+`claim_offer_id`, a nullable `ADD COLUMN` with no FK and no CHECK. It is set only on a claim sent
+signed in as the offered address while the offer was live (§8.1d, ADR 0062). The measure of an offer
+is claims per offer and per label.
 
 ```sql
 create table vendor_requests (
@@ -1553,8 +1937,10 @@ create table vendor_requests (
   -- the company (VENDOR_SIGNUP_PROCESS.md decision 1): one posted with
   -- target_type 'product' is stored with target_type 'vendor' and the product's
   -- vendor id (primary, else any product_vendors row), and the product lands here.
-  -- NULL for a company-page claim, a correction (corrections keep their product
-  -- target), or a claim stored before 0076 (those keep target_type 'product').
+  -- NULL for a company-page claim, a claim stored before 0076 (those keep
+  -- target_type 'product'), or a correction. One exception since AECI-1828: a
+  -- correction sent from an empty pair page ("It does exist") keeps its product
+  -- target and records the pair's other product here (API_CONTRACTS.md `pair_slug`).
   -- NO FK and NO CHECK, like target_id: either is a drizzle-kit recreate here.
   context_product_id text,
 
@@ -1575,6 +1961,13 @@ create table vendor_requests (
   -- Erasure nulls found_via_detail where lower(submitter_email) is the session email.
   found_via text,
   found_via_detail text,
+
+  -- AECI-2428 (migration 0150): the claim offer this claim used (claim_offers.id), or
+  -- NULL. Set only when the claimant was signed in as the offered address and the offer
+  -- was live. Plain nullable ADD COLUMN, no FK and no CHECK: this table has FK children,
+  -- so either would be a recreate (docs/migrations.md §0). Readers tolerate an offer
+  -- since deleted. Not nulled by erasure: it is an id, not an address.
+  claim_offer_id text,
 
   -- Status
   status text not null default 'open'
@@ -1602,6 +1995,8 @@ create table vendor_requests (
 create index vendor_requests_status_idx     on vendor_requests(status);
 create index vendor_requests_target_idx     on vendor_requests(target_type, target_id);
 create index vendor_requests_created_at_idx on vendor_requests(created_at desc);
+-- AECI-1913 (migration 0129): the Linear webhook's fallback when the workflow instance was pruned.
+create index vendor_requests_linear_issue_idx on vendor_requests(linear_issue_id) where linear_issue_id is not null;
 ```
 
 **`admin_notes` is an ANNOTATION, not a decision (AECI-739).** Four things about
@@ -1788,13 +2183,115 @@ create index request_confirmations_expires_idx on request_confirmations(expires_
 - **Erasure.** `DELETE /api/account` deletes rows whose `submitter_email` equals the session's
   email (`AUTH_AND_RLS.md` §8).
 
+### 8.1d `claim_offers` (AECI-2428, migration `0150_claim_offers`)
+
+A claim link an admin makes for one email address at one vendor, for an invitation email (ADR 0062). Written by `POST /api/admin/vendors/:id/claim-offers`, stamped by `POST /api/claim-offers/peek` and `/start`, marked claimed by the claim batch of `POST /api/requests/claim`, cancelled by `PATCH /api/admin/claim-offers/:id`, and deleted by the daily `request_confirmation_expiry` cron and by the account erasure. Schema truth is `apps/api/src/db/schema.ts`.
+
+```sql
+create table claim_offers (
+  id               text primary key,   -- uuid
+  vendor_id        text not null,      -- the company the link claims; NO FK
+  email            text not null,      -- the offered address, trimmed and lowercased
+  token_hash       text not null,      -- SHA-256 hex of the link's token, never the token
+  mode             text not null,      -- 'approve' | 'queue', Zod-enforced, NO CHECK
+  basis            text not null,      -- why we may email the address: 'us' | 'group_b' | 'contacted', Zod-enforced, NO CHECK
+  opt_out_override_note text,          -- required note when an opted-out address was invited on basis 'contacted'; NULL otherwise
+  label            text,               -- free text for a wording track, at most 40; NULL when blank
+  created_by       text,               -- the admin's profile id; NO FK
+  created_at       text not null,
+  expires_at       text not null,      -- created_at + 30 days (CLAIM_OFFER_DAYS), checked in TS
+  opened_at        text,               -- first page load; includes mail scanners
+  started_at       text,               -- first press of the button
+  signed_in_at     text,               -- first visit signed in as the offered address
+  claimed_at       text,               -- set with claim_request_id by the claim batch
+  claim_request_id text,               -- vendor_requests.id of the claim it led to
+  cancelled_at     text,
+  cancelled_by     text
+);
+create unique index claim_offers_token_hash_key on claim_offers(token_hash);
+create index claim_offers_vendor_email_idx on claim_offers(vendor_id, email);
+create index claim_offers_email_idx on claim_offers(email);
+```
+
+- **The state is derived, never stored.** `claimOfferState` in `@aeci/shared` reads the stamps. Cancelled wins, then claimed, then expired (the expiry instant is expired), then the furthest of signed in, started and opened. `claimOfferLive` is true only before any of those three.
+- **The token is stored hashed.** The link is returned once, by the create. A lost link is cancelled and made again.
+- **One live offer per address per vendor.** No index can hold it, because "live" depends on the clock. The create batch holds a guarded insert and a sentinel (`json()` that raises when a live offer for the same `vendor_id` and `email` exists). The route answers `409 CLAIM_OFFER_EXISTS`.
+- **Each stamp is set once.** `opened_at`, `started_at` and `signed_in_at` are guarded updates (`stampClaimOffer`), and only on a live offer. A second visit and a race change nothing. They write no audit row (ADR 0022, 2026-12-07 amendment).
+- **The claim batch marks the offer.** When a claim uses an offer, its own `db.batch` carries a sentinel that aborts the whole batch unless the offer is still live, then the update that sets `claimed_at` and `claim_request_id`, and the `claim_offer.claimed` audit row. A replay or a cancel that commits first rolls the claim back (`409 INVALID_STATE_TRANSITION`).
+- **No FK and no CHECK**, the `request_confirmations` precedent. The migration is a plain `CREATE TABLE` and three `CREATE INDEX`. The only change to an existing table is `vendor_requests.claim_offer_id` (§8.1). A vendor deleted under an offer leaves the offer dead, because the public lookup joins the vendor and finds nothing.
+- **Domain state, audited.** Create, cancel and claim write `claim_offer.created`, `claim_offer.cancelled` and `claim_offer.claimed` in the same `db.batch` as the write (ADR 0022). Their metadata holds the vendor id, the mode, the basis and the label, never the address, the token or its hash. An override adds `opt_out_override: true`, and the note stays out of the audit row. Entity type `claim_offer`.
+- **Pruned daily.** The `request_confirmation_expiry` job (`30 14 * * *`) deletes an offer that led to no claim 400 days after it expired or was cancelled (`CLAIM_OFFER_RETENTION_DAYS`), up to 500 a run, with one `claim_offer.pruned` audit row in the same batch. Zero rows writes nothing. The job's detail carries `offersPruned`. A claimed offer stays with its claim.
+- **Erasure.** `DELETE /api/account` deletes rows whose `email` equals the session's email (`AUTH_AND_RLS.md` §8). For a person with no account, `POST /api/admin/claim-offers/erase` deletes the offers for an address at every vendor (§8.1e).
+- **As built 2026-12-07 (AECI-2428, ruling of the same day).** `basis` and `opt_out_override_note` were added to the table before it shipped, so migration 0150 holds both columns and §8.1e's table. No separate migration.
+
+### 8.1e `email_opt_outs` (AECI-2428, migration `0150_claim_offers`)
+
+An address that asked us not to email it again after a claim invitation (ADR 0062 amendment 2026-12-07). Written by `POST /api/admin/email-opt-outs`, read by the claim offer create (`findEmailOptOuts` in `apps/api/src/lib/email-opt-outs.ts`), deleted by `POST /api/admin/claim-offers/erase`.
+
+```sql
+create table email_opt_outs (
+  id             text primary key,   -- uuid
+  email          text not null,      -- trimmed and lowercased
+  source         text not null,      -- 'claim_offer_reply', Zod-enforced, NO CHECK
+  note           text not null,      -- what the person wrote and when, in the operator's words
+  claim_offer_id text,               -- the offer they replied to; NO FK
+  created_by     text,               -- the admin's profile id; NO FK
+  created_at     text not null
+);
+create unique index email_opt_outs_email_key on email_opt_outs(email);
+```
+
+- **One row per address.** The unique index holds it. A second record of the same address is `200 { created: false }` and writes nothing.
+- **No FK and no CHECK.** An offer may be pruned or erased while the opt-out stays.
+- **Kept until the person asks us to delete it.** The daily prune does not touch it. **Account erasure does not delete it**, so we keep honouring the request. Only `POST /api/admin/claim-offers/erase` removes it.
+- **The create reads four stores.** This table, `mailing_list.unsubscribed_at` (lower-cased match), `notification_preferences.marketing_muted_at` for the account on that address if one exists, and `notification_delivery_events` rows with `event_type = 'complained'` matched by the recipient hash. A hit is `409 CLAIM_OFFER_OPTED_OUT`. The create batch also holds a sentinel that aborts when a row here appeared after the check. An override skips it.
+- **Domain state, audited.** `email_opt_out.created` (entity type `email_opt_out`) and `claim_offer.erased` carry counts and ids, never the address.
+
+### 8.1f `integration_move_requests` (AECI-2449, migration `0151_integration_move_requests`)
+
+A seated vendor asking AECi to move an integration to another product when the vendor cannot make the move itself (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8). Written by `POST /api/vendor/integrations/:id/move-requests` and `POST /api/vendor/move-requests/:id/withdraw`, closed by every retire path, read by `GET /api/vendor/move-requests`. AECI-2452 decides open rows.
+
+```sql
+create table integration_move_requests (
+  id              text primary key,   -- uuid
+  integration_id  text not null,      -- integrations.id or evidenced_pairs.id; NO FK
+  vendor_id       text not null,      -- the requesting vendor; NO FK
+  profile_id      text references profiles(id) on delete set null,  -- the seat that asked
+  from_product_id text not null,      -- the endpoint the vendor wants to leave
+  to_product_id   text not null,      -- the product it should sit on
+  reason_code     text not null,      -- not_owner | company_change | connector_delivered; Zod, NO CHECK
+  note            text,               -- up to 2,000 characters; never in audit rows or notices
+  status          text not null default 'open', -- open | moved | declined | withdrawn | closed; Zod, NO CHECK
+  decision_reason text,               -- AECi's reason on a decline
+  decided_by      text references profiles(id) on delete set null,
+  decided_at      text,
+  workflow_id     text references workflow_instances(id) on delete set null,
+  created_at      text not null,
+  updated_at      text not null
+);
+create unique index integration_move_requests_open_key
+  on integration_move_requests(vendor_id, integration_id) where status = 'open';
+create index integration_move_requests_integration_idx on integration_move_requests(integration_id, status);
+create index integration_move_requests_vendor_created_idx on integration_move_requests(vendor_id, created_at);
+create index integration_move_requests_status_created_idx on integration_move_requests(status, created_at);
+```
+
+- **One open request per vendor and row.** The partial unique index holds it. A second is `409 INTEGRATION_MOVE_REQUEST_EXISTS`.
+- **`reason_code` comes from the move status check**, never the body.
+- **No FK on `integration_id`.** The row may sit in either table, and it may be moved or retired while the request stays.
+- **Erasure nulls `profile_id` and `decided_by`.** The row and the note stay, as with change requests (`AUTH_AND_RLS.md` §8).
+- **A retire closes open rows** (`status = 'closed'`) in the retire batch, on the vendor, pair and AECi retire paths.
+- **Each request has a `correction_request` workflow instance** in `workflow_id`. The type list is a closed CHECK, so no type was added. Moved is `approved`, declined is `rejected`, withdrawn and closed are `cancelled`.
+- **Domain state, audited.** `integration.move_request.submitted`, `.withdrawn`, `.closed`, `.moved` and `.declined` (entity type `integration_move_request`) land in the same `db.batch`. The audit row carries `has_note`, never the note. Every row sets `audit_log.vendor_id` (§8.4).
+- **Retention.** The legal-retention prune ties these audit rows and workflows to the vendor's hold, like other vendor entities.
+
 ### 8.2 `workflow_instances`
 
 Multi-step process tracking with approval gates.
 
 ```sql
 create table workflow_instances (
-  id text primary key not null, -- application-generated UUID (crypto.randomUUID())
+  id text primary key not null, -- application-generated; restores may use a deterministic text id
   workflow_type text not null check (workflow_type in ('vendor_claim', 'review_moderation', 'correction_request', 'reviewer_ban')),
   entity_id text not null, -- foreign key varies by workflow_type; not enforced at DB level
 
@@ -1842,9 +2339,22 @@ create table workflow_transitions (
 create index workflow_transitions_workflow_idx on workflow_transitions(workflow_id, created_at);
 ```
 
+**Retention for §8.2 and §8.3 (AECI-1913, ruling 51).** Both tables are part of the audit record
+and are deleted by the legal retention prune four years after the action (`STAGE_1_SPEC.md`
+§26.6). A transition goes once its `created_at` is past the cutoff. An instance goes once its
+latest action is past the cutoff, completed or not. Its latest action is the latest of
+`initiated_at`, `completed_at` and its newest transition. The instance delete cascades its
+transitions and sets `integration_field_challenges.workflow_id` and `.protest_workflow_id` to
+NULL (§8.7). A vendor hold keeps the company's instances by the workflow ties in §8.4
+"Whose row it is, for a hold". The instance of a request still `open` or `in_review` is kept while it names no actor (`initiated_by` is NULL, as on every request instance), because the reconciliation sweep retries a stuck request only through it. Its transitions still go. No other instance is kept. Writers re-create a missing instance in the batch that records its transition. The Linear webhook finds the request by its own `linear_issue_id`, and contest writers relink a new instance to the contest: a vendor or AECi decision, a retire or promote move that closes it, the reroute to AECi, the seat hand-back, and a protest reply or decision. These webhook and contest restores use a deterministic id (`restored-<kind>-<entity id>`), so a concurrent second restore collides on the primary key and its batch fails whole. Other workflow writers use their existing find-or-create logic. The Linear fallback reads the partial index `vendor_requests_linear_issue_idx` (migration `0129`).
+
 ### 8.4 `audit_log`
 
-Every state-changing event in the platform. Rows are never updated. They are deleted only by
+Every state-changing event in the platform. Rows are never updated, with two exceptions on account
+erasure: `actor_id` is nulled, and since AECI-2396 the person's name is cleared from the rows that
+hold it (`display_name` and `seatName` on rows about the profile, `seat_display_name` on
+`vendor_claim.granted`), with `metadata.names_cleared` marking each row (`AUTH_AND_RLS.md` §8). The
+rows themselves stay. They are deleted only by
 the legal retention prune four years after the action, outside a fixed list of exempt actions
 and while no litigation hold covers them (AECI-1638, `STAGE_1_SPEC.md` §26.6, ADR 0058). A global
 hold covers every row. A vendor hold covers only the rows that are that company's (AECI-1970,
@@ -1855,7 +2365,11 @@ is exempt on a condition (AECI-1914): while its vendor row is gone and an accept
 still names that vendor. It goes with the last of them (§8.6d). The `terms.*` rows go with their
 Terms acceptance (§8.6k, AECI-1718). An `account.deleted` row is exempt on a condition too: while
 a `terms_acceptances` row names its profile. It goes with the last of them (§8.6k). A deleted
-account that never accepted a Terms version leaves an ordinary four-year row.
+account that never accepted a Terms version leaves an ordinary four-year row. The `agreement.*`
+and `terms.*` exemption is from the four-year part only (AECI-1971, Chris's ruling 60). A row of
+those five actions that no acceptance record names is an orphan. The legal prune deletes it four
+years after the action, through `orphanAcceptanceAuditPredicate` (§8.6d). The run record counts
+it as `orphanRowsDeleted`.
 
 ```sql
 create table audit_log (
@@ -1892,7 +2406,8 @@ create index audit_log_vendor_idx on audit_log(vendor_id, created_at) where vend
 create index audit_log_product_idx on audit_log(product_id, created_at) where product_id is not null;
 ```
 
-> **Notation.** These three tables are **D1/SQLite**: ids are application-generated UUID `text`,
+> **Notation.** These three tables are **D1/SQLite**: ids are application-generated `text`
+> (usually UUIDs; restored workflow instances can use deterministic ids),
 > timestamps are ISO-8601 `text`, and JSON columns are `text` read through Drizzle's
 > `{ mode: 'json' }` — there is no `uuid`, `jsonb`, `timestamptz` or `gen_random_uuid()` in this
 > database, and SQLite indexes carry no `desc` in these definitions. Converted 2026-08-14 (AECI-587)
@@ -1913,9 +2428,15 @@ vendor X" one indexed query, and "what plan X was on when it happened" a filter.
     `submitterVendorId` stay in `metadata`. A co-owned product names its primary owner
     (`lib/audit-vendor.ts`);
   - on a `notification.sent` row, the **recipient**. This is the old `metadata.vendorId` meaning.
+  - on the `product.hidden` row of a portal create (a vendor's product create or proposal accept
+    into a hidden company), the **hidden company** the product went in under. On an accept that
+    can be another linked company. `vendorAuditEntry` leaves both this row and `notification.sent`
+    as built, so the PostHog forward carries the same vendor as the row (AECI-2548).
 - **`product_id`** is set when the row is about one product: a product edit or version, a review
   reply, a connector mapping, the tombstones of a product retraction. An integration row is about
-  two products and leaves it NULL.
+  two products and leaves it NULL. One exception: `integration.connector_moved` (AECI-2090) names
+  the connector the edge left. Promote writes it on a re-point or de-route, and the nightly Algolia
+  window reads it through `audit_log_product_idx` (`SEARCH_RANKING.md` §3.1).
 - **`vendor_tier`** and **`vendor_entitlement_status`** are the plan at write time, from
   `licensePlanSnapshot` (`@aeci/shared/entitlements`) over the vendor's subscriptions. The column names
   stay, to avoid an `audit_log` recreate. The tier is the raw rung `verified`, so a write after a
@@ -1997,6 +2518,27 @@ company V keeps an expired row only when the row is V's. `auditRowOfVendor` in
 | a `review` row of V's product | moderation of reviews of V's products |
 | a `vendor_request` row whose request targets V, or V's product | claims on V, including rejections, which name no vendor |
 | `actor_id` is a profile with `vendor_id = V` | what V's current seats did |
+| a Sync Service removal, objection or report, an owner's answer, or AECi's flow correction, whose table names V as filer or owner, or reaches V's integration, evidenced pair, claim or pair key (connector, A, B) | Sync Service records, for every party (AECI-2191) |
+| a claim thread V is on or whose claim is V's, its messages and acknowledgments; a field contest V filed or owns or on V's row | threads and contests, which name only the acting side |
+| a review reply or update on a review of V's product; a product version or product request about V's product | review and product records filed under their own ids |
+| a billing account, license grant, agreement acceptance, suspension, seat invite, product proposal or DMCA notice whose row names V | V's own records, when a notice row names its recipient instead |
+
+`AUDIT_ENTITY_HOLD_TIES` in the same file classifies every `entity_type` as `entity` (a tie above
+reads its table), `row-keys` (only the row's own keys reach it) or `none` (no company owns it). A
+spec fails when a value in `AUDIT_ENTITY_TYPES` is unclassified, or when the classification and
+the branches disagree. An admin row about one of V's seats (`entity_type = 'profile'`) is not
+V's: only what a current seat did is (Chris's ruling of 2026-11-27, AECI-2191).
+
+**The workflow tables use the same ties (AECI-1913).** `workflowRowOfVendor` in the same file
+reads a `workflow_instances` row as V's when any of these holds. Its transitions follow it.
+
+| Tie | Reaches |
+|---|---|
+| `vendor_claim` or `correction_request` on a `vendor_requests` row that targets V or V's product | claims and corrections on V |
+| `correction_request` on an `integration_field_challenges` row V submitted or owns, or on V's integration or evidenced pair | field contests and protests about V |
+| `review_moderation` on a review of V's product | moderation of reviews of V's products |
+| `reviewer_ban` on a profile with `vendor_id = V` | bans of V's current seats |
+| `initiated_by`, or the `actor_id` of any of its transitions, is a profile with `vendor_id = V` | what V's current seats did |
 
 The ties read the tables as they are at the run. A row whose only link was an entity already
 deleted, or one a former seat wrote before `0063` with no vendor key, may not be reached: the
@@ -2015,7 +2557,9 @@ is invisible rather than a constraint violation:
 | `notification.sent` | **`claim`** | AECI-302 — `lib/attestation-notify.ts` | Note the `entity_type`: this is the §7.3 anti-nag **dedupe ledger**, deliberately keyed to the claim it concerns rather than to a notification entity, because decision §1.3(6) ships no notifications table. `GET /api/vendor/notifications` reads these same rows. Written after delivery, one row per due finding. Since AECI-1204 (2026-10-01) the email is one daily digest per seat, and the row is written when at least one seat got the digest, **or** when every seat was deliberately not emailed (muted, or tier-suppressed). It is not written when no seat got it and a send failed, nor when nothing could be attempted, so the next sweep retries. Metadata: `detector`, `vendorId` (null for ops), `emailedSeats` (seats with `sent` or `duplicate`, 0 means portal only), `notificationId` (`attestation-digest` or `attestation-ops-digest`), plus the send-time snapshot. Rule: `STAGE_2_ATTESTATIONS_SPEC.md` §7.3. |
 | `notification_preferences.created` | `profile` | AECI-1204 — `lib/notification-preferences.ts` | Actor `system`. The attestation sweep creates a seat's row lazily, only for seats it is about to email, in the same batch. Since AECI-1305 the vendor claim nudge does the same for the accounts it is about to email (`metadata.source` `vendor-claim-nudge`). `metadata` holds no token. |
 | `notification_preferences.updated` | `profile` | AECI-1204 — `routes/notification-preferences.ts` | Every mute or unmute. `entity_id` is the profile id. `before_state` and `after_state` are `{ nudgesMuted }`, or `{ marketingMuted }` for the marketing opt-out (AECI-1305). `metadata.source` is `vendor-portal` or `one-click`. A no-op writes nothing. AECI-1305 also writes it, actor `system` and `metadata.marketingTokenMinted`, when the claim nudge mints a marketing token on an existing row. Marketing rows carry `vendor_id` null: they are about the account, not a listing. No token is ever audited. |
-| `profile.updated` | `profile` | AECI-202, AECI-1296 — `routes/account.ts` | Every `PATCH /api/account`. `entity_id` is the profile id. `before_state` and `after_state` hold the touched keys among `display_name`, `listing_view_preference` and `onboarding`, or are NULL when none was touched. The About-you answers are named in `metadata.about_you_fields` and their values are never stored (AECI-1869, `AUTH_AND_RLS.md` §8). Rows the 2026-11 scrub changed carry `metadata.about_you_scrubbed`. |
+| `profile.updated` | `profile` | AECI-202, AECI-1296 — `routes/account.ts` | Every `PATCH /api/account`. `entity_id` is the profile id. `before_state` and `after_state` hold the touched keys among `display_name`, `listing_view_preference`, `onboarding` and `found_via` (the channel enum or NULL, AECI-2208 ruling 1), or are NULL when none was touched. The other About-you answers, `found_via_detail` included, are named in `metadata.about_you_fields` and their values are never stored (AECI-1869, `AUTH_AND_RLS.md` §8). Rows the 2026-11 scrub changed carry `metadata.about_you_scrubbed`. Erasure sets `display_name` to `null` and adds `metadata.names_cleared` (AECI-2396). |
+| `stack.item_added` / `.item_removed` / `.item_moved` / `.group_created` / `.group_renamed` / `.group_deleted` / `.groups_reordered` / `.deleted` / `.notice_seen` / `.totals_switch_changed` | `profile` | AECI-2216 — `routes/my-stack.ts` | One row per My stack write (§7.5). `entity_id` is the owner's profile id. It never holds a product id, a group id or a label (`MY_STACK_SPEC.md` §4.3): `product_id` is NULL, and `metadata` is `{ source: 'account' }`, plus `counts` on `stack.deleted`. `stack.totals_switch_changed` holds `{ excluded_from_totals }` before and after. A whole-list deletion carries the account id a Time Travel replay needs (§11.2). |
+| `stack.employer_deleted` / `stack.restore_replayed` | `profile` | AECI-2220 — `scripts/stack-employer-delete.ts` via `lib/stack-employer-deletion.ts` | Actor `system`. One row per account, in the same batch as that account's stack deletes (`MY_STACK_SPEC.md` §11.2). `employer_deleted` is a deletion on an employer's notice. `restore_replayed` re-runs a recorded deletion after a D1 Time Travel restore. `entity_id` is the account id, which a later replay reads back. `metadata` is `{ source, basis, operator, issue?, counts }`: `source` is `employer_notice` or `restore_replay`, `basis` is `ids`, `domain` or `replay`. No product id, group id, label, domain or email. Not forwarded to PostHog (a CLI run has no Worker context). |
 | `audit_log.about_you_scrubbed` | `audit_log` | AECI-1869 — `scripts/ops/2026-11-about-you-audit-scrub/apply.sql` | Actor `system`. One row per environment, written by the one-time scrub that removed About-you values from earlier `profile.updated` rows. `entity_id` is NULL. `metadata.rows` is the number of rows changed. |
 | `notification_settings.updated` | `notification_setting` | AECI-1224 — `routes/admin-email-switches.ts` via `lib/notifications/switches.ts` | Every pause or resume of a sending switch (§9.13). Actor is the admin. `entity_id` is the key: a registry id or `support-copy`. `before_state` and `after_state` are `{ enabled }`. `metadata` is `{ source: 'admin-email-switches', tier, reason? }`. A request naming the current state writes nothing. |
 
@@ -2578,7 +3122,19 @@ create unique index agreement_acceptances_stripe_session_key
   columns are JSON text. A `vendor.deleted` row of an arm-D vendor goes once no acceptance and no
   grant names that vendor, after the acceptance and grant deletes and before the four-year part.
   The four-year audit prune skips a `vendor.deleted` row while its vendor row is gone and an
-  acceptance or grant still names it. A malformed value, or one with no non-empty array, is kept. The 90-day
+  acceptance or grant still names it. *(Amended 2026-11-26, AECI-1971, Chris's ruling 60.)* A
+  companion delete now takes only a row that names at least one acceptance the run deletes. A
+  row whose acceptances were already gone, or whose value is malformed or holds no non-empty
+  array, is an orphan. It is no longer kept. The orphan part (`orphanAcceptanceAuditPredicate`)
+  deletes it at the audit cutoff, four years after the action. An `agreement.accepted` row is an
+  orphan when no acceptance row has its `entity_id`. An `agreement.linked` or
+  `agreement.evidence_removed` row is one when its list names no live row. An evidence-removed
+  row no longer waits for the six-year cutoff. The holds are the four-year part's
+  (`auditRowOfVendor`, ruling 55). An `agreement.accepted` orphan is also kept by a vendor hold on
+  the company its `after_state` names: `vendor_id`, the vendor of `billing_account_id`, or the
+  company `vendor_request_id` targets. An evidence-removed row names no company, so only a global
+  hold keeps it. The orphan sentinel and chunks run first in the batch, before any acceptance,
+  grant or Terms statement, chunked like the four-year part. No row is in both sets. The 90-day
   IP and user agent removal (AECI-1636, below) is an UPDATE, never a row delete. The same job
   prunes the reader twin, `terms_acceptances`, six years after the account's `account.deleted`
   audit row (§8.6k, AECI-1718).
@@ -2922,7 +3478,7 @@ create table license_grants (
   reference text,
   notes text,                      -- AECi's internal note; never shown to the vendor
   items_json text not null default '[]', -- ban-term items: [{ ended_license_id, product_id, ends_at }]
-  terms_version text not null,     -- the Managed plan agreement version current at create; governs the whole term
+  terms_version text not null,     -- the Managed Plan Agreement version current at create; governs the whole term
   status text not null,            -- LICENSE_GRANT_STATUSES: 'pending_acceptance' | 'accepted' | 'withdrawn' | 'expired'; NO CHECK
   granted_by text,                 -- a profiles.id; NO FK
   acceptance_id text,              -- the agreement_acceptances.id that activated it; NO FK
@@ -2971,7 +3527,7 @@ create index license_grants_account_idx on license_grants(billing_account_id);
 
 ### 8.6i `legal_versions` (AECI-1688, migration `0119_violet_warpath`)
 
-One version of the Vendor Terms, the Managed plan agreement, the Terms of Service, the Privacy
+One version of the Vendor Terms, the Managed Plan Agreement, the Terms of Service, the Privacy
 Policy or, since AECI-1969 (ruling 54), the Listing Accuracy Policy or the Review Guidelines
 that an operator published on `/admin/legal` before it takes effect (`STAGE_1_SPEC.md` §27.5, `ADMIN_PANEL_SPEC.md` §5.22,
 ADR 0054). A row is the record that the version was announced: its summary, the operator's two
@@ -2988,21 +3544,23 @@ create table legal_versions (
   effective_at integer not null,   -- epoch ms, 12:00 UTC of the entry's effectiveOn day (legalEffectiveAtMs)
   summary_json text not null,      -- JSON array: 1 to 10 one-line bullets, each up to 300 characters
   material integer not null,       -- 0/1: the change is summarised and noticed; always 1 for a policy (AECI-1969) and, from AECI-1977, for an agreement
-  requires_acceptance integer not null, -- 0/1: agreements: an owner seat must accept before it applies; Terms: rights-reducing, binds an account only after it ticks the box at its next sign-in (ruling 53); implies material; never 1 for 'privacy' or a policy
-  expedited_reason text,           -- 'law' | 'error'; Vendor Terms or a policy inside the 30-day window only, else NULL; NO CHECK
+  requires_acceptance integer not null, -- 0/1: agreements: an owner seat must accept before it applies; Terms: rights-reducing, binds an account only after it ticks the box at its next sign-in (ruling 53); implies material; never 1 for 'privacy' or a policy; 1 for 'managed_plan' publishes since AECI-2431
+  expedited_reason text,           -- 'law' | 'error'; a later Vendor Terms or policy version inside the 30-day window only, never a first version (AECI-2478), else NULL; NO CHECK
   pdf_key text not null,           -- legal/<slug>/v<version>.pdf in UPLOADS
   pdf_sha256 text not null,        -- of the exact bytes read at publish
   pdf_bytes integer not null,      -- at most 5 MB
   published_by text not null,      -- a profiles.id; NO FK
   published_at text not null,      -- ISO-8601
   notice_enqueued_at text,         -- ISO-8601: the last fan-out queued every company (AECI-1620)
-  notice_vendor_count integer      -- companies queued by the last fan-out, complete or not (AECI-1620); ACCOUNTS on a terms or privacy row (AECI-1637)
+  notice_vendor_count integer,     -- companies queued by the last fan-out, complete or not (AECI-1620); ACCOUNTS on a terms or privacy row (AECI-1637)
+  first_effective_notice_enqueued_at text, -- ISO-8601: the day-of notice for this row's moment was queued (AECI-1870, migration 0139_legal_first_effective_notice); NULL until then, and for good on a later version
+  short_window_reason text         -- 'first_version' (LEGAL_SHORT_WINDOW_REASONS): a document's first version published less than 30 days before its moment (AECI-2478, migration 0154_legal_short_window_reason); else NULL; never set with expedited_reason; NO CHECK
 );
 
 create unique index legal_versions_document_version_key on legal_versions(document, version);
 ```
 
-- **The one writer.** `POST /api/admin/legal-versions` (`routes/admin-legal-versions.ts`) inserts
+- **The one inserter.** `POST /api/admin/legal-versions` (`routes/admin-legal-versions.ts`) inserts
   the row and its `legal_version.published` audit row (`entity_type = 'legal_version'`) in one
   `db.batch`. A lost race on the unique index is `409 LEGAL_VERSION_EXISTS`. Nothing deletes a row.
 - **`summary_json` is unescaped plain text.** Each bullet is one line with no control, format
@@ -3010,7 +3568,7 @@ create unique index legal_versions_document_version_key on legal_versions(docume
   stored as typed, `<` and `&` included. Every renderer (the admin page, the AECI-1620 email, a
   vendor screen) must escape it for its medium. Never insert it as HTML. The notice email escapes
   each bullet with `escapeHtml` in its HTML part and writes it as-is in its text part.
-- **The notice outcome (AECI-1620).** The only update. After a material publish, and on each
+- **The notice outcome (AECI-1620).** The admin route's only update. After a material publish, and on each
   `POST /api/admin/legal-versions/:id/notice` re-send, the same file writes `notice_enqueued_at`
   and `notice_vendor_count` with a `legal_version.notice_queued` or `legal_version.notice_resent`
   audit row in one `db.batch`. Both NULL: no fan-out recorded (a non-material version always).
@@ -3019,6 +3577,23 @@ create unique index legal_versions_document_version_key on legal_versions(docume
   also clears `notice_enqueued_at` (with a system `legal_version.notice_expired` audit row) when a
   message arrives after `effective_at`, because it then sends nothing. What was actually
   sent lives in `notification_sends` (§9.9), per address, and in `legal_notice_deliveries` (§8.6j), per company, not here. The outcome UPDATE is guarded on `effective_at > now`, so a fan-out that finishes after the effective moment cannot stamp the column over the expiry.
+- **The day-of notice marker (AECI-1870, rulings 28 and 69).** The daily
+  `legal_first_effective_notice` job (`lib/legal-first-effective-notice.ts`) stamps
+  `first_effective_notice_enqueued_at` on every row whose document's FIRST in-force version took
+  effect at one moment in the last 7 days, once it has queued the `legal-first-effective` email to
+  every unbanned account. The UPDATE is guarded on the column being NULL, and each row's
+  `legal_version.first_effective_notice_enqueued` system audit row lands in the same `db.batch`,
+  only when its row carries that run's stamp (`auditInsertWhere`). A stamped row is never queued
+  again, so a second run sends nothing. A fan-out that did not finish stamps nothing. A later
+  version of a document, a draft or a row whose date moved stays NULL for good. Added by a plain
+  `ALTER TABLE ADD`, not a recreate (`docs/migrations.md` §0).
+- **The short-window reason (AECI-2478, ruling 97).** A document's first version owes no 30-day
+  notice (counsel Q60), so the publish needs only a future moment for it
+  (`legalPublishIsFirstVersion`). When such a version is published less than 30 days before its
+  moment, the insert records `short_window_reason = 'first_version'`. It never records an
+  expedited reason as well, so no notice calls a first version expedited. Every other row, and
+  every row before migration 0154, is NULL. An unknown value reads as null (`shortWindowReasonOf`).
+  Added by a plain `ALTER TABLE ADD`, not a recreate (`docs/migrations.md` §0).
 - **Reader rows (AECI-1637).** `notice_vendor_count` keeps its name and holds the number of
   accounts queued when `document` is `terms` or `privacy`. No rename, because it is a D1 column
   rename and the shared response field is the same. The per-account outcome lives in
@@ -3030,13 +3605,14 @@ create unique index legal_versions_document_version_key on legal_versions(docume
   the change email says so.
 - **Not typed by the operator.** `version` and `effective_at` come from
   `LEGAL_AGREEMENT_UPCOMING_VERSIONS` (or `LEGAL_READER_UPCOMING_VERSIONS`), and `pdf_key` is built from them, never from the request.
-- **The two flags are the operator's answers.** `material` and `requires_acceptance` have no
-  default on the page. `requires_acceptance = 1` with `material = 0` is refused by Zod
-  (`PublishLegalVersionRequestSchema`).
+- **The two flags describe the published version.** The page asks for them only where the answer
+  can vary. `requires_acceptance = 1` with `material = 0` is refused by Zod
+  (`PublishLegalVersionRequestSchema`). Since AECI-2431 (ruling 91), a new `managed_plan` publish
+  must have `requires_acceptance = 1`; earlier rows keep their recorded value.
 - **The effective moment is 12:00 UTC**, not midnight, so a version never starts on the evening
   before in the Americas (legal README "The effective moment").
 - **No CHECK and no FK**, the house rule for enum-like text (§8.6d): Zod owns the vocabulary in
-  `packages/shared/src/api/legal-versions.ts`, and a CHECK change on D1 is a table recreate
+  `packages/shared/src/api/agreement-schemas.ts`, and a CHECK change on D1 is a table recreate
   (`docs/migrations.md` §0). The migration is one `CREATE TABLE` and one `CREATE UNIQUE INDEX`,
   guarded by `src/test/migration-0119.spec.ts`.
 - **Readers.** `GET /api/admin/legal-versions`, the acceptance screen (AECI-1677), and since
@@ -3182,13 +3758,18 @@ create unique index terms_acceptances_profile_document_version_key
   `profile_id`, and the latest `account.deleted` audit row for that profile (`entity_type =
   'profile'`, `entity_id` = the profile id) is six calendar years old. Ruling 1: that audit row
   dates the end of the account, so the table has no end-date column. `DELETE /api/account`
-  writes it in the batch that deletes the profile, and that is the only path that deletes a
-  profile. A profile that exists again keeps its rows. Ruling 2: a row whose profile is gone with
+  writes it in the batch that deletes the profile. The operator erasure
+  (`POST /api/admin/users/:id/erase`, AECI-2356) runs the same batch and writes the same row. Those
+  are the only paths that delete a profile. A profile that exists again keeps its rows. Ruling 2: a row whose profile is gone with
   no `account.deleted` row is kept, and the `acceptance_without_retention_date` data-quality
   check counts it. In the same batch, after the row delete, the prune deletes its
   `terms.accepted` row (`entity_id` = the acceptance id), every `terms.evidence_removed` row
   whose `metadata.acceptance_ids` are all gone, and the profile's `account.deleted` rows once no
-  Terms row names the profile. At most 200 rows a run, like the agreement table. The
+  Terms row names the profile. *(Amended 2026-11-26, AECI-1971, ruling 60: the
+  `terms.evidence_removed` companion takes only a row that names a Terms acceptance the run
+  deletes. A `terms.accepted` row whose acceptance is already gone, or a `terms.evidence_removed`
+  row whose list is empty, malformed or names no live row, is an orphan. It goes four years after
+  the action, under the holds of the orphan part in §8.6d.)* At most 200 rows a run, like the agreement table. The
   `retention.pruned` row reports the count with no ids, because the acceptance chain does not
   cover this table.
 - **No CHECK and no FK**, the house rule (§8.6d). The migration is two `CREATE TABLE`s and two
@@ -3635,9 +4216,9 @@ Indexes: `listing_hides_entity_idx` on `(entity_type, entity_id, set_at)`, and `
 - **Never public.** No public read carries any column. The portal reads `kind` and `reason` only, beside the record's `hidden_at` (`VendorListingHiddenSchema`).
 - **Retention.** Kept: no prune deletes a row. It is the record of what AECi took down and when. Its `audit_log` rows go after four years (§8.4), and this row stays.
 
-### 8.13 `field_hides` (AECI-1238 PR 2, migration 0114)
+### 8.13 `field_hides` (AECI-1238 PR 2, migration 0114; `hidden_value` AECI-2315, migration 0141)
 
-The log of AECi's single-value hides (ADR 0052 amendment 2026-11-09, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). One row per hide of one field on a vendor-held record. A clear stamps the row and never deletes it. While `cleared_at` is NULL the public read masks the field to `null` and lists it in `under_review`.
+The log of AECi's single-value hides (ADR 0052 amendments 2026-11-09 and 2026-12-01, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). One row per hide of one field on any record, held by a vendor or by AECi. A clear stamps the row and never deletes it. While `cleared_at` is NULL **and** the record's live value still equals `hidden_value`, every reader masks the field to `null` and the public read lists it in `under_review`.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -3649,11 +4230,12 @@ The log of AECi's single-value hides (ADR 0052 amendment 2026-11-09, `STAGE_2_VE
 | `internal_note` | text | never shown to a vendor |
 | `source_url` | text NOT NULL | the public source behind the request. Shown to the vendor, never public |
 | `received_at` | text NOT NULL | when AECi received the request. `hide_due` (2 business days) and `decide_due` (5) are computed from it, never stored |
-| `vendor_id` | text | the vendor that held the record when it was hidden. Who was told |
+| `vendor_id` | text | the vendor that held the record when it was hidden. Who was told. NULL on a record AECi held (AECI-2315): nobody was told |
 | `set_by`, `set_at` | text | the admin and when. `set_at` NOT NULL |
 | `cleared_by`, `cleared_at` | text | NULL while the hide stands. `cleared_by` is the admin, or the vendor's user on a vendor edit |
 | `clear_kind` | text | `restored`, `corrected` or `vendor_edit`. NULL while the hide stands |
 | `clear_reason` | text | the restore reason, shown to the vendor. NULL on a correction or a vendor edit |
+| `hidden_value` | text | AECI-2315. `json_quote()` of the live value when the hide was set, written in SQL from the record in the same INSERT (`hiddenValueSnapshotSql`). A reader masks only while the live value still equals it (`hideMasksSql`), so a new value, from promote on an AECi-held record, ends the hide without a write here. NULL on a hide set before AECI-2315, which masks until cleared. Migration 0141 is one plain `ADD COLUMN`, no recreate (`migrations.md` §0) |
 
 Indexes: `field_hides_active_key`, UNIQUE on `(entity_type, entity_id, field) WHERE cleared_at IS NULL` (one active hide per field), and `field_hides_vendor_idx` on `(vendor_id, set_at) WHERE vendor_id IS NOT NULL`.
 
@@ -3694,8 +4276,9 @@ Indexes: `dmca_notices_account_kind_idx` on `(account_id, kind) WHERE account_id
 - **No FK and no CHECK**, on the `legal_versions` (§8.6i) and `field_hides` (§8.13) precedent. The migration is a plain `CREATE TABLE` and three `CREATE INDEX`, no recreate (`migrations.md` §0). Zod owns the vocabulary in `packages/shared/src/api/dmca-notices.ts`.
 - **The takedown count** on `/admin/users/:id` is `takedownCountWhere` in `lib/dmca-notices.ts`: notices on the account with `action` `removed` or `disabled`, less any whose counter-notice ended `restored`. A `no_action` or `pending` notice never counts. Counter-notices the account filed are a second number. The list and the user detail share the predicate, so they cannot drift.
 - **Writers.** `routes/admin-dmca-notices.ts` inserts and updates rows. Each write carries its `dmca_notice.created` or `dmca_notice.updated` audit row in the same `db.batch`, written by `auditInsertWhere` so it lands only when the row change does. The POST is an `INSERT … SELECT … WHERE (account_id IS NULL OR EXISTS (SELECT 1 FROM profiles WHERE id = account_id))`. The PATCH is a guarded `UPDATE … WHERE id = ? AND updated_at = ?`, plus the same `EXISTS` when it sets `account_id`. With no FK, that in-batch check is what stops a write landing after the account-deletion batch and keeping a dead `account_id`. A guard that wrote nothing is a 400 on `account_id`. There is no delete route. The account-deletion batch (`routes/account.ts`) nulls `account_id` (`AUTH_AND_RLS.md` §8).
-- **Never public.** Only the admin routes read it, behind `requireAdmin()`. No page renders it, so no cache tag applies.
-- **Retention.** Three years after `closed_at`, the limitation period for a copyright claim (17 U.S.C. 507(b)), kept after account deletion (Privacy Policy "Retention"). Counsel has not been asked (`LEGAL_COUNSEL_RECORD.md`, open items). **Not enforced yet.** The deletion job is AECI-1905, not built. No row can fall due before late 2029. A row with no `closed_at` is kept until it is closed.
+- **Never public.** Only the admin routes read it, behind `requireAdmin()`, plus the 04:00 data-quality cron. Its `dmca_restore_due` check and the `/admin/overview` strip read `readRestoresDue` in `lib/dmca-notices.ts` (AECI-1944), and the check's lines carry ids and dates only. No page renders it, so no cache tag applies.
+- **Retention.** Three years after the matter closes, the limitation period for a copyright claim (17 U.S.C. 507(b)), kept after account deletion (Privacy Policy "Retention"). Counsel confirmed the period on 2026-11-19 (`LEGAL_COUNSEL_RECORD.md` Q64). The period is `DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE` in `packages/shared/src/api/litigation-holds.ts`. Change the constant and the Privacy Policy line together. No row can fall due before late 2029.
+- **The prune (AECI-1905).** The legal retention prune (`lib/legal-retention-prune.ts`, ADR 0058) deletes a matter once all of these hold: the notice's `closed_at` is three calendar years old, every counter-notice naming it in `notice_id` has a `closed_at` three calendar years old, no global hold is open, and no open vendor hold names the `vendor_id` of the notice or of any of those counter-notices (`dmcaNoticePrunePredicate`). The matter closes when its last row closes, so one counter-notice still open, or closed inside the three years, keeps the notice and every counter-notice. The notice and its counter-notices go in the same batch, counter-notices first. A counter-notice whose `notice_id` is NULL or names no notice row goes on its own `closed_at`. A row with no `closed_at` is kept until it is closed. A pending claim or dispute is kept by a litigation hold (§8.15), because no column records one. It runs inside the nightly legal prune, not as a job of its own: that job is already the daily cron, queue and consumer, with the hold gate and race sentinels a scheduled legal delete needs. At most 200 matters a run. The batch's one `retention.pruned` row counts the rows, with no ids: the table is not chained. The `dmca_notice.*` audit rows hold no submitter details and go four years after the action, like any audit row.
 
 ### 8.15 `litigation_holds` (AECI-1638, migration `0126_curious_micromacro`)
 
@@ -3714,7 +4297,7 @@ The switch that stops the legal retention prune (counsel Q23a, ADR 0058, `ADMIN_
 
 Indexes: `litigation_holds_open_global_idx`, unique on `(scope) WHERE released_at IS NULL AND scope = 'global'` (one open global hold), `litigation_holds_open_vendor_idx`, unique on `(vendor_id) WHERE released_at IS NULL AND vendor_id IS NOT NULL` (one open hold per vendor), and `litigation_holds_placed_at_idx` on `(placed_at)`.
 
-- **What an open hold stops** (Chris's ruling 3 of 2026-11-17, narrowed by ruling 55 of 2026-11-19, AECI-1970). A vendor hold keeps that vendor's `audit_log` rows, by the ties in §8.4 "Whose row it is, for a hold", and every other audit row goes on schedule. It also keeps that vendor's `agreement_acceptances` and `license_grants` rows, including the rows of a rejected claim on that company and of a deleted vendor with that id (§8.6d). An acceptance with no company or claim has no vendor to hold, so only a global hold keeps it. A global hold keeps everything: the run deletes nothing and reports `skipped`. The prune reads the open holds before it plans, and its batch opens with a sentinel that aborts when any hold it did not read is open. The run's `retention.pruned` row carries `vendorHolds`, a count, when a vendor hold was open.
+- **What an open hold stops** (Chris's ruling 3 of 2026-11-17, narrowed by ruling 55 of 2026-11-19, AECI-1970). A vendor hold keeps that vendor's `audit_log` rows, by the ties in §8.4 "Whose row it is, for a hold", and every other audit row goes on schedule. It also keeps that vendor's `agreement_acceptances` and `license_grants` rows, including the rows of a rejected claim on that company and of a deleted vendor with that id (§8.6d), and every `dmca_notices` matter in which a notice or counter-notice names that vendor (§8.14, AECI-1905). An acceptance with no company or claim has no vendor to hold, so only a global hold keeps it. A global hold keeps everything: the run deletes nothing and reports `skipped`. The prune reads the open holds before it plans, and its batch opens with a sentinel that aborts when any hold it did not read is open. The run's `retention.pruned` row carries `vendorHolds`, a count, when a vendor hold was open.
 - **No FK and no CHECK**, on the `dmca_notices` (§8.14) precedent. The migration is one `CREATE TABLE` and three `CREATE INDEX`, no recreate (`migrations.md` §0). Zod owns the vocabulary in `packages/shared/src/api/litigation-holds.ts`.
 - **Writers.** `routes/admin-litigation-holds.ts` only. The place inserts a row with its `litigation_hold.placed` audit row in one `db.batch`. A second open hold of the same scope is refused with `409 LITIGATION_HOLD_EXISTS`, by an early read and by the partial unique index. The release is a guarded `UPDATE … WHERE id = ? AND released_at IS NULL` behind a sentinel, with its `litigation_hold.released` audit row in the same batch. A second release is `409 LITIGATION_HOLD_RELEASED`. There is no delete route.
 - **Never public.** Only the admin routes read it, behind `requireAdmin()`. No page renders it, so no cache tag applies.
@@ -3728,7 +4311,39 @@ Indexes: `litigation_holds_open_global_idx`, unique on `(scope) WHERE released_a
 
 Server-side page view log with Cloudflare header enrichment. Privacy-respecting (no raw IPs, hashed user agents). A raw twin of each capture lives in R2 (see the end of this section).
 
+**Written by a queue consumer (AECI-2260).** `POST /api/page-views` does no D1 I/O. It puts one message on `aeci-page-view-ingest-{env}`, and `apps/api/src/lib/page-view-ingest.ts` inserts the rows in batches through one `db.batch`, retrying a failed batch instead of dropping it (`API_CONTRACTS.md` `POST /api/page-views`). So `created_at` is set from the capture time the message carries, not by the column default at insert, and a row can land seconds or, during an overload, minutes after its view. The Turnstile verdict and browser-evidence UPDATEs ride the same queue and match on `created_at` from the time they were posted. A privacy-signal row is minimised before it is queued: no raw inputs, no `ref_token`, no user id (a signed-in privacy request has its role read on the request path and queues only the two flags) and an hour-rounded capture time.
+
+Two consequences of the queue to know when reading the table:
+
+- **A late row can miss the day-close jobs.** A retried batch can land up to about 80 minutes after its view, and a dead-letter replay days later. The 00:15 `metrics_daily` snapshot and the 00:45 traffic classification read the previous day once, so a row that lands after them is not in that day's snapshot and is never classified. After a replay, re-run both backfills for each affected day (`docs/runbooks/alerts.md`, "Page-view writes failing").
+- **A lost D1 response can duplicate a bot or privacy row.** The consumer acks as soon as its batch commits, so nothing after the commit can retry it. But if D1 commits and the response is lost, the queue retries the batch. Keyed rows dedupe on `dedupe_key`. Bot, privacy and no-user-agent rows have no key, so they can be inserted twice. This is accepted: a key for them would add back the index write AECI-2261 removed, and the case needs a commit whose answer never arrives.
+
 **Read surfaces:** the 05:00 analytics digest (`lib/analytics-digest.ts`) and the admin panel's four `GET /api/admin/*` reads (`API_CONTRACTS.md` §6.10). Of those, only `GET /api/admin/page-views` (AECI-577, the §5.2 Activity feed) returns individual rows, and it does **not** return `user_agent_hash` — it returns `substr(user_agent_hash, 1, 8)`, computed in SQL, so the full hash never leaves the API. The digest's top Unresolved clients list (AECI-1579) and its cross-network browser identity list (AECI-1644) are aggregated, not individual rows, and print the same 8-character prefix. The main-network group list (AECI-1647) is aggregated by network and prints no hash at all. `user_id`, `session_id` and `profile_role` are gone entirely: §13 **D7** dropped all three (AECI-585, migration `0014`) rather than filling them, and no session identifier is being introduced.
+
+**Index audit (AECI-2261, 2026-11-28).** Every SQL statement the API test suite runs against `page_views` (391 distinct, 216 of them reads or updates) was planned with `EXPLAIN QUERY PLAN` against a 400,000-row synthetic table after `ANALYZE`. Each index was then dropped in turn and its statements re-planned. An index stays when some statement falls back to a full scan without it, or names it with `INDEXED BY`.
+
+| Index | Serves | Without it |
+|---|---|---|
+| `page_views_path_idx` | per-path reads in the admin traffic panels | 1 statement scans |
+| `page_views_created_at_idx` | every window read with no bot filter | 6 statements scan |
+| `page_views_bot_idx` | the human/bot window reads, and the GROUP BY country panels since AECI-2261 | 1 statement scans |
+| `page_views_product_idx` | per-product views (trending, product analytics, retract footprint) | 15 statements scan |
+| `page_views_vendor_idx` | the retract-vendor footprint | 1 statement scans |
+| `page_views_pair_a_idx`, `page_views_pair_b_idx` | per-product reads that must find either pair side | 13 statements scan, each |
+| `page_views_asn_idx` | `DISTINCT cf_asn` for the ASN registry | 7 statements scan |
+| `page_views_operator_pair_idx` | the `NOT_INTERNAL` retro-join | 118 statements, up to +179 ms each |
+| `page_views_crawl_path_idx` | the crawler report (`INDEXED BY`) | the statement fails |
+| `page_views_dedupe_key_partial_idx` | the dedupe probe and the UNIQUE guard. The full `page_views_dedupe_key_idx` beside it was dropped by AECI-2269 (migration 0145) | correctness |
+
+`page_views_country_idx` was dropped: its 19 readers re-planned onto `page_views_bot_idx` with no scan and no measurable cost. Index entries written per insert on the synthetic table: 7.68 before, 7.13 with both dedupe indexes, 6.13 since AECI-2269 dropped the full one. Production, rows written per insert with the table row included (`wrangler d1 insights` on `aeci-app-production-us`, every statement one row):
+
+| Indexes | Window | Inserts | Rows written per insert |
+|---|---|---|---|
+| Before AECI-2261 | 7 d to 2026-12-03 | 55,474 | 9.80 |
+| AECI-2261: both dedupe indexes, no country index | 1 d to 2026-12-03 | 4,262 | 9.06 |
+| AECI-2269: partial dedupe index only | 1 d to 2026-12-04 05:00 UTC | 8,847 | 8.38 |
+
+The drop of the full index should save exactly one entry per row, but the measured step was 0.68. The per-day mix of rows differs, and it decides which other partial indexes take an entry. 15.6% of the rows in the last window carried a `dedupe_key`.
 
 **Retention: 400 days** (`ADMIN_PANEL_SPEC.md` §7.4 / §13 **D5**), enforced since AECI-584 by the daily 03:00 UTC pruning cron (`apps/api/src/lib/retention-prune.ts`). Note what the number is protecting: storage was never the binding constraint (400 d ≈ 280 MB against D1's 10 GB limit), **irreversibility** is — D1 Time Travel recovers only ~30 days, so a prune past that is permanent, and 400 days is the first window that keeps year-over-year comparison possible. The cron cuts on **whole UTC days** (the cutoff is always a midnight), deletes in bounded chunks paged by `id`, and **refuses to run at all** if any day inside its cut window has no `metrics_daily` row — that aggregate is the only thing in D1 that survives the prune. Since AECI-1228 it also refuses any day the permanent R2 archive has not confirmed: the 03:00 job copies each day to `aeci-page-views-archive-<env>` at 371 days old and keeps it indefinitely (§9.15, ADR 0050). Given the 2026-06-23 data start it deletes nothing until ~2027-07. The window is a config constant (`PAGE_VIEWS_RETENTION_DAYS` in `@aeci/shared`) with an unset `PAGE_VIEWS_RETENTION_DAYS` env override, so it can be shortened without a migration; values below 30 days are ignored.
 
@@ -3796,7 +4411,7 @@ The guard is `dedupe_key` + its UNIQUE index (see the DDL below) at ingest, plus
 
 NULL means no check: the tier has no `TURNSTILE_SITE_KEY` (every deployed tier requires one), the visitor sent DNT/GPC (the column is privacy-nulled, above), the visitor's region is excluded until the AECI-1458 ruling (AECI-1581), a beacon carried no token, a landing verdict post never arrived, or the row predates `0095`. Never backfilled. No CHECK, for the two reasons `client_verdict` records. No index on it or on `cf_ray`: the `created_at` bound lets the UPDATE ride `page_views_created_at_idx` instead of adding an index row to every insert on the hottest write path.
 
-**Browser evidence (AECI-1713, migration `0127`, epic AECI-1711).** `browser_evidence` is the browser's own report about one page load: `ran` (our page script ran) or `interacted` (a person then touched the page, or clicked or pressed the key that opened an in-app page, AECI-1987, or opened the page in a new tab, proved by a trusted input in the opening tab, AECI-1988). `BROWSER_EVIDENCE_VALUES` in `@aeci/shared` holds the two words. `browser_evidence_at` is the ISO server time of the last accepted report, never the browser's clock. Only `interacted` is the planned human floor. **`ran` is not human evidence:** the AECI-1710 Phase 0 run found crawlers and a residential proxy pool that run our bundle. Nothing reads either column yet. Reading them is AECI-1716. Two writers set them, and **both stay off while the API Worker's `BROWSER_EVIDENCE_ENABLED` is not `"true"`**. Production held it at `"false"` until Privacy Policy 1.1 was in force (counsel Q37 and Q43). AECI-1715 turned it on after that, so a production row written before that deploy is NULL in both columns. Off, the insert writes NULL and the endpoint answers `204` without an UPDATE:
+**Browser evidence (AECI-1713, migration `0127`, epic AECI-1711).** `browser_evidence` is the browser's own report about one page load: `ran` (our page script ran) or `interacted` (a person then touched the page, or clicked or pressed the key that opened an in-app page, AECI-1987, or opened the page in a new tab, proved by a trusted input in the opening tab, AECI-1988). `BROWSER_EVIDENCE_VALUES` in `@aeci/shared` holds the two words. `browser_evidence_at` is the ISO server time of the last accepted report, never the browser's clock. Only `interacted` is the planned human floor. **`ran` is not human evidence:** the AECI-1710 Phase 0 run found crawlers and a residential proxy pool that run our bundle. The classifier reads neither column. The `browser_evidence_coverage` data-quality check and the shadow runner (AECI-1716, report-only, `POST_LAUNCH_MONITORING.md` §3c) read `browser_evidence`. Two writers set them, and **both stay off while the API Worker's `BROWSER_EVIDENCE_ENABLED` is not `"true"`**. Production held it at `"false"` until Privacy Policy 1.2 was in force (counsel Q37 and Q43). AECI-1715 turned it on after that, so a production row written before that deploy is NULL in both columns. Off, the insert writes NULL and the endpoint answers `204` without an UPDATE:
 
 - **`browser-spa` rows, at insert.** The row comes from our tracker's own `POST /api/page-views`, so the insert is itself proof the script ran. `capturePageView` writes `ran` and the insert time, unless the row is a privacy-signal row or a held-region row (below).
 - **Any row, by a later UPDATE.** The browser posts `{ cf_ray, evidence }` to `POST /api/page-views/browser-evidence` (`API_CONTRACTS.md` §6.9). The UPDATE matches `cf_ray`, `writer_provenance IN ('ssr-arrival', 'browser-spa')`, `privacy_signal = 0`, a `cf_country` that is present and outside the held list, and `created_at` within the last 10 minutes. A landing view's ray is its `ssr-arrival` row's. An in-app view's ray is its own beacon POST's, stored on its `browser-spa` row. One ray names one request, so it names at most one of the two. A report of either word that changed nothing retries, once, after 2 s, because its row's write may still be in flight.
@@ -4077,7 +4692,7 @@ create index page_views_vendor_idx on page_views(vendor_id, created_at) where ve
 -- pair-page rows pay an index write on this hot path.
 create index page_views_pair_a_idx on page_views(pair_product_a_id, created_at) where pair_product_a_id is not null;
 create index page_views_pair_b_idx on page_views(pair_product_b_id, created_at) where pair_product_b_id is not null;
-create index page_views_country_idx on page_views(cf_country, created_at);
+-- page_views_country_idx (cf_country, created_at) was dropped by AECI-2261. See "Index audit" below.
 create index page_views_bot_idx on page_views(is_bot, created_at); -- digest human/bot split + crawler grouping
 -- AECI-1482: DISTINCT cf_asn as a covering-index read, for asnRegistryFreshness (every
 -- /api/admin/system load) and distinctPageViewAsns (weekly ASN registry refresh).
@@ -4115,8 +4730,14 @@ create index page_views_asn_idx on page_views(cf_asn);
 create index page_views_operator_pair_idx
   on page_views(user_agent_hash, cf_asn, created_at)
   where is_operator = 1; -- AECI-683: serves NOT_INTERNAL's operator-pair retro-join
-create unique index page_views_dedupe_key_idx on page_views(dedupe_key); -- AECI-743
--- UNIQUE is the load-bearing word. The ingest-side probe (routes/page-views.ts) exists
+-- AECI-743 added a full unique index on dedupe_key. AECI-2261 added this partial twin,
+-- and AECI-2269 (migration 0145) dropped the full one (expand/contract,
+-- docs/migrations.md §3.2). Bot and privacy rows carry no key, so they pay no index write
+-- for it. The insert's untargeted ON CONFLICT DO NOTHING backs onto the partial index. A
+-- targeted ON CONFLICT (dedupe_key), the shape before AECI-2261, fails against it, so
+-- never roll the API Worker back past AECI-2261.
+create unique index page_views_dedupe_key_partial_idx on page_views(dedupe_key) where dedupe_key is not null;
+-- UNIQUE is the load-bearing word. The ingest-side probe (lib/page-view-ingest.ts since AECI-2260) exists
 -- for the `outcome:deduped` metric; it is this constraint, via ON CONFLICT DO NOTHING,
 -- that actually settles the case the issue is named for — two writes 83 ms apart, both
 -- in flight from waitUntil, where the second SELECT can run before the first INSERT
@@ -4127,16 +4748,32 @@ create unique index page_views_dedupe_key_idx on page_views(dedupe_key); -- AECI
 -- dominate this hot write path each pay for one extra index-entry write. The null-key
 -- rule only opts those rows out of the CONSTRAINT, not out of the storage; the cost is
 -- accepted because a partial index is not an option for an upsert conflict target.
+-- AECI-2261 corrects that: an untargeted ON CONFLICT DO NOTHING backs onto a partial unique
+-- index (verified on workerd's SQLite), so the partial twin above takes over and the full one goes.
 -- Partial, so SQLite stores an entry only for operator rows — a few hundred out of
 -- ~27k in production — and the write cost on the anonymous traffic that dominates this
 -- table is zero. The key order matches the correlated subquery: seek on
 -- (user_agent_hash, cf_asn), then range-scan created_at. Verify with EXPLAIN QUERY PLAN;
 -- it should read `SEARCH op USING COVERING INDEX page_views_operator_pair_idx`.
+create index page_views_crawl_path_idx
+  on page_views(bot_name, concrete_path, created_at, cf_verified_bot_category)
+  where is_bot = 1 and concrete_path is not null; -- AECI-818, migration 0134
+-- Serves the search console's crawled-path read (readLastFetchByPath, lib/seo-queue.ts),
+-- run on every /api/admin/seo/queue request and once by the 00:15 snapshot. Covering,
+-- so the read never touches the table. The read pins it with INDEXED BY: unpinned,
+-- SQLite picks page_views_bot_idx (is_bot, created_at), which range-scans nearly every
+-- bot row since CONCRETE_PATH_SINCE. The write cost is one more index entry on each
+-- bot row with a concrete path. Human rows and path-less rows pay nothing.
+-- migration-0134.spec.ts asserts `USING COVERING INDEX page_views_crawl_path_idx`.
 ```
 
 **Migration `0014` is the repo's first table recreate** — every `ALTER` before it is an `ADD`. SQLite refuses `DROP COLUMN` on a column carrying an index **or** a `FOREIGN KEY` clause, and `user_id` had both (`page_views_user_idx` + the FK to `profiles`), so the drop is a `__new_page_views` copy-and-rename; `session_id` and `profile_role` ride along in it for free. Two things about that file are load-bearing: the copy lists `id` explicitly, so the autoincrement PK survives (the Activity feed paginates on `(created_at DESC, id DESC)` and would repeat or skip rows otherwise), and drizzle-kit's emitted `PRAGMA foreign_keys=OFF` was **hand-replaced with `PRAGMA defer_foreign_keys = true`**, which is the lever D1 supports. Regenerating that migration reintroduces the wrong pragma. See `docs/migrations.md`.
 
 **Migration `0072` (AECI-1301) is three plain `ADD` statements**: `cf_ray`, `cf_verified_bot` and `cf_verified_bot_category`. It has no CHECK and no index, so drizzle-kit emits no table recreate. AECI-1348 retired `cf_verified_bot` without a migration. The column was NULL on every row, because Cloudflare sends `botManagement` only to a Bot Management zone. Dropping it would be a recreate (`docs/migrations.md` §0), so it stays and nothing writes it.
+
+**Migration `0134` (AECI-818) is one `CREATE INDEX`**: the partial covering
+`page_views_crawl_path_idx` above. No table recreate. `apps/api/src/test/migration-0134.spec.ts`
+fails if the file grows any other statement, and checks the query plan of the read it serves.
 
 **Migration `0095` (AECI-1457) is one plain `ADD`**: `turnstile_verdict`. No CHECK and no index, so no table recreate. `apps/api/src/test/migration-0095.spec.ts` fails if the file ever grows a `__new_page_views` copy.
 
@@ -4167,7 +4804,8 @@ Keys used (see `STAGE_1_SPEC.md` §10):
 - `home.most_active_category`
 - `home.recent_integrations`: retired by AECI-1238. It carried a hideable `mechanism_name` and nothing rendered it. `runHomeStats` deletes the row (`RETIRED_HOME_STAT_KEYS`)
 - `home.trending_products` — computed, not rendered on the home (AECI-1573). Top 5 by page_views (last 7 days), each clearing the `TRENDING_MIN_VIEWS` floor (currently 3; AECI-280). Counts **human, non-internal** views only: bots (AECI-582) and the operator's own sessions (§13 D13) rank nothing and clear no floor — this card is public, so an unfiltered count would let scraping or self-checking decide what every visitor saw when it rendered
-- `home.popular_products`: top 5 by page_views over the last 30 days, the home hero's "Popular:" row (AECI-1572). The trending query with a longer window and its own population (AECI-1586): views classified `browser_with_human_evidence` or `unresolved` at the current classifier version (§9.7), not `HUMAN`. The same non-internal filter, pair attribution and `TRENDING_MIN_VIEWS` floor. A view counts from the day after it happened, once the nightly classifier has run
+- `home.popular_products`: top 5 by page_views over the last 30 days, the home hero's "Most viewed" row (AECI-1572). The trending query with a longer window and its own population (AECI-1586): views classified `browser_with_human_evidence` or `unresolved` at the current classifier version (§9.7), not `HUMAN`. The same non-internal filter, pair attribution and `TRENDING_MIN_VIEWS` floor. A view counts from the day after it happened, once the nightly classifier has run
+- Both view-ranked keys are ranked by the 07:00 UTC cron only (AECI-2379). A catalog write (promote, listing hide) re-hydrates the stored ranking (`home_stats_ranking_*` below), so names, logos and hides show at once and the order moves once a day. The ranking reads closed days from `page_view_product_daily` (§9.18, AECI-2262) and only the partial first day, today and any unbuilt day from `page_views`
 - `home.recently_added_products`
 - `category_counts`
 - `audience_counts`
@@ -4176,6 +4814,7 @@ Keys used (see `STAGE_1_SPEC.md` §10):
 Bookkeeping rows that share the table but are not page stats:
 - `algolia_sync_watermark` — the incremental Algolia sync's per-entity fence (AECI-139).
 - `home_stats_refreshed_at` — `{ at }`, the START of the last debounced home-stats run (AECI-1509). The `STATS_QUEUE` consumer runs a promote's message only when this is not later than the message's `enqueuedAt` (`lib/home-stats-refresh.ts`).
+- `home_stats_ranking_trending`, `home_stats_ranking_popular`: `{ ids }`, the ranked product ids behind `home.trending_products` and `home.popular_products`, before the visibility filter (AECI-2379). Written by the daily cron's full run. The debounced catalog refresh reads them instead of `page_views`, so a hide and a restore both re-hydrate correctly. The stale-row data-quality check covers them: past 48 hours means the ranking stopped moving (`HOME_STATS_VIEW_RANKING_KEYS` in `lib/home-stats.ts`).
 
 Because these move on their own schedule, the freshness reads (`MAX(computed_at)` on the admin status strip and `/admin/system`) scope to `home.%`, and the stale-row data-quality check skips `home_stats_refreshed_at`. No `audit_log` row for any of them (ADR 0022).
 
@@ -4212,6 +4851,31 @@ so adding a metric never needs a migration. `metric` therefore carries **no**
 CHECK constraint — the vocabulary lives in `ADMIN_SNAPSHOT_METRIC_KEYS`
 (`packages/shared/src/api/admin-panel.ts`), and a SQLite CHECK change would force
 a table rebuild.
+
+**A second writer since AECI-820: the weekly search ingest.** The `0 22 * * 1` cron (Sundays,
+`apps/api/src/lib/search-ingest.ts`) upserts Google Search Console figures under a separate
+vocabulary, `SEARCH_INGEST_METRIC_KEYS` (`ADMIN_PANEL_SPEC.md` §5.24.8). Since AECI-821 its Bing
+lane (`apps/api/src/lib/search-ingest-bing.ts`) upserts Bing Webmaster Tools figures under the
+`search.bing.www.*` keys of the same list. Four rules set it apart:
+
+- **Its `day` is a Pacific date**, Google's and Bing's reporting day, not a UTC date. Only the four
+  Google `www_sitemap` keys and the two Bing `sitemap_*` keys are filed under the run's UTC day,
+  because they are a sample taken at the run.
+- **The snapshot never writes, zero-fills or backfills its keys**, because they are not in
+  `ADMIN_SNAPSHOT_METRIC_KEYS`.
+- **The prune never counts its rows.** `findSnapshotGap` and the backfill's two coverage probes
+  read only the snapshot keys, so an ingest row on a day the snapshot missed cannot clear that
+  day's `page_views` for deletion.
+- **It re-writes `measured` over `measured`.** Each run re-pulls 14 days and overwrites with
+  Google's current figure. ADR 0027 allows that where the source still holds the data, and Google
+  keeps 16 months. A day Google did not return is left as it was, never written as 0. An empty
+  28-day answer writes no row either. The Bing lane re-pulls the same 14 days, and Bing keeps six
+  months. `search.bing.www.in_index` is Bing's own undefined figure, never a true count.
+
+No `audit_log` row, under ADR 0022's 2026-11-24 amendment, a second exemption route for an
+operator-only reading of an external system. The four Google `www_sitemap` keys and the two Bing
+`sitemap_*` keys are run-time readings and not reproducible, and the amendment covers them by
+name. The run's record is its `job_runs` row.
 
 ```sql
 create table metrics_daily (
@@ -4280,6 +4944,47 @@ flows are readable through the timeseries endpoint today (the stocks await
 | `audience.feedback_total` | stock | `feedback` | not backfilled |
 | `queue.reviews_pending` | stock | `reviews` where `status='pending'` | not backfilled |
 | `queue.requests_open` | stock | `vendor_requests` where `status='open'` | not backfilled |
+| `seo.catalog_urls` | stock | `listCatalogUrls` (`lib/catalog-urls.ts`), the catalog half of the sitemap (AECI-818) | not backfilled |
+| `seo.crawled_urls_google` | stock | catalog URLs with a verified `Googlebot` `page_views` fetch in the `SEO_CRAWL_LOOKBACK_DAYS` window ending at the end of the filed day (`lib/seo-queue.ts`) | not backfilled |
+| `seo.crawled_urls_bing` | stock | the same for `Bingbot` | not backfilled |
+| `seo.uncrawled_urls_google` | stock | Panel 1's Google "Not crawled" lane. Pages inside `SEO_UNCRAWLED_GRACE_DAYS` are left out, so it is not `catalog_urls − crawled_urls` | not backfilled |
+| `seo.uncrawled_urls_bing` | stock | the same for Bing | not backfilled |
+| `seo.pairs_without_reviews` | stock | catalog pair URLs where both endpoints have `products.review_count = 0` | not backfilled |
+| `queue.reindex_pending` | stock | `gsc_recrawl_queue`, every row: the same number as `pending_reindex` | not backfilled |
+| `queue.reindex_tier12_pending` | stock | `gsc_recrawl_queue` rows with `priority <= 2`, from the same statement as the age below. Written on every run, 0 included, so a day records "no tier-1 or tier-2 row" explicitly (AECI-816). A supporting key for the age, never a Panel 2 row | not backfilled |
+| `queue.reindex_oldest_tier12_age_days` | stock, days, REAL | age at the sample instant of the oldest `gsc_recrawl_queue` row with `priority <= 2`, one decimal. **No row** on a day with no such row, because 0 would mean "a row queued just now". The run records that key as `absent`, which is neither a write nor a failure. Absence alone cannot tell "no such row" from a failed age write, so it is read with `queue.reindex_tier12_pending` through `reindexAgeOnDay` in `lib/metrics-snapshot.ts`. A count of 0 reads "none". A positive count with an age row of the same `computed_at` reads the age, because one run stamps every key with one instant. A positive count with the age row missing or stamped by another run reads not recorded. No count row reads not recorded. A re-run of the same day after the tier emptied leaves the earlier age row in place, and the count of 0 makes it read "none". No delete is done, because a scheduled `DELETE` must write a summary `audit_log` row (ADR 0022) | not backfilled |
+
+**The search console keys (AECI-818).** The eight rows above were specified by
+`ADMIN_PANEL_SPEC.md` §5.24.8 and are written by the 00:15 snapshot from the first run after
+AECI-818 deployed. Earlier days have none, and Panel 2 reads them as not recorded. None needed a
+migration. Bing's ingest keys (`search.bing.www.*`, AECI-821) are listed below the Google ones.
+AECI-820 narrowed the `findSnapshotGap` probe first: a day counts as captured only by a row for
+one of `ADMIN_SNAPSHOT_METRIC_KEYS`, so an ingest row can never clear the prune (§5.24.8).
+
+**The Google ingest keys (AECI-820).** All `source = 'measured'`. "Pacific" means the row's `day` is
+Google's Pacific date.
+
+| Key | Kind | `day` | Source call |
+|---|---|---|---|
+| `search.google.www_page.clicks` / `.impressions` | flow | Pacific | Search Analytics, `date`, `www.` page filter |
+| `search.google.www_page.position_avg` | average, REAL | Pacific | the same. No row on a day with no impressions |
+| `search.google.property.clicks` / `.impressions` / `.position_avg` | flow, average | Pacific | Search Analytics, `date`, no filter, `byProperty` |
+| `search.google.www_page.pages_with_impressions_28d` | count | Pacific, the window's last day | Search Analytics, `page`, `www.` filter, 28 days |
+| `search.google.www_page.catalog_pages_with_impressions_28d` | count | Pacific, the window's last day | the same, intersected with the catalog sitemap URLs |
+| `search.google.www_page.queries_28d` | count | Pacific, the window's last day | Search Analytics, `query`, `www.` filter, 28 days |
+| `search.google.www_sitemap.urls_submitted` / `.errors` / `.warnings` | stock | UTC, the run's day | Sitemaps list, the `www.` `sitemap.xml` entry |
+| `search.google.www_sitemap.download_age_days` | days, REAL | UTC, the run's day | the same. No row when Google reports no download |
+
+**The Bing ingest keys (AECI-821).** All `source = 'measured'`. "Pacific" means the row's `day` is
+the calendar date of Bing's `Date` at the offset Bing states.
+
+| Key | Kind | `day` | Source call |
+|---|---|---|---|
+| `search.bing.www.clicks` / `.impressions` | flow | Pacific | `GetRankAndTrafficStats`, every vertical |
+| `search.bing.www.in_index` | count, as reported by Bing | Pacific | `GetCrawlStats` `InIndex`. Microsoft does not define it |
+| `search.bing.www.crawled_pages` / `.crawl_errors` | flow | Pacific | `GetCrawlStats` |
+| `search.bing.www.sitemap_urls` | stock | UTC, the run's day | `GetFeeds`, the `www.` `sitemap.xml` entry |
+| `search.bing.www.sitemap_crawl_age_days` | days, REAL | UTC, the run's day | the same. No row when Bing reports no crawl |
 
 **`catalog.integrations_total` spans both delivered-tier tables, and that is what makes the
 AECI-721 migration invisible to this series.** `STAGE_1_5_SPEC.md` §13.5 flagged this producer as
@@ -4316,7 +5021,7 @@ for a stock: an uncaptured day would report zero subscribers rather than unknown
 
 ### 9.4 `job_runs`
 
-One row per execution of one of the twenty-five `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
+One row per execution of one of the thirty-three `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
 
 ```sql
 create table job_runs (
@@ -4403,7 +5108,7 @@ Worker's.
 create table indexnow_queue (
   id integer primary key autoincrement,   -- the drain's delete handle and final sort key
   url text not null,                      -- ABSOLUTE public URL, e.g. https://www.aecintegrations.com/products/revit
-  queued_at text not null,                -- drives the 7-day staleness sweep; kept on conflict
+  queued_at text not null,                -- drives the 9-day staleness sweep; kept on conflict
   source text not null default 'promote', -- what appended it; 'promote' or, since AECI-944, 'vendor'
   priority integer not null default 4     -- tier 1 (most important) .. 4; AECI-1136, no CHECK
 );
@@ -4444,7 +5149,7 @@ it survives to the next run.
 to the append, and each row binds four values (`url`, `queued_at`, `source`, `priority`), so
 `enqueueIndexNowUrls` emits one `INSERT` per `INDEXNOW_INSERT_ROWS_PER_STATEMENT` (25) URLs
 and counts the inserted rows from `RETURNING`. It was 33 while a row bound three values. The set is genuinely unbounded — `affectedUrlsForPromote`
-emits one URL per integration in the promote payload, and the largest production submission
+emits two URLs per integration in the promote payload (both pair orientations, AECI-340), and the largest production submission
 carried 107 — and an over-cap statement would be rejected by D1 and then swallowed by the
 hook's fail-open catch, buffering nothing at all. The chunks run in sequence rather than in
 a `db.batch`: the inserts are ADR 0022 log-class and idempotent, so there is nothing for
@@ -4469,16 +5174,19 @@ served by `recrawl_submissions_url_submitted_at_idx`, and it binds one parameter
 deferred row is not sent, not deleted and not audited, and its causes stay (§9.6b). The first
 drain after the window sends it. A `refused` or `failed` row does not defer. The
 `aeci.indexnow.deferred` gauge and `job_runs.detail.deferred` count the held rows after each
-cron run (and the gauge after each recorded send, `trigger:runner`), and they are part of `pending`. The window equals `INDEXNOW_QUEUE_MAX_AGE_DAYS` on purpose.
-A row queued after an acceptance is younger than the window when it becomes sendable, so a
-deferred row cannot expire unsent. Change the two together.
+cron run (and the gauge after each recorded send, `trigger:runner`), and they are part of `pending`. The window is two days shorter than
+`INDEXNOW_QUEUE_MAX_AGE_DAYS` on purpose (AECI-2437). The hold runs from the accepted send's
+time, the expiry from `queued_at`, and the daily send starts at a different time each day. With
+equal windows a held row could be skipped by a send that started minutes before its hold ended,
+then swept unsent the next morning. The margin is `INDEXNOW_EXPIRY_MARGIN_DAYS` (2), and
+`indexnow-drain.spec.ts` replays that case.
 
 **Bounded by a staleness sweep, not by retention.** Rows older than
-`INDEXNOW_QUEUE_MAX_AGE_DAYS` (7) are dropped by the 00:05 cron, before the runner's 00:20 read. That is a
+`INDEXNOW_QUEUE_MAX_AGE_DAYS` (9, the 7-day hold plus 2) are dropped by the 00:05 cron, before the runner's 00:20 read. That is a
 containment rule rather than a freshness judgement: if IndexNow stays hostile the table
 would otherwise grow without limit, and by then the sitemap's `<lastmod>` has covered the URL
-for six days. Dropped rows are counted and emitted as `aeci.indexnow.expired` — non-zero is
-always a finding. With a daily drain, seven days is seven attempts. The §7.4 prune deliberately does not touch this table; the drain owns its
+for eight days. Dropped rows are counted and emitted as `aeci.indexnow.expired` — non-zero is
+always a finding. With a daily drain, nine days is nine attempts, or two after a 7-day hold. The §7.4 prune deliberately does not touch this table; the drain owns its
 own bound.
 
 **`audit_log`: the INSERTs are exempt, the DELETEs are not.** Appending is derived, log-class
@@ -4619,12 +5327,12 @@ no FK cannot be emptied by a D1 recreate cascade (`docs/migrations.md` §0).
 (`apps/api/src/lib/retention-prune.ts`, `ADMIN_PANEL_SPEC.md` §7.4).
 `apps/api/src/lib/retention-prune.spec.ts` asserts a real run leaves it untouched.
 
-**Growth bound.** The worst case is a 10,000-URL backlog refused every day for its 7-day queue
-life (`INDEXNOW_QUEUE_MAX_AGE_DAYS`). That writes 70,000 `recrawl_submissions` rows, plus one
+**Growth bound.** The worst case is a 10,000-URL backlog refused every day for its 9-day queue
+life (`INDEXNOW_QUEUE_MAX_AGE_DAYS`). That writes 90,000 `recrawl_submissions` rows, plus one
 `recrawl_submission_causes` copy per cause per row per attempt. A submission row is roughly 350
-bytes with its three indexes, and a cause row roughly 200 bytes with its two. So one such week
-with one cause per URL is about 40 MB. Both tables are kept forever by design, against D1's
-10 GB per-database limit. That is about 250 worst-case weeks, so watch the database size if
+bytes with its three indexes, and a cause row roughly 200 bytes with its two. So one such run of
+nine days with one cause per URL is about 50 MB. Both tables are kept forever by design, against D1's
+10 GB per-database limit. That is about 200 worst-case runs, so watch the database size if
 refusals ever persist.
 
 **Migration `0061`** is a plain `CREATE TABLE` plus three `CREATE INDEX`. It is not a recreate and
@@ -4706,7 +5414,7 @@ and never fails the write or the queue upsert. Statements chunk at
 **`recrawl_queue_causes` is deleted by** `sweepOrphanCauses(db, channel)`
 (`apps/api/src/lib/recrawl-causes.ts`), which removes every cause on a channel whose URL is no
 longer in that channel's queue. It runs in the same batch as each queue delete: the drain's
-success commit (after the deletes), its all-retired commit, its 7-day expiry, and the admin
+success commit (after the deletes), its all-retired commit, its 9-day expiry, and the admin
 worklist clear (`channel = 'gsc'`). It binds one parameter. A refused drain run does not sweep,
 because its URLs stay queued. A row deferred by the resend window (AECI-1130, §9.6) is not
 deleted, so its causes stay too.
@@ -4935,7 +5643,10 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
 - The 05:00 analytics digest: the reported day and the prior day, read in
   `collectAnalyticsMetrics` (AECI-1346). The overview takes the day from the same read, so the two
   surfaces cannot differ.
-- The 05:00 analytics digest only: the day's top Unresolved clients (`readTopUnresolvedClients`,
+- The 05:00 analytics digest only (AECI-2364, 2026-12-03: the job still runs these reads, but the
+  email prints only the alert sentence for a row above 5%, and `job_runs.detail` keeps the counts.
+  The email's own table also reads `readClassificationSeries` for 30-day windows): the day's top
+  Unresolved clients (`readTopUnresolvedClients`,
   AECI-1579), and the same population grouped by `user_agent_hash` alone across networks
   (`readTopUnresolvedIdentities`, AECI-1644), and the same population grouped by each identity's
   main network (`readTopUnresolvedNetworkGroups`, AECI-1647). Each joins `page_views` for one day
@@ -4947,13 +5658,18 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
   `evaluated_at` and then the larger `id`, on the `page_view_id` prefix of
   `page_view_classifications_view_version_idx`. It added no index.
 
-- The nightly home stats job, for `home.popular_products` (AECI-1586, `apps/api/src/lib/home-stats.ts`).
-  It reads the table only as a filter: a correlated `EXISTS` on the unique index's
-  `(page_view_id, classifier_version)`, for the current `TRAFFIC_CLASSIFIER_VERSION` and the classes
-  `browser_with_human_evidence` and `unresolved`. A view with no row at that version is not counted, so
-  a version bump empties the key until the window is backfilled or refills by day. It added no index.
+- The daily home stats ranking, for `home.popular_products` (AECI-1586, `apps/api/src/lib/home-stats.ts`).
+  It counts a view only when it has a row at the current `TRAFFIC_CLASSIFIER_VERSION` in
+  `browser_with_human_evidence` or `unresolved`, so a version bump empties the key until the window
+  is backfilled or refills by day. Closed days come from `page_view_product_daily` (§9.18,
+  AECI-2262), whose `traffic_class` the `traffic-classify` job derives from this table at the
+  current version. The partial first day, today and any unbuilt day are read raw, and there the
+  read is driven from this table (AECI-2379): an `IN` list subquery seeks
+  `page_view_classifications_day_idx` once per day and class, and `page_views` is read by id. The
+  per-view `EXISTS` on `(page_view_id, classifier_version)` it replaced probed every view in the
+  window (419,388 rows read per run on production). Neither added an index.
 
-`GET /api/admin/traffic/breakdown` does not read it. The home's "Popular:" row is the one public
+`GET /api/admin/traffic/breakdown` does not read it. The home's "Most viewed" row is the one public
 surface the table shapes, under D19(g)'s 2026-11-03 amendment. It shows product names only, never a
 class, a count or a reason code. No other public surface reads it, and none should.
 
@@ -5231,6 +5947,11 @@ create index connector_stub_mappings_status_idx on connector_stub_mappings(catal
   wire. It exists for `connector_stub_mappings_status_idx`: the triage counts are "how many of this
   catalogue's stubs sit in each state", and without it that GROUP BY joins every mapping back to
   its stub.
+- **Both unique indexes are the review app's identity, not just a guard** (AECI-2439). The review
+  app re-keys a mapping when it deletes and re-creates it, and its delete can ride a later sync
+  page. So promote replaces a stored row of another id that holds an incoming row's key in the same
+  catalogue, in the same batch, and names it in the job's `replaced[]`. Surfaces get the same rule
+  on `connector_catalog_surfaces_role_idx`. Stubs and pairs do not. `REVIEW_APP_PROMOTE_API.md` §3a.
 - **The publication gate is provenance, not confidence**: `status = 'mapped' AND product_id IS NOT
   NULL AND decided_by IS NOT NULL AND decided_by <> 'auto-name-match'`. Gating on `confidence`
   would publish hundreds of machine guesses at `medium`.
@@ -5402,6 +6123,7 @@ create table connector_evidenced_pairs (
   origin text not null default 'aeci' check (origin in ('aeci', 'vendor')),
   retired_at timestamptz,
   retired_by text check (retired_by in ('owner', 'aeci')),
+  vetoed_at timestamptz,  -- AECI-2042 (0132), as on integrations
   constraint connector_evidenced_pairs_canonical_order check (product_a_id < product_b_id),
   constraint connector_evidenced_pairs_distinct_connector
     check (connector_product_id <> product_a_id and connector_product_id <> product_b_id)
@@ -5481,9 +6203,11 @@ count, id set and public read filters `retired_at IS NULL` on this table too
   'vendor'`. The one definition is `isVendorHeld` in `apps/api/src/lib/integration-claims.ts`.
   Its SQL forms are `vendorHeldIntegrationWhere` and `vendorHeldEvidencedPairWhere` in
   `apps/api/src/lib/integration-twins.ts`. The ops lanes' plain-JS copy is
-  `scripts/ops/2026-09-retraction-consumer/vendor-held.mjs`. `origin` is always `'aeci'` on
-  this table today, because vendor create stays closed on connector-powered rows (ruling 1).
-  It exists so the predicate reads identically on both tables.
+  `scripts/ops/2026-09-retraction-consumer/vendor-held.mjs`. `origin` is `'aeci'` from
+  promote, or `'vendor'` when a Sync Service added its own pair (AECI-2040,
+  `POST /api/vendor/sync-service-pairs`, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.7). Every other
+  vendor create stays closed on connector-powered rows (ruling 1). The predicate reads
+  identically on both tables.
 - **`ALTER TABLE … ADD COLUMN` only. Never recreate this table.** It is a cascade parent of
   `claims`, and `attestations` cascade from `claims`, so a recreate deletes both, two levels deep
   (`docs/migrations.md` §0 and §3.3a). `apps/api/src/test/migration-0049.spec.ts` is the
@@ -5595,7 +6319,7 @@ spends the quota top-down, and leaves tier 4 unreached on a busy week. The failu
 "I did not get to it", which is visible on the screen, rather than "it never existed".
 
 **No age-based prune, and there must not be one.** `indexnow_queue` ages rows out after
-`INDEXNOW_QUEUE_MAX_AGE_DAYS` (7) because a missed ping is recoverable, since the sitemap covers
+`INDEXNOW_QUEUE_MAX_AGE_DAYS` (9) because a missed ping is recoverable, since the sitemap covers
 the URL anyway. Here an aged-out row is work silently discarded that nobody ever saw. Rows
 persist until a human clears them, or until the inspection run finds Google has recrawled the page
 since its last change (AECI-1236). That is evidence, not age. The screen displays age and nothing
@@ -6358,6 +7082,140 @@ their own `audit_log` rows. These writes carry none (`CODE_REVIEW_EXEMPTIONS.md`
 **Migration `0125`** is two plain `CREATE TABLE`s and one `CREATE INDEX`. It recreates nothing and cannot
 cascade (`apps/api/src/test/migration-0125.spec.ts`).
 
+### 9.18 `page_view_product_daily` and `page_view_product_daily_builds` (AECI-2262, migration 0148)
+
+The per-product daily page-view rollup. It exists so the home "Most viewed" and trending reads stop
+walking 7 to 30 days of raw `page_views` on every run. On production the "Most viewed" read was the
+largest D1 read: about 419,000 rows and 1.9 s per run, 113 runs in the week to 2026-12-06. Writer and
+reader: `apps/api/src/lib/page-view-product-daily.ts`.
+
+Since AECI-2379 the two rankings run only in the `'all'` scope of `runHomeStats`: the 07:00 cron and a
+manual run. That run reads this rollup and stores the ranked ids (`home_stats_ranking_*`, §9.2). The
+debounced refresh after a catalog write re-hydrates the stored ids and reads neither `page_views` nor
+this table. So AECI-2379 cut the run count to about one a day, and this table cuts each run's rows.
+
+**`page_view_product_daily`.** One row per closed UTC day and population cell.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text | `YYYY-MM-DD`, UTC, the day of `page_views.created_at` |
+| `product_id` | text, FK `products.id` ON DELETE CASCADE | The attributed product. A pair-page view gives one row to each endpoint, the fan-out of `productAttributedViews` |
+| `human` | integer 0/1 | 1 when the row passes `HUMAN` (`is_bot` NULL or 0) |
+| `owner_visit` | integer 0/1 | 1 when `is_owner_visit = 1`. NULL reads as 0 |
+| `traffic_class` | text | The row's class at the build's classifier version, or `unclassified` |
+| `views` | integer | `page_views` rows in the cell |
+
+Primary key `(day, product_id, human, owner_visit, traffic_class)`. Two indexes serve the two reads:
+`(human, day)` for trending and `(traffic_class, day)` for "Most viewed".
+
+**Only rows that pass `NOT_INTERNAL` are counted.** Every per-product reader applies it. Internal views
+are not stored at all.
+
+**`page_view_product_daily_builds`.** One row per built day: `day` (PK), `classifier_version`, `built_at`.
+A reader uses a day from the rollup only when it has a row here. A read that filters on class uses the
+day only when `classifier_version` is the current `TRAFFIC_CLASSIFIER_VERSION`.
+
+**Who writes it.** The `traffic-classify` job, right after it classifies yesterday. The nightly run
+rebuilds the 32 closed days ending yesterday. A classification backfill rebuilds each day it classifies.
+One day is one `db.batch`: delete the day's rows, insert them again from `page_views`, upsert the ledger
+row. A build refuses today or a later day.
+
+**Why 32 days.** `NOT_INTERNAL`'s operator-pair rule looks 30 days either way
+(`OPERATOR_PAIR_LOOKBACK_DAYS`). An operator row that lands today can make a visitor row from 29 days ago
+internal. A day's count is final once that window has passed. The same rebuild picks up a row that
+landed after its day closed (the page-view queue, AECI-2260).
+
+**How a read works** (`countProductViewsSince`). The window `[since, ∞)` splits into three parts:
+
+- The partial first day and today are read from raw `page_views`.
+- Each full day with a ledger row is read from the rollup.
+- A full day with no usable ledger row is read raw, merged with its raw neighbours.
+
+The floor, the order (views descending, then product id ascending, BINARY) and the limit are applied
+after the parts are summed. `page-view-product-daily.spec.ts` proves this read returns what the
+single raw query returned on the same data. The proof covers both populations, gaps, a stale version,
+a retraction, and a midnight or mid-day window start.
+
+**What the rollup can lag by.** Two changes reach the rollup at the next nightly rebuild, not at
+once: a late row for a closed day, and an operator row that turns an earlier visitor row internal. The
+raw read sees both at once. The home keys are a daily snapshot already, so the effect is not visible.
+
+**Retraction.** A product retraction detaches its raw rows (`retract-product.ts`), so the views leave
+the product. The FK cascade does the same to the rollup. `PRODUCT_FK_HANDLING` lists it as `fk-action`.
+
+**Derived, not domain state** (ADR 0022, 2026-12-06 amendment). No `audit_log` row on write. The
+rebuild's delete re-derives the day in the same batch, so it destroys nothing. It is not a retention
+delete.
+
+**Retention.** The 03:00 prune deletes rollup days before `page_views`' cutoff day, in the same run as
+the raw rows, under the run's one `retention.pruned` row (`ADMIN_PANEL_SPEC.md` §7.4). The ledger is
+bookkeeping and is never pruned. A ledger row for a pruned day is harmless, because the raw rows are
+gone too.
+
+**Migration `0148`** is two plain `CREATE TABLE`s and two `CREATE INDEX`es. It recreates nothing. A
+future recreate of `products` empties the rollup through the cascade (`docs/migrations.md` §0). The
+nightly run restores 32 days, and the classification backfill restores older ones.
+
+**Not yet on the rollup.** The per-day series, the digest's top products, the `/admin/traffic`
+product panel and vendor performance still read raw `page_views` (AECI-2262 slices 2 onward). ASN
+and country filters and distinct visitors stay live reads bounded to the window (Chris, 2026-11-29).
+
+### 9.19 `outbound_link_checks` (AECI-1060, migration 0149)
+
+The result of the weekly outbound dead-link check, one row per distinct URL. The Tuesday 02:45 UTC
+`link-check` cron reads every public outbound URL and queues it in chunks of 20. The queue consumer
+checks each URL and upserts the result. Report only: nothing is hidden or changed. Writer and reader:
+`apps/api/src/lib/outbound-links.ts`. Production only (`LINK_CHECK_ENABLED`, ruled 2026-12-07).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `url` | text, PK | The URL as stored on the source row, once however many rows carry it |
+| `last_outcome` | text | `ok`, `blocked`, `dead` or `unverifiable` from the latest check |
+| `last_status` | integer, nullable | The HTTP status of the latest check. NULL when no response came back |
+| `last_error` | text, nullable | The failure kind when the request threw or timed out |
+| `dead_streak` | integer, default 0 | Consecutive weekly runs that found the URL in the same bad state, `dead` or `unverifiable`. The name predates `unverifiable` streaks (AECI-2515) |
+| `first_dead_at` | text, nullable | When the current bad streak began. Cleared when the URL recovers |
+| `last_checked_at` | text | When the latest check ran |
+| `last_run_id` | text | The cron run that queued the latest check |
+
+One index, `outbound_link_checks_outcome_idx` on `(last_outcome, dead_streak)`, serves the two
+data-quality reads. The table has no foreign keys. A row names a URL, not an entity, so no retraction
+or table recreate touches it.
+
+**Outcome** (AECI-2515, ruled 2026-12-11). 2xx and 3xx are `ok`. A 404, a 410, a Cloudflare 530, or a
+request that throws on connect (DNS, refused, TLS) is `dead`. A 401, 403, 405 or 429 is `blocked`: a
+login wall or bot protection answered, so the site is up, and it is never reported. A timeout, a 5xx or
+any other status is `unverifiable`, reported as failing. The known gap: a dead deep page behind bot
+protection reads as `blocked`. Catching it needs a real browser, which was ruled out.
+
+**Streak.** A `dead` or `unverifiable` result adds one only when the previous check had the same outcome
+and was at most 10 days earlier (`MAX_STREAK_GAP_MS`). Runs are 7 days apart, so a missed week starts a
+new streak at 1. A week is missed when the enqueue fails, a chunk goes to the dead-letter queue, or the
+URL leaves the catalog for a while. A switch between `dead` and `unverifiable` also starts at 1. The
+same `last_run_id` (a queue retry of the same run) does not count twice. `ok` and `blocked` reset the
+streak to 0.
+
+**Fields read.** Vendors: website and the linkedin, x, facebook, instagram, youtube and wiki
+URLs. Products: website, `tool_integrations_url`, `api_docs_url`. Integrations: `listing_url`,
+`docs_url`, `website`, `mechanism_url`, `pricing_url`. Connector evidenced pairs: `listing_url`,
+`docs_url`, `mechanism_url`, `pricing_url`. Only visible vendors and products, live integrations and
+pairs, and fields no active field hide masks. Our own host and non-http(s) URLs are skipped. So are login-walled hosts
+(`instagram.com`, `linkedin.com`, `LOGIN_WALLED_HOST_SUFFIXES`): they answer a logged-out request with
+a 429 or a login wall, so they are never checked (AECI-2513).
+
+**Who reads it.** The data-quality checks `outbound_links_dead` (`warn`, streak of 2 or more and the URL
+still on a public page) and `outbound_links_unverifiable` (`info`, failing on two runs in a row and
+still public, AECI-2515). Neither is a seed obligation: no
+seed writes this table. The digest shows 10 lines per check. `pnpm --filter @aeci/api
+ops:list-dead-links -- --env production` prints every line through the same check functions.
+
+**Log-class, not domain state** (ADR 0022, 2026-12-07 amendment). No `audit_log` row on write.
+
+**Retention.** None. Rows are upserted and never deleted, so there is no scheduled `DELETE` and no
+`retention.pruned` row. A URL that leaves every public page keeps its row, and the checks ignore it.
+
+**Migration `0149`** is one plain `CREATE TABLE` and one `CREATE INDEX`. It recreates nothing.
+
 ---
 
 ## 10. Future-ready tables
@@ -6420,9 +7278,9 @@ COALESCE((SELECT u."rating_overall" FROM "review_updates" u
 
 The onboarding average uses the same term on `rating_onboarding`. Three sites carry it in lockstep: `effectiveRatingSql` in `recompute-counts.ts` (both the JS-side expected value and the SQL write), and `effectiveReviewRatingSql` in `packages/shared/src/seed-reviews/sql.ts`, which `scripts/reconcile-product-counts.ts` and the seed's `RECOMPUTE_PRODUCTS` import. `recompute-counts.spec.ts` pins them together. It is a correlated scalar subquery, not a join or compound SELECT, so it stays inside D1's limits.
 
-**Drift protection.** The drift rule lives once in `apps/api/src/lib/recompute-counts.ts` — `diffProductCounts()` (the pure comparison) and `findProductCountDrift()` (over a live Db). `scripts/reconcile-product-counts.ts` is the CLI/CI caller: it recomputes the expected values from the source rows against the **deployed D1** via `wrangler d1 execute --remote` and flags any product whose stored columns disagree (run via `RECONCILE_ENV=<staging|production> CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts`; `--fix` repairs in place; `--local` targets the seeded local D1). A scheduled CI job (`.github/workflows/reconcile-counts.yml`) runs the check report-only against staging/prod daily and alerts on drift via the `aeci.product_counts.drift` gauge. A unit test (`src/lib/recompute-counts.spec.ts`) covers the comparison rule.
+**Drift protection.** The drift rule lives once in `apps/api/src/lib/recompute-counts.ts` — `diffProductCounts()` (the pure comparison) and `findProductCountDrift()` (over a live Db). `scripts/reconcile-product-counts.ts` is the CLI/CI caller: it recomputes the expected values from the source rows against the **deployed D1** via `wrangler d1 execute --remote` and flags any product whose stored columns disagree (run via `RECONCILE_ENV=<staging|production> CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts`; `--fix` repairs in place and stamps each repaired product's `updated_at` so the 08:00 Algolia sync refreshes its search record, AECI-2299; `--local` targets the seeded local D1). A scheduled CI job (`.github/workflows/reconcile-counts.yml`) runs the check report-only against staging/prod daily and alerts on drift via the `aeci.product_counts.drift` gauge. A unit test (`src/lib/recompute-counts.spec.ts`) covers the comparison rule.
 
-Database triggers on the source tables are **reserved for Phase 2** if write performance becomes an issue; Stage 1 deliberately keeps this at the application layer. (The `invalidateForEntity()` helper referenced by earlier drafts was never built and is superseded — cache invalidation now goes through the Cache-Tag strategy, a separate concern from count maintenance; see CLAUDE.md "Cache invalidation".)
+Database triggers on the source tables are **reserved for Phase 2** if write performance becomes an issue; Stage 1 deliberately keeps this at the application layer. (The `invalidateForEntity()` helper referenced by earlier drafts was never built and is superseded — cache invalidation now goes through the Cache-Tag strategy, a separate concern from count maintenance; see AGENTS.md "Cache invalidation".)
 
 ### 11.3 Slug generation
 
@@ -6528,13 +7386,14 @@ What a push writes is decided by these rules, all in `docs/REVIEW_APP_PROMOTE_AP
 | `logoUrl` applies only while `logo_source IS NULL` (AECI-955). | §3.2 |
 | `usefulness` is not written once a vendor has authored it (AECI-963). | §3.3 |
 | `lastReviewedAt` is refused on a vendor-maintained record. | §3.6a |
-| An owned vendor and its products are skipped whole. So is an integration whose source or target product is owned. A new product for an owned vendor is stored as a proposal, not created. | §4a |
+| An owned vendor and its products are skipped whole. So is an integration whose source or target product is owned, except a pair whose connector is a Sync Service (`products.connector_kind = 'sync_service'`, AECI-2041), which writes to `connector_evidenced_pairs`. A new product for an owned vendor is stored as a proposal, not created. | §4a |
 | A claimed integration is skipped whole. | §4b |
 | A vendor-created integration is never replaced by an AECi twin. | §4c |
 
 The protection for a value a human set in D1 is the ownership fence, not a column list. It is
 per record, not per column. The two exceptions are `logo_source` and `usefulness_source`. Each
-fences one column, and only after a vendor or admin has set it.
+fences one column, and only after a vendor or admin has set it. `connector_kind` (AECI-2036) needs no fence: the promote payload has no
+field for it, so promote never writes it at all.
 
 ---
 
@@ -6623,7 +7482,7 @@ Migrations are generated by **drizzle-kit** from the Drizzle schema and applied 
 
 ## 18. Transactional writes with audit log
 
-Every write that changes **domain state** must emit its `audit_log` (+ `workflow_transitions` where applicable) row (`STAGE_1_SPEC.md` §26.1, `CLAUDE.md` §"Audit logging and the observability forward"). Failure to log is a transactional failure — the mutation must not commit without its audit entry.
+Every write that changes **domain state** must emit its `audit_log` (+ `workflow_transitions` where applicable) row (`STAGE_1_SPEC.md` §26.1, `AGENTS.md` §"Audit logging and the observability forward"). Failure to log is a transactional failure — the mutation must not commit without its audit entry.
 
 **Scope (ADR 0022).** "Domain state" is the catalog, users and profiles, reviews and moderation, claims and attestations, requests and workflows. **Derived and log-class writes are exempt**: `page_views`, `mailing_list`, `feedback` (`API_CONTRACTS.md` §6.9/§6.13), `stats_cache`, the Algolia watermark, the denormalized product counters (§14.2), and the cron-written `metrics_daily` (§9.3 — **shipped**, AECI-581) and `job_runs` (§9.4 — **shipped**, AECI-583) tables (`ADMIN_PANEL_SPEC.md` §7.1/§7.2). `notification_sends` (§9.9), `notification_delivery_events` (§9.9a, AECI-1222), the Stripe webhook ledger `stripe_events` (§8.6g, AECI-1500), the traffic classification record `page_view_classifications` (§9.7, AECI-1345), the daily per-vendor snapshot `vendor_activity_daily` (§9.12), and the per-user service log `user_activity_daily` (§9.11, ADR 0022's 2026-10-02 amendment) are exempt too. So is the search-engine submission log `recrawl_submissions` (§9.6a), an append-only evidence log under ADR 0022's 2026-10-04 amendment: never updated, never deleted, written only by the IndexNow drain and the admin reindex clear, each batch tied to an audited row by `batch_id`. Its cause table `recrawl_submission_causes` (§9.6b, AECI-1184) is on the same footing, and the transient `recrawl_queue_causes` is ordinary derived log class. The test is **entity class, not actor class** — a `system`/cron actor writing domain state still audits — and **scheduled `DELETE`s are never exempt**: they emit one summary row per run (`action='retention.pruned'`). That exception is live as of AECI-584 (§9.1/§9.4): the 03:00 retention prune is the only cron that writes an `audit_log` row, and it writes exactly one per run — `actor_type='system'`, `entity_type='retention'`, `metadata={rowsDeleted, tables:[{table, cutoff, rowsDeleted}]}` — inside the same atomic `db.batch` as every chunked `DELETE`. A run that deletes nothing writes none: the exception exists because a deletion's fact is unrecoverable afterwards, and a non-deletion has no such fact.
 

@@ -20,7 +20,10 @@ import { z } from 'zod';
  */
 
 /** The facets a proposal names values in. `usefulness` is a "How teams use it" group
- *  keyed on an audience or phase; `extension` is a host product the proposal extends. */
+ *  keyed on an audience or phase; `extension` is a host product the proposal extends.
+ *  AECI-2343 (`STAGE_1_5_SPEC.md` §14.6, ruling 4 of §14.17): `module` is the platform
+ *  the proposed product is part of, `data_object` one value of the data it holds. An
+ *  accept applies both with promote's checks, so a value they refuse is dropped. */
 export const PROPOSAL_TERM_FACETS = [
   'category',
   'audience',
@@ -28,6 +31,8 @@ export const PROPOSAL_TERM_FACETS = [
   'trade',
   'usefulness',
   'extension',
+  'module',
+  'data_object',
 ] as const;
 export type ProposalTermFacet = (typeof PROPOSAL_TERM_FACETS)[number];
 
@@ -55,17 +60,31 @@ export const VendorProposalVendorSchema = z.object({
 });
 export type VendorProposalVendor = z.infer<typeof VendorProposalVendorSchema>;
 
-/** The longest description excerpt the list returns. */
-export const PROPOSAL_DESCRIPTION_EXCERPT_MAX = 400;
-
 export const VendorProposalSchema = z.object({
   id: z.string(),
   proposed_at: z.string(),
   product: z.object({
     name: z.string(),
-    /** The first {@link PROPOSAL_DESCRIPTION_EXCERPT_MAX} characters, or `null`. */
-    description_excerpt: z.string().nullable(),
+    /**
+     * The proposed description, whole (AECI-2212): an accept publishes all of it, so the
+     * owner must see all of it. `null` when none was sent or it is only whitespace,
+     * which the accept stores as `null` too.
+     */
+    description: z.string().nullable(),
+    /**
+     * The proposed summary (AECI-2198), whole: an accept publishes it, so the owner must
+     * see all of it. Already one line of at most 155 characters (Zod on the way in).
+     */
+    summary: z.string().nullable(),
     website: z.string().nullable(),
+    /**
+     * AECI-2212: the other fields an accept publishes through `productEditableData`. The
+     * two doc links (the product page's "Integrations" and "API docs" links) and the logo,
+     * exactly as the accept stores them. `null` when not sent or only whitespace.
+     */
+    tool_integrations_url: z.string().nullable(),
+    api_docs_url: z.string().nullable(),
+    logo_url: z.string().nullable(),
     product_role: z.string(),
   }),
   vendors: z.array(VendorProposalVendorSchema),

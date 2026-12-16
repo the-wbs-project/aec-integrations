@@ -2,6 +2,7 @@
  * Suspend, then terminate (AECI-1623), against the in-memory D1 harness.
  */
 
+import { BAN_REJECTION_REASON, BAN_REJECT_MAX_ITEMS } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,8 @@ import {
   productVendors,
   products,
   profiles,
+  reviewResponses,
+  reviews,
   vendorAbuseCostEntries,
   vendorSeatInvites,
   vendorSuspensions,
@@ -55,9 +58,9 @@ const SUSPEND = {
 };
 
 // A notice sent on 2026-08-03 (a Monday) has its 7th business day on 2026-08-12, so its
-// window has fully passed at 2026-08-13T05:00Z.
+// window has fully passed at midnight EDT starting 2026-08-13, which is 04:00Z.
 const NOTICE_AT = '2026-08-03T17:00:00.000Z';
-const WINDOW_END = '2026-08-13T05:00:00.000Z';
+const WINDOW_END = '2026-08-13T04:00:00.000Z';
 const SUSPENDED_AT = '2026-02-01T09:30:00.000Z';
 
 let t: TestDb;
@@ -505,13 +508,13 @@ describe('POST /suspension/terminate: the window', () => {
       const started = await call('suspension/stage-2', { finding: 'The domain is not theirs.' });
       expect(started.res.status).toBe(200);
       expect(started.sent.notice.every((s) => s.stage === 2)).toBe(true);
-      expect(started.json!.suspension!.stage_2_ends_at).toBe('2026-08-25T05:00:00.000Z');
+      expect(started.json!.suspension!.stage_2_ends_at).toBe('2026-08-25T04:00:00.000Z');
 
-      vi.setSystemTime(Date.parse('2026-08-25T04:59:00.000Z'));
+      vi.setSystemTime(Date.parse('2026-08-25T03:59:00.000Z'));
       const early = await call('suspension/terminate', TERMINATE);
       expect(early.res.status).toBe(409);
 
-      vi.setSystemTime(Date.parse('2026-08-25T05:00:00.000Z'));
+      vi.setSystemTime(Date.parse('2026-08-25T04:00:00.000Z'));
       expect((await call('suspension/terminate', TERMINATE)).res.status).toBe(200);
     });
 
@@ -877,6 +880,109 @@ describe('POST /suspension/terminate: the work', () => {
     const again = await call('suspension/terminate', TERMINATE, { stripe: fakeStripe().stripe });
     expect(again.res.status).toBe(409);
     expect(again.json!.error!.code).toBe('VENDOR_SUSPENSION_STATE');
+  });
+});
+
+describe('POST /suspension/terminate: pending review replies (AECI-2231)', () => {
+  const TERMINATE = { manual_payments: [], expected_gross_cents: GROSS, expected_cost_cents: 0 };
+  const T0 = '2026-01-20T00:00:00.000Z';
+
+  /** A reply on its own approved review, by its own reviewer: one reply per review,
+   *  one review per reviewer and product. */
+  async function seedReply(id: string, status: string, authorProfileId = OWNER) {
+    const reviewId = `${id.slice(0, -5)}9${id.slice(-4)}`;
+    const reviewerId = `${id.slice(0, -5)}8${id.slice(-4)}`;
+    await t.db.insert(profiles).values({ id: reviewerId });
+    await t.db.insert(reviews).values({
+      id: reviewId,
+      productId: P1,
+      reviewerId,
+      ratingOverall: 4,
+      ratingOnboarding: 4,
+      title: 'Solid',
+      body: 'A review body long enough to read.',
+      status: 'approved',
+    });
+    await t.db.insert(reviewResponses).values({
+      id,
+      reviewId,
+      vendorId: VENDOR,
+      authorProfileId,
+      body: 'Thanks for the review.',
+      status,
+      createdAt: T0,
+      updatedAt: T0,
+    });
+  }
+
+  beforeEach(async () => {
+    await seedOpen();
+  });
+
+  it("rejects every pending reply in Terminate's batch, each with its own audit row and notice", async () => {
+    await seedReply(u(820), 'pending', OWNER);
+    await seedReply(u(821), 'pending', MEMBER);
+    await seedReply(u(822), 'published', OWNER);
+
+    const { res } = await call('suspension/terminate', TERMINATE);
+    expect(res.status).toBe(200);
+
+    const rows = await t.db.select().from(reviewResponses);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    for (const id of [u(820), u(821)]) {
+      expect(byId.get(id)!.status).toBe('rejected');
+      expect(byId.get(id)!.rejectionReason).toBe(BAN_REJECTION_REASON);
+      expect(byId.get(id)!.moderatedBy).toBe(ADMIN);
+    }
+    // A published reply is not Terminate's business.
+    expect(byId.get(u(822))!.status).toBe('published');
+
+    const all = await audits();
+    const rejected = all.filter((a) => a.action === 'review_response.rejected');
+    expect(rejected.map((a) => a.entityId).sort()).toEqual([u(820), u(821)]);
+    for (const row of rejected) {
+      expect(row.metadata).toMatchObject({
+        source: 'admin-moderation',
+        cause: 'vendor-terminated',
+        suspension_id: u(700),
+        rejection_reason: BAN_REJECTION_REASON,
+      });
+    }
+    // The vendor's existing portal notice, one per reply.
+    const notices = all.filter(
+      (a) =>
+        a.action === 'notification.sent' &&
+        (a.metadata as { kind?: string } | null)?.kind === 'review_response',
+    );
+    expect(notices).toHaveLength(2);
+
+    const terminated = all.find((a) => a.action === 'vendor.terminated');
+    expect(terminated!.metadata).toMatchObject({ replies_rejected: 2 });
+  });
+
+  it('terminates as before when the vendor has no pending reply', async () => {
+    const { res } = await call('suspension/terminate', TERMINATE);
+    expect(res.status).toBe(200);
+    const terminated = (await audits()).find((a) => a.action === 'vendor.terminated');
+    expect(terminated!.metadata).toMatchObject({ replies_rejected: 0 });
+  });
+
+  it('refuses above the cap and writes nothing', async () => {
+    for (let i = 0; i <= BAN_REJECT_MAX_ITEMS; i++) await seedReply(u(3000 + i), 'pending');
+    const { res, json } = await call('suspension/terminate', TERMINATE);
+    expect(res.status).toBe(422);
+    expect(json!.error!.code).toBe('BAN_REJECT_TOO_MANY');
+    expect((await openRow()).resolution).toBeNull();
+    const pending = (await t.db.select().from(reviewResponses)).filter(
+      (r) => r.status === 'pending',
+    );
+    expect(pending).toHaveLength(BAN_REJECT_MAX_ITEMS + 1);
+  });
+
+  it('shows the pending reply count in the preview', async () => {
+    await seedReply(u(820), 'pending');
+    const { json } = await call('suspension', null, {}, 'GET');
+    expect(json!.preview).toMatchObject({ pending_replies: 1 });
   });
 });
 

@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { makeTestDb, type TestDb } from '../test/d1';
+import { grantableForTest } from './grantable-account.testing';
 import {
   acceptInviteStatements,
   createInviteStatements,
@@ -227,7 +228,7 @@ describe('batch shapes', () => {
       vendorId: VENDOR,
       vendorPlan: { tier: 'none', status: 'none' as const },
       email: 'dana@acme.com',
-      userId: USER,
+      account: grantableForTest(USER),
       actorType: 'user',
       now: NOW,
       domainMatched: true,
@@ -258,7 +259,7 @@ describe('batch shapes', () => {
       vendorId: VENDOR,
       vendorPlan: { tier: 'none', status: 'none' as const },
       email: 'dana@acme.com',
-      userId: USER,
+      account: grantableForTest(USER),
       actorType: 'user',
       now: NOW,
       domainMatched: true,
@@ -283,7 +284,7 @@ describe('batch shapes', () => {
       vendorId: VENDOR,
       vendorPlan: { tier: 'none', status: 'none' as const },
       email: 'dana@gmail.com',
-      userId: USER,
+      account: grantableForTest(USER),
       actorType: 'user',
       now: NOW,
       domainMatched: false,
@@ -298,7 +299,7 @@ describe('batch shapes', () => {
       vendorId: VENDOR,
       vendorPlan: { tier: 'none', status: 'none' as const },
       email: 'dana@gmail.com',
-      userId: USER,
+      account: grantableForTest(USER),
       actorType: 'user',
       now: NOW,
       domainMatched: false,
@@ -322,7 +323,7 @@ describe('batch shapes', () => {
       vendorId: VENDOR,
       vendorPlan: { tier: 'none', status: 'none' as const },
       email: 'dana@acme.com',
-      userId: USER,
+      account: grantableForTest(USER),
       actorType: 'user',
       now: NOW,
       domainMatched: true,

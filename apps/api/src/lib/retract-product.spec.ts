@@ -4,11 +4,18 @@ import { join } from 'node:path';
 import { LICENSE_END_REASONS, licensePlanSnapshot } from '@aeci/shared/entitlements';
 import { describe, expect, it } from 'vitest';
 
+import { recomputeSql } from '../../scripts/reconcile-product-counts';
+import {
+  PRODUCT_FRESHNESS_STAMP_SQL as CONSUMER_PRODUCT_STAMP,
+  VENDOR_FRESHNESS_STAMP_SQL as CONSUMER_VENDOR_STAMP,
+  // @ts-expect-error — plain-ESM ops module, deliberately untyped.
+} from '../../../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs';
 import { makeTestDb, type TestDb } from '../test/d1';
 
 import {
   buildCacheTagsForProduct,
   buildDeleteStatements,
+  buildEdgeScopeSql,
   buildFootprintSql,
   AUDIT_LOG_DDL_SQL,
   ddlHasAuditVendorColumns,
@@ -29,8 +36,14 @@ import {
   formatFootprintReport,
   parseFootprint,
   VENDOR_LINKS_TABLE_SQL,
+  vendorReachStampSql,
+  VENDOR_FRESHNESS_STAMP_SQL,
+  PRODUCT_FRESHNESS_STAMP_SQL,
+  parseEdgeScope,
+  type EdgeScopeRow,
   REVIEW_RESPONSES_TABLE_SQL,
   LICENSES_TABLE_SQL,
+  PRODUCT_DATA_OBJECTS_TABLE_SQL,
   LICENSE_AUDIT_ENTITY_TYPE,
   LICENSE_UNASSIGNED_ACTION,
   type ProductRow,
@@ -42,6 +55,7 @@ import {
   THREAD_CLOSED_NOTIFICATION_KIND,
   NOTIFICATION_SENT_ACTION,
 } from './retract-product';
+import { ALGOLIA_WATERMARK_KEY } from './algolia-sync';
 import { LICENSE_ACTION, LICENSE_ENTITY_TYPE } from './license';
 import {
   THREAD_CLOSED_ACTION as LIFECYCLE_THREAD_CLOSED_ACTION,
@@ -117,6 +131,7 @@ describe('buildFootprintSql', () => {
       '"product_phases"',
       '"product_extensions"',
       '"product_trades"',
+      '"product_data_objects"',
       '"product_versions"',
       '"connector_evidenced_pairs"',
       '"connector_catalogs"',
@@ -301,6 +316,17 @@ describe('buildDeleteStatements', () => {
 
   it('deletes product_trades explicitly (the facet the old list relied on cascade for)', () => {
     expect(idx('DELETE FROM "product_trades"')).toBeGreaterThanOrEqual(0);
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.3, §14.4): a retracted product loses every
+  // relation of every kind, so the `product_extensions` delete stays unscoped, and its
+  // data list goes too, before the product row.
+  it('deletes product_data_objects and every product_extensions kind before the product', () => {
+    expect(idx('DELETE FROM "product_data_objects"')).toBeGreaterThanOrEqual(0);
+    expect(idx('DELETE FROM "product_data_objects"')).toBeLessThan(idx('DELETE FROM "products"'));
+    const ext = stmts.find((s) => s.startsWith('DELETE FROM "product_extensions"'));
+    expect(ext).toBeDefined();
+    expect(ext).not.toContain('"kind"');
   });
 
   it('guards the product delete and its tombstone on the connector-catalogue refusals', () => {
@@ -1029,6 +1055,7 @@ describe('vendor-held integrations are refused, --force or not (AECI-1005)', () 
             reviewResponsesTable: Boolean(t.raw.prepare(REVIEW_RESPONSES_TABLE_SQL).get()),
             pageViewPairColumns: hasPageViewPairColumns(t),
             licensesTable: Boolean(t.raw.prepare(LICENSES_TABLE_SQL).get()),
+            productDataObjectsTable: Boolean(t.raw.prepare(PRODUCT_DATA_OBJECTS_TABLE_SQL).get()),
           }),
         )
         .get() as RawFootprintRow,
@@ -1102,6 +1129,7 @@ describe('vendor-held evidenced pairs are refused, whatever the flags (AECI-1088
             reviewResponsesTable: Boolean(t.raw.prepare(REVIEW_RESPONSES_TABLE_SQL).get()),
             pageViewPairColumns: hasPageViewPairColumns(t),
             licensesTable: Boolean(t.raw.prepare(LICENSES_TABLE_SQL).get()),
+            productDataObjectsTable: Boolean(t.raw.prepare(PRODUCT_DATA_OBJECTS_TABLE_SQL).get()),
           }),
         )
         .get() as RawFootprintRow,
@@ -1260,6 +1288,7 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
             reviewResponsesTable: false,
             pageViewPairColumns: false,
             licensesTable: false,
+            productDataObjectsTable: false,
           }),
         )
         .get() as RawFootprintRow,
@@ -1275,10 +1304,16 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
       reviewResponsesTable: false,
       // AECI-1613: nor 0108's `review_updates`.
       reviewUpdatesTable: false,
+      // AECI-2343: nor 0147's `product_data_objects`.
+      productDataObjectsTable: false,
       // AECI-929: nor 0067's `page_views` pair columns.
       pageViewPairColumns: false,
       vendorHeldColumns: false,
       vendorHeldPairColumns: false,
+      // AECI-2039: nor 0131's `claim_owner_answers`.
+      claimOwnerAnswersTable: false,
+      // AECI-2139: nor 0138's `claim_aeci_corrections`.
+      claimAeciCorrectionsTable: false,
       // AECI-1092: nor 0050's evidenced contest anchor.
       evidencedContestAnchor: false,
       // AECI-1192: nor 0063's `audit_log` columns.
@@ -1475,6 +1510,19 @@ describe('buildCacheTagsForProduct', () => {
     expect(tags).toContain('audience:gc');
     expect(tags.filter((t) => t === 'category:document-management')).toHaveLength(1);
   });
+
+  it('adds one vendor tag per vendor slug, deduped', () => {
+    const tags = buildCacheTagsForProduct('box-2', {
+      ...parseFootprint(RAW_EMPTY),
+      vendorSlugs: ['box', 'procore', 'box'],
+    });
+    expect(tags.filter((t) => t.startsWith('vendor:'))).toEqual(['vendor:box', 'vendor:procore']);
+  });
+
+  it('parses a row without the vendor column as no vendors', () => {
+    const { vendor_slugs: _omitted, ...older } = { ...RAW_EMPTY, vendor_slugs: null };
+    expect(parseFootprint(older).vendorSlugs).toEqual([]);
+  });
 });
 
 describe('formatFootprintReport', () => {
@@ -1511,7 +1559,8 @@ async function connectorFixtureDb(): Promise<TestDb> {
       id: string;
     }>
   ).map((r) => r.id);
-  expect(pairIds).toHaveLength(4);
+  // Five since AECI-2043 added a second Sync Service on Procore and Viewpoint Vista.
+  expect(pairIds).toHaveLength(5);
   for (const [i, id] of pairIds.entries()) {
     t.raw.exec(
       `INSERT INTO claims (id, connector_evidenced_pair_id, data_object_id, direction, created_at, updated_at) VALUES ('fx-cl-${i}', '${id}', 'do1', 'both', ${TS}, ${TS});`,
@@ -1566,10 +1615,10 @@ describe('connector-evidenced pairs (AECI-904)', () => {
     };
     expect(roles(FX.mindcloud)).toEqual([2, 2, 0, 0]);
     expect(roles(FX.agave)).toEqual([2, 2, 0, 0]);
-    expect(roles(FX.procore)).toEqual([4, 0, 4, 0]);
+    expect(roles(FX.procore)).toEqual([5, 0, 5, 0]);
     expect(roles(FX.sageIntacct)).toEqual([1, 0, 0, 1]);
     // Every pair's claim and attestation is in the footprint too.
-    expect(footprintOf(t, FX.procore)).toMatchObject({ claims: 4, attestations: 4 });
+    expect(footprintOf(t, FX.procore)).toMatchObject({ claims: 5, attestations: 5 });
     const report = formatFootprintReport(productRow(t, FX.mindcloud), footprintOf(t, FX.mindcloud));
     expect(report).toMatch(/as connector\s+2/);
     expect(report).toMatch(/as endpoint A\s+0/);
@@ -1589,7 +1638,7 @@ describe('connector-evidenced pairs (AECI-904)', () => {
 
   for (const [role, id, pairs] of [
     ['connector', FX.mindcloud, 2],
-    ['endpoint A', FX.procore, 4],
+    ['endpoint A', FX.procore, 5],
     ['endpoint B', FX.sageIntacct, 1],
   ] as const) {
     it(`with the flag, as ${role}: deletes exactly the counted rows and nothing else`, async () => {
@@ -1684,9 +1733,24 @@ describe('connector-evidenced pairs (AECI-904)', () => {
     ).toBe(1);
     expect(
       n(`SELECT count(*) AS n FROM claims WHERE connector_evidenced_pair_id IS NOT NULL`),
-    ).toBe(4);
-    expect(n(`SELECT count(*) AS n FROM attestations`)).toBe(4);
+    ).toBe(5);
+    expect(n(`SELECT count(*) AS n FROM attestations`)).toBe(5);
     expect(n(`SELECT count(*) AS n FROM audit_log WHERE action = 'product.deleted'`)).toBe(0);
+    t.dispose();
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.12(b)): the retraction writer class purges both
+  // endpoints of every deleted direct row, and its pair page.
+  it('purges the other endpoint and the pair page of every deleted integration', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    const footprint = footprintOf(t, P);
+    expect(footprint.integrationPartnerSlugs.length).toBeGreaterThan(0);
+    const tags = buildCacheTagsForProduct('retract-me', footprint);
+    expect(tags).toEqual(
+      expect.arrayContaining(['product:retract-me', 'product:other', 'pair:other__retract-me']),
+    );
+    expect(new Set(tags).size).toBe(tags.length);
     t.dispose();
   });
 
@@ -1715,5 +1779,255 @@ describe('connector-evidenced pairs (AECI-904)', () => {
     });
     expect(tags).toContain('pair:alpha__zeta');
     expect(tags).toContain('product:hub');
+  });
+});
+
+describe('vendor reach stamp (AECI-2193)', () => {
+  // P → Q, and Q → R powered by P, from `seed`. A pair Q–P via connector C. X is
+  // untouched. One vendor per product, so each stamp is attributable.
+  const OWNERS: Array<[string, string]> = [
+    ['v-p', P],
+    ['v-q', Q],
+    ['v-r', R],
+    ['v-c', C],
+    ['v-x', 'prod-unrelated'],
+  ];
+  const WATERMARK_KEY = 'algolia_sync_watermark';
+
+  async function stampFixture(): Promise<TestDb> {
+    const t = await makeTestDb();
+    seed(t);
+    t.raw.exec(
+      `INSERT INTO products (id, slug, name, created_at, updated_at) VALUES ('prod-unrelated', 'unrelated', 'unrelated', ${TS}, ${TS});`,
+    );
+    for (const [vendor, product] of OWNERS) {
+      t.raw.exec(
+        `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES ('${vendor}', '${vendor}', '${vendor}', ${TS}, ${TS});`,
+      );
+      t.raw.exec(
+        `INSERT INTO product_vendors (product_id, vendor_id, created_at) VALUES ('${product}', '${vendor}', ${TS});`,
+      );
+    }
+    return t;
+  }
+
+  function updatedAt(t: TestDb): Record<string, string> {
+    return Object.fromEntries(
+      (
+        t.raw.prepare(`SELECT id, updated_at FROM vendors ORDER BY id`).all() as Array<{
+          id: string;
+          updated_at: string;
+        }>
+      ).map((r) => [r.id, r.updated_at]),
+    );
+  }
+
+  function stamped(t: TestDb): string[] {
+    return Object.entries(updatedAt(t))
+      .filter(([, at]) => at !== TS.slice(1, -1))
+      .map(([id]) => id)
+      .sort();
+  }
+
+  function retract(t: TestDb, deleteEvidencedPairs: boolean): void {
+    apply(
+      t,
+      buildDeleteStatements({
+        product: { id: P, slug: 'retract-me', name: 'retract-me', promotion_status: 'promoted' },
+        footprint: footprintOf(t, P),
+        auditId: 'audit-2193',
+        now: NOW,
+        force: true,
+        deleteEvidencedPairs,
+      }),
+    );
+  }
+
+  it("stamps the retracted product's vendor, the far endpoint's and the pair connector's", async () => {
+    const t = await stampFixture();
+    const before = new Date().toISOString();
+    retract(t, true);
+    expect(t.raw.prepare(`SELECT count(*) AS n FROM products WHERE id = ?`).get(P)).toEqual({
+      n: 0,
+    });
+    // v-r too: Q → R is powered by P. Reach skips powered_by, but liveness reads it.
+    expect(stamped(t)).toEqual(['v-c', 'v-p', 'v-q', 'v-r']);
+    // The database clock at the write, in the toISOString() form the sync compares.
+    const at = updatedAt(t)['v-q']!;
+    expect(at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(at >= before.slice(0, 19)).toBe(true);
+    t.dispose();
+  });
+
+  it('re-lives a row powered by a hidden product, and stamps its endpoint vendors', async () => {
+    const t = await stampFixture();
+    t.raw.exec(`UPDATE products SET hidden_at = ${TS} WHERE id = '${P}';`);
+    retract(t, true);
+    expect(
+      t.raw.prepare(`SELECT powered_by_product_id AS v FROM integrations WHERE id = 'i2'`).get(),
+    ).toEqual({ v: null });
+    expect(stamped(t)).toEqual(expect.arrayContaining(['v-q', 'v-r']));
+    t.dispose();
+  });
+
+  it('never stamps at or behind a vendors watermark that is ahead of the clock', async () => {
+    const t = await stampFixture();
+    const ahead = '2999-01-01T00:00:00.000Z';
+    t.raw
+      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
+      .run(WATERMARK_KEY, JSON.stringify({ vendors: ahead, products: ahead }), ahead);
+    retract(t, true);
+    expect(updatedAt(t)['v-q']).toBe('2999-01-01T00:00:00.001Z');
+    // An untouched vendor keeps its value.
+    expect(updatedAt(t)['v-x']).toBe(TS.slice(1, -1));
+    t.dispose();
+  });
+
+  it('purges the page of every vendor it stamps (AECI-2221)', async () => {
+    const t = await stampFixture();
+    const footprint = footprintOf(t, P);
+    expect([...footprint.vendorSlugs].sort()).toEqual(['v-c', 'v-p', 'v-q', 'v-r']);
+    const tags = buildCacheTagsForProduct('retract-me', footprint);
+    expect(tags).toEqual(
+      expect.arrayContaining(['vendor:v-c', 'vendor:v-p', 'vendor:v-q', 'vendor:v-r']),
+    );
+    expect(tags).not.toContain('vendor:v-x');
+    // The purge set and the stamp are one set: what the retract stamps, it purges.
+    retract(t, true);
+    expect(stamped(t)).toEqual([...footprint.vendorSlugs].sort());
+    t.dispose();
+  });
+
+  it('leaves the pair arm out when pairs are not deleted', () => {
+    const plain = vendorReachStampSql(`'${P}'`, { includePairs: false });
+    expect(plain).not.toContain('connector_evidenced_pairs');
+    const withPairs = vendorReachStampSql(`'${P}'`, { includePairs: true });
+    expect(withPairs).toContain('"connector_product_id"');
+  });
+
+  it('runs before the first tombstone and the first delete', () => {
+    const stmts = buildDeleteStatements(deleteArgs({ deleteEvidencedPairs: true }));
+    const stamp = stmts.findIndex((s) => s.startsWith('UPDATE "vendors"'));
+    expect(stamp).toBeGreaterThanOrEqual(0);
+    expect(stamp).toBeLessThan(stmts.findIndex((s) => s.startsWith('INSERT INTO "audit_log"')));
+    expect(stamp).toBeLessThan(stmts.findIndex((s) => s.startsWith('DELETE ')));
+  });
+
+  it("names algolia-sync's watermark key, and the consumer carries the same stamps", () => {
+    expect(VENDOR_FRESHNESS_STAMP_SQL).toContain(`'${ALGOLIA_WATERMARK_KEY}'`);
+    // The retraction consumer's plain-ESM copies (AECI-2193, AECI-2224).
+    expect(CONSUMER_VENDOR_STAMP).toBe(VENDOR_FRESHNESS_STAMP_SQL);
+    expect(CONSUMER_PRODUCT_STAMP).toBe(PRODUCT_FRESHNESS_STAMP_SQL);
+  });
+});
+
+describe('edge scope and endpoint recount (AECI-2249)', () => {
+  // From `seed`: P → Q (i1), Q → R powered by P (i2), and pair ep1 Q–P via C.
+  const scopeOf = (t: TestDb, includePairs: boolean) =>
+    parseEdgeScope(t.raw.prepare(buildEdgeScopeSql(P, { includePairs })).all() as EdgeScopeRow[]);
+  const counts = (t: TestDb) =>
+    Object.fromEntries(
+      (
+        t.raw.prepare(`SELECT id, integration_count, updated_at FROM products`).all() as Array<{
+          id: string;
+          integration_count: number;
+          updated_at: string;
+        }>
+      ).map((r) => [r.id, r]),
+    );
+  const forceArgs = (t: TestDb, recount?: ProductDeleteArgs['recount']): ProductDeleteArgs => ({
+    product: { id: P, slug: 'retract-me', name: 'retract-me', promotion_status: 'promoted' },
+    footprint: footprintOf(t, P),
+    auditId: 'audit-2249',
+    now: NOW,
+    force: true,
+    deleteEvidencedPairs: true,
+    ...(recount ? { recount } : {}),
+  });
+
+  it('reads the integrations, the pairs and every other product on a deleted or detached edge', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    expect(scopeOf(t, true)).toEqual({
+      integrationIds: ['i1'],
+      pairIds: ['ep1'],
+      // Q and R from i1 and the detached i2, C as ep1's connector. Never P.
+      recountProductIds: [C, Q, R],
+    });
+    // Without pairs in scope the pair and its connector drop out.
+    expect(scopeOf(t, false)).toEqual({
+      integrationIds: ['i1'],
+      pairIds: [],
+      recountProductIds: [Q, R],
+    });
+    t.dispose();
+  });
+
+  it('recomputes each endpoint count in the batch and stamps updated_at', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    t.raw.exec(`UPDATE products SET integration_count = 9 WHERE id IN ('${Q}', '${R}', '${C}');`);
+    const before = new Date().toISOString();
+    apply(
+      t,
+      buildDeleteStatements(
+        forceArgs(t, {
+          productIds: scopeOf(t, true).recountProductIds,
+          recomputeSql: recomputeSql(),
+        }),
+      ),
+    );
+    const after = counts(t);
+    // i2 survives with its powered_by NULLed, so Q and R keep one live edge each.
+    expect(after[Q]!.integration_count).toBe(1);
+    expect(after[R]!.integration_count).toBe(1);
+    expect(after[C]!.integration_count).toBe(0);
+    for (const id of [Q, R, C]) {
+      expect(after[id]!.updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(after[id]!.updated_at >= before.slice(0, 19)).toBe(true);
+    }
+    t.dispose();
+  });
+
+  it('never stamps a product at or behind a products watermark ahead of the clock', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    const ahead = '2999-01-01T00:00:00.000Z';
+    t.raw
+      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
+      .run(ALGOLIA_WATERMARK_KEY, JSON.stringify({ products: ahead }), ahead);
+    apply(
+      t,
+      buildDeleteStatements(forceArgs(t, { productIds: [Q], recomputeSql: recomputeSql() })),
+    );
+    expect(counts(t)[Q]!.updated_at).toBe('2999-01-01T00:00:00.001Z');
+    // A product outside the recount keeps its value.
+    expect(counts(t)[R]!.updated_at).toBe(TS.slice(1, -1));
+    t.dispose();
+  });
+
+  it('reads the products field of the watermark, and keeps the vendors stamp text', () => {
+    expect(PRODUCT_FRESHNESS_STAMP_SQL).toContain(`'$.products'`);
+    expect(PRODUCT_FRESHNESS_STAMP_SQL).toBe(
+      VENDOR_FRESHNESS_STAMP_SQL.replace(`'$.vendors'`, `'$.products'`),
+    );
+  });
+
+  it('adds no statement without a recount, or with an empty one', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    const plain = buildDeleteStatements(forceArgs(t));
+    expect(
+      buildDeleteStatements(forceArgs(t, { productIds: [], recomputeSql: 'X __IDS__' })),
+    ).toEqual(plain);
+    const withRecount = buildDeleteStatements(
+      forceArgs(t, { productIds: [Q, "o'dd"], recomputeSql: 'RECOUNT (__IDS__);' }),
+    );
+    expect(withRecount.slice(0, plain.length)).toEqual(plain);
+    expect(withRecount.slice(plain.length)).toEqual([
+      `RECOUNT ('${Q}', 'o''dd');`,
+      `UPDATE "products" SET "updated_at" = ${PRODUCT_FRESHNESS_STAMP_SQL} WHERE "id" IN ('${Q}', 'o''dd');`,
+    ]);
+    t.dispose();
   });
 });

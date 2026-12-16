@@ -227,6 +227,21 @@ const REASONED: Record<ReviewResponseDecision, Record<string, string>> = {
 // ─── GET ─────────────────────────────────────────────────────────────────────
 
 describe('GET /api/admin/review-responses', () => {
+  it('filters by account_id with status and paging, and names the author id (AECI-1949)', async () => {
+    const a = await seedReply(R1, 'pending', { updatedAt: T1 });
+    const b = await seedReply(R2, 'pending', { updatedAt: T2 });
+    await seedReply(R3, 'pending', { authorProfileId: SEAT_B });
+
+    const mine = await list(`?account_id=${SEAT_A}`);
+    expect(mine.body.total).toBe(2);
+    expect(mine.body.data.map((r: JsonBody) => r.id)).toEqual([a, b]);
+    expect(mine.body.data[0].author_profile_id).toBe(SEAT_A);
+    const page2 = await list(`?account_id=${SEAT_A}&perPage=1&page=2`);
+    expect(page2.body.data.map((r: JsonBody) => r.id)).toEqual([b]);
+    expect((await list(`?account_id=${SEAT_A}&status=published`)).body.total).toBe(0);
+    expect((await list('')).body.total).toBe(3);
+  });
+
   it('lists pending replies by default, oldest first, fully hydrated', async () => {
     const newer = await seedReply(R1, 'pending', { updatedAt: T2 });
     const older = await seedReply(R2, 'pending', { updatedAt: T1 });
@@ -824,5 +839,57 @@ describe('/api/admin/review-responses — authorization', () => {
     expect((await request('/api/admin/review-responses', 'GET', tk)).status).toBe(200);
     expect((await request(`/api/admin/review-responses/${id}`, 'PATCH', tk)).status).toBe(200);
     expect((await replyRow(id)).status).toBe('published');
+  });
+});
+
+// ─── AECI-2232: a banned author ─────────────────────────────────────────────
+
+describe('PATCH /api/admin/review-responses/:id — a banned author (AECI-2232)', () => {
+  const ban = () => t.db.update(profiles).set({ bannedAt: T1 }).where(eq(profiles.id, SEAT_A));
+
+  it('refuses the approve with 409 AUTHOR_BANNED and writes nothing', async () => {
+    const id = await seedReply(R1, 'pending');
+    await ban();
+    const before = await replyRow(id);
+    const res = await decide(id, REASONED.approve);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe(ApiErrorCode.AUTHOR_BANNED);
+    expect(await replyRow(id)).toEqual(before);
+    expect(await auditRows()).toEqual([]);
+    expect(res.send).not.toHaveBeenCalled();
+  });
+
+  it('still lets the reply be rejected', async () => {
+    const id = await seedReply(R1, 'pending');
+    await ban();
+    const res = await decide(id, REASONED.reject);
+    expect(res.status).toBe(200);
+    expect((await replyRow(id)).status).toBe('rejected');
+  });
+
+  it('a ban that commits after the pre-read still stops the approve', async () => {
+    const id = await seedReply(R1, 'pending');
+    const racing = racingFactory(t.factory, async (attempt) => {
+      if (attempt === 1) await ban();
+    });
+    const res = await decide(id, REASONED.approve, racing);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe(ApiErrorCode.AUTHOR_BANNED);
+    expect((await replyRow(id)).status).toBe('pending');
+    expect(await auditRows()).toEqual([]);
+    expect(res.send).not.toHaveBeenCalled();
+  });
+
+  it('flags the banned author on the queue', async () => {
+    const banned = await seedReply(R1, 'pending');
+    const other = await seedReply(R2, 'pending', { authorProfileId: REVIEWER });
+    await ban();
+    const res = await list();
+    expect(res.status).toBe(200);
+    const byId = new Map(
+      (res.body.data as JsonBody[]).map((d) => [d.id as string, d.author_banned]),
+    );
+    expect(byId.get(banned)).toBe(true);
+    expect(byId.get(other)).toBe(false);
   });
 });

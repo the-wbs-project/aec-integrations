@@ -129,6 +129,20 @@ async function call(vendorId: string, emails: FetchAuthEmails = fetchEmails as n
 }
 
 describe('GET /api/admin/vendors/:id/billing', () => {
+  it('links the Stripe customer to its Dashboard page in test mode off production (AECI-1951)', async () => {
+    const accountId = await seedBillingAccount(t.db, VENDOR);
+    await t.db
+      .update(billingAccounts)
+      .set({ stripeCustomerId: 'cus_ABC' })
+      .where(eq(billingAccounts.id, accountId));
+    const { body } = await call(VENDOR);
+    const parsed = AdminVendorBillingResponseSchema.parse(body);
+    expect(parsed.billing_account?.stripe_customer_id).toBe('cus_ABC');
+    expect(parsed.billing_account?.stripe_dashboard_url).toBe(
+      'https://dashboard.stripe.com/test/customers/cus_ABC',
+    );
+  });
+
   it('returns the account, owner seats, every license, and the acceptances', async () => {
     const accountId = await seedBillingAccount(t.db, VENDOR);
     await t.db
@@ -176,6 +190,7 @@ describe('GET /api/admin/vendors/:id/billing', () => {
       id: accountId,
       billing_email: 'billing@acme.example',
       stripe_customer_id: null,
+      stripe_dashboard_url: null,
       seat_emails_available: true,
     });
     expect(parsed.billing_account?.owner_seats).toEqual([

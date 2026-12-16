@@ -4,29 +4,70 @@ import { type ResolveFn, type Route, Router, Routes, type UrlSegment } from '@an
 import { CONTEXT_VERSION_PARAM, OTHER_VERSION_PARAM } from '@aeci/shared/version-diff';
 
 import { ACCESSIBILITY_STATEMENT_PUBLISHED } from './accessibility/accessibility-published';
-import { adminSummaryResolver } from './admin/admin-summary.resolver';
-import { homeBrowseResolver } from './home/home-browse.resolver';
-import { homeStatsResolver } from './home/home-stats.resolver';
+import { lazyResolver } from './core/lazy-resolver';
 import { legalVersionMatcher } from './legal/legal-version-matcher';
 import { notFoundResolver } from './not-found/not-found.resolver';
-import { productDetailResolver } from './products/product-detail.resolver';
-import { productsIndexResolver } from './products/products-index.resolver';
-import { productsPairResolver } from './products/products-pair.resolver';
-import { claimProductResolver, claimVendorResolver } from './requests/claim-target.resolver';
-import { reviewProductResolver } from './reviews/review-product.resolver';
-import {
-  categoryBrowseResolver,
-  audienceBrowseResolver,
-  phaseBrowseResolver,
-  tradeBrowseResolver,
-} from './taxonomy/taxonomy-browse.resolver';
-import {
-  categoriesIndexResolver,
-  audiencesIndexResolver,
-  phasesIndexResolver,
-  tradesIndexResolver,
-} from './taxonomy/taxonomy-index.resolver';
-import { vendorDetailResolver } from './vendors/vendor-detail.resolver';
+
+/*
+ * AECI-2465 — the page resolvers load with their route, not with the app. Each one
+ * imported here statically would put its module and helpers in the initial bundle.
+ * `lazyResolver` runs the same resolver in the same injector (`core/lazy-resolver.ts`).
+ * `notFoundResolver` stays eager: it is a few hundred bytes, smaller than its wrapper.
+ */
+const homeBrowseResolver = lazyResolver(() =>
+  import('./home/home-browse.resolver').then((m) => m.homeBrowseResolver),
+);
+const homeStatsResolver = lazyResolver(() =>
+  import('./home/home-stats.resolver').then((m) => m.homeStatsResolver),
+);
+const productsIndexResolver = lazyResolver(() =>
+  import('./products/products-index.resolver').then((m) => m.productsIndexResolver),
+);
+const claimProductResolver = lazyResolver(() =>
+  import('./requests/claim-target.resolver').then((m) => m.claimProductResolver),
+);
+const claimVendorResolver = lazyResolver(() =>
+  import('./requests/claim-target.resolver').then((m) => m.claimVendorResolver),
+);
+const reviewProductResolver = lazyResolver(() =>
+  import('./reviews/review-product.resolver').then((m) => m.reviewProductResolver),
+);
+const productsPairResolver = lazyResolver(() =>
+  import('./products/products-pair.resolver').then((m) => m.productsPairResolver),
+);
+const productDetailResolver = lazyResolver(() =>
+  import('./products/product-detail.resolver').then((m) => m.productDetailResolver),
+);
+const vendorDetailResolver = lazyResolver(() =>
+  import('./vendors/vendor-detail.resolver').then((m) => m.vendorDetailResolver),
+);
+const categoriesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.categoriesIndexResolver),
+);
+const audiencesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.audiencesIndexResolver),
+);
+const phasesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.phasesIndexResolver),
+);
+const tradesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.tradesIndexResolver),
+);
+const categoryBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.categoryBrowseResolver),
+);
+const audienceBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.audienceBrowseResolver),
+);
+const phaseBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.phaseBrowseResolver),
+);
+const tradeBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.tradeBrowseResolver),
+);
+const adminSummaryResolver = lazyResolver(() =>
+  import('./admin/admin-summary.resolver').then((m) => m.adminSummaryResolver),
+);
 
 /** Build-time dev flag (see the `_dev/error-bench` entry below). No runtime
  *  binding is emitted, which is what lets the build's `define` substitution
@@ -46,6 +87,17 @@ const legalSwitchedResolver: ResolveFn<boolean> = (route) => {
   );
 };
 
+/**
+ * AECI-2237 — every slug's answer for the `/legal` index, decided as each document page
+ * decides its own. Lazy for the same reason as `legalSwitchedResolver`.
+ */
+const legalSwitchedAllResolver: ResolveFn<Readonly<Record<string, boolean>>> = () => {
+  const injector = inject(Injector);
+  return import('./legal/legal-in-force.resolver').then((m) =>
+    runInInjectionContext(injector, () => m.resolveLegalSwitchedAll()),
+  );
+};
+
 export const routes: Routes = [
   // AECI-186 — Phase 4.11 home assembly. Two parallel SSR resolvers feed the
   // page (both via the service binding; hydration reads from TransferState):
@@ -54,7 +106,7 @@ export const routes: Routes = [
   //     Counts are LIVE, not `stats_cache` (§10).
   //   - `stats` (`homeStatsResolver`, AECI-186) — the daily `stats_cache`
   //     snapshot (`GET /api/stats/home`, AECI-179) for the credibility
-  //     row + the hero's "Popular:" row.
+  //     row + the hero's "Most viewed" row.
   // The home carries `Cache-Tag: route:index,index:home,taxonomy` (`cacheTagInputsForPath`),
   // so a taxonomy edit purges it; the daily stats snapshot needs no purge handle
   // (the §4 900s edge TTL bounds staleness). Home meta/JSON-LD is set by the
@@ -259,6 +311,17 @@ export const routes: Routes = [
     path: 'account',
     loadComponent: () => import('./account/account').then((m) => m.AccountPage),
   },
+  // AECI-2218 — My stack, the reader's private software list (`docs/MY_STACK_SPEC.md`).
+  // Gated like `/account` (`isAccountPath` in `server-runtime.ts`) and never cacheable
+  // (`/account/*` in `isNeverCacheablePath`). No resolver: the list loads in the browser
+  // after hydration. AECI-2474: the child route matches only while the tier's switch is
+  // on (`my-stack.routes.ts`). Off, a second child renders the `**` route's not-found
+  // page and 404, like `/account/nope`. The check lives in the lazy chunk to keep the
+  // initial bundle flat.
+  {
+    path: 'account/stack',
+    loadChildren: () => import('./account/stack/my-stack.routes'),
+  },
   // AECI-1296 — the first-sign-in "About you" form. `/auth/callback` sends a
   // just-created profile here with `?next=<return>`. Gated like `/account`
   // (`isWelcomePath` in `server-runtime.ts`), non-cacheable by the fail-closed
@@ -390,7 +453,7 @@ export const routes: Routes = [
         loadComponent: () => import('./admin/email/email-activity').then((m) => m.EmailActivity),
       },
       // AECI-1688 — the legal publish page (`ADMIN_PANEL_SPEC.md` §5.22): record an
-      // upcoming Vendor Terms or Managed plan agreement version. Lazy, one flat child,
+      // upcoming Vendor Terms or Managed Plan Agreement version. Lazy, one flat child,
       // no resolver; the parent's `adminSummaryResolver` is the gate.
       {
         path: 'legal',
@@ -466,6 +529,13 @@ export const routes: Routes = [
       {
         path: 'traffic',
         loadComponent: () => import('./admin/traffic/traffic').then((m) => m.AdminTraffic),
+      },
+      // AECI-822: the §5.24 search console, Panels 1 and 2. Same gate, same
+      // non-cacheable branch. Each panel reads its own `/api/admin/seo/*` endpoint
+      // client-side, and the screen writes nothing.
+      {
+        path: 'seo',
+        loadComponent: () => import('./admin/seo/seo-page').then((m) => m.SeoPage),
       },
       // AECI-586: the §5.4 Audience section. Same gate, same client-side fetch.
       // It reads `GET /api/admin/audience` (subscribers, churn, UTM, geography) and
@@ -603,7 +673,9 @@ export const routes: Routes = [
   // tokenized `/unsubscribe?token=…` link. Deliberately NOT cacheable and NOT
   // indexed: the URL carries a per-subscriber token, so it is absent from
   // `ROUTE_CACHE_PATTERNS` + `cacheTagInputsForPath` (fail-closed `private,
-  // no-store`) and the component sets `robots: noindex`. RenderMode.Server (the
+  // no-store`) and the component sets `robots: noindex`. It is also on the
+  // never-cached list (`isNeverCacheablePath`, AECI-1848), so even a 404 is never
+  // edge-cached and the skip link's server-rendered href keeps the token. RenderMode.Server (the
   // `**` default). No resolver — the opt-out POSTs to `/api/unsubscribe` only on
   // the confirm click (a GET must never mutate). Not linked from site nav.
   {
@@ -613,16 +685,27 @@ export const routes: Routes = [
   // AECI-1435 — the confirm page behind the claim-confirm email
   // (`/claims/confirm?token=…`, ADR 0043). Same rules as `/unsubscribe`: NOT
   // cacheable (absent from `ROUTE_CACHE_PATTERNS`, fail-closed `private, no-store`),
-  // noindex, no resolver, and it POSTs to `/api/requests/confirm` only on the confirm
+  // never-cached even on a 404 (AECI-1848), noindex, no resolver, and it POSTs to
+  // `/api/requests/confirm` only on the confirm
   // click, because mail scanners prefetch links. Not linked from nav.
   {
     path: 'claims/confirm',
     loadComponent: () => import('./claims/claim-confirm').then((m) => m.ClaimConfirmPage),
   },
+  // AECI-2428 — the claim offer page behind an invitation link
+  // (`/claims/offer?token=…`, ADR 0062). The confirm page's rules: NOT cacheable
+  // (absent from `ROUTE_CACHE_PATTERNS`), never-cached even on a 404
+  // (`isNeverCacheablePath`), noindex, no resolver. It asks the API what to show only
+  // after render, and records interest only on the button. Not linked from nav.
+  {
+    path: 'claims/offer',
+    loadComponent: () => import('./claims/claim-offer').then((m) => m.ClaimOfferPage),
+  },
   // AECI-1204 — the confirm page for the "Mute the daily reminder email" link in the daily
   // attestation digest (`/notifications/mute?token=…`). Same rules as
   // `/unsubscribe`: NOT cacheable (absent from `ROUTE_CACHE_PATTERNS`, fail-closed
-  // `private, no-store`), noindex, no resolver, and it POSTs to
+  // `private, no-store`), never-cached even on a 404 (AECI-1848), noindex, no
+  // resolver, and it POSTs to
   // `/api/notifications/nudges/mute` only on the confirm click. Not linked from nav.
   {
     path: 'notifications/mute',
@@ -637,6 +720,15 @@ export const routes: Routes = [
   {
     path: 'docs',
     loadChildren: () => import('./docs/docs.routes').then((m) => m.DOCS_ROUTES),
+  },
+  // AECI-2237 — the `/legal` index: one row per document, linking its page, with the
+  // version in force and its effective date. Same `/legal/*` cache rules, indexable,
+  // in `sitemap.xml`. `legalSwitched` here is every slug's answer.
+  {
+    path: 'legal',
+    pathMatch: 'full',
+    loadComponent: () => import('./legal/legal-index').then((m) => m.LegalIndexPage),
+    resolve: { legalSwitched: legalSwitchedAllResolver },
   },
   // AECI-237 — Phase 7.2 legal pages. Four counsel-tracked documents
   // (`STAGE_1_SPEC.md` §13/§27) rendered from Markdown (`src/content/legal/`) by

@@ -1,6 +1,7 @@
 /**
- * The twenty-eight cron expressions the API Worker is triggered on, in one place. Since
- * AECI-1638 they drive twenty-nine jobs: `RETENTION_CRON` starts two.
+ * The twenty-nine cron expressions the API Worker is triggered on, in one place. Since
+ * AECI-1870 they drive thirty-one jobs: `RETENTION_CRON` starts two, and so does
+ * `PROTEST_REMINDER_CRON`.
  *
  * They used to live as module-private constants in `scheduled.ts`, which was fine
  * while `scheduled.ts` was the only reader. `GET /api/admin/system` (AECI-580 /
@@ -12,7 +13,7 @@
  *
  * **Every value MUST stay byte-equal to the matching `triggers.crons` entry in
  * `apps/api/wrangler.jsonc`** (staging, demo and production each declare the same
- * twenty-eight, and `cron-schedules.spec.ts` asserts it). `scheduled.ts` `switch`es on
+ * twenty-nine, and `cron-schedules.spec.ts` asserts it). `scheduled.ts` `switch`es on
  * `controller.cron`, so a mismatch silently stops dispatching the job — the
  * failure mode these comments have always warned about.
  *
@@ -65,6 +66,26 @@ import type { ScheduledJob } from '../env';
  * leaves the last good rows in place and the next Monday converges.
  */
 export const ASN_REGISTRY_CRON = '0 2 * * 2';
+
+/**
+ * Weekly D1 query-cost report (AECI-2264, `docs/OBSERVABILITY.md` "D1 query cost").
+ * **Mondays 02:30 UTC** (Cloudflare day-of-week 2 = Monday, see
+ * {@link ASN_REGISTRY_CRON}). It reads the seven whole UTC days before the run's
+ * midnight, so the hour does not change the figures. 02:30 sits clear of the 02:00
+ * `asn-registry` expression. Queue-less, like `waf`: one read-only GraphQL call, and
+ * a missed week shows on the liveness sweep.
+ */
+export const D1_INSIGHTS_CRON = '30 2 * * 2';
+
+/**
+ * Weekly outbound dead-link check (AECI-1060, `STAGE_2_5_SPEC.md` §4). **Tuesdays
+ * 02:45 UTC** (Cloudflare day-of-week 3 = Tuesday, see {@link ASN_REGISTRY_CRON}). The
+ * cron only reads the public URLs and queues them on `LINK_CHECK_QUEUE`; the consumer
+ * checks them (`lib/outbound-links.ts`). 02:45 on Tuesday shares no expression with the
+ * Monday jobs, and the checks finish well before the 04:00 data-quality run reads them.
+ * Production only: other tiers record `skipped` (`LINK_CHECK_ENABLED`).
+ */
+export const LINK_CHECK_CRON = '45 2 * * 3';
 
 /** Daily `metrics_daily` snapshot (AECI-581 / `ADMIN_PANEL_SPEC.md` §7.1). **00:15
  *  UTC**, deliberately the first slot of the day: it captures the prior COMPLETE
@@ -152,8 +173,8 @@ export const SITEMAP_REBUILD_CRON = '7-59/15 * * * *';
  *  **Why its own expression.** Two switch cases can never share one (`scheduled.ts`
  *  switches on the raw `controller.cron`), and minute 11 is clear of the `*` `/15`, `7-59/15` and
  *  minute-0 slots. The account cap is 250 cron triggers on Workers Paid, and this Worker
- *  declares 28 per tier, 84 across its three tiers. Queue-backed on `RECONCILE_QUEUE`,
- *  which already dispatches on `message.job`. A retry is safe: a written row is no
+ *  declares 29 per tier, 87 across its three tiers (counted 2026-12-01, AECI-2065).
+ *  Queue-backed on `RECONCILE_QUEUE`, which already dispatches on `message.job`. A retry is safe: a written row is no
  *  longer due, and an object already in R2 is adopted, never overwritten. */
 export const PLAN_SNAPSHOT_CRON = '11-59/15 * * * *';
 
@@ -285,6 +306,10 @@ export const CLAIM_STALE_CRON = '25 */6 * * *';
  * read over `integration_field_challenges_protest_idx` and a handful of fail-open
  * emails. A missed day costs one day of lead time, and the next run inside the window
  * sends what this one missed.
+ *
+ * AECI-1870: the same tick runs `legal_first_effective_notice`. 12:00 UTC is the moment a
+ * legal version takes effect (`LEGAL_EFFECTIVE_HOUR_UTC`), so the day-of notice queues
+ * within seconds of it. It adds a job but no trigger.
  */
 export const PROTEST_REMINDER_CRON = '0 12 * * *';
 
@@ -445,6 +470,30 @@ export const ACCEPTANCE_EVIDENCE_REMOVAL_CRON = '0 17 * * *';
 export const ACCEPTANCE_CHAIN_CRON = '0 18 * * *';
 
 /**
+ * Weekly search ingest (AECI-820 / `ADMIN_PANEL_SPEC.md` §5.24.10). **Sundays at
+ * 22:00 UTC: `0 22 * * 1`.**
+ *
+ * ⚠️ Cloudflare's day-of-week is 1 = Sunday (see {@link ASN_REGISTRY_CRON}), so `1`
+ * here IS Sunday. Written numerically for the same round-trip reason.
+ *
+ * Why Sunday 22:00. The figures do not depend on the hour: Google finalises a day
+ * two to three days late, so the run's windows end three Pacific days back
+ * whenever it fires. 22:00 UTC is 14:00 or 15:00 in California, well after
+ * Google's Pacific midnight. Nothing reads the keys at a fixed hour after the
+ * run: `/admin/seo` reads them on request. The weekly SEO email the hour was once
+ * chosen for was dropped on 2026-11-24 (AECI-819, `ADMIN_PANEL_SPEC.md` §5.24.9).
+ * The hourly WAF poll also fires at 22:00, under its own expression, so the two
+ * never share a `switch` case.
+ *
+ * Queue-backed on `RECONCILE_QUEUE`, the `sitemap_rebuild` precedent: the consumer
+ * dispatches on `message.job`, so nothing new is provisioned. A retry is safe: every
+ * write is an upsert on `(day, metric)`, and a re-pull writes Google's current
+ * figure. One run is six requests, more only on a retry or a full page
+ * (`lib/search-ingest.ts`), far inside Google's 1,200 a minute.
+ */
+export const SEARCH_INGEST_CRON = '0 22 * * 1';
+
+/**
  * Every cron, in schedule order, keyed by the `AdminCronJob` id. `Record<…>` so
  * adding a member to the shared enum without adding a schedule here is a type
  * error rather than a row that quietly vanishes from the System screen.
@@ -452,6 +501,8 @@ export const ACCEPTANCE_CHAIN_CRON = '0 18 * * *';
 export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   'metrics-snapshot': SNAPSHOT_CRON,
   'asn-registry': ASN_REGISTRY_CRON,
+  'd1-insights': D1_INSIGHTS_CRON,
+  'link-check': LINK_CHECK_CRON,
   'retention-prune': RETENTION_CRON,
   'data-quality': DATA_QUALITY_CRON,
   'analytics-digest': ANALYTICS_CRON,
@@ -481,6 +532,10 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   // AECI-1638: no trigger of its own. The 03:00 `RETENTION_CRON` case enqueues it after
   // the 400-day prune, so it shares that expression (`scheduled.ts`).
   'legal-retention-prune': RETENTION_CRON,
+  'search-ingest': SEARCH_INGEST_CRON,
+  // AECI-1870: no trigger of its own. The 12:00 `PROTEST_REMINDER_CRON` case runs it after
+  // the protest reminder, so it shares that expression (`scheduled.ts`).
+  'legal-first-effective-notice': PROTEST_REMINDER_CRON,
 };
 
 /**
@@ -496,6 +551,8 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
 export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   snapshot: 'metrics-snapshot',
   asn_registry: 'asn-registry',
+  d1_insights: 'd1-insights',
+  link_check: 'link-check',
   retention: 'retention-prune',
   data_quality: 'data-quality',
   analytics: 'analytics-digest',
@@ -523,6 +580,8 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   plan_snapshot: 'plan-snapshot',
   acceptance_chain: 'acceptance-chain',
   legal_retention: 'legal-retention-prune',
+  search_ingest: 'search-ingest',
+  legal_first_effective_notice: 'legal-first-effective-notice',
 };
 
 /** Display/iteration order for the System screen — chronological through the UTC
@@ -532,7 +591,10 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
  *  AECI-1136 but keeps its old slot among the sub-daily jobs, so the screen's
  *  order did not move. The weekly `asn-registry` sits at its 02:00
  *  slot in that same day-ordering rather than in a section of its own; its row
- *  carries the schedule, so "Mondays" is already visible beside it. Matches
+ *  carries the schedule, so "Mondays" is already visible beside it. The weekly
+ *  `link-check` (Tuesdays 02:45) follows the 02:30 `d1-insights` the same way. The weekly
+ *  `search-ingest` (Sundays 22:00) sits after the 18:00 `acceptance-chain` for the
+ *  same reason. Matches
  *  `POST_LAUNCH_MONITORING.md` §1a. */
 export const CRON_JOBS: readonly AdminCronJob[] = [
   'metrics-snapshot',
@@ -540,6 +602,8 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'traffic-classify',
   'stripe-reconcile',
   'asn-registry',
+  'd1-insights',
+  'link-check',
   'retention-prune',
   'legal-retention-prune',
   'data-quality',
@@ -551,6 +615,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'attestation-notify',
   'entitlement-expiry',
   'protest-reply-reminder',
+  'legal-first-effective-notice',
   'gsc-inspect',
   'claim-owner-fallback',
   'request-confirmation-expiry',
@@ -558,6 +623,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'brand-asset-removal',
   'acceptance-evidence-removal',
   'acceptance-chain',
+  'search-ingest',
   'request-reconcile',
   'sitemap-rebuild',
   'plan-snapshot',

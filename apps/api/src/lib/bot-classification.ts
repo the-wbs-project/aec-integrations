@@ -9,8 +9,8 @@
  * unmasks headless scrapers that spoof a browser UA from a datacenter).
  *
  * `classifyTraffic(ua, asn)` returns `{ isBot, botName }`, persisted onto each
- * `page_views` row (`is_bot` / `bot_name`). The digest then reports human-only counts
- * and a "Crawler activity" breakdown grouped by `bot_name`. The raw UA is discarded
+ * `page_views` row (`is_bot` / `bot_name`). The digest reads `bot_name` for its
+ * "Google crawls" row (AECI-2364) and excludes bots from the rest. The raw UA is discarded
  * after hashing, so this MUST run at ingest — historical rows can only be
  * re-classified by ASN alone (`classifyTraffic(null, asn)`, which is what the
  * `scripts/ops/backfill-page-view-bots.sql` one-time backfill mirrors).
@@ -33,7 +33,11 @@ export interface TrafficClass {
 /** Named crawlers, matched against the User-Agent (first hit wins). Ordered by
  *  specificity so a UA carrying several tokens gets the most useful label. */
 const NAMED_BOTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/googlebot|google-inspectiontool|storebot-google|google-extended|apis-google/i, 'Googlebot'],
+  // Before Googlebot (AECI-2061): Search Console's URL Inspection and the Rich Results Test
+  // send this on demand. It is a live test, not a crawl, so the §5.24.4 crawl predicate
+  // (`bot_name = 'Googlebot'`) must not count it.
+  [/google-inspectiontool/i, 'Google-InspectionTool'],
+  [/googlebot|storebot-google|google-extended|apis-google/i, 'Googlebot'],
   [/bingbot|bingpreview|adidxbot|msnbot/i, 'Bingbot'],
   [/applebot/i, 'Applebot'],
   [/duckduckbot|duckduckgo/i, 'DuckDuckBot'],

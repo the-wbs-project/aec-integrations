@@ -2,7 +2,7 @@
 
 **Audience:** LLMs writing or updating unit tests for this repository.
 **Scope:** Branch-scoped only. Test only what changed.
-**Companion documents:** `TESTING_STRATEGY.md` (tooling, coverage, philosophy), `STAGE_1_SPEC.md` (what the code is supposed to do), `API_CONTRACTS.md` (schema contracts), `CLAUDE.md` (stack constraints).
+**Companion documents:** `TESTING_STRATEGY.md` (tooling, coverage, philosophy), `STAGE_1_SPEC.md` (what the code is supposed to do), `API_CONTRACTS.md` (schema contracts), `AGENTS.md` (stack constraints).
 
 ---
 
@@ -95,7 +95,7 @@ it('rejects body under 50 chars', () => {
 
 Angular component specs run under the `@angular/build:unit-test` builder with the Vitest runner (Angular 21 native). The wiring lives in:
 
-- `apps/web/angular.json` — `test` architect target pointing at `tsconfig.component-spec.json` with `include: ["src/**/*.component.spec.ts"]` and **`isolate: true`**. The builder defaults `isolate` to `false` (the Karma/Jasmine-style shared environment), which runs every spec in one jsdom — so a spec that mutates a global (`window.history`/`location`, `document.referrer`) can pollute another file and cause cross-file CI flakes. We override it to `true` so each spec file gets a fresh environment (this restores plain Vitest's default). Prefer mocking the indirection that reads a global over mutating the global directly regardless (see `waitlist-welcome.component.spec.ts`).
+- `apps/web/angular.json` — `test` architect target pointing at `tsconfig.component-spec.json` with `include: ["src/**/*.component.spec.ts"]` and **`isolate: true`**. The builder defaults `isolate` to `false` (the Karma/Jasmine-style shared environment), which runs every spec in one jsdom — so a spec that mutates a global (`window.history`/`location`, `document.referrer`) can pollute another file and cause cross-file CI flakes. We override it to `true` so each spec file gets a fresh environment (this restores plain Vitest's default). Prefer mocking the indirection that reads a global over mutating the global directly regardless (see `waitlist-welcome.component.spec.ts`). Its `runnerConfig` is `vitest.component.config.ts`, which raises the per-test timeout to 15 s for this lane only (`TESTING_STRATEGY.md` §4.3b, AECI-2138).
 - `apps/web/tsconfig.component-spec.json` — dedicated tsconfig so only Angular specs are compiled (the wider `tsconfig.spec.json` also includes server vitest specs which would fail Angular's strict compile)
 - `apps/web/package.json` — `test:component` script runs `ng test`; `test:unit` runs server vitest first, then `test:component`
 
@@ -109,6 +109,8 @@ Bare `TestBed` from `@angular/core/testing` is the default; reach for `@testing-
 
 For pure structural shells with named slots (e.g. the layout components in `apps/web/src/app/layouts/`), define a tiny inline host component that projects test markers and assert on what reaches the DOM. Example: `apps/web/src/app/layouts/detail-layout.component.spec.ts`.
 
+A spec that renders an `@defer (on viewport)` block must stub `IntersectionObserver` with `vi.stubGlobal` and undo it with `vi.unstubAllGlobals()` in `afterEach`. jsdom has no `IntersectionObserver`, and Angular's viewport trigger builds one without checking. The error is caught and logged, so the test still passes, but the log fills with a `ReferenceError`. A no-op observer never fires, so the deferred content stays unrendered. Example: `on-page-ordering-firewall.component.spec.ts` (AECI-2067). A case that mounts a heavy component many times declares its own `{ timeout }` rather than relying on the 5 s default, because the full suite runs it slower than it runs alone.
+
 Cover:
 
 - Conditional rendering: render with each set of inputs, assert the right thing is on screen
@@ -120,7 +122,7 @@ Prefer semantic queries (`querySelector('main[aria-label]')`, `getByRole` if `@t
 
 Do NOT test:
 - Pure rendering with no logic (the framework does this)
-- Tailwind class application (visual regression handles this)
+- Tailwind class application (review the rendered page instead. No visual-regression tool runs, `TESTING_STRATEGY.md` §9)
 - Spartan UI internals (the library is already tested)
 
 ### Cloudflare Worker code
@@ -135,6 +137,7 @@ Use Miniflare for integration tests. For pure handler logic, extract and test as
 - Cache headers: assert exact `Cache-Control` and `Cache-Tag` for each route class; assert non-cacheable responses are `private, no-store`
 - Gateway normalization: assert `cacheKeyFor()` strips tracking noise, retains only content-affecting parameters, canonicalizes order, and is passed to `ctx.exports.Renderer.fetch()` as `cf.cacheKey` — **and that the rest of `request.cf` is still there beside it.** A supplied `cf` replaces `request.cf` on the loopback, so a test that asserts only the key passes while six `page_views` columns go NULL on every arrival; that is exactly what AECI-868 was. Assert the whole merged object, for GET and for HEAD (`CACHE_STRATEGY.md` §4a.1)
 - Native cache boundaries: do not mock `caches.default`; front-of-Worker HIT/MISS is deployed-only
+- `Temporal` (AECI-2336): the API Worker turns it on with the `temporal` compatibility flag, and `apps/api/src/lib/business-days.ts` uses it. The API unit lane runs in Node. Node 24 keeps `Temporal` behind `--harmony-temporal`, so `apps/api/vitest.config.ts` passes that flag to its `forks` workers when the running Node lacks it. Node 22 has no usable `Temporal`, so `engines` in the root and `apps/web` `package.json` require Node 24 or later (`.nvmrc`). Do not add a polyfill. Do not use `Temporal` in `apps/web` or `packages/shared`: they also run in browsers.
 
 ### Async operations
 
@@ -154,7 +157,7 @@ Don't mock the Drizzle client deeply. Mock the specific call you're hitting (`db
 
 **Two reads that pass on better-sqlite3 and break in a real D1 batch (AECI-1506).** The harness's `batch` shim refuses both, so a spec fails where production would. (1) A relational `findFirst` that matches nothing throws inside drizzle 0.45's D1 batch mapper, and the shim throws on that miss too (AECI-1507). Batch `findMany({ limit: 1 })` and take `[0]`. (2) D1's batch path rebuilds each row from its column names, so two output columns with the same name collapse and every later field shifts. The shim rejects a batched statement with a duplicate column name. Alias one with `sql\`…\`.as('name')`. Relational `db.query.*` reads batch fine otherwise. The shim runs them through `.sync()`, which returns the same mapped rows D1 does.
 
-**A spec file must let the event loop turn at least once a minute (AECI-1916).** The harness is synchronous, and a route spec over it settles in microtasks alone. A file that never yields cannot read the main process's reply to vitest's `onTaskUpdate` RPC. Past birpc's fixed 60 s timeout the run exits 1 with `Timeout calling "onTaskUpdate"`, though every test passed. `makeTestDb()` now yields one macrotask with the real `setImmediate` before it opens a database, so a spec that builds its DB per test is covered. A long spec that does not use the harness and never awaits real I/O needs its own `await new Promise((r) => setImmediate(r))` between tests. Do not raise the RPC timeout instead. `makeTestDb()` also opens a copy of a migrated image built once per spec file, rather than replaying every migration per test. Connection pragmas are set again on each open. A spec that needs a pragma must set it on `t.raw` itself.
+**A spec file must let the event loop turn at least once a minute (AECI-1916).** The harness is synchronous, and a route spec over it settles in microtasks alone. A file that never yields cannot read the main process's reply to vitest's `onTaskUpdate` RPC. Past birpc's fixed 60 s timeout the run exits 1 with `Timeout calling "onTaskUpdate"`, though every test passed. `makeTestDb()` now yields one macrotask with the real `setImmediate` before it opens a database, so a spec that builds its DB per test is covered. A long spec that does not use the harness and never awaits real I/O needs its own `await new Promise((r) => setImmediate(r))` between tests. Do not raise the RPC timeout instead. `makeTestDb()` also opens a copy of a migrated image built once per spec file, rather than replaying every migration per test. Connection pragmas are set again on each open. A spec that needs a pragma must set it on `t.raw` itself. `apps/datatool`'s `makeShimDb()` follows the same two rules: it is async, yields once, and opens a copy of a migrated image built once per spec file.
 
 ### Workflow state machines
 
@@ -197,7 +200,7 @@ Changes to the SSR consumer or `/admin/purge` must also assert the native bounda
 - Configuration files (`.config.ts`)
 - Type-only files (`.d.ts`, `types.ts`)
 - Generated migration SQL (drizzle-kit output under `apps/api/migrations/`)
-- Tailwind class names — visual regression tests cover styling
+- Tailwind class names. Styling is checked on the rendered page, not in unit tests (`TESTING_STRATEGY.md` §9)
 - Spartan UI component internals
 - Framework behavior (Angular's change detection, Vitest itself, Zod's parser)
 - Trivial getters/setters with no logic
@@ -225,7 +228,9 @@ Changes to the SSR consumer or `/admin/purge` must also assert the native bounda
 
 **A unit test makes zero real outbound requests — including the ones you didn't write.** Mocking the obvious boundary module isn't enough when the code under test reaches the network through a *second* helper. `scheduled.spec.ts` mocked `lib/algolia-drift` but not `lib/algolia-orphans`, so every drift-cron dispatch quietly `fetch`ed `https://APP-dsn.algolia.net/…` with the fake app id. On a dev machine that's a fast NXDOMAIN; on a CI runner one dropped DNS packet costs a 5s resolver retry and the test blew Vitest's 5000ms timeout — a red `main` from an unrelated merge (deploy run 31933190326). Trace every network-touching import of the module under test, not just the one the test is about, and stub the ones the test doesn't assert on (their own specs cover them).
 
-To find these, run the suite with a temporary `setupFiles` that wraps `globalThis.fetch` and logs each URL. Anything it prints is either a boundary you forgot to mock or a test that belongs in the integration lane.
+**The API unit lane enforces this (AECI-2073).** `apps/api/vitest.config.ts` loads `src/test/setup-network-guard.ts` before every spec. It replaces `globalThis.fetch` with a guard. A `fetch` to any host other than this machine (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`, `*.localhost`) rejects with an error naming the host. The test then fails in `afterEach` with the same host, even if the code under test caught the error and carried on. Fix it by stubbing the boundary: `vi.mock` the module that calls out, pass a fake `fetchImpl`, or `vi.spyOn(globalThis, 'fetch').mockResolvedValue(...)`. A spy with no implementation calls through to the guard, so it is blocked too. The opt-out is `allowRealNetworkForThisTest()` from `src/test/network-guard.ts`, which lasts until the test ends. No spec uses it. A test that needs a real third party belongs in the integration lane instead.
+
+The guard covers `fetch` only. Other lanes (`apps/web`, `packages/shared`) have no guard yet, so for them, run the suite with a temporary `setupFiles` that wraps `globalThis.fetch` and logs each URL. Anything it prints is either a boundary you forgot to mock or a test that belongs in the integration lane.
 
 ---
 

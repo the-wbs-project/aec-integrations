@@ -628,6 +628,35 @@ describe('GET /api/admin/vendors/:id/integrations', () => {
     expect((res.body.data as { id: string }[]).map((r) => r.id)).toEqual([I_CREATED, I_MAIN]);
   });
 
+  it("scope=hideable adds every live row touching the vendor's products, held or not (AECI-2315)", async () => {
+    // VENDOR_A owns no row, but P_SOURCE is its product, so all three rows touch it.
+    // A retired AECi-held row is not live, so the value hide has nothing to mask on it.
+    await t.db
+      .update(integrations)
+      .set({ retiredAt: CLAIMED_AT })
+      .where(eq(integrations.id, I_CURATED));
+    const held = await call(ADMIN, `/api/admin/vendors/${VENDOR_A}/integrations`, 'GET');
+    expect(held.body.total).toBe(0);
+    const res = await call(
+      ADMIN,
+      `/api/admin/vendors/${VENDOR_A}/integrations?scope=hideable&perPage=100`,
+      'GET',
+    );
+    expect(res.status).toBe(200);
+    expect(() => AdminVendorIntegrationsResponseSchema.parse(res.body)).not.toThrow();
+    expect((res.body.data as { id: string }[]).map((r) => r.id)).toEqual([I_CREATED, I_MAIN]);
+    // VENDOR_B's own held rows still come back once each, with its AECi-held row restored.
+    await t.db.update(integrations).set({ retiredAt: null }).where(eq(integrations.id, I_CURATED));
+    const b = await call(
+      ADMIN,
+      `/api/admin/vendors/${VENDOR_B}/integrations?scope=hideable&perPage=100`,
+      'GET',
+    );
+    const ids = (b.body.data as { id: string }[]).map((r) => r.id);
+    expect(ids).toEqual([I_CREATED, I_CURATED, I_MAIN]);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it('404s an unknown vendor', async () => {
     expect((await call(ADMIN, `/api/admin/vendors/${uuid(98)}/integrations`, 'GET')).status).toBe(
       404,

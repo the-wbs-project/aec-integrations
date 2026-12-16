@@ -19,6 +19,22 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  AdminMoveIntegrationRequest,
+  AdminMoveIntegrationResponse,
+  IntegrationMoveCheckResponse,
+  ListDataObjectsResponse,
+  AdminCorrectFlowInput,
+  AdminFlowCorrectionResponse,
+  AdminFlowCorrectionsResponse,
+  AdminFlowsResponse,
+  AdminDeliveredPairsResponse,
+  AdminSetIntegrationOwnerBody,
+  AdminSetIntegrationOwnerResponse,
+  AdminSetConnectorKindInput,
+  AdminSetConnectorKindResponse,
+  AdminSetSyncFactsInput,
+  AdminSetSyncFactsResponse,
+  ConnectorKind,
   AdminVendorIntegrationsQuery,
   AdminVendorIntegrationsResponse,
   AdminVendorAuditQuery,
@@ -133,6 +149,42 @@ export class AdminVendorsApi {
   }
 
   /**
+   * `GET /api/admin/integrations/:id/move-check` (AECI-2452): the status check of a
+   * proposed move, with AECi as the caller. A read: it writes nothing.
+   */
+  checkIntegrationMove(
+    integrationId: string,
+    fromProductId: string,
+    toProductId: string,
+  ): Promise<IntegrationMoveCheckResponse> {
+    const params = new HttpParams()
+      .set('from_product_id', fromProductId)
+      .set('to_product_id', toProductId);
+    return firstValueFrom(
+      this.http.get<IntegrationMoveCheckResponse>(
+        `/api/admin/integrations/${encodeURIComponent(integrationId)}/move-check`,
+        { params },
+      ),
+    );
+  }
+
+  /**
+   * `POST /api/admin/integrations/:id/move` (AECI-2452): AECi moves one side of the row
+   * to another product. The reason is shown to the owner. The internal note is not.
+   */
+  moveIntegration(
+    integrationId: string,
+    body: AdminMoveIntegrationRequest,
+  ): Promise<AdminMoveIntegrationResponse> {
+    return firstValueFrom(
+      this.http.post<AdminMoveIntegrationResponse>(
+        `/api/admin/integrations/${encodeURIComponent(integrationId)}/move`,
+        body,
+      ),
+    );
+  }
+
+  /**
    * `GET /api/admin/vendors/:id/field-overrides` (AECI-1237): the active AECi field
    * locks on the vendor, its products and the integrations it owns.
    */
@@ -140,6 +192,68 @@ export class AdminVendorsApi {
     return firstValueFrom(
       this.http.get<AdminFieldOverridesResponse>(
         `/api/admin/vendors/${encodeURIComponent(vendorId)}/field-overrides`,
+      ),
+    );
+  }
+
+  /**
+   * `GET /api/admin/products/:id/delivered-pairs` (AECI-2045): every pair a connector
+   * product delivers, in both tables, live and retired, with owner and claim state. No
+   * catalogue row needed.
+   */
+  getDeliveredPairs(productId: string): Promise<AdminDeliveredPairsResponse> {
+    return firstValueFrom(
+      this.http.get<AdminDeliveredPairsResponse>(
+        `/api/admin/products/${encodeURIComponent(productId)}/delivered-pairs`,
+      ),
+    );
+  }
+
+  /**
+   * `PUT /api/admin/integrations/:id/owner` (AECI-2045): set or change the owner of a
+   * connector-delivered pair, in either table, with a required reason.
+   */
+  setIntegrationOwner(
+    integrationId: string,
+    body: AdminSetIntegrationOwnerBody,
+  ): Promise<AdminSetIntegrationOwnerResponse> {
+    return firstValueFrom(
+      this.http.put<AdminSetIntegrationOwnerResponse>(
+        `/api/admin/integrations/${encodeURIComponent(integrationId)}/owner`,
+        body,
+      ),
+    );
+  }
+
+  /**
+   * `PATCH /api/admin/products/:id/connector-kind` (AECI-2036): set or clear a connector
+   * product's kind. The endpoint refuses an `application` product with 409.
+   */
+  setConnectorKind(
+    productId: string,
+    connectorKind: ConnectorKind | null,
+  ): Promise<AdminSetConnectorKindResponse> {
+    const body: AdminSetConnectorKindInput = { connector_kind: connectorKind };
+    return firstValueFrom(
+      this.http.patch<AdminSetConnectorKindResponse>(
+        `/api/admin/products/${encodeURIComponent(productId)}/connector-kind`,
+        body,
+      ),
+    );
+  }
+
+  /**
+   * `PATCH /api/admin/products/:id/sync-facts` (AECI-2046): set or clear a Sync
+   * Service's three curated facts. The endpoint refuses any other product with 409.
+   */
+  setSyncFacts(
+    productId: string,
+    facts: AdminSetSyncFactsInput,
+  ): Promise<AdminSetSyncFactsResponse> {
+    return firstValueFrom(
+      this.http.patch<AdminSetSyncFactsResponse>(
+        `/api/admin/products/${encodeURIComponent(productId)}/sync-facts`,
+        facts,
       ),
     );
   }
@@ -165,6 +279,12 @@ export class AdminVendorsApi {
     return firstValueFrom(this.http.get<TaxonomyResponse>('/api/taxonomy'));
   }
 
+  /** `GET /api/admin/data-objects` (AECI-2353): the closed `data_object` vocabulary. The
+   *  data list correction lists its terms from it and the lock list names a locked list. */
+  getDataObjects(): Promise<ListDataObjectsResponse> {
+    return firstValueFrom(this.http.get<ListDataObjectsResponse>('/api/admin/data-objects'));
+  }
+
   /** `POST /api/admin/field-overrides/:id/lift` (AECI-1237). Same reason rule. */
   liftFieldOverride(
     overrideId: string,
@@ -175,6 +295,52 @@ export class AdminVendorsApi {
       this.http.post<AdminFieldOverrideResponse>(
         `/api/admin/field-overrides/${encodeURIComponent(overrideId)}/lift`,
         overrideReasonBody(reason, internalNote),
+      ),
+    );
+  }
+
+  /**
+   * `GET /api/admin/vendors/:id/flow-corrections` (AECI-2139): the live corrections of
+   * one data flow on the Sync Service rows this vendor owns.
+   */
+  listFlowCorrections(vendorId: string): Promise<AdminFlowCorrectionsResponse> {
+    return firstValueFrom(
+      this.http.get<AdminFlowCorrectionsResponse>(
+        `/api/admin/vendors/${encodeURIComponent(vendorId)}/flow-corrections`,
+      ),
+    );
+  }
+
+  /** `GET /api/admin/flows?integrationId=…|pairId=…` (AECI-2139): one row's flows. */
+  listFlows(anchor: 'integration' | 'evidenced_pair', id: string): Promise<AdminFlowsResponse> {
+    return firstValueFrom(
+      this.http.get<AdminFlowsResponse>('/api/admin/flows', {
+        params: anchor === 'integration' ? { integrationId: id } : { pairId: id },
+      }),
+    );
+  }
+
+  /** `POST /api/admin/flows/:claimId/correction` (AECI-2139). A blank note is dropped. */
+  correctFlow(claimId: string, input: AdminCorrectFlowInput): Promise<AdminFlowCorrectionResponse> {
+    return firstValueFrom(
+      this.http.post<AdminFlowCorrectionResponse>(
+        `/api/admin/flows/${encodeURIComponent(claimId)}/correction`,
+        {
+          action: input.action,
+          ...(input.direction ? { direction: input.direction } : {}),
+          sourceUrl: input.sourceUrl,
+          ...overrideReasonBody(input.reason, input.internalNote ?? ''),
+        },
+      ),
+    );
+  }
+
+  /** `POST /api/admin/flow-corrections/:id/lift` (AECI-2139). */
+  liftFlowCorrection(id: string, reason: string): Promise<AdminFlowCorrectionResponse> {
+    return firstValueFrom(
+      this.http.post<AdminFlowCorrectionResponse>(
+        `/api/admin/flow-corrections/${encodeURIComponent(id)}/lift`,
+        { reason },
       ),
     );
   }

@@ -9,7 +9,7 @@
  * `requireAuth()` authenticates them — no token is threaded by hand. Only ever
  * called from user actions / `afterNextRender`, never during SSR render.
  */
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
@@ -23,6 +23,10 @@ import type {
   CategoriesListResponse,
   DeleteAccountResponse,
   LinkRef,
+  MyStackResponse,
+  ProductsListResponse,
+  StackExportFormat,
+  StackMatchesResponse,
   SubmitReviewUpdateInput,
   SubmitReviewUpdateResponse,
   UpdateAccountInput,
@@ -98,6 +102,118 @@ export class AccountApi {
         input,
       ),
     );
+  }
+
+  // ─── My stack (AECI-2218, `docs/MY_STACK_SPEC.md`, `API_CONTRACTS.md` §6.8a) ───
+  //
+  // Every route is under `requireAuth()` and reads the owner from the session, so no
+  // profile id is ever sent. Every write answers with the whole list. A `404` on any
+  // of them means the release switch `MY_STACK_ENABLED` is off, so callers hide the
+  // feature (`MyStackStore`).
+
+  /** The caller's whole list, groups and settings. */
+  getStack(): Promise<MyStackResponse> {
+    return firstValueFrom(this.http.get<MyStackResponse>('/api/account/stack'));
+  }
+
+  /** Save a product, into a group or into "no group" (`groupId` null). */
+  addStackItem(productId: string, groupId: string | null = null): Promise<MyStackResponse> {
+    return firstValueFrom(
+      this.http.post<MyStackResponse>('/api/account/stack/items', {
+        product_id: productId,
+        group_id: groupId,
+      }),
+    );
+  }
+
+  /** Move a saved item to another group, or to "no group" (`groupId` null). */
+  moveStackItem(itemId: string, groupId: string | null): Promise<MyStackResponse> {
+    return firstValueFrom(
+      this.http.patch<MyStackResponse>(`/api/account/stack/items/${encodeURIComponent(itemId)}`, {
+        group_id: groupId,
+      }),
+    );
+  }
+
+  /** Remove one saved item. */
+  removeStackItem(itemId: string): Promise<MyStackResponse> {
+    return firstValueFrom(
+      this.http.delete<MyStackResponse>(`/api/account/stack/items/${encodeURIComponent(itemId)}`),
+    );
+  }
+
+  /** Add a group at the end. */
+  createStackGroup(label: string): Promise<MyStackResponse> {
+    return firstValueFrom(this.http.post<MyStackResponse>('/api/account/stack/groups', { label }));
+  }
+
+  /** Rename a group. */
+  renameStackGroup(groupId: string, label: string): Promise<MyStackResponse> {
+    return firstValueFrom(
+      this.http.patch<MyStackResponse>(`/api/account/stack/groups/${encodeURIComponent(groupId)}`, {
+        label,
+      }),
+    );
+  }
+
+  /** Delete a group. Its products move to "no group". */
+  deleteStackGroup(groupId: string): Promise<MyStackResponse> {
+    return firstValueFrom(
+      this.http.delete<MyStackResponse>(`/api/account/stack/groups/${encodeURIComponent(groupId)}`),
+    );
+  }
+
+  /** Put the groups in a new order. `groupIds` holds each of the caller's groups once. */
+  reorderStackGroups(groupIds: readonly string[]): Promise<MyStackResponse> {
+    return firstValueFrom(
+      this.http.put<MyStackResponse>('/api/account/stack/groups/order', { group_ids: groupIds }),
+    );
+  }
+
+  /** Delete the whole list: every item and group. */
+  deleteStack(): Promise<MyStackResponse> {
+    return firstValueFrom(this.http.delete<MyStackResponse>('/api/account/stack'));
+  }
+
+  /** Record that the first-save notice was shown (§6). A later call writes nothing. */
+  markStackNoticeSeen(): Promise<MyStackResponse> {
+    return firstValueFrom(this.http.post<MyStackResponse>('/api/account/stack/notice-seen', {}));
+  }
+
+  /** The "Leave my stack out of vendor totals" switch (§6). */
+  updateStackSettings(excludedFromTotals: boolean): Promise<MyStackResponse> {
+    return firstValueFrom(
+      this.http.patch<MyStackResponse>('/api/account/stack/settings', {
+        excluded_from_totals: excludedFromTotals,
+      }),
+    );
+  }
+
+  /** For each product id, the stack products it integrates with (§13, AECI-2217). The
+   *  stack page asks about its own products for "Works with N others" (AECI-2507). At
+   *  most `STACK_MATCHES_MAX_IDS` ids per call. */
+  getStackMatches(productIds: readonly string[]): Promise<StackMatchesResponse> {
+    const params = new HttpParams().set('product_ids', productIds.join(','));
+    return firstValueFrom(
+      this.http.get<StackMatchesResponse>('/api/account/stack/matches', { params }),
+    );
+  }
+
+  /** The same-origin URL behind "Download my stack". A plain link: the API answers
+   *  with `Content-Disposition: attachment`, so the browser saves the file. */
+  stackExportUrl(format: StackExportFormat): string {
+    return `/api/account/stack/export?format=${format}`;
+  }
+
+  /** Catalog products by name, for the My stack add box. The public `GET /api/products`
+   *  with `sort=name_prefix` (AECI-2501): names that start with the text first, then names
+   *  that contain it, each A to Z. The portal's pickers keep `sort=name`. */
+  searchProducts(query: string, perPage = 8): Promise<ProductsListResponse> {
+    const params = new HttpParams()
+      .set('search', query)
+      .set('perPage', String(perPage))
+      .set('sort', 'name_prefix');
+    return firstValueFrom(this.http.get<ProductsListResponse>('/api/products', { params }));
   }
 
   /** In-flight `findMyReviewForProduct` probes, keyed by product id, so the two

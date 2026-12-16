@@ -36,6 +36,7 @@ import {
   productVendors,
   products,
   profiles,
+  syncServicePairContests,
   taxonomyDataObjects,
   vendorSeatInvites,
   vendors,
@@ -59,6 +60,7 @@ import type { resolveClaimantIdentity } from '../lib/claimant-identity';
 import { runPromoteIngest, type PromoteRunCtx } from './promote';
 import { logBatchToPosthog, logToPosthog } from '../posthog';
 import { planSeatGrantReturn, planVendorHandback } from '../lib/vendor-handback';
+import { CLEAN_LOGINS_FOR_TEST } from '../lib/grantable-account.testing';
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -222,7 +224,10 @@ function adminApp(): App {
   });
   app.delete('/api/admin/vendors/:id/seats/:userId', createAdminRevokeSeatHandler(t.factory));
   app.post('/api/admin/vendors/:id/return-to-aeci', createReturnRecordsHandler(t.factory));
-  app.patch('/api/admin/reviewers/:id', createBanReviewerHandler(t.factory));
+  app.patch(
+    '/api/admin/reviewers/:id',
+    createBanReviewerHandler(t.factory, undefined, CLEAN_LOGINS_FOR_TEST),
+  );
   app.post(
     '/api/admin/vendors/:id/suspension/terminate',
     createTerminateVendorHandler(
@@ -234,12 +239,16 @@ function adminApp(): App {
   );
   app.post(
     '/api/admin/vendors/:id/seats',
-    createProvisionSeatHandler(t.factory, (async () => ({
-      outcome: 'linked',
-      userId: SEAT_B,
-      email: 'new-seat@bentley.example',
-      profile: null,
-    })) as unknown as typeof resolveClaimantIdentity),
+    createProvisionSeatHandler(
+      t.factory,
+      (async () => ({
+        outcome: 'linked',
+        userId: SEAT_B,
+        email: 'new-seat@bentley.example',
+        profile: null,
+      })) as unknown as typeof resolveClaimantIdentity,
+      CLEAN_LOGINS_FOR_TEST,
+    ),
   );
   return app;
 }
@@ -551,6 +560,36 @@ describe('returning the records to AECi hands them back (AECI-1415)', () => {
     const row = await contest();
     expect(row.routedTo).toBe('aeci');
     expect(row.ownerSeatLapsedAt).toBeNull();
+  });
+
+  it('moves an open data flow report the owner held to AECi, with its audit row (AECI-2558)', async () => {
+    const REPORT = u(51);
+    await t.db.insert(syncServicePairContests).values({
+      id: REPORT,
+      kind: 'data_flow',
+      integrationId: I_ATTESTED,
+      claimId: CLAIM,
+      currentDirection: 'a_to_b',
+      reason: 'We do not send RFIs.',
+      submitterVendorId: OTHER,
+      routedTo: 'owner',
+      ownerVendorId: VENDOR,
+    });
+    await handBack();
+    const row = (await t.db.query.syncServicePairContests.findFirst({
+      where: eq(syncServicePairContests.id, REPORT),
+    }))!;
+    expect(row).toMatchObject({ status: 'open', routedTo: 'aeci', ownerVendorId: VENDOR });
+    const audit = (await t.db.select().from(auditLog)).filter(
+      (r) => r.action === 'integration.pair_contest.rerouted',
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.entityId).toBe(REPORT);
+    expect(audit[0]!.vendorId).toBe(VENDOR);
+    expect(audit[0]!.metadata).toMatchObject({
+      reason: 'records-returned-to-aeci',
+      integrationId: I_ATTESTED,
+    });
   });
 
   it('writes every row in ONE return batch, with the reason on the return row', async () => {
@@ -1364,7 +1403,9 @@ describe('each seat write forwards its audit rows and transitions in ONE request
     expect(logBatchToPosthog).toHaveBeenCalledTimes(1);
     // AECI-1618 adds the claim end.
     expect(batchedMessages().filter((m) => m.startsWith('audit '))).toHaveLength(3);
-    expect(batchedMessages().filter((m) => m.startsWith('workflow '))).toHaveLength(0);
+    // The seeded contest has no workflow link, so the re-route re-creates its instance
+    // and records the transition (AECI-1913, `lib/workflow-restore.ts`).
+    expect(batchedMessages().filter((m) => m.startsWith('workflow '))).toHaveLength(1);
     expect(auditForwardsPerRow()).toEqual([]);
   });
 
@@ -1523,6 +1564,8 @@ describe('the return to AECi clears the edit stamps (AECI-1614)', () => {
       usefulnessEditedAt: STAMP,
       usefulnessSource: 'vendor',
       managedEditedAt: STAMP,
+      dataObjectsEditedAt: STAMP,
+      dataObjectsSource: 'vendor',
     });
   }
 
@@ -1534,8 +1577,17 @@ describe('the return to AECi clears the edit stamps (AECI-1614)', () => {
       profileEditedAt: null,
       managedEditedAt: null,
       usefulnessEditedAt: STAMP,
+      dataObjectsEditedAt: STAMP,
     });
     expect((await integration(I_OWNED)).vendorEditedAt).toBeNull();
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.4): the data list's stamp follows the same rule.
+  it('clears the data list stamp when no source fences it from promote', async () => {
+    await stampEverything();
+    await t.db.update(products).set({ dataObjectsSource: null });
+    await handBack();
+    expect((await product(P_MINE)).dataObjectsEditedAt).toBeNull();
   });
 
   it('clears the usefulness stamp when no source fences it from promote', async () => {

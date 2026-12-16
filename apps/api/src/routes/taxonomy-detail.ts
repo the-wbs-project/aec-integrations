@@ -6,13 +6,20 @@
  *   | /api/trades/:slug
  *
  * The four handlers differ only by facet, so this factory parameterises on
- * `resource` (called 4× from `index.ts`). Each loads the term (+ its product
- * count via `extras`) and the linked promoted products via the relational `with`.
- * Visibility filtering of the embedded products is added in Phase 3 (AECI-254).
+ * `resource` (called 4× from `index.ts`). Each loads the term row with its stored
+ * `product_count` and `integration_count` (AECI-2257), and nothing else.
+ *
+ * **No product list (AECI-2334).** The detail used to embed every product carrying
+ * the term, unbounded: 307 rows for the Construction phase, read from D1 and
+ * serialized into the browse page's TransferState on every SSR render. The browse
+ * page has drawn its grid from `GET /api/products?{kind}_slug=` since AECI-1508 and
+ * tagged only that page since AECI-2056, so nothing read the list. A caller that
+ * needs a term's products pages them from `/api/products`, which applies the same
+ * hidden-listing rule (AECI-1238).
  *
  * `trade` (§5.5a / AECI-541) resolves like its siblings and is **not**
  * publication-gated: a term below `TRADE_PUBLISH_MIN_PRODUCTS` still returns 200
- * with its real (possibly empty) product list, so crossing the floor later needs
+ * with its real (possibly zero) `product_count`, so crossing the floor later needs
  * no redirect. The `noindex` decision belongs to the rendering surface.
  */
 
@@ -21,10 +28,6 @@ import type { Context } from 'hono';
 
 import { getDb } from '../db/client';
 import {
-  productAudiences,
-  productCategories,
-  productPhases,
-  productTrades,
   taxonomyAudiences,
   taxonomyCategories,
   taxonomyPhases,
@@ -37,15 +40,11 @@ import {
   audienceTermConfig,
   categoryTermConfig,
   phaseTermConfig,
-  productListConfig,
-  toProductListItem,
   toTaxonomyTermWithCount,
   tradeTermConfig,
-  type RawProductListRow,
   type RawTaxonomyTermRow,
 } from '../lib/drizzle-helpers';
-import { reportMissingVendors, validateResponseInDev, type DbFactory } from '../lib/handler-utils';
-import { noHiddenEndpointOn } from '../lib/listing-visibility';
+import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 
 /** Taxonomy resources that expose a detail endpoint. */
 type TaxonomyResource = 'category' | 'audience' | 'phase' | 'trade';
@@ -71,91 +70,38 @@ export function createTaxonomyDetailHandler(
 
     const { db } = dbFor(c.env);
     let row: RawTaxonomyTermRow | undefined;
-    let products: RawProductListRow[] = [];
 
+    // The term row only (AECI-2334): one read by the unique slug, whatever the term's size.
     switch (config.resource) {
-      case 'category': {
-        const r = await db.query.taxonomyCategories.findFirst({
+      case 'category':
+        row = await db.query.taxonomyCategories.findFirst({
           ...categoryTermConfig,
-          with: {
-            productCategories: {
-              // AECI-1238: a hidden product is not listed on a term page.
-              where: noHiddenEndpointOn([productCategories.productId]),
-              with: { product: productListConfig },
-            },
-          },
           where: eq(taxonomyCategories.slug, slug),
         });
-        if (r) {
-          row = r;
-          products = r.productCategories.map((x) => x.product);
-        }
         break;
-      }
-      case 'audience': {
-        const r = await db.query.taxonomyAudiences.findFirst({
+      case 'audience':
+        row = await db.query.taxonomyAudiences.findFirst({
           ...audienceTermConfig,
-          with: {
-            productAudiences: {
-              // AECI-1238: a hidden product is not listed on a term page.
-              where: noHiddenEndpointOn([productAudiences.productId]),
-              with: { product: productListConfig },
-            },
-          },
           where: eq(taxonomyAudiences.slug, slug),
         });
-        if (r) {
-          row = r;
-          products = r.productAudiences.map((x) => x.product);
-        }
         break;
-      }
-      case 'phase': {
-        const r = await db.query.taxonomyPhases.findFirst({
+      case 'phase':
+        row = await db.query.taxonomyPhases.findFirst({
           ...phaseTermConfig,
-          with: {
-            productPhases: {
-              // AECI-1238: a hidden product is not listed on a term page.
-              where: noHiddenEndpointOn([productPhases.productId]),
-              with: { product: productListConfig },
-            },
-          },
           where: eq(taxonomyPhases.slug, slug),
         });
-        if (r) {
-          row = r;
-          products = r.productPhases.map((x) => x.product);
-        }
         break;
-      }
-      case 'trade': {
-        const r = await db.query.taxonomyTrades.findFirst({
+      case 'trade':
+        row = await db.query.taxonomyTrades.findFirst({
           ...tradeTermConfig,
-          with: {
-            productTrades: {
-              // AECI-1238: a hidden product is not listed on a term page.
-              where: noHiddenEndpointOn([productTrades.productId]),
-              with: { product: productListConfig },
-            },
-          },
           where: eq(taxonomyTrades.slug, slug),
         });
-        if (r) {
-          row = r;
-          products = r.productTrades.map((x) => x.product);
-        }
         break;
-      }
     }
 
     if (!row) throw notFoundError(config.resource, { slug });
 
-    const body = {
-      ...toTaxonomyTermWithCount(row),
-      products: products.map(toProductListItem),
-    };
-
-    reportMissingVendors(c, body.products);
+    const body = toTaxonomyTermWithCount(row);
 
     validateResponseInDev(c.env, () => {
       config.schema.parse(body);

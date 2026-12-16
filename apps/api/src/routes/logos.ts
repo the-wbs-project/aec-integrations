@@ -24,6 +24,7 @@ import { loadRecordHolderVendorId } from '../lib/claimed-vendors';
 import { correctionRecordInsert } from '../lib/field-overrides';
 import { writeDb, type DbFactory } from '../lib/handler-utils';
 import { validateLogo } from '../lib/logo-validation';
+import { requireSameOrigin } from '../lib/same-origin';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { dispatchMirrorSync } from '../lib/ownership-sync';
 import { parseJsonBody } from './vendor-shared';
@@ -70,17 +71,6 @@ export async function readLogoBody(request: Request): Promise<Uint8Array<ArrayBu
   return bytes;
 }
 
-function requireLogoOrigin(c: LogoContext): void {
-  const origin = c.req.header('origin');
-  if (
-    origin
-      ? origin !== new URL(c.req.url).origin
-      : !c.req.header('authorization')?.startsWith('Bearer ')
-  ) {
-    throw new ApiError(403, 'FORBIDDEN', 'A same-origin request is required.');
-  }
-}
-
 export function createUploadLogoHandler(actor: 'vendor' | 'admin') {
   return async (c: LogoContext): Promise<Response> => {
     // One upload route serves the company logo and every product logo, so a seat
@@ -90,7 +80,10 @@ export function createUploadLogoHandler(actor: 'vendor' | 'admin') {
     // the PATCH that stores the returned URL.
     if (actor === 'vendor' && !hasCapability(c.get('auth').entitlementTier, 'product.listing.edit'))
       requireCapability(c, 'profile.edit');
-    requireLogoOrigin(c);
+    // A multipart body is form-safe, so a cross-site form could send it. Same origin or
+    // Bearer only. The admin router's guard also covers the admin path (AECI-2361), but
+    // the vendor path has only this check.
+    requireSameOrigin(c);
     const uploads = bucket(c.env);
     const contentType = c.req.header('content-type') ?? '';
     if (!/^multipart\/form-data\s*;/i.test(contentType))
@@ -174,7 +167,7 @@ export function createUpdateAdminLogoHandler(kind: 'vendor' | 'product', dbFor: 
   return async (c: LogoContext): Promise<Response> => {
     const id = c.req.param('id');
     if (!id) throw new ApiError(400, 'VALIDATION_FAILED', 'Missing record id.');
-    requireLogoOrigin(c);
+    // Cross-site forgery is refused by the admin router's guard (AECI-2361).
     const payload = await parseJsonBody(c, AdminUpdateLogoSchema);
     const { db } = writeDb(c, dbFor);
     const table = kind === 'vendor' ? vendors : products;

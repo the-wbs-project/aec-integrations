@@ -24,6 +24,7 @@
  */
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -60,6 +61,7 @@ function makeCheck(over: Partial<AdminDataQualityCheck> & { id: string }): Admin
     severity: over.severity ?? 'warn',
     count: over.count ?? 0,
     sample: over.sample ?? [],
+    ...(over.sample_links ? { sample_links: over.sample_links } : {}),
     ...(over.note ? { note: over.note } : {}),
     ...(over.skipped ? { skipped: over.skipped } : {}),
     ...(over.error ? { error: over.error } : {}),
@@ -137,7 +139,11 @@ function settle(): Promise<void> {
 async function setup(api: SystemApiMock = makeApiMock()) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
-    providers: [provideZonelessChangeDetection(), { provide: AdminSystemApi, useValue: api }],
+    providers: [
+      provideZonelessChangeDetection(),
+      provideRouter([]),
+      { provide: AdminSystemApi, useValue: api },
+    ],
   });
   const fixture = TestBed.createComponent(SystemStatus);
   fixture.detectChanges();
@@ -272,6 +278,31 @@ describe('SystemStatus — data-quality checks (AC 2)', () => {
     expect(item?.textContent).toContain('error');
     expect(item?.querySelector('details')).toBeTruthy();
     expect(item?.textContent).toContain('product "A" (a) — retracted');
+  });
+
+  it('links each sample row to its admin record where one exists (AECI-1951)', async () => {
+    const system = makeSystem({
+      recomputed: true,
+      data_quality: {
+        source: 'live',
+        computed_at: '2026-08-13T05:00:00.000Z',
+        failing: 1,
+        checks: [
+          makeCheck({
+            id: 'license_mirror_drift',
+            count: 3,
+            sample: ['Acme (acme) — verified=1', 'product P (p) — no owner', 'Odd (odd)'],
+            sample_links: ['/admin/vendors/v-1?tab=billing', null, 'https://evil.example/'],
+          }),
+        ],
+      },
+    });
+    const { el } = await setup(makeApiMock(system));
+    const links = [...el.querySelectorAll<HTMLAnchorElement>('[data-testid="dq-sample-link"]')];
+    // The tab survives as a query, a null has no link, and only an admin path is linked.
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/admin/vendors/v-1?tab=billing']);
+    expect(links[0]!.textContent?.trim()).toBe('Acme (acme) — verified=1');
+    expect(el.textContent).toContain('product P (p) — no owner');
   });
 
   it('distinguishes a skipped check and an errored check from a finding', async () => {
@@ -517,7 +548,40 @@ describe('SystemStatus — cron liveness (AC 3)', () => {
 
     const row = cronRow(el, 'algolia-drift');
     expect(row.textContent).toContain('Failed');
-    expect(row.querySelector('.text-\\(--status-error\\)')).not.toBeNull();
+    // AECI-1813: the outcome is a chip on the console's critical tone, the one red.
+    expect(row.querySelector('.aec-chip[data-tone="critical"]')?.textContent?.trim()).toBe(
+      'Failed',
+    );
+  });
+
+  it('puts each outcome and state on the shared status tones', async () => {
+    const system = makeSystem({
+      crons: [
+        makeCron({
+          job: 'algolia-drift',
+          schedule: '0 7 * * *',
+          source: 'job_runs',
+          last_run_at: '2026-08-13T07:00:00.000Z',
+          last_outcome: 'ok',
+          duration_ms: 10,
+          run_state: 'complete',
+        }),
+        makeCron({ job: 'metrics-snapshot', schedule: '15 0 * * *' }),
+      ],
+    });
+    const { el } = await setup(makeApiMock(system));
+    const tone = (job: string) =>
+      cronRow(el, job).querySelector('.aec-chip')?.getAttribute('data-tone');
+    expect(tone('algolia-drift')).toBe('positive');
+    expect(tone('metrics-snapshot')).toBe('quiet');
+  });
+
+  it('renders the cron table on the console recipe: a labelled scroll region', async () => {
+    const { el } = await setup(makeApiMock(makeSystem()));
+    const region = el.querySelector('table')!.closest('[role="region"]')!;
+    expect(region.getAttribute('tabindex')).toBe('0');
+    const caption = el.querySelector(`#${region.getAttribute('aria-labelledby')}`);
+    expect(caption?.tagName).toBe('CAPTION');
   });
 
   it('renders an unfinished run as in flight — not as "Recorded", and never as a success', async () => {
@@ -741,9 +805,10 @@ describe('SystemStatus — load states', () => {
     api.getSystem.mockRejectedValue(new Error('401'));
     const { fixture, el } = await setup(api);
 
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain(
-      "couldn't load system status",
-    );
+    const failed = el.querySelector('[role="alert"]');
+    expect(failed?.textContent).toContain("couldn't load system status");
+    // AECI-2072: the admin load-failure panel, the same box as /admin/reindex and /admin/traffic.
+    expect(failed?.classList.contains('rounded-panel')).toBe(true);
 
     api.getSystem.mockImplementation(async () => makeSystem());
     buttonByText(el, 'Try again').click();

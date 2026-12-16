@@ -241,6 +241,30 @@ describe('POST /api/admin/dmca-notices', () => {
       opens_on: '2026-12-07',
       due_on: '2026-12-11',
       state: 'waiting',
+      past_deadline: false,
+    });
+  });
+
+  it('gives a summer counter-notice its window at midnight EDT, 04:00 UTC (AECI-2336)', async () => {
+    const parent = await createNotice();
+    // Mon 3 Aug 2026. Day 10 is Mon 17 Aug, day 14 is Fri 21 Aug.
+    const res = await call('POST', '/api/admin/dmca-notices', {
+      kind: 'counter_notice',
+      notice_id: parent.id,
+      received_at: '2026-08-03T15:00:00.000Z',
+      submitter_name: 'Uploader',
+      submitter_contact: 'me@example.test',
+      content_identified: 'The same logo',
+      account_id: ACCOUNT,
+      forwarded_at: '2026-08-03T18:00:00.000Z',
+    });
+    expect(res.status).toBe(201);
+    const out = CreateDmcaNoticeResponseSchema.parse(await res.json()).notice;
+    expect(out.restore_clock).toMatchObject({
+      earliest: '2026-08-17T04:00:00.000Z',
+      latest: '2026-08-22T04:00:00.000Z',
+      opens_on: '2026-08-17',
+      due_on: '2026-08-21',
     });
   });
 

@@ -4,8 +4,8 @@
  * `REQUEST`, `REQUEST_CONTEXT`, `RESPONSE_INIT`, `TransferState`, `HttpClient`).
  *
  * Covers the pair-specific rules on top of the shared detail scaffold:
- *   - canonical is ALWAYS the alphabetically-first orientation;
- *   - an empty pair (no mechanisms) sets `noindex`;
+ *   - a pair with an integration canonicalises to its own orientation (AECI-340);
+ *   - an empty pair (no mechanisms) sets `noindex` and keeps the A-to-Z canonical;
  *   - NOT_FOUND → `RESPONSE_INIT.status = 404` + `setNotFoundMeta`;
  *   - hydration reuses the TransferState value without an HTTP fetch;
  *   - per-mechanism vendor / connector cache tags are pushed onto `ctx.embedded`.
@@ -33,20 +33,33 @@ import type { ProductPairResponse } from '@aeci/shared';
 
 import { ServerApiError, type ServerApiClient } from '../../server-api-client';
 import { createRequestContext, type AeciRequestContext } from '../../server/request-context';
+import { fitTitle } from '../core/meta.helpers';
 import { MetaService } from '../core/meta.service';
 
-import { productsPairResolver } from './products-pair.resolver';
+import {
+  emptyPairMetaDescription,
+  emptyPairMetaTitle,
+  productsPairResolver,
+} from './products-pair.resolver';
 
 const STATE = {} as RouterStateSnapshot;
 
 /** A `ProductListItem`. Its `vendor` carries no `verified` mirror (AECI-1266). */
 const productListItem = (slug: string, name: string) => ({
   claim_status: 'claimed' as const,
+  categories: [],
+  audiences: [],
+  phases: [],
+  trades: [],
+  api_docs_url: null,
+  tool_integrations_url: null,
+  listed_integration_count: 0,
   id: `00000000-0000-4000-8000-${slug.padEnd(12, '0')}`,
   slug,
   name,
   logo_url: null,
   product_role: 'application' as const,
+  connector_kind: null,
   vendor: { id: `v-${slug}`, name: `${name} Inc`, slug: `${slug}-inc`, logo_url: null },
   integration_count: 1,
   review_count: 0,
@@ -160,9 +173,18 @@ function apiClient(impl: (path: string) => Promise<unknown>): ServerApiClient {
 }
 
 describe('productsPairResolver — server path', () => {
-  it('canonicalises to the alphabetically-first orientation even when viewed from the other side', async () => {
+  // AECI-340 (STAGE_1_5_SPEC.md §11.2): both orientations of a real pair are indexable,
+  // each with a self-referential canonical.
+  it('canonicalises a pair with an integration to its own orientation, from either side', async () => {
     const meta = metaStub();
-    const ctx = createRequestContext(apiClient(async () => pairFixture()));
+    const ctx = createRequestContext(
+      apiClient(async () =>
+        pairFixture({
+          context_product: productListItem('revit', 'Revit'),
+          other_product: productListItem('procore', 'Procore'),
+        }),
+      ),
+    );
     // Viewed from Revit (the non-default orientation): revit > procore.
     const { run } = setup({
       platform: 'server',
@@ -177,10 +199,108 @@ describe('productsPairResolver — server path', () => {
 
     expect(meta.setEntityMeta).toHaveBeenCalledWith(
       expect.objectContaining({
-        canonical: 'https://example.test/products/procore/integrations/revit',
+        canonical: 'https://example.test/products/revit/integrations/procore',
+        name: 'Revit integrations with Procore',
         noindex: false,
       }),
     );
+    expect(meta.setPairJsonLd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        canonical: 'https://example.test/products/revit/integrations/procore',
+      }),
+    );
+  });
+
+  it('keeps an empty pair on the alphabetically-first canonical, noindex', async () => {
+    const meta = metaStub();
+    const ctx = createRequestContext(
+      apiClient(async (path) =>
+        path.endsWith('/alternatives')
+          ? null
+          : pairFixture({
+              context_product: productListItem('revit', 'Revit'),
+              other_product: productListItem('procore', 'Procore'),
+              mechanisms: [],
+            }),
+      ),
+    );
+    const { run } = setup({
+      platform: 'server',
+      contextSlug: 'revit',
+      otherSlug: 'procore',
+      ctx,
+      responseInit: { status: 200 },
+      meta,
+    });
+
+    await run();
+
+    expect(meta.setEntityMeta).toHaveBeenCalledWith(
+      expect.objectContaining({
+        canonical: 'https://example.test/products/procore/integrations/revit',
+        noindex: true,
+      }),
+    );
+  });
+
+  it('renders an empty pair with its alternatives and tags every match (AECI-1829)', async () => {
+    const meta = metaStub();
+    const alternatives = {
+      moving: { context_only: [], both: [], other_only: [] },
+      lanes: {
+        context: {
+          anchors: [],
+          matches: [
+            {
+              product: { id: 'm1', slug: 'match-one', name: 'Match One', logo_url: null },
+              vendor_name: null,
+              review_count: 0,
+              rating_overall_avg: null,
+              rating_onboarding_avg: null,
+              shared_categories: [],
+              data_objects: [],
+              direction: null,
+              confirmed: false,
+            },
+          ],
+        },
+        other: { anchors: [], matches: [] },
+      },
+    };
+    const ctx = createRequestContext(
+      apiClient(async (path) =>
+        path.endsWith('/alternatives') ? alternatives : pairFixture({ mechanisms: [] }),
+      ),
+    );
+    const { run } = setup({
+      platform: 'server',
+      contextSlug: 'procore',
+      otherSlug: 'revit',
+      ctx,
+      responseInit: { status: 200 },
+      meta,
+    });
+
+    const result = (await run()) as { alternatives?: unknown } | null;
+
+    expect(result?.alternatives).toEqual(alternatives);
+    expect(ctx.embedded).toContainEqual({ type: 'product', slug: 'match-one' });
+  });
+
+  it('does not read alternatives for a pair with integrations', async () => {
+    const meta = metaStub();
+    const request = vi.fn(async (_path: string) => pairFixture());
+    const ctx = createRequestContext({ request } as unknown as ServerApiClient);
+    const { run } = setup({
+      platform: 'server',
+      contextSlug: 'procore',
+      otherSlug: 'revit',
+      ctx,
+      responseInit: { status: 200 },
+      meta,
+    });
+    await run();
+    expect(request.mock.calls.some(([path]) => String(path).endsWith('/alternatives'))).toBe(false);
   });
 
   it('sets noindex when the pair has no mechanisms', async () => {
@@ -221,6 +341,37 @@ describe('productsPairResolver — server path', () => {
         { type: 'product', slug: 'connector' },
       ]),
     );
+  });
+
+  it('tags the connector of a connector-evidenced mechanism, which names it in via', async () => {
+    const meta = metaStub();
+    const base = pairFixture().mechanisms[0]!;
+    const ctx = createRequestContext(
+      apiClient(async () =>
+        pairFixture({
+          mechanisms: [
+            {
+              ...base,
+              built_by_vendor: null,
+              powered_by_product: null,
+              via: { id: 'p8', name: 'Agave ERP Sync', slug: 'agave-erp-sync', logo_url: null },
+            },
+          ],
+        }),
+      ),
+    );
+    const { run } = setup({
+      platform: 'server',
+      contextSlug: 'procore',
+      otherSlug: 'revit',
+      ctx,
+      responseInit: { status: 200 },
+      meta,
+    });
+
+    await run();
+
+    expect(ctx.embedded).toContainEqual({ type: 'product', slug: 'agave-erp-sync' });
   });
 
   it('returns null, sets 404, and applies not-found meta on NOT_FOUND', async () => {
@@ -465,7 +616,7 @@ describe('productsPairResolver — version-selection noindex', () => {
     expect(meta.setPairJsonLd).toHaveBeenCalledWith(
       expect.objectContaining({
         canonical: 'https://example.test/products/procore/integrations/revit',
-        name: 'Procore and Revit integrations',
+        name: 'Procore integrations with Revit',
         context: expect.objectContaining({ slug: 'procore' }),
         other: expect.objectContaining({ slug: 'revit' }),
       }),
@@ -476,6 +627,74 @@ describe('productsPairResolver — version-selection noindex', () => {
     const meta = await runWith({ mechanisms: [] });
     expect(meta.setEntityMeta).toHaveBeenCalledWith(expect.objectContaining({ noindex: true }));
     expect(meta.setPairJsonLd).not.toHaveBeenCalled();
+  });
+
+  // ─── AECI-1827: the caveat goes wherever the statement goes (legal review item 1) ───
+  const CAVEAT = 'Not on record means we have not found one. It is not proof that none exists.';
+
+  it('gives an empty pair a title and description that carry the caveat', async () => {
+    const meta = await runWith({ mechanisms: [] });
+    const entity = meta.setEntityMeta.mock.calls[0]![0];
+    expect(entity.name).toBe(`Procore and Revit: ${CAVEAT}`);
+    // No shorter rung: `fitTitle` must emit the caveat title whole, never a name-only one.
+    expect(entity.titleFallbacks).toEqual([]);
+    expect(entity.description).toBe(
+      `We have no integration between Procore and Revit on record. ${CAVEAT}`,
+    );
+  });
+
+  it('never lets a long name push the caveat out of the description', () => {
+    const long = (name: string) => ({ ...productListItem('x', 'x'), name });
+    for (const [a, b] of [
+      ['Procore', 'Revit'],
+      ['Autodesk Construction Cloud Build', 'Oracle Primavera P6 Enterprise Project Portfolio'],
+      ['A'.repeat(80), 'B'.repeat(80)],
+    ]) {
+      const pair = pairFixture({
+        mechanisms: [],
+        context_product: long(a!),
+        other_product: long(b!),
+      });
+      const description = emptyPairMetaDescription(pair);
+      expect(description.length).toBeLessThanOrEqual(155);
+      expect(description).toContain(CAVEAT);
+      // The statement appears only together with the caveat, and never truncated.
+      if (description.includes('We have no integration')) expect(description).toMatch(/exists\.$/);
+      expect(description).not.toContain('…');
+    }
+  });
+
+  it('steps the description down whole: statement and caveat, then the title, then the caveat', () => {
+    const named = (a: string, b: string) =>
+      pairFixture({
+        mechanisms: [],
+        context_product: { ...productListItem('a', a) },
+        other_product: { ...productListItem('b', b) },
+      });
+    expect(emptyPairMetaDescription(named('Procore', 'Revit'))).toBe(
+      `We have no integration between Procore and Revit on record. ${CAVEAT}`,
+    );
+    expect(emptyPairMetaDescription(named('Dynamo for Revit', 'McCormick Estimating'))).toBe(
+      `Dynamo for Revit and McCormick Estimating: ${CAVEAT}`,
+    );
+    expect(emptyPairMetaDescription(named('A'.repeat(50), 'B'.repeat(50)))).toBe(CAVEAT);
+  });
+
+  it('keeps the caveat title whole through fitTitle, with no brand suffix', () => {
+    const pair = pairFixture({ mechanisms: [] });
+    const name = emptyPairMetaTitle(pair);
+    expect(fitTitle(name, ' · AEC Integrations', [])).toBe(name);
+    expect(name.startsWith('Procore and Revit: Not on record')).toBe(true);
+  });
+
+  it('frames a pair with integrations from the context product (AECI-340)', async () => {
+    const meta = await runWith({ version_diff: diff(true) });
+    const entity = meta.setEntityMeta.mock.calls[0]![0];
+    expect(entity.name).toBe('Procore integrations with Revit');
+    expect(entity.description).toBe(
+      'Procore connects to Revit through 1 integration: Native. Procore sends data to Revit.',
+    );
+    expect(entity.titleFallbacks.length).toBeGreaterThan(0);
   });
 
   it('suppresses JSON-LD on a non-default version selection', async () => {
@@ -505,10 +724,10 @@ describe('productsPairResolver — version-selection noindex', () => {
     });
     const entity = meta.setEntityMeta.mock.calls[0]![0];
     expect(entity.name).toBe(
-      'Arcoro Workforce Management and Procore Project Management integrations',
+      'Arcoro Workforce Management integrations with Procore Project Management',
     );
     expect(entity.titleFallbacks).toEqual([
-      'Arcoro Workforce Management + Procore Project Management integration',
+      'Arcoro Workforce Management + Procore Project Management integrations',
       'Arcoro Workforce Management + Procore Project Management',
     ]);
     expect(meta.setPairJsonLd.mock.calls[0]![0].name).toBe(entity.name);

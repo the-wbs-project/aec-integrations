@@ -155,6 +155,46 @@
                 // moved the legal version lists out of the initial bundle (they now
                 // load with the legal page), which offset the rest of its growth.
                 //
+                // The next four notes (AECI-1755, AECI-1763, AECI-1764, AECI-1766)
+                // come from the redesign hold branch. There they raised this line in
+                // 10 kB steps, 1.08MB -> 1.11MB. Main's AECI-1932 raise to 1.20MB
+                // reached the branch in a later sync and covers them, so none of
+                // those steps is in the value below. Each note records what its
+                // change added to the initial bundle.
+                //
+                // AECI-1755: added 8,960 B eager. Measured with `ng build`:
+                // base (`batch/redesign-shell`) at 1,072,809 B, this branch at
+                // 1,081,769 B. The growth is the `aec-icon` registry: 8,527 B
+                // minified and 2,970 B gzipped. It was lazy-only; it is now in the
+                // initial bundle because six always-loaded shell components
+                // (header, nav menu, search trigger, user menu, update banner,
+                // legal notice band) use four of its icons. The registry is not
+                // split: one object is cheaper than a chunk per icon (ADR 0059).
+                //
+                // AECI-1763: added 4,580 B eager. Measured with `ng build`
+                // (the budget's own total): base (`batch/redesign-shell`) at
+                // 1,088,350 B, this branch at 1,092,930 B, so +4,580 B (about
+                // +1.2 kB transferred). The growth is the one chip recipe: +2.34 kB
+                // in `styles.css` (the `.aec-chip` rules) and the rest in the
+                // `aec-chip` component, which the header's account role pill and
+                // the search autocomplete tag load eagerly. The chip needs
+                // `AecIcon` for the selected tick, already in the initial bundle.
+                //
+                // AECI-1764: the shared field recipe adds about 1 kB of eager CSS (`.aec-field-control` edge,
+                // focus, error and disabled rules, the forced-colours rule and
+                // the error glyph mask).
+                //
+                // AECI-1766: added 2,489 B eager. Measured with `ng build`
+                // (the budget's own total): base (`batch/redesign-shell`) at
+                // 1,098,450 B, this branch at 1,100,939 B, so +2,489 B. All
+                // of it is eager CSS. About 1,000 B is rules in `styles.css`:
+                // the hero band (glow, base-layer ring and link rules, chip
+                // ring), the Bone band forced-colours edge and the
+                // `on-brand-secondary` button edge. The rest is Tailwind
+                // utilities generated from the band and demo templates.
+                // The `aec-hero-band` and `aec-bone-band` components are lazy
+                // (no initial route uses them yet) and add no initial bytes.
+                //
                 // AECI-1932 (2026-11-18): raised 1.08MB -> 1.20MB, ruled by Chris.
                 // zod 4.4.3 -> 4.6.x patches GHSA-mrhx-c7xc-m3w5 (memory
                 // exhaustion in the API Worker's request validation). zod 4.6
@@ -175,10 +215,76 @@
                 // page it renders. 5.5 kB of headroom was left and CI measures
                 // ~1 kB more than local (the AECI-955 note). The zod recovery
                 // named above still applies; lower this line when it lands.
+                //
+                // AECI-2031 (2026-11-24): lowered 1.22MB -> 820kB. The redesign
+                // merge (AECI-1720, #1459) took the zod chunk (428.7 kB raw, 78 kB
+                // transferred) out of the initial set. No dependency changed. This
+                // is NOT the zod recovery named above: lazy route chunks can still
+                // import the zod chunk, and then the page fetches it while it
+                // hydrates. The budget cannot see that. AECI-2033 took zod off
+                // home, `/docs/*` and `/legal/*`, and
+                // `scripts/check-zod-free-routes.mjs` guards those routes. Pages
+                // that carry the mailing-list signup still load it. Measured
+                // with `ng build`: 1.20 MB at `43cee265e` (the commit before the
+                // redesign), 790,460 B at the redesign merge, 790,640 B at
+                // `c8b35c117`. 820kB leaves about 29 kB for eager growth plus the
+                // ~1 kB that CI measures over local (the AECI-955 note). Before you
+                // raise this line, check that zod has not come back. Find the
+                // chunk that contains `ZodBase64URL` (`grep -l` over
+                // `dist/browser/chunk-*.js`). `dist/browser/index.csr.html` must
+                // not name it.
+                //
+                // AECI-2055 raised the line to 825kB on 2026-12-02. `ng build`
+                // measured 819.99 kB at `a7a7f924f`, about 10 bytes under 820kB,
+                // so the eager growth room was gone. The browse resolver's
+                // vendor tags (eager via `app.routes.ts`) added 141 bytes.
+                // The zod check above passed: the chunk with `ZodBase64URL` is
+                // not named in `index.csr.html`.
+                //
+                // AECI-1849 raised the line to 826kB on 2026-12-07. `ng build`
+                // measured 824.66 kB at `2e77996e`, and 825.75 kB with this change,
+                // 750 bytes over. The growth is the eager scroller code that keeps
+                // Back after a section jump on the reader's place
+                // (`scroll-margin-viewport-scroller.ts`, `in-page-smooth-scroll.ts`,
+                // about 1.1 kB). Both are root providers, so they must be eager.
+                // The zod check above passed: the chunk with `ZodBase64URL` is
+                // not named in `index.csr.html`.
+                //
+                // AECI-2074 needs no raise. With `main` merged on 2026-12-08, after
+                // AECI-1849, `ng build` measured 822.52 kB. Its growth
+                // is CSS: each of the eight serif stacks in `styles.css` names the
+                // new Liberation Serif fallback face for Linux and ChromeOS (about
+                // 41 bytes each). The faces themselves sit in `index.html`, outside
+                // the budget. The zod check above passed: the chunk with
+                // `ZodBase64URL` is not named in `index.csr.html`.
+                //
+                // AECI-2503 raised the line to 827kB on 2026-12-10. `ng build`
+                // measured 826.00 kB at `76d7090e`, about 3 bytes under 826kB, and
+                // 826.23 kB with this change. The growth is the eager `footerKey`
+                // in `app.ts`, which re-creates the footer on each navigation so
+                // Back stops scoring a 0.82 layout shift. The app shell is eager by
+                // definition.
+                //
+                // AECI-2465 (2026-12-10) needs no raise; it made room. `ng build`
+                // measured 825.95 kB at `26f438b3`, 50 bytes under 826kB. The page
+                // resolvers in `app.routes.ts` now load with their route through
+                // `core/lazy-resolver.ts`. That took them and their helpers out of
+                // the initial set: 797.88 kB after, so about 28 kB of headroom. It
+                // raised nothing. The line is 827kB from AECI-2503, which landed on
+                // `main` without this change. Before you
+                // raise this line, check that no resolver is imported statically in
+                // `app.routes.ts` again. The zod check above passed: the chunk with
+                // `ZodBase64URL` is not named in `index.csr.html`.
+                //
+                // AECI-2477 (2026-12-15) needs no raise. `ng build` measured
+                // 799.08 kB at `25df36f4` and 802.00 kB with this change. The growth
+                // is the eager sign-in dialog trigger, service and host in the app
+                // shell and header. The dialog, the form and Supabase load on the
+                // first open: their chunk is not named in `index.csr.html`.
                 {
                   "type": "initial",
                   "maximumWarning": "500kB",
-                  "maximumError": "1.22MB"
+                  "maximumError": "827kB"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -239,7 +345,8 @@
             "buildTarget": "web:build:development",
             "tsConfig": "tsconfig.component-spec.json",
             "include": ["src/**/*.component.spec.ts"],
-            "isolate": true
+            "isolate": true,
+            "runnerConfig": "vitest.component.config.ts"
           }
         }
       }

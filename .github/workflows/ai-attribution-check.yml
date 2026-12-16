@@ -1,0 +1,38 @@
+# AEC Integrations: no AI attribution in a PR title or description (AGENTS.md "Git workflow").
+#
+# Harnesses append the Claude Code tool footer to PR bodies. A squash merge copies
+# the PR body into the commit on `main`, so the footer would land in history. This job fails
+# when the PR title or body holds the phrase, in any case, including the Markdown link form.
+#
+# It runs on `edited` too, so deleting the footer from the description turns the check green
+# without a new push. `deploy.yml` holds the two other layers. `pnpm lint` scans every tracked
+# file. A push to `main` scans every commit message since the last successful push run, before
+# `deploy-staging`.
+#
+# The PR text is untrusted, so it reaches the script only through `env:`, never inside a
+# `run:` block. To block merges on this check, add `PR text has no AI attribution` to the
+# required checks on `main`.
+
+name: ai-attribution-check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-text:
+    name: PR text has no AI attribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts
+      - name: Scan the PR title and body
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-ai-attribution.mjs --env PR_TITLE PR_BODY

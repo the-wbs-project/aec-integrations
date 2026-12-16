@@ -152,6 +152,8 @@ export interface ContestNotificationLike {
   readonly cooldown_until?: string | null;
   /** AECI-1046: who retired the integration, on a `closed_by_retire` row. */
   readonly retired_by?: 'owner' | 'aeci' | null;
+  /** AECI-2453: `integration_moved` on a close by a move to another product. */
+  readonly cause?: 'integration_moved' | null;
 }
 
 /**
@@ -181,7 +183,10 @@ export function contestNotificationTitle(notification: ContestNotificationLike):
         ? $localize`:@@vendor.contest.notify.closedByAeciRetire:Your change request was closed because AEC Integrations retired the integration`
         : $localize`:@@vendor.contest.notify.closedByRetire:Your change request was closed because the owner retired the integration`;
     case 'closed_by_move':
-      return $localize`:@@vendor.contest.notify.closedByMove:Your change request was closed because the integration is now delivered through a connector`;
+      // AECI-2453 (§4.9.9): the owner's or AECi's move to another product says so.
+      return notification.cause === 'integration_moved'
+        ? $localize`:@@vendor.contest.notify.closedByProductMove:Your change request was closed because this integration moved to another product`
+        : $localize`:@@vendor.contest.notify.closedByMove:Your change request was closed because the integration is now delivered through a connector`;
     case 'protested':
       return $localize`:@@vendor.contest.notify.protested:A vendor asked AEC Integrations to review a change request on your integration`;
     case 'protest_replied':
@@ -237,6 +242,9 @@ export function contestNotificationNote(
       }
       return $localize`:@@vendor.contest.notify.note.closedByRetire:Restoring the integration does not reopen your change request. If it comes back and you still want the change, send a new one.`;
     case 'closed_by_move':
+      if (notification.cause === 'integration_moved') {
+        return $localize`:@@vendor.contest.notify.note.closedByProductMove:Your company no longer makes a product on it, so the request closed as withdrawn.`;
+      }
       // AECI-1120: only a "How you get it" request closes on a move, because a pair
       // has no such field. Keep the wording in step with `mechanismKind`'s label.
       return $localize`:@@vendor.contest.notify.note.closedByMove:An integration delivered through a connector does not record how you get it, so there is nothing left to change. If it changes back and you still want the change, send a new one.`;

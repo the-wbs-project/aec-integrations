@@ -12,9 +12,8 @@ import { TestBed } from '@angular/core/testing';
 import { Meta, Title } from '@angular/platform-browser';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { ProductListItem } from '@aeci/shared';
-
 import { buildManagedPlanJsonLd } from '../vendor-program/managed-plan-json-ld';
+import type { PairSubjectLd } from './meta.helpers';
 import { MetaService } from './meta.service';
 
 function setup(extraProviders: Provider[] = []): { service: MetaService; doc: Document } {
@@ -393,13 +392,15 @@ function ldKinds(doc: Document): string[] {
   );
 }
 
-function pairProduct(overrides: Partial<ProductListItem> = {}): ProductListItem {
-  const base: ProductListItem = {
+function pairProduct(overrides: Partial<PairSubjectLd> = {}): PairSubjectLd {
+  const base: PairSubjectLd = {
+    claim_status: 'claimed',
     id: '00000000-0000-0000-0000-000000000001',
     slug: 'revit',
     name: 'Revit',
     logo_url: null,
     product_role: 'application',
+    connector_kind: null,
     vendor: null,
     integration_count: 3,
     review_count: 0,
@@ -539,9 +540,9 @@ describe('MetaService.setPairJsonLd', () => {
     expect(doc.head.querySelectorAll(LD_SELECTOR)).toHaveLength(2);
   });
 
-  // `upsertJsonLdScript` escapes `</script>` so SSR serialization cannot break
-  // out of the element. A product name is curator-supplied text, so this is a
-  // real (if unlikely) injection path.
+  // `upsertJsonLdScript` escapes `<`, `>` and `&` as JSON unicode escapes, so
+  // SSR serialization cannot break out of the element (AECI-2420). A product
+  // name is curator- or vendor-supplied text, so this is a real injection path.
   it('escapes a </script> sequence in a product name', () => {
     const { service, doc } = setup();
     service.setPairJsonLd({
@@ -556,10 +557,32 @@ describe('MetaService.setPairJsonLd', () => {
 
     const raw =
       doc.head.querySelector(`${LD_SELECTOR}[data-aeci-jsonld="pair"]`)?.textContent ?? '';
-    expect(raw).not.toContain('</script>');
-    expect(raw).toContain('<\\/script>');
-    // Still valid JSON — `<\/` is a legal JSON escape.
+    expect(raw).not.toMatch(/[<>&]/);
+    expect(raw).toContain('\\u003c/script\\u003e');
+    // Still valid JSON, and it parses back to the original text.
     expect(JSON.parse(raw).about[0].name).toBe('</script><script>alert(1)</script>');
+  });
+
+  // The old escape matched `</script>` exactly, so `</script >`, `</SCRIPT\n>`
+  // and `<!--` got through. Escaping every `<`, `>` and `&` covers them all.
+  it('escapes every <, > and & whatever follows them (AECI-2420)', () => {
+    const { service, doc } = setup();
+    const name = '</script ><!-- a & b --></SCRIPT\n>';
+    service.setPairJsonLd({
+      canonical: CANONICAL,
+      name: 'Pair',
+      description: 'Pair.',
+      homeLabel: 'Home',
+      integrationsLabel: 'Integrations',
+      context: pairProduct({ slug: 'evil', name }),
+      other: pairProduct(),
+    });
+
+    const raw =
+      doc.head.querySelector(`${LD_SELECTOR}[data-aeci-jsonld="pair"]`)?.textContent ?? '';
+    expect(raw).not.toMatch(/[<>&]/);
+    expect(raw).toContain('\\u0026');
+    expect(JSON.parse(raw).about[0].name).toBe(name);
   });
 });
 
@@ -861,5 +884,56 @@ describe('MetaService.setListingCanonical (AECI-1904)', () => {
     expect(doc.head.querySelector('meta[name="description"]')?.getAttribute('content')).toBe(
       'Every product.',
     );
+  });
+});
+
+describe('MetaService Markdown alternate link (AECI-1433)', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    for (const el of document.head.querySelectorAll(
+      'link[rel="canonical"], link[rel="alternate"]',
+    )) {
+      el.remove();
+    }
+  });
+
+  const alternate = (doc: Document): string | null =>
+    doc.head.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') ??
+    null;
+
+  it('names the page copy beside the canonical', () => {
+    const { service, doc } = setup();
+    service.setStaticPageMeta({
+      title: 'About · AEC Integrations',
+      description: 'About.',
+      canonical: 'https://www.aecintegrations.com/about',
+    });
+    expect(alternate(doc)).toBe('https://www.aecintegrations.com/about.md');
+  });
+
+  it('names /index.md for the home page', () => {
+    const { service, doc } = setup();
+    service.setHomeMeta({ canonical: 'https://www.aecintegrations.com/' });
+    expect(alternate(doc)).toBe('https://www.aecintegrations.com/index.md');
+  });
+
+  it('removes the link on a page with no copy, and on a not-found page', () => {
+    const { service, doc } = setup();
+    service.setHomeMeta({ canonical: 'https://www.aecintegrations.com/' });
+    service.setStaticPageMeta({
+      title: 'Unsubscribe · AEC Integrations',
+      description: 'Unsubscribe.',
+      canonical: 'https://www.aecintegrations.com/unsubscribe',
+      noindex: true,
+    });
+    expect(alternate(doc)).toBeNull();
+
+    service.setHomeMeta({ canonical: 'https://www.aecintegrations.com/' });
+    service.setNotFoundMeta({
+      kind: 'product',
+      slug: 'missing',
+      canonical: 'https://www.aecintegrations.com/products/missing',
+    });
+    expect(alternate(doc)).toBeNull();
   });
 });

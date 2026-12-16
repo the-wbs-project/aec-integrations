@@ -40,6 +40,7 @@ import {
   summarizeIpSpread,
   type IdentifiedUserAgent,
 } from '../src/lib/traffic-client-identity';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 const ZONE_TAG = '2246ff6dadcf91ea2d8a0160427b23ac';
 const GRAPHQL_URL = 'https://api.cloudflare.com/client/v4/graphql';
@@ -171,7 +172,7 @@ export async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err: unknown) => {

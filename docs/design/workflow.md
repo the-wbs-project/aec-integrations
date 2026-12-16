@@ -118,9 +118,10 @@ The pattern, if you write another one:
 - **Every state switchable**, empty states included. A concept that only looks
   good populated has not been reviewed.
 - **Declare what the app supplies from elsewhere**: the Spartan `--radius-*`
-  chain, `.aec-overline`, and the unlayered `* { border-color }` rule, which
-  defeats every Tailwind border-colour utility and needs the `.aec-nav-tab`
-  escape hatch.
+  chain, `.aec-overline`, and the `@layer base` `* { border-color }` default
+  (`--border-default`). Since AECI-2088 a Tailwind border-colour utility beats
+  that default, but an unlayered edge class such as `.aec-nav-tab` beats the
+  utility.
 - **Carry a FINDINGS block** at the bottom naming what the port has to resolve.
   The mock-up is where those are cheapest to notice. The AECI-983 file found
   five, including two live defects in shipped code and one figure that cannot
@@ -161,7 +162,7 @@ Permanent design-workflow artifacts (this file, the porting rules, the system pr
 
 1. **They survive across workspaces.** A new agent in a fresh Conductor workspace can read `docs/design/v0-porting-rules.md` and start porting. They cannot read a file that exists only in some other workspace's gitignored directory.
 2. **They show up in PR review.** Changes to the porting contract should be reviewable like any other doc change. Drift in a gitignored file is invisible.
-3. **They live in the same tracked tree as `docs/STAGE_1_SPEC.md`** and the rest of the source-of-truth documents listed in [`CLAUDE.md`](../../CLAUDE.md). Future agents that read the spec hierarchy find the design workflow alongside it, not in a hidden parallel directory.
+3. **They live in the same tracked tree as `docs/STAGE_1_SPEC.md`** and the rest of the source-of-truth documents listed in [`AGENTS.md`](../../AGENTS.md). Future agents that read the spec hierarchy find the design workflow alongside it, not in a hidden parallel directory.
 
 The split is:
 

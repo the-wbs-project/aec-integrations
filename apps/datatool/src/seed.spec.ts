@@ -13,8 +13,8 @@ function count(raw: Database.Database, sql: string): number {
 
 describe('seed-reviews engine', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
     seedProducts(h.raw, 12);
   });
   afterEach(() => h.dispose());

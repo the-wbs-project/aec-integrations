@@ -22,9 +22,8 @@
  *
  * ── THE INVARIANT: NOTHING IN FORCE, NOTHING PENDING ─────────────────────────────
  * While no version of an agreement is in force, nothing is pending for it, in either
- * mode, for any seat. Today every entry of the map is `null` and the manifest of
- * upcoming versions is empty, so `legal_versions` holds nothing either: the screen never
- * shows and the write guard never blocks. `legal-acceptance.spec.ts` pins this. A bug
+ * mode, for any seat. Until an upcoming version is published and its moment comes, no
+ * version is in force: the screen never shows and the write guard never blocks. `legal-acceptance.spec.ts` pins this. A bug
  * here would lock every vendor out of the portal.
  *
  * ── WHAT COUNTS AS ACCEPTED ──────────────────────────────────────────────────────
@@ -40,7 +39,7 @@
  *   - `optional` (ruling 25, counsel Q3): the agreement is in force, the company is not
  *     blocked by it, and the newest published version with `requires_acceptance` is not
  *     covered. The item offered is the newest FINAL version, which is at or after that one,
- *     so an owner never accepts a text a later version already replaced. For the Managed plan agreement, only while the company holds a live
+ *     so an owner never accepts a text a later version already replaced. For the Managed Plan Agreement, only while the company holds a live
  *     monthly card subscription. This build only records the click: it never changes a
  *     subscription.
  */

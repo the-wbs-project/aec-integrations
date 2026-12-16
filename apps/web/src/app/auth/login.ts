@@ -1,40 +1,22 @@
-import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
   ElementRef,
   Injector,
   afterNextRender,
+  computed,
   inject,
   signal,
   viewChild,
 } from '@angular/core';
-import { FormField, form, submit, validateStandardSchema } from '@angular/forms/signals';
 import { Meta, Title } from '@angular/platform-browser';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-
-import { z } from 'zod';
+import { ActivatedRoute, Router } from '@angular/router';
 
 import { AuthService } from './auth.service';
-import {
-  type SignInMethod,
-  readLastSignInMethod,
-  writeLastSignInMethod,
-} from './last-sign-in-method';
 import { safeReturnPath } from './return-path';
 import { hasLiveSession } from './session-recovery';
-import { isReplayedEvent } from '../core/event-replay';
-import { FIELD_ERROR_CLASS } from '../shared/form-field/form-field-classes';
-
-/**
- * Magic-link model schema, local to the auth folder: there is no API endpoint
- * behind this form (the browser talks to Supabase directly), so no
- * `@aeci/shared` round-trip is required. Messages are never rendered — the
- * template owns user-facing copy via `i18n`/`$localize` (ADR 0009: Zod =
- * logic, `$localize` = presentation).
- */
-const MagicLinkSchema = z.object({
-  email: z.string().trim().min(1, 'Your email is required.').email('Enter a valid email address.'),
-});
+import { SignInForm } from './sign-in-form';
+import { AecButton } from '../shared/button/button';
+import { AecCard } from '../shared/card/card';
 
 /**
  * Every `?error=` code `/auth/callback` sends back here
@@ -44,6 +26,7 @@ const MagicLinkSchema = z.object({
  */
 const CALLBACK_ERROR_CODES = [
   'link_invalid',
+  'provider_failed',
   'missing_code',
   'auth_not_configured',
   'profile_unavailable',
@@ -58,8 +41,13 @@ export function callbackErrorCode(raw: string | null): CallbackErrorCode | null 
 
 /**
  * `/auth/login` (AECI-194 / Phase 5.3) — the first user-facing auth surface:
- * magic-link email (Signal Forms, per ADR 0009) + Google OAuth, both
- * redirecting through `/auth/callback?return=<path>` (the AECI-195 exchange).
+ * magic-link email (Signal Forms, per ADR 0009) + Microsoft, LinkedIn and Google
+ * OAuth (AECI-2251 / AECI-2252), all redirecting through
+ * `/auth/callback?return=<path>` (the AECI-195 exchange). The buttons, the email
+ * form and the Terms line are `SignInForm` (AECI-2477), which the sign-in dialog
+ * renders too. This page keeps the parts only it has: the callback-error notices,
+ * the silent resume and the "Check your email" panel. It stays the sign-in for
+ * direct visits, emailed links, expired sessions and the auth gates' redirects.
  *
  * The `?return=` query param carries the visitor's pre-login location; it is
  * narrowed by `safeReturnPath` at this route boundary (and again inside
@@ -75,11 +63,7 @@ export function callbackErrorCode(raw: string | null): CallbackErrorCode | null 
  * with disabled actions, mirroring the Algolia-absent search path.
  *
  * ── THE TERMS LINE (AECI-1637) ──────────────────────────────────────────────
- * Signing in is the acceptance (ruling of 2026-11-13). One line under the sign-in
- * buttons says so and links the Terms of Service and the Privacy Policy. The
- * sign-in itself is the act: `/auth/callback` calls the profile ensure, which
- * records the Terms version in force with the line's text (`SIGN_IN_TERMS_LINE`).
- * The line is static, so the page stays visitor-neutral.
+ * Lives in `SignInForm`, so the page and the dialog show it from one template.
  *
  * ── SILENT RESUME (AECI-954) ────────────────────────────────────────────────
  * Arriving here with `?return=` and a session that is still good means the
@@ -105,12 +89,10 @@ export function callbackErrorCode(raw: string | null): CallbackErrorCode | null 
  */
 @Component({
   selector: 'aec-login-page',
-  imports: [FormField, NgTemplateOutlet, RouterLink],
+  imports: [AecButton, AecCard, SignInForm],
   templateUrl: './login.html',
 })
 export class LoginPage {
-  /** A field's inline error: the shared recipe (AECI-1984). */
-  protected readonly errorClass = FIELD_ERROR_CLASS;
   private readonly route = inject(ActivatedRoute);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
@@ -124,7 +106,7 @@ export class LoginPage {
    * heading or field instead of falling back to `<body>`.
    */
   private readonly sentHeading = viewChild<ElementRef<HTMLElement>>('sentHeading');
-  private readonly emailInput = viewChild<ElementRef<HTMLInputElement>>('emailInput');
+  private readonly signInForm = viewChild(SignInForm);
 
   /** Validated same-origin return path threaded into both auth flows. */
   protected readonly returnPath = safeReturnPath(this.route.snapshot.queryParamMap.get('return'));
@@ -132,9 +114,11 @@ export class LoginPage {
   /**
    * Why `/auth/callback` bounced the visitor here, or `null` for a plain visit.
    * The template renders one notice per code:
-   * - `link_invalid` (AECI-1100): the magic link expired or was already used,
-   *   or the Google sign-in was cancelled. The common case: links expire, mail
-   *   scanners pre-open them, and people click twice.
+   * - `link_invalid` (AECI-1100): the magic link expired or was already used.
+   *   The common case: links expire, mail scanners pre-open them, and people
+   *   click twice.
+   * - `provider_failed` (AECI-2251): a Microsoft, LinkedIn or Google sign-in
+   *   came back failed. The person cancelled, or the account shared no email.
    * - `missing_code` (AECI-1100): the callback arrived without its sign-in code.
    * - `auth_not_configured` (AECI-1100): the server has no Supabase config. Same
    *   copy as the browser-side `unavailable()` notice, shown once.
@@ -148,30 +132,11 @@ export class LoginPage {
   /** Set to the submitted address on success; flips to "Check your email". */
   protected readonly emailSent = signal<string | null>(null);
 
-  /** True when the last attempt (either flow) failed. Surfaced as a
-   *  non-blocking notice so the user can retry (same pattern as
-   *  `RequestForm.submitFailed`). */
-  protected readonly submitFailed = signal(false);
+  /** The last address a link went to, so "Use a different email" starts from it. */
+  protected readonly lastEmail = signal('');
 
   /** True once the browser knows the public Supabase config is absent. */
   protected readonly unavailable = signal(false);
-
-  /**
-   * False until the browser has hydrated. The email submit stays disabled until
-   * then. Event replay only queues an early event for later. It never cancels
-   * the native action, so a click on the SSR HTML would still run the native form
-   * submit and drop `?next=` (AECI-831, AECI-1655).
-   */
-  protected readonly hydrated = signal(false);
-
-  /**
-   * The method this browser started last, for the "Last used" badge. Read after
-   * render only, so SSR paints no badge and the HTML stays visitor-neutral.
-   */
-  protected readonly lastMethod = signal<SignInMethod | null>(null);
-
-  /** Guards double-fires of the Google flow while the redirect is in flight. */
-  protected readonly googlePending = signal(false);
 
   /**
    * True while the silent-resume probe is in flight — see the class docblock.
@@ -181,11 +146,19 @@ export class LoginPage {
    */
   protected readonly resuming = signal(false);
 
-  private readonly model = signal({ email: '' });
+  /** The restoring panel's sentence. One definition, drawn twice: visible but
+   *  hidden from assistive tech in the panel, and spoken by the always-mounted
+   *  live region through {@link resumeStatus} (AECI-1858). */
+  protected readonly resumingMessage = $localize`:@@auth.login.resuming.body:One moment. We're picking up where you left off.`;
 
-  protected readonly form = form(this.model, (p) => {
-    validateStandardSchema(p, MagicLinkSchema);
-  });
+  /** The resume's live region text: empty until the resume starts, so the region
+   *  exists before its text arrives and a screen reader announces it. */
+  protected readonly resumeStatus = computed(() => (this.resuming() ? this.resumingMessage : ''));
+
+  /** The "temporarily unavailable" notice's box. The always-mounted region wears
+   *  it only while the notice shows, and is `sr-only` otherwise. */
+  protected readonly unavailableClass =
+    'mt-6 rounded-control border bg-(--surface-sunken) px-4 py-3 text-t-14 font-semibold text-(--text-primary)';
 
   constructor() {
     this.titleSvc.setTitle($localize`:@@auth.login.metaTitle:Sign in · AEC Integrations`);
@@ -195,9 +168,7 @@ export class LoginPage {
     // Browser-only: probe the SSR-injected public config. During SSR the
     // signal stays false, so the cacheless SSR shell always paints the form.
     afterNextRender(() => {
-      this.hydrated.set(true);
       this.unavailable.set(!this.auth.isConfigured());
-      this.lastMethod.set(readLastSignInMethod());
       void this.resumeSession();
     });
   }
@@ -224,59 +195,17 @@ export class LoginPage {
     this.resuming.set(false);
   }
 
-  /** The form's submit. Returns early on a replayed early submit, which the
-   *  browser already ran natively (`core/event-replay.ts`). */
-  protected onFormSubmit(event: Event): void {
-    if (isReplayedEvent(event)) return;
-    event.preventDefault();
-    void this.onSubmit();
-  }
-
-  protected async onSubmit(): Promise<void> {
-    if (this.unavailable() || this.form().submitting()) return;
-    this.submitFailed.set(false);
-    // Submit stays enabled while the email is bad (DESIGN.md "Submit stays
-    // enabled", AECI-831). `submit()` marks the field touched, so its error
-    // renders, and `onInvalid` moves focus there.
-    await submit(this.form, {
-      onInvalid: () => this.emailInput()?.nativeElement.focus(),
-      action: async (f) => {
-        const email = f().value().email.trim();
-        try {
-          await this.auth.sendMagicLink(email, this.returnPath);
-          writeLastSignInMethod('email');
-          this.emailSent.set(email);
-          this.focusAfterRender(this.sentHeading);
-        } catch {
-          // Notice, not a form error — a `ValidationError` would mark the form
-          // invalid, so the retry the copy invites would stop at `onInvalid`.
-          this.submitFailed.set(true);
-        }
-        return undefined;
-      },
-    });
-  }
-
-  protected async onGoogle(): Promise<void> {
-    if (this.unavailable() || this.googlePending()) return;
-    this.submitFailed.set(false);
-    this.googlePending.set(true);
-    try {
-      // Written before the redirect: once it succeeds this page is gone.
-      writeLastSignInMethod('google');
-      await this.auth.signInWithGoogle(this.returnPath);
-      // Success = the browser is navigating away; keep the button disabled.
-    } catch {
-      this.googlePending.set(false);
-      this.submitFailed.set(true);
-    }
+  /** A link was sent: swap in "Check your email" and move focus to its heading. */
+  protected onSent(email: string): void {
+    this.lastEmail.set(email);
+    this.emailSent.set(email);
+    this.focusAfterRender(this.sentHeading);
   }
 
   /** Resets from the "Check your email" panel back to the form. */
   protected useDifferentEmail(): void {
-    this.submitFailed.set(false);
     this.emailSent.set(null);
-    this.focusAfterRender(this.emailInput);
+    afterNextRender(() => this.signInForm()?.focusEmail(), { injector: this.injector });
   }
 
   /** Focus an element of the branch the next render swaps in. */

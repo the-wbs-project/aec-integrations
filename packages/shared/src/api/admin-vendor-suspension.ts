@@ -212,6 +212,8 @@ export const VendorTerminationPreviewSchema = z.object({
   cost_total_cents: z.number().int(),
   payments: z.array(TerminationStatementPaymentSchema),
   manual_payments: z.array(TerminationManualPaymentSchema),
+  /** AECI-2231: the vendor's pending review replies, which Terminate rejects. */
+  pending_replies: z.number().int().nonnegative(),
 });
 export type VendorTerminationPreview = z.infer<typeof VendorTerminationPreviewSchema>;
 

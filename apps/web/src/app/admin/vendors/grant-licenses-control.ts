@@ -18,7 +18,6 @@ import {
   SIGNED_DEAL_TEXT_MAX,
   SignedDealSchema,
   type GrantLicensesResponse,
-  type GrantLicensesWarning,
   type LicenseGrantStatus,
   type SignedDealInput,
 } from '@aeci/shared';
@@ -31,7 +30,25 @@ import {
 
 import { LegalInForceClient } from '../../legal/legal-in-force-client';
 import { AdminLicensesApi } from './admin-licenses-api';
-import { FIELD_ERROR_CLASS } from '../../shared/form-field/form-field-classes';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import { AecConsentBox } from '../../shared/form-field/consent-box';
+import {
+  CHOICE_INPUT_CLASS,
+  FIELD_ERROR_CLASS,
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { AecButton } from '../../shared/button/button';
+import { AecIcon } from '../../shared/icon/icon';
+import { CONSOLE_CAPTION_CLASS } from '../console/console-table';
+import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
+import {
+  VENDOR_ACTIONS_CLASS,
+  VENDOR_FIELD_CLASS,
+  VENDOR_FORM_CLASS,
+} from './vendor-console-classes';
+import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 
 /** The operator's local today as `YYYY-MM-DD`, the form a date input holds. Local, not
  *  UTC, so an evening grant in the Americas does not prefill tomorrow. */
@@ -52,7 +69,7 @@ function todayLocal(): string {
  *
  * ── IT WAITS FOR AN ACCEPTANCE (AECI-1615) ──────────────────────────────────
  * A grant writes a pending `license_grants` row and no licenses. They exist once an
- * owner seat accepts the Managed plan agreement on the vendor's Billing tab (counsel
+ * owner seat accepts the Managed Plan Agreement on the vendor's Billing tab (counsel
  * Q5). The "Recorded signed deal" section, collapsed by default, records a deal signed
  * by a person with authority that names the agreement by version and date and says
  * signing accepts it (ruling R5). With it open, every field is required, and the grant
@@ -65,9 +82,11 @@ function todayLocal(): string {
  * replays the same grant (the API answers 200, `replayed: true`) rather than writing
  * a second set. Cancelling and reopening is a new grant.
  *
- * ── IT WARNS; IT DOES NOT GATE ──────────────────────────────────────────────
- * On a pure connector vendor it shows a note and stays enabled (AECI-738). The API
- * returns the same warning in `warnings[]`, shown after the grant.
+ * ── A NOTE ON A PURE CONNECTOR VENDOR (AECI-738, AECI-2044) ──────────────────
+ * On a pure connector vendor it shows a note and stays enabled. Since AECI-2044 the
+ * API refuses the grant (`409 NO_SUBSCRIBABLE_PRODUCT`) when none of the vendor's
+ * products can hold a subscription, that is, none is a Sync Service. The note says
+ * so before the operator submits. The API no longer sends a warning in `warnings[]`.
  *
  * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
  * No heading and no live region, like `ProvisionSeatControl`: `VendorDetail` owns
@@ -75,22 +94,33 @@ function todayLocal(): string {
  * through {@link announce}.
  *
  * ── FOCUS (AECI-1989) ───────────────────────────────────────────────────────
- * Opening the form focuses the quantity. Cancel and a grant return focus to the open
- * button. A refusal focuses its message, because the confirm button was disabled while
+ * Opening the form focuses the quantity. Cancel, Escape and a grant return focus to the
+ * open button. Escape does nothing while the grant runs (AECI-2124). A refusal focuses its message, because the confirm button was disabled while
  * the request ran and a disabled button drops focus.
  */
 @Component({
   selector: 'aec-grant-licenses-control',
+  imports: [AecButton, AecFormSubmit, AecConsentBox, AecIcon],
   templateUrl: './grant-licenses-control.html',
 })
 export class GrantLicensesControl {
   /** A field's inline error: the shared recipe (AECI-1984). */
   protected readonly errorClass = FIELD_ERROR_CLASS;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
+  protected readonly choiceClass = CHOICE_INPUT_CLASS;
+  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
+  protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
+  protected readonly failedClass = QUEUE_FAILED_CLASS;
+  protected readonly formClass = VENDOR_FORM_CLASS;
+  protected readonly fieldClass = VENDOR_FIELD_CLASS;
+  protected readonly actionsClass = VENDOR_ACTIONS_CLASS;
   private readonly api = inject(AdminLicensesApi);
 
   readonly vendorId = input.required<string>();
   readonly vendorName = input.required<string>();
-  /** The §8.8(1) payer test (AECI-738). Drives the warning ONLY, never the disabled state. */
+  /** The §8.8(1) payer test (AECI-738). Drives the note ONLY, never the disabled state. */
   readonly isPureConnectorVendor = input.required<boolean>();
   /** Prefix for the form controls' `id`/`for` pairs. */
   readonly idPrefix = input.required<string>();
@@ -106,7 +136,7 @@ export class GrantLicensesControl {
   protected readonly notesMax = LICENSE_GRANT_NOTES_MAX;
   protected readonly dealTextMax = SIGNED_DEAL_TEXT_MAX;
   protected readonly dealRoleMax = SIGNED_DEAL_ROLE_MAX;
-  /** The Managed plan agreement versions in force, as the API pins them (AECI-1689). */
+  /** The Managed Plan Agreement versions in force, as the API pins them (AECI-1689). */
   private readonly inForce = inject(LegalInForceClient);
   /** The version a grant pins today: the one in force. A signed deal must name it. */
   protected readonly currentVersion = computed(
@@ -177,12 +207,6 @@ export class GrantLicensesControl {
     () => this.dealValue() !== null && !this.dealVersionMismatch() && !this.dealSignedInFuture(),
   );
 
-  /** The warnings the last committed grant came back with. */
-  private readonly lastWarnings = signal<readonly GrantLicensesWarning[]>([]);
-  protected readonly warnedConnector = computed(() =>
-    this.lastWarnings().some((w) => w.code === 'pure_connector_vendor'),
-  );
-
   protected readonly quantityValue = computed(() => {
     const raw = this.quantity().trim();
     if (!/^\d+$/.test(raw)) return null;
@@ -214,7 +238,6 @@ export class GrantLicensesControl {
 
   protected openForm(): void {
     this.failedMessage.set('');
-    this.lastWarnings.set([]);
     this.lastStatus.set(null);
     this.grantId.set(crypto.randomUUID());
     this.quantity.set('1');
@@ -284,6 +307,12 @@ export class GrantLicensesControl {
     this.focusAfterRender(() => this.openButton()?.nativeElement);
   }
 
+  /** Escape is Cancel, except while the grant runs: its answer needs the form. */
+  protected onEscape(event: Event): void {
+    event.stopPropagation();
+    if (!this.pending()) this.closeForm();
+  }
+
   private focusAfterRender(target: () => HTMLElement | undefined): void {
     afterNextRender(() => target()?.focus(), { injector: this.injector });
   }
@@ -334,7 +363,6 @@ export class GrantLicensesControl {
       });
       this.granted.emit(result);
       this.closeForm();
-      this.lastWarnings.set(result.warnings);
       this.lastStatus.set(result.status);
       this.announce.emit(this.announcementFor(result));
     } catch (err) {
@@ -370,7 +398,7 @@ function messageForError(err: unknown, version: string): string {
     const code = (err.error as { error?: { code?: string } } | null)?.error?.code;
     const field = (err.error as { error?: { field?: string } } | null)?.error?.field;
     if (err.status === 400 && field?.startsWith('signed_deal')) {
-      return $localize`:@@admin.vendors.billing.grants.error.deal:Check the signed deal: it must name version ${version}:VERSION: of the Managed plan agreement, and it cannot be signed in the future. Nothing was granted.`;
+      return $localize`:@@admin.vendors.billing.grants.error.deal:Check the signed deal: it must name version ${version}:VERSION: of the Managed Plan Agreement, and it cannot be signed in the future. Nothing was granted.`;
     }
     if (err.status === 400) {
       return $localize`:@@admin.vendors.licenses.error.invalid:Check the form: the end date must be after the start, and an invoice grant needs a reference.`;

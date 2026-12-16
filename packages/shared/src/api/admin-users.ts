@@ -8,6 +8,7 @@ import {
   type SortOrder,
 } from './common';
 import { AdminAuditRowSchema } from './admin-vendors';
+import { StoredFoundViaSchema } from './found-via';
 import { OnboardingStateSchema } from './profile-details';
 import { VendorSeatInviteSchema } from './vendor';
 
@@ -202,6 +203,17 @@ export const AdminUsersListQuerySchema = PageQuerySchema.extend({
 export type AdminUsersListQuery = z.infer<typeof AdminUsersListQuerySchema>;
 
 /**
+ * The body of `POST /api/admin/users/search` (AECI-2423): the list query with a
+ * required search term. A search can be an email address, so it rides a JSON
+ * body and never a URL, where both Workers' request logs would keep it. The
+ * other fields keep the list's string forms (`banned: 'true'`).
+ */
+export const AdminUsersSearchBodySchema = AdminUsersListQuerySchema.extend({
+  search: z.string().trim().min(1).max(320),
+});
+export type AdminUsersSearchBody = z.infer<typeof AdminUsersSearchBodySchema>;
+
+/**
  * One row on the operator's user list.
  *
  * `role` is a plain string, never an enum: `profiles_role_check` is a DB CHECK
@@ -317,6 +329,18 @@ export const AdminUserCountsSchema = z.object({
   dmca_takedowns: z.number().int().min(0),
   /** AECI-1665. Counter-notices this account filed. */
   dmca_counter_notices: z.number().int().min(0),
+  /**
+   * AECI-1949. What a ban with `reject_pending` would reject besides
+   * `reviews.pending`: the person's pending updates to their own reviews, and the
+   * pending vendor replies they wrote (`author_profile_id`). Defaults to zeros for
+   * deploy skew.
+   */
+  pending_moderation: z
+    .object({
+      review_updates: z.number().int().min(0),
+      review_responses: z.number().int().min(0),
+    })
+    .default({ review_updates: 0, review_responses: 0 }),
 });
 export type AdminUserCounts = z.infer<typeof AdminUserCountsSchema>;
 
@@ -350,6 +374,11 @@ export const AdminUserAboutSchema = z.object({
   /** Picked audience terms, A to Z by name. */
   audiences: LinkRefSchema.array(),
   onboarding: OnboardingStateSchema,
+  /** AECI-2208: the "How did you find AEC Integrations?" answer from About you,
+   *  shown as "Found us via". `null` when not answered. */
+  found_via: StoredFoundViaSchema,
+  /** AECI-2208: the follow-up answer, or `null`. */
+  found_via_detail: z.string().nullable(),
 });
 export type AdminUserAbout = z.infer<typeof AdminUserAboutSchema>;
 
@@ -426,3 +455,57 @@ export const AdminUserAuditResponseSchema = paginatedResponseSchema(AdminAuditRo
   actor_emails_available: z.boolean(),
 });
 export type AdminUserAuditResponse = z.infer<typeof AdminUserAuditResponseSchema>;
+
+// ─── POST /api/admin/users/:id/erase (AECI-2356) ─────────────────────────────
+
+/** The longest request note an operator erasure accepts. */
+export const ADMIN_ERASE_NOTE_MAX = 500;
+
+/**
+ * An operator erasure of a banned account, done when the person emailed to ask
+ * (`ADMIN_PANEL_SPEC.md` §5.8, `AUTH_AND_RLS.md` §8). `note` records the request,
+ * such as the date of the email or a ticket id. It is stored in the
+ * `account.deleted` audit row's `metadata`, which outlives the account (the
+ * PostHog forward carries no metadata), so it must not hold the person's address:
+ * a note with `@` is refused.
+ */
+export const AdminEraseUserSchema = z.object({
+  note: z
+    .string()
+    .trim()
+    .min(1, 'note is required')
+    .max(ADMIN_ERASE_NOTE_MAX)
+    .refine((value) => !value.includes('@'), {
+      message: 'note must not contain an email address',
+    }),
+  /**
+   * The address the person signed in with, entered by the operator. Read ONLY when
+   * GoTrue holds no address for the account (no sign-in record, or none with an
+   * email), and accepted only when it equals a `terms_acceptances.email` the account
+   * recorded at a sign-in. The runbook says how to check it against the request
+   * first (`docs/runbooks/account-requests.md`). Never stored: the audit row names
+   * only `address_source`.
+   */
+  email: z.string().trim().toLowerCase().email().max(320).optional(),
+});
+export type AdminEraseUserInput = z.infer<typeof AdminEraseUserSchema>;
+
+/**
+ * What happened to the person's `auth.users` row after the D1 erasure
+ * (`AUTH_AND_RLS.md` §8 step 4). Only production deletes it, so every other tier
+ * reports `skipped_non_production`. `skipped_no_creds` and `failed` leave the
+ * sign-in behind, and `docs/runbooks/alerts.md` says how to clean it up.
+ */
+export const AdminEraseAuthOutcomeSchema = z.enum([
+  'deleted',
+  'already_gone',
+  'skipped_no_creds',
+  'failed',
+  'skipped_non_production',
+]);
+
+export const AdminEraseUserResponseSchema = z.object({
+  erased: z.literal(true),
+  auth_delete: AdminEraseAuthOutcomeSchema,
+});
+export type AdminEraseUserResponse = z.infer<typeof AdminEraseUserResponseSchema>;

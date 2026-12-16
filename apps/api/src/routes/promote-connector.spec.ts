@@ -14,10 +14,17 @@ import { PromoteConnectorPagePayloadSchema } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { auditLog, connectorStubs, products, promoteJobs } from '../db/schema';
+import {
+  auditLog,
+  connectorStubMappings,
+  connectorStubs,
+  products,
+  promoteJobs,
+} from '../db/schema';
 import type { Env } from '../env';
 import type { DbFactory } from '../lib/handler-utils';
 import { makeTestDb, recordingFactory, type TestDb } from '../test/d1';
+import type { BatchTuple } from '../lib/audit';
 import type { PromoteRunCtx } from './promote';
 import { dispatchConnectorHooks, runConnectorCatalogIngest } from './promote-connector';
 
@@ -101,6 +108,104 @@ describe('runConnectorCatalogIngest (AECI-714)', () => {
     expect(replay.response.counts.stubs.created).toBe(1);
     expect(await t.db.select().from(auditLog)).toHaveLength(1);
     expect(await t.db.select().from(promoteJobs)).toHaveLength(1);
+  });
+
+  it('reports a natural-key replacement on the job result, and again on replay (AECI-2439)', async () => {
+    await seedConnector();
+    const PRODUCT_ID = '22222222-2222-4222-8222-222222222222';
+    await t.db.insert(products).values({ id: PRODUCT_ID, slug: 'procore', name: 'Procore' });
+    await runConnectorCatalogIngest(runCtx(), page(), deps());
+    await t.db.insert(connectorStubMappings).values({
+      id: 'recMapStaleX0001',
+      stubId: 'recStubProcore01',
+      catalogId: CATALOG_ID,
+      productId: PRODUCT_ID,
+      status: 'ruled_out',
+    });
+    const incoming = page({
+      mappings: [
+        {
+          id: 'recMapFreshY0001',
+          stubId: 'recStubProcore01',
+          productId: PRODUCT_ID,
+          status: 'mapped',
+        },
+      ],
+    });
+    const expected = [
+      {
+        entity: 'mapping',
+        id: 'recMapStaleX0001',
+        replacedBy: 'recMapFreshY0001',
+        key: { stubId: 'recStubProcore01', productId: PRODUCT_ID },
+      },
+    ];
+
+    const first = await runConnectorCatalogIngest(runCtx(), incoming, deps(), { jobId: JOB_ID });
+    expect(first.response.replaced).toEqual(expected);
+    expect(first.response.counts.mappings.updated).toBe(1);
+
+    const replay = await runConnectorCatalogIngest(runCtx(), incoming, deps(), { jobId: JOB_ID });
+    expect(replay.response.replaced).toEqual(expected);
+    expect((await t.db.select().from(connectorStubMappings)).map((r) => r.id)).toEqual([
+      'recMapFreshY0001',
+    ]);
+  });
+
+  it('fails CONNECTOR_ROW_CHANGED_DURING_PROMOTE when a replaced row moves before commit', async () => {
+    await seedConnector();
+    const PRODUCT_ID = '22222222-2222-4222-8222-222222222222';
+    const OTHER_ID = '77777777-7777-4777-8777-777777777777';
+    await t.db.insert(products).values([
+      { id: PRODUCT_ID, slug: 'procore', name: 'Procore' },
+      { id: OTHER_ID, slug: 'acumatica', name: 'Acumatica' },
+    ]);
+    await runConnectorCatalogIngest(runCtx(), page(), deps());
+    await t.db.insert(connectorStubMappings).values({
+      id: 'recMapStaleX0001',
+      stubId: 'recStubProcore01',
+      catalogId: CATALOG_ID,
+      productId: PRODUCT_ID,
+      status: 'ruled_out',
+    });
+
+    // Re-point the stale row in the gap between the plan's read and the commit batch,
+    // which is the one leading with the ledger insert.
+    const batch = t.db.batch.bind(t.db);
+    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: BatchTuple) => {
+      const first = stmts[0] as unknown as { toSQL?: () => { sql: string } };
+      if (first.toSQL?.().sql.includes('promote_jobs')) {
+        await t.db
+          .update(connectorStubMappings)
+          .set({ productId: OTHER_ID })
+          .where(eq(connectorStubMappings.id, 'recMapStaleX0001'));
+      }
+      return batch(stmts);
+    }) as unknown as typeof t.db.batch);
+
+    const incoming = page({
+      mappings: [
+        {
+          id: 'recMapFreshY0001',
+          stubId: 'recStubProcore01',
+          productId: PRODUCT_ID,
+          status: 'mapped',
+        },
+      ],
+    });
+    await expect(
+      runConnectorCatalogIngest(runCtx(), incoming, deps(), { jobId: JOB_ID }),
+    ).rejects.toMatchObject({ status: 409, code: 'CONNECTOR_ROW_CHANGED_DURING_PROMOTE' });
+    expect(await t.db.select().from(promoteJobs)).toHaveLength(0);
+    expect(
+      (await t.db.select().from(connectorStubMappings)).map((r) => [r.id, r.productId]),
+    ).toEqual([['recMapStaleX0001', OTHER_ID]]);
+  });
+
+  it('carries no replaced key when nothing was replaced', async () => {
+    await seedConnector();
+    const result = await runConnectorCatalogIngest(runCtx(), page(), deps(), { jobId: JOB_ID });
+    expect('replaced' in result.response).toBe(false);
   });
 
   it('writes its ledger row even when the page changed nothing, but no audit row', async () => {

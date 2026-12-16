@@ -46,3 +46,15 @@ export function signInQueryParams(url: string | null | undefined): Record<string
   if (path === '/' || /^\/auth(?:[/?#]|$)/.test(path)) return {};
   return { return: path };
 }
+
+/**
+ * The `/auth/login` href for a "Sign in" link that should bring the visitor back to
+ * `url` (AECI-2477): the plain-`href` twin of `routerLink="/auth/login"` with
+ * {@link signInQueryParams}, for a link the sign-in dialog trigger intercepts.
+ */
+export function signInHref(url: string | null | undefined): string {
+  const params = signInQueryParams(url);
+  return params['return'] === undefined
+    ? '/auth/login'
+    : `/auth/login?${new URLSearchParams(params).toString()}`;
+}

@@ -1,6 +1,6 @@
 /**
- * Builder parity for the two writers of the `products` and `vendors` indexes
- * (AECI-1038).
+ * Builder parity for the two writers of the `products`, `vendors` and
+ * `integrations` indexes (AECI-1038; integrations since AECI-1939).
  *
  * Two code paths build the same Algolia records. The nightly sync and the promote
  * hook use the Drizzle transforms in `./algolia-transforms`. The datatool full
@@ -23,13 +23,18 @@
  */
 
 import {
+  AlgoliaIntegrationRecordSchema,
   AlgoliaProductRecordSchema,
   AlgoliaVendorRecordSchema,
 } from '@aeci/shared/algolia-records';
 import { eq, inArray } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { buildProductRecords, buildVendorRecords } from '../../../datatool/src/algolia-reindex';
+import {
+  buildIntegrationRecords,
+  buildProductRecords,
+  buildVendorRecords,
+} from '../../../datatool/src/algolia-reindex';
 import {
   connectorEvidencedPairs,
   fieldHides,
@@ -51,10 +56,16 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { toFieldCorrections } from './field-captions';
 import { groupCorrections, vendorCorrectionsQuery } from './field-corrections';
 import {
+  algoliaEvidencedPairConfig,
+  algoliaIntegrationConfig,
   algoliaProductConfig,
   algoliaVendorConfig,
+  toAlgoliaEvidencedPair,
+  toAlgoliaIntegration,
   toAlgoliaProduct,
   toAlgoliaVendor,
+  type RawAlgoliaEvidencedPairRow,
+  type RawAlgoliaIntegrationRow,
   type RawAlgoliaProductRow,
   type RawAlgoliaVendorRow,
 } from './algolia-transforms';
@@ -95,6 +106,23 @@ async function transformProduct(id: string) {
     where: eq(products.id, id),
   })) as RawAlgoliaProductRow | undefined;
   return toAlgoliaProduct(row!);
+}
+
+/**
+ * The Worker's record for one `integrations` index object, from whichever table
+ * holds it. The datatool unions both tables, so the parity check must too.
+ */
+async function transformIntegrationRecord(id: string) {
+  const row = (await t.db.query.integrations.findFirst({
+    ...algoliaIntegrationConfig,
+    where: eq(integrations.id, id),
+  })) as RawAlgoliaIntegrationRow | undefined;
+  if (row) return toAlgoliaIntegration(row);
+  const pair = (await t.db.query.connectorEvidencedPairs.findFirst({
+    ...algoliaEvidencedPairConfig,
+    where: eq(connectorEvidencedPairs.id, id),
+  })) as RawAlgoliaEvidencedPairRow | undefined;
+  return toAlgoliaEvidencedPair(pair!);
 }
 
 /**
@@ -156,6 +184,8 @@ async function seed() {
       slug: 'agave',
       name: 'Agave',
       productRole: 'connector',
+      // AECI-1662: a kind, so `connector_kind` is exercised off NULL too.
+      connectorKind: 'sync_service',
       promotionStatus: 'promoted',
     },
   ]);
@@ -259,6 +289,16 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
     expect(byId.get(u(2))).not.toHaveProperty('verified');
     // One live integration plus one evidenced pair. The retired row is not counted.
     expect(byId.get(u(1))?.integration_count).toBe(2);
+  });
+
+  // AECI-1897: the vendor count is reach. Vendor 2 built nothing, but it shares
+  // product 11, which both live edges touch, so both builders count 2 for it.
+  it('counts a vendor reach, not what it built, on both paths', async () => {
+    await seed();
+    const reindexed = await buildVendorRecords(asD1(t.raw));
+    const record = reindexed.find((r) => r.objectID === u(2))!;
+    expect(record.integration_count).toBe(2);
+    expect((await transformVendor(u(2))).integration_count).toBe(2);
   });
 
   it('hides an unclaimed logo on both paths and keeps its tier (AECI-1618)', async () => {
@@ -406,6 +446,41 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
     expect(byId.get(u(5))).toMatchObject({ headquarters: 'Denver, CO', founded_year: null });
   });
 
+  // AECI-1939: both writers orient every integrations record so source is the
+  // sender on a one-way record, for both row kinds. Stored: u(61) Procore → AutoCAD,
+  // u(62) the canonical pair A = Procore, B = AutoCAD.
+  it.each([
+    ['a_to_b', 'procore'],
+    ['b_to_a', 'autocad'],
+    ['both', 'procore'],
+    [null, 'procore'],
+  ] as const)(
+    'builds every integration record identically on both paths, stored %s',
+    async (direction, sourceSlug) => {
+      await seed();
+      await t.db
+        .update(integrations)
+        .set({ direction })
+        .where(eq(integrations.id, u(61)));
+      await t.db
+        .update(connectorEvidencedPairs)
+        .set({ direction })
+        .where(eq(connectorEvidencedPairs.id, u(62)));
+      const reindexed = await buildIntegrationRecords(asD1(t.raw));
+      expect(reindexed.map((r) => r.objectID).sort()).toEqual([u(61), u(62)]);
+
+      for (const record of reindexed) {
+        const transformed = await transformIntegrationRecord(record.objectID as string);
+        expect(record).toStrictEqual(transformed);
+        expect(() => AlgoliaIntegrationRecordSchema.parse(record)).not.toThrow();
+        // Asserted directly as well as through parity: both writers could regress
+        // together and still agree with each other.
+        expect(record.source_product_slug).toBe(sourceSlug);
+        expect(record.target_product_slug).toBe(sourceSlug === 'procore' ? 'autocad' : 'procore');
+      }
+    },
+  );
+
   it('builds every product record identically on both paths', async () => {
     await seed();
     const reindexed = await buildProductRecords(asD1(t.raw));
@@ -434,6 +509,105 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
       expect(record.product_role).toBe(expected[id]);
       expect(transformed.product_role).toBe(expected[id]);
       expect(record).toStrictEqual(transformed);
+    }
+  });
+
+  // AECI-1662 — asserted directly as well as through parity, for the same reason.
+  // u(12) is an application holding a stale kind: both paths must read NULL.
+  it('carries connector_kind on both paths, for every role and kind', async () => {
+    await seed();
+    await t.db
+      .update(products)
+      .set({ connectorKind: 'integration_platform' })
+      .where(eq(products.id, u(12)));
+    await t.db
+      .update(products)
+      .set({ productRole: 'hybrid', connectorKind: 'integration_platform' })
+      .where(eq(products.id, u(11)));
+    const reindexed = await buildProductRecords(asD1(t.raw));
+    const expected = {
+      [u(11)]: 'integration_platform',
+      [u(12)]: null,
+      [u(13)]: 'sync_service',
+    };
+    for (const record of reindexed) {
+      const id = record.objectID as string;
+      const transformed = await transformProduct(id);
+      expect(record).toHaveProperty('connector_kind', expected[id]);
+      expect(transformed.connector_kind).toBe(expected[id]);
+      expect(record).toStrictEqual(transformed);
+    }
+  });
+  // AECI-2090 — asserted directly as well as through parity, for the same reason.
+  // Agave delivers on both arms. Each excluded row tests one rule: itself as an
+  // endpoint, an unpromoted endpoint, a retired row and a hidden endpoint.
+  it('carries connected_product_names on both paths, live promoted endpoints only', async () => {
+    await seed();
+    await t.db.insert(products).values([
+      { id: u(14), slug: 'acumatica', name: 'acumatica', promotionStatus: 'promoted' },
+      { id: u(15), slug: 'draft', name: 'Draft Partner', promotionStatus: 'pending' },
+      { id: u(16), slug: 'retired', name: 'Retired Partner', promotionStatus: 'promoted' },
+      {
+        id: u(17),
+        slug: 'hidden',
+        name: 'Hidden Partner',
+        promotionStatus: 'promoted',
+        hiddenAt: '2026-11-01T00:00:00.000Z',
+      },
+    ]);
+    const powered = {
+      mechanismKind: 'iPaaS',
+      direction: 'a_to_b',
+      poweredByProductId: u(13),
+    } as const;
+    await t.db.insert(integrations).values([
+      // A third-party connector left on `integrations`, and a Convention-A self row.
+      {
+        id: u(64),
+        name: 'Procore to Acumatica',
+        sourceProductId: u(11),
+        targetProductId: u(14),
+        ...powered,
+      },
+      {
+        id: u(65),
+        name: 'Agave to Acumatica',
+        sourceProductId: u(13),
+        targetProductId: u(14),
+        ...powered,
+      },
+      {
+        id: u(66),
+        name: 'Procore to Draft',
+        sourceProductId: u(11),
+        targetProductId: u(15),
+        ...powered,
+      },
+    ]);
+    await t.db.insert(connectorEvidencedPairs).values([
+      {
+        id: u(67),
+        productAId: u(11),
+        productBId: u(16),
+        connectorProductId: u(13),
+        direction: 'both',
+        retiredAt: '2026-11-01T00:00:00.000Z',
+      },
+      {
+        id: u(68),
+        productAId: u(12),
+        productBId: u(17),
+        connectorProductId: u(13),
+        direction: 'both',
+      },
+    ]);
+    const reindexed = await buildProductRecords(asD1(t.raw));
+    const byId = new Map(reindexed.map((r) => [r.objectID as string, r]));
+    // Case-folded A to Z: "acumatica" sorts first despite its lowercase initial.
+    expect(byId.get(u(13))?.connected_product_names).toEqual(['acumatica', 'AutoCAD', 'Procore']);
+    expect(byId.get(u(11))?.connected_product_names).toEqual([]);
+    for (const record of reindexed) {
+      expect(record).toStrictEqual(await transformProduct(record.objectID as string));
     }
   });
 });

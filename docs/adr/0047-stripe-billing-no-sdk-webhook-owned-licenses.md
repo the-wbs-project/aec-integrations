@@ -39,7 +39,7 @@ The Worker has constraints that shape the answers. It holds about six pending co
 
    A cancel at period end sends `renewal-cancelled` from the one sync (`cancelFlagged` on the batch), so both cancel routes and the reconcile send it, and a replay does not.
 
-9. **Renewal binds the bound version.** *Added 2026-11-12 (AECI-1690, counsel Q3).* A subscription row carries the Managed plan agreement version it is bound to (`licenses.terms_version`). Until AECI-1690 a renewal bound the build's current version, whatever its effective date, its flags or what the company had accepted. Now the one sync binds what `loadTermsBinding` (`lib/terms-binding.ts`) decides at the renewal moment, the new period's start, by the in-force rule of AECI-1689 (12:00 UTC of the effective day, a published row for an upcoming version):
+9. **Renewal binds the bound version.** *Added 2026-11-12 (AECI-1690, counsel Q3).* A subscription row carries the Managed Plan Agreement version it is bound to (`licenses.terms_version`). Until AECI-1690 a renewal bound the build's current version, whatever its effective date, its flags or what the company had accepted. Now the one sync binds what `loadTermsBinding` (`lib/terms-binding.ts`) decides at the renewal moment, the new period's start, by the in-force rule of AECI-1689 (12:00 UTC of the effective day, a published row for an upcoming version):
 
    Each subscription walks from its OWN version, oldest first, and stops below the first version it may not pass. One subscription is never moved further than its own walk allows because a sibling carries a later version.
 
@@ -71,6 +71,6 @@ The Worker has constraints that shape the answers. It holds about six pending co
 - The `licenses` rows are the only place the portal, plan resolution and ranking read. Stripe never enters a request path that renders a public page.
 - A Stripe API version upgrade is a code change to `STRIPE_API_VERSION` plus a new webhook endpoint per account, because Stripe fixes an endpoint's version at creation.
 - The card statement reads THE WBS PROJECT. Subscription-mode Checkout accepts no statement descriptor suffix, so the account descriptor is the only one (ruling R3, 2026-10-28).
-- Every bump of the Managed plan agreement must append the old version to `LEGAL_AGREEMENT_KNOWN_VERSIONS`. A Checkout session opened before the bump records the version it showed (ruling R1).
+- Every bump of the Managed Plan Agreement must append the old version to `LEGAL_AGREEMENT_KNOWN_VERSIONS`. A Checkout session opened before the bump records the version it showed (ruling R1).
 - A monthly company that never accepts a version needing acceptance stays on its earlier version for as long as it pays (decision 9). The agreement text must say so before any such version is published (AECI-1363).
 - No dispute event is handled. A chargeback is an operator action.

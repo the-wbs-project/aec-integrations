@@ -19,14 +19,25 @@
  * loopback, which runs the purge in `Renderer`'s cache namespace and returns `null` on
  * an env with no cache (local, or a tier whose `exports` block was rolled back).
  *
+ * **Chunking (AECI-2053)**: one `ctx.cache.purge()` call takes at most 100 operations
+ * (tags plus path prefixes) and is rejected whole above that. Producers already send at
+ * most `CACHE_PURGE_QUEUE_MAX_TAGS` (100) tags a message, but this consumer splits any
+ * larger message again with `chunkPurgeOptions`, one call per chunk, in order. A
+ * producer that forgets to chunk is then still purged, not dropped.
+ *
  * **Failure / retry**: `purgeCache()` returns `{ success, errors }` (or `null` for "no
- * cache on this env"). On `!success` (or a thrown error) the message is `retry()`-ed —
- * redelivered up to the queue's `max_retries` (`apps/web/wrangler.jsonc`), then dropped.
- * A successful purge (or an env with no cache to purge) is `ack()`-ed so it never
- * redelivers.
+ * cache on this env"). On `!success` (or a thrown error) the remaining chunks are
+ * skipped and the message is `retry()`-ed with a backoff delay
+ * ({@link purgeRetryDelaySeconds}: 30 s, 60 s, 120 s, 240 s, then 300 s), so a purge
+ * that hit Cloudflare's purge rate limit (5 a minute, bucket of 25) waits it out rather
+ * than spending every attempt in the same few seconds. After the queue's `max_retries`
+ * (`apps/web/wrangler.jsonc`) the message moves to the `aeci-cache-purge-dlq-{env}`
+ * dead-letter queue, where it can be inspected. Re-running chunks that already
+ * succeeded is harmless: a purge is idempotent. A successful purge (or an env with no
+ * cache to purge) is `ack()`-ed so it never redelivers.
  */
 
-import type { CachePurgeMessage } from '@aeci/shared';
+import { chunkPurgeOptions, type CachePurgeMessage } from '@aeci/shared';
 
 import type { WebEnv } from '../env';
 import { logToPosthog, submitCount } from '../server-posthog';
@@ -50,17 +61,30 @@ function purgeMetricRequest(): Request {
   return new Request('https://aeci-web/queue/cache-purge');
 }
 
-/** Build the Cloudflare `CachePurgeOptions` from a message. WC-5 producers send `tags`;
+/**
+ * Delay before the next delivery of a failed purge, from the message's `attempts`
+ * (1 on the first delivery): 30 s, 60 s, 120 s, 240 s, then 300 s. Cloudflare's purge
+ * limit refills at 5 requests a minute, so a retry with no delay (the old behaviour)
+ * spent all four attempts in about three seconds against a limit that had not reset.
+ * The schedule stays inside the 15-minute detail-page TTL, past which a purge is moot.
+ */
+export function purgeRetryDelaySeconds(attempts: number): number {
+  return Math.min(30 * 2 ** Math.max(0, attempts - 1), 300);
+}
+
+/** Build the purge calls for a message: its directives split into `ctx.cache.purge()`
+ *  calls of at most 100 operations each (AECI-2053). WC-5 producers send `tags`;
  *  `pathPrefixes` / `purgeEverything` are ADR-0020 room for datatool (WC-7) / future
- *  callers. Returns `null` when the message carries no purge directive (defensive — a
- *  producer always sets `tags`). */
-function purgeOptionsFromMessage(body: CachePurgeMessage): CachePurgeOptions | null {
-  const options: CachePurgeOptions = {};
-  if (body.tags?.length) options.tags = body.tags;
-  if (body.pathPrefixes?.length) options.pathPrefixes = body.pathPrefixes;
-  if (body.purgeEverything) options.purgeEverything = true;
-  if (!options.tags && !options.pathPrefixes && !options.purgeEverything) return null;
-  return options;
+ *  callers. Returns an empty list when the message carries no purge directive
+ *  (defensive — a producer always sets `tags`). */
+function purgeCallsFromMessage(body: CachePurgeMessage): CachePurgeOptions[] {
+  return chunkPurgeOptions(body).map((call) => {
+    const options: CachePurgeOptions = {};
+    if (call.tags?.length) options.tags = call.tags;
+    if (call.pathPrefixes?.length) options.pathPrefixes = call.pathPrefixes;
+    if (call.purgeEverything) options.purgeEverything = true;
+    return options;
+  });
 }
 
 async function handleMessage(
@@ -72,13 +96,15 @@ async function handleMessage(
   const sourceTag = `source:${body.source}`;
   const request = purgeMetricRequest();
 
-  const options = purgeOptionsFromMessage(body);
-  if (!options) {
+  const calls = purgeCallsFromMessage(body);
+  if (calls.length === 0) {
     // Nothing to purge (malformed / empty message) — ack so it doesn't redeliver forever.
     submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:noop']);
     message.ack();
     return;
   }
+
+  const retry = () => message.retry({ delaySeconds: purgeRetryDelaySeconds(message.attempts) });
 
   // Delegate into the cached `Renderer` entrypoint (WC-4): `ctx.cache.purge()` is
   // entrypoint-scoped and the cache lives on `Renderer`, not this default-export gateway
@@ -86,39 +112,45 @@ async function handleMessage(
   // `exports` block was removed in a rollback (the queue + consumer stay wired). Nothing
   // to purge then, so ack; do not retry forever.
   const { Renderer } = ctx.exports as unknown as CachePurgeLoopback;
-  try {
-    const result = await Renderer.purgeCache(options);
-    if (result === null) {
-      submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:no_cache']);
-      message.ack();
+  for (const [index, options] of calls.entries()) {
+    try {
+      const result = await Renderer.purgeCache(options);
+      if (result === null) {
+        submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:no_cache']);
+        message.ack();
+        return;
+      }
+      if (result.success) continue;
+      submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:purge_failed']);
+      logToPosthog(ctx, env, request, {
+        level: 'warn',
+        message: 'aeci.cache.purge.failed',
+        source: 'cache-purge-queue',
+        purge_source: body.source,
+        reason: result.errors.map((e) => `${e.code}: ${e.message}`).join('; ') || 'unknown',
+        attempt: message.attempts,
+        chunk: `${index + 1}/${calls.length}`,
+        ...(options.tags?.length ? { tags: options.tags.join(',') } : {}),
+      });
+      retry();
+      return;
+    } catch (error) {
+      submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:purge_failed']);
+      logToPosthog(ctx, env, request, {
+        level: 'error',
+        message: 'aeci.cache.purge.crashed',
+        source: 'cache-purge-queue',
+        purge_source: body.source,
+        reason: error instanceof Error ? error.message : String(error),
+        attempt: message.attempts,
+        chunk: `${index + 1}/${calls.length}`,
+      });
+      retry();
       return;
     }
-    if (result.success) {
-      submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:ok']);
-      message.ack();
-      return;
-    }
-    submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:purge_failed']);
-    logToPosthog(ctx, env, request, {
-      level: 'warn',
-      message: 'aeci.cache.purge.failed',
-      source: 'cache-purge-queue',
-      purge_source: body.source,
-      reason: result.errors.map((e) => `${e.code}: ${e.message}`).join('; ') || 'unknown',
-      ...(body.tags?.length ? { tags: body.tags.join(',') } : {}),
-    });
-    message.retry();
-  } catch (error) {
-    submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:purge_failed']);
-    logToPosthog(ctx, env, request, {
-      level: 'error',
-      message: 'aeci.cache.purge.crashed',
-      source: 'cache-purge-queue',
-      purge_source: body.source,
-      reason: error instanceof Error ? error.message : String(error),
-    });
-    message.retry();
   }
+  submitCount(ctx, env, request, 'aeci.cache.purge', 1, [sourceTag, 'outcome:ok']);
+  message.ack();
 }
 
 /**

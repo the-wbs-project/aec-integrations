@@ -4,9 +4,14 @@
  *
  * Dates are the calendar dates of America/New_York, AECi's home time zone. The last day
  * of a window runs to the end of that date, and {@link businessWindowEnd} returns the
- * first moment that is safely past it in both EST and EDT. So a window can end up to an
- * hour late and never early.
+ * exact start of the next New York day, in EST and EDT alike (AECI-2336).
+ *
+ * The time-zone math uses `Temporal`, which the API Worker turns on with the `temporal`
+ * compatibility flag (`apps/api/wrangler.jsonc`). It stays in `apps/api`: `apps/web` and
+ * `packages/shared` also run in browsers that do not all ship `Temporal` yet.
  */
+
+const NEW_YORK = 'America/New_York';
 
 const DAY_MS = 86_400_000;
 
@@ -66,16 +71,23 @@ export function isBusinessDay(date: Date): boolean {
   return !holidaysOf(year).has(key) && !holidaysOf(year + 1).has(key);
 }
 
-const NY_DATE = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/New_York',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
 /** The New York calendar date of an instant, as a UTC-midnight `Date`. */
 function newYorkDate(instant: Date): Date {
-  return new Date(`${NY_DATE.format(instant)}T00:00:00.000Z`);
+  const day = Temporal.Instant.fromEpochMilliseconds(instant.getTime())
+    .toZonedDateTimeISO(NEW_YORK)
+    .toPlainDate();
+  return new Date(`${day.toString()}T00:00:00.000Z`);
+}
+
+/**
+ * The first instant of a New York calendar date, as an ISO string. `day` is a
+ * UTC-midnight `Date` (as {@link addBusinessDays} returns) or a bare `YYYY-MM-DD`.
+ * Midnight EST is 05:00 UTC and midnight EDT is 04:00 UTC.
+ */
+export function newYorkDayStart(day: Date | string): string {
+  const key = typeof day === 'string' ? day : dateKey(day);
+  const start = Temporal.PlainDate.from(key).toZonedDateTime(NEW_YORK);
+  return new Date(start.epochMilliseconds).toISOString();
 }
 
 /**
@@ -92,9 +104,11 @@ export function addBusinessDays(start: Date, days: number): Date {
   return cursor;
 }
 
-/** The moment a window of `days` business days from `startIso` has fully passed. */
+/**
+ * The moment a window of `days` business days from `startIso` has fully passed: the
+ * start of the New York day after its last day.
+ */
 export function businessWindowEnd(startIso: string, days: number): string {
   const lastDay = addBusinessDays(new Date(startIso), days);
-  // 05:00 UTC the next day is midnight EST and 1 am EDT.
-  return new Date(lastDay.getTime() + DAY_MS + 5 * 3_600_000).toISOString();
+  return newYorkDayStart(new Date(lastDay.getTime() + DAY_MS));
 }

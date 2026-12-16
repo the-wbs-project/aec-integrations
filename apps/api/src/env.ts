@@ -30,6 +30,7 @@ export type ScheduledJob =
   | 'indexnow_drain'
   | 'claim_stale_check'
   | 'protest_reply_reminder'
+  | 'legal_first_effective_notice'
   | 'vendor_snapshot'
   | 'gsc_inspect'
   | 'claim_owner_fallback'
@@ -42,7 +43,10 @@ export type ScheduledJob =
   | 'acceptance_evidence_removal'
   | 'plan_snapshot'
   | 'acceptance_chain'
-  | 'legal_retention';
+  | 'legal_retention'
+  | 'search_ingest'
+  | 'd1_insights'
+  | 'link_check';
 
 /**
  * Body of a message on a scheduled-job queue. The producer is the cron
@@ -117,6 +121,13 @@ export type Env = {
    * local `send()` would discard the records anyway.
    */
   PAGE_VIEW_RAW?: Pipeline;
+  /**
+   * AECI-2260: the page-view ingest queue (`aeci-page-view-ingest-{env}`). The request path
+   * puts one message here and the consumer (`lib/page-view-ingest.ts`) does the D1
+   * work in batches, retrying instead of dropping. Absent → the same code runs inline
+   * (unit tests). Declared in all four wrangler blocks.
+   */
+  PAGE_VIEW_QUEUE?: Queue<import('./lib/page-view-ingest').PageViewQueueMessage>;
   /**
    * AECI-1228 / ADR 0050: the permanent `page_views` archive. The 03:00 retention
    * job writes one gzip NDJSON object per day per table to the per-env
@@ -283,6 +294,13 @@ export type Env = {
   STRIPE_PORTAL_CONFIG_ANNUAL?: string;
   STRIPE_PORTAL_CONFIG_MONTHLY?: string;
   /**
+   * The tier's Stripe sandbox account id (`acct_…`, AECI-1951), so the admin billing tab
+   * links a customer in the right sandbox (`lib/stripe-dashboard.ts`). A plain var, not a
+   * secret. Empty means unknown: the link falls back to `/test/customers/{id}`. Unused on
+   * production, whose link is the live account's.
+   */
+  STRIPE_DASHBOARD_ACCOUNT_ID?: string;
+  /**
    * `"true"` lets a vendor start a Stripe purchase on this tier (AECI-1339 ruling,
    * 2026-10-28). `"false"` on production until the switch-on. Read only through
    * `stripeCheckoutAvailable` (`lib/stripe.ts`), which also needs `STRIPE_SECRET_KEY`.
@@ -297,6 +315,14 @@ export type Env = {
    * (ruled 2026-10-31). Read only through `threadsEnabled` (`lib/claim-threads.ts`).
    */
   THREADS_ENABLED?: string;
+  /**
+   * `"true"` turns My stack on (AECI-2216, `docs/MY_STACK_SPEC.md` §1, §12). Anything
+   * else, or absent, is off: every `/api/account/stack` route answers `404 NOT_FOUND`
+   * after the session guard. `"true"` on local and staging, `"false"` on demo and
+   * production until the step A legal text is live. Read only through `myStackEnabled`
+   * (`lib/my-stack.ts`).
+   */
+  MY_STACK_ENABLED?: string;
   /**
    * `"true"` lets an admin publish a legal version on this tier (AECI-1688,
    * `ADMIN_PANEL_SPEC.md` §5.22). Anything else, or absent, is off: every
@@ -324,12 +350,19 @@ export type Env = {
    * run (AECI-1715). The browser's half is the SSR Worker's var of the same name
    * (`apps/web/wrangler.jsonc`, AECI-1714), which the API cannot read. Anything else, or
    * unset, writes nothing and reports the check skipped. `"true"` on all four tiers.
-   * Production turned on once Privacy Policy 1.1 was in force (AECI-1715). Change it
+   * Production turned on once Privacy Policy 1.2 was in force (AECI-1715). Change it
    * only in the same change as the web var. Read by `browserEvidenceEnabled` (`routes/page-views.ts`)
    * and `browserEvidenceCaptureEnabled` (`lib/data-quality.ts`).
    * `wrangler-browser-evidence.spec.ts` pins the four blocks.
    */
   BROWSER_EVIDENCE_ENABLED?: string;
+  /**
+   * `"true"` runs the weekly outbound dead-link check on this tier (AECI-1060, ruled
+   * 2026-12-07: production only). Anything else, or unset, makes the `link-check` job
+   * return `skipped` before it reads anything. Read only through `linkCheckEnabled`
+   * (`lib/outbound-links.ts`).
+   */
+  LINK_CHECK_ENABLED?: string;
   /**
    * Cloudflare Workflow binding carrying the promote ingest (AECI-563 / ADR 0021).
    * `POST /api/promote` creates an instance whose **id is the caller-supplied job
@@ -415,7 +448,9 @@ export type Env = {
    * (`scheduled.ts` `runWafMetricsJob`, AECI-262 / §15.1) to read the zone's
    * `firewallEventsAdaptiveGroups` over the GraphQL Analytics API and emit the
    * `aeci.waf.ratelimit.blocked` count. Scope: `Zone Analytics: Read` on
-   * `aecintegrations.com`, a narrow read-only scope, so it is its own secret. One
+   * `aecintegrations.com`, a narrow read-only scope, so it is its own secret. Since
+   * 2026-12-04 it also carries `Account Analytics: Read` for the weekly D1 query-cost
+   * report (`runD1InsightsJob`, AECI-2264). One
    * un-suffixed GH secret covers the shared zone across all envs; CI pushes it per env (deploy.yml /
    * promote-to-demo.yml / promote-to-prod.yml — graceful warn-skip, no hard gate).
    * Optional + fail-safe: absent (with `CF_ZONE_ID`) → the poll logs
@@ -423,6 +458,15 @@ export type Env = {
    * `docs/waf-rate-limits.md` §5.
    */
   CF_ANALYTICS_API_TOKEN?: string;
+  /**
+   * AECI-2264: the Cloudflare account and the D1 database the weekly query-cost report
+   * (`lib/d1-insights.ts`) reads. Public values, set as vars in the staging, demo and
+   * production blocks of `wrangler.jsonc`. The report authenticates with
+   * `CF_ANALYTICS_API_TOKEN`, which also carries Account Analytics: Read since
+   * 2026-12-04. Absent (local) → the report logs `outcome:skipped_no_creds`.
+   */
+  CF_ACCOUNT_ID?: string;
+  D1_INSIGHTS_DATABASE_ID?: string;
   /**
    * PeeringDB API key for the weekly `asn_registry` refresh (AECI-661). Free
    * account, `Authorization: Api-Key <key>`.
@@ -609,6 +653,13 @@ export type Env = {
    */
   LEGAL_NOTICE_QUEUE?: Queue<LegalNoticeQueueMessage>;
   /**
+   * Producer binding for the weekly outbound dead-link check (AECI-1060). The Tuesday
+   * cron `sendBatch()`es chunks of public URLs here; the same Worker consumes
+   * `aeci-link-check-{env}` (`lib/outbound-links.ts`). Declared in all four
+   * `wrangler.jsonc` blocks. Absent (unit tests) → the cron checks each chunk inline.
+   */
+  LINK_CHECK_QUEUE?: Queue<import('./lib/outbound-links').LinkCheckMessage>;
+  /**
    * Supabase project base URL (AECI-193 / Phase 5.2), e.g.
    * `https://<ref>.supabase.co`. Public value, set as a plain wrangler var per
    * env. Used ONLY to derive the JWKS endpoint
@@ -736,18 +787,44 @@ export type Env = {
    */
   LINEAR_API_KEY?: string;
   /**
-   * Google service-account key, the whole key-file JSON (AECI-1236). Read by the
-   * daily URL Inspection run (`lib/gsc-inspect-job.ts`), which signs a
-   * `webmasters.readonly` token with it. The account needs read access to the
+   * Google service-account key, the whole key-file JSON (AECI-1236). Two readers
+   * sign a `webmasters.readonly` token with it (`lib/google-service-account.ts`):
+   * the daily URL Inspection run (`lib/gsc-inspect-job.ts`) and, since AECI-820,
+   * the weekly search ingest (`lib/search-ingest.ts`), which reads Search
+   * Analytics and Sitemaps. The account needs read access to the
    * `sc-domain:aecintegrations.com` Search Console property and nothing else.
    *
    * **Production only, and recommended rather than required.** The worklist only
    * fills where `INDEXNOW_KEY` is set, which is production. `promote-to-prod.yml`
    * pushes it from the `GSC_SA_KEY_JSON_PRODUCTION` GH secret; when it is absent
    * the run is `skipped` with `aeci.gsc_inspect.run{outcome:skipped}` emitted, so
-   * a missing key is visible rather than silent (the AECI-851 lesson).
+   * a missing key is visible rather than silent (the AECI-851 lesson). The ingest
+   * skips the same way, with `aeci.search_ingest.run{outcome:skipped}`.
    */
   GSC_SA_KEY_JSON?: string;
+  /**
+   * Bing Webmaster Tools API key (AECI-821). Read by the Bing lane of the weekly
+   * search ingest (`lib/search-ingest-bing.ts`), which sends it as `?apikey=` on
+   * three read calls. The key is the user's, not the site's, and Bing offers no
+   * read-only scope, so it can also call BWT's write methods. It never appears in a
+   * log line, a `job_runs` detail or a metric attribute (`lib/bing-webmaster-api.ts`).
+   *
+   * **Production only, and recommended rather than required.** `promote-to-prod.yml`
+   * pushes it from the `BWT_API_KEY_PRODUCTION` GH secret, warn-and-skip when empty.
+   * Absent, the Bing lane is `skipped` with `aeci.search_ingest.run{engine:bing,
+   * outcome:skipped}` emitted, so a missing key is visible.
+   */
+  BWT_API_KEY?: string;
+  /**
+   * The site exactly as Bing Webmaster Tools registered it, e.g.
+   * `https://www.aecintegrations.com/` (AECI-821). A plain per-env var, not a secret.
+   * Unset on every tier until the operator reads it from BWT. Unset, or naming any
+   * host but `www.aecintegrations.com`, the Bing lane is `skipped` (`no_site_url`,
+   * `site_url_not_www`), because every `search.bing.www.*` key names the `www.` host.
+   * The key travels in the query string. AECI-2075 showed `redact_query_string` keeps
+   * it out of stored traces, so setting it is safe (`docs/environments.md`).
+   */
+  BWT_SITE_URL?: string;
   /**
    * The support inbox: the one recipient for every operator email the API Worker
    * sends (AECI-1220). It reaches:
@@ -767,6 +844,12 @@ export type Env = {
    * metric and the log line each sender emits are the backstop (§6.2).
    */
   SUPPORT_EMAIL?: string;
+  /**
+   * Who gets the Monday weekly digest (AECI-2532): Chris and Bill. A comma-separated
+   * list, read by `parseRecipients`. Production only, like the daily digest. Absent →
+   * the weekly send is a `skipped` no-op, and the daily digest is unaffected.
+   */
+  WEEKLY_DIGEST_TO?: string;
   /**
    * Resend API key — the single transactional-email secret for the API Worker.
    * Powers BOTH the §11.1 transactional templates (AECI-240 / Phase 7.5 — review

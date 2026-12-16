@@ -1,7 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { BrnPopover, BrnPopoverContent, BrnPopoverTrigger } from '@spartan-ng/brain/popover';
 
 import type { ProductPairClaim } from '@aeci/shared';
+
+import { AecIcon } from '../shared/icon/icon';
+import { INFO_POP_STYLES } from '../shared/info-pop/info-pop-styles';
+
+let nextId = 0;
 
 /**
  * One rendered source line: who spoke and what they said. `stance` is `null`
@@ -20,7 +24,8 @@ interface ProvenanceEntry {
  * The **provenance affordance** for a claim, titled "Sources" for readers since
  * AECI-1142 (Stage 1.5 §8 — AECI-300; widened to
  * the four agreement states by `STAGE_2_ATTESTATIONS_SPEC.md` §4.3 — AECI-605).
- * A small `i` trigger per `data_object` row opens a popover attributing the
+ * A 44px info-icon trigger per `data_object` row (AECI-1798, the 44px floor; it was a
+ * 24px `i` letter) opens a popover attributing the
  * claim to everyone who has spoken about it, and closing with a line that states
  * what is *missing* — the counterparty's silence, or the nature of the
  * disagreement. It shows stances only: no attestation note is public (AECI-1139).
@@ -32,67 +37,85 @@ interface ProvenanceEntry {
  * live attestations reach it — the read path filters `retracted_at IS NULL`, so
  * a withdrawn assertion neither votes nor renders here.
  *
- * `BrnPopover` (Spartan) — the popover surface is the one place a shadow is
- * allowed under DESIGN.md's borders-not-shadows rule. Opened by user click
- * (never from an `effect()` — Spartan's `open()` calls `effect()` internally),
- * keyboard-reachable and Escape-dismissable. Cache-neutral: derives only from
- * the claim payload and the two vendor names.
+ * The browser's own popover (`popovertarget`, AECI-2022), the same info pop-out as
+ * the vendor page's Company facts (DESIGN.md "Info pop-out"). The source lines ship in
+ * the server HTML for crawlers and no-JS readers, and the "i" opens them with no
+ * script. Click, Enter or Space opens it, Escape or a click outside closes it, Tab
+ * moves from the "i" into it, and closing returns focus to the "i". Every row has its
+ * own trigger, so the panel id, its heading id and its anchor name come from a
+ * per-instance counter. The popover surface is the one place a shadow is allowed under
+ * DESIGN.md's borders-not-shadows rule. Cache-neutral: derives only from the claim
+ * payload and the two vendor names.
  */
 @Component({
   selector: 'aec-claim-provenance',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [BrnPopover, BrnPopoverContent, BrnPopoverTrigger],
+  imports: [AecIcon],
+  styles: [INFO_POP_STYLES],
   template: `
     <button
-      brnPopoverTrigger
-      [brnPopoverTriggerFor]="provPop"
       type="button"
-      class="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full
-        text-(--text-tertiary) transition-colors hover:bg-(--surface-sunken)
-        hover:text-(--text-secondary) focus-visible:outline-2 focus-visible:outline-offset-2
-        focus-visible:outline-(--accent-primary)"
+      [attr.popovertarget]="panelId"
+      [style.--aec-pop-anchor]="anchorName"
+      data-testid="claim-provenance-trigger"
+      class="aec-info-pop-trigger inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full
+        text-(--text-secondary) transition-colors duration-fast ease-standard
+        hover:bg-(--surface-sunken) hover:text-(--text-primary) focus-visible:outline-3
+        focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
       [attr.aria-label]="ariaLabel()"
     >
-      <span aria-hidden="true" class="text-xs font-semibold">i</span>
+      <aec-icon name="info" decorative [size]="5" />
     </button>
 
-    <brn-popover #provPop="brnPopover" class="contents" align="end" [sideOffset]="6">
-      <ng-template brnPopoverContent>
-        <div
-          class="w-[min(90vw,20rem)] space-y-3 rounded-(--radius-md) border border-(--border-default)
-            bg-(--surface-raised) p-4 text-(--text-primary) shadow-lg"
-        >
-          <!-- aec-overline, not text-xs utilities: the unlayered h3 rule in
-               styles.css beats layered utilities and rendered this heading at
-               the 20px serif size. The class is the sanctioned override. -->
-          <h3 class="aec-overline text-(--text-secondary)" i18n="@@pair.claim.provenance.title">
-            Sources
-          </h3>
+    <div
+      [id]="panelId"
+      popover
+      role="dialog"
+      [attr.aria-labelledby]="titleId"
+      [style.--aec-pop-anchor]="anchorName"
+      data-testid="claim-provenance-panel"
+      class="aec-popover aec-info-pop space-y-3 p-4"
+    >
+      <!-- A <p>, not a heading: every row's panel is in the server HTML, and a
+           heading here would add one "Sources" per row to the page outline. The
+           title names the dialog through aria-labelledby. -->
+      <p
+        [id]="titleId"
+        class="aec-overline text-(--text-secondary)"
+        i18n="@@pair.claim.provenance.title"
+      >
+        Sources
+      </p>
 
-          <ul class="space-y-2">
-            @for (e of entries(); track e.key) {
-              <li class="space-y-1">
-                <p class="text-sm font-medium text-(--text-primary)">
-                  {{ e.who }}
-                  @if (e.stance) {
-                    <span
-                      class="font-normal"
-                      [class]="e.affirms ? 'text-(--text-secondary)' : 'text-(--status-error)'"
-                      >{{ e.stance }}</span
-                    >
-                  }
-                </p>
-              </li>
-            }
-          </ul>
+      <ul class="space-y-2">
+        @for (e of entries(); track e.key) {
+          <li class="space-y-1">
+            <p class="text-sm font-semibold text-(--text-primary)">
+              {{ e.who }}
+              @if (e.stance) {
+                <span
+                  [class]="
+                    'font-normal ' +
+                    (e.affirms ? 'text-(--text-secondary)' : 'text-(--status-error)')
+                  "
+                  >{{ e.stance }}</span
+                >
+              }
+            </p>
+          </li>
+        }
+      </ul>
 
-          <p class="text-xs leading-relaxed text-(--text-tertiary)">{{ closing() }}</p>
-        </div>
-      </ng-template>
-    </brn-popover>
+      <p class="text-xs leading-relaxed text-(--text-secondary)">{{ closing() }}</p>
+    </div>
   `,
 })
 export class ClaimProvenance {
+  private readonly uid = ++nextId;
+  protected readonly panelId = `claim-sources-${this.uid}`;
+  protected readonly titleId = `claim-sources-title-${this.uid}`;
+  protected readonly anchorName = `--claim-sources-${this.uid}`;
+
   readonly claim = input.required<ProductPairClaim>();
 
   /** The context product's vendor name, for attributing a `context` attestor.
@@ -101,6 +124,21 @@ export class ClaimProvenance {
   readonly contextVendorName = input<string | null>(null);
   /** The other product's vendor name, for attributing an `other` attestor. */
   readonly otherVendorName = input<string | null>(null);
+
+  /**
+   * AECI-2039. The claim sits on a Sync Service pair: the company that offers it
+   * answers for its flows, and the two endpoint companies do not.
+   */
+  readonly syncService = input(false);
+  /** AECI-2039. The company that offers the Sync Service pair (its owner), or `null`. */
+  readonly offeredByName = input<string | null>(null);
+
+  private offeredBy(): string {
+    return (
+      this.offeredByName() ??
+      $localize`:@@pair.claim.provenance.who.offeredBy:The company that offers this integration`
+    );
+  }
 
   /** Resolve a vendor attestation's attributor into display copy. */
   private who(attestor: 'context' | 'other'): string {
@@ -115,8 +153,8 @@ export class ClaimProvenance {
    * reads "Listed by AEC Integrations": AECi never votes (§3.4), so its line says
    * who listed the item rather than taking a side.
    */
-  protected readonly entries = computed<ProvenanceEntry[]>(() =>
-    this.claim().attestations.map((a) => {
+  protected readonly entries = computed<ProvenanceEntry[]>(() => [
+    ...this.claim().attestations.map((a) => {
       const denies = $localize`:@@pair.claim.provenance.stance.denies:says this is not accurate`;
       if (a.attestor === 'aeci') {
         return a.asserted
@@ -142,7 +180,19 @@ export class ClaimProvenance {
         affirms: a.asserted,
       };
     }),
-  );
+    // AECI-2039: the owner's answer is not an attestation row on the wire. The
+    // agreement carries it, so the line is drawn from that.
+    ...(this.claim().agreement === 'owner_confirmed'
+      ? [
+          {
+            key: 'owner',
+            who: this.offeredBy(),
+            stance: $localize`:@@pair.claim.provenance.stance.affirms:confirms this`,
+            affirms: true,
+          },
+        ]
+      : []),
+  ]);
 
   /** The closing line carries the honest part: what nobody has said yet. */
   protected readonly closing = computed<string>(() => {
@@ -165,8 +215,22 @@ export class ClaimProvenance {
           ? $localize`:@@pair.claim.provenance.closing.conflict.named:${a}:contextVendor: and ${b}:otherVendor: disagree about this. We show both answers and do not take sides.`
           : $localize`:@@pair.claim.provenance.closing.conflict:The two companies disagree about this. We show both answers and do not take sides.`;
       }
-      default:
+      case 'owner_confirmed': {
+        const name = this.offeredByName();
+        return name
+          ? $localize`:@@pair.claim.provenance.closing.ownerConfirmed.runs:${name}:vendor: offers and runs this integration, so it confirms what moves.`
+          : $localize`:@@pair.claim.provenance.closing.ownerConfirmed.runs.unattributed:The company that offers and runs this integration confirms what moves.`;
+      }
+      default: {
+        if (this.syncService()) {
+          // AECI-2039: the endpoint companies cannot answer on a Sync Service pair.
+          const name = this.offeredByName();
+          return name
+            ? $localize`:@@pair.claim.provenance.closing.unverified.syncService:${name}:vendor:, which offers this integration, has not confirmed this yet.`
+            : $localize`:@@pair.claim.provenance.closing.unverified.syncService.unattributed:The company that offers this integration has not confirmed this yet.`;
+        }
         return $localize`:@@pair.claim.provenance.closing.unverified:Neither company has confirmed this yet.`;
+      }
     }
   });
 

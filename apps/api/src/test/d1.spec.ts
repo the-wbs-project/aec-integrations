@@ -18,6 +18,8 @@ import {
   connectorStubs,
   integrations,
   licenses,
+  productDataObjects,
+  productExtensions,
   products,
   productTrades,
   productVendors,
@@ -27,7 +29,9 @@ import {
   vendors,
 } from '../db/schema';
 import { auditInsert, type BatchTuple } from '../lib/audit';
+import { safeSlugify } from '../lib/data-object-vocabulary';
 import { productListConfig } from '../lib/drizzle-helpers';
+import { findProductCountDrift } from '../lib/recompute-counts';
 import {
   endLicensesStatements,
   grantLicensesStatements,
@@ -441,7 +445,7 @@ describe('claims / attestations spine (AECI-293)', () => {
     t.dispose();
   });
 
-  it('seed/data-objects.sql materialises exactly the 27-term vocabulary from the JSON mirror', async () => {
+  it('seed/data-objects.sql materialises exactly the 33-term vocabulary from the JSON mirror', async () => {
     const t = await makeTestDb();
     // Applying the real seed also proves it is valid against the migrated schema.
     const seedSql = readFileSync(join(process.cwd(), 'seed', 'data-objects.sql'), 'utf8');
@@ -454,8 +458,35 @@ describe('claims / attestations spine (AECI-293)', () => {
 
     const seeded = (await t.db.select().from(taxonomyDataObjects)).map((row) => row.slug).sort();
     expect(seeded).toEqual(expected);
-    expect(seeded).toHaveLength(27);
+    expect(seeded).toHaveLength(33);
     t.dispose();
+  });
+
+  // The resolver keys every slug, name and alias through `safeSlugify` and the first
+  // write wins (`loadDataObjectResolver`). A key shared by two terms therefore resolves
+  // silently to whichever row loads first. Each vocabulary expansion must keep every key
+  // pointing at one term (DATA_OBJECT_VOCABULARY.md §2.2).
+  it('no slug, name or alias in the vocabulary resolves to two different terms', () => {
+    const vocab = JSON.parse(
+      readFileSync(join(process.cwd(), '..', '..', 'docs', 'data-object-vocabulary.json'), 'utf8'),
+    ) as { terms: Array<{ slug: string; name: string; aliases: string[] }> };
+
+    const owners = new Map<string, Set<string>>();
+    for (const term of vocab.terms) {
+      for (const value of [term.slug, term.name, ...term.aliases]) {
+        const key = safeSlugify(value);
+        expect(key, `"${value}" on ${term.slug} slugifies to nothing`).not.toBeNull();
+        if (key === null) continue;
+        const slugs = owners.get(key) ?? new Set<string>();
+        slugs.add(term.slug);
+        owners.set(key, slugs);
+      }
+    }
+
+    const collisions = [...owners.entries()]
+      .filter(([, slugs]) => slugs.size > 1)
+      .map(([key, slugs]) => `${key}: ${[...slugs].join(', ')}`);
+    expect(collisions).toEqual([]);
   });
 });
 
@@ -697,6 +728,108 @@ describe('taxonomy_trades / product_trades (AECI-540)', () => {
     // is upsert-only and never deletes (TRADES_VOCABULARY.md §3).
     await t.db.delete(taxonomyTrades).where(eq(taxonomyTrades.id, 't1'));
     expect((await t.db.select().from(productTrades)).length).toBe(0);
+    t.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Product relations (AECI-2343, `STAGE_1_5_SPEC.md` §14.3 and §14.4). The harness
+// applies the real migration files, so these assert the shipped DDL: the partial
+// unique index, the `kind` default, and both foreign-key actions of the data list.
+// ---------------------------------------------------------------------------
+describe('product relations: product_extensions.kind and product_data_objects (AECI-2343)', () => {
+  async function seedFamily(t: TestDb) {
+    await t.db.insert(products).values([
+      { id: 'plat', slug: 'procore', name: 'Procore' },
+      { id: 'plat2', slug: 'autodesk-forma', name: 'Autodesk Forma' },
+      { id: 'mod', slug: 'procore-quality-safety', name: 'Procore Quality & Safety' },
+    ]);
+    await t.db
+      .insert(taxonomyDataObjects)
+      .values({ id: 'd1', slug: 'inspections', name: 'Inspections', displayOrder: 10 });
+  }
+
+  it('defaults kind to extension, so pre-existing rows need no backfill', async () => {
+    const t = await makeTestDb();
+    await seedFamily(t);
+    await t.db.insert(productExtensions).values({ productId: 'mod', hostProductId: 'plat' });
+    const [row] = await t.db.select().from(productExtensions);
+    expect(row?.kind).toBe('extension');
+    t.dispose();
+  });
+
+  it('allows one module row per child and any number of extension rows', async () => {
+    const t = await makeTestDb();
+    await seedFamily(t);
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: 'mod', hostProductId: 'plat', kind: 'module' });
+    // A second platform for the same module trips `product_extensions_module_key`.
+    await expect(
+      (async () =>
+        t.db
+          .insert(productExtensions)
+          .values({ productId: 'mod', hostProductId: 'plat2', kind: 'module' }))(),
+    ).rejects.toThrow();
+    // An extension row beside the module row is fine (§14.3).
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: 'mod', hostProductId: 'plat2', kind: 'extension' });
+    expect(await t.db.select().from(productExtensions)).toHaveLength(2);
+    t.dispose();
+  });
+
+  it('carries no CHECK on kind: the enum lives in Zod, so a reserved kind needs no DDL', async () => {
+    const t = await makeTestDb();
+    const sqlText = (
+      t.raw
+        .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
+        .get('product_extensions') as { sql: string }
+    ).sql;
+    expect(sqlText).not.toMatch(/"?kind"?\s+IN\s*\(/i);
+    t.dispose();
+  });
+
+  it('cascades the product side and restricts the vocabulary side of product_data_objects', async () => {
+    const t = await makeTestDb();
+    await seedFamily(t);
+    await t.db.insert(productDataObjects).values({ productId: 'mod', dataObjectId: 'd1' });
+
+    const [row] = await t.db.query.products.findMany({
+      where: eq(products.id, 'mod'),
+      with: { productDataObjects: { with: { dataObject: true } } },
+    });
+    expect(row?.productDataObjects[0]?.dataObject.slug).toBe('inspections');
+
+    // The vocabulary is closed: deleting a term a list names fails loudly.
+    await expect(
+      (async () => t.db.delete(taxonomyDataObjects).where(eq(taxonomyDataObjects.id, 'd1')))(),
+    ).rejects.toThrow();
+
+    await t.db.delete(products).where(eq(products.id, 'mod'));
+    expect(await t.db.select().from(productDataObjects)).toHaveLength(0);
+    t.dispose();
+  });
+
+  it('pins every inbound foreign key of taxonomy_data_objects', async () => {
+    // Both children RESTRICT, so a recreate of `taxonomy_data_objects` fails rather than
+    // emptying them (`docs/migrations.md` §0). A CASCADE child here would make that
+    // recreate a silent data loss.
+    const t = await makeTestDb();
+    const inbound = t.raw
+      .prepare(
+        `SELECT m.name, f."from" AS col, f.on_delete AS onDelete
+           FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+          WHERE m.type = 'table'
+            AND m.name NOT LIKE 'sqlite_%'
+            AND f."table" = 'taxonomy_data_objects'
+          ORDER BY m.name, f."from"`,
+      )
+      .all();
+    expect(inbound).toEqual([
+      { name: 'claims', col: 'data_object_id', onDelete: 'RESTRICT' },
+      { name: 'product_data_objects', col: 'data_object_id', onDelete: 'RESTRICT' },
+    ]);
     t.dispose();
   });
 });
@@ -992,7 +1125,18 @@ describe('connector lane (AECI-714)', () => {
       )
       .all()
       .map((r) => (r as { name: string }).name);
-    expect(inbound).toEqual(['claims', 'integration_field_challenges', 'integration_vendor_links']);
+    // AECI-2042 (0132): `sync_service_pair_contests` is a cascade leaf like the contest
+    // table, and `sync_service_pair_vetoes` holds a SET NULL anchor. A recreate in
+    // drizzle-kit's order would delete every report and detach every veto from its row
+    // (the veto keeps its pair key, so it still blocks a re-create, but the row would
+    // show again with `vetoed_at` intact only if that column survives the recreate).
+    expect(inbound).toEqual([
+      'claims',
+      'integration_field_challenges',
+      'integration_vendor_links',
+      'sync_service_pair_contests',
+      'sync_service_pair_vetoes',
+    ]);
     t.dispose();
   });
 
@@ -1013,7 +1157,13 @@ describe('connector lane (AECI-714)', () => {
       )
       .all()
       .map((r) => (r as { name: string }).name);
-    expect(inbound).toEqual(['claims', 'integration_field_challenges']);
+    // AECI-2042 (0132): the two Sync Service pair tables, as on `integrations` above.
+    expect(inbound).toEqual([
+      'claims',
+      'integration_field_challenges',
+      'sync_service_pair_contests',
+      'sync_service_pair_vetoes',
+    ]);
     t.dispose();
   });
 
@@ -1116,7 +1266,8 @@ describe('connector lane (AECI-714)', () => {
     // silently starts emailing seats that opted out (`DATABASE_SCHEMA.md` §9.10). AECI-1296
     // (migration 0071) added `profile_details` and `profile_audiences`, the "About you"
     // answers (`DATABASE_SCHEMA.md` §7.1a). The same recreate would wipe those, and since
-    // AECI-1534 (0100) every thread read marker in `claim_thread_reads`. SQLite's
+    // AECI-1534 (0100) every thread read marker in `claim_thread_reads`, and since AECI-2216
+    // (0152) every reader's My stack list. SQLite's
     // `DROP TABLE` fires foreign-key ACTIONS and `PRAGMA defer_foreign_keys` does not stop
     // them (`docs/migrations.md` §0). When this list grows, plan the carry tables first.
     //
@@ -1138,6 +1289,9 @@ describe('connector lane (AECI-714)', () => {
       { name: 'notification_preferences', col: 'profile_id' },
       { name: 'profile_audiences', col: 'profile_id' },
       { name: 'profile_details', col: 'profile_id' },
+      // AECI-2216 (0152): My stack. A `profiles` recreate would wipe every reader's list.
+      { name: 'stack_groups', col: 'profile_id' },
+      { name: 'stack_items', col: 'profile_id' },
     ]);
     t.dispose();
   });
@@ -1163,9 +1317,18 @@ describe('connector lane (AECI-714)', () => {
     // leaves the integration page and no later close can find it (§15.10). Carry both
     // through a `__carry_*` table (`docs/migrations.md` §3.3a).
     const t = await makeTestDb();
+    // AECI-2039 (0131): the owner's answers on a Sync Service pair cascade too, so a
+    // recreate of `claims` would empty `claim_owner_answers` as well.
     expect(inboundOf(t, 'claims')).toEqual([
       ['attestations', 'claim_id', 'CASCADE'],
+      // AECI-2139 (0138): AECi's flow corrections cascade with the corrected claim, and
+      // a replacement claim's delete nulls the pointer.
+      ['claim_aeci_corrections', 'claim_id', 'CASCADE'],
+      ['claim_aeci_corrections', 'replacement_claim_id', 'SET NULL'],
+      ['claim_owner_answers', 'claim_id', 'CASCADE'],
       ['claim_threads', 'claim_id', 'SET NULL'],
+      // AECI-2042 (0132): a data flow report names one claim, and goes with it.
+      ['sync_service_pair_contests', 'claim_id', 'CASCADE'],
     ]);
     t.dispose();
   });
@@ -1329,11 +1492,16 @@ describe('connector lane (AECI-714)', () => {
       ['integrations', 'source_product_id', 'CASCADE'],
       ['integrations', 'target_product_id', 'CASCADE'],
       ['licenses', 'assigned_product_id', 'SET NULL'],
+      // AECI-2262 (0148): the derived daily rollup. A recreate empties it; the nightly
+      // run and the classification backfill rebuild it from `page_views`.
+      ['page_view_product_daily', 'product_id', 'CASCADE'],
       ['page_views', 'pair_product_a_id', 'NO ACTION'],
       ['page_views', 'pair_product_b_id', 'NO ACTION'],
       ['page_views', 'product_id', 'NO ACTION'],
       ['product_audiences', 'product_id', 'CASCADE'],
       ['product_categories', 'product_id', 'CASCADE'],
+      // AECI-2343 (0147): a module's or platform's data list goes with the product.
+      ['product_data_objects', 'product_id', 'CASCADE'],
       ['product_extensions', 'host_product_id', 'CASCADE'],
       ['product_extensions', 'product_id', 'CASCADE'],
       ['product_phases', 'product_id', 'CASCADE'],
@@ -1341,6 +1509,13 @@ describe('connector lane (AECI-714)', () => {
       ['product_vendors', 'product_id', 'CASCADE'],
       ['product_versions', 'product_id', 'CASCADE'],
       ['reviews', 'product_id', 'CASCADE'],
+      // AECI-2216 (0152): a saved product goes with a product deleted outright
+      // (`MY_STACK_SPEC.md` §3). A `products` recreate would wipe every reader's list.
+      ['stack_items', 'product_id', 'CASCADE'],
+      // AECI-2042 (0132): a veto keeps its pair key; a product delete ends it with the key.
+      ['sync_service_pair_vetoes', 'connector_product_id', 'CASCADE'],
+      ['sync_service_pair_vetoes', 'product_a_id', 'CASCADE'],
+      ['sync_service_pair_vetoes', 'product_b_id', 'CASCADE'],
     ]);
     t.dispose();
   });
@@ -1796,5 +1971,35 @@ describe('self-reported attribution columns (AECI-1063)', () => {
       expect(statement).toMatch(/^ALTER TABLE `\w+` ADD `found_via(_detail)?` text;$/);
     }
     expect(sqlText).not.toMatch(/__new_|DROP TABLE/i);
+  });
+});
+
+// AECI-1788: the connector-lists fixture. It seeds the shapes
+// `products-connector-lists.spec.ts` asserts against, so the e2e never skips.
+// Its stored counts must follow the canonical rule, or the count-drift check and the
+// facts card would disagree with what the page lists.
+describe('seed/connector-lists-fixtures.sql (AECI-1788)', () => {
+  it('applies to a fresh database with counts that match the recompute rule, twice', async () => {
+    const t = await makeTestDb();
+    try {
+      applySeedFile(t, 'connector-lists-fixtures.sql');
+      expect(await findProductCountDrift(t.db)).toEqual([]);
+      const count = (query: string) => (t.raw.prepare(query).get() as { n: number }).n;
+      expect(count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(29);
+      // The two shapes the e2e needs: more than 20 powered pairs, and a Via lane past 20 rows.
+      expect(
+        count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs e JOIN products c
+                 ON c.id = e.connector_product_id WHERE c.slug = 'fixture-connector-hub'`),
+      ).toBe(39);
+      expect(
+        count(`SELECT integration_count AS n FROM products WHERE slug = 'fixture-hybrid-via'`),
+      ).toBe(46);
+      applySeedFile(t, 'connector-lists-fixtures.sql');
+      expect(count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(29);
+      expect(count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs`)).toBe(60);
+      expect(await findProductCountDrift(t.db)).toEqual([]);
+    } finally {
+      t.dispose();
+    }
   });
 });

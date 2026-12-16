@@ -79,7 +79,14 @@ const REVIEW_RESPONSE = {
 
 describe('the review feed members (AECI-1180 / §11c.12)', () => {
   it('parses both and keeps their kind through the union', () => {
-    expect(VendorReviewNotificationSchema.parse(REVIEW)).toEqual(REVIEW);
+    // AECI-2339: a row with no event is a publish, so the parse fills the default.
+    expect(VendorReviewNotificationSchema.parse(REVIEW)).toEqual({ ...REVIEW, event: 'published' });
+    expect(VendorReviewNotificationSchema.parse({ ...REVIEW, event: 'withdrawn' }).event).toBe(
+      'withdrawn',
+    );
+    expect(VendorReviewNotificationSchema.safeParse({ ...REVIEW, event: 'removed' }).success).toBe(
+      false,
+    );
     expect(VendorReviewResponseNotificationSchema.parse(REVIEW_RESPONSE)).toEqual(REVIEW_RESPONSE);
     expect(VendorNotificationSchema.parse(REVIEW).kind).toBe('review');
     expect(VendorNotificationSchema.parse(REVIEW_RESPONSE).kind).toBe('review_response');
@@ -133,7 +140,15 @@ const THREAD_CLOSED = {
 
 describe('the thread_closed feed member (AECI-1548 / §15.8)', () => {
   it('parses and keeps its kind through the union', () => {
-    expect(VendorThreadClosedNotificationSchema.parse(THREAD_CLOSED)).toEqual(THREAD_CLOSED);
+    // A row written before AECI-2452 carries no cause; the parse defaults it to null.
+    expect(VendorThreadClosedNotificationSchema.parse(THREAD_CLOSED)).toEqual({
+      ...THREAD_CLOSED,
+      cause: null,
+    });
+    expect(
+      VendorThreadClosedNotificationSchema.parse({ ...THREAD_CLOSED, cause: 'integration_moved' })
+        .cause,
+    ).toBe('integration_moved');
     expect(VendorNotificationSchema.parse(THREAD_CLOSED).kind).toBe('thread_closed');
     expect(isAttestationNotification(VendorNotificationSchema.parse(THREAD_CLOSED))).toBe(false);
   });

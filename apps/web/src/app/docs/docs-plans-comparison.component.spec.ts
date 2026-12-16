@@ -31,11 +31,15 @@ const row = (label: string) => rows.find((entry) => entry.label === label)!;
 describe('planComparisonGroups', () => {
   // The table must never promise what the API refuses.
   it('reads every capability row from the registry', () => {
-    expect(row('Product description, website, logo and categories').free).toBe(
-      TIER_CAPABILITIES.unclaimed.includes('product.categories.edit'),
-    );
+    // AECI-2433 (Plans 1.8): the row names the data a product holds, `product.listing.edit`.
+    expect(
+      row(
+        'Product description, summary, website, logo and categories, and the data a product holds when it is part of a platform or is the platform',
+      ).free,
+    ).toBe(TIER_CAPABILITIES.unclaimed.includes('product.categories.edit'));
+    // AECI-2038: confirming data flows is on every plan.
     expect(row('Confirm which data each integration moves')).toMatchObject({
-      free: false,
+      free: true,
       managed: true,
     });
     expect(row('Answer reviews in public')).toMatchObject({ free: true, managed: true });
@@ -72,7 +76,8 @@ describe('planComparisonGroups', () => {
     });
     expect(row('Billing')).toMatchObject({
       free: 'Nothing to pay',
-      managed: 'By card, monthly or yearly',
+      // AECI-2433 (Plans 1.8): card payment is offered where it is open for the company.
+      managed: 'By card where it is open for your company, monthly or yearly',
     });
   });
 });
@@ -80,7 +85,7 @@ describe('planComparisonGroups', () => {
 describe('DocsPlansComparisonComponent', () => {
   it('renders the Free and Managed cards, the Managed one featured', () => {
     const host = render();
-    const cards = host.querySelectorAll('.aec-plan-card');
+    const cards = host.querySelectorAll('[data-plan-card]');
     expect([...cards].map((card) => card.querySelector('h3')?.textContent?.trim())).toEqual([
       'Free',
       'Managed',
@@ -107,7 +112,7 @@ describe('DocsPlansComparisonComponent', () => {
     const fixture = TestBed.createComponent(DocsPlansComparisonComponent);
     fixture.detectChanges();
     const link = (fixture.nativeElement as HTMLElement)
-      .querySelectorAll('.aec-plan-card')[1]
+      .querySelectorAll('[data-plan-card]')[1]
       .querySelector('a')!;
     const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
     link.dispatchEvent(event);

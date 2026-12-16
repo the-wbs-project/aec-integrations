@@ -1,9 +1,16 @@
 import { Component, computed, inject } from '@angular/core';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 
 import type { ProductsListResponse } from '@aeci/shared';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
+import { StackBrowseFilter } from '../account/stack/stack-browse-filter';
+import { StackBrowseLead } from '../account/stack/stack-browse-lead';
+import { StackResultCount, createStackResultCount } from '../account/stack/stack-result-count';
+import { createStackRowMatches } from '../account/stack/stack-row-matches';
+import { StackZeroResults } from '../account/stack/stack-zero-results';
 import { listingCanonicalUrl } from '../core/canonical';
+import { BROWSE_HEADER_CLASS } from '../layouts/browse-header';
 import { BrowseLayout } from '../layouts/browse-layout';
 import { FacetSidebar } from '../shared/facets/facet-sidebar';
 import { ListingToolbar } from '../shared/listing-toolbar/listing-toolbar';
@@ -15,8 +22,11 @@ import { createPaginatedIndex } from '../shared/paginated-index/paginated-index-
 import { PRODUCTS_INDEX_REQUEST } from './products-index.config';
 import { PaginationFooter } from '../shared/pagination/pagination-footer';
 
-import { ProductCard } from './product-card';
+import { EmptyState } from '../shared/empty-state/empty-state';
+
 import { ProductCardGrid } from './product-card-grid';
+import { ProductTable } from './product-table';
+import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcrumb/breadcrumb';
 
 /**
  * Phase 2.12 (AECI-58) product index. Composes two features:
@@ -65,58 +75,43 @@ import { ProductCardGrid } from './product-card-grid';
 @Component({
   selector: 'app-products-index',
   imports: [
-    RouterLink,
+    AecBreadcrumb,
     BrowseLayout,
     FacetSidebar,
     ListingToolbar,
-    ProductCard,
+    EmptyState,
     ProductCardGrid,
+    ProductTable,
     PaginationFooter,
     MailingListSignup,
+    StackBrowseLead,
+    StackResultCount,
+    StackZeroResults,
   ],
   template: `
     <aec-browse-layout>
-      <div slot="header" class="space-y-3">
-        <nav i18n-aria-label="@@products.index.breadcrumbs.aria" aria-label="Breadcrumb">
-          <ol class="flex items-center gap-2 text-sm text-(--text-secondary)">
-            <li>
-              <a
-                routerLink="/"
-                class="rounded-sm transition-colors hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-                i18n="@@products.index.breadcrumbs.home"
-                >Home</a
-              >
-            </li>
-            <li aria-hidden="true" class="text-(--text-tertiary)">›</li>
-            <li
-              class="text-(--text-primary)"
-              aria-current="page"
-              i18n="@@products.index.breadcrumbs.current"
-            >
-              Products
-            </li>
-          </ol>
-        </nav>
-        <h1
-          class="font-display text-4xl font-semibold tracking-tight md:text-5xl"
-          i18n="@@products.index.title"
-        >
-          Products
-        </h1>
-        @if (idx.total() !== null) {
-          <p class="text-(--text-secondary)" i18n="@@products.index.lede">
-            Every AEC software product indexed on AEC Integrations ({{ idx.total() }} in total).
-          </p>
-        } @else {
-          <p class="text-(--text-secondary)" i18n="@@products.index.lede.loading">
-            Every AEC software product indexed on AEC Integrations.
-          </p>
-        }
+      <!-- The page header roles (mock-up 10): the h1 takes the Headline role from
+           the global h1 rule, the lede the Lede role. Ruling 8 of 2026-11-16
+           drops the count from the lede: it followed the filters and could read
+           "(0 in total)". The footer's "Showing X of Y" is the one count. -->
+      <div slot="header">
+        <aec-breadcrumb [items]="crumbs" />
+        <h1 [class]="headerClass.title" i18n="@@products.index.title">Products</h1>
+        <p [class]="headerClass.lede" i18n="@@products.index.lede">
+          Every AEC software product indexed on AEC Integrations.
+        </p>
       </div>
 
       <aec-facet-sidebar slot="filters" [resetsPage]="false" />
 
       <div slot="grid" class="space-y-6">
+        <!-- AECI-2509: on a phone, the "Works with my stack" chip or the empty-stack
+             prompt above the list (mock-ups 5d, 5e). Post-hydration only. -->
+        <!-- Only while the tier's switch is on (§1, AECI-2476): off, no aec-stack-*
+             host renders. Tier state, so the server HTML is the same for every visitor. -->
+        @if (stackOn) {
+          <aec-stack-browse-lead class="mb-4" />
+        }
         <aec-listing-toolbar
           [sortOptions]="sortOptions"
           [sort]="idx.sort()"
@@ -124,13 +119,18 @@ import { ProductCardGrid } from './product-card-grid';
           (sortChange)="idx.onSortChange($event)"
           (viewChange)="listingView.set($event)"
         />
+        <!-- AECI-2509: "42 products work with your stack" while the filter is on
+             (mock-up 5a). A polite live region, empty in the server HTML. -->
+        @if (stackOn) {
+          <aec-stack-result-count [count]="stackCount()" />
+        }
 
         <!-- Append mode: dim only while a filter/sort RESET refetches (page 1),
              keeping the current results on screen (no blank flash). Loading MORE
              pages never dims; the accumulated cards stay bright and only the
              footer shows a spinner. aria-busy announces the in-flight reset. -->
         <div
-          class="transition-opacity duration-200"
+          [class]="'transition-opacity duration-200'"
           [class.opacity-60]="idx.reloading()"
           [class.pointer-events-none]="idx.reloading()"
           [attr.aria-busy]="idx.reloading() ? 'true' : null"
@@ -138,54 +138,21 @@ import { ProductCardGrid } from './product-card-grid';
           @if (idx.items().length > 0) {
             @switch (listingView.view()) {
               @case ('table') {
-                <div class="overflow-x-auto">
-                  <table
-                    class="w-full border-collapse text-start text-sm md:min-w-[44rem]"
-                    i18n-aria-label="@@products.index.table.aria"
-                    aria-label="Products"
-                  >
-                    <thead class="border-b border-(--border-default)">
-                      <tr>
-                        <th
-                          scope="col"
-                          class="px-4 py-3 text-start text-xs font-medium tracking-wide text-(--text-secondary)"
-                          i18n="@@products.index.col.name"
-                        >
-                          Name
-                        </th>
-                        <th
-                          scope="col"
-                          class="hidden px-4 py-3 text-start text-xs font-medium tracking-wide text-(--text-secondary) md:table-cell"
-                          i18n="@@products.index.col.vendor"
-                        >
-                          Vendor
-                        </th>
-                        <th
-                          scope="col"
-                          class="hidden px-4 py-3 text-end text-xs font-medium tracking-wide text-(--text-secondary) md:table-cell"
-                          i18n="@@products.index.col.rating"
-                        >
-                          Rating
-                        </th>
-                        <th
-                          scope="col"
-                          class="px-4 py-3 text-end text-xs font-medium tracking-wide text-(--text-secondary)"
-                          i18n="@@products.index.col.integrations"
-                        >
-                          Integrations
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-(--border-default)">
-                      @for (product of idx.items(); track product.id) {
-                        <tr aec-product-card [product]="product"></tr>
-                      }
-                    </tbody>
-                  </table>
-                </div>
+                <aec-product-table
+                  [rows]="idx.items()"
+                  [stackMatches]="stackMatches.bySlug()"
+                  [stackScope]="stackMatches.scope()"
+                  [stackSaved]="stackMatches.savedSlugs()"
+                />
               }
               @default {
-                <aec-product-card-grid [products]="idx.items()" [featuredLead]="showFeatured()" />
+                <aec-product-card-grid
+                  [products]="idx.items()"
+                  [featuredLead]="showFeatured()"
+                  [stackMatches]="stackMatches.bySlug()"
+                  [stackScope]="stackMatches.scope()"
+                  [stackSaved]="stackMatches.savedSlugs()"
+                />
               }
             }
 
@@ -210,14 +177,13 @@ import { ProductCardGrid } from './product-card-grid';
             <p class="py-12 text-center text-(--text-secondary)" i18n="@@products.index.error">
               Couldn't load products. Refresh to try again.
             </p>
+          } @else if (stackFilter.active()) {
+            <!-- AECI-2509: which filter emptied the list (mock-ups 5b, 5c). -->
+            <aec-stack-zero-results />
           } @else {
-            <p
-              class="rounded-(--radius-lg) border border-dashed border-(--border-default)
-              bg-(--surface-sunken) p-6 text-center text-sm text-(--text-secondary)"
-              i18n="@@products.index.empty"
-            >
-              No products match these filters.
-            </p>
+            <aec-empty-state>
+              <p i18n="@@products.index.empty">No products match these filters.</p>
+            </aec-empty-state>
           }
         </div>
       </div>
@@ -227,8 +193,25 @@ import { ProductCardGrid } from './product-card-grid';
   `,
 })
 export class ProductsIndex {
+  protected readonly headerClass = BROWSE_HEADER_CLASS;
+
+  protected readonly crumbs: BreadcrumbItem[] = [
+    homeCrumb(),
+    { label: $localize`:@@products.index.breadcrumbs.current:Products` },
+  ];
+
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+
+  /**
+   * AECI-2219 — "Works with my stack" (`MY_STACK_SPEC.md` §13). Browser only, after
+   * hydration: while it is on, the list reads `GET /api/account/stack/products`
+   * through the same controller, with the same paging, sort and filters. Declared
+   * before `idx`, which reads it.
+   */
+  protected readonly stackFilter = inject(StackBrowseFilter);
+  /** The tier's My stack switch (§1). Off, no My stack host renders on this page. */
+  protected readonly stackOn = inject(MY_STACK_ON);
 
   /** `?view=` ownership — shared with the taxonomy browse pages (AECI-657). */
   protected readonly listingView = createListingView();
@@ -253,7 +236,23 @@ export class ProductsIndex {
     // it, but a navigation can: `/products?page=2`, then the header link to
     // `/products`, reuses this component.
     canonicalPath: () => '/products',
+    requestOverride: () => {
+      const request = this.stackFilter.request();
+      return (
+        request && {
+          apiPath: request.listPath,
+          params: request.params,
+          revision: request.revision,
+        }
+      );
+    },
   });
+
+  /** AECI-2219 — each row's match count, with the filter on or off. Post-hydration. */
+  protected readonly stackMatches = createStackRowMatches(() => this.idx.items());
+
+  /** AECI-2509 — the count line's number while the filter is on. No new request. */
+  protected readonly stackCount = createStackResultCount(this.idx);
 
   protected readonly sortOptions = productSortOptions();
 

@@ -1,8 +1,7 @@
 /**
  * A retired integration renders on no public read (AECI-1010 / `STAGE_1_5_SPEC.md`
  * §13.5). The counts and id sets are `lib/count-lockstep.spec.ts`; this file is the
- * reads that are not counts: the integrations list and its total (the sitemap's only
- * pair source), the pair page, its timeline, the product page's relations,
+ * reads that are not counts: the pair page, its timeline, the product page's relations,
  * `resolveMovedPair`, `readPairCounterpartSlugs` and the §7 detector sweep. Plus the
  * one deliberate exception, `GET /api/integrations/:id`, which still answers for a
  * retired row but with its two slugs only (ruled 2026-09-22).
@@ -12,11 +11,7 @@
  * is what catches a predicate that empties everything instead of dropping one row.
  */
 
-import {
-  IntegrationDetailSchema,
-  IntegrationsListResponseSchema,
-  RetiredIntegrationDetailSchema,
-} from '@aeci/shared';
+import { IntegrationDetailSchema, RetiredIntegrationDetailSchema } from '@aeci/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -35,7 +30,6 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import {
   createIntegrationDetailHandler,
-  createIntegrationsListHandler,
   createPairTimelineHandler,
   createProductPairHandler,
 } from './integrations';
@@ -116,18 +110,6 @@ async function getJson(
 }
 
 describe('a retired integration renders on no public read (AECI-1010)', () => {
-  it('the integrations list and its total (the sitemap source) drop it', async () => {
-    const { body } = await getJson(
-      'get',
-      '/api/integrations',
-      '/api/integrations',
-      createIntegrationsListHandler(t.factory),
-    );
-    const list = IntegrationsListResponseSchema.parse(body);
-    expect(list.data.map((i) => i.id)).toEqual([LIVE]);
-    expect(list.total).toBe(1);
-  });
-
   it('the pair page lists only the live mechanism, and a retired-only pair lists none', async () => {
     const handler = createProductPairHandler(t.factory);
     const path = '/api/products/:slug/integrations/:otherSlug';

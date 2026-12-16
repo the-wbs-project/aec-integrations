@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import app from './index';
 import type * as CopyModule from './copy';
+import { LOG_TABLES, NEVER_COPY_TABLES } from './copy';
 import { makeShimDb, type ShimHandle } from './test/d1';
 import { seedCatalog, seedProducts } from './test/seed-fixture';
 
 // Lets one test inflate the dry run's query estimate without seeding ~1M rows.
 const estimateOverride = vi.hoisted(() => ({ value: null as number | null }));
+// Adds this many queries to the estimate only when the log tables are reloaded, the
+// way production's ~739 log-table queries push the copy over budget (AECI-2408).
+const logTableCost = vi.hoisted(() => ({ value: null as number | null }));
 vi.mock('./copy', async (importOriginal) => {
   const real = await importOriginal<typeof CopyModule>();
   return {
@@ -14,11 +18,16 @@ vi.mock('./copy', async (importOriginal) => {
     // The route has no pacer argument, so tests run copyExecute on a no-wait clock.
     copyExecute: (source: D1Database, dest: D1Database, plan: CopyModule.CopyPlan) =>
       real.copyExecute(source, dest, plan, { now: () => 0, sleep: async () => {} }),
-    copyDryRun: async (source: D1Database, dest: D1Database) => {
-      const plan = await real.copyDryRun(source, dest);
-      return plan.ok && estimateOverride.value !== null
-        ? { ...plan, estimatedQueries: estimateOverride.value }
-        : plan;
+    copyDryRun: async (source: D1Database, dest: D1Database, options?: CopyModule.CopyOptions) => {
+      const plan = await real.copyDryRun(source, dest, options);
+      if (!plan.ok) return plan;
+      if (estimateOverride.value !== null) {
+        return { ...plan, estimatedQueries: estimateOverride.value };
+      }
+      if (logTableCost.value !== null && !plan.skippedTables.includes('audit_log')) {
+        return { ...plan, estimatedQueries: plan.estimatedQueries + logTableCost.value };
+      }
+      return plan;
     },
   };
 });
@@ -35,10 +44,10 @@ describe('datatool routes', () => {
   let production: ShimHandle;
   let env: Record<string, unknown>;
 
-  beforeEach(() => {
-    staging = makeShimDb();
-    demo = makeShimDb();
-    production = makeShimDb();
+  beforeEach(async () => {
+    staging = await makeShimDb();
+    demo = await makeShimDb();
+    production = await makeShimDb();
     // No Algolia/CF creds → the post-write refresh gracefully skips (no network).
     env = {
       DB_STAGING: staging.db,
@@ -51,6 +60,7 @@ describe('datatool routes', () => {
   });
   afterEach(() => {
     estimateOverride.value = null;
+    logTableCost.value = null;
     staging.dispose();
     demo.dispose();
     production.dispose();
@@ -78,6 +88,63 @@ describe('datatool routes', () => {
     expect(ui.status).toBe(200);
     expect((await ui.text()).includes('AECi datatool')).toBe(true);
     expect(ui.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  // AECI-2422: a page on another site, or a sibling workers.dev Worker, must not
+  // be able to drive a copy on the operator's Access cookie.
+  it('refuses a cross-origin post before it reads anything, even with a valid token', async () => {
+    seedCatalog(production.raw);
+    const res = await app.fetch(
+      new Request('http://tool.local/api/copy', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          Authorization: 'Bearer ' + TOKEN,
+          Origin: 'https://other.thewbsproject.workers.dev',
+        },
+        body: JSON.stringify({ source: 'production', dest: 'staging', dryRun: true }),
+      }),
+      env,
+      CTX,
+    );
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      'CROSS_SITE_REQUEST',
+    );
+  });
+
+  it('refuses a form-encoded post with 415 (AECI-2422)', async () => {
+    const res = await app.fetch(
+      new Request('http://tool.local/api/reindex', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          Authorization: 'Bearer ' + TOKEN,
+        },
+        body: 'target=staging',
+      }),
+      env,
+      CTX,
+    );
+    expect(res.status).toBe(415);
+  });
+
+  it('accepts a same-origin post from its own page (AECI-2422)', async () => {
+    seedCatalog(production.raw);
+    const res = await app.fetch(
+      new Request('http://tool.local/api/copy', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          Authorization: 'Bearer ' + TOKEN,
+          Origin: 'http://tool.local',
+        },
+        body: JSON.stringify({ source: 'production', dest: 'staging', dryRun: true }),
+      }),
+      env,
+      CTX,
+    );
+    expect(res.status).toBe(200);
   });
 
   it('copy dry-run reports counts without writing (authed via tool token)', async () => {
@@ -146,6 +213,132 @@ describe('datatool routes', () => {
     expect(
       (staging.raw.prepare('SELECT count(*) AS n FROM products').get() as { n: number }).n,
     ).toBe(2);
+  });
+
+  describe('log tables (AECI-2408)', () => {
+    function seedJobRun(raw: ShimHandle['raw'], job: string): void {
+      raw
+        .prepare('INSERT INTO job_runs (job, started_at) VALUES (?, ?)')
+        .run(job, '2026-10-01T00:00:00.000Z');
+    }
+    const jobRuns = (h: ShimHandle) =>
+      (h.raw.prepare('SELECT count(*) AS n FROM job_runs').get() as { n: number }).n;
+
+    it('dry run skips them by default and lists them', async () => {
+      seedCatalog(production.raw);
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: true },
+        TOKEN,
+      );
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        skipLogTables: boolean;
+        skippedTables: string[];
+        tables: { table: string; skipped: boolean }[];
+      };
+      expect(json.skipLogTables).toBe(true);
+      expect([...json.skippedTables].sort()).toEqual([...LOG_TABLES, ...NEVER_COPY_TABLES].sort());
+      expect(json.tables.find((t) => t.table === 'audit_log')!.skipped).toBe(true);
+      expect(json.tables.find((t) => t.table === 'products')!.skipped).toBe(false);
+    });
+
+    it('dry run with skipLogTables: false still skips the saved software lists', async () => {
+      seedCatalog(production.raw);
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: true, skipLogTables: false },
+        TOKEN,
+      );
+      const json = (await res.json()) as {
+        skipLogTables: boolean;
+        skippedTables: string[];
+        neverCopiedTables: string[];
+        note: string;
+      };
+      expect(json.skipLogTables).toBe(false);
+      expect([...json.skippedTables].sort()).toEqual([...NEVER_COPY_TABLES].sort());
+      expect(json.neverCopiedTables).toEqual([...NEVER_COPY_TABLES]);
+      expect(json.note).toContain('never copied');
+    });
+
+    it('offers the skip as a checkbox, checked by default, sent with dry run and execute', async () => {
+      const html = await (await app.fetch(new Request('http://tool.local/'), env, CTX)).text();
+      expect(html).toContain('<input type="checkbox" id="copy-skip-logs" checked>');
+      expect(html.match(/skipLogTables: \$\('copy-skip-logs'\)\.checked/g)).toHaveLength(2);
+    });
+
+    it('rejects a skipLogTables that is not a boolean', async () => {
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: true, skipLogTables: 'no' },
+        TOKEN,
+      );
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('BAD_REQUEST');
+    });
+
+    it('fits the budget by default: executes, clears the log tables, reloads none', async () => {
+      seedCatalog(production.raw);
+      seedJobRun(production.raw, 'from-production');
+      seedJobRun(staging.raw, 'stale-staging');
+      logTableCost.value = 5000;
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: false, confirmName: 'aeci-app-staging' },
+        TOKEN,
+      );
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        skippedTables: string[];
+        perTable: Record<string, number>;
+      };
+      expect(json.skippedTables).toContain('job_runs');
+      expect(json.perTable['job_runs']).toBe(0);
+      expect(jobRuns(staging)).toBe(0); // cleared, not reloaded
+      expect(
+        (staging.raw.prepare('SELECT count(*) AS n FROM products').get() as { n: number }).n,
+      ).toBe(2);
+    });
+
+    it('with skipLogTables: false, refuses COPY_TOO_LARGE as before and writes nothing', async () => {
+      seedCatalog(production.raw);
+      seedJobRun(staging.raw, 'stale-staging');
+      logTableCost.value = 5000;
+      const res = await call(
+        '/api/copy',
+        {
+          source: 'production',
+          dest: 'staging',
+          dryRun: false,
+          confirmName: 'aeci-app-staging',
+          skipLogTables: false,
+        },
+        TOKEN,
+      );
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('COPY_TOO_LARGE');
+      expect(jobRuns(staging)).toBe(1); // untouched
+    });
+
+    it('with skipLogTables: false and room in the budget, copies the log tables', async () => {
+      seedCatalog(production.raw);
+      seedJobRun(production.raw, 'from-production');
+      const res = await call(
+        '/api/copy',
+        {
+          source: 'production',
+          dest: 'staging',
+          dryRun: false,
+          confirmName: 'aeci-app-staging',
+          skipLogTables: false,
+          refresh: false,
+        },
+        TOKEN,
+      );
+      expect(res.status).toBe(200);
+      expect(jobRuns(staging)).toBe(1);
+    });
   });
 
   it('routes a confirmed copy to the demo DB with only the typed confirm (no prod double-confirm)', async () => {

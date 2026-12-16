@@ -9,6 +9,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AccountApi } from '../../account/account-api';
 import { Analytics } from '../../analytics/analytics';
 import { SessionStatus } from '../../auth/session-status';
 import { RequestsApi } from '../../requests/requests-api';
@@ -21,6 +22,7 @@ function mount() {
     providers: [
       provideRouter([]),
       { provide: SessionStatus, useValue: { email: signal(null) } },
+      { provide: AccountApi, useValue: { getProfile: vi.fn() } },
       { provide: RequestsApi, useValue: { submitClaim: vi.fn(), submitListing: vi.fn() } },
       {
         provide: Analytics,
@@ -106,7 +108,11 @@ describe('ClaimDialog', () => {
       'w-screen',
       'sm:h-auto',
       'sm:max-h-[85vh]',
-      'sm:rounded-(--radius-lg)',
+      // AECI-1770: the shared dialog surface, and its below-sm full-screen modifier.
+      'aec-dialog',
+      'max-sm:rounded-none',
+      'max-sm:border-0',
+      'max-sm:shadow-none',
     ]) {
       expect(classes, c).toContain(c);
     }

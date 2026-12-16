@@ -54,6 +54,9 @@ const PARAMS_BY_CODE: Partial<Record<AdminNoteCode, AdminNote['params']>> = {
   series_spans_degraded_days: { degraded_days: 4, requested: 30 },
   // AECI-722 — the connector surface.
   stub_actions_never_fetched: { never_fetched: 90, total: 120 },
+  // AECI-818 — the search console.
+  crawler_label_unverified: { since: '2026-10-14T00:00:00.000Z' },
+  crawl_window_clamped: { from: '2026-08-18T03:49:00.000Z' },
 };
 
 const ALL_CODES: ReadonlyArray<{ code: AdminNoteCode; params?: AdminNote['params'] }> =
@@ -161,6 +164,19 @@ describe('AdminNotes', () => {
     expect(el.textContent).toContain('42');
   });
 
+  it('dates the Inspection Tool caveat only once the split date is recorded (AECI-2061)', () => {
+    const undated = render([makeNote({ code: 'crawler_label_includes_inspection_tool' })]);
+    expect(undated.textContent).toContain('got its own label');
+    expect(undated.textContent).not.toContain('–');
+    const dated = render([
+      makeNote({
+        code: 'crawler_label_includes_inspection_tool',
+        params: { since: '2026-11-27T03:00:00.000Z' },
+      }),
+    ]);
+    expect(dated.textContent).toContain('Rows before 2026-11-27T03:00:00.000Z');
+  });
+
   it('substitutes a placeholder rather than "undefined" when a param is missing', () => {
     const el = render([makeNote({ code: 'partial_day' })]);
     expect(el.textContent).not.toContain('undefined');
@@ -173,6 +189,18 @@ describe('AdminNotes', () => {
     ]);
     const chips = [...el.querySelectorAll('li span:first-child')].map((s) => s.textContent?.trim());
     expect(chips).toEqual(['Note', 'Caveat']);
+  });
+
+  // AECI-2101: a flex row stretches its items by default, so the chip grew to the
+  // height of a wrapped note at 390px. The row aligns to the start and the chip
+  // never shrinks, so it keeps its own height. jsdom has no layout, so this pins
+  // the two classes that decide it.
+  it('keeps the severity chip at its own height beside a wrapped note', () => {
+    const el = render([makeNote({ code: 'requires_recompute', severity: 'info' })]);
+    const row = el.querySelector('li')!;
+    expect(row.classList).toContain('flex');
+    expect(row.classList).toContain('items-start');
+    expect(row.querySelector('aec-chip')!.classList).toContain('shrink-0');
   });
 
   it('keeps duplicate codes distinct instead of collapsing them', () => {

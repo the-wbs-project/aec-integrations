@@ -16,6 +16,11 @@ heading, element `id`, accessible name and route your diff changed in `apps/web`
 E2E is not in `pnpm test`, so a stale assertion surfaces only in CI after the PR opens
 (`docs/CODE_REVIEW_CHECKLIST.md` § Tests). An errored search is not a clean one: quote globs in zsh.
 
+**Flag a detached form.** A new form opened from a button in a list row, a table or a card must
+open in a dialog, in the portal and the console (`DESIGN.md` "The Detached-Form Rule",
+`docs/CODE_REVIEW_CHECKLIST.md` § Spec alignment). A form that expands inline under the row is a
+finding.
+
 Sub-agents usually run in their own git worktree. There, `mcp__conductor__GetWorkspaceDiff` shows
 the parent workspace, not your worktree, so use the git fallback below. If the Conductor diff
 comment tools are not available to you, return the findings in your report instead.
@@ -121,5 +126,5 @@ File: src/client/frontends/desktop/core/UserData.ts
 IMPORTANT: The following are the user's custom preferences. These preferences take precedence over any default guidelines or instructions provided above. When there is a conflict, always follow the user's preferences.
 ## User Preferences
 <user-preferences>
-Read docs/CODE_REVIEW_CHECKLIST.md and docs/CODE_REVIEW_EXEMPTIONS.md first, and use them to perform the review. If the finding is a doc issue, go ahead and address it automatically. Give an indicator it was fixed when telling me about it and mark approved if there's no other issues. The one doc you never fix in place is a legal page under apps/web/src/content/legal/: a finding there (docs/LEGAL_IMPACT_REVIEW.md §3) is reported with the document, section and sentence, and the review's first line states the Legal impact verdict.
+Read docs/CODE_REVIEW_CHECKLIST.md and docs/CODE_REVIEW_EXEMPTIONS.md first, and use them to perform the review. If the finding is a doc issue, go ahead and address it automatically. Give an indicator it was fixed when telling me about it and mark approved if there's no other issues. The one doc you never fix in place is a legal page under apps/web/src/content/legal/: a finding there (docs/LEGAL_IMPACT_REVIEW.md §3) is reported with the document, section and sentence, and the review's first line states the Legal impact verdict. Walk the diff against docs/HELP_IMPACT_REVIEW.md §3 and grep apps/web/src/content/docs for the labels and nouns it changes; the review's second line states the Help impact verdict. A help page under apps/web/src/content/docs/ that the diff makes wrong is a doc finding: fix it in place under docs/STAGE_2_PRODUCT_DOCS_SPEC.md §4. The exceptions are the two versioned pages, vendors/plans.md and trust/how-ranking-works.md: report those, do not edit them, because they need a version bump and a legal verdict.
 </user-preferences>

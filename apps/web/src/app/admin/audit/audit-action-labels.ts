@@ -70,6 +70,9 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'product.created': $localize`:@@admin.audit.action.productCreated:Product added to the catalog`,
   'product.updated': $localize`:@@admin.audit.action.productUpdated:Product record updated`,
   'product.extension_created': $localize`:@@admin.audit.action.productExtensionCreated:Product extension created`,
+  'product.module_linked': $localize`:@@admin.audit.action.productModuleLinked:Product linked to its platform`,
+  'product.module_unlinked': $localize`:@@admin.audit.action.productModuleUnlinked:Product unlinked from its platform`,
+  'product.data_objects_updated': $localize`:@@admin.audit.action.productDataObjectsUpdated:Product data list updated`,
   'integration.created': $localize`:@@admin.audit.action.integrationCreated:Integration added`,
   'integration.updated': $localize`:@@admin.audit.action.integrationUpdated:Integration updated`,
   'integration.retired': $localize`:@@admin.audit.action.integrationRetired:Integration retired`,
@@ -103,6 +106,10 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'claim.converted': $localize`:@@admin.audit.action.claimConverted:Claim reassigned to the vendor`,
   'attestation.created': $localize`:@@admin.audit.action.attestationCreated:Vendor position added`,
   'attestation.retracted': $localize`:@@admin.audit.action.attestationRetracted:Vendor position withdrawn`,
+  'claim_owner_answer.created': $localize`:@@admin.audit.action.ownerFlowAnswered:Owner answered a data flow`,
+  'claim_owner_answer.retracted': $localize`:@@admin.audit.action.ownerFlowAnswerCleared:Owner answer on a data flow withdrawn`,
+  'claim_aeci_correction.created': $localize`:@@admin.audit.action.flowCorrected:AECi corrected a data flow`,
+  'claim_aeci_correction.retracted': $localize`:@@admin.audit.action.flowCorrectionLifted:AECi lifted a data flow correction`,
 
   // ── Product versions, written from the vendor portal ──────────────────────
   'product_version.created': $localize`:@@admin.audit.action.versionCreated:Product version added`,
@@ -162,6 +169,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'vendor_seat.invite_resent': $localize`:@@admin.audit.action.seatInviteResent:Seat invitation re-sent`,
   'vendor_seat.invite_revoked': $localize`:@@admin.audit.action.seatInviteRevoked:Seat invitation revoked`,
   'vendor_seat.invite_accepted': $localize`:@@admin.audit.action.seatInviteAccepted:Seat invitation accepted`,
+  // AECI-2405. `entity_type = 'vendor'`; `metadata.target_user_id` names the account.
+  'vendor_seat.grant_refused': $localize`:@@admin.audit.action.seatGrantRefused:Seat refused: a sign-in we could not confirm`,
 
   // ── Integration field contests (AECI-1008). `entity_type` on these rows is
   //    `integration_field_challenge`. An accept by AECi writes no catalog data,
@@ -232,7 +241,22 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   // ── Accounts ──────────────────────────────────────────────────────────────
   'profile.created': $localize`:@@admin.audit.action.profileCreated:Account profile created`,
   'profile.updated': $localize`:@@admin.audit.action.profileUpdated:Account profile updated`,
-  'account.deleted': $localize`:@@admin.audit.action.accountDeleted:Account deleted by its owner`,
+  'account.deleted': $localize`:@@admin.audit.action.accountDeleted2:Account deleted`,
+
+  // ── My stack (AECI-2216). The rows name the kind of change only, never a product or
+  // a label (`MY_STACK_SPEC.md` §4.3), so the descriptions say no more than that.
+  'stack.item_added': $localize`:@@admin.audit.action.stackItemAdded:Product saved to stack`,
+  'stack.item_removed': $localize`:@@admin.audit.action.stackItemRemoved:Product removed from stack`,
+  'stack.item_moved': $localize`:@@admin.audit.action.stackItemMoved:Stack product moved to another group`,
+  'stack.group_created': $localize`:@@admin.audit.action.stackGroupCreated:Stack group created`,
+  'stack.group_renamed': $localize`:@@admin.audit.action.stackGroupRenamed:Stack group renamed`,
+  'stack.group_deleted': $localize`:@@admin.audit.action.stackGroupDeleted:Stack group deleted`,
+  'stack.groups_reordered': $localize`:@@admin.audit.action.stackGroupsReordered:Stack groups reordered`,
+  'stack.deleted': $localize`:@@admin.audit.action.stackDeleted:Whole stack deleted`,
+  'stack.notice_seen': $localize`:@@admin.audit.action.stackNoticeSeen:Stack privacy notice shown`,
+  'stack.totals_switch_changed': $localize`:@@admin.audit.action.stackTotalsSwitchChanged:Stack vendor-totals switch changed`,
+  'stack.employer_deleted': $localize`:@@admin.audit.action.stackEmployerDeleted:Stack deleted on an employer's notice`,
+  'stack.restore_replayed': $localize`:@@admin.audit.action.stackRestoreReplayed:Stack deletion re-run after a database restore`,
 
   // ── Connector lane (AECI-720 flips, AECI-714 sync) ────────────────────────
   // The sync row is included deliberately: on `/admin/connectors/:id` it is the

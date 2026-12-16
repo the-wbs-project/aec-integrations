@@ -1,12 +1,16 @@
 /**
  * The legal retention prune (AECI-1638, counsel Q23a and Q27c, ADR 0058). The Privacy
- * Policy's "Retention" section makes three promises this module keeps:
+ * Policy's "Retention" section makes four promises this module keeps:
  *
  *   - **Audit record:** kept for four years after the action. A hold on one company pauses
  *     the deletion only for that company's records; a global hold pauses it for every
  *     record (ruling 55, AECI-1970, counsel Q66). The audit record of an agreement
  *     acceptance, a Terms of Service acceptance, an account deletion or a company deletion
- *     is kept for as long as the acceptance record it belongs to.
+ *     is kept for as long as the record it belongs to: an agreement acceptance, a Terms of
+ *     Service acceptance or a granted subscription. With no such record it is kept for four
+ *     years (ruling 60, AECI-1971). The workflow tables,
+ *     which record who moved a request and when, are part of that record (ruling 51,
+ *     AECI-1913).
  *   - **Agreement acceptance records:** kept while the company has a vendor account and
  *     for six years after it ends, or for five years after a granted subscription ends, if
  *     later, or longer while a legal hold requires it. A claim declined: six years after
@@ -15,6 +19,8 @@
  *     years after the company was deleted (AECI-1914, counsel Q67).
  *   - **Terms of Service acceptance records:** kept for as long as the account exists and
  *     for six years after it ends, even after the account is deleted (AECI-1718).
+ *   - **Copyright notices and counter-notices:** kept for three years after we close the
+ *     matter, or longer if a claim, dispute or legal hold is pending (AECI-1905).
  *
  * A queued job (`legal_retention`, enqueued from the 03:00 tick, consumed on
  * `RECONCILE_QUEUE`) runs {@link runLegalRetentionPrune} once a night. It is a separate
@@ -39,7 +45,9 @@
  * `audit_log` rows with `created_at` before the cutoff go, except the exempt actions of
  * ruling 2 (`AUDIT_LOG_PRUNE_EXEMPT_ACTIONS` / `_PREFIXES` in `@aeci/shared`):
  * `retention.pruned` (the acceptance chain verify reads every one with no date bound, ADR
- * 0057), `litigation_hold.*`, `agreement.*` and `terms.*`. Two more are exempt on a
+ * 0057), `litigation_hold.*`, `agreement.*` and `terms.*`. An `agreement.*` or `terms.*`
+ * row goes with its acceptance, or as an orphan (below) four years after the action when no
+ * acceptance record names it. Two more are exempt on a
  * condition, because each dates the six years of the rows that name it: a `vendor.deleted`
  * row while its vendor row is gone and an acceptance or grant still names that vendor
  * (AECI-1914), and an `account.deleted` row while a `terms_acceptances` row still names that
@@ -54,6 +62,28 @@
  * from the keys read, because D1 reports no usable `meta.changes` for a batched write. The
  * bound-parameter count is the same whatever the chunk size. No `DELETE … LIMIT`, and no
  * `IN (…)` list sized by the chunk: the header of `./retention-prune` says why.
+ *
+ * ─── The workflow part (AECI-1913, ruling 51) ───────────────────────────────
+ *
+ * Four years after the action, the audit cutoff, under the same holds:
+ *
+ *   - **A `workflow_transitions` row** goes once its `created_at` is past the cutoff. Each
+ *     transition is one action, so it goes while its instance lives on.
+ *   - **A `workflow_instances` row** goes once its latest action (the latest of
+ *     `initiated_at`, `completed_at` and its newest transition) is past the cutoff,
+ *     completed or not: a `reviewer_ban` instance is reused for every ban and unban and
+ *     never completes, and every writer re-creates a missing instance (the Linear webhook
+ *     through the request's own `linear_issue_id`). The instance of a request still `open`
+ *     or `in_review` is kept while it names no actor, because the reconciliation sweep
+ *     needs it. A contest or protest instance is not kept: every contest writer
+ *     re-creates it (`./workflow-restore`). The FK cascade
+ *     removes its transitions, and `integration_field_challenges.workflow_id` and
+ *     `.protest_workflow_id` go to NULL, counted as `contestLinksCleared`.
+ *   - **A vendor hold** keeps the held company's instances, and their transitions, by the
+ *     ties of {@link workflowRowOfVendor}.
+ *
+ * No acceptance record names a workflow row, so none is kept longer. Not chained, so the
+ * run record carries counts, no ids.
  *
  * ─── The acceptance part ─────────────────────────────────────────────────────
  *
@@ -142,6 +172,30 @@
  *   - `account.deleted` is filed under the profile (`entity_id`). It goes once no Terms row
  *     names that profile, checked for the profiles this run prunes.
  *
+ * ─── Orphan acceptance audit rows (AECI-1971, ruling 60) ───────────────────
+ *
+ * The companions above go only with an acceptance this run deletes. A row whose acceptance
+ * was already gone, or that names none, goes four years after the action, the audit cutoff
+ * ({@link orphanAcceptanceAuditPredicate}): an `agreement.accepted` or `terms.accepted` row
+ * whose acceptance row is gone, and an `agreement.linked` or `*.evidence_removed` row whose
+ * id list is empty, malformed or names no live row. Holds as in the four-year part, plus the
+ * company an `agreement.accepted` row names in its `after_state`. A row that names no company
+ * (every evidence-removed row) goes on schedule unless a global hold is open. The orphan
+ * deletes run first in the batch, before any acceptance delete, so they see the state the
+ * plan read. The companions take only rows naming an acceptance the run deletes, which are
+ * live at that point, so no row is in both sets.
+ *
+ * ─── Copyright notices (AECI-1905) ───────────────────────────────────────────
+ *
+ * A `dmca_notices` matter goes {@link DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE} calendar years
+ * after it closed: the notice and every counter-notice naming it, in one batch, once all of
+ * them have a `closed_at` before the cutoff ({@link dmcaNoticePrunePredicate}). A
+ * counter-notice that answers no logged notice goes on its own `closed_at`. A vendor hold on
+ * the `vendor_id` of any row of the matter keeps the whole matter. At most
+ * {@link LEGAL_RETENTION_IDS_PER_TABLE} matters a run. The `dmca_notice.*` audit rows are not
+ * companions: they hold no submitter details and go four years after the action, like any
+ * other audit row. The table is not chained, so the run record carries its count, no ids.
+ *
  * **Released holds.** A `litigation_holds` row and its `litigation_hold.*` audit rows go
  * four years after `released_at` (the audit cutoff), never while the hold is open. The row's
  * `reason` is free text that can name a person. An open hold on the same company keeps a
@@ -162,7 +216,9 @@
  * deletes nothing writes no row.
  *
  * The batch opens with sentinels that abort it when the state moved after planning: a hold
- * placed, a vendor reclaimed, a license started. A D1 batch is one serialized transaction,
+ * placed, a vendor reclaimed, a license started. A count sentinel reads its count in a FROM
+ * subquery ({@link abortUnlessCount}): D1 caps an expression tree at a depth of 100, and the
+ * audit predicates sit close to it. A D1 batch is one serialized transaction,
  * so a sentinel that passes holds for every statement after it. An abort throws, the job
  * reports `failed`, and the queue retries with a fresh plan. Nothing was deleted.
  */
@@ -172,6 +228,7 @@ import {
   AUDIT_LOG_PRUNE_EXEMPT_ACTIONS,
   AUDIT_LOG_PRUNE_EXEMPT_PREFIXES,
   AUDIT_LOG_RETENTION_DAYS,
+  DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE,
   GRANT_RETENTION_YEARS_AFTER_END,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
@@ -181,17 +238,25 @@ import type { Db } from '../db/client';
 import {
   agreementAcceptances,
   auditLog,
+  dmcaNotices,
   licenseGrants,
+  integrationFieldChallenges,
   litigationHolds,
   termsAcceptances,
+  workflowInstances,
+  workflowTransitions,
 } from '../db/schema';
 import {
   AGREEMENT_EVIDENCE_REMOVED_ACTION,
   TERMS_EVIDENCE_REMOVED_ACTION,
 } from './acceptance-evidence-removal';
-import { AGREEMENT_ACCEPTANCE_ENTITY_TYPE, AGREEMENT_LINKED_ACTION } from './agreement-acceptances';
+import {
+  AGREEMENT_ACCEPTANCE_ENTITY_TYPE,
+  AGREEMENT_ACCEPTED_ACTION,
+  AGREEMENT_LINKED_ACTION,
+} from './agreement-acceptances';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
-import { TERMS_ACCEPTANCE_ENTITY_TYPE } from './reader-legal-acceptance';
+import { TERMS_ACCEPTANCE_ENTITY_TYPE, TERMS_ACCEPTED_ACTION } from './reader-legal-acceptance';
 import { cutoffFor, MAX_CHUNKS_PER_TABLE, PRUNE_CHUNK_ROWS } from './retention-prune';
 
 // ---------------------------------------------------------------------------
@@ -208,6 +273,9 @@ export const LEGAL_PRUNABLE = [
   'license_grants',
   'litigation_holds',
   'terms_acceptances',
+  'workflow_instances',
+  'workflow_transitions',
+  'dmca_notices',
 ] as const;
 export type LegalPrunableTable = (typeof LEGAL_PRUNABLE)[number];
 
@@ -249,9 +317,20 @@ export interface LegalPrunedTable {
    *  `account.deleted` rows of profiles whose last Terms acceptance went. Counted in
    *  `rowsDeleted` too. */
   companionRowsDeleted?: number;
+  /** `audit_log` only: the orphan acceptance audit rows (AECI-1971, ruling 60): an
+   *  `agreement.accepted`, `terms.accepted`, `agreement.linked` or `*.evidence_removed` row
+   *  four years old that no acceptance record names. Counted in `rowsDeleted` too. */
+  orphanRowsDeleted?: number;
   /** `audit_log` only: the `litigation_hold.*` rows of holds released four years ago.
    *  Counted in `rowsDeleted` too. */
   holdAuditRowsDeleted?: number;
+  /** `workflow_instances` only: the field contests whose `workflow_id` or
+   *  `protest_workflow_id` named a deleted instance, set to NULL by the FK (AECI-1913). A
+   *  count of contest rows, not of instances. */
+  contestLinksCleared?: number;
+  /** `workflow_transitions` only: the transitions removed by the cascade from a deleted
+   *  instance. Counted in `rowsDeleted` too. */
+  cascadeRowsDeleted?: number;
 }
 
 export type LegalRetentionPruneResult =
@@ -293,11 +372,12 @@ export function shiftYears(day: string, years: number): string {
   return `${String(year).padStart(4, '0')}-${pad(m)}-${pad(Math.min(d, lastOfMonth))}`;
 }
 
-/** The three exclusive cutoffs for a run at `now`, each a UTC midnight. */
+/** The four exclusive cutoffs for a run at `now`, each a UTC midnight. */
 export function legalCutoffs(now: Date): {
   audit: string;
   acceptance: string;
   grant: string;
+  dmca: string;
 } {
   const today = now.toISOString().slice(0, 10);
   const midnight = (day: string) => `${day}T00:00:00.000Z`;
@@ -305,7 +385,44 @@ export function legalCutoffs(now: Date): {
     audit: cutoffFor(now, AUDIT_LOG_RETENTION_DAYS).iso,
     acceptance: midnight(shiftYears(today, -ACCEPTANCE_RETENTION_YEARS_AFTER_ACCOUNT_END)),
     grant: midnight(shiftYears(today, -GRANT_RETENTION_YEARS_AFTER_END)),
+    dmca: midnight(shiftYears(today, -DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE)),
   };
+}
+
+/** The cutoff each table is pruned against. */
+function cutoffOf(table: LegalPrunableTable, cutoffs: ReturnType<typeof legalCutoffs>): string {
+  switch (table) {
+    case 'agreement_acceptances':
+    case 'terms_acceptances':
+      return cutoffs.acceptance;
+    case 'license_grants':
+      return cutoffs.grant;
+    case 'dmca_notices':
+      return cutoffs.dmca;
+    default:
+      return cutoffs.audit;
+  }
+}
+
+/**
+ * Every table at zero, in {@link LEGAL_PRUNABLE} order: the report of a run that deleted
+ * nothing. `paused` marks the four-year tables a global hold stopped. One list, so a
+ * skipped run never drops a table from the zero-filled metric series.
+ */
+function zeroTables(cutoffs: ReturnType<typeof legalCutoffs>, paused = false): LegalPrunedTable[] {
+  const pausable = new Set<LegalPrunableTable>([
+    'audit_log',
+    'litigation_holds',
+    'workflow_instances',
+    'workflow_transitions',
+  ]);
+  return LEGAL_PRUNABLE.map((table) => ({
+    table,
+    cutoff: cutoffOf(table, cutoffs),
+    rowsDeleted: 0,
+    truncated: false,
+    ...(paused && pausable.has(table) ? { paused: true } : {}),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +473,234 @@ export function auditPrunePredicate(cutoff: string): SQL {
   ) as SQL;
 }
 
+// The company ties shared by `audit_log` ({@link auditRowOfVendor}) and the workflow tables
+// ({@link workflowRowOfVendor}). Each takes the company's id as an SQL expression.
+
+/** The ids of the company's products (`product_vendors`), as a subquery. */
+const productsOf = (vendorId: SQL) =>
+  sql`SELECT "ov_pv"."product_id" FROM "product_vendors" "ov_pv" WHERE "ov_pv"."vendor_id" = ${vendorId}`;
+
+/** An integration the company built, or with its product at either end or as `powered_by`. */
+const integrationOfVendor = (vendorId: SQL, integrationId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "integrations" "ov_i"
+      WHERE "ov_i"."id" = ${integrationId}
+        AND ("ov_i"."built_by_vendor_id" = ${vendorId}
+          OR "ov_i"."source_product_id" IN (${productsOf(vendorId)})
+          OR "ov_i"."target_product_id" IN (${productsOf(vendorId)})
+          OR "ov_i"."powered_by_product_id" IN (${productsOf(vendorId)}))
+    )`;
+
+/** A connector-evidenced pair (Addendum B): the company built it, or owns either end or the
+ *  connector. */
+const evidencedPairOfVendor = (vendorId: SQL, pairId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "connector_evidenced_pairs" "ov_e"
+      WHERE "ov_e"."id" = ${pairId}
+        AND ("ov_e"."built_by_vendor_id" = ${vendorId}
+          OR "ov_e"."connector_product_id" IN (${productsOf(vendorId)})
+          OR "ov_e"."product_a_id" IN (${productsOf(vendorId)})
+          OR "ov_e"."product_b_id" IN (${productsOf(vendorId)}))
+    )`;
+
+/** A connector catalog belongs to the company that owns its connector product. */
+const catalogOfVendor = (vendorId: SQL, catalogId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "connector_catalogs" "ov_k"
+      WHERE "ov_k"."id" = ${catalogId}
+        AND "ov_k"."connector_product_id" IN (${productsOf(vendorId)})
+    )`;
+
+/** A reached connector pair (Addendum C): its catalog is the company's, or either stub is
+ *  mapped to one of the company's products. */
+const connectorPairOfVendor = (vendorId: SQL, pairId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "connector_pairs" "ov_cp"
+      WHERE "ov_cp"."id" = ${pairId}
+        AND (${catalogOfVendor(vendorId, sql`"ov_cp"."catalog_id"`)}
+          OR EXISTS (
+            SELECT 1 FROM "connector_stub_mappings" "ov_m"
+            WHERE "ov_m"."stub_id" IN ("ov_cp"."stub_a_id", "ov_cp"."stub_b_id")
+              AND "ov_m"."product_id" IN (${productsOf(vendorId)})
+          ))
+    )`;
+
+/** A claim, by whichever of its three anchors is set. */
+const claimOfVendor = (vendorId: SQL, claimId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "claims" "ov_c" WHERE "ov_c"."id" = ${claimId}
+        AND (${integrationOfVendor(vendorId, sql`"ov_c"."integration_id"`)}
+          OR ${evidencedPairOfVendor(vendorId, sql`"ov_c"."connector_evidenced_pair_id"`)}
+          OR ${connectorPairOfVendor(vendorId, sql`"ov_c"."connector_pair_id"`)})
+    )`;
+
+/** A removal (veto) on a Sync Service pair (AECI-2191, ruling 1): the company filed it, or
+ *  the row it was filed on is the company's, or the pair key (connector, A, B) names one of
+ *  its products. The key outlives the row: the anchor FKs are SET NULL, the key's are not. */
+const vetoOfVendor = (vendorId: SQL, vetoId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "sync_service_pair_vetoes" "ov_sv"
+      WHERE "ov_sv"."id" = ${vetoId}
+        AND ("ov_sv"."vendor_id" = ${vendorId}
+          OR ${integrationOfVendor(vendorId, sql`"ov_sv"."integration_id"`)}
+          OR ${evidencedPairOfVendor(vendorId, sql`"ov_sv"."evidenced_pair_id"`)}
+          OR "ov_sv"."connector_product_id" IN (${productsOf(vendorId)})
+          OR "ov_sv"."product_a_id" IN (${productsOf(vendorId)})
+          OR "ov_sv"."product_b_id" IN (${productsOf(vendorId)}))
+    )`;
+
+/** An objection to a removal: the company filed it, or the removal is the company's. */
+const vetoObjectionOfVendor = (vendorId: SQL, objectionId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "sync_service_veto_objections" "ov_so"
+      WHERE "ov_so"."id" = ${objectionId}
+        AND ("ov_so"."vendor_id" = ${vendorId}
+          OR ${vetoOfVendor(vendorId, sql`"ov_so"."veto_id"`)})
+    )`;
+
+/** A report on a Sync Service pair (existence or data flow): the company filed it, owns the
+ *  row it is about, or the row or the flow is otherwise the company's. */
+const pairContestOfVendor = (vendorId: SQL, contestId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "sync_service_pair_contests" "ov_sc"
+      WHERE "ov_sc"."id" = ${contestId}
+        AND ("ov_sc"."submitter_vendor_id" = ${vendorId}
+          OR "ov_sc"."owner_vendor_id" = ${vendorId}
+          OR ${integrationOfVendor(vendorId, sql`"ov_sc"."integration_id"`)}
+          OR ${evidencedPairOfVendor(vendorId, sql`"ov_sc"."evidenced_pair_id"`)}
+          OR ${claimOfVendor(vendorId, sql`"ov_sc"."claim_id"`)})
+    )`;
+
+/** The owner's answer on one flow: the company answered, or the flow is the company's. */
+const ownerAnswerOfVendor = (vendorId: SQL, answerId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "claim_owner_answers" "ov_oa"
+      WHERE "ov_oa"."id" = ${answerId}
+        AND ("ov_oa"."vendor_id" = ${vendorId}
+          OR ${claimOfVendor(vendorId, sql`"ov_oa"."claim_id"`)})
+    )`;
+
+/** AECi's correction of one flow: the corrected flow, or its replacement, is the company's. */
+const aeciCorrectionOfVendor = (vendorId: SQL, correctionId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "claim_aeci_corrections" "ov_ac"
+      WHERE "ov_ac"."id" = ${correctionId}
+        AND (${claimOfVendor(vendorId, sql`"ov_ac"."claim_id"`)}
+          OR ${claimOfVendor(vendorId, sql`"ov_ac"."replacement_claim_id"`)})
+    )`;
+
+/**
+ * A row of `table` (id `entityId`) one of whose `columns` names the company. For the tables
+ * that carry their company as a column, so a row about them reaches the company even when
+ * the audit row's own `vendor_id` names someone else (a notice's recipient) or no one (a
+ * promote write). `table`, `alias` and `columns` are fixed literals, never input.
+ */
+const rowNamesVendor = (
+  table: string,
+  alias: string,
+  columns: readonly string[],
+  vendorId: SQL,
+  entityId: SQL,
+) => {
+  const ties = sql.join(
+    columns.map((col) => sql`${sql.raw(`"${alias}"."${col}"`)} = ${vendorId}`),
+    sql` OR `,
+  );
+  return sql`EXISTS (
+      SELECT 1 FROM ${sql.raw(`"${table}" "${alias}"`)}
+      WHERE ${sql.raw(`"${alias}"."id"`)} = ${entityId} AND (${ties})
+    )`;
+};
+
+/** A claim thread between two companies, or on a claim that is the company's. */
+const threadOfVendor = (vendorId: SQL, threadId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "claim_threads" "ov_th"
+      WHERE "ov_th"."id" = ${threadId}
+        AND ("ov_th"."vendor_a_id" = ${vendorId}
+          OR "ov_th"."vendor_b_id" = ${vendorId}
+          OR ${claimOfVendor(vendorId, sql`"ov_th"."claim_id"`)})
+    )`;
+
+/** A thread message: the company wrote it, or the thread is the company's. A JOIN, not a
+ *  nested {@link threadOfVendor}: each nested EXISTS costs depth (see auditRowOfVendor). */
+const threadMessageOfVendor = (vendorId: SQL, messageId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "claim_thread_messages" "ov_tm"
+      JOIN "claim_threads" "ov_tmt" ON "ov_tmt"."id" = "ov_tm"."thread_id"
+      WHERE "ov_tm"."id" = ${messageId}
+        AND ("ov_tm"."author_vendor_id" = ${vendorId}
+          OR "ov_tmt"."vendor_a_id" = ${vendorId}
+          OR "ov_tmt"."vendor_b_id" = ${vendorId}
+          OR ${claimOfVendor(vendorId, sql`"ov_tmt"."claim_id"`)})
+    )`;
+
+/** A thread acknowledgment: either company on it, or the integration is the company's. */
+const threadAckOfVendor = (vendorId: SQL, ackId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "claim_thread_acknowledgments" "ov_tk"
+      WHERE "ov_tk"."id" = ${ackId}
+        AND ("ov_tk"."vendor_id" = ${vendorId}
+          OR "ov_tk"."other_vendor_id" = ${vendorId}
+          OR ${integrationOfVendor(vendorId, sql`"ov_tk"."integration_id"`)})
+    )`;
+
+/** A field contest: the company filed it or owns the row, or the row is the company's. */
+const fieldContestOfVendor = (vendorId: SQL, contestId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "integration_field_challenges" "ov_fc"
+      WHERE "ov_fc"."id" = ${contestId}
+        AND ("ov_fc"."submitter_vendor_id" = ${vendorId}
+          OR "ov_fc"."owner_vendor_id" = ${vendorId}
+          OR ${integrationOfVendor(vendorId, sql`"ov_fc"."integration_id"`)}
+          OR ${evidencedPairOfVendor(vendorId, sql`"ov_fc"."evidenced_pair_id"`)})
+    )`;
+
+/** A move request (AECI-2449): the company sent it, names one of its products as the old
+ *  or the new product, or the row it is about is the company's. */
+const moveRequestOfVendor = (vendorId: SQL, requestId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "integration_move_requests" "ov_mr"
+      WHERE "ov_mr"."id" = ${requestId}
+        AND ("ov_mr"."vendor_id" = ${vendorId}
+          OR "ov_mr"."from_product_id" IN (${productsOf(vendorId)})
+          OR "ov_mr"."to_product_id" IN (${productsOf(vendorId)})
+          OR ${integrationOfVendor(vendorId, sql`"ov_mr"."integration_id"`)}
+          OR ${evidencedPairOfVendor(vendorId, sql`"ov_mr"."integration_id"`)})
+    )`;
+
+/** A reply to a review: the company wrote it, or the review is of its product. */
+const reviewResponseOfVendor = (vendorId: SQL, responseId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "review_responses" "ov_rr"
+      WHERE "ov_rr"."id" = ${responseId}
+        AND ("ov_rr"."vendor_id" = ${vendorId}
+          OR ${reviewOfVendor(vendorId, sql`"ov_rr"."review_id"`)})
+    )`;
+
+/** A reviewer's update to a review of the company's product. */
+const reviewUpdateOfVendor = (vendorId: SQL, updateId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "review_updates" "ov_ru"
+      WHERE "ov_ru"."id" = ${updateId}
+        AND ${reviewOfVendor(vendorId, sql`"ov_ru"."review_id"`)}
+    )`;
+
+/** A version of one of the company's products. */
+const productVersionOfVendor = (vendorId: SQL, versionId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "product_versions" "ov_ver"
+      WHERE "ov_ver"."id" = ${versionId}
+        AND "ov_ver"."product_id" IN (${productsOf(vendorId)})
+    )`;
+
+/** A product request the company sent, or about one of its products. */
+const productRequestOfVendor = (vendorId: SQL, requestId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "product_requests" "ov_pr"
+      WHERE "ov_pr"."id" = ${requestId}
+        AND ("ov_pr"."vendor_id" = ${vendorId}
+          OR "ov_pr"."context_product_id" IN (${productsOf(vendorId)})
+          OR "ov_pr"."resolved_product_id" IN (${productsOf(vendorId)}))
+    )`;
+
+/** A `vendor_requests` row whose request targets the company, or one of its products (the
+ *  legacy product-target shape). */
+const vendorRequestOfVendor = (vendorId: SQL, requestId: SQL) => sql`EXISTS (
+          SELECT 1 FROM "vendor_requests" "ov_q" WHERE "ov_q"."id" = ${requestId}
+            AND (("ov_q"."target_type" = 'vendor' AND "ov_q"."target_id" = ${vendorId})
+              OR ("ov_q"."target_type" = 'product' AND "ov_q"."target_id" IN (${productsOf(vendorId)}))))`;
+
+/** A review of one of the company's products. */
+const reviewOfVendor = (vendorId: SQL, reviewId: SQL) => sql`EXISTS (
+          SELECT 1 FROM "reviews" "ov_r" WHERE "ov_r"."id" = ${reviewId}
+            AND "ov_r"."product_id" IN (${productsOf(vendorId)}))`;
+
+/** A profile that is one of the company's current seats (`profiles.vendor_id`). */
+const seatsOf = (vendorId: SQL) =>
+  sql`SELECT "ov_p"."id" FROM "profiles" "ov_p" WHERE "ov_p"."vendor_id" = ${vendorId}`;
+
 /**
  * True when the `audit_log` row of the enclosing statement belongs to the company `vendorId`
  * names (an SQL expression). Ruling 55 (AECI-1970, counsel Q66): a vendor hold pauses the
@@ -381,6 +726,15 @@ export function auditPrunePredicate(cutoff: string): SQL {
  *      so this is how they are reached.
  *   5. **It is about a claim on the company**: a `vendor_request` row whose request targets
  *      the company, or one of its products (the legacy product-target shape).
+ *   5b. **Its entity's own table names the company** (AECI-2191, Chris's ruling of
+ *      2026-11-27): the Sync Service records (a removal, its objection, a report, the
+ *      owner's answer, AECi's flow correction) for the filer, the row owner, the Sync
+ *      Service and both endpoints; a claim thread, its messages and acknowledgments; a
+ *      field contest; a review reply or update; a product version or product request; and
+ *      the company's billing account, grants, acceptances, suspensions, seat invites,
+ *      product proposals and DMCA notices. An admin row about one of its seats is not
+ *      the company's: only what a seat did is (tie 6). {@link AUDIT_ENTITY_HOLD_TIES}
+ *      classifies every entity type.
  *   6. **One of the company's current seats wrote it** (`profiles.vendor_id`), whatever it
  *      is about.
  *
@@ -394,78 +748,129 @@ export function auditPrunePredicate(cutoff: string): SQL {
  * except the fixed action literals, so the bind count does not grow with the hold count.
  */
 export function auditRowOfVendor(vendorId: SQL): SQL {
-  const productsOf = sql`SELECT "ov_pv"."product_id" FROM "product_vendors" "ov_pv" WHERE "ov_pv"."vendor_id" = ${vendorId}`;
-  const integrationOfVendor = (integrationId: SQL) => sql`EXISTS (
-      SELECT 1 FROM "integrations" "ov_i"
-      WHERE "ov_i"."id" = ${integrationId}
-        AND ("ov_i"."built_by_vendor_id" = ${vendorId}
-          OR "ov_i"."source_product_id" IN (${productsOf})
-          OR "ov_i"."target_product_id" IN (${productsOf})
-          OR "ov_i"."powered_by_product_id" IN (${productsOf}))
-    )`;
-  // A connector-evidenced pair (Addendum B): the company built it, or owns either end or
-  // the connector.
-  const evidencedPairOfVendor = (pairId: SQL) => sql`EXISTS (
-      SELECT 1 FROM "connector_evidenced_pairs" "ov_e"
-      WHERE "ov_e"."id" = ${pairId}
-        AND ("ov_e"."built_by_vendor_id" = ${vendorId}
-          OR "ov_e"."connector_product_id" IN (${productsOf})
-          OR "ov_e"."product_a_id" IN (${productsOf})
-          OR "ov_e"."product_b_id" IN (${productsOf}))
-    )`;
-  // A connector catalog belongs to the company that owns its connector product.
-  const catalogOfVendor = (catalogId: SQL) => sql`EXISTS (
-      SELECT 1 FROM "connector_catalogs" "ov_k"
-      WHERE "ov_k"."id" = ${catalogId}
-        AND "ov_k"."connector_product_id" IN (${productsOf})
-    )`;
-  // A reached connector pair (Addendum C): its catalog is the company's, or either stub is
-  // mapped to one of the company's products.
-  const connectorPairOfVendor = (pairId: SQL) => sql`EXISTS (
-      SELECT 1 FROM "connector_pairs" "ov_cp"
-      WHERE "ov_cp"."id" = ${pairId}
-        AND (${catalogOfVendor(sql`"ov_cp"."catalog_id"`)}
-          OR EXISTS (
-            SELECT 1 FROM "connector_stub_mappings" "ov_m"
-            WHERE "ov_m"."stub_id" IN ("ov_cp"."stub_a_id", "ov_cp"."stub_b_id")
-              AND "ov_m"."product_id" IN (${productsOf})
-          ))
-    )`;
-  // A claim, by whichever of its three anchors is set.
-  const claimOfVendor = (claimId: SQL) => sql`EXISTS (
-      SELECT 1 FROM "claims" "ov_c" WHERE "ov_c"."id" = ${claimId}
-        AND (${integrationOfVendor(sql`"ov_c"."integration_id"`)}
-          OR ${evidencedPairOfVendor(sql`"ov_c"."connector_evidenced_pair_id"`)}
-          OR ${connectorPairOfVendor(sql`"ov_c"."connector_pair_id"`)})
-    )`;
+  const id = sql`"audit_log"."entity_id"`;
+  // One CASE on `entity_type`, never a chain of `entity_type = … AND …` ORs. SQLite builds
+  // `a OR b OR c` as a left-deep tree, one level per OR, and D1 caps an expression tree at a
+  // depth of 100. A CASE adds one level whatever its branch count (AECI-2191).
   return sql`(
     "audit_log"."vendor_id" = ${vendorId}
-    OR ("audit_log"."entity_type" IN ('vendor', 'vendor_entitlement') AND "audit_log"."entity_id" = ${vendorId})
     OR (CASE WHEN json_valid("audit_log"."metadata") THEN
           json_extract("audit_log"."metadata", '$.vendor_id') = ${vendorId}
           OR json_extract("audit_log"."metadata", '$.vendorId') = ${vendorId}
         ELSE 0 END)
-    OR "audit_log"."product_id" IN (${productsOf})
-    OR ("audit_log"."entity_type" = 'product' AND "audit_log"."entity_id" IN (${productsOf}))
-    OR ("audit_log"."entity_type" = 'integration' AND ${integrationOfVendor(sql`"audit_log"."entity_id"`)})
-    OR ("audit_log"."entity_type" = 'connector_evidenced_pair' AND ${evidencedPairOfVendor(sql`"audit_log"."entity_id"`)})
-    OR ("audit_log"."entity_type" = 'connector_pair' AND ${connectorPairOfVendor(sql`"audit_log"."entity_id"`)})
-    OR ("audit_log"."entity_type" = 'connector_catalog' AND ${catalogOfVendor(sql`"audit_log"."entity_id"`)})
-    OR ("audit_log"."entity_type" = 'claim' AND ${claimOfVendor(sql`"audit_log"."entity_id"`)})
-    OR ("audit_log"."entity_type" = 'attestation' AND EXISTS (
+    OR "audit_log"."product_id" IN (${productsOf(vendorId)})
+    OR "audit_log"."actor_id" IN (${seatsOf(vendorId)})
+    OR (CASE "audit_log"."entity_type"
+      WHEN 'vendor' THEN "audit_log"."entity_id" = ${vendorId}
+      WHEN 'vendor_entitlement' THEN "audit_log"."entity_id" = ${vendorId}
+      WHEN 'product' THEN "audit_log"."entity_id" IN (${productsOf(vendorId)})
+      WHEN 'integration' THEN ${integrationOfVendor(vendorId, id)}
+      WHEN 'connector_evidenced_pair' THEN ${evidencedPairOfVendor(vendorId, id)}
+      WHEN 'connector_pair' THEN ${connectorPairOfVendor(vendorId, id)}
+      WHEN 'connector_catalog' THEN ${catalogOfVendor(vendorId, id)}
+      WHEN 'claim' THEN ${claimOfVendor(vendorId, id)}
+      WHEN 'attestation' THEN EXISTS (
           SELECT 1 FROM "attestations" "ov_at"
           WHERE "ov_at"."id" = "audit_log"."entity_id"
-            AND ${claimOfVendor(sql`"ov_at"."claim_id"`)}))
-    OR ("audit_log"."entity_type" = 'review' AND EXISTS (
-          SELECT 1 FROM "reviews" "ov_r" WHERE "ov_r"."id" = "audit_log"."entity_id"
-            AND "ov_r"."product_id" IN (${productsOf})))
-    OR ("audit_log"."entity_type" = 'vendor_request' AND EXISTS (
-          SELECT 1 FROM "vendor_requests" "ov_q" WHERE "ov_q"."id" = "audit_log"."entity_id"
-            AND (("ov_q"."target_type" = 'vendor' AND "ov_q"."target_id" = ${vendorId})
-              OR ("ov_q"."target_type" = 'product' AND "ov_q"."target_id" IN (${productsOf})))))
-    OR "audit_log"."actor_id" IN (SELECT "ov_p"."id" FROM "profiles" "ov_p" WHERE "ov_p"."vendor_id" = ${vendorId})
+            AND ${claimOfVendor(vendorId, sql`"ov_at"."claim_id"`)})
+      WHEN 'review' THEN ${reviewOfVendor(vendorId, id)}
+      WHEN 'vendor_request' THEN ${vendorRequestOfVendor(vendorId, id)}
+      WHEN 'sync_service_pair_veto' THEN ${vetoOfVendor(vendorId, id)}
+      WHEN 'sync_service_veto_objection' THEN ${vetoObjectionOfVendor(vendorId, id)}
+      WHEN 'sync_service_pair_contest' THEN ${pairContestOfVendor(vendorId, id)}
+      WHEN 'claim_owner_answer' THEN ${ownerAnswerOfVendor(vendorId, id)}
+      WHEN 'claim_aeci_correction' THEN ${aeciCorrectionOfVendor(vendorId, id)}
+      WHEN 'claim_thread' THEN ${threadOfVendor(vendorId, id)}
+      WHEN 'claim_thread_message' THEN ${threadMessageOfVendor(vendorId, id)}
+      WHEN 'claim_thread_acknowledgment' THEN ${threadAckOfVendor(vendorId, id)}
+      WHEN 'integration_field_challenge' THEN ${fieldContestOfVendor(vendorId, id)}
+      WHEN 'integration_move_request' THEN ${moveRequestOfVendor(vendorId, id)}
+      WHEN 'review_response' THEN ${reviewResponseOfVendor(vendorId, id)}
+      WHEN 'review_update' THEN ${reviewUpdateOfVendor(vendorId, id)}
+      WHEN 'product_version' THEN ${productVersionOfVendor(vendorId, id)}
+      WHEN 'product_request' THEN ${productRequestOfVendor(vendorId, id)}
+      WHEN 'product_proposal' THEN ${rowNamesVendor('product_proposals', 'ov_pp', ['vendor_id'], vendorId, id)}
+      WHEN 'billing_account' THEN ${rowNamesVendor('billing_accounts', 'ov_ba', ['vendor_id'], vendorId, id)}
+      WHEN 'license_grant' THEN ${rowNamesVendor('license_grants', 'ov_lg', ['vendor_id'], vendorId, id)}
+      WHEN 'agreement_acceptance' THEN ${rowNamesVendor('agreement_acceptances', 'ov_aa', ['vendor_id'], vendorId, id)}
+      WHEN 'vendor_suspension' THEN ${rowNamesVendor('vendor_suspensions', 'ov_vs', ['vendor_id'], vendorId, id)}
+      WHEN 'vendor_seat_invite' THEN ${rowNamesVendor('vendor_seat_invites', 'ov_si', ['vendor_id'], vendorId, id)}
+      WHEN 'dmca_notice' THEN ${rowNamesVendor('dmca_notices', 'ov_dm', ['vendor_id'], vendorId, id)}
+      ELSE 0 END)
   )`;
 }
+
+/**
+ * How a vendor hold reaches each `audit_log.entity_type` (AECI-2191). Every value in
+ * `AUDIT_ENTITY_TYPES` must be listed, and the spec fails until a new one is:
+ *
+ *   - `entity`: {@link auditRowOfVendor} has a branch that reads the entity's own table, so
+ *     the row reaches every company that table names, not only the one on the audit row.
+ *   - `row-keys`: the audit row's own keys (`vendor_id`, `product_id`, the actor's seat)
+ *     are the only tie. Its table names no company the row does not already carry.
+ *   - `none`: no company owns the entity. Only a global hold keeps the row.
+ *
+ * Before adding a type as `entity`, check the Privacy Policy's hold sentence still
+ * describes the rows it keeps: a vendor hold that keeps more than it promises is as wrong
+ * as one that keeps less.
+ */
+export const AUDIT_ENTITY_HOLD_TIES: Readonly<Record<string, 'entity' | 'row-keys' | 'none'>> = {
+  // About the company itself.
+  vendor: 'entity',
+  vendor_entitlement: 'entity',
+  vendor_suspension: 'entity',
+  vendor_seat_invite: 'entity',
+  billing_account: 'entity',
+  license_grant: 'entity',
+  agreement_acceptance: 'entity',
+  dmca_notice: 'entity',
+  vendor_request: 'entity',
+  product_proposal: 'entity',
+  // Its products and their reviews.
+  product: 'entity',
+  product_version: 'entity',
+  product_request: 'entity',
+  review: 'entity',
+  review_response: 'entity',
+  review_update: 'entity',
+  // The integrations and connections it built or its products take part in.
+  integration: 'entity',
+  connector_evidenced_pair: 'entity',
+  connector_pair: 'entity',
+  connector_catalog: 'entity',
+  claim: 'entity',
+  attestation: 'entity',
+  claim_owner_answer: 'entity',
+  claim_aeci_correction: 'entity',
+  claim_thread: 'entity',
+  claim_thread_message: 'entity',
+  claim_thread_acknowledgment: 'entity',
+  integration_field_challenge: 'entity',
+  integration_move_request: 'entity',
+  sync_service_pair_veto: 'entity',
+  sync_service_veto_objection: 'entity',
+  sync_service_pair_contest: 'entity',
+  // A seat's own account. Only what the seat did is the company's (tie 6, the actor). An
+  // admin row about the seat is not (Chris's ruling of 2026-11-27, AECI-2191).
+  profile: 'row-keys',
+  // The vendor is on the row when there is one: a vendor-target confirmation stamps it,
+  // and a hold row carries its own vendor (and has its own release rule, above).
+  request_confirmation: 'row-keys',
+  // AECI-2428: a claim offer's rows carry its vendor (made, cancelled, claimed). The
+  // prune and erase rows name no company. An opt-out carries the vendor only when it
+  // cancelled that vendor's live offer.
+  claim_offer: 'row-keys',
+  email_opt_out: 'row-keys',
+  litigation_hold: 'row-keys',
+  // No company: a listing request names none until it becomes a claim.
+  listing_request: 'none',
+  legal_version: 'none',
+  terms_acceptance: 'none',
+  notification_setting: 'none',
+  retention: 'none',
+  gsc_recrawl_queue: 'none',
+  indexnow_queue: 'none',
+};
 
 /** True when an open vendor hold covers the `audit_log` row of the enclosing statement. */
 const AUDIT_ROW_UNDER_VENDOR_HOLD = sql`EXISTS (
@@ -475,6 +880,133 @@ const AUDIT_ROW_UNDER_VENDOR_HOLD = sql`EXISTS (
     AND "lh_vh"."vendor_id" IS NOT NULL
     AND ${auditRowOfVendor(sql`"lh_vh"."vendor_id"`)}
 )`;
+
+/**
+ * True when the `workflow_instances` row of the enclosing statement belongs to the company
+ * `vendorId` names (an SQL expression), for a vendor hold (AECI-1913, ruling 51). The
+ * enclosing statement must read `workflow_instances` unaliased. `entity_id` carries no FK,
+ * so each type is read against the table it names (`DATABASE_SCHEMA.md` §8.2):
+ *
+ *   1. **A claim or correction on the company**: `vendor_claim` or `correction_request`
+ *      whose `entity_id` is a `vendor_requests` row targeting the company or its product.
+ *   2. **A field contest about the company**: `correction_request` whose `entity_id` is an
+ *      `integration_field_challenges` row the company submitted or owns, or whose
+ *      integration or evidenced pair is the company's.
+ *   3. **Moderation of a review of its product**: `review_moderation` on such a review.
+ *   4. **A ban of one of its current seats**: `reviewer_ban` on a profile of the company.
+ *   5. **What its current seats did**: `initiated_by`, or the `actor_id` of any of the
+ *      instance's transitions, is one of the company's current seats.
+ *
+ * These are the categories the Privacy Policy's hold sentence lists, and the same ties
+ * {@link auditRowOfVendor} reads. A transition belongs to the company when its instance
+ * does, so a held instance keeps all of its transitions. No bind except fixed literals.
+ */
+export function workflowRowOfVendor(vendorId: SQL): SQL {
+  const entity = sql`"workflow_instances"."entity_id"`;
+  return sql`(
+    ("workflow_instances"."workflow_type" IN ('vendor_claim', 'correction_request')
+      AND ${vendorRequestOfVendor(vendorId, entity)})
+    OR ("workflow_instances"."workflow_type" = 'correction_request' AND EXISTS (
+          SELECT 1 FROM "integration_field_challenges" "wv_fc"
+          WHERE "wv_fc"."id" = ${entity}
+            AND ("wv_fc"."submitter_vendor_id" = ${vendorId}
+              OR "wv_fc"."owner_vendor_id" = ${vendorId}
+              OR ${integrationOfVendor(vendorId, sql`"wv_fc"."integration_id"`)}
+              OR ${evidencedPairOfVendor(vendorId, sql`"wv_fc"."evidenced_pair_id"`)})))
+    OR ("workflow_instances"."workflow_type" = 'correction_request'
+      AND ${moveRequestOfVendor(vendorId, entity)})
+    OR ("workflow_instances"."workflow_type" = 'review_moderation'
+      AND ${reviewOfVendor(vendorId, entity)})
+    OR ("workflow_instances"."workflow_type" = 'reviewer_ban' AND ${entity} IN (${seatsOf(vendorId)}))
+    OR "workflow_instances"."initiated_by" IN (${seatsOf(vendorId)})
+    OR EXISTS (
+      SELECT 1 FROM "workflow_transitions" "wv_t"
+      WHERE "wv_t"."workflow_id" = "workflow_instances"."id"
+        AND "wv_t"."actor_id" IN (${seatsOf(vendorId)}))
+  )`;
+}
+
+/** True when an open vendor hold covers the `workflow_instances` row of the enclosing
+ *  statement. */
+const WORKFLOW_UNDER_VENDOR_HOLD = sql`EXISTS (
+  SELECT 1 FROM "litigation_holds" "lh_wh"
+  WHERE "lh_wh"."released_at" IS NULL
+    AND "lh_wh"."scope" = 'vendor'
+    AND "lh_wh"."vendor_id" IS NOT NULL
+    AND ${workflowRowOfVendor(sql`"lh_wh"."vendor_id"`)}
+)`;
+
+/**
+ * The latest action on the `workflow_instances` row of the enclosing statement: the latest
+ * of `initiated_at`, `completed_at` and its newest transition's `created_at`. ISO-8601
+ * text, so `max` orders it as time; `''` stands in for a missing value.
+ */
+const WORKFLOW_LAST_ACTION = sql`max(
+  "workflow_instances"."initiated_at",
+  COALESCE("workflow_instances"."completed_at", ''),
+  COALESCE((SELECT max("wl_t"."created_at") FROM "workflow_transitions" "wl_t"
+    WHERE "wl_t"."workflow_id" = "workflow_instances"."id"), '')
+)`;
+
+/**
+ * True when the `workflow_instances` row of the enclosing statement is the workflow of a
+ * request that is still `open` or `in_review`. Such an instance is kept, however old its
+ * last action: the request reconciliation sweep (`lib/reconciliation-sweep.ts`) retries a
+ * stuck open request only through its instance, and the Linear link-back writes the issue
+ * id onto it. Its transitions still go by their own date. Only an instance with no
+ * `initiated_by` is kept: a request instance never carries one (the submit is anonymous,
+ * `routes/requests.ts`), so what stays names no one, and its `initiated_at` is the
+ * request's own `created_at`, which the live request row holds anyway. An instance that
+ * did name an actor is pruned on schedule like any other.
+ */
+const WORKFLOW_OF_OPEN_REQUEST = sql`(
+  "workflow_instances"."workflow_type" IN ('vendor_claim', 'correction_request')
+  AND "workflow_instances"."initiated_by" IS NULL
+  AND EXISTS (
+    SELECT 1 FROM "vendor_requests" "wo_q"
+    WHERE "wo_q"."id" = "workflow_instances"."entity_id"
+      AND "wo_q"."status" IN ('open', 'in_review')
+  )
+)`;
+
+/**
+ * One `workflow_instances` row is due (AECI-1913, ruling 51): its latest action
+ * ({@link WORKFLOW_LAST_ACTION}) is before the four-year cutoff, no global hold is open, and
+ * no open vendor hold covers it, and it is not the workflow of an open request
+ * ({@link WORKFLOW_OF_OPEN_REQUEST}). Completed or not: a `reviewer_ban` instance is reused
+ * for every ban and unban and never completes. Every writer re-creates a missing instance,
+ * the Linear webhook through the request's own `linear_issue_id` and every contest writer
+ * through `./workflow-restore`.
+ * Deleting it cascades its transitions (all past the cutoff too) and sets the contest
+ * links (`integration_field_challenges.workflow_id`, `.protest_workflow_id`) to NULL. The
+ * enclosing statement must read `workflow_instances` unaliased.
+ */
+export function workflowInstancePrunePredicate(cutoff: string): SQL {
+  return sql`(
+    ${WORKFLOW_LAST_ACTION} < ${cutoff}
+    AND ${NO_GLOBAL_HOLD}
+    AND NOT ${WORKFLOW_UNDER_VENDOR_HOLD}
+    AND NOT ${WORKFLOW_OF_OPEN_REQUEST}
+  )`;
+}
+
+/**
+ * One `workflow_transitions` row is due (AECI-1913, ruling 51): it was written before the
+ * four-year cutoff, no global hold is open, and no open vendor hold covers its instance.
+ * Each transition is one action, so an old one goes while its instance lives on. The
+ * enclosing statement must read `workflow_transitions` unaliased.
+ */
+export function workflowTransitionPrunePredicate(cutoff: string): SQL {
+  return sql`(
+    "workflow_transitions"."created_at" < ${cutoff}
+    AND ${NO_GLOBAL_HOLD}
+    AND NOT EXISTS (
+      SELECT 1 FROM "workflow_instances"
+      WHERE "workflow_instances"."id" = "workflow_transitions"."workflow_id"
+        AND ${WORKFLOW_UNDER_VENDOR_HOLD}
+    )
+  )`;
+}
 
 /**
  * True when the vendor named by `vendorId` (an SQL expression) has an ended account, ended
@@ -688,6 +1220,66 @@ export function termsAcceptancePrunePredicate(cutoffs: { acceptance: string }): 
   )`;
 }
 
+/**
+ * One `dmca_notices` row is due as the ROOT of its matter (AECI-1905): a notice whose matter
+ * closed before the cutoff, or a counter-notice that answers no logged notice. The Privacy
+ * Policy keeps a notice and its counter-notices "for three years after we close the matter, or
+ * longer if a claim, dispute or legal hold is pending".
+ *
+ *   - **The matter closes** when the notice and every counter-notice naming it in `notice_id`
+ *     are closed. So a notice is due once its own `closed_at` and each of its counter-notices'
+ *     are before the cutoff. One counter-notice still open, or closed inside the three years,
+ *     keeps the notice and all its counter-notices. Its counter-notices go with it, in the same
+ *     batch, by `notice_id` (the run plans that delete from the roots it reads).
+ *   - **A counter-notice is a root of its own** only when no notice row has its `notice_id`
+ *     (NULL, or a row already gone: there is no FK). The admin route refuses that on write, so
+ *     this is the fallback that keeps such a row from being kept forever.
+ *   - **A row with no `closed_at`** is never due, nor is a `kind` outside the two Zod allows.
+ *   - **Holds.** No open global hold, and no open vendor hold on the `vendor_id` of the notice
+ *     or of any of its counter-notices. A pending claim or dispute is kept by placing a hold
+ *     (`docs/runbooks/legal.md`): the table records no other pending state.
+ *
+ * The bind count is fixed.
+ */
+export function dmcaNoticePrunePredicate(cutoffs: { dmca: string }): SQL {
+  return sql`(
+    "dmca_notices"."closed_at" IS NOT NULL
+    AND "dmca_notices"."closed_at" < ${cutoffs.dmca}
+    AND ${NO_GLOBAL_HOLD}
+    AND (
+      (
+        "dmca_notices"."kind" = 'notice'
+        AND NOT EXISTS (
+          SELECT 1 FROM "dmca_notices" "dn_c"
+          WHERE "dn_c"."notice_id" = "dmca_notices"."id"
+            AND "dn_c"."kind" = 'counter_notice'
+            AND ("dn_c"."closed_at" IS NULL OR "dn_c"."closed_at" >= ${cutoffs.dmca})
+        )
+      )
+      OR (
+        "dmca_notices"."kind" = 'counter_notice'
+        AND NOT EXISTS (
+          SELECT 1 FROM "dmca_notices" "dn_p"
+          WHERE "dn_p"."id" = "dmca_notices"."notice_id" AND "dn_p"."kind" = 'notice'
+        )
+      )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM "litigation_holds" "lh_dn"
+      WHERE "lh_dn"."released_at" IS NULL
+        AND "lh_dn"."scope" = 'vendor'
+        AND (
+          "lh_dn"."vendor_id" = "dmca_notices"."vendor_id"
+          OR "lh_dn"."vendor_id" IN (
+            SELECT "dn_h"."vendor_id" FROM "dmca_notices" "dn_h"
+            WHERE "dn_h"."notice_id" = "dmca_notices"."id"
+              AND "dn_h"."kind" = 'counter_notice'
+          )
+        )
+    )
+  )`;
+}
+
 /** `<column> IN (SELECT value FROM json_each(?))`: one bind, whatever the list length. */
 function inJsonList(column: SQL, ids: readonly string[]): SQL {
   return sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
@@ -698,6 +1290,27 @@ function abortWhen(db: Db, condition: SQL): BatchStmt {
   return db
     .select({ guard: sql`CASE WHEN ${condition} THEN json(${LEGAL_RETENTION_RACE_TOKEN}) END` })
     .from(sql`(SELECT 1)`);
+}
+
+/** The tables a count sentinel reads. Fixed names, never input. */
+type SentinelTable = (typeof LEGAL_PRUNABLE)[number];
+
+/**
+ * A sentinel that aborts the batch unless exactly `expected` rows of `table` match `where`
+ * at commit time. The count sits in a FROM subquery, not inside a `CASE WHEN`, because D1
+ * caps an expression tree at a depth of 100. The audit predicates carry the vendor-hold ties
+ * ({@link auditRowOfVendor}) and come within about 6 levels of that cap (depth 94, AECI-2191), so wrapping them in
+ * `CASE WHEN (SELECT count(*) …) <> ?` failed on D1 with "Expression tree is too large"
+ * while the in-memory harness, whose cap is 1,000, passed (AECI-1971). A FROM subquery is a
+ * separate statement tree, so the predicate keeps the depth it has in the planning read.
+ */
+function abortUnlessCount(db: Db, table: SentinelTable, where: SQL, expected: number): BatchStmt {
+  // `table` is one of the fixed names in LEGAL_PRUNABLE, so `sql.raw` binds nothing unsafe.
+  const source = sql.raw(`"${table}"`);
+  return db
+    .select({ guard: sql`json(${LEGAL_RETENTION_RACE_TOKEN})` })
+    .from(sql`(SELECT count(*) AS "n" FROM ${source} WHERE ${where}) AS "ac"`)
+    .where(sql`"ac"."n" <> ${expected}`);
 }
 
 /** True when a batch failed because one of this module's sentinels fired. */
@@ -750,22 +1363,54 @@ function acceptanceIdsAllGone(
     ELSE 0 END)`;
 }
 
-/** `agreement.linked` rows of the vendors pruned this run whose acceptances are all gone. */
-function linkedWhere(vendorIds: readonly string[], planned: readonly string[]): SQL {
+/**
+ * True when the JSON list at `path` of `column` names at least one of `ids`, the acceptances
+ * this run's batch deletes (AECI-1971). A companion delete takes only such a row: a row whose
+ * acceptances were all gone before the run is an orphan, and {@link orphanAcceptanceAuditPredicate}
+ * takes it, so the two never match the same row. Behind the same `CASE` guards as
+ * {@link acceptanceIdsAllGone}. One bind, whatever the list length.
+ */
+function namesAnyOf(column: SQL, path: string, ids: readonly string[]): SQL {
+  return sql`(CASE WHEN json_valid(${column}) THEN
+      CASE WHEN json_type(${column}, ${path}) = 'array'
+      THEN EXISTS (
+        SELECT 1 FROM json_each(${column}, ${path}) "an_j"
+        WHERE "an_j"."value" IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+      )
+      ELSE 0 END
+    ELSE 0 END)`;
+}
+
+/**
+ * `agreement.linked` rows of the vendors pruned this run that name an acceptance the run
+ * deletes (`pruned`), once all their acceptances are gone. `beforeDelete` is true for the
+ * planning read, which treats `pruned` as already gone, and false in the batch, after the
+ * acceptance delete.
+ */
+function linkedWhere(
+  vendorIds: readonly string[],
+  pruned: readonly string[],
+  beforeDelete: boolean,
+): SQL {
+  const column = sql`${auditLog.afterState}`;
   return and(
     eq(auditLog.action, AGREEMENT_LINKED_ACTION),
     inJsonList(sql`${auditLog.vendorId}`, vendorIds),
-    acceptanceIdsAllGone(sql`${auditLog.afterState}`, '$.acceptance_ids', planned),
+    namesAnyOf(column, '$.acceptance_ids', pruned),
+    acceptanceIdsAllGone(column, '$.acceptance_ids', beforeDelete ? pruned : []),
   ) as SQL;
 }
 
-/** `agreement.evidence_removed` rows older than the acceptance cutoff whose acceptances are
- *  all gone. They carry no vendor id, so the age bounds the scan. */
-function evidenceWhere(cutoff: string, planned: readonly string[]): SQL {
+/** `agreement.evidence_removed` rows older than the acceptance cutoff that name an acceptance
+ *  this run deletes, once all their acceptances are gone. They carry no vendor id, so the age
+ *  bounds the scan. `beforeDelete` as in {@link linkedWhere}. */
+function evidenceWhere(cutoff: string, pruned: readonly string[], beforeDelete: boolean): SQL {
+  const column = sql`${auditLog.metadata}`;
   return and(
     eq(auditLog.action, AGREEMENT_EVIDENCE_REMOVED_ACTION),
     lt(auditLog.createdAt, cutoff),
-    acceptanceIdsAllGone(sql`${auditLog.metadata}`, '$.acceptance_ids', planned),
+    namesAnyOf(column, '$.acceptance_ids', pruned),
+    acceptanceIdsAllGone(column, '$.acceptance_ids', beforeDelete ? pruned : []),
   ) as SQL;
 }
 
@@ -799,16 +1444,19 @@ function vendorDeletedWhere(
   ) as SQL;
 }
 
-/** `terms.evidence_removed` rows older than the acceptance cutoff whose Terms acceptances are
- *  all gone. They carry no vendor or entity id, so the age bounds the scan. */
-function termsEvidenceWhere(cutoff: string, planned: readonly string[]): SQL {
+/** `terms.evidence_removed` rows older than the acceptance cutoff that name a Terms acceptance
+ *  this run deletes, once all their Terms acceptances are gone. They carry no vendor or entity
+ *  id, so the age bounds the scan. `beforeDelete` as in {@link linkedWhere}. */
+function termsEvidenceWhere(cutoff: string, pruned: readonly string[], beforeDelete: boolean): SQL {
+  const column = sql`${auditLog.metadata}`;
   return and(
     eq(auditLog.action, TERMS_EVIDENCE_REMOVED_ACTION),
     lt(auditLog.createdAt, cutoff),
+    namesAnyOf(column, '$.acceptance_ids', pruned),
     acceptanceIdsAllGone(
-      sql`${auditLog.metadata}`,
+      column,
       '$.acceptance_ids',
-      planned,
+      beforeDelete ? pruned : [],
       'terms_acceptances',
     ),
   ) as SQL;
@@ -837,6 +1485,91 @@ function accountDeletedWhere(
     sql`NOT EXISTS (SELECT 1 FROM "profiles" "ad_p" WHERE "ad_p"."id" = "audit_log"."entity_id")`,
     sql`NOT EXISTS (SELECT 1 FROM "terms_acceptances" "ad_t" WHERE "ad_t"."profile_id" = "audit_log"."entity_id" ${kept})`,
   ) as SQL;
+}
+
+/**
+ * True when the JSON list at `$.acceptance_ids` of `column` names at least one row still in
+ * `table`. A value that is not valid JSON, has no array there, or an empty one names nothing.
+ * The `CASE` guards keep `json_each` off a malformed value, whose error would abort the batch.
+ */
+function namesLiveAcceptance(column: SQL, table: AcceptanceTable): SQL {
+  // `table` is one of two fixed names, never input, so `sql.raw` binds nothing unsafe.
+  const source = sql.raw(`"${table}"`);
+  return sql`(CASE WHEN json_valid(${column}) THEN
+      CASE WHEN json_type(${column}, '$.acceptance_ids') = 'array'
+      THEN EXISTS (
+        SELECT 1 FROM json_each(${column}, '$.acceptance_ids') "ol_j"
+        WHERE "ol_j"."value" IN (SELECT "ol_keep"."id" FROM ${source} "ol_keep")
+      )
+      ELSE 0 END
+    ELSE 0 END)`;
+}
+
+/**
+ * True when an open vendor hold covers the company an `agreement.accepted` row names in its
+ * `after_state` (AECI-1971). A claim-time acceptance has no `vendor_id` column value, so once
+ * the acceptance is gone the row names its company only there: `vendor_id`, the billing
+ * account's vendor, or the company its claim targeted. The same company ties as
+ * {@link ACCEPTANCE_VENDOR} and arm B. Used only for orphan rows, so the ties of
+ * {@link auditRowOfVendor}, which the Privacy Policy lists, do not change.
+ */
+const ACCEPTED_ROW_UNDER_VENDOR_HOLD = sql`(
+  "audit_log"."action" = ${AGREEMENT_ACCEPTED_ACTION}
+  AND (CASE WHEN json_valid("audit_log"."after_state") THEN EXISTS (
+    SELECT 1 FROM "litigation_holds" "lh_oa"
+    WHERE "lh_oa"."released_at" IS NULL
+      AND "lh_oa"."scope" = 'vendor'
+      AND "lh_oa"."vendor_id" IS NOT NULL
+      AND (json_extract("audit_log"."after_state", '$.vendor_id') = "lh_oa"."vendor_id"
+        OR EXISTS (
+          SELECT 1 FROM "billing_accounts" "oa_b"
+          WHERE "oa_b"."id" = json_extract("audit_log"."after_state", '$.billing_account_id')
+            AND "oa_b"."vendor_id" = "lh_oa"."vendor_id")
+        OR ${vendorRequestOfVendor(sql`"lh_oa"."vendor_id"`, sql`json_extract("audit_log"."after_state", '$.vendor_request_id')`)})
+  ) ELSE 0 END)
+)`;
+
+/**
+ * An orphan acceptance audit row is due (Chris's ruling 60, AECI-1971, counsel Q66). The five
+ * actions that name an acceptance are exempt from the four-year part, and their companions go
+ * only with an acceptance this run deletes. A row whose acceptance is already gone, or that
+ * names none, would be kept forever. It goes four years after the action instead, the audit
+ * cutoff, when no acceptance record names it:
+ *
+ *   - `agreement.accepted` and `terms.accepted`: no row of the acceptance table has its
+ *     `entity_id`.
+ *   - `agreement.linked` (`after_state.acceptance_ids`), `agreement.evidence_removed` and
+ *     `terms.evidence_removed` (`metadata.acceptance_ids`): the list is empty, malformed, or
+ *     names no row still in its table ({@link namesLiveAcceptance}).
+ *
+ * Holds as in the four-year part: no global hold, and no open vendor hold whose company the
+ * row belongs to ({@link auditRowOfVendor}, ruling 55), plus the `after_state` company of an
+ * `agreement.accepted` row ({@link ACCEPTED_ROW_UNDER_VENDOR_HOLD}). A row none of these reach
+ * names no company and goes on schedule. An evidence-removed row is always such a row: only a
+ * global hold keeps it.
+ *
+ * One OR, never a UNION. The binds are the cutoff and the five action literals, whatever the
+ * row count. The enclosing statement must read `audit_log` unaliased.
+ */
+export function orphanAcceptanceAuditPredicate(cutoff: string): SQL {
+  return sql`(
+    "audit_log"."created_at" < ${cutoff}
+    AND (
+      ("audit_log"."action" = ${AGREEMENT_ACCEPTED_ACTION} AND NOT EXISTS (
+        SELECT 1 FROM "agreement_acceptances" "ol_a" WHERE "ol_a"."id" = "audit_log"."entity_id"))
+      OR ("audit_log"."action" = ${TERMS_ACCEPTED_ACTION} AND NOT EXISTS (
+        SELECT 1 FROM "terms_acceptances" "ol_t" WHERE "ol_t"."id" = "audit_log"."entity_id"))
+      OR ("audit_log"."action" = ${AGREEMENT_LINKED_ACTION}
+        AND NOT ${namesLiveAcceptance(sql`"audit_log"."after_state"`, 'agreement_acceptances')})
+      OR ("audit_log"."action" = ${AGREEMENT_EVIDENCE_REMOVED_ACTION}
+        AND NOT ${namesLiveAcceptance(sql`"audit_log"."metadata"`, 'agreement_acceptances')})
+      OR ("audit_log"."action" = ${TERMS_EVIDENCE_REMOVED_ACTION}
+        AND NOT ${namesLiveAcceptance(sql`"audit_log"."metadata"`, 'terms_acceptances')})
+    )
+    AND ${NO_GLOBAL_HOLD}
+    AND NOT ${AUDIT_ROW_UNDER_VENDOR_HOLD}
+    AND NOT ${ACCEPTED_ROW_UNDER_VENDOR_HOLD}
+  )`;
 }
 
 // ---------------------------------------------------------------------------
@@ -896,6 +1629,9 @@ async function planKeyChunks(db: Db, readWhere: SQL, deleteWhere: SQL): Promise<
   return { statements, rowsDeleted, truncated: true, last: cursor ?? undefined };
 }
 
+/** The plan of a companion with nothing to delete this run. */
+const NO_CHUNKS: AuditPlan = Object.freeze({ statements: [], rowsDeleted: 0, truncated: false });
+
 /** Up to {@link LEGAL_RETENTION_IDS_PER_TABLE} ids matching `where`, and whether more remain. */
 async function capIds(
   rows: Promise<{ id: string }[]>,
@@ -923,12 +1659,6 @@ export async function runLegalRetentionPrune(
   now: Date,
 ): Promise<LegalRetentionPruneResult> {
   const cutoffs = legalCutoffs(now);
-  const zero = (table: LegalPrunableTable, cutoff: string): LegalPrunedTable => ({
-    table,
-    cutoff,
-    rowsDeleted: 0,
-    truncated: false,
-  });
 
   const holds = await db
     .select({
@@ -944,13 +1674,7 @@ export async function runLegalRetentionPrune(
     return {
       status: 'skipped',
       reason: 'litigation_hold',
-      tables: [
-        { ...zero('audit_log', cutoffs.audit), paused: true },
-        zero('agreement_acceptances', cutoffs.acceptance),
-        zero('license_grants', cutoffs.grant),
-        { ...zero('litigation_holds', cutoffs.audit), paused: true },
-        zero('terms_acceptances', cutoffs.acceptance),
-      ],
+      tables: zeroTables(cutoffs, true),
       rowsDeleted: 0,
       vendorHolds,
     };
@@ -1038,13 +1762,16 @@ export async function runLegalRetentionPrune(
   const accepted = acceptances.ids.length > 0 ? await countAudit(acceptedWhere) : 0;
   const linked =
     prunedVendorIds.length > 0
-      ? await countAudit(linkedWhere(prunedVendorIds, acceptances.ids))
+      ? await countAudit(linkedWhere(prunedVendorIds, acceptances.ids, true))
       : 0;
-  const evidence = await planKeyChunks(
-    db,
-    evidenceWhere(cutoffs.acceptance, acceptances.ids),
-    evidenceWhere(cutoffs.acceptance, []),
-  );
+  const evidence =
+    acceptances.ids.length > 0
+      ? await planKeyChunks(
+          db,
+          evidenceWhere(cutoffs.acceptance, acceptances.ids, true),
+          evidenceWhere(cutoffs.acceptance, acceptances.ids, false),
+        )
+      : NO_CHUNKS;
   const vendorDeleted =
     goneVendorIds.length > 0
       ? await countAudit(
@@ -1081,11 +1808,14 @@ export async function runLegalRetentionPrune(
     inJsonList(sql`${auditLog.entityId}`, terms.ids),
   ) as SQL;
   const termsAccepted = terms.ids.length > 0 ? await countAudit(termsAcceptedWhere) : 0;
-  const termsEvidence = await planKeyChunks(
-    db,
-    termsEvidenceWhere(cutoffs.acceptance, terms.ids),
-    termsEvidenceWhere(cutoffs.acceptance, []),
-  );
+  const termsEvidence =
+    terms.ids.length > 0
+      ? await planKeyChunks(
+          db,
+          termsEvidenceWhere(cutoffs.acceptance, terms.ids, true),
+          termsEvidenceWhere(cutoffs.acceptance, terms.ids, false),
+        )
+      : NO_CHUNKS;
   const accountDeleted =
     prunedProfileIds.length > 0
       ? await countAudit(accountDeletedWhere(prunedProfileIds, cutoffs.acceptance, terms.ids))
@@ -1099,6 +1829,14 @@ export async function runLegalRetentionPrune(
     termsAccepted +
     termsEvidence.rowsDeleted +
     accountDeleted;
+
+  // ── Orphan acceptance audit rows, four years after the action (AECI-1971) ─
+  // Rows whose acceptance was already gone before this run, or that name none. The companions
+  // above take only rows naming an acceptance this run deletes, which are live now, so no row
+  // is in both. Read and deleted under the same predicate: the batch deletes them before any
+  // acceptance, so the state they are read against is the state the delete sees.
+  const orphanWhere = orphanAcceptanceAuditPredicate(cutoffs.audit);
+  const orphans = await planKeyChunks(db, orphanWhere, orphanWhere);
 
   // ── The four-year audit part, and holds released four years ago ──────────
   // Ruling 55 (AECI-1970): an open vendor hold no longer pauses this part. The predicate
@@ -1132,13 +1870,84 @@ export async function runLegalRetentionPrune(
   ) as SQL;
   const holdAudit = releasedHolds.ids.length > 0 ? await countAudit(holdAuditWhere) : 0;
 
+  // ── The workflow tables, four years after the action (AECI-1913) ─────────
+  // An instance whose latest action is past the cutoff goes whole: the FK cascade removes
+  // its transitions and sets its contest links to NULL. A transition past the cutoff on an
+  // instance that stays goes on its own. Both are counted here against the batch's state.
+  const instanceWhere = workflowInstancePrunePredicate(cutoffs.audit);
+  const transitionWhere = workflowTransitionPrunePredicate(cutoffs.audit);
+  const instances = await capIds(
+    db
+      .select({ id: workflowInstances.id })
+      .from(workflowInstances)
+      .where(instanceWhere)
+      .orderBy(asc(workflowInstances.initiatedAt), asc(workflowInstances.id))
+      .limit(LEGAL_RETENTION_IDS_PER_TABLE + 1),
+  );
+  const instanceIdCol = sql`"workflow_instances"."id"`;
+  const transitionIdCol = sql`"workflow_transitions"."id"`;
+  const cascadeWhere = inJsonList(sql`"workflow_transitions"."workflow_id"`, instances.ids);
+  const countRows = async (
+    table: typeof workflowTransitions | typeof integrationFieldChallenges,
+    where: SQL,
+  ) => {
+    const [row] = await db
+      .select({ n: sql<number>`count(*)` })
+      .from(table)
+      .where(where);
+    return Number(row?.n ?? 0);
+  };
+  const cascaded =
+    instances.ids.length > 0 ? await countRows(workflowTransitions, cascadeWhere) : 0;
+  const contestLinkWhere = sql`(${inJsonList(sql`"integration_field_challenges"."workflow_id"`, instances.ids)}
+    OR ${inJsonList(sql`"integration_field_challenges"."protest_workflow_id"`, instances.ids)})`;
+  const contestLinks =
+    instances.ids.length > 0 ? await countRows(integrationFieldChallenges, contestLinkWhere) : 0;
+  const transitions = await capIds(
+    db
+      .select({ id: workflowTransitions.id })
+      .from(workflowTransitions)
+      .where(and(transitionWhere, instances.ids.length > 0 ? sql`NOT ${cascadeWhere}` : undefined))
+      .orderBy(asc(workflowTransitions.createdAt), asc(workflowTransitions.id))
+      .limit(LEGAL_RETENTION_IDS_PER_TABLE + 1),
+  );
+
+  // ── Copyright notices, three years after the matter closes (AECI-1905) ──
+  // The roots are notices whose matter closed, and counter-notices that answer no logged
+  // notice. A notice root's counter-notices go with it, counted here against the batch's state.
+  const dmcaWhere = dmcaNoticePrunePredicate(cutoffs);
+  const dmcaRead = await db
+    .select({ id: dmcaNotices.id, kind: dmcaNotices.kind })
+    .from(dmcaNotices)
+    .where(dmcaWhere)
+    .orderBy(asc(dmcaNotices.closedAt), asc(dmcaNotices.id))
+    .limit(LEGAL_RETENTION_IDS_PER_TABLE + 1);
+  const dmcaRoots = dmcaRead.slice(0, LEGAL_RETENTION_IDS_PER_TABLE);
+  const dmcaRootIds = dmcaRoots.map((r) => r.id);
+  const dmcaNoticeRootIds = dmcaRoots.filter((r) => r.kind === 'notice').map((r) => r.id);
+  const dmcaIdCol = sql`"dmca_notices"."id"`;
+  const dmcaCounterWhere = sql`"dmca_notices"."kind" = 'counter_notice' AND ${inJsonList(
+    sql`"dmca_notices"."notice_id"`,
+    dmcaNoticeRootIds,
+  )}`;
+  let dmcaCounters = 0;
+  if (dmcaNoticeRootIds.length > 0) {
+    const [row] = await db
+      .select({ n: sql<number>`count(*)` })
+      .from(dmcaNotices)
+      .where(dmcaCounterWhere);
+    dmcaCounters = Number(row?.n ?? 0);
+  }
+
   const tables: LegalPrunedTable[] = [
     {
       table: 'audit_log',
       cutoff: cutoffs.audit,
-      rowsDeleted: audit.rowsDeleted + companions + holdAudit,
-      truncated: audit.truncated || evidence.truncated || termsEvidence.truncated,
+      rowsDeleted: audit.rowsDeleted + companions + orphans.rowsDeleted + holdAudit,
+      truncated:
+        audit.truncated || evidence.truncated || termsEvidence.truncated || orphans.truncated,
       ...(companions > 0 ? { companionRowsDeleted: companions } : {}),
+      ...(orphans.rowsDeleted > 0 ? { orphanRowsDeleted: orphans.rowsDeleted } : {}),
       ...(holdAudit > 0 ? { holdAuditRowsDeleted: holdAudit } : {}),
     },
     {
@@ -1165,6 +1974,26 @@ export async function runLegalRetentionPrune(
       rowsDeleted: terms.ids.length,
       truncated: terms.truncated,
     },
+    {
+      table: 'workflow_instances',
+      cutoff: cutoffs.audit,
+      rowsDeleted: instances.ids.length,
+      truncated: instances.truncated,
+      ...(contestLinks > 0 ? { contestLinksCleared: contestLinks } : {}),
+    },
+    {
+      table: 'workflow_transitions',
+      cutoff: cutoffs.audit,
+      rowsDeleted: transitions.ids.length + cascaded,
+      truncated: transitions.truncated,
+      ...(cascaded > 0 ? { cascadeRowsDeleted: cascaded } : {}),
+    },
+    {
+      table: 'dmca_notices',
+      cutoff: cutoffs.dmca,
+      rowsDeleted: dmcaRootIds.length + dmcaCounters,
+      truncated: dmcaRead.length > LEGAL_RETENTION_IDS_PER_TABLE,
+    },
   ];
   const rowsDeleted = tables.reduce((sum, t) => sum + t.rowsDeleted, 0);
   if (rowsDeleted === 0) return { status: 'pruned', tables, rowsDeleted: 0, vendorHolds };
@@ -1176,7 +2005,8 @@ export async function runLegalRetentionPrune(
   // delete, because their predicate asks whether the acceptances they list still exist:
   // run before it, they would match nothing this run removes, and the audit row would
   // count deletes that did not happen (their own sentinels sit right before them for the
-  // same reason). The `vendor.deleted` delete comes AFTER the acceptance and grant deletes
+  // same reason). The orphan rows (AECI-1971) go first, before any acceptance delete: their
+  // predicate asks whether an acceptance exists, and must see the state the plan read. The `vendor.deleted` delete comes AFTER the acceptance and grant deletes
   // for the same reason, and BEFORE the four-year sentinel and chunks: once the last row
   // naming a gone vendor is deleted, its `vendor.deleted` row is no longer exempt from the
   // four-year predicate, so it must be gone before that predicate is counted again. The
@@ -1191,22 +2021,38 @@ export async function runLegalRetentionPrune(
       sql`EXISTS (SELECT 1 FROM "litigation_holds" "lh_new" WHERE "lh_new"."released_at" IS NULL AND "lh_new"."id" NOT IN (SELECT value FROM json_each(${JSON.stringify(holds.map((h) => h.id))})))`,
     ),
   );
+  // The orphan rows first, before any acceptance, grant or Terms statement (AECI-1971). Their
+  // predicate reads whether acceptances exist, so it must run against the state the plan read.
+  // The chunks cover every key up to `last`, so the count up to it must match: a concurrent
+  // run that got them first, or an acceptance that went since the plan, aborts. No later
+  // statement matches a row this delete took (see the planning comment).
+  if (orphans.rowsDeleted > 0 && orphans.last) {
+    const upTo = sql`(${auditLog.createdAt}, ${auditLog.id}) <= (${orphans.last.createdAt}, ${orphans.last.id})`;
+    statements.push(
+      abortUnlessCount(db, 'audit_log', and(orphanWhere, upTo) as SQL, orphans.rowsDeleted),
+      ...orphans.statements,
+    );
+  }
   if (acceptances.ids.length > 0) {
     // Every planned acceptance must still be eligible, and its companions unchanged in
     // number, or the audit row would name deletes that did not happen.
     statements.push(
-      abortWhen(
+      abortUnlessCount(
         db,
-        sql`(SELECT count(*) FROM "agreement_acceptances" WHERE ${inJsonList(idCol, acceptances.ids)} AND ${acceptanceWhere}) <> ${acceptances.ids.length}`,
+        'agreement_acceptances',
+        sql`${inJsonList(idCol, acceptances.ids)} AND ${acceptanceWhere}`,
+        acceptances.ids.length,
       ),
-      abortWhen(db, sql`(SELECT count(*) FROM "audit_log" WHERE ${acceptedWhere}) <> ${accepted}`),
+      abortUnlessCount(db, 'audit_log', acceptedWhere, accepted),
     );
   }
   if (grants.ids.length > 0) {
     statements.push(
-      abortWhen(
+      abortUnlessCount(
         db,
-        sql`(SELECT count(*) FROM "license_grants" WHERE ${inJsonList(grantIdCol, grants.ids)} AND ${grantWhere}) <> ${grants.ids.length}`,
+        'license_grants',
+        sql`${inJsonList(grantIdCol, grants.ids)} AND ${grantWhere}`,
+        grants.ids.length,
       ),
     );
   }
@@ -1220,9 +2066,9 @@ export async function runLegalRetentionPrune(
   }
   // After the acceptance delete (see above).
   if (linked > 0) {
-    const where = linkedWhere(prunedVendorIds, []);
+    const where = linkedWhere(prunedVendorIds, acceptances.ids, false);
     statements.push(
-      abortWhen(db, sql`(SELECT count(*) FROM "audit_log" WHERE ${where}) <> ${linked}`),
+      abortUnlessCount(db, 'audit_log', where, linked),
       db.delete(auditLog).where(where),
     );
   }
@@ -1230,9 +2076,11 @@ export async function runLegalRetentionPrune(
     // The chunks cover every key up to `last`, so the count up to it must match.
     const upTo = sql`(${auditLog.createdAt}, ${auditLog.id}) <= (${evidence.last.createdAt}, ${evidence.last.id})`;
     statements.push(
-      abortWhen(
+      abortUnlessCount(
         db,
-        sql`(SELECT count(*) FROM "audit_log" WHERE ${and(evidenceWhere(cutoffs.acceptance, []), upTo)}) <> ${evidence.rowsDeleted}`,
+        'audit_log',
+        and(evidenceWhere(cutoffs.acceptance, acceptances.ids, false), upTo) as SQL,
+        evidence.rowsDeleted,
       ),
       ...evidence.statements,
     );
@@ -1246,7 +2094,7 @@ export async function runLegalRetentionPrune(
   if (vendorDeleted > 0) {
     const where = vendorDeletedWhere(goneVendorIds, cutoffs.acceptance, [], []);
     statements.push(
-      abortWhen(db, sql`(SELECT count(*) FROM "audit_log" WHERE ${where}) <> ${vendorDeleted}`),
+      abortUnlessCount(db, 'audit_log', where, vendorDeleted),
       db.delete(auditLog).where(where),
     );
   }
@@ -1257,14 +2105,13 @@ export async function runLegalRetentionPrune(
   // from the four-year predicate, so it must be gone before that predicate is counted again.
   if (terms.ids.length > 0) {
     statements.push(
-      abortWhen(
+      abortUnlessCount(
         db,
-        sql`(SELECT count(*) FROM "terms_acceptances" WHERE ${inJsonList(termsIdCol, terms.ids)} AND ${termsWhere}) <> ${terms.ids.length}`,
+        'terms_acceptances',
+        sql`${inJsonList(termsIdCol, terms.ids)} AND ${termsWhere}`,
+        terms.ids.length,
       ),
-      abortWhen(
-        db,
-        sql`(SELECT count(*) FROM "audit_log" WHERE ${termsAcceptedWhere}) <> ${termsAccepted}`,
-      ),
+      abortUnlessCount(db, 'audit_log', termsAcceptedWhere, termsAccepted),
     );
     if (termsAccepted > 0) statements.push(db.delete(auditLog).where(termsAcceptedWhere));
     statements.push(
@@ -1274,9 +2121,11 @@ export async function runLegalRetentionPrune(
   if (termsEvidence.rowsDeleted > 0 && termsEvidence.last) {
     const upTo = sql`(${auditLog.createdAt}, ${auditLog.id}) <= (${termsEvidence.last.createdAt}, ${termsEvidence.last.id})`;
     statements.push(
-      abortWhen(
+      abortUnlessCount(
         db,
-        sql`(SELECT count(*) FROM "audit_log" WHERE ${and(termsEvidenceWhere(cutoffs.acceptance, []), upTo)}) <> ${termsEvidence.rowsDeleted}`,
+        'audit_log',
+        and(termsEvidenceWhere(cutoffs.acceptance, terms.ids, false), upTo) as SQL,
+        termsEvidence.rowsDeleted,
       ),
       ...termsEvidence.statements,
     );
@@ -1284,7 +2133,7 @@ export async function runLegalRetentionPrune(
   if (accountDeleted > 0) {
     const where = accountDeletedWhere(prunedProfileIds, cutoffs.acceptance, []);
     statements.push(
-      abortWhen(db, sql`(SELECT count(*) FROM "audit_log" WHERE ${where}) <> ${accountDeleted}`),
+      abortUnlessCount(db, 'audit_log', where, accountDeleted),
       db.delete(auditLog).where(where),
     );
   }
@@ -1294,17 +2143,55 @@ export async function runLegalRetentionPrune(
     // The planned holds and their audit rows must still be there, or a concurrent run got
     // them first and this run's audit row would claim deletes it did not make.
     statements.push(
-      abortWhen(
-        db,
-        sql`(SELECT count(*) FROM "litigation_holds" WHERE ${holdRowsWhere}) <> ${releasedHolds.ids.length}`,
-      ),
-      abortWhen(
-        db,
-        sql`(SELECT count(*) FROM "audit_log" WHERE ${holdAuditWhere}) <> ${holdAudit}`,
-      ),
+      abortUnlessCount(db, 'litigation_holds', holdRowsWhere as SQL, releasedHolds.ids.length),
+      abortUnlessCount(db, 'audit_log', holdAuditWhere, holdAudit),
     );
     if (holdAudit > 0) statements.push(db.delete(auditLog).where(holdAuditWhere));
     statements.push(db.delete(litigationHolds).where(holdRowsWhere));
+  }
+  // The workflow tables (AECI-1913). Sentinels first: every planned row must still be due,
+  // and the planned instances must still have exactly the transitions counted for the
+  // cascade, or the audit row would name deletes that did not happen. The direct transition
+  // delete runs BEFORE the instance delete: its ids exclude the planned instances, so the
+  // cascade then removes exactly the counted rows. Neither touches `audit_log`, so the
+  // four-year count below is unaffected.
+  if (instances.ids.length > 0) {
+    const instanceRowsWhere = and(inJsonList(instanceIdCol, instances.ids), instanceWhere) as SQL;
+    statements.push(
+      abortUnlessCount(db, 'workflow_instances', instanceRowsWhere, instances.ids.length),
+      abortUnlessCount(db, 'workflow_transitions', cascadeWhere, cascaded),
+    );
+  }
+  if (transitions.ids.length > 0) {
+    const transitionRowsWhere = and(
+      inJsonList(transitionIdCol, transitions.ids),
+      transitionWhere,
+    ) as SQL;
+    statements.push(
+      abortUnlessCount(db, 'workflow_transitions', transitionRowsWhere, transitions.ids.length),
+      db.delete(workflowTransitions).where(transitionRowsWhere),
+    );
+  }
+  if (instances.ids.length > 0) {
+    statements.push(
+      db
+        .delete(workflowInstances)
+        .where(and(inJsonList(instanceIdCol, instances.ids), instanceWhere)),
+    );
+  }
+  // Copyright notices (AECI-1905). Sentinels first: every planned root must still be due, and
+  // the notice roots must still have exactly the counter-notices counted. The counter-notices
+  // go BEFORE their notices: the root predicate is then still true for each planned root, and
+  // the root delete repeats it. Neither touches `audit_log`, so the four-year count below is
+  // unaffected.
+  if (dmcaRootIds.length > 0) {
+    const dmcaRootWhere = and(inJsonList(dmcaIdCol, dmcaRootIds), dmcaWhere) as SQL;
+    statements.push(abortUnlessCount(db, 'dmca_notices', dmcaRootWhere, dmcaRootIds.length));
+    if (dmcaNoticeRootIds.length > 0) {
+      statements.push(abortUnlessCount(db, 'dmca_notices', dmcaCounterWhere, dmcaCounters));
+    }
+    if (dmcaCounters > 0) statements.push(db.delete(dmcaNotices).where(dmcaCounterWhere));
+    statements.push(db.delete(dmcaNotices).where(dmcaRootWhere));
   }
   if (audit.rowsDeleted > 0 && audit.last) {
     // The four-year chunks start at the first matching key and cover every key up to
@@ -1313,7 +2200,8 @@ export async function runLegalRetentionPrune(
     // earlier in the batch deletes a row this predicate matched at the start of the batch
     // (every `agreement.*`, `terms.*` and `litigation_hold.*` action is exempt from it, and
     // so are a `vendor.deleted` row an acceptance or grant still names and an
-    // `account.deleted` row a Terms acceptance still names). The only rows the earlier
+    // `account.deleted` row a Terms acceptance still names). The orphan deletes (AECI-1971)
+    // take only `agreement.*` and `terms.*` rows, so they never touch it. The only rows the earlier
     // deletes can bring into it are `vendor.deleted` rows whose last acceptance or grant
     // they removed and `account.deleted` rows whose last Terms acceptance they removed, and
     // the two deletes above have already removed them. So the
@@ -1321,9 +2209,11 @@ export async function runLegalRetentionPrune(
     // predicate's, whatever the chunk count.
     const upTo = sql`(${auditLog.createdAt}, ${auditLog.id}) <= (${audit.last.createdAt}, ${audit.last.id})`;
     statements.push(
-      abortWhen(
+      abortUnlessCount(
         db,
-        sql`(SELECT count(*) FROM "audit_log" WHERE ${and(auditPrunePredicate(cutoffs.audit), upTo)}) <> ${audit.rowsDeleted}`,
+        'audit_log',
+        and(auditPrunePredicate(cutoffs.audit), upTo) as SQL,
+        audit.rowsDeleted,
       ),
     );
   }
@@ -1352,7 +2242,10 @@ export async function runLegalRetentionPrune(
           cutoff: t.cutoff,
           rowsDeleted: t.rowsDeleted,
           ...(t.companionRowsDeleted ? { companionRowsDeleted: t.companionRowsDeleted } : {}),
+          ...(t.orphanRowsDeleted ? { orphanRowsDeleted: t.orphanRowsDeleted } : {}),
           ...(t.holdAuditRowsDeleted ? { holdAuditRowsDeleted: t.holdAuditRowsDeleted } : {}),
+          ...(t.contestLinksCleared ? { contestLinksCleared: t.contestLinksCleared } : {}),
+          ...(t.cascadeRowsDeleted ? { cascadeRowsDeleted: t.cascadeRowsDeleted } : {}),
           ...(idsFor[t.table] ? { ids: idsFor[t.table] } : {}),
         })),
     },
@@ -1390,27 +2283,10 @@ export async function runLegalRetentionPruneWithReplan(
     return result.status === 'pruned' ? { ...result, replanned: true } : result;
   } catch (error) {
     if (!isLegalRetentionRaceError(error)) throw error;
-    const cutoffs = legalCutoffs(now);
     return {
       status: 'skipped',
       reason: 'concurrent_run',
-      tables: [
-        { table: 'audit_log', cutoff: cutoffs.audit, rowsDeleted: 0, truncated: false },
-        {
-          table: 'agreement_acceptances',
-          cutoff: cutoffs.acceptance,
-          rowsDeleted: 0,
-          truncated: false,
-        },
-        { table: 'license_grants', cutoff: cutoffs.grant, rowsDeleted: 0, truncated: false },
-        { table: 'litigation_holds', cutoff: cutoffs.audit, rowsDeleted: 0, truncated: false },
-        {
-          table: 'terms_acceptances',
-          cutoff: cutoffs.acceptance,
-          rowsDeleted: 0,
-          truncated: false,
-        },
-      ],
+      tables: zeroTables(legalCutoffs(now)),
       rowsDeleted: 0,
       vendorHolds: 0,
     };

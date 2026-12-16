@@ -3,7 +3,8 @@
  * Managed ends on a product, an owner seat may blank the text the vendor wrote. Vendor
  * Terms promise this.
  *
- * Description, the "How teams use it" narrative and the two doc URLs only. Tags stay as
+ * Description, the summary (AECI-2198), the "How teams use it" narrative and
+ * the two doc URLs only. Tags stay as
  * catalog data, and reviews are not the vendor's. The window is computed from the license
  * end date, so nothing has to close it. `usefulness_source` and `maintained_by` stay, so
  * promote cannot refill the fields.
@@ -20,7 +21,7 @@ import {
   type RemovalElectionResponse,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
 import { auditLog, billingAccounts, licenses, products } from '../db/schema';
@@ -37,6 +38,7 @@ import {
 import { vendorEditHideClears } from '../lib/field-hides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { ONE_ROW } from '../lib/integration-claims';
+import { authoredColumnsByHash, authoredHashesWithout } from '../lib/vendor-provenance';
 import {
   afterVendorWrite,
   AUDIT_SOURCE,
@@ -58,12 +60,13 @@ const DAY_MS = 86_400_000;
 
 const FIELD_COLUMN = {
   description: 'description',
+  summary: 'summary',
   usefulness: 'usefulness',
   tool_integrations_url: 'toolIntegrationsUrl',
   api_docs_url: 'apiDocsUrl',
 } as const satisfies Record<
   RemovalElectionField,
-  'description' | 'usefulness' | 'toolIntegrationsUrl' | 'apiDocsUrl'
+  'description' | 'summary' | 'usefulness' | 'toolIntegrationsUrl' | 'apiDocsUrl'
 >;
 
 function utcDay(iso: string): number {
@@ -101,44 +104,21 @@ async function electionClosesAt(
   return new Date(lastDay + DAY_MS - 1).toISOString();
 }
 
-/** A vendor seat wrote it, and what is stored now is what that seat wrote. Read newest
- *  first, so a later edit by AECi or promote stops the field qualifying. */
+/** A vendor seat wrote it, and what is stored now is what that seat wrote (AECI-1912).
+ *  The proof is the hash in `vendor_authored_hashes`. The audit history no longer counts
+ *  (AECI-2333): the backfill moved it onto the record on every tier. */
 async function vendorAuthoredColumns(db: Db, productId: string): Promise<Set<string>> {
-  const rows = await db
-    .select({ action: auditLog.action, after: auditLog.afterState, source: auditLog.metadata })
-    .from(auditLog)
-    .where(
-      and(
-        eq(auditLog.entityType, 'product'),
-        eq(auditLog.entityId, productId),
-        eq(auditLog.actorType, 'user'),
-        inArray(auditLog.action, ['product.updated', 'product.created']),
-      ),
-    )
-    .orderBy(desc(auditLog.createdAt), desc(auditLog.id));
-  const current = await db.query.products.findFirst({
-    columns: { description: true, toolIntegrationsUrl: true, apiDocsUrl: true },
+  const row = await db.query.products.findFirst({
+    columns: {
+      description: true,
+      summary: true,
+      toolIntegrationsUrl: true,
+      apiDocsUrl: true,
+      vendorAuthoredHashes: true,
+    },
     where: eq(products.id, productId),
   });
-  const authored = new Set<string>();
-  if (!current) return authored;
-  for (const column of ['description', 'toolIntegrationsUrl', 'apiDocsUrl'] as const) {
-    for (const row of rows) {
-      if ((row.source as { source?: unknown } | null)?.source !== AUDIT_SOURCE) continue;
-      const after = (row.after ?? {}) as Record<string, unknown>;
-      if (row.action === 'product.updated' && column in after) {
-        if (after[column] === current[column]) authored.add(column);
-        break;
-      }
-      // A vendor-created product (AECI-1424): the create row lists wire fields, no values.
-      const created = Array.isArray(after.fields) ? (after.fields as unknown[]) : [];
-      if (row.action === 'product.created' && column === 'description') {
-        if (created.includes('description')) authored.add(column);
-        break;
-      }
-    }
-  }
-  return authored;
+  return row ? authoredColumnsByHash(row) : new Set<string>();
 }
 
 async function eligibleFields(db: Db, owned: OwnedProduct): Promise<RemovalElectionField[]> {
@@ -267,6 +247,9 @@ export function createRemovalElectionHandler(
       source: AUDIT_SOURCE,
     });
 
+    const hashesLeft = authoredHashesWithout(fields.map((field) => FIELD_COLUMN[field]));
+    const clearedHashes = hashesLeft ? { vendorAuthoredHashes: hashesLeft } : {};
+
     // A license granted, or a lock set, after the reads above aborts the batch.
     const liveLicense = sql`EXISTS (SELECT 1 FROM ${licenses} WHERE ${licenses.assignedProductId} = ${product.id} AND ${isNull(licenses.endedAt)})`;
     const lockSentinel = fieldsUnlockedSentinel(db, 'product', product.id, fields);
@@ -277,7 +260,8 @@ export function createRemovalElectionHandler(
       ...(lockSentinel ? [lockSentinel] : []),
       db
         .update(products)
-        .set({ ...blank, updatedAt: now })
+        // AECI-1912: the removed text's hashes go too, so nothing of it stays.
+        .set({ ...blank, ...clearedHashes, updatedAt: now })
         .where(eq(products.id, product.id)),
       auditInsert(db, vendorAuditEntry(c, entry)),
       ...hideClear.stmts,

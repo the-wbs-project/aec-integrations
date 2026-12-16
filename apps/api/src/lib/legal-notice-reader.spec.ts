@@ -99,6 +99,7 @@ async function seedVersion(over: Partial<LegalVersionRow> = {}): Promise<LegalVe
     material: true,
     requiresAcceptance: true,
     expeditedReason: null,
+    shortWindowReason: null,
     pdfKey: 'legal/terms/v1.2.pdf',
     pdfSha256: await sha256OfBytes(PDF.slice()),
     pdfBytes: PDF.length,
@@ -106,6 +107,7 @@ async function seedVersion(over: Partial<LegalVersionRow> = {}): Promise<LegalVe
     publishedAt: '2026-11-12T00:00:00.000Z',
     noticeEnqueuedAt: '2026-11-12T00:00:01.000Z',
     noticeVendorCount: 3,
+    firstEffectiveNoticeEnqueuedAt: null,
     ...over,
   };
   await t.db.insert(legalVersions).values(row);
@@ -267,6 +269,26 @@ describe('the reader consumer', () => {
       expeditedReason: null,
     });
     expect((await rows()).map((r) => r.status)).toEqual(['delivered', 'delivered']);
+  });
+
+  // AECI-2234: the email of a first version in force names no current or earlier version.
+  it('marks the send first in force until an earlier version of the document is in force', async () => {
+    const ids = await seedAccounts(1);
+    const row = await seedVersion();
+    expect((await deliver(row, ids)).calls.map((c) => c.firstInForce)).toEqual([true]);
+
+    await seedVersion({
+      id: 'lv-earlier',
+      version: '1.1',
+      effectiveAt: Date.parse('2026-10-01T12:00:00.000Z'),
+      pdfKey: 'legal/terms/v1.1.pdf',
+    });
+    const again = await seedVersion({
+      id: 'lv-next',
+      version: '1.3',
+      pdfKey: 'legal/terms/v1.3.pdf',
+    });
+    expect((await deliver(again, ids)).calls.map((c) => c.firstInForce)).toEqual([false]);
   });
 
   it('picks the closing by document and acceptance', () => {

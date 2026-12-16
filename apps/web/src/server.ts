@@ -23,13 +23,20 @@ import type { ApiError } from '@aeci/shared';
 import { injectAlgoliaBootstrap } from './algolia-bootstrap-inject';
 import { injectBrowserEvidenceBootstrap } from './browser-evidence-bootstrap-inject';
 import { injectBuildStamp } from './build-stamp-inject';
+import { injectMyStackBootstrap } from './my-stack-bootstrap-inject';
 import { injectPostHogBootstrap } from './posthog-bootstrap-inject';
 import { stripProxyHeaders } from './server-proxy-headers';
 import { logToPosthog } from './server-posthog';
 import { shouldEmitRenderLog } from './server-render-log';
 import { injectHtmlLangDir } from './server-html-dir-inject';
 import { createCachePurgeQueueHandler } from './server/cache-purge-queue';
-import { cacheGateway, createApp, type Bindings, type SsrRenderer } from './server-runtime';
+import {
+  cacheGateway,
+  createApp,
+  rendererNullResponse,
+  type Bindings,
+  type SsrRenderer,
+} from './server-runtime';
 import { injectSupabaseBootstrap } from './supabase-bootstrap-inject';
 import { injectTurnstileBootstrap } from './turnstile-bootstrap-inject';
 
@@ -66,7 +73,8 @@ const angularApp = new AngularAppEngine();
 // on every render (AECI-1477, `server-proxy-headers.ts`).
 const angularRenderer: SsrRenderer = async (request, ctx) => {
   const res = await angularApp.handle(stripProxyHeaders(request), ctx);
-  return res ?? new Response('Page not found.', { status: 404 });
+  // `null` is a miss or a failed navigation; the flag on `ctx` says which (AECI-2254).
+  return res ?? rendererNullResponse(ctx);
 };
 
 const app = createApp({
@@ -82,9 +90,11 @@ const app = createApp({
     const turnstileInjected = await injectTurnstileBootstrap(posthogInjected, env);
     // The browser report's per-tier switch (AECI-1714). Env-only, like Turnstile's.
     const evidenceInjected = await injectBrowserEvidenceBootstrap(turnstileInjected, env);
+    // My stack's per-tier switch (AECI-2474). Env-only; nothing at all when off.
+    const stackInjected = await injectMyStackBootstrap(evidenceInjected, env);
     // Stamp the page with its build so an open tab can tell a deploy has
     // replaced its chunks (AECI-1493, `build-stamp-inject.ts`).
-    const stamped = await injectBuildStamp(evidenceInjected, env);
+    const stamped = await injectBuildStamp(stackInjected, env);
     // Rewrite `<html lang/dir>` from the request's locale prefix (AECI-153).
     // No-op on the shipping en-US LTR path (matches the index.html default);
     // only a non-default/RTL locale pays a body pass. `request` is the source

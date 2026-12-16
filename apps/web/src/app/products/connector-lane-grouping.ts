@@ -1,11 +1,15 @@
+import { routeIntegrationLane } from './integration-lane-route';
 import { MECHANISM_ORDER, mergeContextDirections } from './powered-hub-grouping';
 
 import type {
+  AgreementState,
   ContextDirection,
   IntegrationMechanismKind,
+  IntegrationTerm,
   ProductIntegrationItem,
   ProductLink,
 } from '@aeci/shared';
+import { integrationAgreement } from '@aeci/shared/agreement';
 import { compareText } from '@aeci/shared/text-sort';
 
 /**
@@ -57,8 +61,33 @@ export interface IntegrationLaneRow {
    * once, exactly as the pair page's headline counts it (AECI-1042).
    */
   readonly dataObjectSlugs: readonly string[];
+  /**
+   * The same objects with their names (AECI-1782), for the card's chips. The
+   * representative edge's objects first, in the server's pair-page order, then any
+   * object only another collapsed edge moves, in edge order. Same set as
+   * `dataObjectSlugs` whenever the server sent names for every slug.
+   */
+  readonly dataObjects: readonly IntegrationTerm[];
+  /**
+   * The row's agreement state (AECI-1781). One edge: the server's roll-up. A
+   * collapsed Via row: the same rule over its edges, so the weakest flow decides and
+   * any conflict wins (`integrationAgreement`). `null` when no edge lists a flow. A
+   * label only: no order and no filter reads it (ruling R1).
+   */
+  readonly agreement: AgreementState | null;
   /** Edges collapsed into this row. `> 1` means duplicates or several mechanisms. */
   readonly edgeCount: number;
+  /**
+   * A "Through {platform}" row only (AECI-2344, `STAGE_1_5_SPEC.md` §14.10): the record
+   * the row is filed on. The row's pair link uses its slug, not the page's (ruling 11),
+   * and every relative fact on the row reads from it. Absent on a direct or Via row.
+   */
+  readonly filedOn?: ProductLink;
+  /**
+   * The same record when it is a sibling module, not the platform: the row then adds
+   * the muted line "On {sibling}", because the lane title names only the platform.
+   */
+  readonly filedOnSibling?: ProductLink;
 }
 
 /** One "Via {connector}" group. */
@@ -93,58 +122,7 @@ export interface IntegrationLaneView {
   readonly rowCount: number;
 }
 
-/** Where one edge belongs. Exported for the spec: the routing rule is the part
- *  of §13.2 that is worth asserting clause by clause. */
-export type IntegrationLane =
-  | { readonly lane: 'direct' }
-  | { readonly lane: 'via'; readonly connector: ProductLink | null };
-
-/**
- * §13.2's three clauses, applied in order, to ONE endpoint edge.
- *
- * **(a) Self-reference carve-out, ahead of every FK test.** An edge whose
- * `powered_by_product` is one of its own endpoints stays DIRECT. Review-side
- * Convention A stores *"product X ships a connector on platform C"* as one edge
- * — source `X`, target `C`, `powered_by = C` — deliberately, and it is the
- * population that SURVIVED the AECI-721 migration (60 production rows;
- * `connector_evidenced_pairs_distinct_connector` makes it unrepresentable in the
- * other table). Without this clause each renders a group whose only partner is
- * the connector itself: **"Via Aquifer → Aquifer"**.
- *
- * **(b) Then the connector, FK first.** `via` is the post-migration answer — the
- * row is a `connector_evidenced_pairs` row and names its connector. Failing
- * that, a `powered_by_product` that is neither endpoint routes here too: in a
- * migrated database that set is empty, but a D1 that has not taken that
- * migration still holds such rows, and misfiling every connector edge as direct there is exactly
- * the failure AECI-706 guarded against.
- *
- * **(c) `iPaaS` with no connector at all → the unnamed group; everything else is
- * direct.** Including an unset-mechanism edge carrying no `powered_by`: unset is
- * not a kind (AECI-698), and filing it under "Via" would invent an attribution
- * the data does not make.
- *
- * **Clause (c) is PERMANENT (AECI-735).** It is not a bridge waiting for the FK to
- * be backfilled. Its 53 production edges are `iPaaS` with a NULL `powered_by`
- * because their connector is unpromoted, they cannot move to
- * `connector_evidenced_pairs` (`connector_product_id` is NOT NULL) while their
- * connector stays unpromoted — so the set does not drain on its own and clause (c) is
- * the only thing keeping those edges off the "direct, first-party" lane. (AECI-700
- * parked Zapier and Workato. AECI-1064 reversed that on 2026-09-23 and their edges
- * moved; Make, n8n and Boomi remain unpromoted.) Its sibling
- * is `isConnectorPoweredEdge` (`apps/api/src/lib/connector-powered.ts`), which reads
- * `iPaaS` for the same population to gate AECI-705's attestation prompts; the two
- * change together or not at all.
- */
-export function routeIntegrationLane(item: ProductIntegrationItem): IntegrationLane {
-  const poweredBy = item.powered_by_product;
-  if (poweredBy && (poweredBy.id === item.source.id || poweredBy.id === item.target.id)) {
-    return { lane: 'direct' };
-  }
-  if (item.via) return { lane: 'via', connector: item.via };
-  if (poweredBy) return { lane: 'via', connector: poweredBy };
-  if (item.mechanism_kind === 'iPaaS') return { lane: 'via', connector: null };
-  return { lane: 'direct' };
-}
+export { routeIntegrationLane, type IntegrationLane } from './integration-lane-route';
 
 interface MutableRow {
   key: string;
@@ -154,6 +132,19 @@ interface MutableRow {
   direction: ContextDirection | null;
   dataObjectSlugs: Set<string>;
   edgeCount: number;
+  /** Every collapsed edge, in arrival order. */
+  edges: ProductIntegrationItem[];
+}
+
+/** The representative's objects first, then the rest in edge order, one per slug. */
+function unionDataObjects(row: MutableRow): IntegrationTerm[] {
+  const bySlug = new Map<string, IntegrationTerm>();
+  for (const edge of [row.integration, ...row.edges]) {
+    for (const term of edge.data_objects ?? []) {
+      if (!bySlug.has(term.slug)) bySlug.set(term.slug, term);
+    }
+  }
+  return [...bySlug.values()];
 }
 
 function freeze(row: MutableRow): IntegrationLaneRow {
@@ -164,6 +155,10 @@ function freeze(row: MutableRow): IntegrationLaneRow {
     mechanismKinds: MECHANISM_ORDER.filter((k) => row.mechanismKinds.has(k)),
     direction: row.direction,
     dataObjectSlugs: [...row.dataObjectSlugs],
+    dataObjects: unionDataObjects(row),
+    agreement: integrationAgreement(
+      row.edges.flatMap((edge) => (edge.agreement ? [{ agreement: edge.agreement }] : [])),
+    ),
     edgeCount: row.edgeCount,
   };
 }
@@ -191,7 +186,21 @@ function seed(
     direction: integration.context_direction,
     dataObjectSlugs: new Set(integration.data_object_slugs),
     edgeCount: 1,
+    edges: [integration],
   };
+}
+
+/**
+ * How {@link splitIntegrationLanes} keys what it builds. The defaults are the page's own
+ * Integrations section. The "Through {platform}" lane (AECI-2407) passes a prefix, so its
+ * track keys never collide with the section's, and collapses per filed-on record and
+ * partner, so a collapsed row never mixes two pair pages.
+ */
+export interface SplitOptions {
+  /** Prepended to every row key. Default `''`. */
+  readonly keyPrefix?: string;
+  /** The identity a Via group collapses on. Default: the partner's slug (§13.3). */
+  readonly collapseKey?: (integration: ProductIntegrationItem, other: ProductLink) => string;
 }
 
 /**
@@ -207,7 +216,11 @@ function seed(
 export function splitIntegrationLanes(
   asSource: readonly ProductIntegrationItem[],
   asTarget: readonly ProductIntegrationItem[],
+  options: SplitOptions = {},
 ): IntegrationLaneView {
+  const keyPrefix = options.keyPrefix ?? '';
+  const collapseKey =
+    options.collapseKey ?? ((_: ProductIntegrationItem, other: ProductLink) => other.slug);
   const direct: MutableRow[] = [];
   // Keyed by connector slug; `''` is §13.2(c)'s unnamed bucket.
   const groups = new Map<
@@ -219,7 +232,7 @@ export function splitIntegrationLanes(
     const route = routeIntegrationLane(integration);
     if (route.lane === 'direct') {
       // One row per edge — the direct lane does NOT collapse (§13.3).
-      direct.push(seed(integration, other, 'direct'));
+      direct.push(seed(integration, other, `${keyPrefix}direct`));
       return;
     }
     const groupKey = route.connector?.slug ?? '';
@@ -228,13 +241,15 @@ export function splitIntegrationLanes(
       group = { connector: route.connector, rows: new Map() };
       groups.set(groupKey, group);
     }
-    const existing = group.rows.get(other.slug);
+    const rowKey = collapseKey(integration, other);
+    const existing = group.rows.get(rowKey);
     if (!existing) {
-      group.rows.set(other.slug, seed(integration, other, `via:${groupKey}`));
+      group.rows.set(rowKey, seed(integration, other, `${keyPrefix}via:${groupKey}`));
       return;
     }
     // Collapse: one row per (connector, partner).
     existing.edgeCount += 1;
+    existing.edges.push(integration);
     existing.direction = mergeContextDirections(existing.direction, integration.context_direction);
     if (integration.mechanism_kind) existing.mechanismKinds.add(integration.mechanism_kind);
     for (const slug of integration.data_object_slugs) existing.dataObjectSlugs.add(slug);
@@ -273,8 +288,44 @@ export function splitIntegrationLanes(
 }
 
 /**
+ * One edge as one uncollapsed lane row, keyed `{keyPrefix}::{id}`. The "Through
+ * {platform}" lane's flat rows use it (`through-lane-grouping.ts`), which lives in its
+ * own module so the lazy product page carries it and the eager bundle does not.
+ */
+export function laneRowOf(
+  integration: ProductIntegrationItem,
+  other: ProductLink,
+  keyPrefix: string,
+): IntegrationLaneRow {
+  return freeze(seed(integration, other, keyPrefix));
+}
+
+/**
+ * The muted line a "Through {platform}" row filed on a sibling adds: "On {sibling}"
+ * (AECI-2344, §14.10). `null` for every other row. One builder, so the card and the
+ * table row word it alike.
+ */
+export function filedOnLabel(sibling: ProductLink | undefined): string | null {
+  if (!sibling) return null;
+  const name = sibling.name;
+  return $localize`:@@products.detail.body.integrations.lane.through.filedOn:On ${name}:NAME:`;
+}
+
+/**
+ * The agreement label a product-page card or table row shows, or `null` for none
+ * (AECI-2021, ruled 2026-11-23). `unverified`, "Listed by AEC Integrations", is the
+ * state of most rows, so the product page leaves it off and shows every other state.
+ * The pair page renders `aec-agreement-badge` directly and keeps all of them.
+ */
+export function visibleAgreement(
+  agreement: AgreementState | null | undefined,
+): Exclude<AgreementState, 'unverified'> | null {
+  return !agreement || agreement === 'unverified' ? null : agreement;
+}
+
+/**
  * The fields a row marks "Under review" (AECI-1238, §11d.7). `ProductIntegrationRow`
- * mounts one `aec-under-review` per entry, so {@link countLaneUnderReview} reads the same
+ * and `ProductIntegrationCard` each mount one `aec-under-review` per entry, so {@link countLaneUnderReview} reads the same
  * list. A collapsed Via row renders its representative edge only.
  */
 export function rowUnderReviewFields(integration: ProductIntegrationItem): readonly string[] {

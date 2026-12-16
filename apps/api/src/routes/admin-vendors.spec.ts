@@ -42,7 +42,7 @@ import {
 } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
-import type { AuthenticatedSession, AuthzVariables } from '../lib/authz';
+import type { AuthenticatedSession, AuthzVariables, SeatGrantCheckDeps } from '../lib/authz';
 import { runDataQualityChecks } from '../lib/data-quality';
 import type { resolveClaimantIdentity } from '../lib/claimant-identity';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -57,6 +57,7 @@ import {
   createAdminVendorsListHandler,
   type FetchAuthEmails,
 } from './admin-vendors';
+import { CLEAN_LOGINS_FOR_TEST, loginsCheckForTest } from '../lib/grantable-account.testing';
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -947,7 +948,13 @@ describe('GET /api/admin/vendors/:id/products', () => {
     // Ownership is EVERY `product_vendors` row (§8.8(1)) — a co-owned product is
     // owned, and dropping it would under-report the payer test.
     await t.db.insert(products).values([
-      { id: u(32), slug: 'acme-bridge', name: 'Bridge', productRole: 'connector' },
+      {
+        id: u(32),
+        slug: 'acme-bridge',
+        name: 'Bridge',
+        productRole: 'connector',
+        connectorKind: 'sync_service',
+      },
       { id: PRODUCT, slug: 'acme-thing', name: 'Acme Thing', productRole: 'application' },
     ]);
     await t.db.insert(productVendors).values([
@@ -968,9 +975,15 @@ describe('GET /api/admin/vendors/:id/products', () => {
     expect(b.data[0]).toMatchObject({
       slug: 'acme-thing',
       product_role: 'application',
+      connector_kind: null,
       is_primary: true,
     });
-    expect(b.data[1]).toMatchObject({ product_role: 'connector', is_primary: false });
+    // AECI-2036: the roster's kind control reads this.
+    expect(b.data[1]).toMatchObject({
+      product_role: 'connector',
+      connector_kind: 'sync_service',
+      is_primary: false,
+    });
   });
 
   it("excludes another vendor's products", async () => {
@@ -1817,9 +1830,14 @@ describe('POST /api/admin/vendors/:id/seats', () => {
     vendorId: string,
     resolve: typeof resolveClaimantIdentity,
     payload: unknown = { email: CLAIMANT_EMAIL },
+    grantCheck: SeatGrantCheckDeps = CLEAN_LOGINS_FOR_TEST,
   ) =>
     send(
-      mount('post', '/api/admin/vendors/:id/seats', createProvisionSeatHandler(t.factory, resolve)),
+      mount(
+        'post',
+        '/api/admin/vendors/:id/seats',
+        createProvisionSeatHandler(t.factory, resolve, grantCheck),
+      ),
       `/api/admin/vendors/${vendorId}/seats`,
       'POST',
       payload,
@@ -1854,6 +1872,81 @@ describe('POST /api/admin/vendors/:id/seats', () => {
     // Owner, so the vendor can add its own colleagues through the shipped invite
     // flow without a second admin action every time (AECI-664 / §11a).
     expect(seat.seatOwner).toBe(true);
+  });
+
+  // AECI-2405: the account must have no sign-in we could not confirm.
+  describe('the sign-in check (AECI-2405)', () => {
+    beforeEach(async () => {
+      await t.db.insert(profiles).values({ id: SEAT_A, role: 'reviewer' });
+    });
+    const reviewer = { id: SEAT_A, role: 'reviewer', vendorId: null, bannedAt: null };
+
+    async function expectNothingGranted() {
+      const [seat] = await t.db.select().from(profiles).where(eq(profiles.id, SEAT_A));
+      expect(seat).toMatchObject({ role: 'reviewer', vendorId: null, seatOwner: false });
+      const [vendor] = await t.db.select().from(vendors).where(eq(vendors.id, VENDOR));
+      expect(vendor!.ownedAt).toBeNull();
+      const actions = (await t.db.select().from(auditLog)).map((a) => a.action);
+      expect(actions).not.toContain('vendor_seat.provisioned');
+      expect(actions).not.toContain('billing_account.created');
+    }
+
+    it('provisions on a clean account', async () => {
+      expect((await provision(VENDOR, linked(reviewer))).status).toBe(201);
+    });
+
+    it('refuses an unproven account with 403 and one refusal row', async () => {
+      const res = await provision(VENDOR, linked(reviewer), undefined, {
+        checkLogins: loginsCheckForTest({
+          verdict: 'unproven',
+          reason: 'unproven_login',
+          logins: [
+            { identityId: 'i-1', provider: 'azure', rules: ['microsoft_domain_unverified'] },
+          ],
+        }),
+        sendAlert: async () => 'skipped',
+      });
+      expect(res.status).toBe(403);
+      const b = await body(res);
+      expect(b.error.code).toBe('ACCOUNT_LOGIN_UNVERIFIED');
+      expect(b.error.details).toEqual({ path: 'admin_provision' });
+      await expectNothingGranted();
+      const refused = (await t.db.select().from(auditLog)).filter(
+        (a) => a.action === 'vendor_seat.grant_refused',
+      );
+      expect(refused).toHaveLength(1);
+      expect(refused[0]).toMatchObject({ actorId: ADMIN, entityId: VENDOR });
+      expect(refused[0]!.metadata).toMatchObject({
+        path: 'admin_provision',
+        target_user_id: SEAT_A,
+      });
+    });
+
+    it('answers 503 when the sign-in methods cannot be read, and writes nothing', async () => {
+      const res = await provision(VENDOR, linked(reviewer), undefined, {
+        checkLogins: loginsCheckForTest({ verdict: 'unavailable', reason: 'not_found' }),
+      });
+      expect(res.status).toBe(503);
+      expect((await body(res)).error.code).toBe('DEPENDENCY_FAILURE');
+      await expectNothingGranted();
+      expect(await t.db.select().from(auditLog)).toEqual([]);
+    });
+  });
+
+  it('refuses an id an operator erased, writing nothing (422, AECI-2356)', async () => {
+    await t.db.insert(auditLog).values({
+      actorType: 'admin',
+      action: 'account.deleted',
+      entityType: 'profile',
+      entityId: SEAT_A,
+      metadata: { source: 'admin', operator_run: true },
+    });
+    const res = await provision(
+      VENDOR,
+      identity({ outcome: 'invited', userId: SEAT_A, email: CLAIMANT_EMAIL } as never),
+    );
+    expect(res.status).toBe(422);
+    expect(await t.db.select().from(profiles).where(eq(profiles.id, SEAT_A))).toEqual([]);
   });
 
   it('grants NO license and never lights the badge — the whole point', async () => {
@@ -2128,7 +2221,11 @@ describe('POST /api/admin/vendors/:id/seats', () => {
       mount(
         'post',
         '/api/admin/vendors/:id/seats',
-        createProvisionSeatHandler(t.factory, resolve as unknown as typeof resolveClaimantIdentity),
+        createProvisionSeatHandler(
+          t.factory,
+          resolve as unknown as typeof resolveClaimantIdentity,
+          CLEAN_LOGINS_FOR_TEST,
+        ),
       ),
       `/api/admin/vendors/${u(999)}/seats`,
       'POST',

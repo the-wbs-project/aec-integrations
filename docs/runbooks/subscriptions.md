@@ -109,7 +109,7 @@ the click. A firing therefore means a bug in the bind, or a version set by hand.
 
 Not an alert. A vendor asks for a refund by email. Ruling: a full refund within 14 days of the first
 charge or of a renewal charge, and none after, except where applicable law provides otherwise
-(Managed plan agreement, "Refunds"; `docs/PRICING_RULES.md` §5).
+(Managed Plan Agreement, "Refunds"; `docs/PRICING_RULES.md` §5).
 
 **A charge we made in error is different.** A double charge, a wrong amount, or a charge after a
 cancellation took effect is always reversed, with no 14-day limit. Refund that payment in full
@@ -166,7 +166,7 @@ month, and the same confirmation goes.
 
 Not an alert. A company gives up its claim, or loses its last seat without a termination: an owner asks us,
 the last seat is removed, or the last account is deleted. Ruling (Chris, 2026-10-28, AECI-1516; the
-Managed plan agreement, "If you give up your claim"): its subscriptions run to the end of the paid term,
+Managed Plan Agreement, "If you give up your claim"): its subscriptions run to the end of the paid term,
 do not renew, and are not refunded. Nothing does this automatically. A seat removal writes nothing
 in billing (`VENDOR_SIGNUP_PROCESS.md` decision 15). Only a termination cancels by itself, and it cancels
 at once ("Vendor suspension and termination"), which a give-up never does.
@@ -217,7 +217,7 @@ rule and the evidence for the vendor, and write the internal reason.
 
 **The clock.** The window of 7 business days starts at the first confirmed send of that stage's notice.
 Business days are Monday to Friday with US federal holidays excluded. The window ends at the end of the
-7th business day in New York, up to an hour late and never early. A failed send leaves the suspension
+7th business day in New York: midnight New York time, never early. A failed send leaves the suspension
 in place with no clock. The page says "not confirmed sent". Choose Re-send notice until it is
 confirmed. A timed-out send counts as not confirmed. Until one send is confirmed, each re-send goes to every address, so an address can get the notice twice. Once the clock runs, a re-send reaches only addresses not yet reached. On staging and preview the delivery rule
 withholds mail to outside addresses, and that counts as confirmed there so the flow can be tested.
@@ -351,6 +351,11 @@ refund, so its Stripe subscription is not cancelled. Suspend it first.
 
 **A `409 VENDOR_SEATS_CHANGED` on Suspend, Stage 2 or Terminate.** A seat, an invite, a product proposal
 or a subscription landed while the request ran. Nothing was saved. Reload the page and try again.
+
+**Terminate declines the vendor's pending review replies (AECI-2231).** The Suspension section shows
+how many. A `422 BAN_REJECT_TOO_MANY` means there are more than 100. Reject some from Review replies,
+then terminate again. A `409 BAN_PENDING_CHANGED` means a reply was decided while the request ran.
+Nothing was saved. Reload and try again.
 
 **A vendor asks to cancel while suspended.** It can reply to the notice, or use "Manage billing in
 Stripe" on its suspended screen. The portal cancels at the end of the period. For a reply, cancel the
@@ -538,7 +543,7 @@ gh secret delete STRIPE_WEBHOOK_SECRET
    sits above the terms box on Stripe's page, the invoice PDF carries the renewal footer, and each
    cancel sends `renewal-cancelled`. A customer linked before AECI-1596 has no footer, and no
    backfill exists, so rehearse with a new vendor. Production had no Stripe customers at that date. Record the run in `STAGE_2_1_REHEARSAL.md` style.
-5. **Get the lawyer read** of the Managed plan agreement, including the tax line. If counsel
+5. **Get the lawyer read** of the Managed Plan Agreement, including the tax line. If counsel
    changes the text, bump the version in both registries and append `1.0` to
    `LEGAL_AGREEMENT_KNOWN_VERSIONS` (`packages/shared/src/api/agreements.ts`).
 6. **Promote to production** as usual. The promote pushes the two `_PRODUCTION` secrets and creates
@@ -550,6 +555,9 @@ gh secret delete STRIPE_WEBHOOK_SECRET
 8. **Flip `STRIPE_CHECKOUT_ENABLED`** to `"true"` in the `production` block of
    `apps/api/wrangler.jsonc`, and update the matching expectation in
    `apps/api/src/stripe-secrets-ci.spec.ts`. Merge, then promote again.
+   **Do not flip it before the first effective date.** The Managed Plan Agreement must be in
+   force first. Until then the page carries its "Draft, not yet in force" banner, and a checkout
+   would record an acceptance of a draft (legal agent, 2026-12-07).
 9. **Move the reconcile liveness date.** In `observability/posthog/project-config.json`, set the
    `stripe-reconcile` entry's `activeFrom` (today the placeholder `2026-11-15T02:00:00Z`) to the
    step 6 promote plus one day, at `02:00:00Z`. It may ride the step 8 change. Delete it once the
@@ -634,7 +642,7 @@ taking back a grant nobody should accept. Since AECI-1615 (2026-11-10, counsel Q
 Use this only when a person with authority for the vendor has signed a deal that names the Managed plan
 agreement by version and date and says that signing accepts it.
 
-1. Have the signed deal open. Check it names the current Managed plan agreement version. The grant form
+1. Have the signed deal open. Check it names the current Managed Plan Agreement version. The grant form
    refuses any other version, because a substituted version needs a new acceptance.
 2. Open the vendor at `/admin/vendors/:id?tab=billing` and choose **Grant subscriptions**.
 3. Fill in the grant as usual: number, source, dates, reference and notes.

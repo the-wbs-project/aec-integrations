@@ -1,0 +1,69 @@
+# AEC Integrations — committed PostHog config matches the live projects (AECI-1958).
+#
+# observability/posthog/ holds every dashboard, insight and alert we run in PostHog.
+# Applying it is a manual step (`apply.sh`, Chris's), so an alert can be committed,
+# reviewed and documented and still not exist. Nothing reported that gap before this job.
+#
+# This job runs `apply.sh --verify` against both projects. It reads and never writes:
+# every write path in apply.sh branches on the mode, and its `api()` helper refuses any
+# non-GET request outside apply mode (scripts/posthog-apply-verify.test.mjs pins both).
+# Applying stays a manual step.
+#
+# Red means one of these, each named in the log with the object:
+#   MISSING    committed, not on the live project. Run apply.sh to create it.
+#   DRIFT      name, description, query, filters, threshold, subscribers or schedule
+#              differ. Fix the JSON, never the UI, then run apply.sh.
+#   DUPLICATE  two live alerts read one insight. Delete one by hand.
+#   ORPHAN     a live "AECi —" alert with no committed entry. Delete it or commit it.
+#   exit 2     no key, or the key lacks a scope. The check did not run, which is not a pass.
+#
+# Triggers are `schedule` + `workflow_dispatch` only. No event text reaches a `run:` block.
+#
+# Daily, because nothing in this plane changes faster than a merge plus a manual apply.
+# Red is the signal. Do not add continue-on-error: a drift check that cannot fail is
+# decoration (same rule as posthog-liveness-sweep.yml).
+
+name: posthog-config-verify
+
+on:
+  schedule:
+    - cron: '35 1 * * *'
+  workflow_dispatch: {}
+
+concurrency:
+  group: posthog-config-verify
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Committed PostHog config is live
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Compare the committed config with both PostHog projects
+        env:
+          # A personal `phx_` key with READ scopes only: project, dashboard, insight and
+          # alert read. Deliberately not POSTHOG_CLI_API_KEY, which carries write scopes
+          # for source maps and markers. A check that can only read cannot write by
+          # mistake, whatever the script does.
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_CONFIG_VERIFY_KEY }}
+        run: ./observability/posthog/apply.sh --verify
+
+      - name: Explain a red run
+        if: failure()
+        run: |
+          {
+            echo "::error::The PostHog config committed in observability/posthog/ does not match a live project, or the check could not run."
+            echo "::error::Read the RESULT block at the end of the previous step. Each line names the project, the object and what differs."
+            echo "::error::MISSING or DRIFT: fix the JSON if it is wrong, then run observability/posthog/apply.sh by hand. This job never applies."
+            echo "::error::DUPLICATE or ORPHAN: delete the extra live alert by hand, or commit it."
+            echo "::error::Exit 2: the POSTHOG_CONFIG_VERIFY_KEY secret is missing or lacks a read scope."
+            echo "::error::Docs: docs/OBSERVABILITY.md 'Scheduled config check'."
+          }

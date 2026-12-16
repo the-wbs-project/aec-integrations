@@ -24,6 +24,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isEntryPoint } from './lib/is-entry-point.mjs';
 
 // A path may sit in backticks, the way this repo usually writes one (`docs/x.md`).
 const DOC_PATH = /(?:^|[\s(;`])((?:docs|observability)\/[A-Za-z0-9_./-]*\.md)/g;
@@ -113,4 +114,4 @@ function main() {
   console.log(`alerts.json: all ${alertsJson.alerts.length} runbook pointers resolve.`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (isEntryPoint(import.meta.url)) main();

@@ -28,7 +28,7 @@ import type {
   FieldOverrideValue,
   ProductFieldCaptions,
 } from '@aeci/shared';
-import { isFacetOverrideField } from '@aeci/shared';
+import { DATA_FLOW_CORRECTION_FIELD, isFacetOverrideField } from '@aeci/shared';
 import { isNewerCorrection, scalarCorrectionHolds } from '@aeci/shared/company-facts-display';
 import { compareText } from '@aeci/shared/text-sort';
 
@@ -36,7 +36,8 @@ import { compareText } from '@aeci/shared/text-sort';
 export interface ProductCaptionInput {
   /** The primary vendor's name. `null` for a product no vendor is linked to. */
   vendorName: string | null;
-  /** Whether the group has anything to caption: a caption under nothing says nothing. */
+  /** Whether the group has anything to caption: a caption under nothing says nothing.
+   *  `hasDescription` is true when `description` OR `summary` is set (AECI-2198). */
   hasDescription: boolean;
   hasUsefulness: boolean;
   hasProfile: boolean;
@@ -62,7 +63,7 @@ function managedCaption(
 /** The four product group captions. */
 export function productGroupCaptions(
   input: ProductCaptionInput,
-): Omit<ProductFieldCaptions, 'corrections'> {
+): Omit<ProductFieldCaptions, 'corrections' | 'data_objects'> {
   const name = input.vendorName;
   if (!name) return { description: null, profile: null, usefulness: null, managed: null };
   return {
@@ -79,6 +80,23 @@ export function productGroupCaptions(
       : null,
     managed: managedCaption(name, input.managedEditedAt, input.managedEndedAt),
   };
+}
+
+/**
+ * The "Data it holds" caption (AECI-2344, `STAGE_1_5_SPEC.md` §14.14): a module's or a
+ * platform's data list, from `products.data_objects_edited_at`. Always `updated`: the
+ * list is a Free-plan field (§14.7), so the vendor can always still edit it. `null`
+ * without a vendor write, without a vendor, or while the page shows no list, because a
+ * caption under nothing says nothing. The Terms of Service sentence "Those fields are
+ * marked on the page as maintained by that vendor" stays true through it.
+ */
+export function dataObjectsCaption(input: {
+  vendorName: string | null;
+  shown: boolean;
+  editedAt: string | null;
+}): FieldCaption | null {
+  if (!input.vendorName || !input.shown || !input.editedAt) return null;
+  return { form: 'updated', vendor_names: [input.vendorName], date: input.editedAt };
 }
 
 /** A vote as the row configs load it. `createdAt` and the name are optional so a
@@ -180,6 +198,47 @@ export function toFieldCorrections(
   return out.sort((a, b) => (a.field < b.field ? -1 : a.field > b.field ? 1 : 0));
 }
 
+/** One live AECi correction of a flow, as the pair read loads it (AECI-2139). */
+export interface FlowCorrectionCaptionRow {
+  retractedAt: string | null;
+  createdAt?: string;
+  sourceUrl?: string;
+  replacementClaimId?: string | null;
+}
+
+/**
+ * The pair card's data flow correction lines (AECI-2139, §4.5.8): one per live AECi
+ * correction on the mechanism's claims. A removal reads "Removed by AEC Integrations on
+ * {date}", a direction correction "Corrected by…". Both name no data type, so the flow
+ * itself still shows nowhere. The date is the correction's `created_at`, a stored UTC
+ * fact, so the line is cache-safe. Ordered by date, then source, for byte-stable HTML.
+ */
+export function flowCorrections(
+  claimsOfRow: ReadonlyArray<{ aeciCorrections?: readonly FlowCorrectionCaptionRow[] }>,
+): FieldCorrection[] {
+  const out: FieldCorrection[] = [];
+  for (const claim of claimsOfRow) {
+    for (const row of claim.aeciCorrections ?? []) {
+      if (row.retractedAt !== null || !row.createdAt) continue;
+      out.push({
+        field: DATA_FLOW_CORRECTION_FIELD,
+        date: row.createdAt,
+        source_url: row.sourceUrl ?? null,
+        cleared: (row.replacementClaimId ?? null) === null,
+      });
+    }
+  }
+  return out.sort(
+    (a, b) =>
+      (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) ||
+      ((a.source_url ?? '') < (b.source_url ?? '')
+        ? -1
+        : (a.source_url ?? '') > (b.source_url ?? '')
+          ? 1
+          : 0),
+  );
+}
+
 /** AECI-1628: the correction removed the value: `null`, or an empty facet. */
 export function correctionCleared(value: FieldOverrideValue | null | undefined): boolean {
   return value === null || value === undefined || (Array.isArray(value) && value.length === 0);
@@ -201,6 +260,8 @@ function correctionStillTrue(
 /** The product columns and facets a vendor PATCH can change, before and after. */
 export interface ProductGroupValues {
   description: string | null;
+  /** AECI-2198. In the description group: a change moves `descriptionEditedAt`. */
+  summary: string | null;
   website: string | null;
   categories: readonly string[];
   usefulness: unknown;
@@ -249,7 +310,8 @@ export function productEditStamps(
     (before.website ?? null) !== (after.website ?? null) ||
     !sameSlugs(before.categories, after.categories);
   return {
-    ...((before.description ?? null) !== (after.description ?? null)
+    ...((before.description ?? null) !== (after.description ?? null) ||
+    (before.summary ?? null) !== (after.summary ?? null)
       ? { descriptionEditedAt: now }
       : {}),
     ...(profileMoved ? { profileEditedAt: now } : {}),
@@ -262,7 +324,11 @@ export function productEditStamps(
 
 /** The stamps a product carries from birth when a vendor write creates it. */
 export function newProductEditStamps(
-  created: Omit<ProductGroupValues, 'website' | 'toolIntegrationsUrl' | 'apiDocsUrl'> & {
+  created: Omit<
+    ProductGroupValues,
+    'summary' | 'website' | 'toolIntegrationsUrl' | 'apiDocsUrl'
+  > & {
+    summary?: string | null;
     website?: string | null;
     toolIntegrationsUrl?: string | null;
     apiDocsUrl?: string | null;
@@ -272,6 +338,7 @@ export function newProductEditStamps(
   return productEditStamps(
     {
       description: null,
+      summary: null,
       website: null,
       categories: [],
       usefulness: null,
@@ -281,7 +348,13 @@ export function newProductEditStamps(
       audiences: [],
       phases: [],
     },
-    { website: null, toolIntegrationsUrl: null, apiDocsUrl: null, ...created },
+    {
+      summary: null,
+      website: null,
+      toolIntegrationsUrl: null,
+      apiDocsUrl: null,
+      ...created,
+    },
     now,
   );
 }

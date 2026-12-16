@@ -7,7 +7,7 @@
 
 ## Context
 
-Counsel's Q5 answer says a complimentary or invoice grant must not start by use. It starts only on an affirmative acceptance: an owner seat ticks the box in the portal, or a person with authority signs a deal that names the agreement by version and date. The Managed plan agreement 1.1 already says so.
+Counsel's Q5 answer says a complimentary or invoice grant must not start by use. It starts only on an affirmative acceptance: an owner seat ticks the box in the portal, or a person with authority signs a deal that names the agreement by version and date. The Managed Plan Agreement 1.1 already says so.
 
 Before AECI-1615 an admin grant wrote live `licenses` rows at once. A subscription is live when `licenses.ended_at IS NULL`, and more than 20 readers use that test. They include plan resolution, the assign route, the lapse, the 45-day notice, the Stripe sync, contests, retraction, data quality and the `vendors.verified` mirror.
 

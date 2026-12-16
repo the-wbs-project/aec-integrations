@@ -71,7 +71,7 @@
  *
  * ── A NEW AGREEMENT VERSION (AECI-1690) ─────────────────────────────────────────
  *
- * The Managed plan agreement's "Changes to this agreement" promises that this notice
+ * The Managed Plan Agreement's "Changes to this agreement" promises that this notice
  * names a new version and its effective date, summarizes every material change, links
  * the archived text of that version, and attaches a copy. When card subscriptions in the
  * term renew, the version that renewal binds (`bindTermsVersion`, the same call the renewal
@@ -182,7 +182,7 @@ export type ExpiryContext = EmailContext;
  *  Since AECI-1406 it carries what `VENDOR_SIGNUP_PROCESS.md` §3 step 8 lists: the
  *  license count, the products, the sources (which decide renew or end, and whether
  *  the list price line shows) and whether
- *  a new Managed plan agreement version applies. */
+ *  a new Managed Plan Agreement version applies. */
 export type SendEntitlementExpiringEmail = (
   c: ExpiryContext,
   opts: {
@@ -201,7 +201,7 @@ export type SendEntitlementExpiringEmail = (
     /** Card licenses in the term that Stripe will charge for again: not flagged
      *  `cancel_at_term_end` (AECI-1596). They decide the renewal amount. */
     renewingLicenseCount: number;
-    /** A license in the term accepted an older Managed plan agreement version. */
+    /** A license in the term accepted an older Managed Plan Agreement version. */
     termsChange: boolean;
     /** The published version this renewal binds, when it moves a renewing license
      *  (AECI-1690). */
@@ -292,7 +292,7 @@ interface ExpiringTerm {
   /** The names of the products the term's licenses are on, one per assigned license,
    *  in `compareText` order. An unassigned license contributes nothing. */
   productNames: string[];
-  /** Whether any license accepted a Managed plan agreement version other than the
+  /** Whether any license accepted a Managed Plan Agreement version other than the
    *  current one. A null `terms_version` (a complimentary or invoice grant, where
    *  nothing was accepted) never counts (decision 9). */
   termsChange: boolean;
@@ -547,7 +547,7 @@ export interface ExpiryNoticeParams {
   adminNotice: EmailOutcome;
   /** How many addresses the vendor half went to: seats plus the billing email, deduped. */
   vendorRecipients: number;
-  /** Whether the notice announced a new Managed plan agreement version (decision 9). */
+  /** Whether the notice announced a new Managed Plan Agreement version (decision 9). */
   termsChange: boolean;
 }
 

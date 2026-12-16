@@ -11,7 +11,12 @@
   // ambient `*.md` text-import module (AECI-237); it isn't imported by anything
   // (it's ambient), so it must be listed explicitly to enter the program for the
   // legal-page spec, which transitively imports the `.md` sources.
-  "include": ["src/**/*.component.spec.ts", "worker-configuration.d.ts", "src/markdown.d.ts"],
+  "include": [
+    "src/**/*.component.spec.ts",
+    "worker-configuration.d.ts",
+    "src/markdown.d.ts",
+    "src/posthog-web-vitals.d.ts"
+  ],
   "angularCompilerOptions": {
     "extendedDiagnostics": {
       "checks": {

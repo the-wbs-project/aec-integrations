@@ -18,6 +18,8 @@ import {
   HttpsUrlSchema,
   OWNER_EDITABLE_MECHANISM_KINDS,
   fieldOverrideFieldsFor,
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
+  DATA_OBJECT_VOCABULARY_SIZE,
   isFacetOverrideField,
   isHttpsUrl,
   parseFieldOverrideValue,
@@ -26,13 +28,69 @@ import {
   type FieldOverrideField,
   type FieldOverrideValue,
   type ProductFacetOverrideField,
+  type ProductTaxonomyFacetOverrideField,
+  type TaxonomyFacetKey,
   type TaxonomyResponse,
 } from '@aeci/shared';
+
+import { compareText } from '@aeci/shared/text-sort';
 
 import { mechanismKindLabel } from '../../search/mechanism-labels';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 import { fieldOverrideLabel } from '../../vendor/components/field-override-labels';
 import { AdminVendorsApi } from './admin-vendors-api';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import { AecButton } from '../../shared/button/button';
+import {
+  CHOICE_INPUT_CLASS,
+  FIELD_ERROR_CLASS,
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
+import { CONSOLE_CAPTION_CLASS, CONSOLE_TABLE } from '../console/console-table';
+import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
+import { queueFocusAfterRemoval } from '../reviews/queue-focus';
+import {
+  VENDOR_ACTIONS_CLASS,
+  VENDOR_FIELD_CLASS,
+  VENDOR_FORM_CLASS,
+} from './vendor-console-classes';
+import {
+  CONSOLE_FAILED_TEXT_CLASS,
+  CONSOLE_LOAD_FAILED_CLASS,
+  CONSOLE_STATUS_LINE_CLASS,
+} from '../console/console-detail';
+
+/**
+ * The class constants the two override sections share (AECI-2112): Field
+ * corrections and Values under review render the same table and form recipe.
+ */
+export const FIELD_OVERRIDE_CLASSES = {
+  t: CONSOLE_TABLE,
+  caption: CONSOLE_CAPTION_CLASS,
+  statusLine: CONSOLE_STATUS_LINE_CLASS,
+  loadFailed: CONSOLE_LOAD_FAILED_CLASS,
+  failedText: CONSOLE_FAILED_TEXT_CLASS,
+  form: VENDOR_FORM_CLASS,
+  field: VENDOR_FIELD_CLASS,
+  label: FIELD_LABEL_CLASS,
+  hint: FIELD_HINT_CLASS,
+  input: FIELD_INPUT_CLASS,
+  error: FIELD_ERROR_CLASS,
+  choice: CHOICE_INPUT_CLASS,
+  failed: QUEUE_FAILED_CLASS,
+  actions: VENDOR_ACTIONS_CLASS,
+  /** A source link in a cell: the cell's second-line type, underlined. */
+  sourceLink:
+    'inline-flex items-center gap-1 rounded-mark break-all text-t-13 font-semibold text-(--text-secondary) underline decoration-(--border-strong) underline-offset-4 hover:text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)',
+} as const;
 
 /** One record the form can correct: the company, a product, or a held integration. */
 export interface CorrectableRecord {
@@ -47,9 +105,17 @@ export interface CorrectableRecord {
   /** A connector-powered integration or a pair: `mechanism_kind` is frozen there
    *  (AECI-1040 ruling 5), so the server refuses it and the picker leaves it out. */
   readonly connectorPowered?: boolean;
-  /** The product's current term slugs per facet, to pre-tick the terms control
-   *  (AECI-1382). Products only. */
+  /** The product's current term slugs per facet, and its data list (AECI-2353), to
+   *  pre-tick the terms control (AECI-1382). Products only. */
   readonly facets?: Readonly<Record<ProductFacetOverrideField, readonly string[]>>;
+  /** AECI-2353: the product may carry a data list (a module or a platform), or still
+   *  stores one a correction may clear. The picker offers the field only then. */
+  readonly dataListOffered?: boolean;
+}
+
+/** The largest term set a field takes: the facet cap, or the whole data vocabulary. */
+function maxTermsFor(field: string): number {
+  return field === DATA_OBJECT_LIST_OVERRIDE_FIELD ? DATA_OBJECT_VOCABULARY_SIZE : MAX_FACET_TERMS;
 }
 
 /** How a field's value is entered. `terms` is a facet's checklist (AECI-1382). */
@@ -65,13 +131,19 @@ type ValueControl =
 /** The largest term set a facet takes: the vendor rule (`termSlugList`). */
 export const MAX_FACET_TERMS = 10;
 
-/** Which `GET /api/taxonomy` list holds a facet's vocabulary. */
-const FACET_VOCABULARY: Readonly<Record<ProductFacetOverrideField, keyof TaxonomyResponse>> = {
+/** Which `GET /api/taxonomy` list holds a facet's vocabulary. The data list's is
+ *  `GET /api/admin/data-objects` (AECI-2353). */
+const FACET_VOCABULARY: Readonly<Record<ProductTaxonomyFacetOverrideField, TaxonomyFacetKey>> = {
   category_slugs: 'categories',
   audience_slugs: 'audiences',
   phase_slugs: 'phases',
   trade_slugs: 'trades',
 };
+
+/** What the dialog shows: the "Correct a field" form, or one lock's lift. */
+type FieldDialog =
+  | { readonly mode: 'correct' }
+  | { readonly mode: 'lift'; readonly lock: AdminFieldOverride; readonly index: number };
 
 /** One row of the terms checklist. */
 interface TermOption {
@@ -93,13 +165,16 @@ interface TermOption {
  * The vendor page is where an operator already acts on a vendor's records (the logo,
  * the retire), so every record the vendor holds is corrected from here.
  *
- * The pattern is the integrations panel's: an explicit second step, an inline form, no
- * browser dialog, pessimistic writes, and one announcement through the page's live
- * region (`announce`). The labels are AECI-1159's.
+ * The pattern is the integrations panel's: an explicit second step, pessimistic writes,
+ * and one announcement through the page's live region (`announce`). The labels are
+ * AECI-1159's. Since AECI-2483 both forms open in the console's shared dialog
+ * (`AdminFormDialog`, `DESIGN.md` "The Detached-Form Rule"), never inline under the
+ * row: one instance at the section root, outside the list, so a reload cannot destroy
+ * it mid-write. The outcome is announced once the dialog has closed.
  */
 @Component({
   selector: 'aec-admin-field-corrections',
-  imports: [DatePipe, NewTabIcon],
+  imports: [AdminDialogBody, AdminFormDialog, AecButton, AecFormSubmit, DatePipe, NewTabIcon],
   templateUrl: './admin-field-corrections.html',
 })
 export class AdminFieldCorrections {
@@ -107,9 +182,12 @@ export class AdminFieldCorrections {
   readonly vendorName = input.required<string>();
   readonly announce = output<string>();
 
+  protected readonly c = FIELD_OVERRIDE_CLASSES;
+
   private readonly api = inject(AdminVendorsApi);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
+  private readonly refocus = injectRefocus();
 
   protected readonly locks = signal<readonly AdminFieldOverride[]>([]);
   protected readonly loading = signal(true);
@@ -117,7 +195,9 @@ export class AdminFieldCorrections {
 
   /** The records the form offers, loaded on first open. */
   protected readonly records = signal<readonly CorrectableRecord[]>([]);
-  protected readonly formOpen = signal(false);
+  /** What the dialog shows. Kept until `(closed)`, so the content does not vanish while
+   *  the dialog closes. */
+  protected readonly dialogFor = signal<FieldDialog | null>(null);
   protected readonly recordKey = signal('');
   protected readonly field = signal('');
   protected readonly value = signal('');
@@ -135,10 +215,15 @@ export class AdminFieldCorrections {
   private readonly taxonomy = signal<TaxonomyResponse | null>(null);
   protected readonly taxonomyFailed = signal(false);
   protected readonly taxonomyReady = computed(() => this.taxonomy() !== null);
+  /** AECI-2353: the data vocabulary, loaded with the facets. */
+  private readonly dataObjects = signal<readonly TermOption[]>([]);
   private taxonomyLoad: Promise<void> | null = null;
 
-  /** The lock whose lift form is open. */
-  protected readonly liftFor = signal<string | null>(null);
+  /** The lock whose lift dialog is open, for the row's highlight. */
+  protected readonly liftFor = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift' ? d.lock.id : null;
+  });
   protected readonly liftReason = signal('');
   protected readonly liftNote = signal('');
   protected readonly liftError = signal<string | null>(null);
@@ -146,7 +231,7 @@ export class AdminFieldCorrections {
   protected readonly reasonMax = ADMIN_REASON_MAX;
   protected readonly mechanismKinds = OWNER_EDITABLE_MECHANISM_KINDS;
 
-  private readonly recordEl = viewChild<ElementRef<HTMLSelectElement>>('recordInput');
+  private readonly dialog = viewChild.required(AdminFormDialog);
   private readonly sourceEl = viewChild<ElementRef<HTMLInputElement>>('sourceInput');
   private readonly reasonEl = viewChild<ElementRef<HTMLTextAreaElement>>('reasonInput');
   private readonly liftReasonEl = viewChild<ElementRef<HTMLTextAreaElement>>('liftReasonInput');
@@ -158,13 +243,15 @@ export class AdminFieldCorrections {
   protected readonly fields = computed<readonly FieldOverrideField[]>(() => {
     const record = this.record();
     return record
-      ? fieldOverrideFieldsFor(record.entityType, { connectorPowered: record.connectorPowered })
+      ? fieldOverrideFieldsFor(record.entityType, {
+          connectorPowered: record.connectorPowered,
+        }).filter((field) => field !== DATA_OBJECT_LIST_OVERRIDE_FIELD || record.dataListOffered)
       : [];
   });
 
   protected readonly control = computed<ValueControl>(() => controlFor(this.field()));
 
-  protected readonly maxTerms = MAX_FACET_TERMS;
+  protected readonly maxTerms = computed(() => maxTermsFor(this.field()));
 
   /**
    * The chosen facet's vocabulary, then any slug the product carries that the
@@ -182,9 +269,31 @@ export class AdminFieldCorrections {
     return [...known, ...extra];
   });
 
+  /** The dialog's title, subtitle and description, by mode. */
+  protected readonly dialogTitle = computed(() =>
+    this.dialogFor()?.mode === 'lift'
+      ? $localize`:@@admin.fieldCorrections.lift.title:Lift this lock?`
+      : $localize`:@@admin.fieldCorrections.form.title:Correct a field`,
+  );
+  protected readonly dialogSubtitle = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift' ? (d.lock.entity_name ?? d.lock.entity_id) : null;
+  });
+  protected readonly dialogSubtitleDetail = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift'
+      ? `${this.fieldLabel(d.lock.field)}: ${this.valueLabel(d.lock)}`
+      : null;
+  });
+  protected readonly dialogDescription = computed(() =>
+    this.dialogFor()?.mode === 'lift'
+      ? $localize`:@@admin.fieldCorrections.lift.description:The vendor can edit the field again. The vendor reads your reason in its portal messages.`
+      : $localize`:@@admin.fieldCorrections.form.description:The correction is locked until you lift it. The vendor is told, with your reason.`,
+  );
+
   protected readonly termCounter = computed(
     () =>
-      $localize`:@@admin.fieldCorrections.terms.counter:${this.terms().size}:COUNT: of ${MAX_FACET_TERMS}:MAX: selected`,
+      $localize`:@@admin.fieldCorrections.terms.counter:${this.terms().size}:COUNT: of ${this.maxTerms()}:MAX: selected`,
   );
 
   constructor() {
@@ -206,21 +315,43 @@ export class AdminFieldCorrections {
     }
   }
 
+  /** "Correct a field". Opens from the click, never from an effect (NG0602), on the
+   *  dialog's title; the records load behind it on first open. */
   protected async openForm(): Promise<void> {
-    this.formOpen.set(true);
-    this.formError.set(null);
-    this.sourceError.set(false);
-    this.reasonError.set(false);
+    this.resetForm();
+    this.dialogFor.set({ mode: 'correct' });
+    this.dialog().open();
     if (this.records().length === 0) await this.loadRecords();
-    afterNextRender(() => this.recordEl()?.nativeElement.focus(), { injector: this.injector });
   }
 
-  protected closeForm(): void {
-    this.formOpen.set(false);
+  /** Cancel. The dialog ignores it while a write is in flight. */
+  protected closeDialog(): void {
+    this.dialog().close();
+  }
+
+  /**
+   * The dialog has closed, so the page's region can speak (AECI-2126). Focus goes back
+   * to the opener through the CDK; when a lift removed that row, to the row that took
+   * its place, or the section intro when none is left (AECI-2112).
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const open = this.dialogFor();
+    this.dialogFor.set(null);
     this.resetForm();
-    afterNextRender(() => this.document.getElementById(this.id('open'))?.focus(), {
-      injector: this.injector,
-    });
+    this.liftError.set(null);
+    if (result.message) this.announce.emit(result.message);
+    if (!open) return;
+    if (open.mode === 'correct') {
+      this.refocus([this.id('open')]);
+      return;
+    }
+    if (result.reload) await this.loadLocks();
+    const next = queueFocusAfterRemoval(open.index, 1, 1, this.locks());
+    this.refocus([
+      this.liftTriggerId(open.lock),
+      next.kind === 'row' ? this.liftTriggerId(next.row) : null,
+      this.id('heading'),
+    ]);
   }
 
   private resetForm(): void {
@@ -278,15 +409,21 @@ export class AdminFieldCorrections {
   /** At the cap, an unticked term cannot be ticked; a ticked one can always be
    *  unticked, so a set promote stored over the cap can be brought back under it. */
   protected termDisabled(slug: string): boolean {
-    return this.pending() || (!this.terms().has(slug) && this.terms().size >= MAX_FACET_TERMS);
+    return this.pending() || (!this.terms().has(slug) && this.terms().size >= this.maxTerms());
   }
 
   /** Loads the vocabulary once. A failure leaves the slugs as labels and says so. */
   protected loadTaxonomy(): Promise<void> {
     if (this.taxonomy()) return Promise.resolve();
-    this.taxonomyLoad ??= this.api
-      .getTaxonomy()
-      .then((t) => {
+    // AECI-2353: the data vocabulary loads with the four facets, so one control and one
+    // retry serve every set-valued field.
+    this.taxonomyLoad ??= Promise.all([this.api.getTaxonomy(), this.api.getDataObjects()])
+      .then(([t, d]) => {
+        this.dataObjects.set(
+          d.data_objects
+            .map(({ slug, name }) => ({ slug, name }))
+            .sort((a, b) => compareText(a.name, b.name)),
+        );
         this.taxonomy.set(t);
         this.taxonomyFailed.set(false);
       })
@@ -298,6 +435,7 @@ export class AdminFieldCorrections {
   }
 
   private vocabularyFor(field: ProductFacetOverrideField): readonly TermOption[] {
+    if (field === DATA_OBJECT_LIST_OVERRIDE_FIELD) return this.dataObjects();
     const t = this.taxonomy();
     return t ? t[FACET_VOCABULARY[field]] : [];
   }
@@ -339,9 +477,9 @@ export class AdminFieldCorrections {
           : this.control() === 'year'
             ? Number(raw)
             : raw;
-    if (this.control() === 'terms' && this.terms().size > MAX_FACET_TERMS) {
+    if (this.control() === 'terms' && this.terms().size > this.maxTerms()) {
       this.formError.set(
-        $localize`:@@admin.fieldCorrections.error.tooManyTerms:Too many terms are ticked. Untick some to get back under ${MAX_FACET_TERMS}:MAX:.`,
+        $localize`:@@admin.fieldCorrections.error.tooManyTerms:Too many terms are ticked. Untick some to get back under ${this.maxTerms()}:MAX:.`,
       );
       return;
     }
@@ -388,35 +526,33 @@ export class AdminFieldCorrections {
           ),
         );
       }
-      this.formOpen.set(false);
-      this.resetForm();
-      this.announce.emit(
+      this.dialog().finish(
         $localize`:@@admin.fieldCorrections.announce.saved:Field corrected and locked. The vendor was told, with your reason.`,
       );
-      afterNextRender(() => this.document.getElementById(this.id('open'))?.focus(), {
-        injector: this.injector,
-      });
     } catch (err) {
       this.formError.set(fieldCorrectionErrorMessage(err));
+      // The disabled submit drops focus: move it to the refusal (AECI-1994).
+      this.focusAfterRender(this.id('form-error'));
     } finally {
       this.pending.set(false);
     }
   }
 
+  private focusAfterRender(id: string): void {
+    afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
+  }
+
+  /** A row's Lift. Opens from the click, never from an effect (NG0602). */
   protected openLift(lock: AdminFieldOverride): void {
-    this.liftFor.set(lock.id);
     this.liftReason.set('');
     this.liftNote.set('');
     this.liftError.set(null);
-    afterNextRender(() => this.liftReasonEl()?.nativeElement.focus(), { injector: this.injector });
-  }
-
-  protected closeLift(lock: AdminFieldOverride): void {
-    this.liftFor.set(null);
-    this.liftError.set(null);
-    afterNextRender(() => this.document.getElementById(this.liftTriggerId(lock))?.focus(), {
-      injector: this.injector,
+    this.dialogFor.set({
+      mode: 'lift',
+      lock,
+      index: this.locks().findIndex((l) => l.id === lock.id),
     });
+    this.dialog().open();
   }
 
   protected onLiftReason(event: Event): void {
@@ -440,17 +576,19 @@ export class AdminFieldCorrections {
     this.liftError.set(null);
     try {
       await this.api.liftFieldOverride(lock.id, this.liftReason().trim(), this.liftNote());
+      // The row is gone: `(closed)` sends focus to the row that took its place.
       this.locks.update((list) => list.filter((l) => l.id !== lock.id));
-      this.liftFor.set(null);
-      this.announce.emit(
+      this.dialog().finish(
         $localize`:@@admin.fieldCorrections.announce.lifted:Lock lifted. The vendor can edit the field again and was told why.`,
       );
-      afterNextRender(() => this.document.getElementById(this.id('heading'))?.focus(), {
-        injector: this.injector,
-      });
     } catch (err) {
-      this.liftError.set(fieldCorrectionErrorMessage(err));
-      if (errorCode(err) === 'FIELD_OVERRIDE_LIFTED') void this.loadLocks();
+      // Lost a race: someone lifted it first. Close, say so and reload the list.
+      if (errorCode(err) === 'FIELD_OVERRIDE_LIFTED') {
+        this.dialog().finish(fieldCorrectionErrorMessage(err), { reload: true });
+      } else {
+        this.liftError.set(fieldCorrectionErrorMessage(err));
+        this.focusAfterRender(this.liftFormId(lock, 'error'));
+      }
     } finally {
       this.pending.set(false);
     }
@@ -547,14 +685,17 @@ export async function fetchAllPages<T>(
 }
 
 /**
- * Every record the vendor holds, for a record picker: the company, its products and the
- * integrations it holds. Shared by "Field corrections" and "Values under review"
- * (AECI-1238). A failed read leaves the company alone, with `failed` set.
+ * The records a picker offers: the company, its products and its integrations. Shared by
+ * "Field corrections" and "Values under review" (AECI-1238). `held` (Field corrections)
+ * lists the integrations the vendor holds. `hideable` (Values under review, AECI-2315)
+ * also lists every live integration touching one of its products, held or not. A
+ * failed read leaves the company alone, with `failed` set.
  */
 export async function loadCorrectableRecords(
   api: AdminVendorsApi,
   vendorId: string,
   vendorName: string,
+  scope: 'held' | 'hideable' = 'held',
 ): Promise<{ records: CorrectableRecord[]; failed: boolean }> {
   const company: CorrectableRecord = {
     key: `vendor:${vendorId}`,
@@ -565,7 +706,7 @@ export async function loadCorrectableRecords(
   try {
     const [products, integrations] = await Promise.all([
       fetchAllPages((query) => api.listProducts(vendorId, query)),
-      fetchAllPages((query) => api.listIntegrations(vendorId, query)),
+      fetchAllPages((query) => api.listIntegrations(vendorId, { ...query, scope })),
     ]);
     return {
       failed: false,
@@ -582,7 +723,10 @@ export async function loadCorrectableRecords(
               audience_slugs: p.audience_slugs,
               phase_slugs: p.phase_slugs,
               trade_slugs: p.trade_slugs,
+              // An API older than AECI-2353 sends neither field: no data list offered.
+              data_object_slugs: p.data_object_slugs ?? [],
             },
+            dataListOffered: !!p.in_product_family || (p.data_object_slugs?.length ?? 0) > 0,
           }),
         ),
         ...integrations.map((row): CorrectableRecord => {

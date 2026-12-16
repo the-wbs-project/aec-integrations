@@ -61,6 +61,11 @@
  */
 
 import {
+  operatorErasedFence,
+  operatorErasedSeatError,
+  wasOperatorErased,
+} from '../lib/profile-provisioning';
+import {
   AdminClaimAuditQuerySchema,
   AdminClaimAuditResponseSchema,
   AdminClaimDetailSchema,
@@ -82,6 +87,7 @@ import {
   type VendorOwnedIntegrations,
   type VendorProductRoles,
 } from '@aeci/shared';
+import type { AuditLogActorType } from '@aeci/shared/audit-log';
 import { licensePlanSnapshot, type EntitlementTier } from '@aeci/shared/entitlements';
 import { and, asc, count, desc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import type { Context } from 'hono';
@@ -109,7 +115,13 @@ import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { type BatchStmt, type BatchTuple } from '../lib/audit';
-import { auditActorType, type AuthzVariables } from '../lib/authz';
+import {
+  assertGrantableAccount,
+  auditActorType,
+  type AuthzVariables,
+  type SeatGrantCheckDeps,
+  type SeatGrantPath,
+} from '../lib/authz';
 import {
   linkClaimAcceptanceStatements,
   loadClaimAcceptanceIds,
@@ -228,7 +240,7 @@ async function parseJsonBody<T>(c: ClaimContext, schema: ZodType<T>): Promise<T>
 function emitClaimModeration(
   c: ClaimContext,
   action: 'approve' | 'reject' | 'note',
-  outcome: 'ok' | 'noop' | 'invalid_state' | 'conflict' | 'unavailable',
+  outcome: 'ok' | 'noop' | 'invalid_state' | 'conflict' | 'unavailable' | 'login_unverified',
 ): void {
   submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.claim.moderation.action', 1, [
     `action:${action}`,
@@ -348,6 +360,7 @@ export function createModerateClaimHandler(
   resolveIdentity: typeof resolveClaimantIdentity = resolveClaimantIdentity,
   sendClaimDecisionEmail: SendClaimDecisionEmail = noopSendClaimEmail,
   syncToLinear: PushRequestResolution = noopPushRequestResolution,
+  grantCheck: SeatGrantCheckDeps = {},
 ): (c: ClaimContext) => Promise<Response> {
   return async (c) => {
     const session = c.get('auth');
@@ -383,12 +396,17 @@ export function createModerateClaimHandler(
     const reason = payload.reason?.trim() ? payload.reason.trim() : null;
 
     return payload.action === 'approve'
-      ? approveClaim(c, db, resolveIdentity, sendClaimDecisionEmail, syncToLinear, {
-          existing,
-          reason,
-          actorId,
-          actorType,
-        })
+      ? json(
+          await approveClaim(
+            c,
+            db,
+            resolveIdentity,
+            sendClaimDecisionEmail,
+            syncToLinear,
+            grantCheck,
+            { existing, reason, actorId, actorType },
+          ),
+        )
       : rejectClaim(c, db, sendClaimDecisionEmail, syncToLinear, {
           existing,
           reason,
@@ -398,21 +416,35 @@ export function createModerateClaimHandler(
   };
 }
 
-interface ApproveArgs {
+export interface ApproveArgs {
   existing: RawAdminVendorRequestRow;
   reason: string | null;
+  /** The approver. The admin on `PATCH /api/admin/claims/:id`. On a claim offer
+   *  (AECI-2428) the admin who made the offer, with `actorType: 'system'`. */
   actorId: string;
-  actorType: ReturnType<typeof auditActorType>;
+  actorType: AuditLogActorType;
+  /** The AECI-2405 sign-in check's `path`. Default `claim_grant`. */
+  grantPath?: SeatGrantPath;
 }
 
-async function approveClaim(
+/**
+ * Approve a claim: the §3 grant batch and its post-commit hooks. Returns the response
+ * body. Every refusal throws an `ApiError` and writes nothing but what that refusal
+ * writes (the AECI-2405 refusal's audit row).
+ *
+ * Exported for the claim offer (AECI-2428, `lib/claim-offers.ts`), which approves on
+ * submit with the offer's creator as the approver. The checks and the batch are the
+ * ones an admin's Approve runs: nothing is skipped.
+ */
+export async function approveClaim(
   c: ClaimContext,
   db: Db,
   resolveIdentity: typeof resolveClaimantIdentity,
   sendClaimDecisionEmail: SendClaimDecisionEmail,
   syncToLinear: PushRequestResolution,
-  { existing, reason, actorId, actorType }: ApproveArgs,
-): Promise<Response> {
+  grantCheck: SeatGrantCheckDeps,
+  { existing, reason, actorId, actorType, grantPath = 'claim_grant' }: ApproveArgs,
+): Promise<ModerateClaimResponse> {
   // A `rejected` claim was never granted, so it can never be a valid re-grant or an
   // idempotent no-op — refuse it up front, BEFORE `resolveIdentity`, whose provision
   // branch would otherwise orphan an auth user we'd immediately 422 on.
@@ -479,6 +511,13 @@ async function approveClaim(
 
   // `resolution` is now `linked | invited`.
   const { userId, email } = resolution;
+  // AECI-2356: a banned account an operator erased keeps its sign-in id where the
+  // auth-user delete did not run. Granting it a seat would bring the person back
+  // unbanned, so refuse before planning. The grant's batch fences it again.
+  if (await wasOperatorErased(db, userId)) {
+    emitClaimModeration(c, 'approve', 'invalid_state');
+    throw operatorErasedSeatError();
+  }
   const identityOutcome = resolution.outcome;
   const profileBefore = resolution.outcome === 'linked' ? resolution.profile : null;
   const seatCreated = profileBefore === null;
@@ -517,7 +556,7 @@ async function approveClaim(
         tier,
       });
       validateResponseInDev(c.env, () => ModerateClaimResponseSchema.parse(body));
-      return json(body);
+      return body;
     }
     emitClaimModeration(c, 'approve', 'invalid_state');
     throw new ApiError(
@@ -526,6 +565,28 @@ async function approveClaim(
       `Claim is ${existing.status}; only open or in-review claims can be granted.`,
     );
   }
+
+  // AECI-2405: the claimant's account must have no sign-in we could not confirm. An
+  // `invited` account (just created, confirmed, no other login) passes for the cost of
+  // one read. A refusal writes only its audit row: the claim stays open.
+  const grantable = await assertGrantableAccount(
+    c,
+    userId,
+    {
+      db,
+      path: grantPath,
+      vendorId: vendor.id,
+      vendorName: vendor.companyName,
+      actor: { id: actorId, type: actorType },
+    },
+    grantCheck,
+  ).catch((error: unknown) => {
+    // One moderation count per attempt, the refusals included.
+    if (error instanceof ApiError) {
+      emitClaimModeration(c, 'approve', error.status === 503 ? 'unavailable' : 'login_unverified');
+    }
+    throw error;
+  });
 
   const [{ workflowId, existingWf }, acceptanceIds] = await Promise.all([
     findClaimWorkflow(db, existing.id),
@@ -558,7 +619,7 @@ async function approveClaim(
     const billingAccountId = billingAccountBefore?.id ?? account.billingAccountId;
 
     const grant = grantSeatStatements(db, {
-      userId,
+      account: grantable,
       vendorId: vendor.id,
       vendorPlan,
       requestId: existing.id,
@@ -630,6 +691,10 @@ async function approveClaim(
     );
 
     const stmts: BatchStmt[] = [
+      // AECI-2356: the commit-time half of the operator-erased refusal above. It fires
+      // only when an erasure lands between that read and this batch. Like every
+      // sentinel it surfaces as the route's race error, and a retry gets the 422.
+      operatorErasedFence(db, userId),
       ...grant.stmts,
       // AECI-1415 (ADR 0042): approval flips ownership to the vendor, in this batch.
       // Guarded on `owned_at IS NULL`, so a second claimant changes nothing here.
@@ -770,7 +835,7 @@ async function approveClaim(
     },
   );
   validateResponseInDev(c.env, () => ModerateClaimResponseSchema.parse(body));
-  return json(body);
+  return body;
 }
 
 interface RejectArgs {

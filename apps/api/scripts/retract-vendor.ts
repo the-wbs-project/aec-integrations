@@ -88,6 +88,7 @@ import {
   BILLING_ACCOUNTS_TABLE_SQL,
   PRODUCT_PROPOSALS_TABLE_SQL,
   CLAIM_THREADS_TABLE_SQL,
+  CLAIM_OWNER_ANSWERS_TABLE_SQL,
   VENDOR_SUSPENSIONS_TABLE_SQL,
   AUDIT_LOG_DDL_SQL,
   ddlHasAuditVendorColumns,
@@ -103,6 +104,7 @@ import {
   vendorRetractFollowUps,
   type RetractCliTarget,
 } from '../src/lib/retract-followups';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 // ─── Args + target resolution ────────────────────────────────────────────────
 
@@ -381,6 +383,9 @@ export async function main(argv: string[]): Promise<number> {
   // AECI-1536: the same for migration 0100's `claim_threads`.
   const claimThreadsTable =
     (runD1<{ name: string }>(target, CLAIM_THREADS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
+  // AECI-2039: the same for migration 0131's `claim_owner_answers`.
+  const claimOwnerAnswersTable =
+    (runD1<{ name: string }>(target, CLAIM_OWNER_ANSWERS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
   // AECI-1623: the same for migration 0102's `vendor_suspensions`.
   const vendorSuspensionsTable =
     (runD1<{ name: string }>(target, VENDOR_SUSPENSIONS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
@@ -495,6 +500,7 @@ export async function main(argv: string[]): Promise<number> {
       now,
       reviewResponsesTable,
       auditVendorColumns,
+      claimOwnerAnswersTable,
     }).join('\n');
     const results = runD1<unknown>(target, statements);
     const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
@@ -526,7 +532,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 // Entrypoint guard — importing this module (e.g. in tests) must not run main().
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err: unknown) => {

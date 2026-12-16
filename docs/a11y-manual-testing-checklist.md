@@ -36,7 +36,7 @@ Run each surface with **(a) keyboard only**, then **(b) VoiceOver**, then **(c) 
 **Keyboard-only (every surface):**
 - [ ] A visible focus indicator is present on every interactive element; focus order matches reading order.
 - [ ] No keyboard trap; `Tab`/`Shift+Tab` reach and leave every control; `Esc` closes overlays/menus and returns focus to the trigger.
-- [ ] "Skip to content" works; landmarks (`header`/`nav`/`main`/`footer`) are reachable.
+- [ ] "Skip to content" works **on a non-home page** (`/products/{slug}`, a `/docs` article): Enter keeps the URL path and moves focus into `main`, with no page load (AECI-1839); landmarks (`header`/`nav`/`main`/`footer`) are reachable.
 - [ ] All actions (links, buttons, filters, form submit, menu) are operable without a pointer.
 
 **Screen reader (VoiceOver + NVDA, every surface):**
@@ -50,7 +50,7 @@ Run each surface with **(a) keyboard only**, then **(b) VoiceOver**, then **(c) 
 - [ ] **Home** — trust band, stats, search entry, and section headings announce; the waitlist welcome banner (if `?ref=waitlist`) is announced and dismissible by keyboard.
 - [ ] **Product detail** — rating/review summary, tabs/sections, and external links announce state + destination.
 - [ ] **Review submission** — every field has a programmatic label; the discrete-choice controls (Aria combobox/listbox standing in for role/select) announce role + value + expanded state; validation errors are associated to their field (`aria-describedby`) and announced on submit; success/error is announced.
-- [ ] **Login** — magic-link / Google buttons have accessible names; error + "check your email" states are announced.
+- [ ] **Login** — Microsoft / LinkedIn / Google buttons and the magic-link form have accessible names; error + "check your email" states are announced.
 - [ ] **Account** — the delete-account confirmation is a proper dialog (focus moved in, `Esc`/close returns focus, action announced).
 - [ ] **Admin queue** — filter toggles expose pressed state (`aria-pressed`); the moderation/ban dialog traps focus correctly and announces outcome; empty/loading/error states announce.
 - [ ] **Vendor portal** — the section row announces as a navigation landmark and the current section as current; the Products item announces as a collapsed disclosure, opens onto a labelled search box that takes focus, and its filtered results announce a count that updates as you type; a zero-match query announces the plain "no products match" line and exposes **no** empty listbox; `Esc` and `Tab` both close it and return focus to the trigger; it is **not** announced as a menu. Then, with a section open, confirm a write elsewhere is announced **once** (never twice, never as an interruption) and that nothing under the pointer moves when a background refresh lands.
@@ -136,13 +136,13 @@ questions the machine pass could not answer.
 
 | # | Surface | Keys | Expected announcement | ✅/❌ |
 |---|---|---|---|---|
-| V1 | `/` | `Tab` once from page top | "Skip to main content, link" — and the link becomes **visible** | ☐ |
-| V2 | `/` | `Return` on it, then `VO+Right` | The cursor should move **into the main content**, not stay in the header. *(H1: `<main>` has no `tabindex="-1"`, so this is the open question.)* | ☐ |
+| V1 | `/products/{slug}` (not `/`: the old link only worked there) | `Tab` once from page top | "Skip to main content, link" — and the link becomes **visible** | ☐ |
+| V2 | `/products/{slug}` | `Return` on it, then `VO+Right` | The URL path does not change and the page does not reload. The cursor moves **into the main content**, not the header. *(H1: `<main>` has had `tabindex="-1"` since AECI-1839, so this confirms the virtual cursor follows.)* | ☐ |
 | V3 | `/` | `VO+U`, choose **Landmarks** | Distinct entries: "Site search" (at desktop widths), "Search the directory" and "Do these two connect?". *(A5, fixed by AECI-830.)* | ☐ |
 | V4 | `/` | `VO+U`, choose **Links** | Three "Source" entries, each naming its figure and publisher, for example "Source for the $27K paid visibility figure, Vendr, opens in a new tab". *(A4, fixed by AECI-830.)* | ☐ |
 | V5 | `/` | Focus the hero search, type `proc` | Does anything announce **how many results** arrived, or only the first option? *(H4.)* | ☐ |
 | V6 | `/` | Submit the mailing-list signup | Is the "thanks" message spoken? *(H2 — the region is inserted already populated.)* | ☐ |
-| V7 | `/auth/login` | Sign in once with Google, return, focus **Continue with Google** | Is "Last used" read after the button name? *(The uppercase "YOUR EMAIL" label of H3 is gone: the label now reads "Email".)* | ☐ |
+| V7 | `/auth/login` | Sign in once with each of Microsoft, LinkedIn and Google, return, focus **Sign in with Microsoft**, **Sign in with LinkedIn** and **Sign in with Google** in turn | Is "Last used" read after the button name? *(The uppercase "YOUR EMAIL" label of H3 is gone: the label now reads "Email".)* | ☐ |
 | V8 | `/auth/login` | Enter an email, submit | **The critical one.** Is "Check your email" announced? Where does the cursor land? *(A1. Fixed by AECI-829: focus should land on the heading.)* | ☐ |
 | V9 | `/products/microsoft-fabric` | `VO+U`, choose **Tables** | Each table is named by its heading ("Direct integrations", "Via …"). *(A7. Fixed by AECI-713, regression-tested by AECI-831.)* | ☐ |
 | V10 | `/products/:slug/review` | `VO+U`, choose **Headings** | Only one heading, the product name. Is the page's purpose discoverable? | ☐ |
@@ -169,6 +169,8 @@ mode where quick-nav keys work, and the mode most users spend most of their time
 | N8 | `/products/:slug/review` | `F` repeatedly, then `Tab` | Does NVDA switch cleanly between browse and forms mode on each control? Are the star ratings usable with arrows? | ☐ |
 | N9 | `/products/:slug/review` | Submit *(local only)* | Is "Review received" spoken? *(A2.)* | ☐ |
 | N10 | `/account` | `Return` on "Delete account", then `Escape` | Focus enters the dialog, `Tab` cycles inside it, `Escape` returns focus to the button. *(Run **locally**.)* | ☐ |
+| N11 | `/products` | Open "Browse" with `↓`, `Return` on a link; then the mobile menu at 390px | NVDA speaks the new page's `h1` and the next `Tab` starts in the content, not at the top of the page. In a persistent section row (the vendor portal, admin) `Return` on a section link keeps focus on that link, now announced as current page. *(AECI-1855.)* | ☐ |
+| N12 | `/products` | Scroll down, `Tab` to a product card, `Return`; then `Alt`+`←` (Back) | The page comes back at the same scroll position. NVDA speaks the card link, not the `h1`, and the next `Tab` moves to the next card without jumping to the top. *(AECI-2009.)* | ☐ |
 
 **Record every ❌ in `docs/ACCESSIBILITY_AUDIT.md` §3 with the tool, the browser and what was actually
 spoken.** An announcement that differs between VoiceOver and NVDA is itself a finding worth writing

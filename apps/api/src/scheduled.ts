@@ -13,7 +13,7 @@
  * carries no job queues; the AECI-1418 ownership-sync and AECI-1620 legal-notice
  * queues are the local ones, and `queue()` routes each by name before the job path).
  * Not every job has a queue:
- * `queueForJob` marks twelve as queue-less by design, each with its reason, and
+ * `queueForJob` marks thirteen as queue-less by design, each with its reason, and
  * those always run inline on every tier. A queue-backed job runs inline only when
  * its binding is absent. That is expected on local `wrangler dev`, where it keeps a
  * `--test-scheduled` tick from being silently dropped, and an error on a deployed
@@ -80,6 +80,7 @@ import {
 } from './lib/attestation-notify-metrics';
 import {
   buildAnalyticsDigest,
+  buildWeeklyDigest,
   collectAnalyticsMetrics,
   dailyWindows,
   digestMethodSeams,
@@ -89,8 +90,16 @@ import {
   unresolvedClientsDetail,
   unresolvedIdentitiesDetail,
   unresolvedNetworkGroupsDetail,
+  unresolvedTopShares,
+  UNRESOLVED_TOP_SHARE_METRIC,
   type AnalyticsMetrics,
 } from './lib/analytics-digest';
+import {
+  collectDigestSummary,
+  isWeeklyDigestDay,
+  WEEKLY_WINDOWS,
+  type DigestSummary,
+} from './lib/digest-summary';
 import { refreshAsnRegistry } from './lib/asn-registry';
 import {
   ADMIN_CRON_JOB,
@@ -104,6 +113,7 @@ import {
   CLAIM_OWNER_FALLBACK_CRON,
   CLAIM_STALE_CRON,
   GSC_INSPECT_CRON,
+  SEARCH_INGEST_CRON,
   INDEXNOW_DRAIN_CRON,
   PROTEST_REMINDER_CRON,
   MODERATION_CRON,
@@ -122,6 +132,8 @@ import {
   VENDOR_CLAIM_NUDGE_CRON,
   VENDOR_SNAPSHOT_CRON,
   WAF_CRON,
+  D1_INSIGHTS_CRON,
+  LINK_CHECK_CRON,
 } from './lib/cron-schedules';
 import { runVendorClaimNudgeSweep } from './lib/vendor-claim-nudge';
 import { isProductionTier } from './lib/notifications/delivery-policy';
@@ -140,6 +152,7 @@ import {
   REQUEST_CONFIRMATION_EXPIRY_SOURCE,
   runRequestConfirmationExpiry,
 } from './lib/request-confirmations';
+import { CLAIM_OFFER_PRUNE_SOURCE, runClaimOfferPrune } from './lib/claim-offers';
 import { runClaimStaleCheck } from './lib/claim-stale-check';
 import { runProtestReplyReminderSweep } from './lib/contest-protest-emails';
 import {
@@ -150,6 +163,13 @@ import {
   type GscInspectChunkResult,
 } from './lib/gsc-inspect-job';
 import { runEntitlementExpirySweep } from './lib/entitlement-expiry';
+import {
+  runGoogleSearchIngest,
+  SEARCH_INGEST_RUN_METRIC,
+  searchIngestFailedKeys,
+  searchIngestHadFailures,
+} from './lib/search-ingest';
+import { bingHeartbeatOutcome, runBingSearchIngest } from './lib/search-ingest-bing';
 import {
   runLicenseUnassignedReminderSweep,
   type UnassignedReminderResult,
@@ -180,6 +200,7 @@ import {
   parseRecipients,
   recordEmailSend,
   sendEmail,
+  type EmailOutcome,
   sendEntitlementExpiringAdminEmail,
   sendEntitlementExpiringEmail,
   sendLicensesGrantedEmail,
@@ -188,7 +209,11 @@ import {
   sendStripeReconcileAlert,
 } from './lib/email';
 import { emitAlgoliaSyncMetrics, type SyncMetricSink } from './lib/algolia-sync-metrics';
-import { queueWillRetry, sendCronFailureAlert } from './lib/cron-failure-alert';
+import {
+  queueWillRetry,
+  scheduledJobRetryDelaySeconds,
+  sendCronFailureAlert,
+} from './lib/cron-failure-alert';
 import { runHomeStats, type HomeStatsResult } from './lib/home-stats';
 import { emitHomeStatsMetrics, jobOutcome } from './lib/home-stats-metrics';
 import { runDebouncedHomeStats } from './lib/home-stats-refresh';
@@ -199,6 +224,7 @@ import {
   recheckFailureCount,
   runMetricsSnapshot,
   runMetricsSnapshotRecheck,
+  snapshotFailureReason,
   summarizeRecheck,
   type MetricsRecheckResult,
   type MetricsSnapshotResult,
@@ -229,6 +255,7 @@ import {
   emitRetentionPruneMetrics,
   resolveRetentionWindows,
   runRetentionPrune,
+  runRetentionPruneWithReplan,
   RETENTION_RUN_METRIC,
   type RetentionMetricSink,
 } from './lib/retention-prune';
@@ -240,12 +267,26 @@ import {
 } from './lib/legal-retention-prune';
 import { runLitigationHoldReminders } from './lib/litigation-hold-reminder';
 import { emitWafEventMetrics, previousHourWindow } from './lib/waf-metrics';
+import {
+  D1_INSIGHTS_REPORT_TOP,
+  D1_READ_BUDGET_ROWS,
+  D1_WEEKLY_GROWTH_LIMIT,
+  evaluateD1Insights,
+  fetchD1Insights,
+  previousWeekWindow,
+  queryForLog,
+} from './lib/d1-insights';
 import { deliverOwnershipSync, isOwnershipSyncQueue } from './lib/ownership-sync';
 import {
   deliverLegalNotice,
   isLegalNoticeQueue,
   type LegalNoticeQueueMessage,
 } from './lib/legal-notice';
+import {
+  deliverLegalFirstEffectiveNotice,
+  isLegalFirstEffectiveMessage,
+  runLegalFirstEffectiveNotice,
+} from './lib/legal-first-effective-notice';
 import {
   runVendorSnapshot,
   snapshotDayFor,
@@ -258,6 +299,7 @@ import {
   classifyDayFor,
   TRAFFIC_CLASSIFY_RUN_METRIC,
 } from './lib/traffic-classification-writer';
+import { buildProductDailyDay, rebuildRecentProductDaily } from './lib/page-view-product-daily';
 import { stripeClientFromEnv } from './lib/stripe';
 import {
   BRAND_ASSET_REMOVAL_RUN_METRIC,
@@ -289,6 +331,24 @@ import {
 } from './lib/stripe-reconcile';
 import { SITEMAP_REBUILD_RUN_METRIC, runSitemapRebuild } from './lib/sitemap-rebuild';
 import { markSitemapDirty } from './lib/sitemap-store';
+import { apiCacheDriftDepsFrom } from './lib/api-cache-drift';
+import {
+  consumePageViewBatch,
+  isPageViewQueue,
+  type IngestMessage,
+  type PageViewQueueMessage,
+} from './lib/page-view-ingest';
+import {
+  isLinkCheckMessage,
+  isLinkCheckQueue,
+  LINK_CHECK_RESULT_METRIC,
+  LINK_CHECK_RUN_METRIC,
+  linkCheckEnabled,
+  processLinkCheckMessage,
+  runLinkCheckEnqueue,
+  type LinkCheckMessage,
+  type LinkOutcomeCounts,
+} from './lib/outbound-links';
 
 /**
  * D1 client for cron/queue jobs (AECI-250). Background jobs have no user latency
@@ -395,6 +455,11 @@ const CLAIM_STALE_DURATION_METRIC = 'aeci.linear.claim_stale.job.duration_ms';
 const PROTEST_REMINDER_JOB_METRIC = 'aeci.contest.protest_reminder.job';
 const PROTEST_REMINDER_DURATION_METRIC = 'aeci.contest.protest_reminder.job.duration_ms';
 const PROTEST_REMINDER_DUE_METRIC = 'aeci.contest.protest_reminder.due';
+
+/** AECI-1870 day-of legal notice. The run heartbeat, emitted on every run
+ *  (`outcome:ok|failed`). A run with nothing to send is `ok`, the normal value. */
+const LEGAL_FIRST_EFFECTIVE_RUN_METRIC = 'aeci.legal_first_effective.run';
+const LEGAL_FIRST_EFFECTIVE_SOURCE = 'legal-first-effective-notice-cron';
 
 /** AECI-1368 claim owner fallback. `…job` is the run heartbeat, emitted on every run
  *  (`outcome:ok|failed`). `…moved` is the claims handed to AECi this run, emitted on
@@ -740,7 +805,7 @@ async function runHomeStatsJob(env: Env, ctx: ExecutionContext): Promise<JobRunR
   const started = Date.now();
   let result: HomeStatsResult;
   try {
-    result = await runHomeStats(db, new Date());
+    result = await runHomeStats(db, new Date(), 'all');
   } catch (error) {
     // `runHomeStats` is per-key best-effort and never throws on a compute/write
     // failure, so reaching here is a pre-compute crash (e.g. a missing DB binding).
@@ -929,6 +994,28 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
   emitMetricsRecheckMetrics(recheckMetrics.sink, recheck, recheckMs);
   recheckMetrics.flush();
   const recheckFailed = recheckFailureCount(recheck);
+  const recheckKeysFailed = recheck.metrics.filter((m) => m.status === 'failed');
+  if (recheckKeysFailed.length > 0) {
+    // One line per failed key, as the primary pass logs its own (AECI-2326).
+    // Before this, a failed re-check key turned the run red with its error
+    // recorded nowhere but the `job_runs` row. Sent only when a key failed, so a
+    // clean night still makes one batched log request.
+    logBatchToPosthog(
+      ctx,
+      env,
+      req,
+      recheckKeysFailed.map(
+        (m): PosthogLogEvent => ({
+          level: 'error',
+          message: `aeci.metrics_snapshot.recheck.metric ${m.metric} status=failed`,
+          source: 'metrics-snapshot-cron',
+          day,
+          metric: m.metric,
+          reason: m.error,
+        }),
+      ),
+    );
+  }
   logToPosthog(ctx, env, req, {
     // A refusal is loud but not a fault: `skipped` means the pass declined to
     // rewrite a permanent record on evidence it could not vouch for, and the
@@ -936,13 +1023,15 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
     level: recheckFailed > 0 ? 'error' : recheck.status === 'skipped' ? 'warn' : 'info',
     message:
       `aeci.metrics_snapshot.recheck status=${recheck.status} ` +
-      `corrected=${recheck.corrections.length} refused=${recheck.refusals.length}`,
+      `corrected=${recheck.corrections.length} refused=${recheck.refusals.length} ` +
+      `failed_keys=${recheckKeysFailed.length}`,
     source: 'metrics-snapshot-cron',
     day,
     recheck_status: recheck.status,
     recheck_corrected: recheck.corrections.length,
     recheck_refused: recheck.refusals.length,
     recheck_uncovered: recheck.uncoveredDays.length,
+    recheck_failed_keys: recheckKeysFailed.length,
     ...(recheck.reason ? { reason: recheck.reason } : {}),
   });
 
@@ -956,6 +1045,10 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
   // A refusal (`status: 'skipped'`) is NOT a failure — it is the guard working —
   // and reaches the operator through the `warn` log and the emitted
   // `recheck.run{outcome:skipped}` count instead.
+  //
+  // A failed run names what failed and why in `reason` (AECI-2326), which the
+  // failure email shows. Without it the email said "failed without a reason".
+  const reason = snapshotFailureReason(result.metrics, recheck);
   return {
     outcome: failed.length === 0 && recheckFailed === 0 ? 'ok' : 'failed',
     detail: {
@@ -966,6 +1059,7 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
       failed: failed.length,
       metrics: result.metrics,
       recheck: summarizeRecheck(recheck),
+      ...(reason ? { reason } : {}),
     },
   };
 }
@@ -1162,6 +1256,11 @@ async function runVendorClaimNudgeJob(env: Env, ctx: ExecutionContext): Promise<
  * `ON CONFLICT DO NOTHING` per `(page_view_id, classifier_version)`, so a queue
  * retry completes a partial run without duplicating a row. `withJobRun` still
  * records the run as `failed` first.
+ *
+ * After classifying, the run rebuilds the per-product daily rollup
+ * (`page_view_product_daily`, AECI-2262, `DATABASE_SCHEMA.md` §9.18): the 32 days
+ * ending the classified day on the nightly run, the one day on a backfill. Each day
+ * is its own idempotent batch, so a retry rebuilds the same days again.
  */
 async function runTrafficClassifyJob(
   env: Env,
@@ -1206,6 +1305,12 @@ async function runTrafficClassifyJob(
   try {
     const { db } = cronDb(env);
     const result = await classifyDay(db, day, now);
+    // AECI-2262: the per-product rollup, built after the classes it stores. The nightly
+    // run rebuilds the last 32 days, a backfill the one day it classified. Before the
+    // next backfill send, so a failure retries this day.
+    const rollup = backfill
+      ? (await buildProductDailyDay(db, day, now), { from: day, through: day, days: 1 })
+      : await rebuildRecentProductDaily(db, result.day, now);
     if (backfill && day < backfill.through && queue) {
       await queue.send({
         job: 'traffic_classify',
@@ -1240,6 +1345,7 @@ async function runTrafficClassifyJob(
         countsByClass: result.countsByClass,
         evidenceIncomplete: result.evidenceIncomplete,
         swarmTruncated: result.swarmTruncated,
+        productDailyRollup: rollup,
         ...(backfill ? { backfill: true as const, through: backfill.through } : {}),
       },
     };
@@ -1533,7 +1639,7 @@ async function runAcceptanceChainJob(
     const result = await runAcceptanceChainExport(db, env.UPLOADS, { now: new Date() });
     // ONE warning per run, however many seqs failed. A DigiCert outage fails the night's
     // file and every backfilled one together; a log per seq would fan out up to ten
-    // concurrent PostHog requests against the Worker's connection limit (CLAUDE.md
+    // concurrent PostHog requests against the Worker's connection limit (AGENTS.md
     // "Release every fetch body… and batch fan-out").
     if (result.tsaFailures.length > 0) {
       logToPosthog(ctx, env, req, {
@@ -1597,6 +1703,10 @@ async function runAcceptanceChainJob(
  *     stops the prune from running: the gate is what protects the data. The gate
  *     is on when the bucket is bound, and in production always, so a production
  *     deploy that lost the binding refuses to prune instead of pruning unarchived.
+ *   - **A lost race replans, never fails** (AECI-1917). Count sentinels abort the batch
+ *     when an overlapping run deleted the planned rows first. The library replans once
+ *     (`runRetentionPruneWithReplan`), and a second loss is `skipped` with
+ *     `reason: concurrent_run`, logged at warn.
  */
 async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
   const req = cronRequest('/cron/retention-prune');
@@ -1629,7 +1739,8 @@ async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<Jo
   const started = Date.now();
   let result: Awaited<ReturnType<typeof runRetentionPrune>>;
   try {
-    result = await runRetentionPrune(db, now, windows, { archiveRequired });
+    // AECI-1917: a plan that loses a race is replanned once; a second loss is `concurrent_run`.
+    result = await runRetentionPruneWithReplan(db, now, windows, { archiveRequired });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     submitCount(ctx, env, req, RETENTION_RUN_METRIC, 1, ['trigger:cron', 'outcome:failed']);
@@ -1644,6 +1755,26 @@ async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<Jo
 
   const durationMs = Date.now() - started;
   emitRetentionPruneMetrics(metricSink(ctx, env, req), result, durationMs);
+
+  if (result.status === 'skipped' && result.reason === 'concurrent_run') {
+    // Another run deleted the planned rows first. Nothing is wrong with the data, so a
+    // warning, not the gate skip's error.
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: 'aeci.retention.skipped reason=concurrent_run',
+      source: 'retention-prune-cron',
+      reason: result.reason,
+    });
+    return {
+      outcome: 'skipped',
+      detail: {
+        job: 'retention-prune',
+        reason: result.reason,
+        tables: result.tables,
+        archive: archiveDetail,
+      },
+    };
+  }
 
   if (result.status === 'skipped') {
     logToPosthog(ctx, env, req, {
@@ -1700,6 +1831,7 @@ async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<Jo
       rowsDeleted: result.rowsDeleted,
       tables: result.tables,
       archive: archiveDetail,
+      ...(result.replanned ? { replanned: true } : {}),
     },
   };
 }
@@ -2000,6 +2132,17 @@ async function runReconcileJob(env: Env, ctx: ExecutionContext): Promise<JobRunR
  *  `RESEND_API_KEY`/recipients logs `outcome:skipped`, and the PostHog metrics are
  *  the delivery backstop. Errors per check are captured, not thrown (the suite is
  *  best-effort), so reaching the catch is a pre-run crash. */
+/** The API's cached `CachedReads` entrypoint, when the runtime exposes the loopback. */
+function cachedReadsLoopback(ctx: ExecutionContext) {
+  return (
+    ctx as {
+      exports?: {
+        CachedReads?: Fetcher & { purgeCache(o: { tags?: string[] }): Promise<unknown> };
+      };
+    }
+  ).exports?.CachedReads;
+}
+
 async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
   const req = cronRequest('/cron/data-quality');
   const started = Date.now();
@@ -2017,8 +2160,15 @@ async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRu
       now: new Date(),
       runDrift,
       unclaimedLogoReader: createUnclaimedLogoReader(env),
-      reviewMirror: createReviewMirrorDriftDeps(env),
+      // AECI-1651: the cron re-sends vendors whose review copy is stale, as `backfill`.
+      reviewMirror: createReviewMirrorDriftDeps(env, (vendorIds) =>
+        enqueueOwnershipSync({ env, ctx, request: req }, vendorIds, 'backfill'),
+      ),
       browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+      // AECI-2259: the API-cache drift sample, through the `CachedReads` loopback.
+      ...(cachedReadsLoopback(ctx)
+        ? { apiCacheDrift: apiCacheDriftDepsFrom(cachedReadsLoopback(ctx)!) }
+        : {}),
     });
   } catch (error) {
     // The suite is itself best-effort, so a throw here is a pre-run crash (e.g. a
@@ -2176,6 +2326,22 @@ function digestClassificationDetail(
   };
 }
 
+/** The 24h column of the digest table, for `job_runs.detail` (AECI-2364). */
+function summary24hDetail(s: DigestSummary): AnalyticsDigestSummary['summary24h'] {
+  return {
+    newProducts: s.counts?.newProducts[1] ?? null,
+    listingRequests: s.counts?.listingRequests[1] ?? null,
+    likelyPeople: s.classes?.likelyPeople.counts[1] ?? null,
+    unclearVisitors: s.classes?.unclear.counts[1] ?? null,
+    googleCrawls: s.counts?.googleCrawls[1] ?? null,
+    newSignUps: s.counts?.newSignUps[1] ?? null,
+    mailingListSignUps: s.counts?.mailingListSignUps[1] ?? null,
+    freePlans: s.counts?.freePlans[1] ?? null,
+    managedPlans: s.counts?.managedPlans[1] ?? null,
+    vendorsEditing: s.counts?.vendorsEditing[1] ?? null,
+  };
+}
+
 function viewsOf(summary: AdminClassificationSummary, cls: AdminTrafficClass): number {
   return summary.counts.find((x) => x.class === cls)?.views ?? 0;
 }
@@ -2210,9 +2376,18 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
       unresolvedIdentities: await readDigestUnresolvedIdentities(db, window),
       // AECI-1647. The same population, grouped by each identity's main network.
       unresolvedNetworkGroups: await readDigestUnresolvedNetworkGroups(db, window),
+      // AECI-2364. The table and the "Needs you" counts the email leads with.
+      // Never throws: a part that fails is null and the email says so.
+      summary: await collectDigestSummary(db, window.dayLabel),
+      siteUrl: env.PUBLIC_SITE_URL,
     };
 
     const digest = buildAnalyticsDigest(metrics, digestOptions);
+    // AECI-2365: the Unresolved-client alert's input, sent before the email so a
+    // paused or failed send cannot lose it. PostHog alerts on it at the same 5%.
+    for (const { list, value } of unresolvedTopShares(metrics, digestOptions)) {
+      submitGauge(ctx, env, req, UNRESOLVED_TOP_SHARE_METRIC, value, [`list:${list}`]);
+    }
     const recipients = parseRecipients(env.SUPPORT_EMAIL);
     const telemetry = { env, executionCtx: ctx, req: { raw: req } };
     const outcome = await sendEmail(
@@ -2238,6 +2413,11 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
       message: `aeci.analytics_digest.email outcome=${outcome} recipients=${recipients.length}: ${digest.subject}`,
       source: 'analytics-digest-cron',
     });
+    // AECI-2532: on Mondays, the weekly digest after the daily. Its outcome rides this
+    // row and never changes the daily's: a weekly that fails leaves the daily `ok`.
+    const weekly = isWeeklyDigestDay(window.dayLabel)
+      ? await sendWeeklyDigest(env, ctx, req, db, window.dayLabel, telemetry)
+      : 'not_due';
     // 1:1 with `ANALYTICS_EMAIL_METRIC` above — no second opinion. On production
     // all three secrets are set, so a `skipped` row there is a real
     // misconfiguration the operator should see as not-ok; on local it is
@@ -2257,6 +2437,7 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
         dayLabel: window.dayLabel,
         email: outcome,
         recipients: recipients.length,
+        weekly,
         // A projection, not the whole `AnalyticsMetrics`: `botActivity` is every
         // crawler active in the day (unbounded) and the rendered digest is large
         // and re-derivable.
@@ -2282,6 +2463,8 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
           unresolvedIdentities: unresolvedIdentitiesDetail(metrics, digestOptions),
           // AECI-1647. Counts only, never a hash or a network.
           unresolvedNetworkGroups: unresolvedNetworkGroupsDetail(metrics, digestOptions),
+          // AECI-2364. The 24h column of the email's table.
+          summary24h: summary24hDetail(digestOptions.summary),
         },
       },
     };
@@ -2300,6 +2483,59 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
         reason: error instanceof Error ? error.message : String(error),
       },
     };
+  }
+}
+
+/**
+ * Build and send the Monday weekly digest (AECI-2532) to `WEEKLY_DIGEST_TO`. Runs
+ * inside the 05:00 analytics job, after the daily, so it needs no cron of its own.
+ * Never throws: a read or build failure is logged and returned as `crashed`.
+ */
+async function sendWeeklyDigest(
+  env: Env,
+  ctx: ExecutionContext,
+  req: Request,
+  db: ReturnType<typeof cronDb>['db'],
+  dayLabel: string,
+  telemetry: Parameters<typeof recordEmailSend>[0],
+): Promise<EmailOutcome | 'crashed'> {
+  try {
+    const digest = buildWeeklyDigest({
+      env: env.ENV ?? 'development',
+      dayLabel,
+      summary: await collectDigestSummary(db, dayLabel, WEEKLY_WINDOWS),
+      siteUrl: env.PUBLIC_SITE_URL,
+    });
+    const recipients = parseRecipients(env.WEEKLY_DIGEST_TO);
+    const outcome = await sendEmail(
+      env,
+      {
+        notification: 'digest-weekly',
+        from: env.EMAIL_FROM ?? '',
+        to: recipients,
+        subject: digest.subject,
+        text: digest.text,
+        html: digest.html,
+      },
+      fetch,
+      console,
+      telemetry,
+    );
+    recordEmailSend(telemetry, outcome, 'digest-weekly');
+    logToPosthog(ctx, env, req, {
+      level: outcome === 'failed' || outcome === 'unknown' ? 'error' : 'info',
+      message: `aeci.weekly_digest.email outcome=${outcome} recipients=${recipients.length}: ${digest.subject}`,
+      source: 'analytics-digest-cron',
+    });
+    return outcome;
+  } catch (error) {
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.weekly_digest.crashed',
+      source: 'analytics-digest-cron',
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return 'crashed';
   }
 }
 
@@ -2635,6 +2871,63 @@ async function runClaimStaleCheckJob(env: Env, ctx: ExecutionContext): Promise<J
 }
 
 /**
+ * Daily day-of legal notice (AECI-1870, `STAGE_1_SPEC.md` §27.4). Everything
+ * load-bearing is in `./lib/legal-first-effective-notice`; this shell supplies the DB and
+ * the PostHog sink. It only queues: the legal notice queue's consumer sends.
+ *
+ * A fan-out that did not finish is a `failed` run, so the failure alert reaches the
+ * operator, and its marker stays unset, so the next 12:00 run queues it again inside the
+ * 7-day window. A run with nothing to send is `ok`.
+ */
+async function runLegalFirstEffectiveNoticeJob(
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/legal-first-effective-notice');
+  try {
+    const { db } = cronDb(env);
+    const result = await runLegalFirstEffectiveNotice({ env, ctx, request: req }, db);
+    const failed = result.moments.filter((m) => m.outcome === 'failed');
+    const outcome = failed.length > 0 ? 'failed' : 'ok';
+    submitCount(ctx, env, req, LEGAL_FIRST_EFFECTIVE_RUN_METRIC, 1, [
+      'trigger:cron',
+      `outcome:${outcome}`,
+    ]);
+    logToPosthog(ctx, env, req, {
+      level: failed.length > 0 ? 'error' : 'info',
+      message: `aeci.legal_first_effective moments=${result.moments.length} failed=${failed.length} stale=${result.stale}`,
+      source: LEGAL_FIRST_EFFECTIVE_SOURCE,
+    });
+    return {
+      outcome,
+      detail: {
+        job: 'legal-first-effective-notice',
+        moments: result.moments,
+        stale: result.stale,
+      },
+    };
+  } catch (error) {
+    submitCount(ctx, env, req, LEGAL_FIRST_EFFECTIVE_RUN_METRIC, 1, [
+      'trigger:cron',
+      'outcome:failed',
+    ]);
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.legal_first_effective.crashed',
+      source: LEGAL_FIRST_EFFECTIVE_SOURCE,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return {
+      outcome: 'failed',
+      detail: {
+        job: 'legal-first-effective-notice',
+        reason: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+}
+
+/**
  * Daily protest reply reminder (AECI-1205 / `STAGE_2_VENDOR_PORTAL_SPEC.md`
  * §11b.12.10). Everything load-bearing is in `./lib/contest-protest-emails`; this
  * shell supplies the DB and the PostHog sink.
@@ -2705,13 +2998,24 @@ async function runRequestConfirmationExpiryJob(
   try {
     const { db } = cronDb(env);
     const result = await runRequestConfirmationExpiry(db);
-    // The summary audit row, forwarded post-commit like every audit row (§26.5).
+    // AECI-2428: the same daily run prunes claim offers that led to no claim, 400 days
+    // after they ended (the privacy policy's period). Its own batch and audit row.
+    const offers = await runClaimOfferPrune(db);
+    // The summary audit rows, forwarded post-commit like every audit row (§26.5).
     if (result.auditEntry) {
       forwardAuditBatch(
         { env, executionCtx: ctx, req: { raw: req } },
         [result.auditEntry],
         [],
         REQUEST_CONFIRMATION_EXPIRY_SOURCE,
+      );
+    }
+    if (offers.auditEntry) {
+      forwardAuditBatch(
+        { env, executionCtx: ctx, req: { raw: req } },
+        [offers.auditEntry],
+        [],
+        CLAIM_OFFER_PRUNE_SOURCE,
       );
     }
     submitCount(ctx, env, req, REQUEST_CONFIRMATION_EXPIRY_JOB_METRIC, 1, [
@@ -2729,7 +3033,7 @@ async function runRequestConfirmationExpiryJob(
     );
     logToPosthog(ctx, env, req, {
       level: 'info',
-      message: `aeci.request_confirmation.expiry deleted=${result.deleted} unconfirmed=${result.unconfirmed} capped=${result.capped}`,
+      message: `aeci.request_confirmation.expiry deleted=${result.deleted} unconfirmed=${result.unconfirmed} capped=${result.capped} offers_pruned=${offers.deleted}`,
       source: REQUEST_CONFIRMATION_EXPIRY_SOURCE,
     });
     return {
@@ -2739,6 +3043,7 @@ async function runRequestConfirmationExpiryJob(
         deleted: result.deleted,
         unconfirmed: result.unconfirmed,
         capped: result.capped,
+        offersPruned: offers.deleted,
       },
     };
   } catch (error) {
@@ -2922,11 +3227,13 @@ async function runAsnRegistryJob(env: Env, ctx: ExecutionContext): Promise<JobRu
     matched: result.matched,
     written: result.written,
     failed_chunks: result.failedChunks,
+    ...(result.reason ? { reason: result.reason } : {}),
   });
 
   // A partial write collapses to `failed`, in step with every other job here:
   // the panel must not show a green tick for a run that dropped rows. The detail
-  // carries `written` so "partial" is still recoverable from the row.
+  // carries `written` so "partial" is still recoverable from the row, and the
+  // first chunk error as `reason`, which the failure email shows (AECI-2536).
   return {
     outcome: result.failedChunks > 0 ? 'failed' : 'ok',
     detail: {
@@ -2937,6 +3244,7 @@ async function runAsnRegistryJob(env: Env, ctx: ExecutionContext): Promise<JobRu
       matched: result.matched,
       written: result.written,
       failedChunks: result.failedChunks,
+      ...(result.failedChunks > 0 && result.reason ? { reason: result.reason } : {}),
     },
   };
 }
@@ -3224,6 +3532,249 @@ async function runWafMetricsJob(env: Env, ctx: ExecutionContext): Promise<JobRun
   };
 }
 
+const LINK_CHECK_PATH = '/cron/link-check';
+const LINK_CHECK_SOURCE = 'link-check-cron';
+
+/** One `aeci.link_check.result` count per outcome that occurred in a chunk. */
+function emitLinkCheckCounts(
+  ctx: ExecutionContext,
+  env: Env,
+  counts: LinkOutcomeCounts,
+  trigger: 'queue' | 'inline',
+): void {
+  const req = cronRequest(LINK_CHECK_PATH);
+  for (const [outcome, n] of Object.entries(counts)) {
+    if (n > 0) {
+      submitCount(ctx, env, req, LINK_CHECK_RESULT_METRIC, n, [
+        `outcome:${outcome}`,
+        `trigger:${trigger}`,
+      ]);
+    }
+  }
+}
+
+/**
+ * The weekly outbound dead-link check (AECI-1060, `STAGE_2_5_SPEC.md` §4). The cron only
+ * reads the public URLs and queues them; the `aeci-link-check-{env}` consumer checks them
+ * (`lib/outbound-links.ts`). With no queue bound (local dev) each chunk runs inline.
+ *
+ * Production only (ruled 2026-12-07): any tier where `LINK_CHECK_ENABLED` is not `"true"`
+ * returns `skipped` before it reads anything. A crash (a D1 read or a send that fails) is
+ * rethrown; the job is queue-less, so next Tuesday is the retry, and the per-URL state
+ * stays as the last run left it.
+ */
+async function runLinkCheckJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
+  const req = cronRequest(LINK_CHECK_PATH);
+  const heartbeat = (outcome: 'ok' | 'skipped' | 'failed'): void =>
+    submitCount(ctx, env, req, LINK_CHECK_RUN_METRIC, 1, ['trigger:cron', `outcome:${outcome}`]);
+  if (!linkCheckEnabled(env)) {
+    heartbeat('skipped');
+    return { outcome: 'skipped', detail: { job: 'link-check', reason: 'disabled' } };
+  }
+  const db = cronDb(env).db;
+  const runId = `link-check-${new Date().toISOString()}`;
+  const queue = env.LINK_CHECK_QUEUE;
+  try {
+    const result = await runLinkCheckEnqueue({
+      db,
+      runId,
+      queue,
+      consumeInline: async (message) => {
+        const counts = await processLinkCheckMessage({ db, message });
+        emitLinkCheckCounts(ctx, env, counts, 'inline');
+      },
+    });
+    heartbeat('ok');
+    logToPosthog(ctx, env, req, {
+      level: 'info',
+      message: `aeci.link_check.enqueued links=${result.links} urls=${result.urls} messages=${result.messages}`,
+      source: LINK_CHECK_SOURCE,
+    });
+    return {
+      outcome: 'ok',
+      detail: { job: 'link-check', runId, ...result, inline: !queue },
+    };
+  } catch (error) {
+    heartbeat('failed');
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.link_check.crashed',
+      source: LINK_CHECK_SOURCE,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+/**
+ * The `aeci-link-check-{env}` consumer (AECI-1060). One message is one chunk of URLs. A
+ * URL that fails is a result. A D1 failure retries the message; after
+ * `LINK_CHECK_MAX_RETRIES` it goes to the dead-letter queue. A body that is not a
+ * link-check message is acked and logged, because a retry cannot fix it.
+ */
+async function consumeLinkCheckBatch(
+  env: Env,
+  ctx: ExecutionContext,
+  messages: readonly Message<unknown>[],
+): Promise<void> {
+  const req = cronRequest(LINK_CHECK_PATH);
+  for (const message of messages) {
+    if (!isLinkCheckMessage(message.body)) {
+      logToPosthog(ctx, env, req, {
+        level: 'warn',
+        message: 'aeci.link_check.bad_message',
+        source: LINK_CHECK_SOURCE,
+      });
+      message.ack();
+      continue;
+    }
+    try {
+      const counts = await processLinkCheckMessage({
+        db: cronDb(env).db,
+        message: message.body,
+      });
+      emitLinkCheckCounts(ctx, env, counts, 'queue');
+      message.ack();
+    } catch (error) {
+      logToPosthog(ctx, env, req, {
+        level: 'error',
+        message: 'aeci.link_check.chunk_failed',
+        source: LINK_CHECK_SOURCE,
+        reason: error instanceof Error ? error.message : String(error),
+        attempts: message.attempts,
+      });
+      message.retry();
+    }
+  }
+}
+
+/** Heartbeat for the weekly D1 query-cost report (AECI-2264). One count per run,
+ *  tagged `outcome:ok|failed|skipped_no_creds`, so its absence on the liveness sweep
+ *  means the job stopped. */
+const D1_INSIGHTS_RUN_METRIC = 'aeci.d1_insights.run';
+/** Read queries over the 5,000-rows-per-run budget this week. 0 on a clean week. */
+const D1_INSIGHTS_OVER_BUDGET_METRIC = 'aeci.d1_insights.over_budget';
+/** Total rows read on the env's database, tagged `week:current|previous`. */
+const D1_INSIGHTS_ROWS_READ_METRIC = 'aeci.d1_insights.rows_read';
+/** This week's rows read over last week's. Not emitted when last week read nothing. */
+const D1_INSIGHTS_GROWTH_METRIC = 'aeci.d1_insights.rows_read_growth';
+const D1_INSIGHTS_SOURCE = 'd1-insights-cron';
+
+/** Read the last seven whole UTC days of D1 query statistics for this env's database
+ *  and report query cost to PostHog (AECI-2264, `docs/OBSERVABILITY.md` "D1 query
+ *  cost"). Report-only and fail-safe like the WAF poll: missing credentials or a
+ *  Cloudflare error log and no-op, never throw. The two alerts read the
+ *  `over_budget` and `rows_read_growth` gauges. */
+async function runD1InsightsJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/d1-insights');
+  // A hand-pushed message carries `trigger: 'manual'` (AECI-2402). The liveness sweep
+  // counts every run, so the tag only tells a forced run from the Monday one.
+  const trigger = `trigger:${message?.trigger ?? 'cron'}`;
+  const creds = {
+    apiToken: env.CF_ANALYTICS_API_TOKEN,
+    accountId: env.CF_ACCOUNT_ID,
+    databaseId: env.D1_INSIGHTS_DATABASE_ID,
+  };
+  if (!creds.apiToken || !creds.accountId || !creds.databaseId) {
+    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, [trigger, 'outcome:skipped_no_creds']);
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: 'aeci.d1_insights.skipped_no_creds',
+      source: D1_INSIGHTS_SOURCE,
+    });
+    return { outcome: 'skipped', detail: { job: 'd1-insights', reason: 'no_creds' } };
+  }
+
+  const window = previousWeekWindow(new Date());
+  const outcome = await fetchD1Insights(fetch, creds, window);
+  if (!outcome.ok) {
+    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, [trigger, 'outcome:failed']);
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.d1_insights.failed',
+      source: D1_INSIGHTS_SOURCE,
+      reason: outcome.message,
+      window_start: window.startIso,
+      window_end: window.endIso,
+    });
+    return { outcome: 'failed', detail: { job: 'd1-insights', reason: outcome.message } };
+  }
+
+  const evaluation = evaluateD1Insights(outcome);
+  const { sink, flush } = batchedMetricSink(ctx, env, req);
+  sink.gauge(D1_INSIGHTS_OVER_BUDGET_METRIC, evaluation.overBudget.length, []);
+  sink.gauge(D1_INSIGHTS_ROWS_READ_METRIC, outcome.rowsReadThisWeek, ['week:current']);
+  sink.gauge(D1_INSIGHTS_ROWS_READ_METRIC, outcome.rowsReadLastWeek, ['week:previous']);
+  if (evaluation.growth !== null) {
+    sink.gauge(D1_INSIGHTS_GROWTH_METRIC, evaluation.growth, []);
+  }
+  sink.count(D1_INSIGHTS_RUN_METRIC, 1, [trigger, 'outcome:ok']);
+  flush();
+
+  // One log line per heavy query: the over-budget reads as warnings, then the top
+  // readers by total rows as info, then the week's summary. One `logBatchToPosthog`
+  // request for all of them: a Worker holds about six connections (AECI-666).
+  const lines: Parameters<typeof logBatchToPosthog>[3] = [];
+  for (const g of evaluation.overBudget) {
+    lines.push({
+      level: 'warn',
+      message: `aeci.d1_insights.over_budget avg_rows_read=${Math.round(g.avgRowsRead)} runs=${g.runs}`,
+      source: D1_INSIGHTS_SOURCE,
+      budget_rows: D1_READ_BUDGET_ROWS,
+      avg_rows_read: Math.round(g.avgRowsRead),
+      runs: g.runs,
+      rows_read: g.rowsRead,
+      duration_ms: Math.round(g.durationMs),
+      query: queryForLog(g.query),
+    });
+  }
+  for (const g of outcome.queries.slice(0, D1_INSIGHTS_REPORT_TOP)) {
+    lines.push({
+      level: 'info',
+      message: `aeci.d1_insights.top_query rows_read=${g.rowsRead} runs=${g.runs}`,
+      source: D1_INSIGHTS_SOURCE,
+      avg_rows_read: Math.round(g.avgRowsRead),
+      runs: g.runs,
+      rows_read: g.rowsRead,
+      rows_written: g.rowsWritten,
+      duration_ms: Math.round(g.durationMs),
+      query: queryForLog(g.query),
+    });
+  }
+  lines.push({
+    level: evaluation.overBudget.length > 0 || evaluation.growthOverLimit ? 'warn' : 'info',
+    message:
+      `aeci.d1_insights.week rows_read=${outcome.rowsReadThisWeek} ` +
+      `previous=${outcome.rowsReadLastWeek} over_budget=${evaluation.overBudget.length}`,
+    source: D1_INSIGHTS_SOURCE,
+    window_start: window.startIso,
+    window_end: window.endIso,
+    rows_read: outcome.rowsReadThisWeek,
+    rows_read_previous: outcome.rowsReadLastWeek,
+    read_queries: outcome.readQueriesThisWeek,
+    growth: evaluation.growth,
+    growth_limit: D1_WEEKLY_GROWTH_LIMIT,
+    over_budget: evaluation.overBudget.length,
+  });
+  logBatchToPosthog(ctx, env, req, lines);
+
+  return {
+    outcome: 'ok',
+    detail: {
+      job: 'd1-insights',
+      window: { startIso: window.startIso, endIso: window.endIso },
+      rowsRead: outcome.rowsReadThisWeek,
+      rowsReadPrevious: outcome.rowsReadLastWeek,
+      overBudget: evaluation.overBudget.length,
+      growth: evaluation.growth,
+    },
+  };
+}
+
 /** Marks a job that has no queue on purpose: it always runs inline (AECI-1423). */
 const QUEUE_LESS = 'queue_less' as const;
 
@@ -3304,7 +3855,8 @@ function queueForJob(
       // it must not have. A run that was skipped, truncated, or died mid-batch is
       // re-attempted tomorrow by the cron, from a re-probed cutoff — never
       // replayed against state it may already have changed. No `RETENTION_QUEUE`
-      // binding exists.
+      // binding exists. A run that overlaps another anyway (a duplicate fire, a
+      // pushed message) is caught by the prune's count sentinels (AECI-1917).
       return QUEUE_LESS;
     case 'entitlement_expiry':
       // Queue-less like `moderation`/`waf`/`analytics` (AECI-613 / §7.1): one
@@ -3361,6 +3913,13 @@ function queueForJob(
       // 3-day window, and the ledger key stops a re-send. No
       // `PROTEST_REMINDER_QUEUE` binding exists.
       return QUEUE_LESS;
+    case 'legal_first_effective_notice':
+      // Queue-less like `protest_reply_reminder`, whose tick runs it (AECI-1870). The job
+      // only reads `legal_versions` and queues the notice on LEGAL_NOTICE_QUEUE, whose
+      // consumer sends, so the cron still only enqueues. A failed fan-out leaves the
+      // marker unset and the next day's run queues it again inside the 7-day window; the
+      // ledger key stops a second email. No queue binding of its own exists.
+      return QUEUE_LESS;
     case 'claim_owner_fallback':
       // Queue-less like `protest_reply_reminder` (AECI-1368): one indexed read, one
       // batch and one fail-open digest. The guarded UPDATE is the fence, so a missed
@@ -3376,7 +3935,166 @@ function queueForJob(
       // Google calls and a consumer invocation is capped at 15 minutes, so each
       // message handles one chunk and re-sends the next one here.
       return env.GSC_INSPECT_QUEUE;
+    case 'search_ingest':
+      // AECI-820: rides the reconcile queue, the `sitemap_rebuild` precedent. The
+      // consumer dispatches on `message.job`, so nothing new is provisioned. A retry
+      // re-pulls and re-upserts, which is safe.
+      return env.RECONCILE_QUEUE;
+    case 'd1_insights':
+      // AECI-2402: rides the reconcile queue, the `sitemap_rebuild` precedent, so an
+      // operator can run the report by hand. Pushing `{"job":"d1_insights"}` onto
+      // `aeci-reconcile-{env}` runs the same code path as the Monday cron, tagged
+      // `trigger:manual`. Nothing new is provisioned. A retry is harmless: the job only
+      // reads, and a Cloudflare refusal logs and returns, so it never throws to retry.
+      return env.RECONCILE_QUEUE;
+    case 'link_check':
+      // Queue-less (AECI-1060): the cron only reads the public URLs and `sendBatch`es
+      // them onto its own `LINK_CHECK_QUEUE`, whose consumer does the checking with that
+      // queue's retries. A retry of the read-and-send would queue the run twice. A
+      // failed week leaves the stored results as they were, and next Tuesday re-runs.
+      return QUEUE_LESS;
   }
+}
+
+/**
+ * The weekly search ingest (AECI-820, AECI-821, `ADMIN_PANEL_SPEC.md` §5.24.10).
+ * Two lanes in one run: Google (`lib/search-ingest.ts`), then Bing
+ * (`lib/search-ingest-bing.ts`).
+ *
+ * The lanes are independent. Neither reads the other's result, each has its own
+ * heartbeat point (`engine:google`, `engine:bing`) and its own outcome in `detail`,
+ * and each runs whatever the other did. Neither throws on an engine failure. A D1
+ * failure is the one throw: the other lane still runs, both heartbeats fire, and
+ * then the first error propagates, so the queue retries. The retry is safe because
+ * every write is an upsert.
+ *
+ * Heartbeat outcomes on `aeci.search_ingest.run`: `ok`, `partial` (at least one
+ * call failed and the rest wrote), `skipped`, and `failed` (the engine refused the
+ * credential, or a D1 write threw). The Bing lane adds `throttled`: every failed
+ * call was a `ThrottleUser` or `ThrottleHost`, which is routine. Google skips with
+ * no `GSC_SA_KEY_JSON` or off a public env. Bing skips with no `BWT_API_KEY`, no
+ * `BWT_SITE_URL`, or a site URL that is not the `www.` site.
+ *
+ * The run's `job_runs` outcome is `failed` when either lane failed, and
+ * `detail.reason` names the lane, so the cron-failure email says which. It is
+ * `skipped` only when both lanes skipped, and `ok` otherwise.
+ */
+async function runSearchIngestJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/search-ingest');
+  const trigger = message?.trigger ?? 'cron';
+  const db = cronDb(env).db;
+  const heartbeat = (engine: 'google' | 'bing', outcome: string) =>
+    submitCount(ctx, env, req, SEARCH_INGEST_RUN_METRIC, 1, [
+      `trigger:${trigger}`,
+      `engine:${engine}`,
+      `outcome:${outcome}`,
+    ]);
+  const crashed = (engine: 'google' | 'bing', error: unknown) => {
+    // A D1 failure. The heartbeat still fires, so the liveness sweep sees the run.
+    heartbeat(engine, 'failed');
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.search_ingest.crashed',
+      source: 'search-ingest-cron',
+      reason: `${engine}: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  };
+  let thrown: unknown;
+
+  // Google lane.
+  let google: Awaited<ReturnType<typeof runGoogleSearchIngest>> | undefined;
+  try {
+    google = await runGoogleSearchIngest({
+      db,
+      serviceAccountJson: env.GSC_SA_KEY_JSON,
+      indexNowKey: env.INDEXNOW_KEY,
+      publicSiteUrl: env.PUBLIC_SITE_URL,
+    });
+  } catch (error) {
+    crashed('google', error);
+    thrown = error;
+  }
+  if (google) {
+    const metricOutcome =
+      google.outcome === 'ok' && searchIngestHadFailures(google) ? 'partial' : google.outcome;
+    heartbeat('google', metricOutcome);
+    if (metricOutcome !== 'ok') {
+      const failedCalls = Object.entries(google.calls)
+        .filter(([, c]) => c.outcome !== 'ok')
+        .map(([name, c]) => `${name}=${c.outcome}`)
+        .join(' ');
+      // A key can fail under a call that succeeded (the catalog URL read), so the
+      // failed keys are named too.
+      const failedKeys = searchIngestFailedKeys(google);
+      logToPosthog(ctx, env, req, {
+        level: metricOutcome === 'failed' ? 'error' : 'warn',
+        message: `aeci.search_ingest.${metricOutcome}`,
+        source: 'search-ingest-cron',
+        reason: [
+          google.reason,
+          failedCalls,
+          failedKeys.length > 0 ? `failed_keys=${failedKeys.join(',')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      });
+    }
+  }
+
+  // Bing lane. Runs whatever the Google lane did.
+  let bing: Awaited<ReturnType<typeof runBingSearchIngest>> | undefined;
+  try {
+    bing = await runBingSearchIngest({
+      db,
+      apiKey: env.BWT_API_KEY,
+      siteUrl: env.BWT_SITE_URL,
+    });
+  } catch (error) {
+    crashed('bing', error);
+    thrown ??= error;
+  }
+  if (bing) {
+    const metricOutcome = bingHeartbeatOutcome(bing);
+    heartbeat('bing', metricOutcome);
+    if (metricOutcome !== 'ok') {
+      // The messages are the transport's own vocabulary. None holds the key.
+      const failedCalls = Object.entries(bing.calls)
+        .filter(([, c]) => c.outcome !== 'ok')
+        .map(([name, c]) => `${name}=${c.message ?? c.outcome}`)
+        .join(' ');
+      logToPosthog(ctx, env, req, {
+        level: metricOutcome === 'failed' ? 'error' : metricOutcome === 'partial' ? 'warn' : 'info',
+        message: `aeci.search_ingest.bing.${metricOutcome}`,
+        source: 'search-ingest-cron',
+        reason: [bing.reason, failedCalls].filter(Boolean).join(' '),
+      });
+    }
+  }
+
+  if (thrown !== undefined || !google || !bing) throw thrown;
+  const failedLanes = [
+    google.outcome === 'failed' ? `google: ${google.reason ?? 'failed'}` : null,
+    bing.outcome === 'failed' ? `bing: ${bing.reason ?? 'failed'}` : null,
+  ].filter((r): r is string => r !== null);
+  const outcome =
+    failedLanes.length > 0
+      ? 'failed'
+      : google.outcome === 'skipped' && bing.outcome === 'skipped'
+        ? 'skipped'
+        : 'ok';
+  return {
+    outcome,
+    detail: {
+      job: 'search-ingest',
+      ...(failedLanes.length > 0 ? { reason: failedLanes.join('; ') } : {}),
+      google,
+      bing,
+    },
+  };
 }
 
 /** Cron path + log identifiers for a job's enqueue-failure log. `sync`/`drift`
@@ -3543,6 +4261,21 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
       source: LEGAL_RETENTION_SOURCE,
     };
   }
+  if (job === 'd1_insights') {
+    // Queue-backed since AECI-2402: a failed send logs here, then runs inline.
+    return {
+      path: '/cron/d1-insights',
+      message: 'aeci.d1_insights.enqueue_failed',
+      source: D1_INSIGHTS_SOURCE,
+    };
+  }
+  if (job === 'search_ingest') {
+    return {
+      path: '/cron/search-ingest',
+      message: 'aeci.search_ingest.enqueue_failed',
+      source: 'search-ingest-cron',
+    };
+  }
   if (job === 'sitemap_rebuild') {
     return {
       path: '/cron/sitemap-rebuild',
@@ -3564,6 +4297,14 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
       path: '/cron/protest-reply-reminder',
       message: 'aeci.contest.protest_reminder.enqueue_failed',
       source: 'protest-reply-reminder-cron',
+    };
+  }
+  if (job === 'legal_first_effective_notice') {
+    // Unreachable for the same reason as `protest_reply_reminder` above: queue-less.
+    return {
+      path: '/cron/legal-first-effective-notice',
+      message: 'aeci.legal_first_effective.enqueue_failed',
+      source: LEGAL_FIRST_EFFECTIVE_SOURCE,
     };
   }
   if (job === 'request_confirmation_expiry') {
@@ -3590,9 +4331,19 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
   };
 }
 
+/** How long `enqueueOrRun` waits before its one retry of a refused `queue.send`
+ *  (AECI-2457). Short, because the cron tick is waiting on it; long enough for a
+ *  queue's "overloaded" back-off signal to clear. */
+export const ENQUEUE_RETRY_BACKOFF_MS = 1_000;
+
+function errorReason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** Run a job, or — preferably — enqueue it. On a deployed tier a queue-backed job's
  *  binding is present, so we `send` a message and return immediately; the `queue`
- *  consumer below does the work (ADR 0013). Every other path runs the job inline,
+ *  consumer below does the work (ADR 0013). A refused send is retried once after
+ *  {@link ENQUEUE_RETRY_BACKOFF_MS} (AECI-2457). Every other path runs the job inline,
  *  so a tick is never silently dropped, and logs which path it took (AECI-1423):
  *  - queue-less by design: an info line, on every tier.
  *  - binding absent on a deployed tier: an error to PostHog, because a binding is missing.
@@ -3607,21 +4358,38 @@ async function enqueueOrRun(env: Env, ctx: ExecutionContext, job: ScheduledJob):
       trigger: 'cron',
       enqueuedAt: new Date().toISOString(),
     };
+    const log = enqueueFailureLog(job);
     try {
       await queue.send(message);
       return;
-    } catch (error) {
-      // `queue.send` can reject (transient queue error / throttling, or a
-      // deleted/missing queue). Don't let it escape as an opaque failed-cron
-      // with no detail — log loudly (as the job impls do) and fall through to
-      // an inline run so the scheduled tick is never silently dropped.
-      const log = enqueueFailureLog(job);
+    } catch (firstError) {
+      // AECI-2457: a refused send is most often Cloudflare's back-off signal
+      // ("Queue is overloaded", 10250). Wait a moment and send once more before
+      // giving up on the queue, because the inline run below has no retries.
       logToPosthog(ctx, env, cronRequest(log.path), {
-        level: 'error',
-        message: log.message,
+        level: 'warn',
+        message: 'aeci.scheduled.enqueue_retry',
         source: log.source,
-        reason: error instanceof Error ? error.message : String(error),
+        job,
+        backoffMs: ENQUEUE_RETRY_BACKOFF_MS,
+        reason: errorReason(firstError),
       });
+      await new Promise((resolve) => setTimeout(resolve, ENQUEUE_RETRY_BACKOFF_MS));
+      try {
+        await queue.send(message);
+        return;
+      } catch (error) {
+        // `queue.send` can reject (transient queue error / throttling, or a
+        // deleted/missing queue). Don't let it escape as an opaque failed-cron
+        // with no detail — log loudly (as the job impls do) and fall through to
+        // an inline run so the scheduled tick is never silently dropped.
+        logToPosthog(ctx, env, cronRequest(log.path), {
+          level: 'error',
+          message: log.message,
+          source: log.source,
+          reason: errorReason(error),
+        });
+      }
     }
   } else if (isDeployedTier(env)) {
     // A queue-backed job with no binding on staging, demo or production: the env's
@@ -3666,6 +4434,8 @@ async function dispatchScheduledJob(
       return runDataQualityJob(env, ctx);
     case 'waf':
       return runWafMetricsJob(env, ctx);
+    case 'd1_insights':
+      return runD1InsightsJob(env, ctx, message);
     case 'attestation_notify':
       return runAttestationNotifyJob(env, ctx);
     case 'analytics':
@@ -3684,6 +4454,8 @@ async function dispatchScheduledJob(
       return runClaimStaleCheckJob(env, ctx);
     case 'protest_reply_reminder':
       return runProtestReplyReminderJob(env, ctx);
+    case 'legal_first_effective_notice':
+      return runLegalFirstEffectiveNoticeJob(env, ctx);
     case 'claim_owner_fallback':
       return runClaimOwnerFallbackJob(env, ctx);
     case 'request_confirmation_expiry':
@@ -3700,6 +4472,8 @@ async function dispatchScheduledJob(
       return runAcceptanceEvidenceRemovalJob(env, ctx, message);
     case 'gsc_inspect':
       return runGscInspectJob(env, ctx, message);
+    case 'search_ingest':
+      return runSearchIngestJob(env, ctx, message);
     case 'sitemap_rebuild':
       return runSitemapRebuildJob(env, ctx);
     case 'plan_snapshot':
@@ -3710,6 +4484,8 @@ async function dispatchScheduledJob(
       return runLegalRetentionPruneJob(env, ctx, message);
     case 'vendor_claim_nudge':
       return runVendorClaimNudgeJob(env, ctx);
+    case 'link_check':
+      return runLinkCheckJob(env, ctx);
   }
 }
 
@@ -3797,6 +4573,12 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
     case WAF_CRON:
       await enqueueOrRun(env, ctx, 'waf');
       return;
+    case D1_INSIGHTS_CRON:
+      await enqueueOrRun(env, ctx, 'd1_insights');
+      return;
+    case LINK_CHECK_CRON:
+      await enqueueOrRun(env, ctx, 'link_check');
+      return;
     case ATTESTATION_NOTIFY_CRON:
       await enqueueOrRun(env, ctx, 'attestation_notify');
       return;
@@ -3817,7 +4599,13 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       await enqueueOrRun(env, ctx, 'claim_stale_check');
       return;
     case PROTEST_REMINDER_CRON:
-      await enqueueOrRun(env, ctx, 'protest_reply_reminder');
+      try {
+        await enqueueOrRun(env, ctx, 'protest_reply_reminder');
+      } finally {
+        // AECI-1870: the same tick runs the day-of legal notice (`lib/cron-schedules.ts`),
+        // even when the reminder throws, so one job's fault never drops the other's run.
+        await enqueueOrRun(env, ctx, 'legal_first_effective_notice');
+      }
       return;
     case VENDOR_SNAPSHOT_CRON:
       await enqueueOrRun(env, ctx, 'vendor_snapshot');
@@ -3845,6 +4633,9 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       return;
     case GSC_INSPECT_CRON:
       await enqueueOrRun(env, ctx, 'gsc_inspect');
+      return;
+    case SEARCH_INGEST_CRON:
+      await enqueueOrRun(env, ctx, 'search_ingest');
       return;
     case CLAIM_OWNER_FALLBACK_CRON:
       await enqueueOrRun(env, ctx, 'claim_owner_fallback');
@@ -3917,7 +4708,11 @@ export function normalizeJobMessage(
  */
 export const queue: ExportedHandlerQueueHandler<
   Env,
-  ScheduledJobMessageInput | OwnershipSyncMessage | LegalNoticeQueueMessage
+  | ScheduledJobMessageInput
+  | OwnershipSyncMessage
+  | LegalNoticeQueueMessage
+  | PageViewQueueMessage
+  | LinkCheckMessage
 > = async (batch, env, ctx) => {
   // AECI-1418: the ownership queue is not a scheduled-job queue. Routed by queue NAME
   // before the job path, so its messages never reach `normalizeJobMessage` and a job
@@ -3929,11 +4724,33 @@ export const queue: ExportedHandlerQueueHandler<
     }
     return;
   }
+  // AECI-2260: the page-view ingest queue, routed by queue NAME the same way. The
+  // consumer acks or retries each message itself and does not throw.
+  if (isPageViewQueue(batch.queue)) {
+    await consumePageViewBatch(
+      env,
+      ctx,
+      batch as unknown as { messages: readonly IngestMessage[] },
+      getDb,
+    );
+    return;
+  }
+  // AECI-1060: the outbound link check, routed by queue NAME the same way. The
+  // consumer acks or retries each message itself and does not throw.
+  if (isLinkCheckQueue(batch.queue)) {
+    await consumeLinkCheckBatch(env, ctx, batch.messages);
+    return;
+  }
   // AECI-1620: the legal change notice, routed by queue NAME the same way.
   // `deliverLegalNotice` acks or retries each message itself and does not throw.
   if (isLegalNoticeQueue(batch.queue)) {
     for (const message of batch.messages) {
-      await deliverLegalNotice(env, ctx, message);
+      // AECI-1870: the day-of notice rides the same queue under its own `kind`.
+      if (isLegalFirstEffectiveMessage(message.body)) {
+        await deliverLegalFirstEffectiveNotice(env, ctx, message);
+      } else {
+        await deliverLegalNotice(env, ctx, message);
+      }
     }
     return;
   }
@@ -3952,7 +4769,8 @@ export const queue: ExportedHandlerQueueHandler<
         `queue: scheduled job "${job}" (trigger=${trigger}) threw on ${batch.queue} (retrying):`,
         error instanceof Error ? error.message : String(error),
       );
-      message.retry();
+      // AECI-2391: spaced, not immediate, so the retries outlast a short D1 blip.
+      message.retry({ delaySeconds: scheduledJobRetryDelaySeconds(message.attempts) });
     }
   }
 };

@@ -27,8 +27,8 @@ const CREDS = { appId: 'APP123', apiKey: 'admin-key' };
 
 describe('algolia reindex — record builders', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
     seedCatalog(h.raw);
   });
   afterEach(() => h.dispose());
@@ -73,6 +73,24 @@ describe('algolia reindex — record builders', () => {
     const records = await buildProductRecords(h.db);
     expect(records.find((r) => r.slug === 'revit')!.product_role).toBe('connector');
     expect(records.find((r) => r.slug === 'autocad')!.product_role).toBe('application');
+  });
+
+  // AECI-1662 — the "Connector type" facet. A past defect: a field this builder
+  // forgot was silently reset by every full reindex. So the key is always present,
+  // and it reads through `connectorKindFor`, as `toAlgoliaProduct` does.
+  it('emits connector_kind, NULL on an application holding a stale kind', async () => {
+    h.raw
+      .prepare(
+        "UPDATE products SET product_role = 'connector', connector_kind = 'sync_service' WHERE slug = 'revit'",
+      )
+      .run();
+    h.raw
+      .prepare("UPDATE products SET connector_kind = 'sync_service' WHERE slug = 'autocad'")
+      .run();
+    const records = await buildProductRecords(h.db);
+    expect(records.find((r) => r.slug === 'revit')!.connector_kind).toBe('sync_service');
+    const autocad = records.find((r) => r.slug === 'autocad')!;
+    expect(autocad).toHaveProperty('connector_kind', null);
   });
 
   it('builds trades + flattened, deduped trade_aliases (AECI-545)', async () => {
@@ -186,6 +204,30 @@ describe('algolia reindex — record builders', () => {
     });
   });
 
+  // AECI-1939: source is the sender on every one-way record. The seed stores
+  // int-1 as Revit (source) to AutoCAD (target); only `b_to_a` flips them.
+  it.each([
+    ['a_to_b', 'one-way', 'revit', 'autocad'],
+    ['b_to_a', 'one-way', 'autocad', 'revit'],
+    ['both', 'bidirectional', 'revit', 'autocad'],
+    [null, null, 'revit', 'autocad'],
+  ] as const)(
+    'orients a stored %s integrations row so source is the sender',
+    async (stored, presented, sourceSlug, targetSlug) => {
+      h.raw.prepare("UPDATE integrations SET direction = ? WHERE id = 'int-1'").run(stored);
+      const [record] = await buildIntegrationRecords(h.db);
+      const nameOf = { revit: 'Revit', autocad: 'AutoCAD' };
+      expect(record).toMatchObject({
+        objectID: 'int-1',
+        direction: presented,
+        source_product_slug: sourceSlug,
+        source_product_name: nameOf[sourceSlug],
+        target_product_slug: targetSlug,
+        target_product_name: nameOf[targetSlug],
+      });
+    },
+  );
+
   it('excludes non-promoted entities (membership rule)', async () => {
     h.raw
       .prepare(
@@ -244,8 +286,8 @@ describe('algolia reindex — record builders', () => {
 
 describe('reindexEnv', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
     seedCatalog(h.raw);
   });
   afterEach(() => h.dispose());

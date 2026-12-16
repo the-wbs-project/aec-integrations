@@ -13,10 +13,6 @@
  * Fixtures. `phase2` rows come from `apps/api/seed/phase2-fixtures.sql` and
  * `auth` rows from `apps/api/seed/auth-fixtures.sql`. `dev:bound` seeds both
  * into the local D1. A signed-in persona always needs its `auth` profile row too.
- *
- * Redesign. `underRedesign` marks the pages `docs/design/mockups/redesign-2026-11/PLAN.md`
- * (AECI-1571) is rebuilding: the product page and the pair page. A check that
- * fails there may be waiting on the redesign rather than a fix.
  */
 import type { SessionPersona } from '../e2e/auth-session';
 
@@ -34,7 +30,6 @@ export interface A11ySurface {
   readonly route: string;
   readonly fixture: Fixture;
   readonly persona: Persona;
-  readonly underRedesign: boolean;
   /** The 404 surface answers 404 on purpose. Every other surface answers 200. */
   readonly expectStatus: 200 | 404;
   readonly sources: readonly SurfaceSource[];
@@ -75,7 +70,7 @@ export function personaCredentials(persona: Persona): SessionPersona | null {
   }
 }
 
-const PUBLIC = { persona: 'anonymous', underRedesign: false, expectStatus: 200 } as const;
+const PUBLIC = { persona: 'anonymous', expectStatus: 200 } as const;
 const PHASE2_ONLY: readonly SurfaceSource[] = ['phase2-a11y'];
 const CHECKLIST_ONLY: readonly SurfaceSource[] = ['manual-checklist-1'];
 
@@ -88,7 +83,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     name: 'Product detail',
     route: `/products/${FIXTURE.productSlug}`,
     fixture: 'phase2',
-    underRedesign: true,
     sources: ['manual-checklist-1', 'phase2-a11y'],
   },
   {
@@ -97,7 +91,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     route: `/products/${FIXTURE.productSlug}/review`,
     fixture: 'phase2',
     persona: 'reviewer',
-    underRedesign: false,
     expectStatus: 200,
     sources: CHECKLIST_ONLY,
   },
@@ -115,7 +108,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     route: '/account',
     fixture: 'auth',
     persona: 'reviewer',
-    underRedesign: false,
     expectStatus: 200,
     sources: CHECKLIST_ONLY,
   },
@@ -125,7 +117,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     route: '/admin/reviews',
     fixture: 'auth',
     persona: 'admin',
-    underRedesign: false,
     expectStatus: 200,
     sources: CHECKLIST_ONLY,
   },
@@ -135,7 +126,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     route: '/admin/requests',
     fixture: 'auth',
     persona: 'admin',
-    underRedesign: false,
     expectStatus: 200,
     sources: CHECKLIST_ONLY,
   },
@@ -145,7 +135,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     route: `/vendor/${FIXTURE.vendorSlug}/products`,
     fixture: 'phase2',
     persona: 'vendor',
-    underRedesign: false,
     expectStatus: 200,
     sources: CHECKLIST_ONLY,
   },
@@ -157,7 +146,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     route: `/vendor/${FIXTURE.vendorSlug}/products/${FIXTURE.productSlug}/integrations`,
     fixture: 'phase2',
     persona: 'vendor',
-    underRedesign: false,
     expectStatus: 200,
     sources: CHECKLIST_ONLY,
   },
@@ -209,7 +197,6 @@ const SURFACE_LIST: readonly A11ySurface[] = [
     name: 'Product pair',
     route: `/products/${FIXTURE.productSlug}/integrations/${FIXTURE.otherProductSlug}`,
     fixture: 'phase2',
-    underRedesign: true,
     sources: PHASE2_ONLY,
   },
   {

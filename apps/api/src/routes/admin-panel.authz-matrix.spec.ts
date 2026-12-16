@@ -20,7 +20,8 @@
  * `GET /api/admin/vendors/:id/acceptances`, by AECI-1372 with
  * `GET /api/admin/vendors/:id/billing`, by AECI-1373 with
  * `GET /api/admin/license-release-requests`, by AECI-653 with
- * `GET /api/admin/audit`, and by AECI-1638 with `GET /api/admin/litigation-holds`.
+ * `GET /api/admin/audit`, by AECI-1638 with `GET /api/admin/litigation-holds`, and by
+ * AECI-818 with the two `/api/admin/seo` reads.
  * Every read endpoint the epic adds belongs in {@link ROUTES} — that is the point
  * of the file.
  *
@@ -46,6 +47,7 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import { createAdminAudienceHandler } from './admin-audience';
 import { createAdminAuditLogHandler } from './admin-audit';
+import { createAdminListDataObjectsHandler } from './admin-data-objects';
 import { createAdminCatalogCoverageHandler } from './admin-catalog';
 import { createAdminClaimAuditHandler, createAdminClaimDetailHandler } from './admin-claims';
 import { createAdminContestsListHandler } from './admin-contests';
@@ -83,7 +85,13 @@ import {
 import { createAdminVendorAcceptancesHandler } from './admin-vendor-acceptances';
 import { createAdminVendorBillingHandler } from './admin-vendors-billing';
 import { createAdminLicenseReleaseRequestsListHandler } from './admin-license-release-requests';
+import { createAdminMoveRequestsListHandler } from './admin-integration-move';
 import { createAdminLitigationHoldsHandler } from './admin-litigation-holds';
+import {
+  createAdminSeoFunnelHandler,
+  createAdminSeoQueueHandler,
+  createAdminSeoTrendHandler,
+} from './admin-seo';
 
 const SUPABASE_URL = 'https://test-project.supabase.co';
 const ENV = { ENV: 'staging', SUPABASE_URL } as Env;
@@ -112,6 +120,8 @@ const NOW = new Date('2026-08-11T05:00:00.000Z');
  *  caller were an admin — so a 401/403 can only come from the gate. */
 const ROUTES = [
   { name: 'GET /api/admin/overview', url: '/api/admin/overview' },
+  // AECI-2353: the data vocabulary for the data list correction.
+  { name: 'GET /api/admin/data-objects', url: '/api/admin/data-objects' },
   {
     name: 'GET /api/admin/metrics/timeseries',
     url: '/api/admin/metrics/timeseries?metric=traffic.page_views_human&from=2026-08-10&to=2026-08-10',
@@ -160,6 +170,10 @@ const ROUTES = [
     name: 'GET /api/admin/license-release-requests',
     url: '/api/admin/license-release-requests',
   },
+  // AECI-2452 — the move request queue. The move's status check 404s on an unknown
+  // row, which this 200-for-an-admin matrix cannot address. It sits behind the same
+  // `requireAdmin` in `index.ts`.
+  { name: 'GET /api/admin/move-requests', url: '/api/admin/move-requests' },
   // AECI-692 — the §5.8 user surface. Two reads; ban/reinstate is not here at
   // all, it reuses `PATCH /api/admin/reviewers/:id` unchanged, so this file
   // stays `get()`-shaped. The detail 404s on an unknown id and this matrix
@@ -227,6 +241,11 @@ const ROUTES = [
   // AECI-1638 — the §5.22b litigation holds. ONE read; place and release are covered by
   // `admin-litigation-holds.registration.spec.ts` with the rest of their write semantics.
   { name: 'GET /api/admin/litigation-holds', url: '/api/admin/litigation-holds' },
+  // AECI-818 — the §5.24 search console, Panels 1 and 2. Two reads.
+  { name: 'GET /api/admin/seo/queue', url: '/api/admin/seo/queue' },
+  { name: 'GET /api/admin/seo/trend', url: '/api/admin/seo/trend' },
+  // AECI-823 — Panel 3, the funnel. One read.
+  { name: 'GET /api/admin/seo/funnel', url: '/api/admin/seo/funnel' },
 ] as const;
 
 let jwks: TestJwks;
@@ -338,6 +357,11 @@ function makeApp() {
     requireAdmin(guard),
     createAdminLicenseReleaseRequestsListHandler(t.factory),
   );
+  app.get(
+    '/api/admin/move-requests',
+    requireAdmin(guard),
+    createAdminMoveRequestsListHandler(t.factory),
+  );
   // AECI-692. Same reasoning as `noEmails`: the record seam's default would
   // reach GoTrue, and `available: true` with an empty map is the "seam up, no
   // account" branch — the cheapest one that still 200s.
@@ -409,6 +433,11 @@ function makeApp() {
   // AECI-653. The global audit read takes the email seam second, like the claim
   // audit above, so it gets `noEmails` for the same reason.
   app.get('/api/admin/audit', requireAdmin(guard), createAdminAuditLogHandler(t.factory, noEmails));
+  app.get(
+    '/api/admin/data-objects',
+    requireAdmin(guard),
+    createAdminListDataObjectsHandler(t.factory),
+  );
   app.get('/api/admin/reindex', requireAdmin(guard), createAdminReindexListHandler(t.factory));
   app.get(
     '/api/admin/reindex/submissions',
@@ -437,6 +466,21 @@ function makeApp() {
     '/api/admin/litigation-holds',
     requireAdmin(guard),
     createAdminLitigationHoldsHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/seo/queue',
+    requireAdmin(guard),
+    createAdminSeoQueueHandler(t.factory, () => clock.now()),
+  );
+  app.get(
+    '/api/admin/seo/trend',
+    requireAdmin(guard),
+    createAdminSeoTrendHandler(t.factory, () => clock.now()),
+  );
+  app.get(
+    '/api/admin/seo/funnel',
+    requireAdmin(guard),
+    createAdminSeoFunnelHandler(t.factory, () => clock.now()),
   );
   return app;
 }

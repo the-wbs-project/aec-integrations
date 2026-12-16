@@ -25,7 +25,29 @@ import {
 } from '@aeci/shared';
 
 import { AecSelect, type AecSelectOption } from '../../shared/aec-select/aec-select';
+import { AecButton } from '../../shared/button/button';
+import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
+import {
+  CHOICE_INPUT_CLASS,
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import {
+  CONSOLE_CAPTION_CLASS,
+  CONSOLE_PANEL_CLASS,
+  CONSOLE_TABLE,
+} from '../console/console-table';
+import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import { AdminDmcaApi } from './admin-dmca-api';
+import { AdminRecordPicker, type AdminRecordOption } from '../console/record-picker';
+import { isReplayedEvent } from '../../core/event-replay';
+import {
+  CONSOLE_FAILED_TEXT_CLASS,
+  CONSOLE_LOAD_FAILED_CLASS,
+  CONSOLE_STATUS_LINE_CLASS,
+  CONSOLE_TEXT_LINK_CLASS,
+} from '../console/console-detail';
 
 /** The form's values. Dates are `YYYY-MM-DD` (UTC), and `''` means empty. */
 export interface DmcaDraft {
@@ -67,6 +89,15 @@ export function emptyDraft(kind: DmcaNoticeKind = 'notice', today = ''): DmcaDra
     restore_outcome_on: '',
     closed_on: '',
     notes: '',
+  };
+}
+
+/** A saved account as the picker shows it. A blank name reads "Unnamed account". */
+function accountOption(id: string, name: string | null): AdminRecordOption {
+  return {
+    id,
+    name: name?.trim() || $localize`:@@admin.dmca.form.unnamedAccount:Unnamed account`,
+    detail: null,
   };
 }
 
@@ -216,7 +247,11 @@ export function groupNotices(notices: readonly DmcaNotice[]): DmcaGroup[] {
 export function clockLabel(clock: DmcaRestoreClock, opens: string, due: string): string {
   switch (clock.state) {
     case 'awaiting_forward':
-      return $localize`:@@admin.dmca.clock.awaitingForward:Waiting to be forwarded to the complainant`;
+      // Past business day 14 the chip states the missed deadline (AECI-2226). The state
+      // stays `awaiting_forward`, because forwarding is the step that was missed.
+      return clock.past_deadline
+        ? $localize`:@@admin.dmca.clock.notForwardedOverdue:Not forwarded. Restore was due by ${due}:DATE:`
+        : $localize`:@@admin.dmca.clock.awaitingForward:Waiting to be forwarded to the complainant`;
     case 'waiting':
       return $localize`:@@admin.dmca.clock.waiting:Restore window opens ${opens}:DATE:`;
     case 'restore_window_open':
@@ -231,6 +266,65 @@ export function clockLabel(clock: DmcaRestoreClock, opens: string, due: string):
       return $localize`:@@admin.dmca.clock.notRestored:Not restored`;
   }
 }
+
+/**
+ * The console status each restore clock reads as (AECI-2128). Exhaustive, so a new clock
+ * state is a compile error. The chip's words carry the state; the tone never does. An
+ * unforwarded counter-notice past business day 14 reads as overdue (AECI-2226).
+ */
+export function clockStatusKey(clock: DmcaRestoreClock): AdminStatusKey {
+  switch (clock.state) {
+    case 'awaiting_forward':
+      return clock.past_deadline ? 'overdue' : 'waitingToForward';
+    case 'waiting':
+      return 'restoreWindowOpens';
+    case 'restore_window_open':
+      return 'restoreBy';
+    case 'overdue':
+      return 'overdue';
+    case 'court_action':
+      return 'courtActionReported';
+    case 'restored':
+      return 'restored';
+    case 'not_restored':
+      return 'notRestored';
+  }
+}
+
+/**
+ * The page's looks beyond the console recipe (AECI-2128, mock-up 14). The table, panel
+ * and label are the console's own; the fields are the shared field recipe.
+ */
+export const DMCA_CLASSES = {
+  caption: CONSOLE_CAPTION_CLASS,
+  panel: CONSOLE_PANEL_CLASS,
+  /** A count's value under its Label-role term. */
+  factValue: 'mt-1 text-t-16 font-semibold tabular-nums text-(--text-primary)',
+  /** The log form: a console panel, fields 24px apart. */
+  form: `${CONSOLE_PANEL_CLASS} grid gap-6`,
+  /** Two columns of fields from 640px. */
+  grid: 'grid gap-6 sm:grid-cols-2',
+  /** One field: label, hint, control. */
+  field: 'grid content-start gap-2',
+  input: FIELD_INPUT_CLASS,
+  /** An id field: the field recipe in the mono face. */
+  inputMono: `${FIELD_INPUT_CLASS} font-mono`,
+  hint: FIELD_HINT_CLASS,
+  choice: CHOICE_INPUT_CLASS,
+  /** The button row at the foot of the form. */
+  actions: 'flex flex-wrap items-center gap-3',
+  /** A link inside running text or a cell: the text's own ink, underlined. */
+  inlineLink: CONSOLE_TEXT_LINK_CLASS,
+  /** A loading or empty line. */
+  statusLine: CONSOLE_STATUS_LINE_CLASS,
+  /** A load failure: the sentence, then its Try again button. */
+  loadFailed: CONSOLE_LOAD_FAILED_CLASS,
+  /** The sentence of a load failure or a refused save. */
+  failedText: CONSOLE_FAILED_TEXT_CLASS,
+  /** A refresh that failed over rows already shown: a sunken box, hairline edge. */
+  staleBox:
+    'flex flex-wrap items-center justify-between gap-3 rounded-control border border-(--border-default) bg-(--surface-sunken) px-4 py-3',
+} as const;
 
 const ACTION_LABELS: Record<DmcaAction, string> = {
   pending: $localize`:@@admin.dmca.action.pending:Pending`,
@@ -259,7 +353,7 @@ const ACTION_LABELS: Record<DmcaAction, string> = {
  */
 @Component({
   selector: 'aec-admin-dmca-notices',
-  imports: [AecSelect, RouterLink],
+  imports: [AdminRecordPicker, AecButton, AecSelect, Chip, RouterLink],
   templateUrl: './dmca-notices.html',
 })
 export class AdminDmcaNotices {
@@ -268,6 +362,10 @@ export class AdminDmcaNotices {
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
   private readonly datePipe = new DatePipe(inject(LOCALE_ID));
+
+  protected readonly t = CONSOLE_TABLE;
+  protected readonly c = DMCA_CLASSES;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
 
   protected readonly data = signal<DmcaNoticesResponse | null>(null);
   protected readonly loading = signal(true);
@@ -287,6 +385,17 @@ export class AdminDmcaNotices {
   /** The open form: a new row, or the row being edited. Null when closed. */
   protected readonly editing = signal<DmcaFormMode | null>(null);
   protected readonly draft = signal<DmcaDraft>(emptyDraft());
+  /**
+   * AECI-1951: the account and vendor chosen in the type-aheads, not pasted ids. Each
+   * writes its id into the draft, so the save and the dirty check are unchanged. An
+   * edit shows the record the row already names.
+   */
+  protected readonly accountPick = signal<AdminRecordOption | null>(null);
+  protected readonly vendorPick = signal<AdminRecordOption | null>(null);
+  protected readonly accountLabel = $localize`:@@admin.dmca.form.accountPicker:Account`;
+  protected readonly accountHint = $localize`:@@admin.dmca.form.accountPickerHint:The account that posted the material or sent the counter-notice. Type a name or the full email address. Leave it empty when there is none.`;
+  protected readonly vendorLabel = $localize`:@@admin.dmca.form.vendorPicker:Vendor`;
+  protected readonly vendorHint = $localize`:@@admin.dmca.form.vendorPickerHint:Only when the material is a vendor's logo or screenshot.`;
   private original: DmcaDraft = emptyDraft();
   protected readonly saving = signal(false);
   /**
@@ -430,6 +539,10 @@ export class AdminDmcaNotices {
     return clockLabel(clock, this.day(clock.opens_on), this.day(clock.due_on));
   }
 
+  protected clockTone(clock: DmcaRestoreClock): ConsoleChipTone {
+    return adminStatusTone(clockStatusKey(clock));
+  }
+
   protected actionLabel(action: DmcaAction): string {
     return ACTION_LABELS[action] ?? action;
   }
@@ -439,9 +552,14 @@ export class AdminDmcaNotices {
   protected openCreate(): void {
     const today = new Date().toISOString().slice(0, 10);
     const d = emptyDraft('notice', today);
-    if (this.account()) d.account_id = this.account()!;
+    const account = this.account();
+    if (account) d.account_id = account;
     this.original = d;
     this.draft.set(d);
+    // `?account=` prefills the account. Its name comes from a row of the filtered list.
+    const named = (this.data()?.notices ?? []).find((n) => n.account_id === account);
+    this.accountPick.set(account ? accountOption(account, named?.account_name ?? null) : null);
+    this.vendorPick.set(null);
     this.resetFormState();
     this.editing.set({ mode: 'create' });
     this.focusAfterRender('admin-dmca-form-heading');
@@ -464,6 +582,14 @@ export class AdminDmcaNotices {
     const d = draftFrom(notice);
     this.original = d;
     this.draft.set(d);
+    this.accountPick.set(
+      notice.account_id ? accountOption(notice.account_id, notice.account_name) : null,
+    );
+    this.vendorPick.set(
+      notice.vendor_id
+        ? { id: notice.vendor_id, name: notice.vendor_name ?? notice.vendor_id, detail: null }
+        : null,
+    );
     this.resetFormState();
     this.editing.set({ mode: 'edit', notice });
     this.focusAfterRender('admin-dmca-form-heading');
@@ -474,6 +600,18 @@ export class AdminDmcaNotices {
     this.editing.set(null);
     this.resetFormState();
     this.returnFocus(editing);
+  }
+
+  /**
+   * Escape closes the form, as Cancel does, except while a save is in flight. An Escape
+   * that an open select inside the form already handled (it closes its own list) is left
+   * alone.
+   */
+  protected onEscape(event: Event): void {
+    if (this.saving() || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('[aria-expanded="true"]')) return;
+    this.cancel();
   }
 
   /** Focus an element by id once the view has rendered. */
@@ -506,6 +644,12 @@ export class AdminDmcaNotices {
     this.patch({ [key]: (event.target as HTMLInputElement | HTMLTextAreaElement).value });
   }
 
+  /** A type-ahead chose a record, or was emptied: its id goes into the draft. */
+  protected onPick(key: 'account_id' | 'vendor_id', option: AdminRecordOption | null): void {
+    (key === 'account_id' ? this.accountPick : this.vendorPick).set(option);
+    this.patch({ [key]: option?.id ?? '' });
+  }
+
   protected onSelect(key: 'action' | 'restore_outcome' | 'notice_id', value: string | null): void {
     this.patch({ [key]: value ?? '' } as Partial<DmcaDraft>);
   }
@@ -515,6 +659,7 @@ export class AdminDmcaNotices {
   }
 
   protected async save(event: Event): Promise<void> {
+    if (isReplayedEvent(event)) return;
     event.preventDefault();
     const editing = this.editing();
     if (!editing || !this.complete() || this.saving()) return;
@@ -541,7 +686,11 @@ export class AdminDmcaNotices {
       await this.load();
       this.returnFocus(editing);
     } catch (error) {
-      if (mine()) this.formError.set(this.errorText(error));
+      if (mine()) {
+        this.formError.set(this.errorText(error));
+        // A refused save moves focus to its message (AECI-2128).
+        this.focusAfterRender('admin-dmca-form-error');
+      }
     } finally {
       if (mine()) this.saving.set(false);
     }
@@ -572,9 +721,9 @@ export class AdminDmcaNotices {
         case 'notice_id':
           return $localize`:@@admin.dmca.error.noticeId:Pick the notice this counter-notice answers.`;
         case 'account_id':
-          return $localize`:@@admin.dmca.error.accountId:No account has that id.`;
+          return $localize`:@@admin.dmca.error.accountGone:That account no longer exists. Choose another.`;
         case 'vendor_id':
-          return $localize`:@@admin.dmca.error.vendorId:No vendor has that id.`;
+          return $localize`:@@admin.dmca.error.vendorGone:That vendor no longer exists. Choose another.`;
         case 'content_identified':
           return $localize`:@@admin.dmca.error.content:A removed or disabled notice needs the material identified.`;
       }

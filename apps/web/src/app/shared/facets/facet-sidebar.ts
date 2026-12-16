@@ -1,14 +1,36 @@
-import { httpResource } from '@angular/common/http';
-import { Component, computed, inject, input, linkedSignal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
+import { isPlatformBrowser } from '@angular/common';
+import { HttpParams, httpResource } from '@angular/common/http';
+import {
+  Component,
+  DestroyRef,
+  PLATFORM_ID,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  untracked,
+} from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, NavigationStart, type ParamMap, Router } from '@angular/router';
+import { filter } from 'rxjs';
 
 import type { ProductFacetsResponse } from '@aeci/shared';
 
+import { MY_STACK_ON } from '../../account/stack/my-stack-flag';
+import { StackBrowseFilter } from '../../account/stack/stack-browse-filter';
+import { StackBrowseFilterControl } from '../../account/stack/stack-browse-filter-control';
+import { connectorKindLabel } from '../../products/connector-kind-labels';
 import { SearchRefinementList } from '../../search/widgets/search-refinement-list';
+import {
+  FacetHistoryStore,
+  HistoryTraversal,
+  listingHistoryKey,
+  listingPath,
+} from '../paginated-index/listing-history-store';
 import type { TaxonomyKind } from '../taxonomy-badge/taxonomy-badge';
 
 import { FacetPanel } from './facet-panel';
+import { FILTER_LINK_CLASS } from './filter-row';
 import type { RefinementItem } from './refinement-item';
 
 /**
@@ -45,24 +67,39 @@ import type { RefinementItem } from './refinement-item';
  * visitor-state-neutral (the panel's `hidden`/`md:flex` is pure CSS the client
  * never has to reconcile). The disclosure lives in the shared `aec-facet-panel`
  * so `/search` renders the identical chrome.
+ *
+ * **Connector type (AECI-1662).** After the four taxonomy groups comes one more
+ * checkbox group, "Connector type", with two options: "Integration platform" and
+ * "Sync Service". It filters by what a product is (`STAGE_1_5_SPEC.md` §13.13) and
+ * orders nothing. It works exactly like a taxonomy group: a sorted CSV in
+ * `?connector_kind=`, OR within the group, disjunctive counts from the same
+ * `/api/products/facets` call, zero-count options hidden unless checked, and
+ * "Clear filters" clears it. `/search` shows the same group with the same two
+ * options in the same order. A browse page shows it too: it never locks it.
  */
 @Component({
   selector: 'aec-facet-sidebar',
-  imports: [FacetPanel, SearchRefinementList],
+  imports: [FacetPanel, SearchRefinementList, StackBrowseFilterControl],
   template: `
-    <aec-facet-panel [activeCount]="activeFilterCount()">
-      @for (group of groups(); track group.kind) {
+    <aec-facet-panel [activeCount]="activeFilterCount()" [orderNote]="orderNote()">
+      <!-- AECI-2219: "Works with my stack". Empty until a signed-in reader's stack
+           loads after hydration, so the cached HTML never holds it. AECI-2474: not
+           even the empty host while the tier's switch is off. -->
+      @if (stackOn) {
+        <aec-stack-browse-filter />
+      }
+      @for (group of groups(); track group.param) {
         <aec-search-refinement-list
           [label]="group.label"
           [items]="group.items"
-          (refine)="onRefine(group.kind, $event)"
+          (refine)="onRefine(group.param, $event)"
         />
       }
 
       @if (hasActiveFilters()) {
         <button
           type="button"
-          class="rounded-(--radius-sm) text-sm text-(--accent-primary) underline-offset-2 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
+          [class]="clearClass"
           (click)="clearFilters()"
           i18n="@@listing.filters.clear"
         >
@@ -74,6 +111,9 @@ import type { RefinementItem } from './refinement-item';
 })
 export class FacetSidebar {
   private readonly route = inject(ActivatedRoute);
+
+  protected readonly clearClass = FILTER_LINK_CLASS;
+
   private readonly router = inject(Router);
 
   /** Browse pages lock (and hide) their own dimension; `/products` passes none. */
@@ -93,6 +133,15 @@ export class FacetSidebar {
   private readonly queryParamMap = toSignal(this.route.queryParamMap, { requireSync: true });
 
   /**
+   * AECI-2219: "Works with my stack". While it is on, the counts come from
+   * `GET /api/account/stack/products/facets`, narrowed like the list. Browser only:
+   * during SSR it is always off, so the server renders the public counts.
+   */
+  private readonly stackFilter = inject(StackBrowseFilter);
+  /** The tier's My stack switch (AECI-2474). Tier state, so a cached render may use it. */
+  protected readonly stackOn = inject(MY_STACK_ON);
+
+  /**
    * The request params for the facets fetch: the active taxonomy filters + the
    * locked `{kind}_id`. `null` until the locked id is available (so a browse page
    * never fires an unlocked whole-catalog count query). Custom shallow equality
@@ -108,25 +157,87 @@ export class FacetSidebar {
 
       const qp = this.queryParamMap();
       const params: Record<string, string> = {};
-      for (const { param } of DIMENSIONS) {
+      for (const param of [...DIMENSIONS.map((d) => d.param), CONNECTOR_KIND_PARAM]) {
         const value = qp.get(param);
         if (value) params[param] = value;
       }
       // The lock is authoritative for its own dimension (rides here, not the URL).
       if (locked && lockedId) params[`${locked}_id`] = lockedId;
+      // The stack filter's group, by id, last (AECI-2219).
+      Object.assign(params, this.stackFilter.request()?.params);
       return params;
     },
     { equal: shallowEqualParams },
   );
 
+  /** The counts endpoint: the public one, or the stack one while the filter is on. */
+  private readonly facetsPath = computed(
+    () => this.stackFilter.request()?.facetsPath ?? PUBLIC_FACETS_PATH,
+  );
+
+  /**
+   * The stack filter's revision while it is on (AECI-2476): a change of the reader's
+   * stack changes the counts with the same params. Never sent. It makes the counts read
+   * again and keys the Back restore, so counts read for an older stack never show.
+   */
+  private readonly stackRevision = computed(() => this.stackFilter.request()?.revision ?? null);
+
+  /** The counts request line, `null` while there is no request. Part of the store key. */
+  private readonly facetLine = computed<string | null>(() => {
+    const params = this.facetParams();
+    if (params === null) return null;
+    const line = facetRequestLine(this.facetsPath(), params);
+    const revision = this.stackRevision();
+    return revision === null ? line : `${line}#r${revision}`;
+  });
+
+  // AECI-1900: on Back or Forward, the counts this panel showed when the reader
+  // left. Browser only: the server has no history and never touches the store.
+  private readonly history = isPlatformBrowser(inject(PLATFORM_ID))
+    ? inject(FacetHistoryStore)
+    : null;
+  private readonly traversal = this.history ? inject(HistoryTraversal) : null;
+
+  /**
+   * The stored counts on a Back or Forward, so the panel renders at full height
+   * in its first frame and the router's restore can reach the saved position.
+   * Read for the first counts request (the inputs that lock a term page are set
+   * by then) and for each later change of filters, because a Back or Forward
+   * between two filter states on one page keeps this panel. A filter click is
+   * not a Back, finds nothing, and the resource fetches.
+   */
+  private readonly restored = linkedSignal<
+    string | null,
+    { line: string; body: ProductFacetsResponse } | null
+  >({
+    source: this.facetLine,
+    // Untracked: `isTraversal` reads `router.currentNavigation()`, a signal.
+    // Tracked, every later navigation would re-run this, drop the restored
+    // counts as the reader leaves, and fire a counts request on the way out.
+    computation: (line) =>
+      untracked(() => {
+        const traversal = this.traversal;
+        if (line === null || !this.history || !traversal?.isTraversal()) return null;
+        const body = this.history.read<ProductFacetsResponse>(
+          this.historyKey(line),
+          traversal.restoredEntryId(),
+        );
+        return body ? { line, body } : null;
+      }),
+  });
+
   /**
    * Scoped facet counts from `GET /api/products/facets`. Runs during SSR
-   * (transfer-cache captured) and re-fetches only when `facetParams` changes.
+   * (transfer-cache captured) and re-fetches only when `facetParams` changes, or the
+   * stack changes while "Works with my stack" is on (`stackRevision`).
+   * Asks for nothing while restored counts stand in for the request.
    */
   private readonly facets = httpResource<ProductFacetsResponse>(() => {
     const params = this.facetParams();
-    if (params === null) return undefined;
-    return { url: '/api/products/facets', params };
+    // Read so a new stack revision builds a new request, which the resource fetches.
+    this.stackRevision();
+    if (params === null || this.restored() !== null) return undefined;
+    return { url: this.facetsPath(), params };
   });
 
   /**
@@ -140,20 +251,58 @@ export class FacetSidebar {
     ProductFacetsResponse | undefined,
     ProductFacetsResponse | null
   >({
-    source: () => (this.facets.hasValue() ? this.facets.value() : undefined),
+    source: () => (this.facets.hasValue() ? this.facets.value() : this.restored()?.body),
     computation: (current, previous) => current ?? previous?.value ?? null,
   });
 
-  /** One render group per non-locked dimension, terms mapped to refinement items. */
-  protected readonly groups = computed<
-    { kind: TaxonomyKind; label: string; items: RefinementItem[] }[]
-  >(() => {
+  private readonly destroyRef = inject(DestroyRef);
+
+  constructor() {
+    // Keep the counts on screen for a later Back or Forward to this history
+    // entry: as the reader leaves it (a filter click keeps this panel, so that
+    // is a `NavigationStart`), and at teardown.
+    if (this.history) {
+      this.router.events
+        .pipe(
+          filter((e) => e instanceof NavigationStart),
+          takeUntilDestroyed(this.destroyRef),
+        )
+        .subscribe(() => this.saveForHistory());
+      this.destroyRef.onDestroy(() => this.saveForHistory());
+    }
+  }
+
+  private historyKey(line: string): string {
+    return listingHistoryKey(listingPath(this.route.snapshot), line);
+  }
+
+  private saveForHistory(): void {
+    const line = this.facetLine();
+    if (!this.history || line === null) return;
+    // Only counts that answer `line`. `retainedFacets` keeps the previous
+    // filter state's counts on screen while the new request is in flight or
+    // after it failed. Stored under this line, a later Back would show them as
+    // this state's counts and never fetch.
+    const restored = this.restored();
+    const counts =
+      restored?.line === line ? restored.body : this.facets.hasValue() ? this.facets.value() : null;
+    if (counts === null) return;
+    // Entries under the id this entry carried before a Back or Forward are dead.
+    this.history.retire(this.traversal?.retiredEntryId() ?? null);
+    this.history.write(this.historyKey(line), this.traversal?.currentEntryId() ?? null, counts);
+  }
+
+  /**
+   * One render group per non-locked dimension, terms mapped to refinement items,
+   * then the "Connector type" group (AECI-1662).
+   */
+  protected readonly groups = computed<FacetGroup[]>(() => {
     const facets = this.retainedFacets();
     if (!facets) return [];
     const locked = this.lockedKind();
     const qp = this.queryParamMap();
 
-    return DIMENSIONS.filter((d) => d.kind !== locked).map((d) => {
+    const taxonomy = DIMENSIONS.filter((d) => d.kind !== locked).map((d): FacetGroup => {
       const activeIds = parseIds(qp.get(d.param));
       const items: RefinementItem[] = facets[d.responseKey]
         .map((term) => ({
@@ -175,16 +324,67 @@ export class FacetSidebar {
         // indexable content — the floor exists to keep thin *pages* out of the
         // index. Recorded in TRADES_VOCABULARY.md §6.
         .filter((item) => item.count > 0 || item.isRefined);
-      return { kind: d.kind, label: this.groupLabel(d.kind), items };
+      return { kind: d.kind, param: d.param, label: this.groupLabel(d.kind), items };
     });
+
+    // AECI-1662 — the two kinds, in vocabulary order (A to Z, as the caption says),
+    // with the same hide-at-zero-unless-checked rule as a taxonomy term. An older
+    // stored response from the history store may lack the key: no group then.
+    const activeKinds = parseIds(qp.get(CONNECTOR_KIND_PARAM));
+    const kindItems: RefinementItem[] = (facets.connector_kinds ?? [])
+      .map((entry) => ({
+        value: entry.kind,
+        label: connectorKindLabel(entry.kind),
+        count: entry.product_count,
+        isRefined: activeKinds.has(entry.kind),
+      }))
+      .filter((item) => item.count > 0 || item.isRefined);
+    return [
+      ...taxonomy,
+      {
+        kind: null,
+        param: CONNECTOR_KIND_PARAM,
+        label: $localize`:@@listing.filters.connectorKind:Connector type`,
+        items: kindItems,
+      },
+    ];
   });
 
-  /** True when any non-locked dimension filter is active in the URL. */
-  protected readonly hasActiveFilters = computed(() => {
-    const locked = this.lockedKind();
-    const qp = this.queryParamMap();
-    return DIMENSIONS.some((d) => d.kind !== locked && !!qp.get(d.param));
+  /**
+   * How the terms are ordered, stated under the panel (rulings 5 and 6 of
+   * 2026-11-16). True of `GET /api/products/facets`: phases by `display_order`
+   * (project order), categories and trades by `display_order`, which is A to Z
+   * (held by `apps/api/src/lib/taxonomy-a-to-z.spec.ts`), audiences by name.
+   *
+   * The caption names only groups the reader can see (AECI-1794). A phase term
+   * page locks and hides the Phases group, and a group with no terms left under
+   * the active filters renders nothing. With no Phases group on screen, every
+   * group shown is A to Z, so the caption says only that. Before the counts
+   * load there are no groups, and the caption follows the lock alone. The
+   * server renders with the counts, but the first client render runs before
+   * `httpResource` hands them back. So on a filtered URL that leaves no phase
+   * term, the caption reads the long form for one render after hydration
+   * (about 20ms), then the short form again. It is not a live region and does
+   * not move the layout.
+   */
+  protected readonly orderNote = computed(() => {
+    const groups = this.groups();
+    const phasesShown =
+      groups.length === 0
+        ? this.lockedKind() !== 'phase'
+        : groups.some((g) => g.kind === 'phase' && g.items.length > 0);
+    return phasesShown
+      ? $localize`:@@listing.filters.order.directory:Phases in project order. Other terms A to Z.`
+      : $localize`:@@listing.filters.order.directoryNoPhases:Terms A to Z.`;
   });
+
+  /**
+   * True when any non-locked dimension filter, or the kind filter, is active in the
+   * URL, or "Works with my stack" is on (AECI-2219).
+   */
+  protected readonly hasActiveFilters = computed(
+    () => hasListingFilters(this.queryParamMap(), this.lockedKind()) || this.stackFilter.active(),
+  );
 
   /**
    * Count of selected terms across the non-locked dimensions — shown as a badge
@@ -199,7 +399,8 @@ export class FacetSidebar {
       if (d.kind === locked) continue;
       count += parseIds(qp.get(d.param)).size;
     }
-    return count;
+    const stack = this.stackFilter.active() ? 1 : 0;
+    return count + parseIds(qp.get(CONNECTOR_KIND_PARAM)).size + stack;
   });
 
   /**
@@ -207,8 +408,7 @@ export class FacetSidebar {
    * dimension's set, then re-encode as a **sorted** CSV so click order never
    * forks the cache. An empty set drops the param. Resets to page 1.
    */
-  protected onRefine(kind: TaxonomyKind, value: string): void {
-    const param = `${kind}_id`;
+  protected onRefine(param: string, value: string): void {
     const ids = parseIds(this.queryParamMap().get(param));
     if (ids.has(value)) ids.delete(value);
     else ids.add(value);
@@ -224,15 +424,13 @@ export class FacetSidebar {
     });
   }
 
-  /** Clear every non-locked dimension filter (keeps the locked scope + sort). */
+  /**
+   * Clear every non-locked dimension filter (keeps the locked scope + sort), and turn
+   * "Works with my stack" off: it is one of the filters (AECI-2219).
+   */
   protected clearFilters(): void {
-    const locked = this.lockedKind();
-    const queryParams: Record<string, string | number | null> = {
-      page: this.resetsPage() ? 1 : null,
-    };
-    for (const d of DIMENSIONS) {
-      if (d.kind !== locked) queryParams[d.param] = null;
-    }
+    this.stackFilter.setEnabled(false);
+    const queryParams = clearedListingFilters(this.lockedKind(), this.resetsPage());
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams,
@@ -255,10 +453,67 @@ export class FacetSidebar {
   }
 }
 
+/**
+ * AECI-1662 — the "Connector type" filter's URL and API param: a sorted CSV of
+ * stored kinds (`integration_platform`, `sync_service`), like a `{kind}_id` list.
+ * In `LISTING_CACHE_KEY_PARAMS`, `MULTI_VALUE_CACHE_KEY_PARAMS` and both listing
+ * configs' `passthroughParams`.
+ */
+export const CONNECTOR_KIND_PARAM = 'connector_kind';
+
+/**
+ * True when the URL holds a filter the panel can clear: a term of a dimension the page
+ * does not lock, or a connector kind. The page's own locked term is not one. Shared
+ * with the My stack zero-results message, which tells "only the stack filter" from
+ * "other filters too" (AECI-2509, `MY_STACK_SPEC.md` §13).
+ */
+export function hasListingFilters(qp: ParamMap, lockedKind: TaxonomyKind | undefined): boolean {
+  return (
+    DIMENSIONS.some((d) => d.kind !== lockedKind && !!qp.get(d.param)) ||
+    !!qp.get(CONNECTOR_KIND_PARAM)
+  );
+}
+
+/**
+ * The query params that clear every filter in the URL but the page's locked term,
+ * for a merging navigation. Sort and view are kept. `resetsPage` as on the panel.
+ */
+export function clearedListingFilters(
+  lockedKind: TaxonomyKind | undefined,
+  resetsPage: boolean,
+): Record<string, string | number | null> {
+  const queryParams: Record<string, string | number | null> = { page: resetsPage ? 1 : null };
+  for (const d of DIMENSIONS) {
+    if (d.kind !== lockedKind) queryParams[d.param] = null;
+  }
+  queryParams[CONNECTOR_KIND_PARAM] = null;
+  return queryParams;
+}
+
+/** One checkbox group: a taxonomy dimension (`kind`) or the kind filter (`kind: null`). */
+interface FacetGroup {
+  readonly kind: TaxonomyKind | null;
+  readonly param: string;
+  readonly label: string;
+  readonly items: RefinementItem[];
+}
+
 /** Decode a (possibly null) `{kind}_id` CSV param into its set of selected ids. */
 function parseIds(raw: string | null): Set<string> {
   return new Set((raw ?? '').split(',').filter((id) => id.length > 0));
 }
+
+/**
+ * The counts request line, as `HttpRequest.urlWithParams` builds it for the
+ * resource: every filter and the locked term, in `facetParams` order.
+ */
+function facetRequestLine(path: string, params: Record<string, string>): string {
+  const query = new HttpParams({ fromObject: params }).toString();
+  return query.length === 0 ? path : `${path}?${query}`;
+}
+
+/** The public counts endpoint. */
+const PUBLIC_FACETS_PATH = '/api/products/facets';
 
 /** Shallow record equality — lets `facetParams` ignore `page`/`sort`-only navs. */
 function shallowEqualParams(
@@ -281,7 +536,7 @@ function shallowEqualParams(
  */
 const DIMENSIONS: readonly {
   kind: TaxonomyKind;
-  responseKey: keyof ProductFacetsResponse;
+  responseKey: Exclude<keyof ProductFacetsResponse, 'connector_kinds'>;
   param: string;
 }[] = [
   { kind: 'category', responseKey: 'categories', param: 'category_id' },

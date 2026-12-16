@@ -101,11 +101,42 @@ export interface ShimHandle {
   dispose(): void;
 }
 
-/** A fresh, migrated, empty in-memory D1 shim. */
-export function makeShimDb(): ShimHandle {
-  const raw = new Database(':memory:');
+/**
+ * The real `setImmediate`, captured when this module loads, so a spec that
+ * fakes timers cannot stop the yield below from firing.
+ */
+const realSetImmediate = globalThis.setImmediate;
+
+/**
+ * The migrated schema as a serialized SQLite image, built once per spec file.
+ * Replaying every migration per database made `index.spec.ts`, which opens three
+ * databases per test, run long without the event loop turning (AECI-1916).
+ * Connection pragmas are not part of the image, so `foreign_keys` is set again
+ * on every open.
+ */
+let migratedImage: Buffer | undefined;
+
+function image(): Buffer {
+  if (!migratedImage) {
+    const build = new Database(':memory:');
+    build.pragma('foreign_keys = ON');
+    for (const stmt of migrationStatements()) build.prepare(stmt).run();
+    migratedImage = build.serialize();
+    build.close();
+  }
+  return migratedImage;
+}
+
+/**
+ * A fresh, migrated, empty in-memory D1 shim. It first lets the event loop turn
+ * once (AECI-1916, UNIT_TESTING_GUIDE.md "Drizzle/D1 queries"). The shim is
+ * synchronous, so without this a spec file can run past birpc's 60 s
+ * `onTaskUpdate` timeout, and vitest exits 1 with every test green.
+ */
+export async function makeShimDb(): Promise<ShimHandle> {
+  await new Promise<void>((resolve) => realSetImmediate(resolve));
+  const raw = new Database(image());
   raw.pragma('foreign_keys = ON');
-  for (const stmt of migrationStatements()) raw.prepare(stmt).run();
   const db = new ShimDb(raw) as unknown as D1Database;
   return { db, raw, dispose: () => raw.close() };
 }

@@ -1,0 +1,61 @@
+# AEC Integrations: every PR states its help impact (docs/HELP_IMPACT_REVIEW.md).
+#
+# The /docs/* help pages are public. A code change can make one wrong without touching it,
+# so the PR description must carry a verdict line from .github/pull_request_template.md:
+#
+#   **Help impact:** none | text — <one sentence>
+#
+# This job fails when the line is missing, still holds the template placeholder, or carries no
+# reason after the verdict. It reads the verdict word only; judging whether the verdict is right
+# is the reviewer's job (docs/CODE_REVIEW_CHECKLIST.md). Trailing punctuation on the verdict word
+# is tolerated (`none.`, `text:`), as in legal-impact-check.yml. There is no `decision` verdict.
+#
+# NOT a required check. A red run is the signal; it does not block the merge. The PR body is
+# untrusted text, so it reaches the script only through `env:`, never inside a `run:` block.
+
+name: help-impact-check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  verdict:
+    name: PR body states a help impact verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check the Help impact line
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          line="$(printf '%s\n' "$PR_BODY" | grep -m1 -E '^\*\*Help impact:\*\*' || true)"
+          if [ -z "$line" ]; then
+            echo "::error::No '**Help impact:**' line in the PR description. Add the line from .github/pull_request_template.md; rules in docs/HELP_IMPACT_REVIEW.md §2."
+            exit 1
+          fi
+          if printf '%s' "$line" | grep -qE 'none \| text|<one sentence'; then
+            echo "::error::The Help impact line still has the template placeholder. Keep one verdict and give one sentence."
+            exit 1
+          fi
+          verdict="$(printf '%s' "$line" | sed -E 's/^\*\*Help impact:\*\*[[:space:]]*//' | awk '{print tolower($1)}' | sed -E 's/[.,;:]+$//')"
+          case "$verdict" in
+            none|text) ;;
+            *)
+              echo "::error::Help impact verdict must be none or text. Found: '$verdict'."
+              exit 1
+              ;;
+          esac
+          reason="$(printf '%s' "$line" | sed -E 's/^\*\*Help impact:\*\*[[:space:]]*[A-Za-z]+[.,;:]*[[:space:]]*(—|-|:)?[[:space:]]*//')"
+          if [ "${#reason}" -lt 12 ]; then
+            echo "::error::Help impact '$verdict' needs a reason: the areas checked for none, or the help page for text."
+            exit 1
+          fi
+          echo "Help impact: $verdict — $reason" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$verdict" = "text" ]; then
+            echo "::warning::Help impact is 'text'. Reviewer: confirm the help page changes in this PR. On Plans or How ranking works it is also a legal text verdict and a version bump (docs/HELP_IMPACT_REVIEW.md §2)."
+          fi

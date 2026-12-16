@@ -27,6 +27,17 @@ export class WorkflowEntrypoint<Env = unknown, T = unknown> {
   }
 }
 
+/** AECI-2259: the API's cached `CachedReads` entrypoint extends this. */
+export class WorkerEntrypoint<Env = unknown> {
+  protected ctx: ExecutionContext;
+  protected env: Env;
+
+  constructor(ctx: ExecutionContext, env: Env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+}
+
 export class NonRetryableError extends Error {
   constructor(message: string, name = 'NonRetryableError') {
     super(message);

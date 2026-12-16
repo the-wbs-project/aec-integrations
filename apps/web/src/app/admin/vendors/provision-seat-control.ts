@@ -21,6 +21,21 @@ import type {
 import { ownedIntegrationsLabel } from '../product-roles/owned-integrations-label';
 import { productRolesLabel } from '../product-roles/product-roles-label';
 import { SeatProvisionApi } from './seat-provision-api';
+import { AecButton } from '../../shared/button/button';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import {
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { CONSOLE_CAPTION_CLASS } from '../console/console-table';
+import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
+import {
+  VENDOR_ACTIONS_CLASS,
+  VENDOR_FIELD_CLASS,
+  VENDOR_FORM_CLASS,
+} from './vendor-console-classes';
+import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 
 /** `ProvisionVendorSeatSchema.reason`'s cap, mirrored so the textarea can stop an
  *  over-long note before the round trip. A 400 from this endpoint covers BOTH the
@@ -61,11 +76,10 @@ const REASON_MAX_LENGTH = 500;
  * legitimate operator, and §5.2 is an operator procedure rather than an API rule.
  * Turning the procedure into a gate is a separate decision.
  *
- * It also warns on a vendor that OWNS integrations (AECI-1041). `STAGE_2_SPEC.md`
- * §8.10 made such a vendor a paying owner when it wants to manage them, so the
- * free §8.9 seat is the wrong tool for it: it takes the claim Grant, or an
- * entitlement opened on this page. Same rule: a warning, never a disabled button,
- * because only the claimant can say whether it wants to manage those integrations.
+ * It also notes a vendor that OWNS integrations (AECI-1041). Since ruling 14
+ * (AECI-1663, 2026-11-09) an owner manages them on every plan, so the note says
+ * a seat can claim, edit and retire them on Free and that no payment is needed
+ * (AECI-2250). Same rule: a note, never a disabled button.
  *
  * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
  * No heading and no live region, matching `ManagedByControl`'s extraction
@@ -74,14 +88,16 @@ const REASON_MAX_LENGTH = 500;
  * announcements leave through {@link announce}.
  *
  * ── FOCUS (AECI-1994) ───────────────────────────────────────────────────────
- * Opening the form focuses the email field, and Cancel returns focus to "Add a seat".
+ * Opening the form focuses the email field, and Cancel or Escape returns focus to "Add
+ * a seat". Escape does nothing while the request runs (AECI-2124).
  * A refusal focuses its message, because the confirm button was disabled while the
- * request ran and a disabled button drops focus. A provision also closes back to
- * "Add a seat", but `VendorDetail` then reloads the whole page, which loses focus
- * (AECI-2001).
+ * request ran and a disabled button drops focus. A provision closes back to "Add a
+ * seat" and focuses it. `VendorDetail` refetches the vendor without blanking the page,
+ * so the button keeps focus (AECI-2001).
  */
 @Component({
   selector: 'aec-provision-seat-control',
+  imports: [AecButton, AecFormSubmit],
   templateUrl: './provision-seat-control.html',
 })
 export class ProvisionSeatControl {
@@ -124,12 +140,23 @@ export class ProvisionSeatControl {
    *  this is only about which sentence to show. */
   protected readonly noProducts = computed(() => this.productRoles().total === 0);
 
-  /** A vendor that owns live integrations is a paying owner if it manages them
-   *  (§8.10), so the free seat needs a warning too, whatever its product roles. */
+  /** A vendor that owns live integrations gets the owner note, whatever its
+   *  product roles. Managing them is free (ruling 14, AECI-1663). */
   protected readonly ownsIntegrations = computed(() => this.ownedIntegrations().total > 0);
   protected readonly ownedLabel = computed(() => ownedIntegrationsLabel(this.ownedIntegrations()));
 
   protected readonly reasonMaxLength = REASON_MAX_LENGTH;
+
+  protected readonly bodyClass = 'text-t-14 text-(--text-primary)';
+  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
+  protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
+  protected readonly failedClass = QUEUE_FAILED_CLASS;
+  protected readonly formClass = VENDOR_FORM_CLASS;
+  protected readonly fieldClass = VENDOR_FIELD_CLASS;
+  protected readonly actionsClass = VENDOR_ACTIONS_CLASS;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
 
   protected readonly canSubmit = computed(
     () => this.email().trim().length > 0 && this.reason().length <= REASON_MAX_LENGTH,
@@ -149,6 +176,12 @@ export class ProvisionSeatControl {
     this.email.set('');
     this.reason.set('');
     this.focusAfterRender(() => this.openButton()?.nativeElement);
+  }
+
+  /** Escape is Cancel, except while the request runs: its answer needs the form. */
+  protected onEscape(event: Event): void {
+    event.stopPropagation();
+    if (!this.pending()) this.closeForm();
   }
 
   private focusAfterRender(target: () => HTMLElement | undefined): void {
@@ -222,6 +255,10 @@ function messageForError(err: unknown): string {
     if (err.status === 400) {
       return $localize`:@@admin.vendors.provision.error.invalid:Check the email address and keep the reason under ${REASON_MAX_LENGTH}:MAX: characters, then try again.`;
     }
+    // AECI-2405: the account has a sign-in we could not confirm. Before the plain 403.
+    if (err.status === 403 && apiErrorCode(err) === 'ACCOUNT_LOGIN_UNVERIFIED') {
+      return $localize`:@@admin.vendors.provision.error.loginUnverified:This account has a sign-in we could not confirm. The seat was not granted. See the runbook.`;
+    }
     if (err.status === 403) {
       return $localize`:@@admin.vendors.provision.error.forbidden:You do not have permission to add a seat to this vendor.`;
     }
@@ -230,4 +267,11 @@ function messageForError(err: unknown): string {
     }
   }
   return $localize`:@@admin.vendors.provision.error.failed:Something went wrong. Please try again.`;
+}
+
+/** The API error envelope's `error.code`, or null. */
+function apiErrorCode(err: HttpErrorResponse): string | null {
+  const body = err.error as { error?: { code?: unknown } } | null;
+  const code = body?.error?.code;
+  return typeof code === 'string' ? code : null;
 }

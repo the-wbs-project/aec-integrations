@@ -9,6 +9,8 @@ import {
   CRON_FAILURE_EMAIL_METRIC,
   cronFailureAlertKey,
   queueWillRetry,
+  scheduledJobRetryDelaySeconds,
+  SCHEDULED_JOB_MAX_RETRIES,
   sendCronFailureAlert,
 } from './cron-failure-alert';
 import { sendCronJobFailedAlert, type EmailContext } from './email';
@@ -39,6 +41,21 @@ afterEach(() => vi.clearAllMocks());
 describe('queueWillRetry', () => {
   it('is true until the delivery after the last retry', () => {
     expect([1, 2, 3, 4].map(queueWillRetry)).toEqual([true, true, true, false]);
+  });
+});
+
+describe('scheduledJobRetryDelaySeconds (AECI-2391)', () => {
+  it('waits 30 s, then 60 s, then 120 s', () => {
+    expect([1, 2, 3].map(scheduledJobRetryDelaySeconds)).toEqual([30, 60, 120]);
+  });
+
+  it('spreads every retry over minutes, inside the 15-minute cron interval', () => {
+    let total = 0;
+    for (let attempt = 1; attempt <= SCHEDULED_JOB_MAX_RETRIES; attempt += 1) {
+      total += scheduledJobRetryDelaySeconds(attempt);
+    }
+    expect(total).toBeGreaterThanOrEqual(120);
+    expect(total).toBeLessThan(15 * 60);
   });
 });
 

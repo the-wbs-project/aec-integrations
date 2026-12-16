@@ -20,6 +20,9 @@
  *     disabled until it completes, and a save never closes a form it did not send.
  * 10. **A failed refresh is visible.** The earlier rows stay, under a banner that says the
  *     list may be out of date and offers "Try again". A successful load clears it.
+ * 11. **The console recipe (AECI-2128).** The restore clock is a dense console chip in its
+ *     ruled tone. Escape closes the form and returns focus to its opener, does nothing
+ *     while a save is in flight, and a refused save moves focus to its message.
  */
 
 import { HttpErrorResponse } from '@angular/common/http';
@@ -29,12 +32,13 @@ import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { DmcaNotice, DmcaNoticesResponse } from '@aeci/shared';
+import type { DmcaNotice, DmcaNoticesResponse, DmcaRestoreClock } from '@aeci/shared';
 
 import { AecSelect } from '../../shared/aec-select/aec-select';
 import { AdminDmcaApi } from './admin-dmca-api';
 import {
   AdminDmcaNotices,
+  clockStatusKey,
   createBody,
   draftComplete,
   draftFrom,
@@ -42,9 +46,13 @@ import {
   groupNotices,
   updateBody,
 } from './dmca-notices';
+import { RECORD_PICKER_DEBOUNCE_MS } from '../console/record-picker';
+import { AdminUsersApi } from '../users/admin-users-api';
+import { AdminVendorsApi } from '../vendors/admin-vendors-api';
 
 const ADMIN = '49dd03ee-1111-4000-8000-000000000001';
 const ACCOUNT = '49dd03ee-1111-4000-8000-000000000002';
+const VENDOR = '49dd03ee-1111-4000-8000-000000000003';
 
 const row = (over: Partial<DmcaNotice> = {}): DmcaNotice => ({
   id: 'n-1',
@@ -91,6 +99,7 @@ const counter = (over: Partial<DmcaNotice> = {}): DmcaNotice =>
       opens_on: '2026-12-07',
       due_on: '2026-12-11',
       state: 'waiting',
+      past_deadline: false,
     },
     ...over,
   });
@@ -147,6 +156,31 @@ async function setup(opts: Opts = {}) {
       provideZonelessChangeDetection(),
       provideRouter([]),
       { provide: AdminDmcaApi, useValue: api },
+      // AECI-1951: the account and vendor type-aheads search the admin lists.
+      {
+        provide: AdminUsersApi,
+        useValue: {
+          listUsers: vi.fn(async () => ({
+            data: [
+              { id: ACCOUNT, display_name: 'Uploader', auth: { email: 'up@x.test' }, seat: null },
+            ],
+            page: 1,
+            perPage: 10,
+            total: 1,
+          })),
+        },
+      },
+      {
+        provide: AdminVendorsApi,
+        useValue: {
+          listVendors: vi.fn(async () => ({
+            data: [{ id: VENDOR, company_name: 'Acme', slug: 'acme' }],
+            page: 1,
+            perPage: 10,
+            total: 1,
+          })),
+        },
+      },
       {
         provide: ActivatedRoute,
         useValue: { snapshot: { queryParamMap: convertToParamMap(opts.query ?? {}) } },
@@ -167,6 +201,21 @@ async function setup(opts: Opts = {}) {
     fixture.detectChanges();
   };
   return { fixture, api, el, rerender };
+}
+
+/** AECI-1951: type into a record picker and choose its first row. */
+async function pick(selector: string, value: string, rerender: () => Promise<void>) {
+  const input = document.querySelector<HTMLInputElement>(selector)!;
+  input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  input.value = value;
+  input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  await rerender();
+  await new Promise((r) => setTimeout(r, RECORD_PICKER_DEBOUNCE_MS + 30));
+  await rerender();
+  const row = document.querySelector<HTMLElement>('[data-record-option]')!;
+  row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await rerender();
 }
 
 function type(el: HTMLElement, selector: string, value: string) {
@@ -275,6 +324,33 @@ describe('AdminDmcaNotices', () => {
     );
   });
 
+  it('states the missed deadline on an unforwarded counter-notice past day 14 (AECI-2226)', async () => {
+    const late = counter({
+      forwarded_at: null,
+      restore_clock: {
+        ...counter().restore_clock!,
+        state: 'awaiting_forward',
+        past_deadline: true,
+      },
+    });
+    const { el } = await setup({ data: { ...LIST, notices: [late, row()] } });
+    const clock = el.querySelector('[data-testid="dmca-clock"]');
+    expect(clock?.getAttribute('data-state')).toBe('awaiting_forward');
+    expect(text(clock)).toBe('Not forwarded. Restore was due by 11 Dec 2026');
+    expect(clock?.querySelector('.aec-chip')?.getAttribute('data-tone')).toBe('critical');
+  });
+
+  it('keeps "Waiting to be forwarded" before day 14 ends', async () => {
+    const early = counter({
+      forwarded_at: null,
+      restore_clock: { ...counter().restore_clock!, state: 'awaiting_forward' },
+    });
+    const { el } = await setup({ data: { ...LIST, notices: [early, row()] } });
+    expect(text(el.querySelector('[data-testid="dmca-clock"]'))).toBe(
+      'Waiting to be forwarded to the complainant',
+    );
+  });
+
   it('filters by ?account= and shows its counts', async () => {
     const { el, api } = await setup({
       query: { account: ACCOUNT, open: 'true' },
@@ -313,6 +389,35 @@ describe('AdminDmcaNotices', () => {
     expect(el.querySelector('[data-testid="dmca-form"]')).toBeNull();
     // "Log a notice" was disabled during the save. It is enabled again in time to take focus.
     expect(document.activeElement?.id).toBe('admin-dmca-new');
+  });
+
+  it('records the account and vendor chosen in the type-aheads, not pasted ids (AECI-1951)', async () => {
+    const { el, api, rerender } = await setup();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-new"]')!.click();
+    await rerender();
+    // No raw id box is left on the form.
+    expect(el.querySelector('#admin-dmca-account')?.getAttribute('role')).toBe('combobox');
+    await pick('#admin-dmca-account', 'Upl', rerender);
+    await pick('#admin-dmca-vendor', 'Acm', rerender);
+    expect(el.querySelector('[data-testid="dmca-form"]')?.textContent).toContain('Uploader');
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-save"]')!.click();
+    await rerender();
+    expect(api.create).toHaveBeenCalledWith(
+      expect.objectContaining({ account_id: ACCOUNT, vendor_id: VENDOR }),
+    );
+  });
+
+  it('an edit shows the saved account by name, and Remove clears it (AECI-1951)', async () => {
+    const { el, api, rerender } = await setup();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-edit"]')!.click();
+    await rerender();
+    const chosen = el.querySelector('[data-record-picker-chosen]')!;
+    expect(text(chosen)).toContain('Uploader');
+    el.querySelector<HTMLButtonElement>('[data-record-picker-remove]')!.click();
+    await rerender();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-save"]')!.click();
+    await rerender();
+    expect(api.update).toHaveBeenCalledWith('n-1', expect.objectContaining({ account_id: null }));
   });
 
   it('logs an incomplete notice: Save needs no name, contact or material', async () => {
@@ -543,5 +648,97 @@ describe('AdminDmcaNotices', () => {
     await rerender();
     expect(api.list).toHaveBeenCalledTimes(2);
     expect(el.querySelector('[data-testid="dmca-form"]')).toBeNull();
+  });
+});
+
+describe('AdminDmcaNotices on the console recipe (AECI-2128)', () => {
+  const escape = (target: EventTarget) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  it('maps every clock state to its ruled console status', () => {
+    const key = (state: DmcaRestoreClock['state'], past_deadline = false) =>
+      clockStatusKey({ ...counter().restore_clock!, state, past_deadline });
+    expect(key('awaiting_forward')).toBe('waitingToForward');
+    expect(key('awaiting_forward', true)).toBe('overdue');
+    expect(key('waiting')).toBe('restoreWindowOpens');
+    expect(key('restore_window_open')).toBe('restoreBy');
+    expect(key('overdue', true)).toBe('overdue');
+    expect(key('court_action')).toBe('courtActionReported');
+    expect(key('restored')).toBe('restored');
+    expect(key('not_restored')).toBe('notRestored');
+  });
+
+  it('draws the restore clock as a dense chip in the waiting tone', async () => {
+    const { el } = await setup();
+    const chip = el.querySelector('[data-testid="dmca-clock"] .aec-chip');
+    expect(chip?.getAttribute('data-density')).toBe('dense');
+    expect(chip?.getAttribute('data-tone')).toBe('waiting');
+  });
+
+  it('puts the log in a labelled console table region', async () => {
+    const { el } = await setup();
+    const region = el.querySelector('[role="region"]');
+    expect(region?.getAttribute('tabindex')).toBe('0');
+    expect(region?.getAttribute('aria-labelledby')).toBe('admin-dmca-caption');
+    expect(region?.querySelector('caption')?.id).toBe('admin-dmca-caption');
+  });
+
+  it('Escape closes a new-notice form and returns focus to "Log a notice"', async () => {
+    const { el, rerender } = await setup();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-new"]')!.click();
+    await rerender();
+    escape(el.querySelector('#admin-dmca-name')!);
+    await rerender();
+    expect(el.querySelector('[data-testid="dmca-form"]')).toBeNull();
+    expect(document.activeElement?.id).toBe('admin-dmca-new');
+  });
+
+  it("Escape closes an edit and returns focus to that row's Edit", async () => {
+    const { el, rerender } = await setup();
+    el.querySelector<HTMLButtonElement>('[data-id="c-1"] button')!.click();
+    await rerender();
+    escape(el.querySelector('#admin-dmca-notes')!);
+    await rerender();
+    expect(el.querySelector('[data-testid="dmca-form"]')).toBeNull();
+    expect(document.activeElement?.id).toBe('admin-dmca-edit-c-1');
+  });
+
+  it('Escape does nothing while a save is in flight', async () => {
+    const { el, api, rerender } = await setup();
+    let finish!: () => void;
+    api.update.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ notice: row(), changed: true });
+        }),
+    );
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-edit"]')!.click();
+    await rerender();
+    type(el, '#admin-dmca-notes', 'New note');
+    await rerender();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-save"]')!.click();
+    await rerender();
+    escape(el.querySelector('#admin-dmca-notes')!);
+    await rerender();
+    expect(el.querySelector('[data-testid="dmca-form"]')).not.toBeNull();
+    finish();
+    await rerender();
+    expect(el.querySelector('[data-testid="dmca-form"]')).toBeNull();
+  });
+
+  it('a refused save moves focus to its message', async () => {
+    const refused = new HttpErrorResponse({
+      status: 400,
+      error: { error: { code: 'VALIDATION_FAILED', field: 'account_id', message: 'x' } },
+    });
+    const { el, rerender } = await setup({ update: refused });
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-edit"]')!.click();
+    await rerender();
+    type(el, '#admin-dmca-notes', 'New note');
+    await rerender();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-save"]')!.click();
+    await rerender();
+    expect(document.activeElement?.id).toBe('admin-dmca-form-error');
+    expect(text(document.activeElement)).toBe('That account no longer exists. Choose another.');
   });
 });

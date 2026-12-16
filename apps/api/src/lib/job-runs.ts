@@ -34,14 +34,18 @@ import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { jobRuns } from '../db/schema';
+import { errorReason } from './error-reason';
 import type { AlgoliaIndexDrift } from './algolia-drift';
 import type { EntityOrphanResult } from './algolia-orphans';
 import type { IndexEntityResult } from './algolia-sync';
 import type { DataQualityCheckResult } from './data-quality';
 import type { EmailOutcome } from './email';
+import type { FirstEffectiveMomentReport } from './legal-first-effective-notice';
 import type { HomeStatKeyOutcome } from './home-stats';
 import type { MetricsRecheckSummary, MetricsSnapshotResult } from './metrics-snapshot';
 import type { ContestReconcileResult, ReconcileResult } from './reconciliation-sweep';
+import type { GoogleSearchIngestResult } from './search-ingest';
+import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
 import type { StripeReconcileCounts } from './stripe-reconcile';
 import type { NudgeSkipReason } from './vendor-claim-nudge';
@@ -263,6 +267,22 @@ export interface AnalyticsDigestSummary {
     topViews: number;
     topIdentities: number;
   } | null;
+  /**
+   * AECI-2364. The 24h figures the email's table led with, so a morning's email
+   * is reconstructible from `job_runs`. Null when that part's read failed.
+   */
+  summary24h?: {
+    newProducts: number | null;
+    listingRequests: number | null;
+    likelyPeople: number | null;
+    unclearVisitors: number | null;
+    googleCrawls: number | null;
+    newSignUps: number | null;
+    mailingListSignUps?: number | null;
+    freePlans?: number | null;
+    managedPlans?: number | null;
+    vendorsEditing?: number | null;
+  };
 }
 
 /**
@@ -297,6 +317,9 @@ export type JobRunDetail =
       /** The AECI-827 trailing re-check (ADR 0027), bounded — see
        *  `RECHECK_DETAIL_MAX_ENTRIES`. Absent when the pass did not run at all. */
       recheck?: MetricsRecheckSummary;
+      /** Present only on a failed run: which metrics or re-check keys failed and
+       *  why (AECI-2326). The failure email shows it as the reason. */
+      reason?: string;
     }
   | { job: 'moderation-snapshot'; pendingCount: number; oldestPendingAgeHours: number }
   | ({
@@ -348,6 +371,9 @@ export type JobRunDetail =
       countsByClass: Record<string, number>;
       evidenceIncomplete: number;
       swarmTruncated: boolean;
+      /** AECI-2262: the `page_view_product_daily` days rebuilt after classifying,
+       *  `[from, through]`. 32 days on the nightly run, the one day on a backfill. */
+      productDailyRollup: { from: string; through: string; days: number };
       backfill?: true;
       through?: string;
     }
@@ -405,6 +431,15 @@ export type JobRunDetail =
       capped: number;
       emails: Record<EmailOutcome, number>;
     }
+  /** The daily AECI-1870 day-of legal notice. One entry per effective moment it handled:
+   *  the documents, the accounts queued, and how many rows this run stamped. `stale`
+   *  counts first in-force rows older than 7 days that never got the notice. */
+  | {
+      job: 'legal-first-effective-notice';
+      moments: FirstEffectiveMomentReport[];
+      stale: number;
+    }
+  | { job: 'legal-first-effective-notice'; reason: string }
   /** The daily AECI-1305 vendor claim nudge. `candidates` is what the SQL read
    *  returned, `scanned` how many of those had their address looked up before the
    *  run reached its send cap. `skipped` counts by reason (`NudgeSkipReason`). */
@@ -432,12 +467,14 @@ export type JobRunDetail =
     }
   /** The daily AECI-1435 pending-confirmation expiry. `deleted` is the rows past their
    *  7-day link deleted this run, `unconfirmed` how many of them nobody clicked, and
-   *  `capped` 1 when more remain for the next run. */
+   *  `capped` 1 when more remain for the next run. `offersPruned` (AECI-2428) is the
+   *  claim offers that led to no claim deleted 400 days after they ended. */
   | {
       job: 'request-confirmation-expiry';
       deleted: number;
       unconfirmed: number;
       capped: number;
+      offersPruned?: number;
     }
   /** The daily AECI-1236 URL Inspection run. One row per CHUNK (one consumer
    *  invocation), all sharing `runId`; `remaining` is the budget the chunk started
@@ -452,6 +489,18 @@ export type JobRunDetail =
       tagged: number;
       errors: number;
       halted?: 'quota' | 'auth';
+    }
+  /** The weekly AECI-820 search ingest. `google` is the Google lane's result: the
+   *  Pacific-day windows asked for, each call's outcome, each key's outcome, and the
+   *  `www.` sitemap's dates, which are not `metrics_daily` values. `bing` is the
+   *  AECI-821 Bing lane's result in the same shape, with its sitemap's dates. Each
+   *  lane keeps its own outcome. `reason` names the lane that failed the run, so the
+   *  cron-failure email says which. No field holds the BWT key. */
+  | {
+      job: 'search-ingest';
+      reason?: string;
+      google: GoogleSearchIngestResult;
+      bing: BingSearchIngestResult;
     }
   | {
       job: 'claim-stale-check';
@@ -474,6 +523,31 @@ export type JobRunDetail =
       email: EmailOutcome;
       recipients: number;
       metrics: AnalyticsDigestSummary;
+      /**
+       * The Monday weekly digest's send (AECI-2532). `not_due` on the other six days,
+       * `crashed` when its read or build threw. Absent on rows before it existed.
+       */
+      weekly?: EmailOutcome | 'not_due' | 'crashed';
+    }
+  | {
+      job: 'd1-insights';
+      window: { startIso: string; endIso: string };
+      rowsRead: number;
+      rowsReadPrevious: number;
+      overBudget: number;
+      growth: number | null;
+    }
+  /** The weekly dead-link check (AECI-1060). The cron's row records the enqueue only:
+   *  how many public links it read, how many distinct URLs, and how many queue messages.
+   *  The per-URL results are in `outbound_link_checks`. */
+  | {
+      job: 'link-check';
+      runId: string;
+      links: number;
+      urls: number;
+      messages: number;
+      /** True when no queue was bound and the chunks ran inline (local dev). */
+      inline: boolean;
     }
   | {
       job: 'waf-poll';
@@ -492,6 +566,16 @@ export type JobRunDetail =
       tables: RetentionPrunedTableDetail[];
       /** AECI-1228: the archive step that ran before the prune. Absent on rows
        *  written before it. */
+      archive?: RetentionArchiveDetail;
+      /** AECI-1917: true when the first plan lost a race and the replan committed. */
+      replanned?: boolean;
+    }
+  /** AECI-1917: the plan lost a race twice in a row (an overlapping run deleted the
+   *  planned rows first), so this run deleted nothing. No gate fired, so no days. */
+  | {
+      job: 'retention-prune';
+      reason: 'concurrent_run';
+      tables: RetentionPrunedTableDetail[];
       archive?: RetentionArchiveDetail;
     }
   /** The daily AECI-1638 legal retention prune (ADR 0058). `tables` is always all three,
@@ -531,6 +615,9 @@ export type JobRunDetail =
       matched: number;
       written: number;
       failedChunks: number;
+      /** The first failed chunk's error, present only when `failedChunks > 0`.
+       *  The failure email reads it, so a partial run names its cause (AECI-2536). */
+      reason?: string;
     }
   /** The §7.4 refusal: a day inside the cut window had no `metrics_daily` row
    *  (rule 2), or had not been confirmed by the archive (rule 5, AECI-1228), so
@@ -688,6 +775,9 @@ export interface LegalRetentionTableDetail extends RetentionPrunedTableDetail {
   paused?: boolean;
   /** `audit_log` only: `agreement.*` rows deleted with their acceptances. */
   companionRowsDeleted?: number;
+  /** `audit_log` only: acceptance audit rows no acceptance record names, deleted four years
+   *  after the action (AECI-1971). */
+  orphanRowsDeleted?: number;
 }
 
 /**
@@ -698,8 +788,11 @@ export interface LegalRetentionTableDetail extends RetentionPrunedTableDetail {
  */
 export const DETAIL_MAX_BYTES = 64 * 1024;
 
+/** The error's cause chain and failed statement, without Drizzle's params dump
+ *  (AECI-2326). A bookkeeping write's params are its whole `detail`, so the bare
+ *  message buried the D1 error that said why the write failed. */
 function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorReason(error);
 }
 
 /**

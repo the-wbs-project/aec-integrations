@@ -32,6 +32,7 @@ function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
     logo_url: 'https://example.com/procore.png',
     vendor_facts: { company_size: null, ownership_type: null },
     product_role: 'application',
+    connector_kind: null,
     vendor: {
       id: '00000000-0000-4000-8000-000000010001',
       slug: 'procore',
@@ -44,6 +45,7 @@ function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
     rating_onboarding_avg: null,
     created_at: '2024-06-01T00:00:00.000Z',
     updated_at: '2024-06-01T00:00:00.000Z',
+    summary: null,
     description: 'Construction management platform.',
     website: 'https://www.procore.com',
     tool_integrations_url: null,
@@ -60,6 +62,12 @@ function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
     related_products: [],
     extension_of: [],
     extensions: [],
+    module_of: null,
+    modules: [],
+    sibling_module_slugs: [],
+    data_objects_held: [],
+    platform_shared_data_objects: [],
+    integrations_through_platform: [],
     reviews: [],
     reachable_pair_count: 0,
     // The unreviewed baseline (AECI-616): bare attribution, no date.
@@ -92,6 +100,9 @@ registerDetailResolverSuite<ProductDetail>({
           via: null,
           powered_by_product: null,
           data_object_slugs: [],
+          data_objects: [],
+          partner_categories: [],
+          agreement: null,
           created_at: '2024-01-01T00:00:00.000Z',
           updated_at: '2024-01-01T00:00:00.000Z',
         },
@@ -111,6 +122,9 @@ registerDetailResolverSuite<ProductDetail>({
           via: { id: 'v1', name: 'Agave ERP Sync', slug: 'agave-erp-sync', logo_url: null },
           powered_by_product: null,
           data_object_slugs: [],
+          data_objects: [],
+          partner_categories: [],
+          agreement: null,
           created_at: '2024-01-01T00:00:00.000Z',
           updated_at: '2024-01-01T00:00:00.000Z',
         },
@@ -128,6 +142,9 @@ registerDetailResolverSuite<ProductDetail>({
           via: null,
           powered_by_product: null,
           data_object_slugs: [],
+          data_objects: [],
+          partner_categories: [],
+          agreement: null,
           created_at: '2024-01-01T00:00:00.000Z',
           updated_at: '2024-01-01T00:00:00.000Z',
         },
@@ -172,7 +189,7 @@ registerDetailResolverSuite<ProductDetail>({
   // Powered edges (Addendum B) tag BOTH endpoints — this product is the
   // connector, so neither endpoint is "self".
   expectedEmbedded: [
-    { type: 'vendor', slug: 'procore' },
+    { type: 'vendor', slug: 'procore', lead: true }, // AECI-2025: its logo renders in the facts card
     { type: 'integration', id: 'int-a' },
     { type: 'product', slug: 'b' }, // target of integrations_as_source[0]
     { type: 'integration', id: 'int-v' },
@@ -247,6 +264,31 @@ describe('productDetailResolver — product-specific', () => {
     ]);
   });
 
+  it('tags every similar product the page renders (AECI-1785)', async () => {
+    // Each card renders that product's name and logo (CACHE_STRATEGY.md §3 rule 9).
+    const item = (slug: string) => ({ ...buildProduct(), slug, name: slug });
+    const product = buildProduct({
+      vendor: null,
+      related_products: [item('bluebeam'), item('plangrid')],
+    });
+    const ctx = createRequestContext(buildClient(async () => product));
+
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/products/procore'),
+      meta: { setEntityMeta: vi.fn(), setProductJsonLd: vi.fn() } as Partial<MetaService>,
+    });
+
+    await run();
+
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'bluebeam' },
+      { type: 'product', slug: 'plangrid' },
+    ]);
+  });
+
   it('does NOT tag the connector of a Convention-A edge, which renders no heading', async () => {
     // §13.2(a) keeps a self-referential powered edge in the DIRECT lane, so the
     // page never names the connector. Tagging on the raw FK instead of on the
@@ -269,6 +311,9 @@ describe('productDetailResolver — product-specific', () => {
           via: null,
           powered_by_product: aquifer, // the connector is also an ENDPOINT
           data_object_slugs: [],
+          data_objects: [],
+          partner_categories: [],
+          agreement: null,
           created_at: '2024-01-01T00:00:00.000Z',
           updated_at: '2024-01-01T00:00:00.000Z',
         },
@@ -291,6 +336,116 @@ describe('productDetailResolver — product-specific', () => {
     expect(ctx.embedded).toEqual([
       { type: 'integration', id: 'int-conv-a' },
       { type: 'product', slug: 'aquifer' },
+    ]);
+  });
+
+  it('adds no cache tag when a Convention-A edge is also in the raw powered list (AECI-2051)', async () => {
+    // §13.4(2): on the connector's own page the API sends the edge in an endpoint
+    // bucket AND in `integrations_as_connector`. The powered walk then pushes the
+    // integration, the partner and the page product again. `buildCacheTags` keeps a
+    // set, and the page product is already the response's own entity tag, so the
+    // header is the same as it was with the edge in the endpoint bucket alone.
+    const self = { id: 's5', name: 'Procore', slug: 'procore', logo_url: null };
+    const adp = { id: 's6', name: 'ADP', slug: 'adp-workforce-now', logo_url: null };
+    const powered = {
+      id: 'int-conv-a',
+      name: 'ADP ↔ Procore',
+      mechanism_kind: 'iPaaS' as const,
+      mechanism_name: null,
+      direction: null,
+      source: adp,
+      target: self,
+      via: null,
+      data_object_slugs: [],
+      created_at: '2024-01-01T00:00:00.000Z',
+      updated_at: '2024-01-01T00:00:00.000Z',
+    };
+    const endpointRow = {
+      ...powered,
+      context_direction: null,
+      powered_by_product: self,
+      data_objects: [],
+      partner_categories: [],
+      agreement: null,
+    };
+    const tagsFor = async (product: ProductDetail): Promise<string[]> => {
+      TestBed.resetTestingModule();
+      const ctx = createRequestContext(buildClient(async () => product));
+      const { run } = setup({
+        platform: 'server',
+        ctx,
+        responseInit: { status: 200 },
+        request: new Request('https://aecintegrations.com/products/procore'),
+        meta: { setEntityMeta: vi.fn(), setProductJsonLd: vi.fn() } as Partial<MetaService>,
+      });
+      await run();
+      // The page's own entity tag, then every embedded one, as a set: what the header
+      // builder emits.
+      const tags = new Set(
+        [{ type: 'product', slug: 'procore' }, ...ctx.embedded].map((e) => JSON.stringify(e)),
+      );
+      return [...tags].sort();
+    };
+    const base = {
+      vendor: null,
+      product_role: 'connector' as const,
+      connector_kind: null,
+      integrations_as_target: [endpointRow],
+    };
+
+    const withoutPowered = await tagsFor(buildProduct({ ...base, integrations_as_connector: [] }));
+    const withPowered = await tagsFor(
+      buildProduct({ ...base, integrations_as_connector: [powered] }),
+    );
+
+    expect(withPowered).toEqual(withoutPowered);
+    expect(withPowered).toHaveLength(3);
+  });
+
+  it("tags each row's partner vendor, whose name the row prints (AECI-1720)", async () => {
+    // A vendor rename purges `vendor:{slug}` only, so a page printing "by {vendor}"
+    // must carry that tag. A partner with no vendor on record adds none.
+    const row = (id: string, slug: string, vendorSlug: string | null) => ({
+      id,
+      name: `Procore ↔ ${slug}`,
+      mechanism_kind: 'native' as const,
+      mechanism_name: null,
+      direction: null,
+      context_direction: null,
+      source: { id: 's1', name: 'Procore', slug: 'procore', logo_url: null },
+      target: { id: `t-${slug}`, name: slug, slug, logo_url: null },
+      via: null,
+      powered_by_product: null,
+      data_object_slugs: [],
+      data_objects: [],
+      partner_categories: [],
+      partner_vendor_name: vendorSlug ? 'Some Vendor' : null,
+      partner_vendor_slug: vendorSlug,
+      agreement: null,
+      created_at: '2024-01-01T00:00:00.000Z',
+      updated_at: '2024-01-01T00:00:00.000Z',
+    });
+    const product = buildProduct({
+      vendor: null,
+      integrations_as_source: [row('i1', 'sage', 'sage-group'), row('i2', 'bare', null)],
+    });
+    const ctx = createRequestContext(buildClient(async () => product));
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/products/procore'),
+      meta: { setEntityMeta: vi.fn(), setProductJsonLd: vi.fn() } as Partial<MetaService>,
+    });
+
+    await run();
+
+    expect(ctx.embedded).toEqual([
+      { type: 'integration', id: 'i1' },
+      { type: 'product', slug: 'sage' },
+      { type: 'vendor', slug: 'sage-group' },
+      { type: 'integration', id: 'i2' },
+      { type: 'product', slug: 'bare' },
     ]);
   });
 
@@ -360,12 +515,35 @@ describe('productDetailResolver — product-specific', () => {
       await resolvedDescription(
         buildProduct({
           product_role: 'connector',
+          connector_kind: null,
           integrations_as_connector: [poweredEdge('d', 'e'), poweredEdge('d', 'f')],
         }),
       ),
     ).toBe(
       'Procore connects 3 construction and AEC products. See the integrations it powers and reviews from the teams using them.',
     );
+  });
+
+  // AECI-2037: the variant names the kind. NULL keeps the sentence above.
+  it.each([
+    [
+      'integration_platform',
+      'Procore is an integration platform for 3 construction and AEC products. See the integrations it powers and reviews from the teams using them.',
+    ],
+    [
+      'sync_service',
+      'Procore is a Sync Service that syncs 3 construction and AEC products. See the integrations it delivers and reviews from the teams using them.',
+    ],
+  ] as const)('names the %s kind in the connector meta description', async (kind, text) => {
+    expect(
+      await resolvedDescription(
+        buildProduct({
+          product_role: 'connector',
+          connector_kind: kind,
+          integrations_as_connector: [poweredEdge('d', 'e'), poweredEdge('d', 'f')],
+        }),
+      ),
+    ).toBe(text);
   });
 
   it('counts reach from the RAW edge list, so a Convention-A connector is not zero', () => {
@@ -375,6 +553,7 @@ describe('productDetailResolver — product-specific', () => {
       resolvedDescription(
         buildProduct({
           product_role: 'connector',
+          connector_kind: null,
           integrations_as_connector: [
             poweredEdge('d', 'procore'),
             poweredEdge('e', 'procore'),
@@ -401,6 +580,7 @@ describe('productDetailResolver — product-specific', () => {
         await resolvedDescription(
           buildProduct({
             product_role: role,
+            connector_kind: null,
             integrations_as_connector: [poweredEdge('d', 'e')],
           }),
         ),
@@ -448,6 +628,9 @@ describe('productDetailResolver — title and description (AECI-802)', () => {
       via: null,
       powered_by_product: null,
       data_object_slugs: [],
+      data_objects: [],
+      partner_categories: [],
+      agreement: null,
       created_at: '2024-01-01T00:00:00.000Z',
       updated_at: '2024-01-01T00:00:00.000Z',
     };
@@ -502,6 +685,7 @@ describe('productDetailResolver — title and description (AECI-802)', () => {
   it('keeps the connector variant ahead of the composed sentence (§13.6)', async () => {
     const product = buildProduct({
       product_role: 'connector',
+      connector_kind: null,
       integration_count: 4,
       integrations_as_source: [partnerEdge('xero', 'Xero')],
       integrations_as_connector: [
@@ -537,6 +721,40 @@ describe('productDetailResolver — title and description (AECI-802)', () => {
     expect(meta.description).toBe('Construction management platform.');
   });
 
+  // AECI-2198 (ruling 3): rung 3 is `summary ?? description`.
+  it('prefers the summary over the blurb when there are no integrations', async () => {
+    const meta = await metaFor(
+      buildProduct({
+        integration_count: 0,
+        summary: 'Run every jobsite on one platform.',
+      }),
+    );
+    expect(meta.description).toBe('Run every jobsite on one platform.');
+  });
+
+  it('keeps the composed sentence above the summary', async () => {
+    const meta = await metaFor(
+      buildProduct({
+        integration_count: 1,
+        summary: 'Run every jobsite on one platform.',
+        integrations_as_source: [partnerEdge('revit', 'Revit')],
+      }),
+    );
+    expect(meta.description).toContain('Procore has 1 integration in the AEC stack, with Revit');
+  });
+
+  it('falls back to the description when AECi hid the summary', async () => {
+    // The API masks a hidden value to null and names it in `under_review` (§11d.7).
+    const meta = await metaFor(
+      buildProduct({
+        integration_count: 0,
+        summary: null,
+        under_review: ['summary'],
+      }),
+    );
+    expect(meta.description).toBe('Construction management platform.');
+  });
+
   it('returns null for the generic fallback only when there is nothing at all', async () => {
     const meta = await metaFor(buildProduct({ integration_count: 0, description: null }));
     expect(meta.description).toBeNull();
@@ -552,5 +770,156 @@ describe('productDetailResolver — title and description (AECI-802)', () => {
   it('shares the site default, not the logo, on an unclaimed listing', async () => {
     const meta = await metaFor(buildProduct({ claim_status: 'unclaimed' }));
     expect(meta.ogImage).toBeUndefined();
+  });
+});
+
+// AECI-2344 (`STAGE_1_5_SPEC.md` §14.11, §14.12(a)): the module relation's cache tags, and
+// the meta description that must not count a shared row.
+describe('productDetailResolver — the module relation (AECI-2344)', () => {
+  const setup = createSetup<ProductDetail>(productDetailResolver, 'slug', 'procore');
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const link = (slug: string) => ({ id: `id-${slug}`, name: slug, slug, logo_url: null });
+  const sharedRow = (id: string, filedOn: string, partner: string, vendorSlug: string | null) => ({
+    id,
+    name: `${filedOn} ↔ ${partner}`,
+    mechanism_kind: 'native' as const,
+    mechanism_name: null,
+    direction: null,
+    context_direction: null,
+    source: link(partner),
+    target: link(filedOn),
+    via: null,
+    powered_by_product: null,
+    data_object_slugs: ['photos'],
+    data_objects: [{ slug: 'photos', name: 'Photos' }],
+    partner_categories: [],
+    partner_vendor_name: vendorSlug ? 'Vendor' : null,
+    partner_vendor_slug: vendorSlug,
+    agreement: null,
+    created_at: '2024-01-01T00:00:00.000Z',
+    updated_at: '2024-01-01T00:00:00.000Z',
+    filed_on: link(filedOn),
+  });
+
+  async function run(product: ProductDetail) {
+    const ctx = createRequestContext(buildClient(async () => product));
+    const setEntityMeta = vi.fn();
+    const { run: go } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/products/procore'),
+      meta: { setEntityMeta, setProductJsonLd: vi.fn() } as Partial<MetaService>,
+    });
+    await go();
+    return {
+      ctx,
+      description: (setEntityMeta.mock.calls[0]![0] as SetEntityMetaInput).description,
+    };
+  }
+
+  it('tags the platform, every sibling and every shared row with its partner and vendor', async () => {
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+        sibling_module_slugs: ['keystone-financials'],
+        integrations_through_platform: [
+          sharedRow('s1', 'keystone', 'sitecam', 'fieldware'),
+          sharedRow('s2', 'keystone-financials', 'closeout', null),
+        ],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'keystone-financials' },
+      { type: 'integration', id: 's1' },
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'sitecam' },
+      { type: 'vendor', slug: 'fieldware' },
+      { type: 'integration', id: 's2' },
+      { type: 'product', slug: 'keystone-financials' },
+      { type: 'product', slug: 'closeout' },
+    ]);
+  });
+
+  it('tags the connector of a connector endpoint row as its partner (AECI-2406)', async () => {
+    // Keystone → DataBlend, powered by DataBlend (Convention A): the connector is the
+    // partner, so its product tag and its vendor's tag carry the page.
+    const row = {
+      ...sharedRow('s1', 'datablend', 'keystone', 'datablend-inc'),
+      mechanism_kind: 'iPaaS' as const,
+      powered_by_product: link('datablend'),
+      filed_on: link('keystone'),
+    };
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+        integrations_through_platform: [row],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone' },
+      { type: 'integration', id: 's1' },
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'datablend' },
+      { type: 'vendor', slug: 'datablend-inc' },
+    ]);
+  });
+
+  it('tags the connector a connector-delivered pair is grouped under (AECI-2407)', async () => {
+    // FieldSnap → Keystone by RelaySync: the lane's "Via RelaySync" group names and links
+    // the connector, so its product tag carries the page, as on a Via lane.
+    const row = {
+      ...sharedRow('s1', 'fieldsnap', 'keystone', 'fieldware'),
+      via: link('relaysync'),
+      filed_on: link('keystone'),
+    };
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+        integrations_through_platform: [row],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone' },
+      { type: 'integration', id: 's1' },
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'fieldsnap' },
+      { type: 'vendor', slug: 'fieldware' },
+      { type: 'product', slug: 'relaysync' },
+    ]);
+  });
+
+  it('tags every "Products on" tile on a platform page', async () => {
+    const tile = (slug: string) => ({ ...buildProduct(), slug, name: slug });
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        modules: [tile('keystone-financials'), tile('keystone-quality')],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone-financials' },
+      { type: 'product', slug: 'keystone-quality' },
+    ]);
+  });
+
+  it('never counts or names a shared row in the meta description (§14.11)', async () => {
+    const product = buildProduct({
+      integration_count: 0,
+      integrations_as_source: [],
+      integrations_as_target: [],
+      summary: null,
+      description: 'Inspections on Keystone.',
+      module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+      integrations_through_platform: [sharedRow('s1', 'keystone', 'sitecam', null)],
+    });
+    const { description } = await run(product);
+    expect(description).toBe('Inspections on Keystone.');
+    expect(description).not.toContain('sitecam');
   });
 });

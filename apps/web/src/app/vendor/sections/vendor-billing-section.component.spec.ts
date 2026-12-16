@@ -1,3 +1,4 @@
+import { LEGAL_POLICY_CURRENT_VERSIONS } from '@aeci/shared/api/agreements';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -17,6 +18,8 @@ import {
 } from '../vendor-fixtures';
 import { VendorPortalStore } from '../vendor-portal-store';
 import { VendorBillingSection } from './vendor-billing-section';
+import { acceptanceHref } from '../components/vendor-agreement-href';
+import { LEGAL_CURRENT_VERSIONS } from '../../legal/legal-manifest';
 
 /**
  * The owner-only Billing tab (AECI-1390, E5.4; row actions AECI-1391, E5.5). An
@@ -85,8 +88,11 @@ describe('VendorBillingSection', () => {
     expect(acceptances).toHaveLength(1);
     expect(acceptances[0]!.textContent).toContain('Vendor terms');
     expect(acceptances[0]!.textContent).toContain('dana@summitbim.example.com');
-    // The fixture accepted the current version, so it links to the live page, not an archive.
-    expect(acceptances[0]!.querySelector('a')?.getAttribute('href')).toBe('/legal/vendor-terms');
+    // The fixture accepted the current version. It links through `acceptanceHref`: the live
+    // page, or the version's own address while an upcoming version exists (AECI-1689).
+    expect(acceptances[0]!.querySelector('a')?.getAttribute('href')).toBe(
+      acceptanceHref('vendor_terms', LEGAL_CURRENT_VERSIONS['vendor-terms']),
+    );
     expect(el.querySelector('[data-testid="billing-owners-only"]')).toBeNull();
   });
 
@@ -134,7 +140,7 @@ describe('VendorBillingSection', () => {
     expect(checkout!.querySelector('[data-testid="acceptance-policies"]')).toBeNull();
 
     expect(claim!.querySelector('[data-testid="acceptance-policies"]')?.textContent?.trim()).toBe(
-      'Policies: Listing Accuracy Policy 1.0, Review Guidelines 1.0',
+      `Policies: Listing Accuracy Policy ${LEGAL_POLICY_CURRENT_VERSIONS.listing_accuracy}, Review Guidelines ${LEGAL_POLICY_CURRENT_VERSIONS.review_guidelines}`,
     );
     expect(claim!.querySelector('[data-testid="acceptance-plans-page"]')).toBeNull();
     // Both versions or none: a row missing one names neither.

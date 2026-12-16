@@ -37,6 +37,11 @@
  */
 
 import {
+  operatorErasedFence,
+  operatorErasedSeatError,
+  wasOperatorErased,
+} from '../lib/profile-provisioning';
+import {
   AdminVendorAuditQuerySchema,
   AdminVendorAuditResponseSchema,
   AdminVendorDetailSchema,
@@ -66,6 +71,7 @@ import {
   type AdminReturnRecordsResponse,
   type ProvisionVendorSeatResponse,
   type VendorSeatInvite,
+  connectorKindFor,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
@@ -101,7 +107,12 @@ import {
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
-import { auditActorType, type AuthzVariables } from '../lib/authz';
+import {
+  assertGrantableAccount,
+  auditActorType,
+  type AuthzVariables,
+  type SeatGrantCheckDeps,
+} from '../lib/authz';
 import {
   loadVendorOwnedAt,
   stampOwnershipStatements,
@@ -164,6 +175,7 @@ import { resolveClaimantIdentity } from '../lib/claimant-identity';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { submitCount } from '../posthog';
 import { NO_TAXONOMY, facetSlugs, loadTaxonomySlugs } from './vendor';
+import { loadVendorProductRelations, type VendorProductRelations } from '../lib/product-relations';
 import { ownedProductIds, purgeTags, seatsOf, vendorRequestsWhere } from './vendor-shared';
 import { liveLicenseCountSql, loadVendorLicenses } from '../lib/license';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
@@ -222,6 +234,16 @@ function parseQuery<T>(c: AdminVendorContext, schema: { parse: (input: unknown) 
  * (Sorting by a count is safe under that rule: ORDER BY changes the order of
  * `data`, never its membership.)
  */
+/** AECI-2353: the data list and the family, as the admin product row carries them. */
+function dataListRow(
+  relations: VendorProductRelations | undefined,
+): Pick<AdminVendorProductRow, 'data_object_slugs' | 'in_product_family'> {
+  return {
+    data_object_slugs: [...(relations?.dataObjectSlugs ?? [])].sort(),
+    in_product_family: !!relations && (relations.moduleOf !== null || relations.modules.length > 0),
+  };
+}
+
 export function createAdminVendorsListHandler(
   dbFor: DbFactory = getDb,
 ): (c: AdminVendorContext) => Promise<Response> {
@@ -543,6 +565,12 @@ export function createAdminVendorProductsHandler(
           name: products.name,
           logoUrl: products.logoUrl,
           productRole: products.productRole,
+          connectorKind: products.connectorKind,
+          syncFrequency: products.syncFrequency,
+          syncSupport: products.syncSupport,
+          syncSetup: products.syncSetup,
+          syncFactsSourceUrl: products.syncFactsSourceUrl,
+          syncFactsRecordedAt: products.syncFactsRecordedAt,
           isPrimary: productVendors.isPrimary,
           promotionStatus: products.promotionStatus,
           integrationCount: products.integrationCount,
@@ -567,10 +595,18 @@ export function createAdminVendorProductsHandler(
 
     // AECI-1382: the facet correction form pre-ticks the product's current terms. Four
     // reads for the page, from the join tables, never a cached public read.
-    const taxonomy = await loadTaxonomySlugs(
-      db,
-      rows.map((row) => row.id),
-    );
+    const [taxonomy, relations] = await Promise.all([
+      loadTaxonomySlugs(
+        db,
+        rows.map((row) => row.id),
+      ),
+      // AECI-2353: the data list and the family, for the data list correction form.
+      loadVendorProductRelations(
+        db,
+        rows.map((row) => row.id),
+        vendorId,
+      ),
+    ]);
     // AECI-1238: each hidden product's active hide row.
     const hideRows = await loadHideRows(
       db,
@@ -588,6 +624,16 @@ export function createAdminVendorProductsHandler(
           // the public product card uses, so a data defect surfaces identically
           // in the console rather than rendering as if it were understood.
           product_role: toProductRole(row.productRole, row.id),
+          // AECI-2036: what the roster's kind control edits.
+          connector_kind: connectorKindFor(row.productRole, row.connectorKind),
+          // AECI-2046: what the roster's Sync Service facts form edits.
+          sync_facts: {
+            sync_frequency: row.syncFrequency ?? null,
+            sync_support: row.syncSupport ?? null,
+            sync_setup: row.syncSetup ?? null,
+            source_url: row.syncFactsSourceUrl ?? null,
+            recorded_at: row.syncFactsRecordedAt ?? null,
+          },
           is_primary: row.isPrimary,
           promotion_status: row.promotionStatus,
           integration_count: row.integrationCount,
@@ -599,6 +645,7 @@ export function createAdminVendorProductsHandler(
             row.reviewCount >= RATING_VISIBILITY_MIN_REVIEWS ? row.ratingOverallAvg : null,
           updated_at: row.updatedAt,
           ...facetSlugs(taxonomy.get(row.id) ?? NO_TAXONOMY),
+          ...dataListRow(relations.get(row.id)),
           listing_hide:
             row.hiddenAt && row.hiddenHideId && hideRows.get(row.hiddenHideId)
               ? toAdminListingHide(hideRows.get(row.hiddenHideId)!)
@@ -1255,7 +1302,7 @@ export function createReturnRecordsHandler(
  */
 function emitSeatProvision(
   c: AdminVendorContext,
-  outcome: 'ok' | 'noop' | 'conflict' | 'unavailable' | 'not_found',
+  outcome: 'ok' | 'noop' | 'conflict' | 'unavailable' | 'not_found' | 'login_unverified',
 ): void {
   submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.vendor_seat.provision', 1, [
     `outcome:${outcome}`,
@@ -1311,6 +1358,7 @@ function emitSeatProvision(
 export function createProvisionSeatHandler(
   dbFor: DbFactory = getDb,
   resolveIdentity: typeof resolveClaimantIdentity = resolveClaimantIdentity,
+  grantCheck: SeatGrantCheckDeps = {},
 ): (c: AdminVendorContext) => Promise<Response> {
   return async (c) => {
     const vendorId = requiredParam(c, 'id');
@@ -1385,6 +1433,11 @@ export function createProvisionSeatHandler(
     }
 
     const { userId, email } = resolution;
+    // AECI-2356: the same refusal as the claim grant, for the same reason.
+    if (await wasOperatorErased(db, userId)) {
+      emitSeatProvision(c, 'conflict');
+      throw operatorErasedSeatError();
+    }
 
     // `ClaimantProfileSnapshot` carries `{ id, role, vendorId, bannedAt }` and NOT
     // `seat_owner`, which both the idempotency check and the audit before-state
@@ -1437,6 +1490,21 @@ export function createProvisionSeatHandler(
       return json(body);
     }
 
+    // AECI-2405: the account must have no sign-in we could not confirm. After the no-op,
+    // which writes nothing, and before the batch. A refusal writes only its audit row.
+    const grantable = await assertGrantableAccount(
+      c,
+      userId,
+      { db, path: 'admin_provision', vendorId, vendorName: vendor.companyName },
+      grantCheck,
+    ).catch((error: unknown) => {
+      // One provision count per attempt, the refusals included.
+      if (error instanceof ApiError) {
+        emitSeatProvision(c, error.status === 503 ? 'unavailable' : 'login_unverified');
+      }
+      throw error;
+    });
+
     const now = new Date().toISOString();
     const vendorPlan = licensePlanSnapshot(vendorLicenses, now);
     // Every statement of the provision, planned against one read of the vendor's
@@ -1447,7 +1515,7 @@ export function createProvisionSeatHandler(
       ownedAtBefore: string | null,
     ) => {
       const batch = provisionSeatStatements(db, {
-        userId,
+        account: grantable,
         vendorId,
         vendorPlan,
         actorId: auth.userId,
@@ -1495,6 +1563,10 @@ export function createProvisionSeatHandler(
       );
 
       const stmts: BatchStmt[] = [
+        // AECI-2356: the commit-time half of the operator-erased refusal above. It fires
+        // only when an erasure lands between that read and this batch. Like every
+        // sentinel it surfaces as the route's race error, and a retry gets the 422.
+        operatorErasedFence(db, userId),
         ...batch.stmts,
         // AECI-1415 (ADR 0042): an owner seat makes the vendor owned, as the claim
         // approval does. Guarded on `owned_at IS NULL`: an owned vendor is untouched.

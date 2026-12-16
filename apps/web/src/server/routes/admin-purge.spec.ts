@@ -312,6 +312,43 @@ describe('POST /admin/purge — native cache purge', () => {
     expect(purge).toHaveBeenCalledTimes(1);
   });
 
+  // AECI-2053: one ctx.cache.purge() call takes at most 100 operations.
+  it('splits a body over 100 tags into calls of at most 100, in order', async () => {
+    const app = makeApp();
+    const { ctx, purge } = ctxWithPurge();
+    const tags = Array.from({ length: MAX_PURGE_TAGS }, (_, i) => `integration:pair-${i}`);
+
+    const res = await app.fetch(
+      purgeRequest({ token: ADMIN_TOKEN, body: { tags } }),
+      makeEnv(),
+      ctx,
+    );
+
+    expect(res.status).toBe(200);
+    expect(MAX_PURGE_TAGS).toBe(500);
+    expect(purge).toHaveBeenCalledTimes(5);
+    for (const [options] of purge.mock.calls) expect(options.tags).toHaveLength(100);
+    expect(purge.mock.calls.flatMap(([options]) => options.tags)).toEqual(tags);
+  });
+
+  it('stops at the first rejected call and returns 502 with its errors', async () => {
+    const app = makeApp();
+    const { ctx, purge } = ctxWithPurge();
+    purge
+      .mockResolvedValueOnce({ success: true, errors: [] })
+      .mockResolvedValueOnce({ success: false, errors: [{ code: 429, message: 'rate limited' }] });
+    const tags = Array.from({ length: 250 }, (_, i) => `integration:pair-${i}`);
+
+    const res = await app.fetch(
+      purgeRequest({ token: ADMIN_TOKEN, body: { tags } }),
+      makeEnv(),
+      ctx,
+    );
+
+    expect(res.status).toBe(502);
+    expect(purge).toHaveBeenCalledTimes(2);
+  });
+
   it('reports a 200 no-op when native cache is disabled (ctx.cache absent)', async () => {
     // The prod-today + local/miniflare path: caching is not enabled on the
     // entrypoint, so there is nothing to purge. The CI post-promote step and

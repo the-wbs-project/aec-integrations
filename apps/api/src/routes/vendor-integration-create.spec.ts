@@ -14,6 +14,11 @@ import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../lib/algolia-sync', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lib/algolia-sync')>();
+  return { ...real, syncIndexTargets: vi.fn(async () => []) };
+});
+
 import {
   auditLog,
   gscRecrawlQueue,
@@ -26,6 +31,8 @@ import {
 } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
+import { syncIndexTargets, vendorIdsForProducts, type IndexTargetIds } from '../lib/algolia-sync';
+import { resetAlgoliaWriteGuardWarning } from '../lib/algolia-write-guard';
 import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
 import type { AuthzVariables } from '../lib/authz';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
@@ -260,6 +267,22 @@ describe('POST /api/vendor/integrations — the happy path', () => {
     );
   });
 
+  // AECI-1897: the vendor count is reach, so the counterpart's vendor moved too.
+  it('re-indexes the owner and every endpoint vendor in Algolia', async () => {
+    vi.mocked(syncIndexTargets).mockClear();
+    resetAlgoliaWriteGuardWarning();
+    callEnv = { ENV: 'staging', ALGOLIA_APP_ID: 'TESTAPP', ALGOLIA_ADMIN_KEY: 'test-admin-key' };
+    const res = await create(AUTH_A, valid());
+    expect(res.status).toBe(201);
+    expect(syncIndexTargets).toHaveBeenCalledTimes(1);
+    const targets = vi.mocked(syncIndexTargets).mock.calls[0]![4] as IndexTargetIds;
+    expect(targets.vendors).toEqual([VENDOR_A]);
+    expect([...(targets.vendorsOfProducts ?? [])].sort()).toEqual([P_OWN, P_OTHER].sort());
+    expect(await vendorIdsForProducts(t.db, { ids: targets.vendorsOfProducts })).toEqual(
+      [VENDOR_A, VENDOR_B].sort(),
+    );
+  });
+
   it('shows on the public pair page, marked as vendor-created', async () => {
     const res = await create(AUTH_A, valid());
     const pair = await call(AUTH_B, '/api/products/microstation/integrations/revit', 'GET');
@@ -315,6 +338,30 @@ describe('POST /api/vendor/integrations — refusals', () => {
     expect(unknown.status).toBe(404);
     expect(await t.db.select().from(integrations)).toHaveLength(0);
     expect(await t.db.select().from(auditLog)).toHaveLength(0);
+  });
+
+  it('404s a hidden counterpart like a missing one, and creates nothing (AECI-2415)', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, P_OTHER));
+    const hidden = await create(AUTH_A, valid());
+    const unknown = await create(AUTH_A, valid({ counterpart_product_id: uuid(999) }));
+    expect(hidden.status).toBe(404);
+    expect(unknown.status).toBe(404);
+    expect(hidden.body.error.code).toBe(unknown.body.error.code);
+    expect(hidden.body.error.details.resource).toBe(unknown.body.error.details.resource);
+    expect(await t.db.select().from(integrations)).toHaveLength(0);
+    expect(await t.db.select().from(auditLog)).toHaveLength(0);
+  });
+
+  it('still takes the caller’s own hidden product, so a hidden company’s portal works (ADR 0052)', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, P_OWN));
+    const res = await create(AUTH_A, valid());
+    expect(res.status).toBe(201);
   });
 
   it('400s equal endpoints, a missing required field and any key it does not know', async () => {

@@ -7,10 +7,13 @@ import {
   VendorIntegrationRetireNotificationSchema,
 } from './integration-retire';
 import { VendorIntegrationUpdateNotificationSchema } from './integration-edits';
+import { VendorIntegrationMoveNotificationSchema } from './integration-move';
+import { VendorIntegrationMoveRequestNotificationSchema } from './integration-move-requests';
 import { ContextDirectionSchema } from './integrations';
 import { ListingHideKindSchema } from './listing-hides';
 import { PRODUCT_REQUEST_OUTCOMES } from './product-requests';
-import { ThreadClosedReasonSchema } from './vendor-threads';
+import { VendorPairRightNotificationSchema } from './sync-service-pair-rights';
+import { ThreadCloseCauseSchema, ThreadClosedReasonSchema } from './vendor-threads';
 
 /**
  * Vendor notification list (`GET /api/vendor/notifications`, AECI-302 /
@@ -161,6 +164,12 @@ export const VendorContestNotificationSchema = z.object({
   reply_due_at: z.string().nullable().default(null),
   /** AECI-1009. On `protest_rejected`: when the submitter may contest the field again. */
   cooldown_until: z.string().nullable().default(null),
+  /**
+   * AECI-2453. On a `closed_by_move` row: `integration_moved` when the owner or AECi
+   * moved the integration to another product (§4.9.7), `null` on promote's move into
+   * the connector tier (AECI-1120) and on every older row.
+   */
+  cause: z.enum(['integration_moved']).nullable().optional(),
 });
 export type VendorContestNotification = z.infer<typeof VendorContestNotificationSchema>;
 
@@ -209,6 +218,9 @@ export const VendorReviewNotificationSchema = z.object({
   kind: z.literal('review'),
   /** The `audit_log` row id. */
   id: z.string().uuid(),
+  /** `published` (an approve) or `withdrawn` (AECI-2339: the reviewer withdrew a
+   *  published review, registry id `portal-review-withdrawn`). Defaults for skew. */
+  event: z.enum(['published', 'withdrawn']).default('published'),
   review_id: z.string().uuid(),
   product: NotificationProductRefSchema,
   review_title: z.string(),
@@ -302,6 +314,17 @@ export type VendorReviewUpdateNotification = z.infer<typeof VendorReviewUpdateNo
  *   - `field_hide_cleared` (AECI-1238): the value is back on the public page, or AECi
  *     replaced it. `hide_clear_kind` says how. A vendor's own edit that ends the hide
  *     writes no notice: the vendor did it.
+ *   - `flow_corrected` (AECI-2139, `STAGE_2_ATTESTATIONS_SPEC.md` §14.10): AECi removed
+ *     one data flow (`data_object_name`) from the owner's Sync Service integration, on
+ *     the public source in `source_url`. `flow_redirected` is true when AECi also listed
+ *     it in the right direction. The rest of the integration stays listed, and the
+ *     owner cannot undo it. Goes to the row's owner.
+ *   - `flow_correction_lifted` (AECI-2139): AECi lifted that correction. The owner
+ *     maintains the flow again. `reason` is the lift reason.
+ *   - `integration_moved` (AECI-2452, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9): AECi
+ *     moved an integration the vendor maintains from `move_from_product` to
+ *     `move_to_product`. Goes to the row's owner. The other vendors of the old and new
+ *     pair get the generic `integration_move` row, with no reason.
  */
 export const AECI_OVERRIDE_NOTIFICATION_EVENTS = [
   'field_overridden',
@@ -316,6 +339,9 @@ export const AECI_OVERRIDE_NOTIFICATION_EVENTS = [
   'listing_restored',
   'field_hidden',
   'field_hide_cleared',
+  'flow_corrected',
+  'flow_correction_lifted',
+  'integration_moved',
 ] as const;
 export type AeciOverrideNotificationEvent = (typeof AECI_OVERRIDE_NOTIFICATION_EVENTS)[number];
 
@@ -380,6 +406,16 @@ export const VendorAeciOverrideNotificationSchema = z.object({
   /** AECI-1238, `field_hide_cleared`: `restored` (the value stands) or `corrected`
    *  (AECi replaced it). `null` on every other event. */
   hide_clear_kind: z.enum(['restored', 'corrected']).nullable().default(null),
+  /** AECI-2139, `flow_corrected` and `flow_correction_lifted`: the flow's data type and
+   *  the public source AECi read. `null` on every other event. */
+  data_object_name: z.string().nullable().default(null),
+  source_url: z.string().nullable().default(null),
+  /** AECI-2139, `flow_corrected`: AECi also listed the flow in the right direction. */
+  flow_redirected: z.boolean().default(false),
+  /** AECI-2452, `integration_moved`: the product the integration left and the one it
+   *  joined. `pair_path` is the new pair page. `null` on every other event. */
+  move_from_product: NotificationProductRefSchema.nullable().default(null),
+  move_to_product: NotificationProductRefSchema.nullable().default(null),
   created_at: z.string(),
 });
 export type VendorAeciOverrideNotification = z.infer<typeof VendorAeciOverrideNotificationSchema>;
@@ -467,6 +503,10 @@ export const VendorThreadClosedNotificationSchema = z.object({
   data_object: NotificationProductRefSchema.nullable(),
   /** The company on the other side of the thread, at close time. */
   other_vendor_name: z.string().nullable(),
+  /** AECI-2452: why a `claim_removed` close happened, when it was not a delete.
+   *  `integration_moved`: AECi moved the integration to another product and this
+   *  company left it (§4.9.9, ruling 6). `null` on every other close. */
+  cause: ThreadCloseCauseSchema.nullable().default(null),
   created_at: z.string(),
 });
 export type VendorThreadClosedNotification = z.infer<typeof VendorThreadClosedNotificationSchema>;
@@ -495,6 +535,12 @@ export const VendorNotificationSchema = z.union([
   VendorProductRequestNotificationSchema,
   VendorThreadMessageNotificationSchema,
   VendorThreadClosedNotificationSchema,
+  // AECI-2042: a veto or a Sync Service pair report.
+  VendorPairRightNotificationSchema,
+  // AECI-2453: an integration moved to another product (§4.9.7).
+  VendorIntegrationMoveNotificationSchema,
+  // AECI-2449: a move request sent to AECi, and AECi's answer (§4.9.8).
+  VendorIntegrationMoveRequestNotificationSchema,
   VendorAttestationNotificationSchema,
 ]);
 export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
@@ -506,7 +552,8 @@ export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
  *  (`claim_added` since AECI-1153, `review` and `review_response` since
  *  AECI-1180, `aeci_override` since AECI-1159, `product_request` since AECI-1377,
  *  `thread_message` since AECI-1539, `thread_closed` since AECI-1548,
- *  `review_update` since AECI-1613). */
+ *  `review_update` since AECI-1613, `integration_move` since AECI-2453,
+ *  `integration_move_request` since AECI-2449). */
 export function isAttestationNotification(
   notification: VendorNotification,
 ): notification is VendorAttestationNotification {
@@ -523,7 +570,10 @@ export function isAttestationNotification(
     notification.kind !== 'aeci_override' &&
     notification.kind !== 'product_request' &&
     notification.kind !== 'thread_message' &&
-    notification.kind !== 'thread_closed'
+    notification.kind !== 'thread_closed' &&
+    notification.kind !== 'pair_right' &&
+    notification.kind !== 'integration_move' &&
+    notification.kind !== 'integration_move_request'
   );
 }
 

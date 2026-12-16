@@ -14,12 +14,31 @@ import type { WebEnv } from '../../env';
 import {
   createSupabaseServerClient,
   honoCookieAdapter,
+  sessionCookieOptions,
   toHonoCookieOptions,
 } from './supabase-server-client';
 
 function makeEnv(overrides: Partial<WebEnv> = {}): WebEnv {
   return { ASSETS: {} as Fetcher, API: {} as Fetcher, ENV: 'staging', ...overrides };
 }
+
+describe('sessionCookieOptions (AECI-2419)', () => {
+  it('sets Secure over HTTPS', () => {
+    expect(sessionCookieOptions('https://www.aecintegrations.com/auth/callback')).toEqual({
+      secure: true,
+    });
+  });
+
+  it('leaves Secure off over plain http, for local dev', () => {
+    expect(sessionCookieOptions('http://localhost:8788/auth/callback')).toEqual({
+      secure: false,
+    });
+  });
+
+  it('maps onto a Secure Hono cookie', () => {
+    expect(toHonoCookieOptions(sessionCookieOptions('https://x.test/')).secure).toBe(true);
+  });
+});
 
 describe('toHonoCookieOptions', () => {
   it('maps the common serialize fields', () => {

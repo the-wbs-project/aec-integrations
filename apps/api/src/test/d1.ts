@@ -133,7 +133,10 @@ type Stmt = {
  *  that cannot be introspected simply falls back to the write path. */
 function returnsRows(stmt: Stmt): boolean {
   if (typeof stmt.all !== 'function' || typeof stmt.toSQL !== 'function') return false;
-  return /^\s*(select|with)\b/i.test(stmt.toSQL().sql);
+  // AECI-2260: a write with RETURNING yields rows on D1's batch path too, as drizzle's D1
+  // session maps it in `all` mode. Treating it as a plain run here lost the rows.
+  const text = stmt.toSQL().sql;
+  return /^\s*(select|with)\b/i.test(text) || /\breturning\b/i.test(text);
 }
 
 /** D1's batch path keys rows by column name (see header); refuse a statement that

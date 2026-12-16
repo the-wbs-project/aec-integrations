@@ -19,6 +19,7 @@
  * data-derived dependencies.
  */
 import type { ProductDetail, ProductIntegrationItem } from '@aeci/shared';
+import { connectorKindFor } from '@aeci/shared/api/connector-kind';
 
 import { fetchProductBySlug } from '../core/api/products';
 import { createDetailResolver } from '../core/create-detail-resolver';
@@ -29,7 +30,8 @@ import {
   shareableLogo,
 } from '../core/meta.helpers';
 
-import { routeIntegrationLane } from './connector-lane-grouping';
+import { connectorMetaDescription } from './connector-kind-labels';
+import { routeIntegrationLane } from './integration-lane-route';
 import { connectedProductCount } from './powered-hub-grouping';
 
 /**
@@ -71,12 +73,16 @@ function productMetaName(product: ProductDetail): string {
  *    text the vendor already publishes on its own site and on every competing
  *    directory, which is precisely the aggregator signature the 2026 core
  *    updates demoted.
- * 3. The vendor's blurb, for a product with no integrations to describe. It is
- *    still unique text, and a composed sentence there would only advertise the
- *    absence.
+ * 3. The summary, else the vendor's blurb, for a product with no
+ *    integrations to describe (AECI-2198, ruling 3). `summary` is one
+ *    line of at most 155 characters, written to summarise the product, so it reads
+ *    as a snippet where a long `description` gets truncated. A summary
+ *    AECi hid while it checks it arrives masked to `null`, so the ladder falls back
+ *    to `description` rather than publishing the value under review. It is still
+ *    unique text, and a composed sentence there would only advertise the absence.
  * 4. `MetaService`'s `@@meta.defaultDescription`, reached by returning `null`.
  *    Last resort, and now genuinely last: rung 3 catches everything with a
- *    description and rung 2 everything with an integration.
+ *    summary or a description and rung 2 everything with an integration.
  *
  * The count is `integration_count`, the denormalized column, so the snippet
  * agrees with the product card, the hero `IntegrationStat`, the Algolia numeric
@@ -93,8 +99,9 @@ function productMetaDescription(product: ProductDetail): string | null {
   if (product.product_role === 'connector') {
     const reach = connectedProductCount(product.integrations_as_connector, product.slug);
     if (reach > 0) {
-      const name = product.name;
-      return $localize`:@@products.detail.meta.connector:${name}:name: connects ${reach}:count: construction and AEC products. See the integrations it powers and reviews from the teams using them.`;
+      // AECI-2037: the sentence names the kind. NULL keeps the original wording.
+      const kind = connectorKindFor(product.product_role, product.connector_kind);
+      return connectorMetaDescription(kind, product.name, reach);
     }
   }
 
@@ -119,7 +126,7 @@ function productMetaDescription(product: ProductDetail): string | null {
     if (composed) return composed;
   }
 
-  return product.description;
+  return product.summary ?? product.description;
 }
 
 /**
@@ -146,6 +153,20 @@ function pushConnector(
   const route = routeIntegrationLane(integration);
   if (route.lane === 'via' && route.connector) {
     embedded.push({ type: 'product', slug: route.connector.slug });
+  }
+}
+
+/**
+ * AECI-1720: each row prints its partner's vendor ("by {vendor}"), so the page carries
+ * that vendor's tag. A vendor rename purges `vendor:{slug}` only (`promote-cache-tags.ts`),
+ * and the partner's `product:` tag does not move on a vendor write.
+ */
+function pushPartnerVendor(
+  embedded: Array<{ type: string; slug?: string; id?: string }>,
+  integration: ProductIntegrationItem,
+): void {
+  if (integration.partner_vendor_slug) {
+    embedded.push({ type: 'vendor', slug: integration.partner_vendor_slug });
   }
 }
 
@@ -183,16 +204,19 @@ export const productDetailResolver = createDetailResolver<ProductDetail>({
     // required for purge correctness when those products are updated.
     // `buildCacheTags` deduplicates; pushing the same slug twice is harmless.
     // `vendor` is nullable (AECI-115) — only tag it when the product has one.
-    if (product.vendor) ctx.embedded.push({ type: 'vendor', slug: product.vendor.slug });
+    if (product.vendor)
+      ctx.embedded.push({ type: 'vendor', slug: product.vendor.slug, lead: true });
     for (const i of product.integrations_as_source) {
       ctx.embedded.push({ type: 'integration', id: i.id });
       ctx.embedded.push({ type: 'product', slug: i.target.slug });
       pushConnector(ctx.embedded, i);
+      pushPartnerVendor(ctx.embedded, i);
     }
     for (const i of product.integrations_as_target) {
       ctx.embedded.push({ type: 'integration', id: i.id });
       ctx.embedded.push({ type: 'product', slug: i.source.slug });
       pushConnector(ctx.embedded, i);
+      pushPartnerVendor(ctx.embedded, i);
     }
     // Powered edges (Stage 1.5 Addendum B): this product is the connector, so
     // BOTH endpoints are rendered — the hub heading links one and the chip links
@@ -203,7 +227,7 @@ export const productDetailResolver = createDetailResolver<ProductDetail>({
       ctx.embedded.push({ type: 'product', slug: i.target.slug });
     }
     // §13.3b (AECI-710): every host in "Built within" and every tile in
-    // "Extensions built within {product}" renders that product's name and logo.
+    // "Products built within {product}" renders that product's name and logo.
     // The embedded tag also carries a REMOVED relation: the page that still
     // lists a dropped extension is purged by that extension's own promote.
     // (An ADDED extension is the promote hook's job — `product:{host}`.)
@@ -212,6 +236,33 @@ export const productDetailResolver = createDetailResolver<ProductDetail>({
     }
     for (const extension of product.extensions) {
       ctx.embedded.push({ type: 'product', slug: extension.slug });
+    }
+    // AECI-2344 (STAGE_1_5_SPEC.md §14.12(a)). A module page carries the tag of every
+    // family member: the platform it names in "Part of" and the lane title, and every
+    // sibling, whose rows its lane may show. So an endpoint purge on any of them reaches
+    // this page with no fan-out code in the writers. Each shared row adds its own tag,
+    // its partner's and its partner's vendor's, as a direct row does. A platform page
+    // tags every "Products on" tile.
+    if (product.module_of) ctx.embedded.push({ type: 'product', slug: product.module_of.slug });
+    for (const slug of product.sibling_module_slugs ?? []) {
+      ctx.embedded.push({ type: 'product', slug });
+    }
+    for (const i of product.integrations_through_platform ?? []) {
+      ctx.embedded.push({ type: 'integration', id: i.id });
+      ctx.embedded.push({ type: 'product', slug: i.filed_on.slug });
+      const partner = i.source.id === i.filed_on.id ? i.target : i.source;
+      ctx.embedded.push({ type: 'product', slug: partner.slug });
+      pushPartnerVendor(ctx.embedded, i);
+      // AECI-2407: a connector-delivered pair renders under a "Via {connector}" group
+      // inside the lane, which names and links the connector, so its tag rides along.
+      pushConnector(ctx.embedded, i);
+    }
+    for (const module of product.modules ?? []) {
+      ctx.embedded.push({ type: 'product', slug: module.slug });
+    }
+    // AECI-1785: every "Similar products" card renders that product's name and logo.
+    for (const related of product.related_products) {
+      ctx.embedded.push({ type: 'product', slug: related.slug });
     }
   },
 });

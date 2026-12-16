@@ -36,7 +36,7 @@ const correction = (
 });
 
 function setup(inputs: {
-  variant?: 'card' | 'disclosure';
+  variant?: 'card' | 'disclosure' | 'line';
   maintainedBy?: 'aeci' | 'vendor';
   reviewedAt?: string | null;
   ownerName?: string | null;
@@ -205,12 +205,15 @@ describe('ListingProvenance (AECI-1666)', () => {
   });
 
   it('draws a closed native disclosure below lg, with no id to collide with the card', () => {
-    const { el } = setup({ variant: 'disclosure', maintainedBy: 'vendor' });
+    const { el, squash } = setup({ variant: 'disclosure', maintainedBy: 'vendor' });
     expect(el.className).toContain('lg:hidden');
     const details = el.querySelector('details');
     expect(details).not.toBeNull();
     expect(details!.hasAttribute('open')).toBe(false);
-    expect(el.querySelector('summary')?.textContent?.trim()).toBe('About this listing');
+    // AECI-2304: the closed row shows the heading and the summary.
+    expect(squash(el.querySelector('summary')?.textContent)).toBe(
+      'About this listing Vendor maintained',
+    );
     expect(el.querySelector('[id]')).toBeNull();
     // The lines are in the HTML while closed, so a crawler reads them.
     expect(el.querySelector('details li')?.textContent).toContain('Vendor maintained');
@@ -225,5 +228,100 @@ describe('ListingProvenance (AECI-1666)', () => {
       const inner = li.firstElementChild?.firstElementChild ?? li;
       expect(inner.className).not.toMatch(/\bborder\b|\bbg-|rounded/);
     }
+  });
+});
+
+describe('ListingProvenance summary (AECI-2304)', () => {
+  const summary = (el: HTMLElement) =>
+    el
+      .querySelector('[data-testid="provenance-summary"]')
+      ?.textContent?.replace(/\s+/g, ' ')
+      .trim();
+
+  it('reads the AECi form alone on a listing AEC Integrations maintains', () => {
+    for (const variant of ['card', 'disclosure'] as const) {
+      const { el } = setup({ variant });
+      expect(summary(el)).toBe('AEC Integrations maintained');
+    }
+  });
+
+  it('reads "Vendor maintained" alone and does not count group lines', () => {
+    const { el } = setup({
+      maintainedBy: 'vendor',
+      groups: [
+        { label: 'About', caption: caption('updated') },
+        { label: 'Managed', caption: caption('until') },
+      ],
+    });
+    expect(summary(el)).toBe('Vendor maintained');
+  });
+
+  it('counts corrections, removals included, singular and plural', () => {
+    const one = setup({
+      maintainedBy: 'vendor',
+      corrections: [{ label: 'Headquarters', correction: correction('headquarters') }],
+    });
+    expect(summary(one.el)).toBe('Vendor maintained · 1 correction by AEC Integrations');
+    const two = setup({
+      maintainedBy: 'vendor',
+      corrections: [
+        { label: 'Headquarters', correction: correction('headquarters') },
+        { label: 'Logo', correction: correction('logo_url', { cleared: true }) },
+      ],
+    });
+    expect(summary(two.el)).toBe('Vendor maintained · 2 corrections by AEC Integrations');
+  });
+
+  it('counts values under review, singular and plural', () => {
+    expect(summary(setup({ underReviewCount: 1 }).el)).toBe(
+      'AEC Integrations maintained · 1 value under review',
+    );
+    expect(summary(setup({ underReviewCount: 3 }).el)).toBe(
+      'AEC Integrations maintained · 3 values under review',
+    );
+  });
+
+  it('joins corrections and review in that order, in both copies', () => {
+    for (const variant of ['card', 'disclosure'] as const) {
+      const { el } = setup({
+        variant,
+        maintainedBy: 'vendor',
+        corrections: [{ label: 'Website', correction: correction('website') }],
+        underReviewCount: 2,
+      });
+      expect(summary(el)).toBe(
+        'Vendor maintained · 1 correction by AEC Integrations · 2 values under review',
+      );
+    }
+  });
+
+  it('forces the AECi lead on an unclaimed listing', () => {
+    const { el } = setup({ maintainedBy: 'vendor', claimed: false });
+    expect(summary(el)).toBe('AEC Integrations maintained');
+  });
+
+  it('keeps every line below the summary', () => {
+    const { lines } = setup({
+      maintainedBy: 'vendor',
+      corrections: [{ label: 'Website', correction: correction('website') }],
+    });
+    expect(lines()[0]).toBe('Vendor maintained');
+    expect(lines()).toHaveLength(2);
+  });
+});
+
+describe('ListingProvenance line variant (AECI-2304)', () => {
+  it('renders one caption line at every width, with no card, disclosure or summary', () => {
+    const { el, squash } = setup({ variant: 'line' });
+    expect(el.className).toBe('block');
+    expect(squash(el.textContent)).toBe('About this listing: AEC Integrations maintained');
+    expect(el.querySelector('section, details, li, h2')).toBeNull();
+    expect(el.querySelector('[data-testid="provenance-summary"]')).toBeNull();
+    expect(el.querySelector('aec-maintenance-marker')).not.toBeNull();
+  });
+
+  it('keeps the record line rules: an unclaimed listing reads the AECi form', () => {
+    const { el, squash } = setup({ variant: 'line', maintainedBy: 'vendor', claimed: false });
+    expect(squash(el.textContent)).toBe('About this listing: AEC Integrations maintained');
   });
 });

@@ -2,13 +2,13 @@
  * ClaimProvenance render tests (AECI-300; state-aware copy from AECI-605).
  * Named `.component.spec.ts` so it runs under `ng test` (TestBed).
  *
- * The popover body lives in an `ng-template` and is projected into a CDK
- * overlay on `document.body`, so the assertions below click the trigger and
- * then query the **document**, not the component host.
+ * The panel is the browser's own popover (AECI-2022). It renders in the host on
+ * first paint, closed, so the assertions read it from the host with no click:
+ * that is the same HTML a crawler or a no-JS reader gets.
  */
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { AgreementState, PairClaimAttestation, ProductPairClaim } from '@aeci/shared';
 
@@ -37,34 +37,72 @@ const claim = (
   attestations,
 });
 
-/** Render, click the trigger, and return the opened popover's text. */
+/** Render, and return the host and the Sources panel's text. No click is needed. */
 function open(
   c: ProductPairClaim,
   vendors: { context?: string | null; other?: string | null } = {},
+  offer: { syncService?: boolean; offeredBy?: string | null } = {},
 ): { host: HTMLElement; popoverText: string } {
   TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
   const fixture = TestBed.createComponent(ClaimProvenance);
   fixture.componentRef.setInput('claim', c);
   fixture.componentRef.setInput('contextVendorName', vendors.context ?? null);
   fixture.componentRef.setInput('otherVendorName', vendors.other ?? null);
+  fixture.componentRef.setInput('syncService', offer.syncService ?? false);
+  fixture.componentRef.setInput('offeredByName', offer.offeredBy ?? null);
   fixture.detectChanges();
   const host = fixture.nativeElement as HTMLElement;
-  host.querySelector('button')!.click();
-  fixture.detectChanges();
-  return { host, popoverText: document.body.textContent ?? '' };
+  const panel = host.querySelector<HTMLElement>('[data-testid="claim-provenance-panel"]');
+  return { host, popoverText: panel?.textContent ?? '' };
 }
 
 describe('ClaimProvenance', () => {
   beforeEach(() => TestBed.resetTestingModule());
-  afterEach(() => {
-    document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.remove());
-  });
 
   it('labels the trigger with the data object name', () => {
     const { host } = open(claim('unverified', [att('aeci', true)]));
     const btn = host.querySelector('button');
     expect(btn).toBeTruthy();
     expect(btn?.getAttribute('aria-label')).toContain('Sources for RFIs');
+  });
+
+  it('draws a 44px trigger with the info icon, not a letter (AECI-1798)', () => {
+    const { host } = open(claim('unverified', [att('aeci', true)]));
+    const btn = host.querySelector('button')!;
+    expect(btn.className.split(/\s+/)).toContain('size-11');
+    expect(btn.querySelector('aec-icon')).toBeTruthy();
+    expect(btn.textContent?.trim()).toBe('');
+  });
+
+  // AECI-2022: the browser's own popover, so the sources are in the server HTML
+  // and the "i" opens them with no script.
+  it('ships the panel as a closed native popover the "i" targets', () => {
+    const { host } = open(claim('unverified', [att('aeci', true)]));
+    const btn = host.querySelector('button')!;
+    const panel = host.querySelector<HTMLElement>('[data-testid="claim-provenance-panel"]')!;
+    expect(panel.hasAttribute('popover')).toBe(true);
+    expect(panel.id).toMatch(/^claim-sources-\d+$/);
+    expect(btn.getAttribute('popovertarget')).toBe(panel.id);
+    expect(panel.getAttribute('role')).toBe('dialog');
+    const title = host.querySelector(`#${panel.getAttribute('aria-labelledby')}`);
+    // Not a heading: one per row would crowd the page outline.
+    expect(title?.tagName).toBe('P');
+    expect(title?.textContent?.trim()).toBe('Sources');
+    // Both ends name the same anchor, so the panel hangs under its own "i".
+    const anchor = btn.style.getPropertyValue('--aec-pop-anchor');
+    expect(anchor).toMatch(/^--claim-sources-\d+$/);
+    expect(panel.style.getPropertyValue('--aec-pop-anchor')).toBe(anchor);
+  });
+
+  it('gives every row its own panel id and anchor', () => {
+    const first = open(claim('unverified', [att('aeci', true)])).host;
+    TestBed.resetTestingModule();
+    const second = open(claim('unverified', [att('aeci', true)])).host;
+    const id = (h: HTMLElement) => h.querySelector('[popover]')!.id;
+    const anchor = (h: HTMLElement) =>
+      h.querySelector('button')!.style.getPropertyValue('--aec-pop-anchor');
+    expect(id(first)).not.toBe(id(second));
+    expect(anchor(first)).not.toBe(anchor(second));
   });
 
   it('attributes the AECi seed and closes on the unconfirmed state', () => {
@@ -167,5 +205,35 @@ describe('ClaimProvenance', () => {
   it('renders no history section', () => {
     const { popoverText } = open(claim('unverified', [att('aeci', true)]));
     expect(popoverText).not.toContain('History');
+  });
+
+  // AECI-2039: on a Sync Service pair the company that offers it answers.
+  it('names the offering company as the confirmer of an owner_confirmed flow', () => {
+    const { popoverText } = open(
+      claim('owner_confirmed', [att('aeci', true)]),
+      { context: 'Procore', other: 'Acumatica' },
+      { syncService: true, offeredBy: 'Rivets' },
+    );
+    expect(popoverText).toContain('Rivets');
+    expect(popoverText).toContain('confirms this');
+    expect(popoverText).toContain(
+      'Rivets offers and runs this integration, so it confirms what moves.',
+    );
+    // Legal read 2026-11-25: a Sync Service built and runs the integration. It does
+    // not run the two endpoint products, so the line never says "both sides".
+    expect(popoverText).not.toContain('both sides');
+    expect(popoverText).not.toContain('Both companies');
+  });
+
+  it('says who has not answered on a Sync Service pair, never "Neither company"', () => {
+    const { popoverText } = open(
+      claim('unverified', [att('aeci', true)]),
+      {},
+      { syncService: true, offeredBy: null },
+    );
+    expect(popoverText).toContain(
+      'The company that offers this integration has not confirmed this yet.',
+    );
+    expect(popoverText).not.toContain('Neither company');
   });
 });

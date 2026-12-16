@@ -61,6 +61,7 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 |---|---|
 | Worker error rate > 1% (1 h) | [High Worker error rate](#high-worker-error-rate) |
 | p95 detail page render > 2.5 s (1 h) | [High p95 detail render](#high-p95-detail-render) |
+| A page went uncached: its cache tags did not fit (any, 24 h, daily) | [Cache tags cut to fit](#cache-tags-cut-to-fit) |
 | API requests stalled (5+ over 10 s, 1 h) | [API requests stalled](#api-requests-stalled) |
 | Cron failure email not sent, or post-write sync failed | [A scheduled job failed](#a-scheduled-job-failed) |
 | Data quality check found ERROR-severity issues (daily) | [Data quality job failed or not running](#data-quality-job-failed-or-not-running) |
@@ -79,6 +80,7 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 | Turnstile verdicts unknown > 20% (1 h) | [Turnstile verdicts unknown](#turnstile-verdicts-unknown) |
 | WAF rate-limit / challenge spike (> 2,000 / 1 h) | [WAF rate-limit / challenge spike](#waf-rate-limit--challenge-spike) |
 | Search-engine pings refused (> 90% over 72 h, daily) | [IndexNow submissions refused](#indexnow-submissions-refused) |
+| One unresolved client above 5% of yesterday's traffic (daily) | [One unresolved client above 5% of traffic](#one-unresolved-client-above-5-of-traffic) |
 | The five email alerts: failure rate, volume spike, held back in production, bounce rate, complaint rate (daily) | No runbook here. `docs/email.md` for the transport and delivery webhooks, `docs/NOTIFICATIONS.md` for what each template is |
 
 **Other signals.**
@@ -97,6 +99,8 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 **Signal:** a `[AECi] Scheduled job failed: <job>` email to `SUPPORT_EMAIL`
 (`cron-job-failed-alert`, AECI-1587). It sends once per job, UTC day and failure reason, after
 the last retry. It carries the reason, the deployed commit and the `job_runs` detail.
+A queue-backed job gets three retries, 30 s, 60 s and 120 s apart (AECI-2391). So the email
+means four attempts spread over about 3.5 minutes all failed, not one short D1 blip.
 
 **Triage.**
 
@@ -132,11 +136,11 @@ State these before an incident, not during one.
    windows, no add-on, max 20 per project (`observability/posthog/README.md`,
    manual step 4).
 2. **Absence detection depends on GitHub Actions being up.** No PostHog tier has
-   `notify_no_data`, so all eight no-data monitors are replaced by
+   `notify_no_data`, so absence is watched by
    `.github/workflows/posthog-liveness-sweep.yml`, which runs every 3 hours
    **outside** the Worker, which a Worker-hosted check cannot be. If GitHub Actions is degraded, cron
    liveness is **unchecked**, and the sweep says so rather than passing: **exit 0** =
-   all fourteen fresh, **exit 1** = a heartbeat is MISSING or STALE (with a
+   every heartbeat in `observability/posthog/project-config.json` → `liveness.crons` is fresh or `PENDING`, **exit 1** = a heartbeat is MISSING or STALE (with a
    `::error::` annotation naming the cron and its allowance), **exit 2** = the sweep
    could not run (PostHog 5xx, or no `POSTHOG_CLI_API_KEY`). **Exit 2 is red, not
    green — "the sweep could not run" is not "the crons are fine."** Never add
@@ -195,8 +199,8 @@ The first read after the first deploy in an env finds no stored build and builds
 **If HIT-rate looks low on the Cloudflare dashboard**
 
 1. Did someone just run `POST /admin/purge` (or trigger a `POST /api/promote` purge cascade)? A
-   broad/accidental purge causes a temporary, self-healing dip — check the "purge events by source"
-   widget / `aeci.cache.purge`; confirm it recovers within a TTL window.
+   broad/accidental purge causes a temporary, self-healing dip — check the Traffic board tile *Cache clears — what triggered them, and did they work*
+   (or `aeci.cache.purge`); confirm it recovers within a TTL window.
 2. Recent deploy? Workers Cache is per-version (`cross_version_cache` off), so every deploy
    cold-starts the cache — expect a short dip as it refills. Correlate with `GET /api/version`.
 3. Isolated to one `route_class`? A single class suggests a TTL or cache-key regression for those
@@ -206,7 +210,45 @@ The first read after the first deploy in an env finds no stored build and builds
    `Set-Cookie` on a cacheable route forces the native cache to `BYPASS`.
 
 **Escalation:** If not explained by a purge/deploy and not recovering, treat as a
-caching regression — page the on-call engineer (Phase 6 rotation TBD).
+caching regression and escalate to whoever owns the SSR Worker.
+
+---
+
+## Cache tags cut to fit
+
+The alert `AECi — A page went uncached: its cache tags did not fit (any, 24 h)` reads
+`aeci.cache.tags.truncated` (AECI-2025). A page named more entities than one `Cache-Tag` header
+can carry: 16 KB, or 1,000 tags. The page still loaded with a 200. The rule and both tiers are in
+`docs/CACHE_STRATEGY.md` §3, "A page never fails on its tag list". Live since 2026-12-04 (AECI-2094).
+
+**The alert fires on Tier B only** (`reason:uncacheable_product_tags_dropped`). Its label lists
+the route classes. Tier A (`reason:degraded_ttl`) does not fire. It is the `degraded_renders`
+column of the insight "Alert: a page went uncached because its cache tags did not fit" on the
+"What the alerts are watching" board. Read that column as a watch: a page growing toward Tier B.
+
+The two reasons:
+
+| `reason` | What happened | Is anything served stale? |
+|---|---|---|
+| `degraded_ttl` | Only `integration:`, partner `vendor:` or term tags were left out. The page is cached for 60 s (`TAG_OVERFLOW_TTL`). | A partner vendor's name or a review date can lag a write by up to 60 s. Nothing an "at once" promise covers. |
+| `uncacheable_product_tags_dropped` | A `product:`, `pair:`, lead `vendor:` or mandatory tag did not fit. The page is not stored at all. | No. Every visit renders it, so it costs a render and its API reads each time. |
+
+1. Find the page. Search PostHog Logs for `aeci.cache.tags.truncated`. Each line carries `path`,
+   `tags_total`, `tags_kept`, `tags_bytes`, `tags_invalid` and `dropped_by_type`. A Tier B line
+   is sampled: one per path per Worker isolate per 10 minutes. Its `skipped_since_last_log` says
+   how many renders that isolate did not log. The metric counts every render, so the alert's
+   number is visits, not pages.
+2. A large catalog page is expected to land here. A product with more than about 160 partners is
+   `degraded_ttl`. One with more than about 400 to 500 is `uncacheable_product_tags_dropped`. The
+   exact count depends on slug length. A taxonomy term page goes Tier B above about 520
+   products, and so does every `?page=N` of it. No action is needed unless the render cost shows
+   on `High p95 detail render`.
+3. `tags_invalid` above 0 means a slug or id holds a space, a non-ASCII character or more than
+   1,024 characters. Cloudflare would drop that tag silently. Fix the record's slug, then the
+   page caches again on its next render.
+4. A busy page on `uncacheable_product_tags_dropped` needs a coarser tag scheme. File the issue
+   against `docs/CACHE_STRATEGY.md` §2. Do not raise the limits in `cache-tags.ts`: they are
+   Cloudflare's.
 
 ---
 
@@ -302,7 +344,7 @@ is exactly "the Worker ran", so this alert is **unaffected** by the front-of-Wor
    | --- | --- | --- |
    | `/api/products/:slug` | 250 / 1000 ms | 75 / 500 ms |
    | `/api/vendors/:slug` | 50 / 750 ms | 25 / 100 ms |
-   | `/api/integrations` | 100 / 500 ms | 75 / 250 ms |
+   | `/api/integrations` (retired by AECI-2394) | 100 / 500 ms | 75 / 250 ms |
 
    Do not judge it by gateway wall time. The gateway writes the arrival row since AECI-1297,
    and its wall time likely includes that background work. AECI-1575 replaces this test.
@@ -345,13 +387,15 @@ API → investigate the SSR render path. Page on-call if user-facing.
 
 **What it means:** Users are hitting server errors. Highest-severity of the three.
 
+**Since AECI-2254 an API outage shows on both Workers.** A page whose resolver gets an API 5xx now answers 503 with `Retry-After`, not a cached 404. So a D1 overload raises the SSR 5xx count as well as the API's. Before, the SSR side showed a burst of 404s instead. A rise in SSR 503s with plain-text bodies points at the API, not at the render path.
+
 **First checks**
 
 1. Recent deploy? `GET /api/version` on both Workers; if a deploy lines up with the
    spike, consider rolling back (`promote-to-prod` / AECI-71).
 2. Read the errors: the logs, `service:(aeci-api OR aeci-web) status:error` — the API
    error handler logs `trace_id` + stack.
-3. Which side? Split the error-rate widget by `service`. API-dominant → D1/Drizzle
+3. Which side? Split the Traffic board tile *Failed requests per hour* by `service`. API-dominant → D1/Drizzle
    or a handler bug. SSR-dominant → render crash or a bad upstream response.
 4. Cloudflare platform: check the Workers dashboard for exceptions / CPU-limit errors.
 
@@ -362,13 +406,11 @@ mitigating so the post-mortem can reconstruct the failure.
 
 ## Algolia index drift
 
-**Alert:** none. The old `AECi — Algolia index drift (D1 ≠ Algolia)` monitor (value > 0
-daily, plus `notify_no_data` @ 48 h) **does not alert any more**. The value half is a
-**dashboard** read (PostHog "AECi — Search" → *Is Algolia out of step with our database?*)
-because it is report-only and negative drift self-heals; the liveness half becomes the
-**CI liveness sweep** (`algolia-drift`, window tightened 48 h → 26 h). The companion
-`AECi — Algolia orphan sweep capped` **does** stay a PostHog alert, on merit — it is a
-success-with-a-caveat and has its own action (below).
+**Alert:** none for drift itself. Drift is a **dashboard** read (PostHog "AECi — Search" →
+*Is Algolia out of step with our database?*), because it is report-only and negative drift
+self-heals. A drift job that stops running is caught by the **CI liveness sweep**
+(`algolia-drift`, 26 h). The companion `AECi — Algolia orphan sweep capped` **is** a PostHog
+alert: it is a success with a caveat, and it has its own action (below).
 **Metric:** `aeci.algolia.index_drift` — signed `D1 − algolia` count per `entity`/`index`
 (AECI-140, §23.1 daily data-quality check). Companion sweep signals:
 `aeci.algolia.orphans_removed` / `aeci.algolia.orphans_skipped_cap` (AECI-266; see below).
@@ -390,7 +432,7 @@ runs.** Repairing that needs a full index rebuild, or a write that bumps the row
 
 **First checks**
 
-1. Which index, and which sign? The alert is split `by {index}` — note `<env>_products` /
+1. Which index, and which sign? The dashboard tile and the orphan-cap alert split `by {index}` — note `<env>_products` /
    `_vendors` / `_integrations` and the sign/magnitude (logged with the gauge). Negative =
    orphans (self-healing); positive = missing rows.
 2. Recent promotes? Drift right after a `POST /api/promote` is expected until a sync runs.
@@ -400,7 +442,7 @@ runs.** Repairing that needs a full index rebuild, or a write that bumps the row
    Before that the sweep reported only as telemetry: `aeci.algolia.orphans_removed` and the
    `source:algolia-drift-cron` log `aeci.algolia.orphans_removed on <env>` for the same run, both
    still emitted. The next day's `index_drift` should read 0.
-4. No-data variant: if the alert is "no data for 48h", the daily cron
+4. The sweep reports `algolia-drift` missing or stale: the daily cron
    (`apps/api/src/scheduled.ts`) didn't report — check the staging/production API Worker's
    scheduled invocation in the Cloudflare dashboard / `wrangler tail`, and that
    `ALGOLIA_APP_ID` / `ALGOLIA_ADMIN_KEY` are set on the Worker.
@@ -411,11 +453,11 @@ runs.** Repairing that needs a full index rebuild, or a write that bumps the row
   refused the purge (the `AECi — Algolia orphan sweep capped` alert / a non-zero
   `aeci.algolia.orphans_skipped_cap`), confirm the orphan count is legitimate, then force it. The
   script reads the deployed D1 over `wrangler d1 execute --remote`, so it needs the Cloudflare D1
-  token (`CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`), **not** `DIRECT_URL`:
+  token (`CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`):
 
   ```bash
   CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
-    pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|production> --apply --force
+    pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|demo|production> --apply --force
   ```
 
   (production also requires `--allow-production`.)
@@ -425,8 +467,7 @@ runs.** Repairing that needs a full index rebuild, or a write that bumps the row
   another sync is not a repair for anything older than the watermark.**
 
   The real repair is a full index rebuild via the Access-gated `apps/datatool` Worker, which
-  rebuilds from D1 and purges edge cache afterwards. It covers all four tiers, `demo` included —
-  the drift CLI above does not (`--env` accepts `staging|production` only):
+  rebuilds from D1 and purges edge cache afterwards. It covers all four tiers, `demo` included:
 
   ```
   POST /api/reindex   { "target": "demo", "entities": ["integrations"] }
@@ -447,7 +488,7 @@ cron:
 
 ```bash
 CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
-  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|production>
+  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|demo|production>
 ```
 
 **Escalation:** if the cap keeps refusing, or orphans reappear every day, that points at a
@@ -458,27 +499,26 @@ misconfigured promoted-id read (wrong env/DB) or a churning source; capture the
 
 ## Algolia sync failed
 
-**Alerts (PostHog, hourly):** `AECi — Algolia sync failed (daily cron)` (a failed push) and
-`AECi — Algolia sync not running (no successful cron push)` (the cron stopped firing).
-**After AECI-1587:** the failure half is the Worker's `cron-job-failed-alert` email. It was the combined `AECi — Cron job failed (any
-daily/hourly job)` alert — read the `label_column` in the breach email to see it was this job —
-and it becomes **trigger-agnostic**, so a failed `trigger:promote` sync alerts too. The liveness half moves to the **CI
-liveness sweep** (`algolia-sync`), whose window is **tightened 48 h → 26 h**.
+**Signals:** a failed daily cron sends the Worker's `cron-job-failed-alert` email (AECI-1587),
+which names the job and the reason. A failed `trigger:promote` or by-id sync runs outside the
+cron and reaches the PostHog alert `AECi — Cron failure email not sent, or post-write sync
+failed` instead ([A scheduled job failed](#a-scheduled-job-failed)). A cron that stops firing
+is caught by the **CI liveness sweep** (`algolia-sync`, 26 h).
 **Metric:** `aeci.algolia.sync{outcome:failed}` — count of failed entity pushes; the
-liveness alert watches `aeci.algolia.sync{outcome:ok,trigger:cron}` instead
-(AECI-139 sync; AECI-141 monitors). Companion signals: `aeci.algolia.sync.records`
+liveness sweep watches `aeci.algolia.sync{outcome:ok,trigger:cron}` instead
+(AECI-139 sync). Companion signals: `aeci.algolia.sync.records`
 (`op:saved|deleted`) and `aeci.algolia.sync.duration_ms` per run.
 
 **What it means:** A push to one of the env's Algolia indexes failed — the daily 08:00 UTC
 (= 03:00 EST) incremental sync (`trigger:cron`) or the post-promote hook (`trigger:promote`). The affected
 index keeps serving stale results until the next successful run; there is **no page-level
-symptom**, which is why this monitor exists. On a cron failure the watermark for that entity
+symptom**, which is why this signal exists. On a cron failure the watermark for that entity
 is held so the next cron retries it.
 
 **First checks**
 
-1. Which entity / trigger? Pivot the "AECi Phase 3 — Search" dashboard (or the metric) by
-   `entity` (products/vendors/integrations) and `trigger`. A `trigger:promote` failure is a
+1. Which entity / trigger? Pivot the PostHog "AECi — Search" tile *Catalogue to Algolia — did the
+   sync run and did it work* (or the metric) by `entity` (products/vendors/integrations) and `trigger`. A `trigger:promote` failure is a
    single promote; a `trigger:cron` failure affects the whole daily window.
 2. Read the failure: the logs, `service:aeci-api` — `aeci.algolia.sync` (per-entity, with
    `reason` when failed), `aeci.algolia.sync.crashed` (the run threw before/around the push),
@@ -488,25 +528,26 @@ is held so the next cron retries it.
    (a graceful no-op, not a failure) — expected on local dev, never on staging/production.
 4. Algolia status? Check https://status.algolia.com — an Algolia outage surfaces as transient
    push failures that self-heal on the next run.
-5. Liveness alert ("sync not running"): this is the no-data variant of the `outcome:ok`
-   cron series — the 08:00 UTC (= 03:00 EST) cron (`apps/api/src/scheduled.ts`) hasn't reported a successful
-   push for 48h, so it likely isn't firing. Check the staging/production API Worker's scheduled
-   invocation in the Cloudflare dashboard / `wrangler tail`. (The "sync failed" alert does not
-   use no-data — `outcome:failed` is absent on a healthy run.)
+5. The sweep reports `algolia-sync` missing or stale: the 08:00 UTC (= 03:00 EST) cron
+   (`apps/api/src/scheduled.ts`) hasn't reported a successful push for 26 h, so it likely isn't
+   firing. Check the production API Worker's scheduled invocation in the Cloudflare dashboard /
+   `wrangler tail`.
 
 **Repair:** a failed entity is retried by the next daily cron (the watermark wasn't advanced).
 There is no bulk-sync CLI. The AECI-138 `db:algolia-bulk-sync` script never landed (AECI-1039).
 Two repair paths exist instead.
 
-- **Records missing, index otherwise correct:** reset that entity's watermark so the next
-  08:00 UTC run sweeps it whole without emptying the index. Procedure and flags:
+- **Records missing, index otherwise correct:** reset that entity's watermark with
+  `db:algolia-reset-watermark` (AECI-1960) so the next 08:00 UTC run sweeps it whole without
+  emptying the index. It works the same on staging, demo and production. Procedure and flags:
   `docs/SEARCH_RANKING.md` §1.2. The production dry run for `integrations` is below. Swap
-  `--entity` for `products` or `vendors`, and add `--apply --allow-production` to write.
+  `--entity` for `products` or `vendors`, and add `--apply --allow-production` to write. The
+  command prints the drift check to run after the sweep.
 - **Records must be rebuilt now:** the datatool reindex (`apps/datatool`, "Reindex now").
   It clears the index first, so search returns zero hits until it finishes. Run it off-peak.
 
 ```bash
-node scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs --env production --entity integrations
+pnpm --filter @aeci/api db:algolia-reset-watermark -- --env production --entity integrations
 ```
 
 **Escalation:** failures across multiple consecutive runs with Algolia healthy point at a data
@@ -517,15 +558,15 @@ on-call and capture a failing `reason` from the logs for the post-mortem.
 
 ## Home stats stale or compute failed
 
-**Alerts (PostHog, hourly):** `AECi — Home stats compute failed (daily cron)` (one or more `home.*`
-keys failed) and `AECi — Home stats not running (no daily compute)` (the cron stopped firing — the
-freshness alert). **After AECI-1587:** the failure half is the `cron-job-failed-alert`
-email, which names the job and the reason. It also covers a failed per-key compute. The freshness half moves to the **CI liveness sweep** (`home-stats`, 26 h).
+**Signals:** a failed daily run, including one failed `home.*` key, sends the
+`cron-job-failed-alert` email (AECI-1587), which names the job and the reason. A failed
+`trigger:promote` refresh reaches the PostHog alert `AECi — Cron failure email not sent, or
+post-write sync failed` ([A scheduled job failed](#a-scheduled-job-failed)). A cron that stops
+firing is caught by the **CI liveness sweep** (`home-stats`, 26 h).
 **Metric:** `aeci.stats.compute.key{outcome:failed}` (failed per-key computes) **+** the job-level
 `aeci.stats.compute{outcome:failed}` count — the job-level term covers a pre-compute crash that
-emits no per-key points. The freshness/liveness alert watches the `aeci.stats.compute{trigger:cron}`
-heartbeat (one point per completed run, any outcome) via `notify_no_data` instead (AECI-178 compute;
-AECI-180 monitors).
+emits no per-key points. The liveness sweep watches the `aeci.stats.compute{trigger:cron}`
+heartbeat (one point per completed run, any outcome) instead (AECI-178 compute).
 Companion signals: `aeci.stats.compute{outcome:success|partial|failed}` (job rollup),
 `aeci.stats.compute.duration_ms` + `aeci.stats.compute.key.duration_ms` per run.
 
@@ -533,21 +574,20 @@ Companion signals: `aeci.stats.compute{outcome:success|partial|failed}` (job rol
 07:00 UTC = 02:00 EST) recomputes the eleven `home.*` `stats_cache` rows. Each
 key computes/validates/upserts independently, so a single failed key leaves **that** cached value
 stale (or absent) while the rest refresh — e.g. a failed `home.popular_products` keeps yesterday's
-"Popular:" row. The home page never errors; it just serves the last good numbers. The "not running" freshness
-alert means no completed run reported in ~26h — a **missed daily run**, so `computed_at` for the
+"Most viewed" row. The home page never errors; it just serves the last good numbers. A "missing" or "stale" `home-stats`
+row in the sweep means no completed run reported in ~26h — a **missed daily run**, so `computed_at` for the
 `home.*` keys is going stale with no page-level symptom.
 
 **First checks**
 
-1. Which alert? "Compute failed" → the cron ran (or crashed pre-compute) and reported a failure: a
-   key threw/failed validation, or the whole job crashed before any key ran. "Not running" → no
-   completed run reported at all in ~26h (freshness). A pre-compute crash trips "Compute failed" (via
-   the job-level `aeci.stats.compute{outcome:failed}`) but not "Not running" — the crash still emits
-   the liveness heartbeat. "Not running" fires only when the cron never reports (it never fired, or
-   never reached even the crash path), in which case there's no failure metric and "Compute failed"
-   stays silent.
-2. Which key? `aeci.stats.compute.key{outcome:failed}` is per key — pivot the "AECi Phase 4 — Home /
-   Stats" dashboard by `key`, and read the logs, `service:aeci-api source:stats-cron`
+1. Which signal? The failure email → the cron ran (or crashed pre-compute) and reported a failure: a
+   key threw/failed validation, or the whole job crashed before any key ran. The sweep → no
+   completed run reported at all in ~26h (freshness). A pre-compute crash sends the email (via
+   the job-level `aeci.stats.compute{outcome:failed}`) but does not trip the sweep — the crash still
+   emits the liveness heartbeat. The sweep fires only when the cron never reports (it never fired, or
+   never reached even the crash path), in which case there's no failure and no email.
+2. Which key? `aeci.stats.compute.key{outcome:failed}` is per key — read the PostHog
+   "AECi — Home page numbers and page-view logging" tile *Which home-page figure failed*, and read the logs, `service:aeci-api source:stats-cron`
    (`aeci.stats.compute <key> status=failed`, with `reason`; `aeci.stats.compute.crashed` is a
    pre-compute throw before any key ran).
 3. DB health: the job reads/writes Cloudflare D1 via the Worker's `DB` binding. A D1 outage or a
@@ -556,11 +596,10 @@ alert means no completed run reported in ~26h — a **missed daily run**, so `co
 4. Recent deploy? A regression in `lib/home-stats.ts` (a producer) or a `stats_cache` schema drift
    that fails the shared `statsCacheValueSchemas` validation shows as `outcome:failed` with a
    `validation failed: …` reason. Correlate with `GET /api/version`.
-5. "Not running" only: confirm the 07:00 UTC cron fired — check the staging/production API Worker's
+5. Sweep only: confirm the 07:00 UTC cron fired — check the staging/production API Worker's
    scheduled invocation in the Cloudflare dashboard / `wrangler tail`, and that the `STATS_QUEUE`
-   binding + the `0 7 * * *` trigger are present (`apps/api/wrangler.jsonc`, staging + production
-   only). (The "compute failed" alert does **not** use no-data — `outcome:failed` is absent on a
-   healthy run.)
+   binding + the `0 7 * * *` trigger are present (`apps/api/wrangler.jsonc`, staging, demo and
+   production).
 
 **Repair:** there is no manual trigger endpoint yet (ADR 0013 leaves a future REST/queue producer
 out of scope). Fix the root cause; the **next daily cron self-heals** — `computed_at` advances and
@@ -569,8 +608,8 @@ single flaky key needs no immediate action beyond confirming it recovers next ru
 
 **Escalation:** repeated failures of the same key across consecutive days (DB healthy) point at a
 producer regression in `apps/api/src/lib/home-stats.ts` or a `stats_cache`/schema drift — page
-on-call and capture a failing `reason` from the logs for the post-mortem. A persistent "not running"
-alert with a healthy Worker is a cron/queue wiring problem (see check 5).
+on-call and capture a failing `reason` from the logs for the post-mortem. A persistent missing heartbeat
+with a healthy Worker is a cron/queue wiring problem (see check 5).
 
 ---
 
@@ -585,7 +624,8 @@ ratio over 10m (AECI-177 write; AECI-180 monitor). Companion signal: the `aeci.a
 log carries the `reason`.
 
 **What it means:** `POST /api/page-views` validates the body, returns **204 immediately**, and
-inserts one `page_views` row via `ctx.waitUntil()`. A failing insert is **user-invisible** (the 204
+puts one message on the page-view queue. The queue consumer inserts the `page_views` row
+(AECI-2260). A failing insert is **user-invisible** (the 204
 already went out) — but `page_views` is the **only** source for `home.trending_products` and
 `home.popular_products`, so a sustained insert regression silently **zeroes both** at the next 07:00 UTC
 daily compute (popular drains more slowly, over its 30-day window). This
@@ -593,11 +633,17 @@ monitor exists to surface the regression *before* the home page changes. (Distin
 stats compute failed": there the compute job breaks; here the upstream data the compute reads stops
 arriving.)
 
-An empty `home.popular_products` switches the hero's "Popular:" row to the five largest categories
+An empty `home.popular_products` switches the hero's "Most viewed" row to the five largest categories
 (AECI-1572). That happens by design when no product clears the `TRENDING_MIN_VIEWS` floor (currently 3)
 in a low-traffic window, so category links there look the same as a write regression. That is why this write-rate metric, not the home's appearance,
-is the alerting signal. Corollary when triaging: a short "Popular:" row, or one that names categories, is **not** on its own
+is the alerting signal. Corollary when triaging: a short "Most viewed" row, or one that names categories, is **not** on its own
 evidence of a page-views regression; confirm against `aeci.pageviews.write{outcome:failed}`.
+
+**Since AECI-2260 a D1 overload is not a failure.** The consumer retries a failed batch with backoff, so an overload shows as `aeci.pageviews.queue{outcome:retried}` and late rows, not as `failed`. `failed` counts only a view whose 21st attempt failed, or one whose request-side prepare threw. Those views sit on `aeci-page-view-ingest-dlq-{env}` for 4 days. To replay them, move them back onto `aeci-page-view-ingest-{env}`, for example with a one-off consumer or `wrangler queues` once the cause is fixed. A replayed view is deduped by its key, so a replay that overlaps a success writes no second human row.
+
+After a replay, the replayed rows missed the day-close jobs for their days. Re-run the traffic classification backfill for each affected day (`ops:backfill-traffic-classifications`, "Traffic classification" in this runbook), then the `metrics_daily` backfill for the same days (`ops:backfill-metrics-daily`). The classification backfill also rebuilds each day's per-product rollup (`page_view_product_daily`, AECI-2262). A replayed day in the last 32 days is rebuilt by the next 00:45 run anyway.
+
+**Rolling the API Worker back past AECI-2260.** The page-view queue consumer stays attached to the Worker script, and a version from before AECI-2260 has no page-view branch in its `queue()` handler. Its messages would go to the scheduled-job path and fail. Before such a rollback, pause the consumer (`wrangler queues consumer` on `aeci-page-view-ingest-{env}`) and resume it after the roll-forward, or accept that the queued views go to the dead-letter queue. Since AECI-2269 dropped the full dedupe index (migration 0145), a rollback to any version before AECI-2261 is unsafe for page views. Those versions target `ON CONFLICT (dedupe_key)`, which matches no index, so every insert fails. That includes the first AECI-2260 version.
 
 **First checks**
 
@@ -626,7 +672,7 @@ retune once production traffic is known.)
 
 **Alert:** `AECi — Raw page-view store missed a capture (any, 1 h)` (`pageviews-raw-unsent`, AECI-1384) —
 PostHog, hourly, production only. It fires when `aeci.pageviews.raw` has any `outcome:failed` or
-`outcome:skipped` in the last hour. Not applied until `apply.sh` is run (Chris's step).
+`outcome:skipped` in the last hour. Live in production (read 2026-12-02, AECI-1958).
 
 **What it means:** every capture that reaches the API writes a raw JSON envelope to the `PAGE_VIEW_RAW`
 Pipelines stream, which lands in the `aeci-page-views-raw-<env>` R2 bucket (ADR 0041). The D1 `page_views`
@@ -660,8 +706,8 @@ making the D1 write wait on the raw write.
 
 **Alert:** `AECi — page_views archive failed or unbound (any, 24 h)` (`pageviews-archive-failed`,
 AECI-1228). PostHog, daily, production only. It fires when `aeci.pageviews.archive` has any
-`outcome:failed` or `outcome:archive_unbound` in the last 24 hours. Not applied until `apply.sh` is
-run (Chris's step).
+`outcome:failed` or `outcome:archive_unbound` in the last 24 hours. Live in production (read
+2026-12-02, AECI-1958).
 
 **What it means:** the 03:00 retention job copies each `page_views` day to the permanent R2 archive
 at 371 days old, before the 400-day prune may delete it (ADR 0050, `ADMIN_PANEL_SPEC.md` §7.4 rule 5).
@@ -692,8 +738,8 @@ ledger row is what lets the prune delete the day.
 
 **Alert:** `AECi — Turnstile verdicts unknown > 20% (1 h)` (`pageviews-turnstile-unknown`, AECI-1457).
 PostHog, hourly, production only. It fires when `unknown` is over 20% of `pass + fail + unknown` on
-`aeci.pageviews.turnstile` in the last hour, once at least 20 verdicts ran. Not applied until
-`apply.sh` is run (Chris's step). Silent on a tier with no `TURNSTILE_SITE_KEY`: its beacons carry no
+`aeci.pageviews.turnstile` in the last hour, once at least 20 verdicts ran. Live in production
+(read 2026-12-02, AECI-1958). Silent on a tier with no `TURNSTILE_SITE_KEY`: its beacons carry no
 token and count as `verdict:absent`, which the ratio excludes. Production carries a site key since
 AECI-1581, so it can fire there once applied. An excluded visitor's beacon also counts as `verdict:absent`.
 
@@ -766,65 +812,6 @@ pull recovers it. Cloudflare keeps requests for 90 days and firewall events for 
    90-day limit. Upload the output under `graphql-backfill/` in the same bucket.
 3. Note the window and how it was filled in the issue.
 
-## page_views duplicate PK (prod data corruption) — historical (Postgres only)
-
-> **No longer applicable.** This runbook is Postgres-specific (`BIGSERIAL` PK, sequences, `pg_dump`/`pg_restore`). `page_views` now lives in **Cloudflare D1** (ADR 0016), and `refresh-staging.yml` no longer does any `pg_dump`/restore (it was gutted in AECI-278). The symptom below can no longer occur. Kept for historical reference only.
-
-**Symptom (historical):** the `refresh-staging` workflow failed at the **"Restore prod data into staging"** step
-with:
-
-```
-pg_restore: error: could not create unique index "page_views_pkey"
-DETAIL:  Key (id)=(N) is duplicated.
-```
-
-**What it means:** prod's `page_views` table physically contains rows with duplicate `id` values.
-`page_views.id` is a `BIGSERIAL PRIMARY KEY` (`page_views_pkey`), so this is only possible if that
-unique index is **not enforced in prod** (never created, dropped, or left `INVALID`). The `pg_dump`
-COPY stream carries the dups verbatim; on restore, pg_restore loads the rows and then can't rebuild
-the PK. (The app insert path — `apps/api/src/routes/page-views.ts` — never sets `id` explicitly; it
-relies on the sequence default, so the corruption is a DB-level constraint/sequence problem, not an
-application bug.)
-
-**Why `refresh-staging` no longer breaks on it:** the "Dump prod" step excludes `page_views` *data*
-(`--exclude-table-data='public.page_views'`) — the table structure still transfers and staging
-self-heals from its own captured views. This runbook covers cleaning up the **prod** corruption,
-which the exclusion only sidesteps.
-
-**Repair (one-off, against prod via `DIRECT_URL_PRODUCTION`):** confirm the damage, dedup keeping the
-newest row per id, re-sync the sequence, then (re)assert the PK so it can't recur.
-
-```sql
--- 1. Confirm: which ids are duplicated, and is the PK actually enforced?
-SELECT id, count(*) FROM page_views GROUP BY id HAVING count(*) > 1 ORDER BY id;
-SELECT conname, convalidated FROM pg_constraint
-  WHERE conrelid = 'public.page_views'::regclass AND contype = 'p';
-
--- 2. Dedup: keep one physical row per id (ctid is the physical row pointer).
-DELETE FROM page_views a
-  USING page_views b
-  WHERE a.id = b.id AND a.ctid < b.ctid;
-
--- 3. Re-sync the BIGSERIAL sequence to max(id) so new inserts don't collide.
-SELECT setval(pg_get_serial_sequence('public.page_views', 'id'),
-              COALESCE((SELECT max(id) FROM page_views), 1));
-
--- 4. If the PK was missing/invalid, (re)create it so dups can't return.
---    (Skip if step 1 showed a valid page_views_pkey already present.)
-ALTER TABLE public.page_views
-  ADD CONSTRAINT page_views_pkey PRIMARY KEY (id);
-```
-
-**Verify:** re-run step 1 (no rows from the `HAVING` query; `convalidated = t`). After cleanup, the
-`--exclude-table-data` guard in `refresh-staging` is belt-and-suspenders and can stay — staging has no
-need for prod's eyeball-analytics rows regardless.
-
-**Escalation:** if the dedup count is large or the PK can't be created because dups remain, stop and
-investigate how unconstrained writes happened (a prod migration that didn't apply the baseline PK, or
-a manual/restore load that bypassed it) before forcing the constraint.
-
----
-
 ## Auth sign-in error-rate spike
 
 **Alert:** `AECi — Auth sign-in error rate > 30% (1 h)` — PostHog, hourly. 30%
@@ -832,30 +819,39 @@ threshold, with a **≥5-attempt floor**. The floor is deliberate: at current vo
 sign-in out of two is 50% and would page.
 **Metric:** `aeci.auth.signin{outcome:failed}` / `aeci.auth.signin` (all) — the failed-completion ratio
 over 15m, `service:aeci-web` (AECI-206). `attempts = sum over outcomes`; failure `reason` ∈
-`link_invalid` / `missing_code` / `auth_not_configured`. The user lands on `/auth/login?error=<reason>`,
+`link_invalid` / `provider_failed` / `missing_code` / `auth_not_configured`. The user lands on `/auth/login?error=<reason>`,
 which shows a notice for each reason (AECI-1100), so a report of "it said my link expired" is `link_invalid`.
+A cancelled or refused Microsoft, LinkedIn or Google sign-in is `provider_failed` (AECI-2251, AECI-2252).
 
 **What it means:** A high share of sign-in *completions* at `/auth/callback` are failing. This is the
 **SSR Worker** (`apps/web`), not the API. It is usually a config/provider problem, not user error:
-a broken callback/redirect URL, a misconfigured or paused Supabase project, or a Google OAuth outage.
+a broken callback/redirect URL, a misconfigured or paused Supabase project, or an outage or credential problem at Microsoft, LinkedIn or Google.
 (Browser-side *initiation* — the magic-link send and the OAuth redirect-out — is a deferred RUM signal,
 so a user who never returns to the callback isn't counted here.)
 
 **First checks**
 
-1. Which method / reason? Pivot the "AECi Phase 5 — Auth/Reviews" dashboard sign-in widgets by `method`
-   (`google` / `magic_link`) and `reason`. A `google`-only spike points at OAuth (provider / client-id /
-   redirect-URI); a both-methods spike points at the callback handler or Supabase project itself.
+1. Which method / reason? Pivot the PostHog "AECi — Sign-ins, reviews and moderation" tile
+   *Sign-ins — how people signed in, and whether it worked* by `method`
+   (`google` / `microsoft` / `linkedin` / `magic_link`) and `reason`. A spike on one provider points at that
+   provider (client id, secret, redirect URI); a spike on every method points at the callback handler or
+   Supabase project itself. A `microsoft`-only spike that starts on one date is the client secret expiring
+   (the expiry is recorded in `docs/environments.md`, "Deployed Supabase Auth: Microsoft and LinkedIn providers").
 2. Read the failures: the logs, `service:aeci-web` around `/auth/callback`.
    - `reason:auth_not_configured` → the env has no Supabase config (`window.__AECI_SUPABASE__` / the
      server client). Check the SSR Worker's Supabase vars/secrets for that env.
-   - `reason:link_invalid` → expired/reused magic link, user-denied OAuth, or a failed PKCE
-     `exchangeCodeForSession` (clock skew, a rotated Supabase anon key, a redirect-URI mismatch).
+   - `reason:link_invalid` → an expired or reused magic link, or a failed PKCE `exchangeCodeForSession`
+     on an emailed link (clock skew, a rotated Supabase anon key, a redirect-URI mismatch).
+   - `reason:provider_failed` → a Microsoft, LinkedIn or Google sign-in the person cancelled, a provider
+     that refused, an account that shared no email address, or a failed code exchange on a provider
+     sign-in. A steady trickle is people cancelling. A spike on one `method` is a provider or credential
+     problem. Check the provider is still on with the `/authorize` curl in `docs/environments.md`
+     (302 is on, 400 is off) and, for `microsoft`, whether the client secret has expired.
    - `reason:missing_code` → callers hitting `/auth/callback` with no `code` (a broken redirect URL or a
      crawler) — confirm the configured Supabase redirect URLs match the deployed origin.
 3. Recent deploy? Correlate with `GET /_version` on the SSR Worker — an `apps/web` auth change
    (`auth.service.ts` / `auth-callback.ts`) or a changed redirect URL lines up with the step-change.
-4. Provider/platform: check Google Cloud OAuth consent/credentials and https://status.supabase.com.
+4. Provider/platform: check the Google Cloud OAuth consent and credentials, the Microsoft Entra app registration and its secret expiry, the LinkedIn app, and https://status.supabase.com.
 
 **Escalation:** a sustained spike not explained by a single expired-link burst is page-worthy — sign-in
 is the gate to every authenticated write (reviews, account, admin). Capture a failing `reason` from the
@@ -881,8 +877,8 @@ of `/admin/reviews`).
 
 **First checks**
 
-1. Which reason? Pivot the "AECi Phase 5 — Auth/Reviews" dashboard toxicity widgets / the metric by
-   `reason`. `timeout`-dominated → the model is slow (the client caps at 4s); `http_error` → non-2xx
+1. Which reason? Pivot the PostHog "AECi — Sign-ins, reviews and moderation" tile
+   *Automatic abuse screening — volume, failures and why* (or the metric) by `reason`. `timeout`-dominated → the model is slow (the client caps at 4s); `http_error` → non-2xx
    (rate-limit/`429`, auth/`401`/`403`); `network` → connectivity or a body that won't parse; `malformed` →
    a 200 whose reply had no parseable integer (a prompt/response-shape change).
 2. Read the failures: the logs, `service:aeci-api source:toxicity`, carry the message + status.
@@ -905,12 +901,11 @@ is a launch-tunable starting point — see `docs/OBSERVABILITY.md`.)
 
 ## Moderation queue backlog
 
-**Alert:** none. The old `AECi — Moderation queue backlog (oldest pending > 48h)` monitor
-(threshold plus a `notify_no_data` cron-liveness check) was retired in AECI-651.
+**Alert:** none, on purpose.
 
 > **The backlog does not alert.** It is a **dashboard** read
 > (PostHog "AECi — Sign-ins, reviews and moderation" → *Moderation queue — how deep, and how
-> long the oldest has waited*), and the liveness half moves to the **CI liveness sweep** (`moderation-snapshot`, 26 h).
+> long the oldest has waited*). A snapshot cron that stops is caught by the **CI liveness sweep** (`moderation-snapshot`, 26 h).
 > That is a deliberate call — a chronic backlog is a staffing/process issue, not an incident —
 > but it means **nobody is paged about it**, so it has to be *looked at*. It is a row in the
 > daily pass in `POST_LAUNCH_MONITORING.md` §1 for exactly that reason.
@@ -926,20 +921,20 @@ approved, so there's no page-level symptom — just submitters waiting.
 
 **First checks**
 
-1. Which alert? **Threshold** (`> 48h`) → the queue is backing up; work it. **No-data** → the 06:00
-   snapshot cron stopped (see check 3) — the age signal is stale, which is itself a problem.
+1. Which signal? **Oldest pending over 48 h** on the dashboard → the queue is backing up; work it.
+   **The sweep reports `moderation-snapshot` missing** → the 06:00 snapshot cron stopped (see
+   check 3) — the age signal is stale, which is itself a problem.
 2. Work the queue: open `/admin/reviews` (default = pending, oldest-first / `queue_age`) and
-   approve/reject the oldest items. The gauge drops at the next 06:00 snapshot (or immediately reflects
-   on the dashboard's `queue_depth` once you reload, but the **alert** clears on the next daily point).
-   Pivot the dashboard "Moderation queue" widget for the depth + age trend.
-3. No-data variant: confirm the 06:00 UTC cron fired — check the staging/production API Worker's
+   approve/reject the oldest items. The gauge drops at the next 06:00 snapshot. `GET /api/admin/summary`
+   shows the live depth at once. Read the same tile for the depth and age trend.
+3. Sweep reports it missing: confirm the 06:00 UTC cron fired — check the staging/production API Worker's
    scheduled invocation in the Cloudflare dashboard / `wrangler tail`, and that the `0 6 * * *` trigger is
-   present (`apps/api/wrangler.jsonc`, staging + production only). The moderation job runs **inline** (no
+   present (`apps/api/wrangler.jsonc`, staging, demo and production). The moderation job runs **inline** (no
    queue), so there's no `MODERATION_QUEUE` binding to check — only the trigger and the Worker's
    `DB` binding (a D1/Drizzle failure logs `aeci.moderation.queue.crashed`, `source:moderation-cron`).
 
 **Repair:** there is no auto-remediation — moderators clear the backlog via `/admin/reviews`. The gauge
-self-resolves to 0 once the queue is empty. A persistent no-data with a healthy Worker is a cron/trigger
+self-resolves to 0 once the queue is empty. A persistently missing heartbeat with a healthy Worker is a cron/trigger
 wiring problem (check 3).
 
 **Escalation:** a chronic backlog is a **staffing/process** issue, not an engineering one — route it to
@@ -952,9 +947,8 @@ cron to hourly if a tighter SLA is needed.)
 ## Linear pipeline failure (issue creation / sync)
 
 **Alert:** `AECi — Linear pipeline failure rate > 50% (1 h)` (AECI-219 / Phase 6.12) —
-PostHog, hourly. 1 h window, 50% threshold, with a **≥3-attempt floor**. Traffic-driven, so
-deliberately **no** `notify_no_data` — no submits/resolves (and the absent-key no-op) emit nothing, so
-zero is the healthy pre-launch state.
+PostHog, hourly. 1 h window, 50% threshold, with a **≥3-attempt floor**. Traffic-driven:
+no submits/resolves (and the absent-key no-op) emit nothing, so an empty hour is healthy.
 **Metric:** the combined failure **rate** of the two outbound Linear write paths over **terminal**
 attempts — `aeci.linear.issue{outcome:failed}` (request→Linear creation, §6.4) + `aeci.linear.sync{outcome:failed}`
 (admin resolve/reject site→Linear push, §6.6), divided by the same metrics excluding `skipped_exists` /
@@ -970,7 +964,8 @@ has no reconciliation retry, so Linear silently diverges from Supabase until som
 
 **First checks**
 
-1. **Which path?** Pivot the 'AECi Phase 6 — Requests/Moderation' dashboard (or Metrics Explorer) to
+1. **Which path?** Read the PostHog "AECi — Vendor requests and their Linear issues" tiles
+   *Linear issues opened from site requests* and *Pushing decisions back to the site* to
    split `aeci.linear.issue{outcome:failed}` vs `aeci.linear.sync{outcome:failed}`. Both failing → a
    shared cause (key/Linear outage). Only `sync` failing → likely a state/transition-id problem specific
    to the resolve/reject push.
@@ -1004,7 +999,7 @@ The 50% threshold + 1h window are launch-tunable starting points (`docs/OBSERVAB
 **Alert:** `AECi — Linear webhook HMAC failures > 3 (1 h)` (AECI-219 / Phase 6.12) —
 PostHog, hourly. It stays
 its own alert rather than folding into the cron-failure email, because it is a **security**
-signal, not a job signal. Deliberately **no** `notify_no_data` — a bad signature is the only thing that emits this, so zero is healthy.
+signal, not a job signal. A bad signature is the only thing that emits this, so zero is healthy.
 **Metric:** `aeci.webhooks.linear.hmac_failure` (count) — emitted by `POST /api/webhooks/linear`
 (`routes/webhooks.ts`, AECI-212 / Phase 6.5) when the `Linear-Signature` header is missing or doesn't
 match `LINEAR_WEBHOOK_SIGNING_SECRET`. The request is rejected **401 before any write** (fail-closed).
@@ -1077,9 +1072,9 @@ ticket again on its own, and the row drops out of the next run.
 2. If the claim needs evidence rather than a decision, open the **Administer** link
    (`/admin/claims/:id`) — that is where the claimant's LinkedIn profile, the `domain_match` signal
    and the operator note live.
-3. To park a claim deliberately (the §5.2 pure-connector case in
-   `STAGE_2_VENDOR_PORTAL_SPEC.md`), write the operator note AND move the Linear ticket out of
-   Backlog. Leaving it in Backlog is what keeps the warning firing.
+3. To park a claim deliberately, write the operator note AND move the Linear ticket out of
+   Backlog. Leaving it in Backlog is what keeps the warning firing. A connector-vendor claim is
+   not a reason to park: it is approved like any other (`STAGE_2_VENDOR_PORTAL_SPEC.md` §5.2).
 
 ### If the numbers look wrong
 
@@ -1102,19 +1097,14 @@ and a silent drift would either double-send or skip a band with nothing failing.
 
 ## Linear reconciliation — stuck requests
 
-**Alert:** `AECi — Linear reconciliation: persistent stuck requests` (PostHog, hourly). Two
-monitors used to share this runbook — that one
-(the persistent-failure signal; deliberately **no** `notify_no_data` — the count is emitted only when the
-failure condition holds, so zero points is healthy) and its liveness companion `AECi — Linear
-reconciliation sweep not running` (AECI-219 / Phase 6.12; a `notify_no_data` check on the always-emitted
-`aeci.linear.reconcile.stuck` gauge — no point for ~1h ≈ 4 missed sweeps means the cron itself stalled).
+**Alert:** `AECi — Linear reconciliation: persistent stuck requests` (PostHog, hourly). The count
+is emitted only when the failure condition holds, so zero points is healthy. It is its own alert
+rather than part of the cron-failure email: the sweep is healthy, a **user-visible vendor request**
+is stuck, and the operator action is to open that request, not to restart a job.
 
-> **After AECI-651** the persistent-failure half stays its **own** PostHog alert rather than folding
-> into the cron-failure email — the sweep is healthy; a **user-visible vendor request** is
-> stuck, and the operator action is to open that request, not to restart a job. The liveness half
-> moves to the **CI liveness sweep** (`request-reconcile`), whose window is **relaxed 60 → 90 min**.
-> The extra 30 minutes is margin for the *sweep's own* lateness, not the job's — the sweep runs every
-> 3 hours, so a 60-minute allowance would false-positive on the checker rather than the checked.
+**Liveness:** a stalled reconciliation cron is caught by the **CI liveness sweep**
+(`request-reconcile`, 90 min, on the always-emitted `aeci.linear.reconcile.stuck` gauge). The
+allowance is 90 minutes, not 60, as margin for the *sweep's own* lateness: it runs every 3 hours.
 **Metric:** `aeci.linear.reconcile.persistent_failure` (count) — requests stuck past the persistent
 threshold (~60m) AND still failing after a retry; companion `aeci.linear.reconcile.stuck` (backlog
 gauge) and `aeci.linear.reconcile.attempt` (`outcome:cleared|still_failing`). Emitted by the
@@ -1144,15 +1134,15 @@ parallel `reasons` array** — read that first, it usually ends the investigatio
 **What it means:** A claim/correction was submitted but its Linear issue was never created — the §6.4
 on-submit `createLinearIssueForRequest()` failed, and the §6.7 sweep has retried it for >~1h without
 success. The `vendor_requests` row is sitting `open` / `linear_issue_id = null`. It is **not lost** —
-it is visible in `/admin/requests` and being retried every 15 min — but the assignee (Chris/Bill) was
-never notified by Linear, so it needs a human. **Not user-facing:** the submitter got their `201` and
+it is visible in `/admin/requests` and being retried every 15 min — but the assignee (Chris, the
+only member of `ASSIGNEE_IDS` in `lib/linear.ts`) was never notified by Linear, so it needs a human. **Not user-facing:** the submitter got their `201` and
 "we'll follow up" message; the gap is internal routing.
 
 **First checks**
 
-1. **Which alert?** `sweep not running` (no-data) → the every-15-min sweep stalled outright; the backlog
-   gauge `aeci.linear.reconcile.stuck` stopped reporting. `persistent stuck requests` → the sweep is
-   running but a request is genuinely stuck. Either way, confirm the sweep is running: if the backlog
+1. **Which signal?** The liveness sweep reports `request-reconcile` missing → the every-15-min sweep
+   stalled outright; the backlog gauge `aeci.linear.reconcile.stuck` stopped reporting. The
+   `persistent stuck requests` alert → the sweep is running but a request is genuinely stuck. Either way, confirm the sweep is running: if the backlog
    gauge has flat-lined / stopped reporting, check the API Worker's scheduled invocations / `wrangler
    tail`, confirm the `*/15 * * * *` trigger is present in `apps/api/wrangler.jsonc` (staging +
    production only) and the `aeci-reconcile-<env>` queue + consumer exist. A stalled sweep means stuck
@@ -1187,7 +1177,9 @@ to `SUPPORT_EMAIL` (`aeci.linear.reconcile.email{outcome:sent|failed|skipped|sup
 when `RESEND_API_KEY` / `SUPPORT_EMAIL` are absent the outcome is `skipped`, so **this alert +
 the `/admin/requests` queue remain the guaranteed notification** (§6.2). On a non-production tier
 with no `LINEAR_API_KEY`, the sweep sends no email at all (AECI-1198). The key is production-only,
-so a stuck row there is expected and not paged by mail. Make sure on-call routes a
+so a stuck row there is expected and not paged by mail. There the `persistent_failure` log is
+`info`, not `error`, so a staging test row stops reading as an error every 15 minutes. The metric
+still fires. A missing key on production stays an `error`. Make sure on-call routes a
 persistent failure to whoever owns the Linear pipeline. (The 15-min cadence + ~60m persistent threshold are launch-tunable —
 see `docs/OBSERVABILITY.md` and the constants in `lib/reconciliation-sweep.ts`.)
 
@@ -1195,23 +1187,18 @@ see `docs/OBSERVABILITY.md` and the constants in `lib/reconciliation-sweep.ts`.)
 
 ## Data quality job failed or not running
 
-**Alerts (PostHog, hourly):**
-- `AECi — Data quality check found ERROR-severity issues (by check)` — an integrity check (`promotion_status_invariant`, `reviews_missing_anonymized_at`) found defects. **Pages.**
-- `AECi — Data quality check found WARN-severity issues (by check)` — a hygiene check found issues. **Informational / non-paging** (AECI-279 severity split; the digest carries the rows).
-- `AECi — Data quality job failed (daily cron)` — a check threw or a pre-run crash.
-- `AECi — Data quality job not running (no daily run)` — the cron stopped firing.
+**Signals.** Four cases, and the split is worth knowing before you triage:
 
-**After AECI-651** the four split four ways, and the split is worth knowing before you triage:
-
-- **ERROR severity stays its own PostHog alert** — the job **succeeded**; the DATA is wrong.
+- **ERROR severity is its own PostHog alert**, `AECi — Data quality check found ERROR-severity
+  issues` (`data-quality-error`) — the job **succeeded**; the DATA is wrong.
   Different runbook entirely (triage the finding, don't restart the job). The query uses
   `max(abs(value))`, so a check that **threw** (sentinel `-1`) also fires. Since
   2026-10-29 PostHog checks it **daily**, not hourly, so a finding sends one email per run, not
   24. The email can arrive up to a day after the 04:00 UTC run; `/admin/system` shows it sooner.
-- **WARN severity stops alerting** — dashboard ("AECi — Scheduled jobs and data cleanup" →
+- **WARN severity does not alert** — dashboard ("AECi — Scheduled jobs and data cleanup" →
   *Nightly data-quality checks*) plus the daily digest, which already carries the rows.
 - **"Job failed" is the Worker's** `cron-job-failed-alert` email, which names the job and the reason.
-- **"Not running" moves to the CI liveness sweep** (`data-quality`, 26 h).
+- **"Not running" is the CI liveness sweep's** (`data-quality`, 26 h).
 
 **Metrics:**
 - `aeci.data_quality.check{check:<id>}` — per-check issue count (0 = clean; **-1** = the check threw).
@@ -1273,8 +1260,8 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > Each line names an index and the slug of an unclaimed product or vendor whose record still
 > carries a `logo_url`. The record builders already null the field, so the record is stale: the
 > nightly sync only re-pushes rows whose `updated_at` moved. Do not edit D1 to bump `updated_at`.
-> Reset that entity's watermark (`SEARCH_RANKING.md` §1.2) and let the next 08:00 UTC sync rebuild
-> the records without emptying the index. Check the repair with
+> Reset that entity's watermark with `db:algolia-reset-watermark` (`SEARCH_RANKING.md` §1.2) and let
+> the next 08:00 UTC sync rebuild the records without emptying the index. Check the repair with
 > `scripts/ops/2026-11-algolia-unclaimed-logo-audit/audit.mjs`. If it recurs after a sweep, a write
 > path changed a claim without stamping `updated_at` on the vendor and its products. Find that writer.
 
@@ -1290,7 +1277,8 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > (AECI-1914). It is a count only (ruling 50): its one line gives the number of acceptance rows and
 > grant rows whose vendor has no `vendors` row and no `vendor.deleted` audit row. A second line
 > (AECI-1718) gives the number of Terms acceptances whose profile has no `profiles` row and no
-> `account.deleted` audit row. Only `DELETE /api/account` deletes a profile and it writes that
+> `account.deleted` audit row. Only `DELETE /api/account` and the operator erasure
+> `POST /api/admin/users/:id/erase` (AECI-2356) delete a profile, and both write that
 > row, so look for a hand delete. Write the missing `account.deleted` row by an ops script, with
 > `entity_type = 'profile'`, `entity_id` = the profile id and the best known deletion date. To find the vendor
 > ids, run the same test in D1 against `agreement_acceptances.vendor_id` and `license_grants.vendor_id`. The prune dates a deleted company's records from that audit
@@ -1304,13 +1292,53 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > **`review_mirror_drift` means the review app holds a stale or absent copy of an owned vendor's
 > records** (AECI-1455). It has its own section: [Review-app mirror drift](./catalog.md#review-app-mirror-drift).
 
+> **`dmca_restore_due` is an operator duty, not a data defect** (AECI-1944). It counts open
+> counter-notices that are overdue for a restore, inside their restore window, or not yet forwarded
+> to the complainant. The digest includes up to ten examples; use the log for the full list. It is
+> meant to page through business days 10 to 14, before anything is late.
+> Do the step in [Copyright notice or counter-notice](./legal.md#copyright-notice-or-counter-notice-aeci-1665)
+> and record it on `/admin/dmca`. Never stamp a date to clear it. The Overview's "Copyright
+> restores" item shows the same rows live.
+
+> **`pair_contest_retraction_overdue` means a "not offered" pair AECi holds is still public past
+> its Retract-by date** (AECI-2270). Each line names the pair, the AECi-held listings by table and
+> id, the date and the days overdue. It reads the "To retract in the review app" list on
+> `/admin/contests`, so the screen shows the same entries. Retract the pair in the review app as
+> [Removal requests](./catalog.md#removal-requests) says. The Listing Accuracy Policy's five
+> business days have already run out.
+
+> **`outbound_links_dead` is a vendor link that no longer opens, and `outbound_links_unverifiable` is
+> one whose site keeps failing** (AECI-1060, AECI-2515). The weekly `link-check` cron (Tuesdays 02:45 UTC,
+> production only) tests every public outbound link and stores the result in `outbound_link_checks`.
+> `outbound_links_dead` is `warn`: a link must be dead on two weekly runs in a row before it is listed,
+> so one bad week never shows. A missed week starts the count again. A 404, a 410, a 530 or a failed connect counts as dead. Each line names
+> the entity, the field, the URL, the status, the date it was first seen dead, and "vendor-held" when
+> promote refuses the row. That is a vendor whose records are owned (even after its claim ended), a
+> product an owned vendor holds, an integration that is claimed, vendor-created or has an owned
+> endpoint, and a connector pair that is claimed or vendor-created. `outbound_links_unverifiable` is `info`: a 5xx or a
+> timeout on two weekly runs in a row. Open the URL in a browser before you act on it: the site may be
+> back. A 401, 403, 405 or 429 is a login wall or bot protection, so the site is up and it is never
+> listed. A dead link is `warn`, so it reaches the digest on production and never an alert. A failing link never sends the digest. The check is report only and hides
+> nothing, so the dead link stays on the page until someone fixes it. The fix is by hand. If the row
+> is AECi-maintained, correct the URL in the review app and the next promote carries it. If the line
+> says "vendor-held", promote refuses that row. Contact the vendor while its claim is live. If the
+> claim has ended, an admin can use "Return records to AECi" on the vendor, then fix it in the review
+> app. The digest shows 10 lines per check. For the full list, run
+> `pnpm --filter @aeci/api ops:list-dead-links -- --env production` with a D1-read
+> `CLOUDFLARE_API_TOKEN`. A link that leaves every
+> public page drops off the list at once, so does a corrected one: the old URL is no longer on a
+> page. The new URL is checked at the next weekly run. Do not edit
+> `outbound_link_checks` by hand. If the Tuesday run is missing, look for `aeci.link_check.crashed` in
+> PostHog Logs (`source:link-check-cron`) and for messages on `aeci-link-check-dlq-{env}`. Every tier
+> but production records `skipped` on purpose.
+
 > **`browser_evidence_coverage` means the browser report path is broken.** It has its own entry
 > below: [Browser evidence coverage](#browser-evidence-coverage).
 
 **First checks**
 
-1. **Which check?** The "found issues" alerts are split `by {check}` **and by `severity:`** — the
-   **error** monitor pages, the **warn** monitor is informational (AECI-279). Pivot on the `check:` tag
+1. **Which check?** The ERROR alert is split `by {check}`. WARN findings are on the dashboard tile
+   *Nightly data-quality checks* and in the digest. Pivot on the `check:` tag
    (or read the digest) to see the specific check and its count. The full offending rows are in the email and in
    the `source:data-quality-cron` logs (`aeci.data_quality.check <id> count=…`).
 
@@ -1322,7 +1350,7 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 2. **A check errored (-1 / job failed)?** Read the `source:data-quality-cron` error logs
    (`aeci.data_quality.check <id>` with `reason`, or `aeci.data_quality.crashed` for a pre-run crash).
    A pre-run crash is usually a missing `DB` binding or a deploy regression — check `GET /api/version`.
-3. **No-data (job not running)?** The cron isn't firing. Check the staging/production API Worker's
+3. **The sweep reports `data-quality` missing?** The cron isn't firing. Check the staging/production API Worker's
    scheduled invocation in the Cloudflare dashboard / `wrangler tail` (`source:data-quality-cron`), and
    that the `aeci-data-quality-<env>` queue exists.
 4. **Digest not received?** If the run fired (metrics present) but the support inbox got no email, check
@@ -1341,7 +1369,7 @@ above. The third is `warn`, so it never reaches this alert at all; read it on `/
 digest. It means new `mailing_list` rows are losing their network metadata on the SSR `/api/*`
 passthrough — check `withForwardedLandingCf`, and note the path is a POST, so the AECI-868 cache-gateway
 `cf` override is not the cause. `browser_evidence_coverage` is diagnosed at the report path too; see
-[Browser evidence coverage](#browser-evidence-coverage) below. A no-data/liveness failure is a Worker scheduling issue — escalate to
+[Browser evidence coverage](#browser-evidence-coverage) below. A liveness failure is a Worker scheduling issue — escalate to
 whoever owns the API Worker's crons.
 
 ### Browser evidence coverage
@@ -1371,7 +1399,7 @@ to fit it.
 **Not applicable.** On a tier whose API var `BROWSER_EVIDENCE_ENABLED` is not `"true"`, the check
 reports *Skipped*. Every tier captures since AECI-1715, so *Skipped* on any tier now means its var
 was lost or changed (`docs/environments.md` "Browser report check per tier"). Production read
-*Skipped* until capture turned on there on PENDING-1.1-EFFECTIVE-DATE. The first 04:00 run after that
+*Skipped* until capture turned on there on 2026-12-16. The first 04:00 run after that
 deploy reads the deploy day itself. Rows from before the deploy are all NULL, so that reading can
 fire with nothing broken. Ignore it. The first full day is read at 04:00 UTC the second morning after
 the deploy.
@@ -1380,10 +1408,13 @@ the deploy.
 Something on the report path is broken. Look at these first, in this order:
 
 0. **A datatool copy into this tier.** Rule this out before anything else on staging or demo. A
-   copy replaces the tier's `page_views` with the source tier's rows and keeps their
-   `browser_evidence` values. Rows copied from a tier with capture off are all NULL, so the day
-   reads as a broken path when the path is fine. Search Workers Logs for `aeci-datatool` and the
-   `datatool.operation` event with `op: "copy"` and this tier as `dest`. Any day at or before the
+   copy empties the tier's `page_views`. By default it reloads nothing into it (AECI-2408), so
+   every day before the copy reads as no data. A copy run with `skipLogTables: false` instead
+   replaces the rows with the source tier's and keeps their `browser_evidence` values. Rows
+   copied from a tier with capture off are all NULL, so the day reads as a broken path when the
+   path is fine. Search Workers Logs for `aeci-datatool` and the
+   `datatool.operation` event with `op: "copy"` and this tier as `dest`; its `skippedTables`
+   field says which kind ran. After a copy that reloaded `page_views`, any day at or before the
    copy is the source tier's data and says nothing about this tier. The id sequence shows the
    boundary: a gap in `created_at` with consecutive ids is where the tier's own rows resume
    (AECI-1986).
@@ -1411,8 +1442,8 @@ path, then say in the health report that the day's human floor is low by the gap
 ## Cron runs missing or stuck in flight on `/admin/system`
 
 **Alerts:** none of its own — this is a *triage* entry for what you see on the panel. The paging
-signals remain the per-cron `… not running` / `… failed` monitors listed in
-`POST_LAUNCH_MONITORING.md` §1a.
+signals are the CI liveness sweep (a job never ran) and the `cron-job-failed-alert` email (a job
+failed), per job in `POST_LAUNCH_MONITORING.md` §1a.
 
 **Metrics:**
 - `aeci.job_runs.write{phase,job,outcome}` — the **recorder's** own health (AECI-583). `outcome:failed`
@@ -1444,7 +1475,7 @@ telling apart, and the screen distinguishes them on purpose:
    stale open row is cosmetic; the *newest* row is what the screen reports.
 3. **A `*/15` job with several `failed` rows then an `ok`?** That is a queue retry working as
    intended. Each attempt is its own row; the successful one supersedes by `started_at`.
-4. **All ten Unknown right after a deploy?** Expected for up to 24h on the daily jobs — they have
+4. **Many jobs Unknown right after a deploy?** Expected for up to 24h on the daily jobs — they have
    not run yet under the new deploy. The `cron_liveness_unavailable` note on the response says how
    many, and the note clears itself as the rows arrive.
 5. **PostHog Logs show `aeci.scheduled.queue_binding_missing` (AECI-1423)?** A queue-backed job
@@ -1463,21 +1494,12 @@ it as a defect to file, not an incident to page on.
 
 ## Metrics snapshot missing or incomplete
 
-**Alerts:** **none — this cron never got a dedicated monitor** (`PHASE_8_COMPLETION.md` §F5).
-It is watched by the CI liveness sweep (`metrics-snapshot`), but has no threshold alert, and it
-was the worst gap to have: the job is **queue-less**, so a failed run is never retried, and a
-missed day's *stock* metrics are **unrecoverable**. Today you find out from `/admin/system` (the
-`metrics-snapshot` row), from a hole in an admin chart, or — worst case — from the 03:00 retention
-prune skipping because of the gap.
-
-> **The PostHog port closes this gap without anyone filing an issue for it.** `metrics-snapshot`
-> is one of the six previously-unwatched crons picked up by the combined
-> `cron-job-failed-alert` email (AECI-1587; the old combined alert read `aeci.metrics_snapshot.run{outcome:failed}`
-> heartbeat is in the query, and the `label_column` names it), **and** it is one of the crons
-> in the CI liveness sweep's registry (`observability/posthog/project-config.json`, 26 h window).
-> So after AECI-651 both halves — "it failed" and "it never ran" — are covered. Until then,
-> `/admin/system` and the `aeci.metrics_snapshot.run` series remain the only signals, and the
-> sweep is **already running**, so its red is worth reading even during the dual-run.
+**Signals:** a failed run sends the Worker's `cron-job-failed-alert` email (AECI-1587), which
+names the job and the reason ([A scheduled job failed](#a-scheduled-job-failed)). A run that never
+starts is caught by the CI liveness sweep (`metrics-snapshot`, 26 h). Both matter more here than
+for most jobs: the job is **queue-less**, so a failed run is never retried, and a missed day's
+*stock* metrics are **unrecoverable**. A gap also shows on `/admin/system` (the `metrics-snapshot`
+row), as a hole in an admin chart, or as the 03:00 retention prune skipping on the gap.
 
 **Metrics:**
 - `aeci.metrics_snapshot.run{outcome:ok|partial|failed}` — one per completed run; the always-emitted
@@ -1490,7 +1512,9 @@ prune skipping because of the gap.
 
 **What it means:** The daily **00:15 UTC** §7.1 snapshot (AECI-581 / Phase 8.3 P2.1,
 `apps/api/src/lib/metrics-snapshot.ts`) writes one `metrics_daily` row per `(day, metric)` for all
-21 `ADMIN_SNAPSHOT_METRIC_KEYS`, capturing the prior **complete** UTC day. It is the only writer.
+21 `ADMIN_SNAPSHOT_METRIC_KEYS`, capturing the prior **complete** UTC day. It is the only writer of
+those keys. The weekly search ingest writes its own `search.*` keys to the same table (AECI-820),
+and they never count toward a captured day.
 
 **Since AECI-827 the same job has a SECOND pass** (ADR 0027): after the capture it re-checks the
 trailing ~33 days and rewrites the `traffic.*` days the operator retro-join moved. It emits its own
@@ -1507,11 +1531,12 @@ guard working and leaves the run green. The refusals and what to do about them:
 | `status: 'skipped'` with a `reason` naming the day ceiling | More than ten days moved at once. That is a definition change, an `is_bot` backfill, or data loss — not drift — and the pass wrote **nothing**. `corrected` and `corrections` here are a *preview* of what would have moved, not a record of writes, which is why no `recheck.correction` count is emitted for them | Run `ops:backfill-metrics-daily` **dry** over the same range and read `buildValueDiffProbes`' per-day report before deciding. Do not raise the ceiling to make it pass |
 | `refusals` with `reason: 'increase'` | A recomputed value came out **higher** than stored. The retro-join can only remove rows, so this cannot be convergence | Look for a recent predicate change or an `is_bot` backfill. The audited backfill is the vehicle for either |
 | `refusals` with `reason: 'raw_rows_absent'` | A stored day's `page_views` rows are gone, so the recompute would have written 0 over the only surviving record. Refused | Check `PAGE_VIEWS_RETENTION_DAYS` overrides and recent ops scripts. `metrics_daily` still holds the truth for that day — **do not** "fix" it by widening the window |
+| `failedKeys` non-zero, with `failures` | A re-check key's compute or correction write threw. The run is red and the email's reason names each key and its error (AECI-2326). One key with a `D1_ERROR` is usually a passing D1 blip: the next night re-checks the same window | Read the error in `detail.recheck.failures` or the `aeci.metrics_snapshot.recheck.metric` error log. If the same key fails two nights running, treat it as a query bug, not D1 |
 | `uncovered` non-zero | Days in the window with no stored `traffic.page_views_human` row. The pass never inserts (see below), so it cannot see whether those days moved | Fill coverage with `ops:backfill-metrics-daily`. This is the same gap that aborts the 03:00 prune |
 
 **Why it refuses to insert a missing day**, because it looks like an easy improvement and is not:
-§7.4's `findSnapshotGap` probes `metrics_daily` with **no `metric` predicate**, so one inserted row
-would tell the 03:00 prune that day is captured while every stock key — unrecoverable retroactively —
+§7.4's `findSnapshotGap` counts **any one** snapshot-key row as a captured day, so one inserted
+traffic row would tell the 03:00 prune that day is captured while every stock key — unrecoverable retroactively —
 is still missing, and the prune would then delete that day's `page_views` permanently.
 
 Three properties shape every response here:
@@ -1595,22 +1620,21 @@ partial day is repaired only by re-running the capture for that day or the backf
 
 ## Retention prune skipped, failed, or not running
 
-**Alerts (PostHog, hourly):**
-- `AECi — Retention prune skipped (metrics_daily gap)` — a day inside the `page_views` cut window has no snapshot, so **nothing was deleted from either table**. **Informational / non-paging** — the failure direction is safe — but do not sit on it.
-- `AECi — Retention prune deleted an unexpected number of rows` — >5,000 rows in a day for one table. **Pages.**
-- `AECi — Retention prune failed (daily cron)` — the job threw; the batch is atomic, so nothing was deleted.
-- `AECi — Retention prune not running (no daily run)` — the cron stopped firing.
+**Signals.** Four cases:
 
-**After AECI-651**, also four ways: **runaway stays its own PostHog alert, threshold unchanged at
-5,000 rows/table/day** (a *successful* run with the wrong effect — its runbook is "find out what was
-deleted before it ages out", which shares nothing with "the job failed"); **failed folds into the
-combined** cron-failure alert, now the `cron-job-failed-alert` email (AECI-1587); **not-running moves to the CI liveness sweep** (`retention-prune`,
-26 h); and **skipped stops alerting**, becoming a dashboard read ("AECi — Scheduled jobs and data cleanup" →
-*Old-data cleanup — what was deleted, and what was not*) alongside the digest that already carries
-it.
+- **Runaway is its own PostHog alert**, `AECi — Retention prune runaway (> 5,000 rows/table/day)`.
+  **Pages.** A *successful* run with the wrong effect: find out what was deleted before it ages
+  out, which shares nothing with "the job failed".
+- **Failed** sends the `cron-job-failed-alert` email (AECI-1587). The batch is atomic, so nothing
+  was deleted.
+- **Not running** is the CI liveness sweep's (`retention-prune`, 26 h).
+- **Skipped does not alert.** A day inside the cut window has no snapshot, so nothing was deleted
+  from either table. The failure direction is safe, but do not sit on it. Read it on the dashboard
+  ("AECi — Scheduled jobs and data cleanup" → *Old-data cleanup — what was deleted, and what was
+  not*) and in the digest.
 
 **Metrics:**
-- `aeci.retention.prune{outcome:ok|skipped|failed}` — one heartbeat per completed run; the always-emitted series is the liveness signal. On a skip, `reason` is `metrics_daily_gap`, `archive_gap` or `archive_mismatch` (AECI-1228).
+- `aeci.retention.prune{outcome:ok|skipped|failed}` — one heartbeat per completed run; the always-emitted series is the liveness signal. On a skip, `reason` is `metrics_daily_gap`, `archive_gap` or `archive_mismatch` (AECI-1228), or `concurrent_run` (AECI-1917). `concurrent_run` means the planned row counts changed before both commit attempts, so this run deleted nothing. An overlapping prune or a backdated insert can cause it. The next run retries; investigate if skips persist. An ok run tagged `replanned:true` lost one such race and completed on its replan.
 - `aeci.retention.rows_deleted{table}` — rows removed per table, **emitted every run including zeros**.
 - `aeci.retention.prune.truncated{table}` — the per-table run budget (10,000 rows) stopped the run short.
 - `aeci.retention.prune.duration_ms` — run duration.
@@ -1636,11 +1660,15 @@ in staging and production.
 
 **First checks**
 
-1. **Skipped?** Read the `source:retention-prune-cron` log `aeci.retention.skipped` — it carries
-   `window_from`, `window_to`, `missing_count`, and the first ten `missing_days`. The fault is in the
-   **snapshot** pipeline, not here — work "Metrics snapshot missing or incomplete" above (note it
-   has no monitor of its own yet, so `/admin/system`'s `metrics-snapshot` row and
-   `aeci.metrics_snapshot.*` are the signals). Backfill the gap, then the prune resumes on its own
+1. **Skipped?** Read the `source:retention-prune-cron` log `aeci.retention.skipped` and its reason.
+   **`reason=concurrent_run`?** Both commit attempts saw changed row counts; nothing was deleted.
+   The next run retries. If this recurs, investigate overlapping prunes or backdated inserts. This
+   reason has no missing-day fields.
+
+   **`reason=metrics_daily_gap`?** The log carries `window_from`, `window_to`, `missing_count`, and
+   the first ten `missing_days`. The fault is in the **snapshot** pipeline — work "Metrics snapshot
+   missing or incomplete" above (`/admin/system`'s `metrics-snapshot` row,
+   `aeci.metrics_snapshot.*`, and any failure email for that job). Backfill the gap, then the prune resumes on its own
    the next night:
    ```bash
    pnpm --filter @aeci/api ops:backfill-metrics-daily -- --env production \
@@ -1675,15 +1703,15 @@ in staging and production.
    what tells them apart.
 3. **Failed?** `source:retention-prune-cron`, `aeci.retention.crashed`. The batch is atomic, so
    nothing was deleted and nothing was logged — the next run re-probes from scratch.
-4. **No-data (not running)?** The cron is not firing. Check the production API Worker's scheduled
+4. **The sweep reports `retention-prune` missing?** The cron is not firing. Check the production API Worker's scheduled
    invocations in the Cloudflare dashboard, `wrangler tail`, and that `"0 3 * * *"` is still in
    `apps/api/wrangler.jsonc`'s production `triggers.crons`. Nothing is lost while it is down — the
    table just grows.
 5. **`truncated` for several consecutive days?** The per-table budget is holding it back. That is
    fine for a catch-up (it will converge), and a real problem only if the window keeps shrinking.
 
-**Repair:** there is nothing to un-delete, which is the whole design. A skip needs the *snapshot*
-fixed, not the prune. A not-running cron is a Worker scheduling issue — escalate to whoever owns the
+**Repair:** there is nothing to un-delete, which is the whole design. Address a skip according to
+its reason above. A not-running cron is a Worker scheduling issue — escalate to whoever owns the
 API Worker's crons. If a window must be shortened urgently, set the env override rather than shipping
 a code change; values below **30 days** are ignored (D1 Time Travel's horizon) and logged as
 `aeci.retention.invalid_window_override`.
@@ -1729,8 +1757,18 @@ no company and no claim six years after it was given, and one of a deleted compa
 after its `vendor.deleted` row, which goes in the same batch as the last of them. Since AECI-1718 it
 also deletes a Terms of Service acceptance (`terms_acceptances`) six years after the account was
 deleted, dated by the account's `account.deleted` row, which goes in the same batch as the
-account's last Terms acceptance. It writes one `retention.pruned` row
-per run with `metadata.source = 'legal-retention-prune'`, and lists the acceptance and grant ids in it.
+account's last Terms acceptance. Since AECI-1913 it also deletes workflow history four years after
+the action: a `workflow_transitions` row once it is four years old, and a `workflow_instances` row,
+with its transitions, once its latest action is. Since AECI-1905 it also deletes a copyright
+notice and its counter-notices (`dmca_notices`) together, three years after the last of them
+closed, unless a vendor hold names a vendor on one of them. Since AECI-1971 (ruling 60) the exempt
+`agreement.*` and `terms.*` rows end too: one that no acceptance names any more, because its
+acceptance was already gone or its id list is empty, malformed or names no live row, goes four
+years after the action. These orphans go first in the batch, and only a global hold keeps an
+orphan that names no company. The `audit_log` entry of the run record and of `job_runs.detail`
+counts them as `orphanRowsDeleted`, inside `rowsDeleted`, beside `companionRowsDeleted`. It
+writes one `retention.pruned` row per run with `metadata.source = 'legal-retention-prune'`, and
+lists the acceptance and grant ids in it.
 Nothing falls due before about 2030.
 
 **Metrics:**
@@ -1742,10 +1780,13 @@ Nothing falls due before about 2030.
   the job, or a hold, reclaim or license landing mid-run. Nothing was deleted, no failure email
   went out, and the next night plans from scratch. `failed` is only ever a crash.
 - `aeci.legal_retention.rows_deleted{table}`: rows removed from `audit_log`,
-  `agreement_acceptances`, `license_grants` and `litigation_holds` (holds released four years
-  ago), every run, zeros included.
-- `aeci.legal_retention.prune.truncated{table}`: the run stopped at its cap (10,000 audit rows, 200
-  acceptances, 200 grants). The next night continues.
+  `agreement_acceptances`, `license_grants`, `litigation_holds` (holds released four years
+  ago), `terms_acceptances`, `workflow_instances`, `workflow_transitions` (cascaded rows
+  included) and `dmca_notices` (counter-notices included), every run, zeros included.
+- `aeci.legal_retention.prune.truncated{table}`: the run stopped at its cap (10,000 audit rows, and
+  10,000 more for the orphan part, 200 acceptances, 200 grants, 200 Terms acceptances, 200
+  workflow instances, 200 direct workflow
+  transitions, 200 copyright notice matters). The next night continues.
 
 **Skipped is expected while a global hold is open.** Check `/admin/legal` "Litigation holds". If no
 matter needs the hold any more, release it there (`docs/runbooks/legal.md` "Litigation hold
@@ -1773,16 +1814,11 @@ that row names it (ADR 0057).
 
 ## WAF rate-limit / challenge spike
 
-**Alerts (PostHog, hourly):**
-- `AECi — WAF rate-limit / challenge spike (15m)` — `sum:aeci.waf.ratelimit.blocked` (`.as_count()`) > 500 over 15m on `env:production`.
-- `AECi — WAF poll not running` — no successful hourly `aeci.waf.poll{outcome:ok}` for ~3h (cron liveness; AECI-279).
-
-**After AECI-651:** the spike alert is the **one threshold in the whole set that had to move** —
-**500/15 min → 2,000/1 h**. The sensitivity is unchanged and so is the underlying data: the source
-is an **hourly** cron (`0 * * * *`) that reads the *previous clock hour* from Cloudflare's GraphQL
-API in one shot, so a 15-minute window over an hourly-emitted series saw the whole hour's count land in
-one bucket. `500 × 4 = 2,000`.
-The poll-liveness half moves to the **CI liveness sweep** (`waf-poll`, 180 min unchanged).
+**Alert:** `AECi — WAF rate-limit / challenge spike (> 2,000 / 1 h)` (PostHog, hourly), on
+`aeci.waf.ratelimit.blocked`. The source is an **hourly** cron (`0 * * * *`) that reads the
+*previous clock hour* from Cloudflare's GraphQL API in one shot, so the window is an hour. A poll
+that stops is caught by the **CI liveness sweep** (`waf-poll`, 180 min). A failed poll sends the
+`cron-job-failed-alert` email.
 
 **Metrics:**
 - `aeci.waf.ratelimit.blocked{rule,action,host,source}` — Cloudflare WAF mitigations (blocks + challenges),
@@ -1809,18 +1845,26 @@ flood tripping the rate-limit rules or a scraper run hitting the UA challenge �
    needed — the rules are doing their job; consider whether the volume warrants a Cloudflare IP block. If a
    **legitimate** user or integration is being blocked/challenged, re-tune the rule in
    `docs/waf-rate-limits.md` (update the doc in the same change — it is the source of truth) and verify per §4.
-3. **No data / heartbeat gaps?** The spike monitor has **no** `notify_no_data` — but silence means "no
+3. **No data / heartbeat gaps?** Silence on the spike alert means "no
    *mitigations*", which is **not** the same as "no attacks". A healthy poll over an **uncovered host**
    reports the same flat ~0, and that is exactly how AECI-659 hid for months: the rules are host-scoped and
    `www.` was in none of them, so live production looked quiet while it was entirely unprotected. Before
    reading a sustained ~0 as calm, confirm coverage:
    `node scripts/ops/2026-09-waf-host-scope/verify.mjs` — a `200 / 200` row means the rules stopped matching
-   that host. Poll health is the separate `aeci.waf.poll{outcome:ok}` series, now watched by the `AECi — WAF poll not running`
-   liveness monitor (AECI-279, no-data over ~3h) — if it stopped, the cron isn't running; if it shows
+   that host. Poll health is the separate `aeci.waf.poll{outcome:ok}` series, watched by the CI liveness sweep
+   (`waf-poll`, 180 min) — if it stopped, the cron isn't running; if it shows
    `outcome:skipped_no_creds`, `CF_ANALYTICS_API_TOKEN` is unset on that env's Worker (the metric is then
    absent by design until the token is provisioned). `outcome:failed` → read the `source:waf-metrics-cron`
    error log for the Cloudflare GraphQL `reason` (e.g. an expired/under-scoped token — it needs
    `Zone Analytics: Read`).
+   **Rotating the token:** set it as the `CF_ANALYTICS_API_TOKEN` repo secret on `aec-integrations`,
+   not on the review repo. A GitHub secret change does not reach a Worker by itself. Each Worker gets
+   the new value only on its next `deploy.yml` (staging), `promote-to-demo` or `promote-to-prod` run,
+   or from a direct `wrangler secret put CF_ANALYTICS_API_TOKEN --env <env>` in `apps/api`.
+   Scope the token's zone resource to **The WBS Project** account or the `aecintegrations.com` zone.
+   The old "AEC Integrations" account has had no zones since the 2026-10-04 move. A token scoped to it
+   fails with `does not have permission 'com.cloudflare.api.account.zone.analytics.read'`.
+   Each run's result, including that reason, is in the env's `job_runs` table (`job = 'waf-poll'`).
 
 **Repair:** the WAF itself is already mitigating — this alert is **awareness**, not an outage. Escalate only
 if a legitimate surface is being blocked (re-tune the rule) or if the volume suggests a targeted attack worth
@@ -1834,6 +1878,78 @@ layers with different owners, and the whole triage risk is fixing the wrong one 
 runbook below before touching a rule here.
 
 ---
+
+## D1 query cost over budget
+
+**Alerts:** `AECi — A D1 read query averages over 5,000 rows a run` and `AECi — D1 rows read rose over
+50% week on week` (PostHog, daily over a 1-day window). Each reads its own insight,
+`alert-d1-read-over-budget` and `alert-d1-rows-read-growth`. The source is the **weekly** `d1-insights` cron, Mondays 02:30 UTC
+(AECI-2264, `scheduled.ts` `runD1InsightsJob`). It reads the seven whole UTC days before the run
+from Cloudflare's `d1QueriesAdaptiveGroups` and `d1AnalyticsAdaptiveGroups`, the datasets
+`wrangler d1 insights` reads. A bad week sends one email. A missed week is caught by the CI liveness
+sweep (`d1-insights`, 14.25 days).
+
+**Metrics:**
+- `aeci.d1_insights.over_budget` (gauge): read queries over budget this week. 0 on a clean week.
+- `aeci.d1_insights.rows_read{week:current|previous}` (gauge): total rows read on the env's database.
+- `aeci.d1_insights.rows_read_growth` (gauge): this week over last week. Not sent when last week read nothing.
+- `aeci.d1_insights.run{outcome:ok|failed|skipped_no_creds, trigger:cron|manual}`: the heartbeat.
+
+**What "over budget" means.** A query is over budget when it is a read (`SELECT` or `WITH`), averages
+more than 5,000 rows per run, runs at least 5 times in the week, and is not on `D1_BUDGET_ALLOWLIST`
+in `lib/d1-insights.ts`. The stats carry SQL text only, never the request, so the budget holds every
+read and names its exceptions. Each exception says why it is not a public read. The 5-run floor
+drops one-off operator queries and migrations.
+
+**Triage:**
+
+1. In PostHog Logs, filter `source = d1-insights-cron`. Each `aeci.d1_insights.over_budget` line
+   names one query, with `avg_rows_read`, `runs` and the SQL.
+2. Find the code that builds it. Search the SQL's distinctive fragment in `apps/api/src`.
+3. Decide which case it is:
+   - **A public read that scans.** Fix it. Add an index, precompute the value, or cache the read.
+     AECI-2257 (stored taxonomy counts) is the worked example.
+   - **Not a public read** (a cron, an admin screen, an ops script). Add an allowlist entry with the
+     reason, in the same PR as any fix you make. Prefer fixing it if it runs often.
+4. **Rows read rose over 50%.** Compare the top-query lines of this week and last week. A new heavy
+   reader, a crawler burst, or a deploy that dropped an index are the usual causes.
+
+To read the same figures by hand:
+
+```
+npx wrangler d1 insights aeci-app-production-us --time-period 7d --sort-by reads --limit 30 --json
+```
+
+**Failed or skipped runs.** `outcome:failed` means Cloudflare refused the token or the query. The
+token is `CF_ANALYTICS_API_TOKEN`. It needs **Account Analytics: Read** on the account as well as Zone
+Analytics: Read. `skipped_no_creds` means the Worker lacks the token, `CF_ACCOUNT_ID` or
+`D1_INSIGHTS_DATABASE_ID`. The last two are vars in `wrangler.jsonc`.
+
+**Run the report by hand** (AECI-2402). Use it after fixing the token, instead of waiting for
+Monday. The job rides the reconcile queue, so one message runs it through the same code path as
+the cron. It only reads, so a second run is harmless.
+
+1. In the Cloudflare dashboard, open **Storage & Databases → Queues → `aeci-reconcile-production`**
+   (`-demo` or `-staging` for the other tiers).
+2. Open **Messages → Send message**, choose JSON, and send this body:
+
+```
+{"job":"d1_insights"}
+```
+
+3. Within a minute, PostHog shows `aeci.d1_insights.run` tagged `trigger:manual`, and Logs show the
+   `aeci.d1_insights.week` line for `source = d1-insights-cron`. `outcome:failed` with a reason
+   means Cloudflare still refuses the token, and the usual cron-failure email follows.
+
+The same push works from a shell with the Queues REST API. Set three shell variables first:
+`CF_ACCOUNT_ID` (the account in `apps/api/wrangler.jsonc`), `QUEUE_ID` (from
+`wrangler queues info aeci-reconcile-production`) and `CF_QUEUES_TOKEN` (a token with Queues Write).
+
+```
+curl -X POST "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/queues/$QUEUE_ID/messages" -H "Authorization: Bearer $CF_QUEUES_TOKEN" -H "Content-Type: application/json" --data '{"body":{"job":"d1_insights"},"content_type":"json"}'
+```
+
+A manual run emits the weekly gauges again, so a bad week's alerts can fire on that day too.
 
 ## Scanner probes reaching the Worker
 
@@ -2039,8 +2155,9 @@ label column names the outcome: `skipped_no_creds`, `failed`, or both. Each eras
 an error log on the API Worker. The message starts `account.deleted: auth.users delete`, and
 its `user_id` field is the id to clean up.
 
-**What it means:** someone deleted their account. `DELETE /api/account` erased their D1 data,
-then could not delete their Supabase `auth.users` row (seam #3, `AUTH_AND_RLS.md` §8 step 4).
+**What it means:** someone's account was erased. `DELETE /api/account`, or the operator erasure
+`POST /api/admin/users/:id/erase` (AECI-2356, the error log's `source` is `admin`), erased their D1
+data, then could not delete their Supabase `auth.users` row (seam #3, `AUTH_AND_RLS.md` §8 step 4).
 Their email, provider links and sign-in history are still held, and the sign-in itself still
 works. The erasure is not complete until the row is gone.
 
@@ -2130,6 +2247,31 @@ and never calls GoTrue.
 
 ---
 
+## One unresolved client above 5% of traffic
+
+**Signal:** the PostHog alert *"AECi — One unresolved client above 5% of yesterday's traffic"*
+(`observability/posthog/alerts.json` → `unresolved-client-share`, daily, AECI-2365). It is the
+only delivery. The 05:00 analytics digest email stopped carrying the alert in AECI-2390.
+
+**What it means:** one client the classifier could not explain made more than 5% of the prior UTC
+day's classified, non-internal views. The label column names the list that crossed:
+
+- `clients`: one browser on one network.
+- `identities`: one browser name spread across many networks, often a residential proxy pool.
+- `network_groups`: three or more browser names on one network, often a program that rotates its
+  browser name.
+
+A list marked `(not checked)` means the check did not run that day. The classes could not be read,
+the day has none, or that list's read failed. Treat it as a missing check, not a clean day. Start
+at `/admin/system`: the `traffic-classify` and `analytics-digest` runs say which part failed.
+
+### Triage
+
+The alert names the list, not the client. Find the client with the queries in
+`docs/POST_LAUNCH_MONITORING.md` §3b "Finding the client", using yesterday's UTC day. Then follow
+§3b "When the alert fires". Name the client with `ops:identify-traffic-client`, decide whether it is a crawler or a real audience, and record the
+finding on an issue. Nothing changes automatically. The alert fires each day until the share falls.
+
 ## IndexNow submissions refused
 
 **Signal:** the PostHog alert *"AECi — Search-engine pings refused (> 90% over 72 h)"*
@@ -2150,7 +2292,7 @@ a **recorded** one: the URLs queue themselves into `gsc_recrawl_queue` and an op
 `/admin/reindex` (`environments.md` → "Request indexing by hand (Google)"). Discovery falls
 back to ordinary sitemap crawling, which is measured in days rather than minutes. **Nothing is
 lost**: the buffered URLs stay in `indexnow_queue` and the next daily send (00:20 UTC) retries
-them, highest tier first, up to a seven-day ceiling. Seven days is seven attempts.
+them, highest tier first, until the nine-day staleness sweep drops them.
 
 **This alert says nothing about the Google side.** The two channels share a gate
 (`INDEXNOW_KEY` + `PUBLIC_SITE_URL`) and nothing else. A 100% IndexNow refusal leaves
@@ -2187,7 +2329,7 @@ by design and the only evidence was a warn log nobody reads (AECI-826).
    healthy daily run (unless a day held more than 10,000 URLs, which leaves tier 4 behind). A number that climbs day over day confirms nothing is getting through.
    Subtract `aeci.indexnow.deferred` first (AECI-1130). Those rows are URLs IndexNow accepted
    in the last 7 days. They wait out the resend window on purpose and are not stranded.
-   `aeci.indexnow.expired` going non-zero means URLs have now been dropped unsent after seven
+   `aeci.indexnow.expired` going non-zero means URLs have now been dropped unsent after nine
    days — that is a real loss of announcement, though the sitemap still covers those pages.
 
 3. **Confirm the cron is alive at all.** A refused submission and an absent cron look
@@ -2265,7 +2407,7 @@ indistinguishable from our side. The `INDEXNOW_KEY` value is also **unrecoverabl
 `wrangler secret list` and `gh secret list` both return names only, and the SSR route serves
 the file solely at the exact `/{key}.txt` path, so the URL cannot be built without already
 knowing the key. **The Bing Webmaster Tools IndexNow panel is not a recovery route** either;
-IndexNow never requires registering a key with Bing (`docs/runbooks/launch-cutover.md` §2a).
+IndexNow never requires registering a key with Bing (`docs/runbooks/hosts-and-keys.md` "Rotate `INDEXNOW_KEY`").
 
 Rotation is the only way to a known value, and it is cheap — IndexNow supports it by design:
 
@@ -2410,6 +2552,83 @@ The manual fallback is step 0 of `docs/runbooks/gsc-reindex.md`.
 **`outcome:skipped` is the correct state outside production**, and in production before the key is
 provisioned. It is not a fault.
 
+## Search ingest partial or failed
+
+**Signal:** `aeci.search_ingest.run{outcome:partial}` or `{outcome:failed}` for the weekly
+`search-ingest` cron (AECI-820, `0 22 * * 1`, Sundays at 22:00 UTC). `outcome:failed` also sends
+the `cron-job-failed-alert` email. `/admin/system` shows the run's `job_runs.detail.google`: the
+Pacific-day windows, each call's outcome, each key's outcome, and the `www.` sitemap's dates.
+
+**Two lanes, two points.** Since AECI-821 the run has a Google lane and a Bing lane. Each emits
+its own point, tagged `engine:google` or `engine:bing`, and each has its own outcome in
+`detail.google` and `detail.bing`. One lane's failure changes nothing the other lane writes. The
+run's `job_runs` outcome is `failed` when either lane failed, and `detail.reason` names the lane.
+The Google half is below. The Bing half follows it.
+
+**What the job does.** It reads Search Console with the same service account as `gsc-inspect`. It
+makes five sequential read calls on one token: two daily Search Analytics series, a 28-day page
+count, a 28-day query count, and the Sitemaps list. It writes `metrics_daily` rows under the
+`search.google.*` keys, filed under Google's Pacific dates. It changes nothing in Search Console.
+
+**`outcome:partial`: usually do nothing.** One call failed, wrote nothing for its keys, and the
+other calls still wrote. Read `detail.google.calls` for the failed call and its `outcome`:
+
+| Call outcome | What it means | What to do |
+|---|---|---|
+| `quota` | Google answered 429 | Nothing. The next Sunday re-pulls 14 days, so a missed week leaves no gap in the daily series |
+| `transient` | A 5xx or a dropped connection, three times | Nothing, unless it repeats on two Sundays running |
+| `rejected` | Another 4xx. The request shape is wrong | File an issue with the `job_runs` row. Google may have changed the API |
+| `auth` on one call only | Google refused that call but not the others | Check the service account's permission level on the property |
+| `token` is `transient` (`reason: token_transient`) | Google's token endpoint failed three times with a 5xx, a 429 or a dropped connection. Nothing was written | Nothing, unless it repeats. The next Sunday re-pulls 14 days |
+| Every call `ok`, `catalog_pages_with_impressions_28d` is `failed` | The catalog URL read failed. `calls.www_pages_28d.catalogReadError` holds its message. The all-pages figure was written, and the funnel's Google impressed stage is missing for the week | Read the message. A D1 error clears itself next week. Anything else, file an issue with the `job_runs` row |
+
+A key whose outcome is `failed` has no row for that week. The 28-day keys and the sitemap keys are
+one point a week, so a missed week is a missing point, never a zero. The daily keys recover on the
+next run.
+
+**`outcome:failed`: check the key and the property.** It means Google refused the credential: the
+token endpoint answered a 4xx other than 429, the key would not import, or every call answered 401
+or 403. A D1 write that threw also reads `failed` (`aeci.search_ingest.crashed`), and the queue retries it. `gsc-inspect` uses the same key, so it
+fails the same way. Follow steps 1 to 3 of "gsc-inspect halted on quota or failed" above.
+
+**`www_sitemap` keys with `no_data`.** Google's Sitemaps list has no entry for
+`https://www.aecintegrations.com/sitemap.xml`. Resubmit it in Search Console, as
+`POST_LAUNCH_MONITORING.md` §2a describes. The weekly manual read is the check.
+
+**What the figures are not.** The `www_page` figures are filtered to `www.` and aggregated by page.
+They do not match the Performance chart, which aggregates by property. The `property` figures are
+the ones comparable to the AECI-799 baseline. `pages_with_impressions_28d` is a lower bound on
+indexed pages, not the indexed count. Google has no API for that count.
+
+**`outcome:skipped` is the correct state outside production**, and in production before the key is
+provisioned. It is not a fault.
+
+### The Bing lane (AECI-821)
+
+**What the lane does.** It makes three sequential read calls to Bing Webmaster Tools (BWT) with
+`BWT_API_KEY`: `GetRankAndTrafficStats` (`traffic`), `GetCrawlStats` (`crawl`) and `GetFeeds`
+(`feeds`). It writes the `search.bing.www.*` keys, filed under Bing's Pacific dates. It changes
+nothing in BWT. Read `detail.bing.calls` on `/admin/system`. Each call's `message` names Bing's
+error code, such as `bwt_ThrottleUser`.
+
+| `engine:bing` outcome | What it means | What to do |
+|---|---|---|
+| `skipped` | No `BWT_API_KEY`, no `BWT_SITE_URL`, or a site URL that is not the `www.` site. `detail.bing.reason` says which | Nothing, unless you meant the lane to run. Then follow "Bing Webmaster Tools ingest per tier" in `docs/environments.md` |
+| `throttled` | Every failed call was `ThrottleUser` or `ThrottleHost`. Bing sends these as HTTP 400, not 429 | Nothing for one week. If two Sundays running read `throttled`, Bing may be limiting the shared Cloudflare egress, as it did for IndexNow. File an issue to run the transport from a GitHub Actions runner. `lib/bing-webmaster-api.ts` is built to move |
+| `partial` | At least one call failed for another reason, and the rest wrote | Read the failed call's `outcome`. `transient` is a 5xx, a dropped connection or Bing's `InternalError`, three times: do nothing unless it repeats. `rejected` is another error code, such as `InvalidUrl` or `Deprecated`: file an issue with the `job_runs` row. `auth` on one call only: check the account's role on the site |
+| `failed` | Every call reported a refused credential: `InvalidApiKey`, `NotAuthorized`, `UserBlocked`, `UserNotFound`, or HTTP 401 or 403. Or a D1 write threw (`aeci.search_ingest.crashed`), which the queue retries | `InvalidApiKey`: the key was deleted or rotated in BWT. Generate a new one and follow the rotation steps in `docs/environments.md`. `NotAuthorized`: the key's account cannot see the site in `BWT_SITE_URL`. Check the URL against the BWT site picker, and check the account is a user on the site |
+
+**`sitemap_*` keys with `no_data`.** BWT's feed list has no entry for
+`https://www.aecintegrations.com/sitemap.xml`. Resubmit the sitemap in BWT.
+
+**What the figures are not.** `search.bing.www.in_index` is Bing's own figure, as reported by Bing.
+Microsoft does not define it. It is not a true count, and it is never compared with or added to
+the Google figures. The Bing clicks and impressions include every vertical, Chat included.
+
+**The key never appears in our logs or a `job_runs` row.** A failed fetch is recorded as
+`network_error`, never the runtime's text. If you ever see `apikey=` in either, or in a Cloudflare
+trace, treat the key as leaked: delete it in BWT and rotate it (`docs/environments.md`).
+
 ## Backfill traffic classifications
 
 Not an alert. Use this to classify past `page_views` days at the current classifier version
@@ -2421,7 +2640,8 @@ production. Each run needs Chris's go-ahead on the day.
 version, unless Chris rules on that bump that it is not needed. The consumer accepts days up to 370
 days old, so "full history" starts at the later of the earliest surviving day and that limit.
 `home.popular_products` counts only views with a row at the current version (AECI-1586). Without a backfill of at least the trailing 30 days,
-the next home stats recompute writes `[]`. The home's "Popular:" row then names categories, and
+the next 07:00 UTC home stats run writes `[]` (a promote's refresh re-uses the cron's stored ranking
+and does not re-rank, AECI-2379). The home's "Most viewed" row then names categories, and
 rebuilds from one day of views at a time.
 
 **How it works.** The script sends one `traffic_classify` message carrying
@@ -2429,6 +2649,9 @@ rebuilds from one day of views at a time.
 that one day, then sends the next day itself. The chain ends when `day` equals `through`. Each day
 writes one `job_runs` row. A day already at the current version writes 0 rows, so a re-run is
 safe. The queue runs one message at a time, so the chain and the 00:45 nightly run never overlap.
+Each day's run also rebuilds that day's `page_view_product_daily` rows at the current version
+(AECI-2262, `DATABASE_SCHEMA.md` §9.18). Until a day is rebuilt, "Most viewed" reads it raw, so the
+key stays correct while the chain runs. The `job_runs` row's `productDailyRollup` names the day.
 
 **1. Read the range ends.** `--from` is the earliest surviving `page_views` day. `--through` is the
 day before the first day already stored at the current version. Run both reads on the tier's D1.
@@ -2576,3 +2799,4 @@ The index of every runbook is [`README.md`](./README.md).
 - **Promote, the strand audit, retractions, the ownership mirror, removal requests, slug renames:** [`catalog.md`](./catalog.md).
 - **Subscriptions, Stripe billing, pilot and granted terms, ending a vendor:** [`subscriptions.md`](./subscriptions.md).
 - **Legal events with a deadline (data breach, accessibility demand letter, subpoena, litigation hold):** [`legal.md`](./legal.md).
+- **Retired runbooks for systems we no longer run:** [`archive/`](./archive/). The Postgres-only "page_views duplicate PK" runbook moved there on 2026-12-03 (AECI-2367).

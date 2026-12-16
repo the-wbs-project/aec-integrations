@@ -4,7 +4,7 @@
  *
  * Four INSERT callers: the claim insert and the typed-in listing request (AECI-1366, the
  * vendor terms box on the claim form), the Stripe checkout webhook (AECI-1500,
- * `lib/stripe-webhook-events.ts`, the Managed plan agreement box), and the grant
+ * `lib/stripe-webhook-events.ts`, the Managed Plan Agreement box), and the grant
  * activation (AECI-1615, `lib/license-grants.ts`: an owner's in-portal accept or a
  * recorded signed deal, `source: 'grant'`). Since AECI-1435 an anonymous claim or listing
  * request writes its acceptance at confirm, not at submit: the version, IP and user
@@ -246,7 +246,7 @@ export interface AgreementAcceptanceParams {
   policyUpcoming?: Parameters<typeof isKnownLegalPolicyVersion>[2];
   /**
    * AECI-1619: the Plans page version current at acceptance. Checkout and grant only,
-   * and since AECI-1677 a `portal` acceptance of the Managed plan agreement: any other
+   * and since AECI-1677 a `portal` acceptance of the Managed Plan Agreement: any other
    * with it set is refused. The builder stamps `plans_page_sha256` from it.
    * Absent or null writes NULL to both (a checkout session from before the metadata).
    */

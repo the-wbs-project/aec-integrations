@@ -4,7 +4,7 @@
 -- WHY THIS FILE EXISTS
 --   `product_extensions` is written only by promote (`extensionOf`), and no other
 --   seed file writes it, so locally both §13.3b surfaces rendered nothing. These
---   rows make them developable: Revit's page gets the "Extensions built within
+--   rows make them developable: Revit's page gets the "Products built within
 --   Revit" section, and each extension's page gets the "Built within" sidebar
 --   card plus the empty Integrations state that names its host.
 --

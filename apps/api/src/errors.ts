@@ -35,6 +35,17 @@ type ResourceKind =
   | 'dmca_notice'
   // A litigation hold (AECI-1638). Admin-only.
   | 'litigation_hold'
+  // A claim offer (AECI-2428). Admin-only.
+  | 'claim_offer'
+  // An endpoint veto and a Sync Service pair report (AECI-2042). Another vendor's row
+  // answers this too, indistinguishable from an unknown id.
+  | 'veto'
+  // AECI-2192: a Sync Service's objection to a removal.
+  | 'veto_objection'
+  // AECI-2449: a request to AECi to move an integration. Another vendor's request
+  // answers this too, indistinguishable from an unknown id.
+  | 'move_request'
+  | 'pair_contest'
   | 'vendor_suspension'
   | 'abuse_cost_entry'
   | 'product'
@@ -64,6 +75,8 @@ type ResourceKind =
   | 'notification_setting'
   // An AECi field lock (AECI-1237). The caller is an authenticated admin.
   | 'field_override'
+  // AECi's correction of one data flow (AECI-2139). The caller is an authenticated admin.
+  | 'flow_correction'
   // An AECi value hide (AECI-1238 §11d.7). The caller is an authenticated admin.
   | 'field_hide'
   // A vendor's product request (AECI-1377). Admin-only on the PATCH.

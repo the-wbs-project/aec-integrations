@@ -70,8 +70,10 @@ import {
   type openContestsOn,
   type RetireNotificationMetadata,
 } from '../lib/integration-retire';
+import { retireMoveRequestCloses, type MoveRequestRow } from '../lib/integration-move-requests';
 import { publicSiteBase } from '../lib/public-urls';
 import { integrationCountRecomputeStmt } from '../lib/recompute-counts';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { logToPosthog, submitCount, submitDistribution, submitMetricsBatch } from '../posthog';
 import { dispatchHook, type PromoteRunCtx } from './promote';
@@ -109,6 +111,9 @@ export interface RetireBatchInput {
   /** The open private row threads on the row's claims, from `openThreadsOnAnchor`
    *  (a retire, AECI-1536). Empty on a restore: a restore reopens none (§15.10). */
   threads: readonly OpenThread[];
+  /** The open move requests on the row, from `openMoveRequestsOn` (a retire,
+   *  AECI-2449, §4.9.8). Each closes `closed` in the retire batch. Empty on a restore. */
+  moveRequests: readonly MoveRequestRow[];
   /** The acting vendor (the owner), or `null` for an admin. A contest it filed
    *  itself gets no closed-by-retire notice. */
   actingVendorId: string | null;
@@ -124,6 +129,9 @@ export interface RetireBatchInput {
    *  admin retire, and when the owner sells neither endpoint. */
   causeProductPlan?: VendorPlanSnapshot | null;
   pairSlugs: readonly [string, string] | null;
+  /** AECI-2170: the accepted existence report this retire carries out. Written on the
+   *  OWNER's notice beside the reason, so the portal can say why. Absent otherwise. */
+  existenceReportId?: string;
 }
 
 /**
@@ -158,12 +166,16 @@ export interface RetireBatch {
  * only metadata carrying the `reasonVisibility: 'vendor'` marker yields one.
  */
 function ownerNoticeReason(
-  input: Pick<RetireBatchInput, 'retiredBy' | 'owner' | 'metadata'>,
+  input: Pick<RetireBatchInput, 'retiredBy' | 'owner' | 'metadata' | 'existenceReportId'>,
   recipient: string,
-): Pick<RetireNotificationMetadata, 'reason' | 'reasonVisibility'> {
+): Pick<RetireNotificationMetadata, 'reason' | 'reasonVisibility' | 'existenceReportId'> {
   if (input.retiredBy !== 'aeci' || recipient !== input.owner.id) return {};
   const reason = vendorVisibleReason(input.metadata);
-  return reason ? { reason, reasonVisibility: REASON_VISIBILITY_VENDOR } : {};
+  return {
+    ...(reason ? { reason, reasonVisibility: REASON_VISIBILITY_VENDOR } : {}),
+    // AECI-2170: the owner learns the retire carried out an accepted existence report.
+    ...(input.existenceReportId ? { existenceReportId: input.existenceReportId } : {}),
+  };
 }
 
 export function buildRetireBatch(db: Db, input: RetireBatchInput): RetireBatch {
@@ -214,6 +226,9 @@ export function buildRetireBatch(db: Db, input: RetireBatchInput): RetireBatch {
         and(
           eq(integrations.id, integrationId),
           mode === 'retire' ? isNull(integrations.retiredAt) : isNotNull(integrations.retiredAt),
+          // AECI-2042: a veto that lands mid-restore aborts it. Both restores refuse a
+          // vetoed row up front; this holds the rule at commit.
+          mode === 'restore' ? isNull(integrations.vetoedAt) : undefined,
           input.guard,
         ),
       ),
@@ -229,7 +244,14 @@ export function buildRetireBatch(db: Db, input: RetireBatchInput): RetireBatch {
   // AECI-1536: and every open thread on the row's claims closes `retired` (§15.10).
   const threadCloses = retireThreadCloses(db, input, integrationId);
   stmts.push(...threadCloses.stmts);
-  const audits: AuditLogEntry[] = [...closes.audits, ...threadCloses.audits];
+  // AECI-2449 (§4.9.8): and every open move request on it closes `closed`.
+  const requestCloses = retireRequestCloses(db, input, integrationId);
+  stmts.push(...requestCloses.stmts);
+  const audits: AuditLogEntry[] = [
+    ...closes.audits,
+    ...threadCloses.audits,
+    ...requestCloses.audits,
+  ];
 
   audits.unshift(integrationAudit, ...notices);
   stmts.push(auditInsert(db, integrationAudit), ...notices.map((n) => auditInsert(db, n)));
@@ -238,6 +260,8 @@ export function buildRetireBatch(db: Db, input: RetireBatchInput): RetireBatch {
   // Committed with the retire, so the purge after commit can never race a stale count.
   const productIds = [...new Set([row.sourceProductId, row.targetProductId])];
   for (const productId of productIds) stmts.push(integrationCountRecomputeStmt(db, productId));
+  // AECI-2257: and the stored taxonomy term counts, which count live integrations too.
+  stmts.push(...taxonomyCountRecomputeStmts(db));
 
   return { stmts, audits, retiredAt, retiredBy, withdrawnContestIds, productIds };
 }
@@ -398,6 +422,43 @@ function retireThreadCloses(
 /** The token `retireRaceSentinel` raises, so `isRetireRaceError` matches a thread race. */
 const RETIRE_RACE_TOKEN = 'integration-retire-race';
 
+/**
+ * The move request closes a retire writes (AECI-2449, `STAGE_2_VENDOR_PORTAL_SPEC.md`
+ * §4.9.8), beside the contest and thread closes and with the same guards: per request a
+ * guarded UPDATE to `closed` with its sentinel, its transition and its
+ * `integration.move_request.closed` audit row, then a sentinel that no request on the row
+ * is still open. Both raise the retire's race token. Restore writes nothing: a closed
+ * request never reopens.
+ */
+function retireRequestCloses(
+  db: Db,
+  input: Pick<
+    RetireBatchInput,
+    | 'mode'
+    | 'now'
+    | 'actor'
+    | 'source'
+    | 'moveRequests'
+    | 'retiredBy'
+    | 'owner'
+    | 'ownerPlan'
+    | 'causeProductPlan'
+  >,
+  anchorId: string,
+): { stmts: BatchStmt[]; audits: AuditLogEntry[] } {
+  if (input.mode !== 'retire') return { stmts: [], audits: [] };
+  return retireMoveRequestCloses(db, {
+    requests: input.moveRequests,
+    integrationId: anchorId,
+    now: input.now,
+    actor: input.actor,
+    source: input.source,
+    retiredBy: input.retiredBy,
+    stamp: ownerStamp(input),
+    token: RETIRE_RACE_TOKEN,
+  });
+}
+
 type EvidencedPairRow = typeof connectorEvidencedPairs.$inferSelect;
 
 /** {@link RetireBatchInput} for a `connector_evidenced_pairs` row (AECI-1091). The
@@ -476,7 +537,14 @@ export function buildPairRetireBatch(db: Db, input: PairRetireBatchInput): Retir
     rowName: pair.name,
   });
   const threadCloses = retireThreadCloses(db, input, pairId);
-  const audits = [pairAudit, ...notices, ...closes.audits, ...threadCloses.audits];
+  const requestCloses = retireRequestCloses(db, input, pairId);
+  const audits = [
+    pairAudit,
+    ...notices,
+    ...closes.audits,
+    ...threadCloses.audits,
+    ...requestCloses.audits,
+  ];
 
   const productIds = [...new Set([pair.productAId, pair.productBId, pair.connectorProductId])];
   const stmts: BatchStmt[] = [
@@ -489,6 +557,7 @@ export function buildPairRetireBatch(db: Db, input: PairRetireBatchInput): Retir
           mode === 'retire'
             ? isNull(connectorEvidencedPairs.retiredAt)
             : isNotNull(connectorEvidencedPairs.retiredAt),
+          mode === 'restore' ? isNull(connectorEvidencedPairs.vetoedAt) : undefined,
           input.guard,
         ),
       ),
@@ -499,10 +568,15 @@ export function buildPairRetireBatch(db: Db, input: PairRetireBatchInput): Retir
     // connector-powered, so §15.2 opens no thread on it, and a move in from
     // `integrations` closes its threads `not_attestable`. Usually a no-op.
     ...threadCloses.stmts,
+    // AECI-2449: the open move requests on the pair, as on `integrations`.
+    ...requestCloses.stmts,
     auditInsert(db, pairAudit),
     ...notices.map((entry) => auditInsert(db, entry)),
     // Last: all three counts, over the pair as this batch leaves it.
     ...productIds.map((productId) => integrationCountRecomputeStmt(db, productId)),
+    // AECI-2257: a pair counts toward no term today (the X3 gap), but the recompute is
+    // whole-table and cheap, and every liveness writer carrying it keeps the rule simple.
+    ...taxonomyCountRecomputeStmts(db),
   ];
 
   return { stmts, audits, retiredAt, retiredBy, withdrawnContestIds, productIds };
@@ -511,8 +585,13 @@ export function buildPairRetireBatch(db: Db, input: PairRetireBatchInput): Retir
 export interface RetireCommitInput {
   mode: RetireMode;
   integrationId: string;
+  /** More rows the write changed (AECI-2042: a veto hides every row on its pair key).
+   *  Synced by id beside `integrationId`. */
+  alsoIntegrationIds?: readonly string[];
   productIds: readonly string[];
   owner: { id: string; slug: string } | null;
+  /** More owners whose `vendor:` page lists a row the write changed (AECI-2042). */
+  alsoOwners?: readonly { id: string; slug: string }[];
   pairSlugs: readonly [string, string] | null;
   /** The connector product's slug (AECI-1091): a pair's connector, whose page lists
    *  the pair and whose count moved, or an `integrations` row's `powered_by`
@@ -533,6 +612,9 @@ export interface RetireCommitInput {
 
 /** The post-commit tail. All best-effort; see the module header. */
 export function afterRetireCommit(c: VendorContext, db: Db, input: RetireCommitInput): void {
+  const owners = [...(input.owner ? [input.owner] : []), ...(input.alsoOwners ?? [])];
+  const ownerIds = [...new Set(owners.map((o) => o.id))];
+  const ownerTags = [...new Set(owners.map((o) => `vendor:${o.slug}`))];
   dispatchOwnerWriteSearch(
     c,
     `${input.hookPrefix}-${input.mode}-algolia`,
@@ -540,9 +622,12 @@ export function afterRetireCommit(c: VendorContext, db: Db, input: RetireCommitI
       c,
       db,
       {
-        integrations: [input.integrationId],
+        integrations: [...new Set([input.integrationId, ...(input.alsoIntegrationIds ?? [])])],
         products: [...input.productIds],
-        vendors: input.owner ? [input.owner.id] : [],
+        vendors: ownerIds,
+        // AECI-1897: the vendor count is reach, so every vendor of an endpoint (and
+        // of a pair's connector) moved, not only the owner.
+        vendorsOfProducts: [...input.productIds],
       },
       input.syncFailureMessage,
     ),
@@ -558,7 +643,7 @@ export function afterRetireCommit(c: VendorContext, db: Db, input: RetireCommitI
         ]
       : []),
     ...(input.connectorSlug ? [`product:${input.connectorSlug}`] : []),
-    ...(input.owner ? [`vendor:${input.owner.slug}`] : []),
+    ...ownerTags,
     'index:products',
     'taxonomy',
     'sitemap',
@@ -583,10 +668,12 @@ export function afterRetireCommit(c: VendorContext, db: Db, input: RetireCommitI
 /**
  * The post-commit search tail of an owner write: a by-id Algolia sync of the
  * records the write changed. Retire passes the integration, both endpoint products
- * and the owner vendor (the counts were committed in the batch, so the product and
- * vendor records read the new stored value). The AECI-1006 edit passes the
- * integration alone, because an edit changes no count. The AECI-1011 create passes
- * the same four records as retire. Never throws. Sequential by
+ * (and a pair's connector), the owner vendor, and the same products again as
+ * `vendorsOfProducts`, so every vendor whose reach count moved re-indexes
+ * (AECI-1897). The product counts were committed in the batch, and the vendor count
+ * is computed at read time, so both records read the new value. The AECI-1006 edit
+ * passes the integration alone, because an edit changes no count. The AECI-1011
+ * create passes the same records as retire. Never throws. Sequential by
  * construction (`syncIndexTargets`), so it holds at most one outbound connection at
  * a time. Each entity whose sync failed is logged under `failureMessage`, as the
  * promote tail does.

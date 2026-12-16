@@ -85,6 +85,12 @@ import {
   type VendorContestNotification,
   type VendorIntegrationClaimNotification,
   type VendorIntegrationCreateNotification,
+  type VendorPairRightNotification,
+  PAIR_RIGHT_NOTIFICATION_EVENTS,
+  isRemovalEndReason,
+  removalReasonWireCode,
+  type VendorIntegrationMoveNotification,
+  type VendorIntegrationMoveRequestNotification,
   type VendorIntegrationRetireNotification,
   type VendorIntegrationUpdateNotification,
   type VendorNotification,
@@ -124,6 +130,18 @@ import {
   type RetireNotificationMetadata,
 } from '../lib/integration-retire';
 import { pairPathFor, type ContestNotificationMetadata } from '../lib/integration-contests';
+import {
+  MOVE_NOTIFICATION_KIND,
+  type MoveNotificationMetadata,
+} from '../lib/integration-move-write';
+import {
+  MOVE_REQUEST_NOTIFICATION_KIND,
+  type MoveRequestNotificationMetadata,
+} from '../lib/integration-move-requests';
+import {
+  PAIR_RIGHT_NOTIFICATION_KIND,
+  type PairRightNotificationMetadata,
+} from '../lib/sync-service-pair-rights';
 import {
   REVIEW_NOTIFICATION_KIND,
   REVIEW_RESPONSE_NOTIFICATION_KIND,
@@ -226,7 +244,8 @@ function productRef(value: unknown): NotificationProductRef | null {
  * Tolerant by design: these rows are historical records that outlive the code
  * that wrote them, so a future detector id or a shape change must degrade to
  * "skip this row" rather than 500 a dashboard tab. `pair_path` is rebuilt from the
- * stored slugs through the same alphabetical rule the pair route canonicalises to.
+ * stored slugs through the same alphabetical rule as the pair's default orientation
+ * (`defaultIntegrationContext`).
  */
 function toVendorNotification(row: {
   id: string;
@@ -263,6 +282,12 @@ function toVendorNotification(row: {
   if (kind === THREAD_MESSAGE_NOTIFICATION_KIND) return toThreadMessageNotification(row);
   // AECI-1548: a private row thread closed (§15.8).
   if (kind === THREAD_CLOSED_NOTIFICATION_KIND) return toThreadClosedNotification(row);
+  // AECI-2042: a veto or a report on a Sync Service pair.
+  if (kind === PAIR_RIGHT_NOTIFICATION_KIND) return toPairRightNotification(row);
+  // AECI-2453: an integration moved to another product (§4.9.7).
+  if (kind === MOVE_NOTIFICATION_KIND) return toMoveNotification(row);
+  // AECI-2449: a move request sent to AECi, and AECi's answer (§4.9.8).
+  if (kind === MOVE_REQUEST_NOTIFICATION_KIND) return toMoveRequestNotification(row);
   const meta = row.metadata as Partial<NotificationLedgerMetadata> | null;
   if (!meta || !row.entityId) return null;
   if (typeof meta.detector !== 'string' || !DETECTORS.has(meta.detector)) return null;
@@ -332,6 +357,116 @@ function toContestNotification(row: {
     protest_closes_at: typeof meta.protestClosesAt === 'string' ? meta.protestClosesAt : null,
     reply_due_at: typeof meta.replyDueAt === 'string' ? meta.replyDueAt : null,
     cooldown_until: typeof meta.cooldownUntil === 'string' ? meta.cooldownUntil : null,
+    // AECI-2453: the owner's or AECi's move to another product marks its close, so
+    // the portal does not say the row went to a connector.
+    cause:
+      meta.event === 'closed_by_move' && (meta as { cause?: unknown }).cause === 'integration_moved'
+        ? 'integration_moved'
+        : null,
+  };
+}
+
+/** A product named on a move notice, or `null` when the snapshot is not one. */
+function moveProduct(value: unknown): { id: string; name: string; slug: string } | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v['id'] !== 'string' || typeof v['name'] !== 'string') return null;
+  if (typeof v['slug'] !== 'string') return null;
+  return { id: v['id'], name: v['name'], slug: v['slug'] };
+}
+
+/** A count on a move notice, read as zero when absent. */
+function moveCount(value: unknown, key: string): number {
+  const n = (value as Record<string, unknown> | null | undefined)?.[key];
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+/**
+ * Map one move request ledger row (AECI-2449, `lib/integration-move-requests.ts`), or
+ * `null` when it is not recognisable. The `submitted` row never carries the note, so
+ * none is read. Same tolerance as the other mappers.
+ */
+function toMoveRequestNotification(row: {
+  id: string;
+  entityId: string | null;
+  createdAt: string;
+  metadata: unknown;
+}): VendorIntegrationMoveRequestNotification | null {
+  const meta = row.metadata as Partial<MoveRequestNotificationMetadata> | null;
+  if (!meta || typeof meta.requestId !== 'string' || typeof meta.integrationId !== 'string') {
+    return null;
+  }
+  if (meta.event !== 'submitted' && meta.event !== 'moved' && meta.event !== 'declined') {
+    return null;
+  }
+  const from = moveProduct(meta.fromProduct);
+  const to = moveProduct(meta.toProduct);
+  if (!from || !to) return null;
+  const pair = meta.pairSlugs;
+  const pairSlugs =
+    Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+      ? ([pair[0], pair[1]] as const)
+      : null;
+  return {
+    kind: 'integration_move_request',
+    id: row.id,
+    event: meta.event,
+    request_id: meta.requestId,
+    integration_id: meta.integrationId,
+    integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+    from_product: from,
+    to_product: to,
+    requester_name:
+      meta.event === 'submitted' && typeof meta.requesterName === 'string'
+        ? meta.requesterName
+        : null,
+    reason: meta.event === 'declined' && typeof meta.reason === 'string' ? meta.reason : null,
+    pair_path: pairPathFor(pairSlugs),
+    created_at: row.createdAt,
+  };
+}
+
+/**
+ * Map one move ledger row (AECI-2453, `lib/integration-move-write.ts`), or `null` when
+ * it is not recognisable. Same tolerance as the other mappers.
+ */
+function toMoveNotification(row: {
+  id: string;
+  entityId: string | null;
+  createdAt: string;
+  metadata: unknown;
+}): VendorIntegrationMoveNotification | null {
+  const meta = row.metadata as Partial<MoveNotificationMetadata> | null;
+  if (!meta || typeof meta.integrationId !== 'string') return null;
+  if (meta.role !== 'left' && meta.role !== 'joined' && meta.role !== 'unchanged') return null;
+  const from = moveProduct(meta.fromProduct);
+  const to = moveProduct(meta.toProduct);
+  const unchanged = moveProduct(meta.unchangedProduct);
+  if (!from || !to || !unchanged) return null;
+  const pair = meta.pairSlugs;
+  const pairSlugs =
+    Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+      ? ([pair[0], pair[1]] as const)
+      : null;
+  return {
+    kind: 'integration_move',
+    id: row.id,
+    integration_id: meta.integrationId,
+    integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+    owner_name: typeof meta.ownerName === 'string' ? meta.ownerName : null,
+    role: meta.role,
+    from_product: from,
+    to_product: to,
+    unchanged_product: unchanged,
+    cleared: {
+      confirmations: moveCount(meta.cleared, 'confirmations'),
+      contests: moveCount(meta.cleared, 'contests'),
+      reports: moveCount(meta.cleared, 'reports'),
+      links: moveCount(meta.cleared, 'links'),
+    },
+    by_aeci: meta.source === 'admin',
+    pair_path: pairPathFor(pairSlugs),
+    created_at: row.createdAt,
   };
 }
 
@@ -393,6 +528,11 @@ function toRetireNotification(row: {
     // AECI-1159: only an AECi retire's owner row carries a reason, and only with the
     // vendor-visibility marker. Every other row, and every older one, reads `null`.
     reason: meta.retiredBy === 'aeci' ? vendorVisibleReason(meta) : null,
+    // AECI-2170: only an AECi retire's owner row carries the report it carried out.
+    existence_report_id:
+      meta.retiredBy === 'aeci' && typeof meta.existenceReportId === 'string'
+        ? meta.existenceReportId
+        : null,
     pair_path: pairPathFor(pairSlugs),
     created_at: row.createdAt,
   };
@@ -517,6 +657,8 @@ function toReviewNotification(row: {
   return {
     kind: 'review',
     id: row.id,
+    // AECI-2339: a row with no event predates withdrawals and is a publish.
+    event: meta.event === 'withdrawn' ? 'withdrawn' : 'published',
     review_id: meta.reviewId,
     product,
     review_title: meta.reviewTitle,
@@ -617,6 +759,11 @@ function toAeciOverrideNotification(row: {
     license_product: null,
     hide_kind: null,
     hide_clear_kind: null,
+    data_object_name: null,
+    source_url: null,
+    flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: row.createdAt,
   };
   switch (meta.event as AeciOverrideNotificationEvent) {
@@ -710,6 +857,50 @@ function toAeciOverrideNotification(row: {
         integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
         pair_path: pairPathFor(pairSlugs),
         hide_clear_kind: hideClearKind,
+      };
+    }
+    // AECI-2139: AECi's correction of one data flow on a Sync Service pair, and its lift.
+    // Named like an integration row, plus the flow's data type and the public source.
+    case 'flow_corrected':
+    case 'flow_correction_lifted': {
+      if (typeof meta.integrationId !== 'string' || typeof meta.dataObjectName !== 'string') {
+        return null;
+      }
+      const pair = meta.pairSlugs;
+      const pairSlugs =
+        Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+          ? ([pair[0], pair[1]] as const)
+          : null;
+      return {
+        ...base,
+        event: meta.event as 'flow_corrected' | 'flow_correction_lifted',
+        integration_id: meta.integrationId,
+        integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+        pair_path: pairPathFor(pairSlugs),
+        data_object_name: meta.dataObjectName,
+        source_url: typeof meta.sourceUrl === 'string' ? meta.sourceUrl : null,
+        flow_redirected: meta.event === 'flow_corrected' && meta.flowRedirected === true,
+      };
+    }
+    // AECI-2452 (§4.9.9): the AECi move names the row, its new pair page and the two
+    // products, as they were named at the move.
+    case 'integration_moved': {
+      const from = productRef(meta.moveFromProduct);
+      const to = productRef(meta.moveToProduct);
+      if (typeof meta.integrationId !== 'string' || !from || !to) return null;
+      const pair = meta.pairSlugs;
+      const pairSlugs =
+        Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+          ? ([pair[0], pair[1]] as const)
+          : null;
+      return {
+        ...base,
+        event: 'integration_moved',
+        integration_id: meta.integrationId,
+        integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+        pair_path: pairPathFor(pairSlugs),
+        move_from_product: from,
+        move_to_product: to,
       };
     }
     // AECI-1373: an early-unassign decision names the product the license was on, or
@@ -852,6 +1043,8 @@ function toThreadClosedNotification(row: {
     closed_reason: meta.closedReason as ThreadClosedReason,
     data_object: productRef(meta.dataObject),
     other_vendor_name: typeof meta.otherVendorName === 'string' ? meta.otherVendorName : null,
+    // AECI-2452: a close the AECi move made, not a delete.
+    cause: meta.cause === 'integration_moved' ? 'integration_moved' : null,
     created_at: row.createdAt,
   };
 }
@@ -884,5 +1077,45 @@ export function createListVendorNotificationsHandler(
     };
     validateResponseInDev(c.env, () => ListVendorNotificationsResponseSchema.parse(body));
     return json(body);
+  };
+}
+
+/**
+ * Map one veto or report ledger row (AECI-2042), or `null` when it is not recognisable.
+ * Same tolerance as the other mappers: an unknown event drops the row.
+ */
+function toPairRightNotification(row: {
+  id: string;
+  entityId: string | null;
+  createdAt: string;
+  metadata: unknown;
+}): VendorPairRightNotification | null {
+  const meta = row.metadata as Partial<PairRightNotificationMetadata> | null;
+  if (!meta || typeof meta.integrationId !== 'string') return null;
+  const event = meta.event;
+  if (!event || !(PAIR_RIGHT_NOTIFICATION_EVENTS as readonly string[]).includes(event)) {
+    return null;
+  }
+  const pair = meta.pairSlugs;
+  const pairSlugs =
+    Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+      ? ([pair[0], pair[1]] as const)
+      : null;
+  return {
+    kind: 'pair_right',
+    id: row.id,
+    event,
+    integration_id: meta.integrationId,
+    integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+    report_kind:
+      meta.reportKind === 'existence' || meta.reportKind === 'data_flow' ? meta.reportKind : null,
+    by_vendor_name: typeof meta.byVendorName === 'string' ? meta.byVendorName : null,
+    reason: typeof meta.reason === 'string' ? meta.reason : null,
+    reason_code: removalReasonWireCode(meta.reasonCode),
+    end_reason: isRemovalEndReason(meta.endReason) ? meta.endReason : null,
+    pair_public: typeof meta.pairPublic === 'boolean' ? meta.pairPublic : null,
+    pair_path: pairPathFor(pairSlugs),
+    reply_due_at: typeof meta.replyDueAt === 'string' ? meta.replyDueAt : null,
+    created_at: row.createdAt,
   };
 }

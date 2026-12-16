@@ -7,32 +7,49 @@ import {
   REVIEW_DECISIONS,
   REVIEW_REASON_MAX,
   ReviewStatusSchema,
+  reviewDecisionAccepts,
   reviewDecisionsFor,
 } from './reviews';
 
 /** AECI-1643: the admin review state machine, as data. */
 describe('the review decision table', () => {
-  it('gives each action one from-state, and purges only on a visibility change', () => {
+  it('lists the from-states of each action, and purges only on a visibility change', () => {
     expect(REVIEW_DECISIONS).toEqual({
-      approve: { from: 'pending', to: 'approved', purges: true },
-      reject: { from: 'pending', to: 'rejected', purges: false },
-      remove: { from: 'approved', to: 'removed', purges: true },
+      approve: { from: ['pending'], to: 'approved', purges: true },
+      reject: { from: ['pending'], to: 'rejected', purges: false },
+      remove: { from: ['approved'], to: 'removed', purges: true },
+      withdraw: { from: ['pending', 'approved'], to: 'withdrawn', purges: true },
     });
-    expect(reviewDecisionsFor('pending')).toEqual(['approve', 'reject']);
-    expect(reviewDecisionsFor('approved')).toEqual(['remove']);
+    expect(reviewDecisionsFor('pending')).toEqual(['approve', 'reject', 'withdraw']);
+    expect(reviewDecisionsFor('approved')).toEqual(['remove', 'withdraw']);
     expect(reviewDecisionsFor('rejected')).toEqual([]);
     expect(reviewDecisionsFor('removed')).toEqual([]);
+    expect(reviewDecisionsFor('withdrawn')).toEqual([]);
   });
 
-  it('admits removed as a status', () => {
-    expect(ReviewStatusSchema.options).toEqual(['pending', 'approved', 'rejected', 'removed']);
+  it('withdraws a published review or one still in moderation, nothing else (AECI-2339)', () => {
+    expect(reviewDecisionAccepts('withdraw', 'pending')).toBe(true);
+    expect(reviewDecisionAccepts('withdraw', 'approved')).toBe(true);
+    expect(reviewDecisionAccepts('withdraw', 'rejected')).toBe(false);
+    expect(reviewDecisionAccepts('withdraw', 'removed')).toBe(false);
+    expect(reviewDecisionAccepts('withdraw', 'withdrawn')).toBe(false);
+  });
+
+  it('admits removed and withdrawn as statuses', () => {
+    expect(ReviewStatusSchema.options).toEqual([
+      'pending',
+      'approved',
+      'rejected',
+      'removed',
+      'withdrawn',
+    ]);
   });
 });
 
 describe('ModerateReviewSchema', () => {
-  it('needs a reason to reject or remove, none to approve', () => {
+  it('needs a reason to reject, remove or withdraw, none to approve', () => {
     expect(ModerateReviewSchema.safeParse({ action: 'approve' }).success).toBe(true);
-    for (const action of ['reject', 'remove'] as const) {
+    for (const action of ['reject', 'remove', 'withdraw'] as const) {
       expect(ModerateReviewSchema.safeParse({ action }).success).toBe(false);
       const blank = ModerateReviewSchema.safeParse({ action, rejection_reason: '   ' });
       expect(blank.success).toBe(false);

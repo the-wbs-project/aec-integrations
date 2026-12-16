@@ -118,7 +118,8 @@ describe('AecSelect', () => {
     expect(btn.getAttribute('aria-disabled')).toBe('true');
     expect(btn.hasAttribute('disabled')).toBe(false);
     expect(btn.getAttribute('tabindex')).toBe('0');
-    expect(btn.className).toContain('aria-disabled:opacity-50');
+    expect(btn.className).toContain('aria-disabled:cursor-not-allowed');
+    expect(btn.className).not.toContain('opacity');
   });
 
   it('derives stable ids from `idPrefix` rather than the module counter', () => {
@@ -142,11 +143,69 @@ describe('AecSelect', () => {
     expect(trigger(setup().el).hasAttribute('aria-describedby')).toBe(false);
   });
 
+  it('shares the field recipe in both layouts: control class, 12px radius, ring, no shadow (AECI-1764)', () => {
+    for (const layout of ['inline', 'stacked']) {
+      TestBed.resetTestingModule();
+      const btn = trigger(setup(null, OPTIONS, { layout }).el);
+      expect(btn.classList).toContain('aec-field-control');
+      expect(btn.classList).toContain('rounded-control');
+      expect(btn.classList).toContain('focus-visible:outline-3');
+      expect(btn.className).not.toMatch(/(^|\s)shadow/);
+      expect(btn.className).not.toContain('rounded-(--radius-md)');
+    }
+  });
+
+  it('marks the trigger aria-invalid, which the control class paints as the error edge', () => {
+    expect(trigger(setup(null, OPTIONS, { invalid: true }).el).getAttribute('aria-invalid')).toBe(
+      'true',
+    );
+    TestBed.resetTestingModule();
+    expect(trigger(setup().el).hasAttribute('aria-invalid')).toBe(false);
+  });
+
   it('renders a full-width stacked field when asked, without changing the ARIA wiring', () => {
     const { el } = setup('Google', OPTIONS, { layout: 'stacked' });
     const btn = trigger(el);
     expect(btn.className).toContain('w-full');
     expect(btn.getAttribute('role')).toBe('combobox');
     expect(btn.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  // AECI-2476 C2: a click on an option dropped focus to <body>. The pick hands it back to
+  // the trigger. The open listbox is jsdom-hostile, so the pick is driven through the
+  // same handler the listbox's valueChange calls.
+  it('hands focus back to the trigger after a pick, and emits the value', () => {
+    const { fixture, el } = setup(null);
+    document.body.appendChild(el);
+    const picked: (string | null)[] = [];
+    fixture.componentInstance.changed.subscribe((v) => picked.push(v));
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    const select = fixture.componentInstance as unknown as {
+      selection: { set(v: AecSelectOption[]): void };
+      onChange(): void;
+    };
+    select.selection.set([OPTIONS[1]!]);
+    select.onChange();
+
+    expect(document.activeElement).toBe(trigger(el));
+    expect(picked).toEqual(['Google']);
+    el.remove();
+  });
+
+  // AECI-2508: "Add to a group" on the product hero's Forest ground.
+  it('on-brand with a hidden label: the label names the trigger for assistive tech only', () => {
+    const { el } = setup(null, OPTIONS, {
+      tone: 'on-brand',
+      labelHidden: true,
+      placeholder: 'Add to a group',
+    });
+    const label = el.querySelector('[id$="-label"]')!;
+    expect(label.className).toBe('sr-only');
+    const btn = trigger(el);
+    expect(btn.getAttribute('aria-labelledby')).toContain(label.id);
+    expect(btn.className).toContain('aec-btn-on-brand-secondary');
+    expect(btn.className).not.toContain('aec-field-control');
   });
 });

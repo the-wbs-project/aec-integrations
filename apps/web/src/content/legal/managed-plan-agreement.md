@@ -2,13 +2,13 @@
 title: Managed Plan Agreement
 version: 1.1
 effective_date:
-last_updated: November 18, 2026
-counsel_approved_by: pending sign-off
-counsel_approved_on: pending sign-off
+last_updated: December 9, 2026
+counsel_approved_by: not approved; final attorney read waived by Chris Walton and Bill (ruling 95)
+counsel_approved_on: not approved; waived December 9, 2026
 linear_issue: AECI-1360
 ---
 
-> **Draft, pending legal review.** This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date.
+> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.
 
 This agreement covers Managed subscriptions on AEC Integrations (the "service"). The service is operated by The WBS Project, Inc. ("we", "us"). "You" means the company that holds the subscriptions. Seat and owner seat have the meaning given in the [Vendor Terms](/legal/vendor-terms). This agreement sits under our [Terms of Service](/legal/terms) and our [Vendor Terms](/legal/vendor-terms). Both still apply.
 
@@ -18,7 +18,9 @@ We keep the acceptance record for as long as your company has a vendor account, 
 
 ## What a subscription is and does
 
-A subscription is the right to put one product on Managed. You assign it to one product. A product with a subscription assigned is on Managed. Its Managed fields unlock at once and its public page updates. Managed fields are the fields marked Managed at [Plans](/docs/vendors/plans). A product with no subscription stays on Free. Several products under one bill can hold different plans. What Managed includes is described at [Plans](/docs/vendors/plans). At a minimum, Managed gives the product's owner seats the right to edit the product's Managed fields. These are its "How teams use it" text, the trades, audiences and phases it serves, and the links to its integrations page and API docs. Owner seats can also confirm which data each of the product's integrations moves. We notify search engines when you update the product's public page. A notice does not decide whether or when a search engine crawls, indexes or ranks the page. Managed gives all of this for the term you paid for, at the price shown at checkout. As on every plan, owner seats can also reply to reviews of the product and add seats for their colleagues. We record the Plans page as it stood when you accepted, with your acceptance record.
+A subscription is the right to put one product on Managed. You assign it to one product. A product with a subscription assigned is on Managed. Its Managed fields unlock at once and its public page updates. Managed fields are the fields marked Managed at [Plans](/docs/vendors/plans). A product with no subscription stays on Free. Several products under one bill can hold different plans. What Managed includes is described at [Plans](/docs/vendors/plans). At a minimum, Managed gives the product's owner seats the right to edit the product's Managed fields. These are its "How teams use it" text, the trades, audiences and phases it serves, and the links to its integrations page and API docs. We notify search engines after you update the product's public page. We send notices once a day and limit how often we send one for the same page, so not every update leads to a notice. [Plans](/docs/vendors/plans) describes the schedule. A notice does not decide whether or when a search engine crawls, indexes or ranks the page. Managed gives all of this for the term you paid for, at the price shown at checkout. As on every plan, owner seats can also reply to reviews of the product, confirm which data each of its integrations moves, and add seats for their colleagues. We record the Plans page as it stood when you accepted, with your acceptance record.
+
+A subscription can be assigned to an application, to a product that is both an application and a connector, or to a Sync Service. A Sync Service is a connector product whose company sells, runs and supports a fixed list of finished integrations between two other companies' products. A subscription cannot be assigned to an integration platform, where the customer builds the connection from a catalogue of apps, or to a connector product we have not classified. A subscription already assigned to a product stays on it, and renews there as before, until you release it at renewal or it ends. A Sync Service is not one of the two products in the integrations it delivers. On Managed, it gets the Managed fields of its own product and the search-engine notice. Claiming and editing the integrations it delivers works the same on every plan.
 
 Subscriptions belong to your company's billing account. Only an owner seat may buy subscriptions or assign them. A subscription cannot be moved to another company, sold or lent, except with the agreement itself to a buyer of your business, as General terms allows.
 
@@ -72,7 +74,7 @@ If you renew fewer subscriptions than you have assigned products, choose before 
 
 ## When Managed ends
 
-When a product's subscription ends, the product moves to Free. You lose the right to edit its Managed fields. The text you wrote stays live, exactly as you left it. The fields stay yours: we do not update them, and our catalog updates stop reaching them. A new subscription for that product gives you the edit right back. Nothing reverts and nothing is deleted. For 30 days after Managed ends, an owner seat may ask us to remove the text you wrote in those fields. We then blank them. Catalog data and reviews are not affected. The public page marks the fields as maintained by you until the date Managed ended. The one exception to all of this is a suspension or termination under "Suspension and non-payment" below.
+When a product's subscription ends, the product moves to Free. You lose the right to edit its Managed fields. The text you wrote stays live, exactly as you left it. The fields stay yours: we do not update them, and our catalog updates stop reaching them. A new subscription for that product gives you the edit right back. Nothing reverts and nothing is deleted. For 30 days after Managed ends, an owner seat can remove the text your company wrote on the product, from its plan panel in the portal. That covers its description, its summary, its "How teams use it" text and the links to its integrations page and API docs, except a field we have corrected and locked. The fields go blank, and this cannot be undone. A new subscription for the product, or a termination, ends the option. Catalog data and reviews are not affected. The public page marks the fields as maintained by you until the date Managed ended. The one exception to all of this is a suspension or termination under "Suspension and non-payment" below.
 
 ## Suspension and non-payment
 
@@ -84,7 +86,9 @@ Short of ending all your subscriptions, we may end a single subscription for a s
 
 If a card payment fails, Stripe retries it on its own schedule and emails you. Managed stays on while Stripe retries. If Stripe cancels the subscription, the affected products move to Free. Any amount still owed stays owed.
 
-If you file a chargeback, the affected products move to Free until it is settled. Contact us before you file one. Most billing problems are fixed by email.
+### Chargebacks
+
+Contact us before you file one. Most billing problems are fixed by email.
 
 ## If you give up your claim
 
@@ -102,9 +106,9 @@ We may change this agreement. A new version binds you at your next renewal or yo
 
 Monthly billing has no renewal notice. For monthly subscriptions, we email your owner seats and your billing email at least 30 days before a new version binds. A purchase you make inside those 30 days stays on the version you accepted. For a material change we ask you to accept the new version in the portal before your next charge. If no owner seat has accepted it by your next charge, your monthly subscriptions keep renewing on the version they are on. The new version then binds at the first charge after an owner seat accepts it.
 
-## Plans never affect ranking or reviews
+## Plans, listing order and reviews
 
-No plan changes where you rank or appear, or whether a review is published. A subscription changes what you can edit. It never changes the order of listings.
+Payment never changes the order in which products are listed or returned in search. A paid plan lets a vendor edit more of its own listing, such as the trades, audiences and phases tagged on its product, which can help it match more searches and appear on more category pages. No plan changes whether a review is published. A subscription changes what you can edit. It never changes the order of listings.
 
 ## Renewal notice
 
@@ -134,7 +138,7 @@ This agreement, the [Vendor Terms](/legal/vendor-terms) and the [Terms of Servic
 
 We send notices to every seat and to your billing email. A notice counts as received when we send it to the email address you gave us. Keep your billing email current. You send notices to us at the address under Contact.
 
-You may not transfer this agreement or your subscriptions to anyone else, except to a buyer of your business if you tell us first. We may transfer it if we sell or reorganize the service, and we will tell you if we do.
+You may not transfer this agreement or your subscriptions to anyone else, except to a buyer of your business if you tell us first. We may transfer it if we sell, merge or reorganize the service, and we will tell you if we do.
 
 If any part of this agreement cannot be enforced, the rest still applies. If we do not enforce a term on one occasion, we may still enforce it later.
 
@@ -154,5 +158,5 @@ Written notices to us go to The WBS Project, Inc., 315 SE Saint Lucie Blvd, Stua
 
 ## Change history
 
-- **Version 1.1** (this version): draft, not yet in force. When Managed ends, the fields stay the vendor's and we no longer update them. Annual renewal can be opted out of from the Stripe customer portal. Says what happens to subscriptions when a claim is given up, and how sales tax is worked out. Names the operator's legal entity. A charge we made in error is always reversed. After counsel's read: the liability cap has a floor and named carve-outs, a suspension precedes termination and the unused term is refunded less documented cost, the renewal notice goes out 45 days ahead, the 14-day refund covers renewals, a grant starts only on acceptance, and the vendor may have its own text removed for 30 days after Managed ends. After counsel's follow-up: a signed deal can accept it, the cure periods are business days in two stages, and disputes go only to the named courts with no jury. After a second drafting pass: this agreement's own liability and disputes sections govern claims under it, a false-claim finding is defined, written notices go to our postal address or support email, and the confidentiality carve-out names a written duty we owe you. After counsel's later answers: the liability section limits only what we can owe you, with fees and the vendor indemnity outside it, the jury trial waiver is labelled, a deduction from a refund is credited against what you owe for the same breach, and this agreement's own refund and suspension sections also govern claims under it. It lists what Managed includes at a minimum. After the renewal build: a subscription added to an existing plan takes the version that plan's subscriptions carry, and monthly subscriptions keep renewing on their version until an owner seat accepts a new one.
+- **Version 1.1** (this version): draft, not yet in force.
 - [Version 1.0](/legal/managed-plan-agreement/v1.0): draft, never in force. Superseded October 28, 2026.

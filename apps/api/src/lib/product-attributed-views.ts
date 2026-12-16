@@ -63,10 +63,40 @@
  * `page_views` is log-class, so nothing here writes an audit row.
  */
 
-import { and, isNotNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, isNotNull, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { pageViews } from '../db/schema';
+
+/**
+ * The two-row constant the fan-out cross-joins (arm 0 and arm 1). Shared with the
+ * daily rollup build (`page-view-product-daily.ts`, AECI-2262), so both expand a
+ * pair row the same way.
+ */
+export const PAIR_FANOUT = sql`(select 0 as "arm" union all select 1 as "arm") as "fanout"`;
+
+/**
+ * The product one arm of {@link PAIR_FANOUT} credits a row to. Arm 0 is the product
+ * page's product, else the pair's first endpoint. Arm 1 is the pair's second
+ * endpoint, and only when `product_id` is NULL. NULL means the arm yields no row.
+ */
+export function attributedProductOf(
+  productId: SQLWrapper,
+  pairProductAId: SQLWrapper,
+  pairProductBId: SQLWrapper,
+): SQL<string | null> {
+  const arm = sql<number>`"fanout"."arm"`;
+  return sql<
+    string | null
+  >`case ${arm} when 0 then coalesce(${productId}, ${pairProductAId}) else case when ${productId} is null then ${pairProductBId} end end`;
+}
+
+/** The `page_views` row names a product in at least one of its three columns. */
+export const HAS_PRODUCT_ATTRIBUTION = or(
+  isNotNull(pageViews.productId),
+  isNotNull(pageViews.pairProductAId),
+  isNotNull(pageViews.pairProductBId),
+);
 
 export function productAttributedViews(db: Db, where: SQL | undefined) {
   const cte = db.$with('attributable_views').as(
@@ -77,25 +107,13 @@ export function productAttributedViews(db: Db, where: SQL | undefined) {
         pairProductBId: pageViews.pairProductBId,
       })
       .from(pageViews)
-      .where(
-        and(
-          where,
-          or(
-            isNotNull(pageViews.productId),
-            isNotNull(pageViews.pairProductAId),
-            isNotNull(pageViews.pairProductBId),
-          ),
-        ),
-      ),
+      .where(and(where, HAS_PRODUCT_ATTRIBUTION)),
   );
-  const arm = sql<number>`"fanout"."arm"`;
-  const attributed = sql<
-    string | null
-  >`case ${arm} when 0 then coalesce(${cte.productId}, ${cte.pairProductAId}) else case when ${cte.productId} is null then ${cte.pairProductBId} end end`;
+  const attributed = attributedProductOf(cte.productId, cte.pairProductAId, cte.pairProductBId);
   const views = db
     .select({ productId: sql<string>`${attributed}`.as('attributed_product_id') })
     .from(cte)
-    .crossJoin(sql`(select 0 as "arm" union all select 1 as "arm") as "fanout"`)
+    .crossJoin(PAIR_FANOUT)
     .where(isNotNull(attributed))
     .as('attributed_views');
   // The same column as a plain `SQL`, because `groupBy` takes no aliased field.

@@ -34,9 +34,9 @@ Worker renders into `window.__AECI_ALGOLIA__`. Wrangler needs D1 read on the tar
 
 ## The repair
 
-Reset the `products` and `vendors` watermark fields with
-`scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs`, then wait for the
-next 08:00 UTC sync (`docs/SEARCH_RANKING.md` §1.2). Re-run this audit after it.
+Reset the `products` and `vendors` watermark fields with `db:algolia-reset-watermark`, one run
+per entity, then wait for the next 08:00 UTC sync (`docs/SEARCH_RANKING.md` §1.2). Re-run this
+audit after it.
 
 The daily `algolia_unclaimed_logo` data-quality check runs the same comparison in the Worker
 (`apps/api/src/lib/algolia-unclaimed-logo.ts`), so a recurrence shows without this script.

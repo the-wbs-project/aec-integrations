@@ -5,9 +5,10 @@
  */
 
 import { AdminTrafficClassSchema } from '@aeci/shared';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { pageViews } from '../db/schema';
+import { pageViewClassifications, pageViews } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
   classDeltaBlocker,
@@ -27,6 +28,7 @@ import {
   UNRESOLVED_CLIENT_ALERT_SHARE,
   type IdentityNetworkCount,
 } from './admin-classification';
+import { NOT_INTERNAL } from './page-view-predicates';
 import { TRAFFIC_CLASSES } from './traffic-classifier';
 
 let t: TestDb;
@@ -231,6 +233,101 @@ describe('readClassificationSeries (AECI-1346)', () => {
       browser_with_human_evidence: 1,
       unresolved: 0,
     });
+  });
+});
+
+// AECI-1463: the series counts all views from the index and subtracts the
+// internal ones. This is the single grouped query it replaced, kept here as the
+// reference the new read must match row for row.
+async function seriesBeforeAeci1463(days: Map<string, string>) {
+  const pairs = [...days.entries()].map(([day, version]) =>
+    and(
+      eq(pageViewClassifications.viewDay, day),
+      eq(pageViewClassifications.classifierVersion, version),
+    ),
+  );
+  const internal = sql<number>`case when ${NOT_INTERNAL} then 0 else 1 end`;
+  const rows = await t.db
+    .select({
+      day: pageViewClassifications.viewDay,
+      internal,
+      class: pageViewClassifications.class,
+      views: sql<number>`count(*)`,
+    })
+    .from(pageViewClassifications)
+    .innerJoin(pageViews, eq(pageViews.id, pageViewClassifications.pageViewId))
+    .where(or(...pairs))
+    .groupBy(pageViewClassifications.viewDay, internal, pageViewClassifications.class);
+  const out = new Map<string, Record<string, number>>();
+  for (const [day] of days) {
+    out.set(day, Object.fromEntries(TRAFFIC_CLASSES.map((c) => [c, 0])));
+  }
+  for (const r of rows) {
+    if (Number(r.internal) === 1) continue;
+    const day = out.get(r.day);
+    if (!day || !(r.class in day)) continue;
+    day[r.class] = (day[r.class] ?? 0) + Number(r.views);
+  }
+  return out;
+}
+
+describe('readClassificationSeries cost split (AECI-1463)', () => {
+  it('matches the single grouped query it replaced on mixed traffic', async () => {
+    // Every way a row can be internal, and the near misses beside each one.
+    const shapes: Partial<typeof pageViews.$inferInsert>[] = [
+      { userAgentHash: 'human', cfAsn: 1 },
+      { userAgentHash: 'human', cfAsn: 1, isOperator: false },
+      { userAgentHash: 'op', cfAsn: 9, isOperator: true },
+      { userAgentHash: 'op', cfAsn: 9 }, // the lapse: same pair, no flag
+      { userAgentHash: 'op', cfAsn: 10 }, // the operator's browser on another network
+      { userAgentHash: 'other', cfAsn: 9 }, // another browser on the operator's network
+      { userAgentHash: null, cfAsn: 9 },
+      { userAgentHash: 'op', cfAsn: null },
+      { path: '/admin/reviews' },
+      { path: '/ADMIN' }, // LIKE ignores case, so this is internal too
+      { path: '/account' },
+      { path: '/administrators' }, // not an untracked route
+    ];
+    const classes = [...TRAFFIC_CLASSES, 'a_class_from_the_future'];
+    const days = ['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04'];
+    let n = 0;
+    for (const [d, day] of days.entries()) {
+      for (const shape of shapes) {
+        for (let k = 0; k < 3; k++) {
+          const id = await view(`${day}T${String(10 + k).padStart(2, '0')}:00:00.000Z`, {
+            userAgentHash: 'ua',
+            cfAsn: 7713,
+            ...shape,
+          });
+          const cls = classes[n++ % classes.length]!;
+          classify(id, cls, 'v1', '2026-10-05T00:45:00.000Z');
+          // A newer version re-judges the last two days only.
+          if (d >= 2) classify(id, classes[n % classes.length]!, 'v2', '2026-10-06T00:45:00.000Z');
+        }
+      }
+    }
+
+    const read = await readClassificationSeries(t.db, { fromDay: days[0]!, toDay: days[3]! });
+    const versions = new Map([...read.perDay.entries()].map(([day, v]) => [day, v.version]));
+    expect([...versions.values()]).toEqual(['v1', 'v1', 'v2', 'v2']);
+    const expected = await seriesBeforeAeci1463(versions);
+    for (const day of days) expect(read.perDay.get(day)?.views).toEqual(expected.get(day));
+  });
+
+  it('keeps a view whose only operator anchor on the pair is more than 30 days away', async () => {
+    // The pair is a candidate, so the retro-join runs. It finds no anchor in the
+    // window, so the view is a visitor's and is counted.
+    await view('2026-08-01T10:00:00.000Z', { userAgentHash: 'op', cfAsn: 9, isOperator: true });
+    const near = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'op', cfAsn: 9 });
+    classify(near, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+
+    const read = await readClassificationSeries(t.db, { fromDay: D1, toDay: D1 });
+    expect(read.perDay.get(D1)?.views.unresolved).toBe(1);
+
+    // An anchor inside the window turns the same view internal.
+    await view('2026-09-20T10:00:00.000Z', { userAgentHash: 'op', cfAsn: 9, isOperator: true });
+    const again = await readClassificationSeries(t.db, { fromDay: D1, toDay: D1 });
+    expect(again.perDay.get(D1)?.views.unresolved).toBe(0);
   });
 });
 

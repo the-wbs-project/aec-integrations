@@ -1,27 +1,44 @@
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
-import { Component, afterNextRender, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 
+import { AecButton } from '../../shared/button/button';
+import { Chip } from '../../shared/chip/chip';
 import { foundViaLabel } from '../../shared/found-via/found-via-labels';
+import { AecIcon } from '../../shared/icon/icon';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 
-import {
-  CLAIM_OWNER_REVIEW_DAYS,
-  claimOwnerReviewDeadline,
-  type AdminClaim,
-  type ListVendorClaimsQuery,
-  type ModerateClaimInput,
-} from '@aeci/shared';
+import type { AdminClaim, ListVendorClaimsQuery, ModerateClaimInput } from '@aeci/shared';
 
 import { AdminClaimsApi } from './admin-claims-api';
-import { ClaimAccountConflict, claimantSeatConflict } from './claim-account-conflict';
+import { ClaimDecision } from './claim-decision';
+import { claimModerationFailure } from './claim-moderation-error';
 import { claimantAccountLabel } from './claimant-account-label';
 import { DomainMatchSignal } from './domain-match-signal';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { productRolesLabel } from '../product-roles/product-roles-label';
 import { seatLabel } from '../seat-label';
 import { ownedIntegrationsLabel } from '../product-roles/owned-integrations-label';
+import { CONSOLE_FILTER } from '../console/console-filter';
+import {
+  CONSOLE_CAPTION_CLASS,
+  CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
+  CONSOLE_TABLE,
+} from '../console/console-table';
+import { AdminDisclosureButton } from '../console/disclosure-button';
+import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
+import { QUEUE_BODY_CLASS, QUEUE_DETAIL_GRID_CLASS } from '../reviews/queue-classes';
+import { queueFocusAfterRemoval } from '../reviews/queue-focus';
+import { CONSOLE_FOREST_LINK_CLASS } from '../console/console-detail';
 
 /** One request covers a launch-scale claim backlog. The API caps `perPage` at 100;
  *  we load the max and surface a note if the server reports more. */
@@ -32,7 +49,6 @@ const QUEUE_PAGE_SIZE = 100;
  *  `started` state (`STATE_TYPE_TO_STATUS`) was invisible in every tab while still
  *  existing — and, now, still being addressable at `/admin/claims/:id`. */
 type StatusFilter = 'open' | 'in_review' | 'resolved' | 'rejected';
-type FormMode = 'approve' | 'reject';
 
 /**
  * AECI-521 / `STAGE_2_VENDOR_PORTAL_SPEC.md` §5 — the admin claim-review queue,
@@ -85,10 +101,10 @@ type FormMode = 'approve' | 'reject';
  * connector claim, which AECI-1367 retired: a pure-connector vendor is approved
  * like anyone else, and its row shows a neutral "Connector vendor: contact them
  * directly" flag instead of a parking banner. The three stay useful:
- *  - the **operator note** renders on the card. It lives on the detail page, but
+ *  - the **operator note** renders on the row (its expanded detail since AECI-2111). It lives on the detail page, but
  *    the queue is where the operator actually looks, so the note has to be
  *    legible without opening anything;
- *  - each card links to **`/admin/claims/:id`**, where the note is written and the
+ *  - each row links to **`/admin/claims/:id`**, where the note is written and the
  *    duplicate chip is explained;
  *  - the status filter gained **In review**, which the API could not express at all
  *    until AECI-739 widened its enum — so no status is reachable by id but
@@ -96,12 +112,48 @@ type FormMode = 'approve' | 'reject';
  */
 @Component({
   selector: 'aec-claim-queue',
-  imports: [ClaimAccountConflict, DatePipe, DomainMatchSignal, NewTabIcon, RouterLink],
+  imports: [
+    AdminDisclosureButton,
+    AecButton,
+    Chip,
+    AecIcon,
+    ClaimDecision,
+    DatePipe,
+    DomainMatchSignal,
+    NewTabIcon,
+    RouterLink,
+  ],
   templateUrl: './claim-queue.html',
 })
 export class ClaimQueue {
   private readonly api = inject(AdminClaimsApi);
   private readonly summaryStore = inject(AdminSummaryStore);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+
+  // AECI-2111: the console recipe (`admin/console/`) and the queues' shared
+  // detail-row classes (`admin/reviews/queue-classes.ts`, AECI-2102).
+  protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
+  protected readonly f = CONSOLE_FILTER;
+  protected readonly labelClass = CONSOLE_LABEL_CLASS;
+  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
+  protected readonly inlineLinkClass = CONSOLE_FOREST_LINK_CLASS;
+  protected readonly detailGridClass = QUEUE_DETAIL_GRID_CLASS;
+  protected readonly bodyClass = QUEUE_BODY_CLASS;
+  /** The verification signals: one list, every label in one column and every value
+   *  in the next, a hairline between rows, so nothing floats out of line. */
+  protected readonly signalListClass = 'mt-2 border-b border-(--border-default) text-t-14';
+  protected readonly signalRowClass =
+    'grid gap-1 border-t border-(--border-default) py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4';
+  protected readonly signalTermClass = 'text-(--text-secondary)';
+  protected readonly signalValueClass = 'min-w-0 text-(--text-primary)';
+  /** Disclosure, listing, submitter, email domain, submitted, status. */
+  protected readonly columnCount = 6;
+  protected readonly tone = adminStatusTone;
+
+  /** The rows whose detail is open. */
+  private readonly openIds = signal<ReadonlySet<string>>(new Set());
 
   /** The loaded claims (server order: newest-first). */
   private readonly claims = signal<readonly AdminClaim[]>([]);
@@ -113,13 +165,6 @@ export class ClaimQueue {
 
   /** Id of the claim whose action is in flight (disables its buttons). */
   protected readonly pendingActionId = signal<string | null>(null);
-  /** The claim + mode whose action form is open (one at a time). */
-  protected readonly formOpenId = signal<string | null>(null);
-  protected readonly formMode = signal<FormMode | null>(null);
-  /** The reject form's free text: an INTERNAL decision note (recorded in the audit
-   *  log, never emailed — the claimant email is neutral, §9). The approve form has
-   *  no field since AECI-1367. */
-  protected readonly formText = signal('');
   /** Id + message of the claim whose last action failed (inline alert). */
   protected readonly failedActionId = signal<string | null>(null);
   protected readonly failedActionMessage = signal('');
@@ -172,34 +217,11 @@ export class ClaimQueue {
   protected setStatus(status: StatusFilter): void {
     if (this.statusFilter() === status) return;
     this.statusFilter.set(status);
-    this.closeForm();
     void this.load();
-  }
-
-  /** AECI-1420: the claimant's address is a site admin or holds a seat on another
-   *  vendor. The red box shows and Grant is disabled; Reject stays enabled. The
-   *  server's `409 GRANT_CONFLICT` stays as the backstop for a stale page. */
-  protected hasConflict(claim: AdminClaim): boolean {
-    return claimantSeatConflict(claim) !== null;
-  }
-
-  /** The conflict box's id, which the disabled Grant names in `aria-describedby`. */
-  protected conflictBoxId(claimId: string): string {
-    return `claim-account-conflict-${claimId}`;
-  }
-
-  /** Only open / in-review rows can be moderated; terminal rows are read-only. */
-  protected isActionable(status: AdminClaim['status']): boolean {
-    return status === 'open' || status === 'in_review';
   }
 
   /** Relative age (e.g. "3 d", "5 h", "12 min"). Browser-only — the list is empty
    *  during SSR, so `Date.now()` is never read server-side. */
-  /** When a routed claim comes back to AECi (AECI-1368): the shared 7-day rule. */
-  protected ownerDeadline(routedToOwnersAt: string): string {
-    return claimOwnerReviewDeadline(routedToOwnersAt);
-  }
-
   protected age(createdAt: string): string {
     const minutes = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60_000));
     if (minutes < 60) return $localize`:@@admin.claims.age.minutes:${minutes}:COUNT: min`;
@@ -220,6 +242,46 @@ export class ClaimQueue {
       case 'rejected':
         return $localize`:@@admin.claims.status.rejected:Rejected`;
     }
+  }
+
+  /** The chip tone for a claim status. Exhaustive, so a new status is a compile error. */
+  protected statusTone(status: AdminClaim['status']) {
+    let key: AdminStatusKey;
+    switch (status) {
+      case 'open':
+        key = 'open';
+        break;
+      case 'in_review':
+        key = 'inReview';
+        break;
+      case 'resolved':
+        key = 'approved';
+        break;
+      case 'rejected':
+        key = 'rejected';
+        break;
+    }
+    return adminStatusTone(key);
+  }
+
+  protected isOpen(id: string): boolean {
+    return this.openIds().has(id);
+  }
+
+  protected toggleRow(id: string): void {
+    this.openIds.update((ids) => {
+      const next = new Set(ids);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  /** The row's name, true open or closed: `aria-expanded` carries the state. */
+  protected rowLabel(r: AdminClaim): string {
+    const target = r.target?.name ?? this.targetFallbackLabel(r.target_type);
+    const claimant = r.submitter_name?.trim() || r.submitter_email;
+    return $localize`:@@admin.claims.row.label:Claim on ${target}:target: by ${claimant}:claimant:`;
   }
 
   /** Non-linked fallback label when the target row is missing (deleted/un-promoted). */
@@ -253,10 +315,6 @@ export class ClaimQueue {
   /** AECI-1063: the "Found us via" channel label, shared with the form. */
   protected readonly foundViaLabel = foundViaLabel;
 
-  /** The owners' review window, in days, for the "did not decide" line (AECI-1368).
-   *  Read from the shared constant so the copy cannot drift from the fallback cron. */
-  protected readonly reviewDays = CLAIM_OWNER_REVIEW_DAYS;
-
   /**
    * A pre-built LinkedIn people-search URL from the claimant's name (falling back
    * to their email). A LINK only — the reviewer opens it deliberately; no claimant
@@ -274,32 +332,9 @@ export class ClaimQueue {
   }
 
   // ── Moderation actions ─────────────────────────────────────────────────────
-
-  /** Open the inline approve confirmation for a row. */
-  protected openApprove(id: string): void {
-    this.failedActionId.set(null);
-    this.formText.set('');
-    this.formMode.set('approve');
-    this.formOpenId.set(id);
-  }
-
-  /** Open the inline reject form (optional internal note) for a row. */
-  protected openReject(id: string): void {
-    this.failedActionId.set(null);
-    this.formText.set('');
-    this.formMode.set('reject');
-    this.formOpenId.set(id);
-  }
-
-  protected closeForm(): void {
-    this.formOpenId.set(null);
-    this.formMode.set(null);
-    this.formText.set('');
-  }
-
-  protected onFormInput(event: Event): void {
-    this.formText.set((event.target as HTMLTextAreaElement).value);
-  }
+  // AECI-1947: the openers, the confirm step and the reject note are
+  // `<aec-claim-decision>`, shared with `/admin/claims/:id`. The queue keeps the
+  // PATCH and what follows it: drop the row, tick the badge down, announce.
 
   /** Every approval lands on Free (AECI-1367), so the body names no plan. */
   protected async confirmApprove(id: string): Promise<void> {
@@ -310,8 +345,8 @@ export class ClaimQueue {
     );
   }
 
-  protected async confirmReject(id: string): Promise<void> {
-    const reason = this.formText().trim();
+  /** `reason` is the trimmed internal note, empty when none was given. */
+  protected async confirmReject(id: string, reason: string): Promise<void> {
     await this.moderate(
       id,
       { action: 'reject', ...(reason ? { reason } : {}) },
@@ -320,9 +355,10 @@ export class ClaimQueue {
   }
 
   /** Shared approve/reject path: PATCH, then drop the moderated row (it leaves the
-   *  `open` view), decrement the nav badge and announce. Error handling is
-   *  claim-specific (see below) — note the 422 branch drops the row WITHOUT
-   *  decrementing, since the admin who raced us already did. */
+   *  `open` view), decrement the nav badge and announce. A refusal is read by the
+   *  shared `claimModerationFailure`: "already decided" drops the row WITHOUT
+   *  decrementing, since whoever decided it first already did; anything else keeps
+   *  the row and its form, and shows the message. */
   private async moderate(
     id: string,
     input: ModerateClaimInput,
@@ -338,66 +374,60 @@ export class ClaimQueue {
     this.pendingActionId.set(id);
     try {
       await this.api.moderate(id, input);
-      this.closeForm();
       this.removeRow(id);
       if (wasOpen) this.summaryStore.decrement('claims');
       this.liveMessage.set(announcement);
     } catch (err) {
-      this.handleModerateError(id, err);
+      const failure = claimModerationFailure(err);
+      if (failure.kind === 'alreadyDecided') {
+        this.removeRow(id);
+        this.liveMessage.set(
+          $localize`:@@admin.claims.announce.alreadyModerated:That claim was already moderated.`,
+        );
+      } else {
+        this.failedActionId.set(id);
+        this.failedActionMessage.set(failure.message);
+        this.focusFailure(id);
+      }
     } finally {
       this.pendingActionId.set(null);
     }
   }
 
-  /**
-   * A 422 means another admin moderated it first (or it's terminal) — drop the row.
-   * So does a 409 `CLAIM_ALREADY_DECIDED` (AECI-1368: an owner or another decider won
-   * the race between load and commit).
-   * A 409 is an identity conflict (the claimant is already an admin, or claims a
-   * different vendor); a 503 is the AECI-530 state (identity resolution isn't
-   * configured — reject still works). Both keep the row + form so the reviewer can
-   * react. Anything else is a generic retryable failure.
-   */
-  private handleModerateError(id: string, err: unknown): void {
-    if (err instanceof HttpErrorResponse) {
-      // A 409 CLAIM_ALREADY_DECIDED is the same outcome reached by a race: a company
-      // owner, another admin or the fallback cron decided it between load and commit.
-      if (err.status === 422 || errorCode(err) === 'CLAIM_ALREADY_DECIDED') {
-        this.removeRow(id);
-        this.closeForm();
-        this.liveMessage.set(
-          $localize`:@@admin.claims.announce.alreadyModerated:That claim was already moderated.`,
-        );
-        return;
-      }
-      if (err.status === 409) {
-        this.failedActionId.set(id);
-        this.failedActionMessage.set(
-          $localize`:@@admin.claims.action.conflict:Grant blocked: the claimant's account is a site admin or already claims a different vendor.`,
-        );
-        return;
-      }
-      if (err.status === 503) {
-        this.failedActionId.set(id);
-        this.failedActionMessage.set(
-          $localize`:@@admin.claims.action.unavailable:Grant unavailable: the claimant identity service isn't configured. Reject still works.`,
-        );
-        return;
-      }
-    }
-    this.failedActionId.set(id);
-    this.failedActionMessage.set(
-      $localize`:@@admin.claims.action.failed:Something went wrong. Please try again.`,
+  /** Every failure path above ends here: a failed decision moves focus to its message. */
+  private focusFailure(id: string): void {
+    this.focusAfterRender(`claim-${id}-failed`);
+  }
+
+  /** Drop a decided row, then move focus by the queues' one rule
+   *  (`queueFocusAfterRemoval`, AECI-2102): the row that took its place, the new last
+   *  row, the heading, or nowhere when the row was not on screen. */
+  private removeRow(id: string): void {
+    const index = this.visibleClaims().findIndex((r) => r.id === id);
+    this.claims.update((list) => list.filter((r) => r.id !== id));
+    this.total.update((n) => Math.max(0, n - 1));
+    this.openIds.update((ids) => {
+      if (!ids.has(id)) return ids;
+      const next = new Set(ids);
+      next.delete(id);
+      return next;
+    });
+    // The queue is one unpaged list of up to 100, so the page never changes.
+    const target = queueFocusAfterRemoval(index, 1, 1, this.visibleClaims());
+    if (target.kind === 'none') return;
+    this.focusAfterRender(
+      target.kind === 'heading' ? 'admin-claims-heading' : undefined,
+      target.kind === 'row' ? `[aria-controls="claim-${target.row.id}-detail"]` : undefined,
     );
   }
 
-  private removeRow(id: string): void {
-    this.claims.update((list) => list.filter((r) => r.id !== id));
-    this.total.update((n) => Math.max(0, n - 1));
+  /** Focus an element of this queue once the next render lands: by id, or by a
+   *  selector when the id is not known. */
+  private focusAfterRender(elementId: string | undefined, selector?: string): void {
+    const query = selector ?? `[id="${elementId}"]`;
+    afterNextRender(
+      { write: () => this.host.nativeElement.querySelector<HTMLElement>(query)?.focus() },
+      { injector: this.injector },
+    );
   }
-}
-
-/** The API error envelope's `error.code`, or null. */
-function errorCode(err: HttpErrorResponse): string | null {
-  return (err.error as { error?: { code?: string } } | null)?.error?.code ?? null;
 }

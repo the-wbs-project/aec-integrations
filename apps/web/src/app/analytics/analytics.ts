@@ -5,9 +5,10 @@
  *
  * Shape (the injectable-SDK-seam idiom used across the app):
  *   - The SDK is reached only through the injectable `POSTHOG_CLIENT_FACTORY`
- *     (default = the real dynamic
- *     `import('posthog-js/dist/module.full.no-external')` — the self-contained
- *     bundle; see the decision block in `posthog-client.ts`); tests swap a fake so
+ *     (default = the real dynamic `import('./posthog-sdk')`, which loads the
+ *     self-contained `posthog-js/dist/module.full.no-external` bundle plus the
+ *     web-vitals attribution build; see the decision block in
+ *     `posthog-client.ts`); tests swap a fake so
  *     event payloads are asserted without loading the SDK.
  *   - Every custom event is gated on `'granted'` and merges the `locale`+`theme`
  *     dimensions (§14.1). Pageviews get the same dimensions via the
@@ -161,6 +162,32 @@ export type ClaimDialogPage = PlanCtaPage | 'list_your_product';
 
 /** A claim dialog step (`claim_dialog_step.step`). */
 export type ClaimDialogStep = 'find' | 'you' | 'comments' | 'done';
+
+/** Where a My stack action happened (AECI-2218): the product page's hero, or `/account/stack`. */
+export type StackSurface = 'product_page' | 'stack_page';
+
+/** What "Works with my stack" matches against (`stack_filter_changed.scope`, AECI-2219).
+ *  Never which group. */
+export type StackFilterScope = 'stack' | 'group';
+
+/** The kind of edit on `/account/stack` (`stack_edited.change`, AECI-2218). */
+export type StackEditChange =
+  | 'item_removed'
+  | 'item_moved'
+  | 'group_created'
+  | 'group_renamed'
+  | 'group_deleted'
+  | 'groups_reordered';
+
+/**
+ * The size of a reader's stack after an action: counts only. A My stack event never
+ * carries a product id from the list, a group id or a group label
+ * (`MY_STACK_SPEC.md` §4.4, `docs/ANALYTICS.md` §2).
+ */
+export interface StackCounts {
+  readonly item_count: number;
+  readonly group_count: number;
+}
 
 @Injectable({ providedIn: 'root' })
 export class Analytics {
@@ -477,6 +504,56 @@ export class Analytics {
     });
   }
 
+  // ─── My stack (AECI-2218, `docs/ANALYTICS.md` §4) ───────────────────────────
+  //
+  // Counts and outcomes only. Every key is copied by name, never spread, so a product
+  // id from the list, a group id or a group label can never reach PostHog, even from a
+  // caller holding a wider object (`MY_STACK_SPEC.md` §4.4, §5).
+
+  /** A product was saved to the reader's stack. `first_save` is true when the
+   *  first-save notice showed with it. */
+  stackItemAdded(input: StackCounts & { surface: StackSurface; first_save: boolean }): void {
+    this.capture('stack_item_added', {
+      surface: input.surface,
+      first_save: input.first_save,
+      ...stackCountProperties(input),
+    });
+  }
+
+  /** An edit on `/account/stack`, with the list's size after it. */
+  stackEdited(input: StackCounts & { change: StackEditChange }): void {
+    this.capture('stack_edited', { change: input.change, ...stackCountProperties(input) });
+  }
+
+  /** The reader deleted their whole list. The counts are what was deleted. */
+  stackDeleted(input: StackCounts): void {
+    this.capture('stack_deleted', stackCountProperties(input));
+  }
+
+  /** "Download my stack" was chosen. */
+  stackDownloaded(input: StackCounts & { format: 'json' | 'csv' }): void {
+    this.capture('stack_downloaded', { format: input.format, ...stackCountProperties(input) });
+  }
+
+  /**
+   * "Works with my stack" on a browse page was turned on or off, or its scope changed
+   * (AECI-2219). `scope` says whether it is the whole stack or one group, never which
+   * group. Counts and on/off only.
+   */
+  stackFilterChanged(input: StackCounts & { enabled: boolean; scope: StackFilterScope }): void {
+    this.capture('stack_filter_changed', {
+      enabled: input.enabled,
+      scope: input.scope,
+      ...stackCountProperties(input),
+    });
+  }
+
+  /** The vendor-totals control saved ("Leave me out" / "Count me in", AECI-2501). The
+   *  event keeps its switch-era name. `excluded` is the new value. */
+  stackTotalsSwitchChanged(input: { excluded: boolean }): void {
+    this.capture('stack_totals_switch_changed', { excluded: input.excluded });
+  }
+
   // ─── Identity (§AW8 / `docs/ANALYTICS.md` §8) ──────────────────────────────
 
   /**
@@ -749,17 +826,20 @@ export class Analytics {
   }
 }
 
-/** What the two onboarding events may carry (AECI-1296). No free text. */
+/** What the two onboarding events may carry (AECI-1296). No free text.
+ *  `found_via` (AECI-2208) is the "How did you find us?" channel asked on
+ *  the About you form, or `null`. Never its follow-up text (`docs/ANALYTICS.md` §11b). */
 export interface OnboardingEventInput {
   readonly source: 'welcome' | 'account';
   readonly company_type: string | null;
   readonly company_size: string | null;
   readonly primary_role: string | null;
   readonly audience_count: number;
+  readonly found_via: FoundVia | null;
 }
 
-/** Copy the allowed keys only, so an object that happens to carry `firm_name`
- *  or `linkedin_url` can never leak them through a spread. */
+/** Copy the allowed keys only, so an object that happens to carry `firm_name`,
+ *  `linkedin_url` or `found_via_detail` can never leak them through a spread. */
 function onboardingProperties(input: OnboardingEventInput): Record<string, unknown> {
   return {
     source: input.source,
@@ -767,5 +847,12 @@ function onboardingProperties(input: OnboardingEventInput): Record<string, unkno
     company_size: input.company_size,
     primary_role: input.primary_role,
     audience_count: input.audience_count,
+    found_via: input.found_via,
   };
+}
+
+/** The two My stack counts, copied by name (AECI-2218). A wider object, such as the
+ *  whole `MyStackResponse`, adds nothing else. */
+function stackCountProperties(input: StackCounts): Record<string, number> {
+  return { item_count: input.item_count, group_count: input.group_count };
 }

@@ -80,10 +80,10 @@ export const SubscribeSubmitSchema = z.object({
 export type SubscribeSubmit = z.infer<typeof SubscribeSubmitSchema>;
 
 /**
- * Response for both endpoints. `created` is `false` only when an
- * `ON CONFLICT DO NOTHING` insert was a no-op (subscribe on an email already on
- * the list) — the landing Worker maps that to its "already on the list" copy.
- * Feedback has no unique constraint, so it always returns `created: true`.
+ * Response for both endpoints. Both always answer `201 { created: true }`. Since
+ * AECI-2426 subscribe gives that same answer for a new, revived or already-listed
+ * address, so the response never reveals who is on the list. The field stays so an
+ * older client keeps parsing it.
  */
 export const LandingSubmitResultSchema = z.object({ created: z.boolean() });
 export type LandingSubmitResult = z.infer<typeof LandingSubmitResultSchema>;

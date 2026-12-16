@@ -10,7 +10,7 @@
 
 import { AdminDataQualityStatusSchema } from '@aeci/shared';
 import { asc, eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
   auditLog,
@@ -19,6 +19,7 @@ import {
   metricsDaily,
   notificationPreferences,
   pageViewClassifications,
+  pageViewProductDailyBuilds,
   pageViews,
   pageViewsArchiveDays,
   planChangeSnapshots,
@@ -40,6 +41,7 @@ import { makeTestDb, type TestDb } from './test/d1';
 import { makeFakeR2Bucket } from './test/fake-r2';
 import { memoryKv } from './test/memory-kv';
 import { CRON_FAILURE_EMAIL_METRIC } from './lib/cron-failure-alert';
+import { PRUNABLE } from './lib/retention-prune';
 import { SITEMAP_DIRTY_KEY, SITEMAP_XML_KEY } from './lib/sitemap-store';
 
 vi.mock('./posthog', () => ({
@@ -73,6 +75,16 @@ vi.mock('./lib/algolia-orphans', () => ({
     Promise.resolve({ entities: [], totalOrphans: 0, totalDeleted: 0 }),
   ),
   toOrphanSweepEntity: vi.fn(),
+}));
+// The data-quality job's unclaimed-logo check (AECI-1867) reads Algolia records with the
+// real `fetch`. Unmocked, the digest test reached `app-dsn.algolia.net` (AECI-2073 guard).
+// The reader's own behaviour is covered by `lib/algolia-unclaimed-logo.spec.ts`; here it
+// returns no records, so the check runs and finds nothing.
+vi.mock('./lib/algolia-unclaimed-logo', () => ({
+  createUnclaimedLogoReader: vi.fn(() => ({
+    indexName: (entity: string) => `test_${entity}`,
+    logos: vi.fn(() => Promise.resolve([])),
+  })),
 }));
 // Partial: the AECI-1509 watermark key constants stay real.
 vi.mock('./lib/home-stats', async (importOriginal) => ({
@@ -128,6 +140,10 @@ vi.mock('./lib/license-lapse', () => ({ runLicenseLapse: vi.fn() }));
 // The WAF poll (AECI-262) reaches Cloudflare's GraphQL Analytics API; mock the
 // shared transport so the dispatch tests assert orchestration without a network call.
 vi.mock('@aeci/shared/cloudflare-analytics', () => ({ fetchWafFirewallEvents: vi.fn() }));
+vi.mock('./lib/d1-insights', async (importActual) => ({
+  ...(await importActual<typeof import('./lib/d1-insights')>()),
+  fetchD1Insights: vi.fn(),
+}));
 // The inline jobs (moderation snapshot, drift counter) call `getDb`; mock it to
 // hand back the in-memory D1 harness so the real Drizzle reads run on real SQL.
 vi.mock('./db/client', () => ({ getDb: vi.fn() }));
@@ -136,7 +152,22 @@ vi.mock('./lib/gsc-inspect-job', async (importActual) => ({
   runGscInspectChunk: vi.fn(),
 }));
 
+// AECI-820. The real ingest by default: with no `GSC_SA_KEY_JSON` it skips before any
+// call, so the ALL_CRONS table runs it for real. Tests that need a Google answer
+// stub one run with `mockResolvedValueOnce`.
+vi.mock('./lib/search-ingest', async (importActual) => {
+  const actual = await importActual<typeof import('./lib/search-ingest')>();
+  return { ...actual, runGoogleSearchIngest: vi.fn(actual.runGoogleSearchIngest) };
+});
+// AECI-821. The real Bing lane by default: with no `BWT_API_KEY` it skips before any
+// call. Tests that need a Bing answer stub one run, or give it a key and a fetch stub.
+vi.mock('./lib/search-ingest-bing', async (importActual) => {
+  const actual = await importActual<typeof import('./lib/search-ingest-bing')>();
+  return { ...actual, runBingSearchIngest: vi.fn(actual.runBingSearchIngest) };
+});
+
 import { fetchWafFirewallEvents } from '@aeci/shared/cloudflare-analytics';
+import { fetchD1Insights } from './lib/d1-insights';
 
 import { getDb } from './db/client';
 import {
@@ -170,8 +201,19 @@ import { CHECKS } from './lib/data-quality';
 import { SNAPSHOT_WRITTEN_METRIC_KEYS } from './lib/metrics-snapshot';
 import { HOME_STATS_REFRESHED_KEY, runHomeStats } from './lib/home-stats';
 import { runGscInspectChunk } from './lib/gsc-inspect-job';
+import { runGoogleSearchIngest, type GoogleSearchIngestResult } from './lib/search-ingest';
+import { runBingSearchIngest, type BingSearchIngestResult } from './lib/search-ingest-bing';
 import { runReconciliationSweep } from './lib/reconciliation-sweep';
-import { normalizeJobMessage, queue, scheduled } from './scheduled';
+import { ENQUEUE_RETRY_BACKOFF_MS, normalizeJobMessage, queue, scheduled } from './scheduled';
+
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
 
 // Must stay byte-equal to the constants / `wrangler.jsonc` triggers.
 const MODERATION_CRON = '0 6 * * *';
@@ -181,10 +223,12 @@ const DRIFT_CRON = '0 9 * * *';
 const RECONCILE_CRON = '*/15 * * * *';
 const DATA_QUALITY_CRON = '0 4 * * *';
 const WAF_CRON = '0 * * * *';
+const D1_INSIGHTS_CRON = '30 2 * * 2';
 const ANALYTICS_CRON = '0 5 * * *';
 const RETENTION_CRON = '0 3 * * *';
 const ATTESTATION_NOTIFY_CRON = '0 10 * * *';
 const ENTITLEMENT_EXPIRY_CRON = '0 11 * * *';
+const PROTEST_REMINDER_CRON = '0 12 * * *';
 // Cloudflare's day-of-week is 1=Sunday, so Monday is `2` (AECI-661). Kept as a
 // literal rather than imported so the dispatcher test still fails if the real
 // constant drifts silently.
@@ -203,6 +247,9 @@ const SITEMAP_REBUILD_CRON = '7-59/15 * * * *';
 const PLAN_SNAPSHOT_CRON = '11-59/15 * * * *';
 const ACCEPTANCE_CHAIN_CRON = '0 18 * * *';
 const VENDOR_CLAIM_NUDGE_CRON = '0 15 * * *';
+// Cloudflare's day-of-week is 1=Sunday, so this is Sundays (AECI-820). A literal,
+// like ASN_REGISTRY_CRON above, so the dispatcher test fails if the constant drifts.
+const SEARCH_INGEST_CRON = '0 22 * * 1';
 
 const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as unknown as ExecutionContext;
 
@@ -337,8 +384,8 @@ describe('scheduled (cron producer)', () => {
     const bindingMissingCalls = () =>
       vi.mocked(logToPosthog).mock.calls.filter((c) => c[3].message === BINDING_MISSING);
 
-    let info: ReturnType<typeof vi.spyOn>;
-    let warn: ReturnType<typeof vi.spyOn>;
+    let info: MockInstance<typeof console.info>;
+    let warn: MockInstance<typeof console.warn>;
     beforeEach(() => {
       info = vi.spyOn(console, 'info').mockImplementation(() => {});
       warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -348,7 +395,7 @@ describe('scheduled (cron producer)', () => {
       warn.mockRestore();
     });
 
-    const dispatchLines = (spy: ReturnType<typeof vi.spyOn>) =>
+    const dispatchLines = (spy: MockInstance<typeof console.info>) =>
       spy.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('scheduled: '));
 
     it('logs a queue-less job at info level on production, with no warning or error', async () => {
@@ -744,19 +791,93 @@ describe('scheduled (cron producer)', () => {
     );
   });
 
-  it('falls back to an inline run and logs to Datadog when queue.send rejects', async () => {
+  /** Run a cron tick with fake timers, so the enqueue back-off (AECI-2457) does not
+   *  hold the test for a real second. */
+  async function runTickWithFakeTimers(cron: string, env: Env): Promise<void> {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = scheduled(cronController(cron), env, ctx);
+      await vi.runAllTimersAsync();
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('falls back to an inline run and logs to PostHog when queue.send rejects twice', async () => {
     const send = vi.fn().mockRejectedValue(new Error('queue down'));
     const env = makeEnv({ ALGOLIA_SYNC_QUEUE: { send } as never });
 
-    await scheduled(cronController(SYNC_CRON), env, ctx);
+    await runTickWithFakeTimers(SYNC_CRON, env);
 
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2); // the send, then one retry (AECI-2457)
     expect(runDailySync).toHaveBeenCalledTimes(1); // ran inline rather than dropping the tick
     expect(logToPosthog).toHaveBeenCalledWith(
       ctx,
       env,
       expect.anything(),
+      expect.objectContaining({ level: 'warn', message: 'aeci.scheduled.enqueue_retry' }),
+    );
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
       expect.objectContaining({ level: 'error', message: 'aeci.algolia.sync.enqueue_failed' }),
+    );
+  });
+
+  it('retries a refused send once after a back-off and skips the inline run when it lands (AECI-2457)', async () => {
+    const reason = 'Queue is overloaded. Please back off. (10250)';
+    const send = vi.fn().mockRejectedValueOnce(new Error(reason)).mockResolvedValue(undefined);
+    const env = makeEnv({ ALGOLIA_SYNC_QUEUE: { send } as never });
+
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = scheduled(cronController(SYNC_CRON), env, ctx);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(1); // still waiting out the back-off
+      await vi.advanceTimersByTimeAsync(ENQUEUE_RETRY_BACKOFF_MS);
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]?.[0]).toEqual(send.mock.calls[0]?.[0]); // the same message
+    expect(runDailySync).not.toHaveBeenCalled(); // the consumer runs it, not the tick
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
+      expect.objectContaining({
+        level: 'warn',
+        message: 'aeci.scheduled.enqueue_retry',
+        source: 'algolia-sync-cron',
+        job: 'sync',
+        backoffMs: ENQUEUE_RETRY_BACKOFF_MS,
+        reason,
+      }),
+    );
+    expect(logToPosthog).not.toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
+      expect.objectContaining({ level: 'error' }),
+    );
+  });
+
+  it('does not retry a send that lands the first time', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const env = makeEnv({ ALGOLIA_SYNC_QUEUE: { send } as never });
+
+    await scheduled(cronController(SYNC_CRON), env, ctx);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(logToPosthog).not.toHaveBeenCalledWith(
+      ctx,
+      env,
+      expect.anything(),
+      expect.objectContaining({ message: 'aeci.scheduled.enqueue_retry' }),
     );
   });
 
@@ -809,6 +930,32 @@ describe('scheduled (cron producer)', () => {
     expect(row?.detail).toMatchObject({ job: 'asn-registry', reason: 'peeringdb responded 503' });
   });
 
+  it('carries the chunk error into the detail when a partial ASN write fails (AECI-2536)', async () => {
+    // A partial write is `failed`, and the failure email reads `detail.reason`.
+    // Without it the email said the job "reported failed without a reason".
+    vi.mocked(refreshAsnRegistry).mockResolvedValueOnce({
+      status: 'ok',
+      fetched: 36112,
+      seen: 6496,
+      matched: 4939,
+      written: 4919,
+      failedChunks: 1,
+      reason: 'D1_ERROR: example',
+    });
+
+    await scheduled(cronController(ASN_REGISTRY_CRON), makeEnv(), ctx);
+
+    const rows = await t.db.select().from(jobRuns);
+    const row = rows.find((r) => r.job === 'asn-registry');
+    expect(row?.outcome).toBe('failed');
+    expect(row?.detail).toMatchObject({
+      job: 'asn-registry',
+      written: 4919,
+      failedChunks: 1,
+      reason: 'D1_ERROR: example',
+    });
+  });
+
   it('runs the WAF poll inline (queue-less) and skips when no analytics token is set', async () => {
     // Even with every queue bound, waf has no producer → always inline; and with
     // no CF_ANALYTICS_API_TOKEN it no-ops with the skip heartbeat (AECI-262).
@@ -830,6 +977,158 @@ describe('scheduled (cron producer)', () => {
       1,
       ['trigger:cron', 'outcome:skipped_no_creds'],
     );
+  });
+
+  describe('weekly D1 query-cost report (AECI-2264)', () => {
+    const creds = {
+      CF_ANALYTICS_API_TOKEN: 'cf-analytics',
+      CF_ACCOUNT_ID: 'acct',
+      D1_INSIGHTS_DATABASE_ID: 'db-1',
+    };
+    const heavyPublicRead = {
+      query: 'select "id", "slug" from "vendors" order by "name"',
+      runs: 66,
+      rowsRead: 652_026,
+      rowsWritten: 0,
+      durationMs: 900,
+      avgRowsRead: 9_879,
+    };
+
+    it('the Monday cron enqueues one message on RECONCILE_QUEUE and does not run inline (AECI-2402)', async () => {
+      const send = vi.fn().mockResolvedValue(undefined);
+      await scheduled(
+        cronController(D1_INSIGHTS_CRON),
+        makeEnv({ ...creds, RECONCILE_QUEUE: { send } as never }),
+        ctx,
+      );
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ job: 'd1_insights', trigger: 'cron' }),
+      );
+      expect(fetchD1Insights).not.toHaveBeenCalled();
+      expect(await jobRunRows()).toHaveLength(0);
+    });
+
+    it('a hand-pushed {job} on the reconcile queue runs the report, tagged trigger:manual (AECI-2402)', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({
+        ok: true,
+        queries: [],
+        rowsReadThisWeek: 100,
+        rowsReadLastWeek: 100,
+        readQueriesThisWeek: 3,
+      });
+      const { batch, ack, retry } = makeBatchFromBody(
+        { job: 'd1_insights' },
+        'aeci-reconcile-staging',
+      );
+
+      await queue(batch, makeEnv(creds), ctx);
+
+      expect(fetchD1Insights).toHaveBeenCalledTimes(1);
+      const points = vi.mocked(submitMetricsBatch).mock.calls.flatMap((c) => c[3]);
+      expect(points).toContainEqual({
+        kind: 'count',
+        metric: 'aeci.d1_insights.run',
+        value: 1,
+        tags: ['trigger:manual', 'outcome:ok'],
+      });
+      const [run] = await jobRunRows();
+      expect(run).toMatchObject({ job: 'd1-insights', outcome: 'ok' });
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(retry).not.toHaveBeenCalled();
+    });
+
+    it('a manual run that Cloudflare refuses is recorded as failed and ack()ed, never retried', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({ ok: false, message: 'not authorized' });
+      const { batch, ack, retry } = makeBatchFromBody(
+        { job: 'd1_insights' },
+        'aeci-reconcile-production',
+      );
+
+      await queue(batch, makeEnv(creds), ctx);
+
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.d1_insights.run',
+        1,
+        ['trigger:manual', 'outcome:failed'],
+      );
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(retry).not.toHaveBeenCalled();
+    });
+
+    it('skips with the heartbeat when the account or database id is missing', async () => {
+      const { batch } = makeBatch('d1_insights', 'aeci-reconcile-staging');
+      await queue(batch, makeEnv({ CF_ANALYTICS_API_TOKEN: 'cf-analytics' }), ctx);
+      expect(fetchD1Insights).not.toHaveBeenCalled();
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.d1_insights.run',
+        1,
+        ['trigger:cron', 'outcome:skipped_no_creds'],
+      );
+    });
+
+    it('emits both alert gauges and one batched log request', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({
+        ok: true,
+        queries: [heavyPublicRead],
+        rowsReadThisWeek: 380,
+        rowsReadLastWeek: 200,
+        readQueriesThisWeek: 9,
+      });
+
+      await queue(makeBatch('d1_insights', 'aeci-reconcile-staging').batch, makeEnv(creds), ctx);
+
+      expect(vi.mocked(fetchD1Insights).mock.calls[0]![1]).toEqual({
+        apiToken: 'cf-analytics',
+        accountId: 'acct',
+        databaseId: 'db-1',
+      });
+      const points = vi.mocked(submitMetricsBatch).mock.calls.flatMap((c) => c[3]);
+      expect(points).toEqual(
+        expect.arrayContaining([
+          { kind: 'gauge', metric: 'aeci.d1_insights.over_budget', value: 1, tags: [] },
+          { kind: 'gauge', metric: 'aeci.d1_insights.rows_read_growth', value: 1.9, tags: [] },
+          {
+            kind: 'count',
+            metric: 'aeci.d1_insights.run',
+            value: 1,
+            tags: ['trigger:cron', 'outcome:ok'],
+          },
+        ]),
+      );
+      expect(logBatchToPosthog).toHaveBeenCalledTimes(1);
+      const lines = vi.mocked(logBatchToPosthog).mock.calls[0]![3];
+      expect(lines[0]).toMatchObject({
+        level: 'warn',
+        avg_rows_read: 9_879,
+        runs: 66,
+        query: heavyPublicRead.query,
+      });
+      expect(lines.at(-1)).toMatchObject({ level: 'warn', over_budget: 1, growth: 1.9 });
+      expect(logToPosthog).not.toHaveBeenCalled();
+    });
+
+    it('records a Cloudflare refusal as failed', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({ ok: false, message: 'not authorized' });
+
+      await queue(makeBatch('d1_insights', 'aeci-reconcile-staging').batch, makeEnv(creds), ctx);
+
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.d1_insights.run',
+        1,
+        ['trigger:cron', 'outcome:failed'],
+      );
+      expect(submitMetricsBatch).not.toHaveBeenCalled();
+    });
   });
 
   it('polls the previous hour and emits the blocked count per mitigation group (AECI-262)', async () => {
@@ -941,6 +1240,18 @@ describe('scheduled (cron producer)', () => {
       1,
       ['outcome:skipped', 'template:digest-analytics'],
     );
+    // AECI-2365: the alert gauges are sent though the email was skipped. The seeded day
+    // has no traffic classes, so each list reports that its check did not run.
+    for (const list of ['clients', 'identities', 'network_groups']) {
+      expect(submitGauge).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.analytics_digest.unresolved_top_share',
+        -1,
+        [`list:${list}`],
+      );
+    }
   });
 });
 
@@ -975,6 +1286,43 @@ describe('analytics digest job_runs detail (AECI-1346)', () => {
         `${day}T23:59:00.000Z`,
       );
   }
+
+  it('sends the weekly digest after the daily on a Monday, and records it (AECI-2532)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T05:00:00.000Z'));
+
+    await scheduled(cronController(ANALYTICS_CRON), makeEnv({ ENV: 'production' }), ctx);
+
+    const [run] = await jobRunRows();
+    // No RESEND_API_KEY or WEEKLY_DIGEST_TO in the harness, so the send is skipped.
+    expect(run?.detail).toMatchObject({ job: 'analytics-digest', weekly: 'skipped' });
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.email.send',
+      1,
+      ['outcome:skipped', 'template:digest-weekly'],
+    );
+  });
+
+  it('does not send the weekly digest on the other six days (AECI-2532)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-15T05:00:00.000Z'));
+
+    await scheduled(cronController(ANALYTICS_CRON), makeEnv({ ENV: 'production' }), ctx);
+
+    const [run] = await jobRunRows();
+    expect(run?.detail).toMatchObject({ job: 'analytics-digest', weekly: 'not_due' });
+    expect(submitCount).not.toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.email.send',
+      1,
+      expect.arrayContaining(['template:digest-weekly']),
+    );
+  });
 
   it('records the classifier version, the class views and the seams the email led with', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -1136,7 +1484,22 @@ describe('vendor snapshot (AECI-1210): cron → queue → consumer', () => {
     );
     expect((await jobRunRows())[0]).toMatchObject({ job: 'vendor-snapshot', outcome: 'failed' });
     expect(retry).toHaveBeenCalledTimes(1);
+    // AECI-2391: a delayed retry, so the attempts outlast a short D1 blip.
+    expect(retry).toHaveBeenCalledWith({ delaySeconds: 30 });
     expect(ack).not.toHaveBeenCalled();
+  });
+
+  it('doubles the retry delay on each later attempt (AECI-2391)', async () => {
+    vi.mocked(getDb)
+      .mockReturnValueOnce(t.dbCtx)
+      .mockImplementationOnce(() => {
+        throw new Error('no DB binding');
+      });
+    const { batch, retry } = makeBatch('vendor_snapshot', 'aeci-vendor-snapshot-staging', 3);
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(retry).toHaveBeenCalledWith({ delaySeconds: 120 });
   });
 });
 
@@ -1451,6 +1814,12 @@ describe('traffic classify (AECI-1345): cron → queue → consumer', () => {
       constants: { SPA_FOLLOWUP_WINDOW_MINUTES: 30 },
     });
     expect((run?.detail as { fingerprint: string }).fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    // AECI-2262: the per-product rollup is rebuilt for the 32 days ending the classified day.
+    expect(run?.detail).toMatchObject({
+      productDailyRollup: { from: '2026-08-31', through: '2026-10-01', days: 32 },
+    });
+    const builds = await t.db.select().from(pageViewProductDailyBuilds);
+    expect(builds).toHaveLength(32);
     expect(ack).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
   });
@@ -2074,7 +2443,11 @@ describe('traffic classify backfill (AECI-1444): one day per invocation, chained
       rowsWritten: 1,
       backfill: true,
       through: '2026-10-02',
+      // AECI-2262: a backfill rebuilds only the day it classified.
+      productDailyRollup: { from: '2026-10-01', through: '2026-10-01', days: 1 },
     });
+    const builds = await t.db.select().from(pageViewProductDailyBuilds);
+    expect(builds.map((b) => b.day)).toEqual(['2026-10-01']);
     expect(ack).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
   });
@@ -2248,6 +2621,27 @@ describe('normalizeJobMessage', () => {
 });
 
 describe('queue (consumer)', () => {
+  it('routes a first-effective message on the legal notice queue to its own consumer (AECI-1870)', async () => {
+    const { batch, ack, retry } = makeBatchFromBody(
+      {
+        kind: 'first-effective',
+        effectiveAt: Date.parse('2099-01-15T12:00:00.000Z'),
+        legalVersionIds: ['00000000-0000-4000-8000-000000000901'],
+        profileIds: ['00000000-0000-4000-8000-000000000001'],
+        enqueuedAt: '2026-11-26T12:00:00.000Z',
+      } as unknown as ScheduledJobMessageInput,
+      'aeci-legal-notice-staging',
+    );
+
+    await queue(batch, makeEnv(), ctx);
+
+    // The change notice path would ack it as invalid. The day-of consumer refuses a
+    // message before its moment and retries it.
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+    expect(runDailySync).not.toHaveBeenCalled();
+  });
+
   it('routes the ownership-sync queue by name, never into the job path (AECI-1418)', async () => {
     const { batch, ack, retry } = makeBatchFromBody(
       {
@@ -2264,6 +2658,40 @@ describe('queue (consumer)', () => {
     expect(runDailySync).not.toHaveBeenCalled();
     expect(ack).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('routes the link-check queue by name and acks a body it cannot use (AECI-1060)', async () => {
+    const { batch, ack, retry } = makeBatchFromBody(
+      { job: 'sync' } as unknown as ScheduledJobMessageInput,
+      'aeci-link-check-staging',
+    );
+
+    await queue(batch, makeEnv(), ctx);
+
+    // Not a link-check body: a retry cannot fix it, and it never reaches the job path.
+    expect(runDailySync).not.toHaveBeenCalled();
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('retry()s a link-check chunk when D1 fails (AECI-1060)', async () => {
+    vi.mocked(getDb).mockImplementation(() => {
+      throw new Error('D1 binding `DB` is not configured');
+    });
+    const { batch, ack, retry } = makeBatchFromBody(
+      {
+        kind: 'link_check',
+        v: 1,
+        runId: 'run-1',
+        urls: [],
+      } as unknown as ScheduledJobMessageInput,
+      'aeci-link-check-staging',
+    );
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
   });
 
   it('ack()s a message whose job runs successfully', async () => {
@@ -2514,6 +2942,7 @@ describe('job_runs bookkeeping (§7.2)', () => {
     [DRIFT_CRON, 'algolia-drift'],
     [RECONCILE_CRON, 'request-reconcile'],
     [WAF_CRON, 'waf-poll'],
+    [D1_INSIGHTS_CRON, 'd1-insights'],
     [RETENTION_CRON, 'retention-prune'],
     [ENTITLEMENT_EXPIRY_CRON, 'entitlement-expiry'],
     [ASN_REGISTRY_CRON, 'asn-registry'],
@@ -2548,6 +2977,13 @@ describe('job_runs bookkeeping (§7.2)', () => {
     // AECI-1680. Log-class (ADR 0022): its only writes are its own ledger, so it runs
     // the exempt assertion. No `UPLOADS` here, so the run is `skipped`.
     [ACCEPTANCE_CHAIN_CRON, 'acceptance-chain'],
+    // AECI-820. Log-class (ADR 0022): it writes only `metrics_daily`, so it runs the
+    // exempt assertion. With no `GSC_SA_KEY_JSON` here the run is `skipped`.
+    [SEARCH_INGEST_CRON, 'search-ingest'],
+    // AECI-1870: the 12:00 tick runs the protest reminder and then the day-of legal
+    // notice. The notice is NOT audit-exempt (its marker writes an audit row), so it is
+    // carved out below. On an empty database it marks nothing.
+    [PROTEST_REMINDER_CRON, 'protest-reply-reminder'],
   ];
 
   /**
@@ -2567,7 +3003,8 @@ describe('job_runs bookkeeping (§7.2)', () => {
       job !== 'request-confirmation-expiry' &&
       job !== 'stripe-reconcile' &&
       job !== 'brand-asset-removal' &&
-      job !== 'acceptance-evidence-removal',
+      job !== 'acceptance-evidence-removal' &&
+      job !== 'protest-reply-reminder',
   );
 
   // `indexnow-drain` is carved out for the same reason as the prune: its delete is
@@ -2622,7 +3059,13 @@ describe('job_runs bookkeeping (§7.2)', () => {
 
     // AECI-1638: the 03:00 tick also starts the legal prune. With no RECONCILE_QUEUE
     // binding here it runs inline, so it writes its own row after the 400-day prune's.
-    const expected = cron === RETENTION_CRON ? [job, 'legal-retention-prune'] : [job];
+    // AECI-1870: the 12:00 tick runs the day-of legal notice inline after the reminder.
+    const expected =
+      cron === RETENTION_CRON
+        ? [job, 'legal-retention-prune']
+        : cron === PROTEST_REMINDER_CRON
+          ? [job, 'legal-first-effective-notice']
+          : [job];
     const rows = await jobRunRows();
     expect(rows.map((r) => r.job)).toEqual(expected);
     for (const row of rows) {
@@ -2847,7 +3290,7 @@ describe('job_runs bookkeeping (§7.2)', () => {
   async function seedPrunablePageView(): Promise<string> {
     const day = new Date(Date.now() - 401 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     await t.db.insert(pageViews).values({ path: '/x', createdAt: `${day}T12:00:00.000Z` });
-    await t.db.insert(metricsDaily).values({ day, metric: 'page_views_total', value: 1 });
+    await t.db.insert(metricsDaily).values({ day, metric: 'traffic.page_views_human', value: 1 });
     return day;
   }
   const retentionDetail = async () =>
@@ -2944,6 +3387,84 @@ describe('job_runs bookkeeping (§7.2)', () => {
 
     expect(await t.db.select().from(pageViews)).toHaveLength(0);
     expect((await retentionDetail()).archive).toMatchObject({ status: 'skipped' });
+  });
+
+  // ── AECI-1917: a lost race replans, and a second loss is a warn-level skip ────
+
+  /** A `job_runs` row past the 90-day window: no snapshot or archive gate applies. */
+  async function seedPrunableJobRun(): Promise<void> {
+    const old = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000).toISOString();
+    await t.db.insert(jobRuns).values({ job: 'home-stats', startedAt: old, outcome: 'ok' });
+  }
+  const raceError = () => new Error('D1_ERROR: malformed JSON');
+
+  it('records two lost races as skipped: concurrent_run at warn, not failed', async () => {
+    await seedPrunableJobRun();
+    const spy = vi
+      .spyOn(t.db, 'batch')
+      .mockRejectedValueOnce(raceError() as never)
+      .mockRejectedValueOnce(raceError() as never);
+
+    await scheduled(cronController(RETENTION_CRON), makeEnv(), ctx);
+    spy.mockRestore();
+
+    const run = (await jobRunRows()).find((r) => r.job === 'retention-prune');
+    expect(run).toMatchObject({ outcome: 'skipped' });
+    const detail = run?.detail as { reason: string; tables: unknown[]; missingDays?: unknown };
+    expect(detail).toMatchObject({ job: 'retention-prune', reason: 'concurrent_run' });
+    expect(detail.tables).toHaveLength(PRUNABLE.length);
+    expect(detail.missingDays).toBeUndefined();
+    // Nothing deleted, no audit row: the old row is still there beside the new entries.
+    expect(await t.db.select().from(auditLog)).toHaveLength(0);
+    expect((await jobRunRows()).filter((r) => r.job === 'home-stats')).toHaveLength(1);
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        level: 'warn',
+        message: 'aeci.retention.skipped reason=concurrent_run',
+      }),
+    );
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.retention.prune',
+      1,
+      ['trigger:cron', 'outcome:skipped', 'reason:concurrent_run'],
+    );
+    expect(submitCount).not.toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.retention.prune',
+      1,
+      ['trigger:cron', 'outcome:failed'],
+    );
+  });
+
+  it('commits on the replan after one lost race, and records replanned', async () => {
+    await seedPrunableJobRun();
+    const spy = vi.spyOn(t.db, 'batch').mockRejectedValueOnce(raceError() as never);
+
+    await scheduled(cronController(RETENTION_CRON), makeEnv(), ctx);
+    spy.mockRestore();
+
+    const run = (await jobRunRows()).find((r) => r.job === 'retention-prune');
+    expect(run).toMatchObject({ outcome: 'ok' });
+    expect(run?.detail).toMatchObject({ rowsDeleted: 1, replanned: true });
+    const audits = await t.db.select().from(auditLog);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ action: 'retention.pruned' });
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.retention.prune',
+      1,
+      ['trigger:cron', 'outcome:ok', 'replanned:true'],
+    );
   });
 
   it('records a thrown job as failed AND still retry()s it — the reconcile contract', async () => {
@@ -3415,5 +3936,372 @@ describe('gsc_inspect: cron → queue → chained consumer (AECI-1236)', () => {
         '2026-06-12T07:00:00.000Z',
       ),
     ).toMatchObject({ gscInspect: { runId: 'r', remaining: 5, skipIds: [1, 2] } });
+  });
+});
+
+describe('search_ingest: cron → reconcile queue → consumer (AECI-820)', () => {
+  const googleResult = (
+    over: Partial<GoogleSearchIngestResult> = {},
+  ): GoogleSearchIngestResult => ({
+    outcome: 'ok',
+    window: {
+      daily: { start: '2026-11-06', end: '2026-11-19' },
+      rolling: { start: '2026-10-23', end: '2026-11-19' },
+    },
+    calls: {
+      www_daily: { outcome: 'ok', rows: 14, written: 42 },
+      sitemaps: { outcome: 'ok', rows: 2, written: 4 },
+    },
+    metrics: { 'search.google.www_page.clicks': 'written' },
+    sitemap: null,
+    written: 46,
+    ...over,
+  });
+
+  it('enqueues onto RECONCILE_QUEUE and does not run inline', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    await scheduled(
+      cronController(SEARCH_INGEST_CRON),
+      makeEnv({ RECONCILE_QUEUE: { send } as never }),
+      ctx,
+    );
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ job: 'search_ingest', trigger: 'cron' }),
+    );
+    expect(runGoogleSearchIngest).not.toHaveBeenCalled();
+  });
+
+  it('records the Google lane in one job_runs row and emits the heartbeat', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(googleResult());
+    const { batch, ack } = makeBatch('search_ingest', 'aeci-reconcile-staging');
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(ack).toHaveBeenCalledTimes(1);
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'ok' });
+    expect(row?.detail).toEqual({
+      job: 'search-ingest',
+      google: googleResult(),
+      bing: { outcome: 'skipped', reason: 'no_creds', calls: {}, metrics: {}, written: 0 },
+    });
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.search_ingest.run',
+      1,
+      ['trigger:cron', 'engine:google', 'outcome:ok'],
+    );
+  });
+
+  it('reports a failed call as outcome:partial and keeps the run ok', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(
+      googleResult({
+        calls: {
+          www_daily: { outcome: 'ok', rows: 14, written: 42 },
+          www_pages_28d: { outcome: 'quota', message: 'http_429', rows: 0, written: 0 },
+        },
+      }),
+    );
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'ok' });
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.search_ingest.run',
+      1,
+      ['trigger:cron', 'engine:google', 'outcome:partial'],
+    );
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        level: 'warn',
+        message: 'aeci.search_ingest.partial',
+        reason: 'www_pages_28d=quota',
+      }),
+    );
+  });
+
+  it('records a refused credential as a failed run', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(
+      googleResult({ outcome: 'failed', reason: 'token_http_401', calls: {}, written: 0 }),
+    );
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'failed' });
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.search_ingest.run',
+      1,
+      ['trigger:cron', 'engine:google', 'outcome:failed'],
+    );
+  });
+
+  it('still emits the heartbeat when a D1 write throws, and rethrows for the retry', async () => {
+    vi.mocked(runGoogleSearchIngest).mockRejectedValueOnce(new Error('D1_ERROR'));
+    const { batch, ack, retry } = makeBatch('search_ingest', 'aeci-reconcile-staging');
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.search_ingest.run',
+      1,
+      ['trigger:cron', 'engine:google', 'outcome:failed'],
+    );
+  });
+
+  it('is skipped, not failed, when the key is absent', async () => {
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'skipped' });
+    expect(row?.detail).toMatchObject({
+      job: 'search-ingest',
+      google: { outcome: 'skipped', reason: 'no_creds' },
+      bing: { outcome: 'skipped', reason: 'no_creds' },
+    });
+  });
+});
+
+describe('search_ingest: the Bing lane (AECI-821)', () => {
+  const KEY = 'test-bwt-key-not-real';
+  // No test here may reach Bing. A lane that is not stubbed hits this and fails.
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('no network in tests');
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const googleOk = (): GoogleSearchIngestResult => ({
+    outcome: 'ok',
+    calls: { www_daily: { outcome: 'ok', rows: 1, written: 3 } },
+    metrics: {},
+    written: 3,
+  });
+  const bingResult = (over: Partial<BingSearchIngestResult> = {}): BingSearchIngestResult => ({
+    outcome: 'ok',
+    siteUrl: 'https://www.aecintegrations.com/',
+    window: { start: '2026-11-06', end: '2026-11-19' },
+    calls: {
+      traffic: { outcome: 'ok', rows: 14, written: 28 },
+      crawl: { outcome: 'ok', rows: 14, written: 42 },
+      feeds: { outcome: 'ok', rows: 1, written: 2 },
+    },
+    metrics: { 'search.bing.www.in_index': 'written' },
+    sitemap: null,
+    written: 72,
+    ...over,
+  });
+  const heartbeats = () =>
+    vi
+      .mocked(submitCount)
+      .mock.calls.filter((c) => c[3] === 'aeci.search_ingest.run')
+      .map((c) => c[5]);
+
+  it('records both lanes in one job_runs row, each with its own heartbeat point', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(googleOk());
+    vi.mocked(runBingSearchIngest).mockResolvedValueOnce(bingResult());
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'ok' });
+    expect(row?.detail).toEqual({ job: 'search-ingest', google: googleOk(), bing: bingResult() });
+    expect(heartbeats()).toEqual([
+      ['trigger:cron', 'engine:google', 'outcome:ok'],
+      ['trigger:cron', 'engine:bing', 'outcome:ok'],
+    ]);
+  });
+
+  it('reads partial when a key failed under calls that all succeeded, and keeps the reason', async () => {
+    const google: GoogleSearchIngestResult = {
+      outcome: 'ok',
+      calls: {
+        www_pages_28d: { outcome: 'ok', rows: 3, written: 1, catalogReadError: 'd1 down' },
+      },
+      metrics: {
+        'search.google.www_page.pages_with_impressions_28d': 'written',
+        'search.google.www_page.catalog_pages_with_impressions_28d': 'failed',
+      },
+      written: 1,
+    };
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(google);
+    vi.mocked(runBingSearchIngest).mockResolvedValueOnce(
+      bingResult({ metrics: { 'search.bing.www.clicks': 'failed' } }),
+    );
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    expect(heartbeats()).toEqual([
+      ['trigger:cron', 'engine:google', 'outcome:partial'],
+      ['trigger:cron', 'engine:bing', 'outcome:partial'],
+    ]);
+    const [row] = await jobRunRows();
+    // `partial` is not a job failure, and the read error reaches `/admin/system`.
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'ok' });
+    expect(
+      (row?.detail as { google: GoogleSearchIngestResult }).google.calls.www_pages_28d,
+    ).toMatchObject({ catalogReadError: 'd1 down' });
+  });
+
+  it('passes the key and the site URL var to the Bing lane', async () => {
+    // Stubbed: a real lane with a key would call Bing.
+    vi.mocked(runBingSearchIngest).mockResolvedValueOnce(bingResult());
+    await scheduled(
+      cronController(SEARCH_INGEST_CRON),
+      makeEnv({ BWT_API_KEY: KEY, BWT_SITE_URL: 'https://www.aecintegrations.com/' } as never),
+      ctx,
+    );
+    expect(runBingSearchIngest).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKey: KEY, siteUrl: 'https://www.aecintegrations.com/' }),
+    );
+  });
+
+  it('skips the Bing lane, not fails it, when BWT_SITE_URL is unset', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(googleOk());
+    await scheduled(
+      cronController(SEARCH_INGEST_CRON),
+      makeEnv({ BWT_API_KEY: KEY } as never),
+      ctx,
+    );
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'ok' });
+    expect(row?.detail).toMatchObject({ bing: { outcome: 'skipped', reason: 'no_site_url' } });
+    expect(heartbeats()).toContainEqual(['trigger:cron', 'engine:bing', 'outcome:skipped']);
+  });
+
+  it('records a Bing throttle as routine: run ok, heartbeat throttled, info log', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(googleOk());
+    vi.mocked(runBingSearchIngest).mockResolvedValueOnce(
+      bingResult({
+        calls: {
+          traffic: { outcome: 'ok', rows: 14, written: 28 },
+          crawl: {
+            outcome: 'throttled',
+            message: 'bwt_ThrottleUser',
+            errorCode: 4,
+            rows: 0,
+            written: 0,
+          },
+        },
+      }),
+    );
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'ok' });
+    expect(heartbeats()).toContainEqual(['trigger:cron', 'engine:bing', 'outcome:throttled']);
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        level: 'info',
+        message: 'aeci.search_ingest.bing.throttled',
+        reason: 'crawl=bwt_ThrottleUser',
+      }),
+    );
+  });
+
+  it('fails the run when Bing refuses the key, and leaves the Google lane ok', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(googleOk());
+    vi.mocked(runBingSearchIngest).mockResolvedValueOnce(
+      bingResult({ outcome: 'failed', reason: 'bing_refused_credential', written: 0 }),
+    );
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-ingest', outcome: 'failed' });
+    expect(row?.detail).toMatchObject({
+      reason: 'bing: bing_refused_credential',
+      google: { outcome: 'ok' },
+      bing: { outcome: 'failed' },
+    });
+    expect(heartbeats()).toEqual([
+      ['trigger:cron', 'engine:google', 'outcome:ok'],
+      ['trigger:cron', 'engine:bing', 'outcome:failed'],
+    ]);
+  });
+
+  it('still runs the Bing lane when the Google lane throws, then rethrows for the retry', async () => {
+    vi.mocked(runGoogleSearchIngest).mockRejectedValueOnce(new Error('D1_ERROR'));
+    vi.mocked(runBingSearchIngest).mockResolvedValueOnce(bingResult());
+    const { batch, ack, retry } = makeBatch('search_ingest', 'aeci-reconcile-staging');
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(runBingSearchIngest).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+    expect(heartbeats()).toEqual([
+      ['trigger:cron', 'engine:google', 'outcome:failed'],
+      ['trigger:cron', 'engine:bing', 'outcome:ok'],
+    ]);
+  });
+
+  it('still records the Google lane when the Bing lane throws', async () => {
+    vi.mocked(runGoogleSearchIngest).mockResolvedValueOnce(googleOk());
+    vi.mocked(runBingSearchIngest).mockRejectedValueOnce(new Error('D1_ERROR'));
+    const { batch, retry } = makeBatch('search_ingest', 'aeci-reconcile-staging');
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(heartbeats()).toEqual([
+      ['trigger:cron', 'engine:google', 'outcome:ok'],
+      ['trigger:cron', 'engine:bing', 'outcome:failed'],
+    ]);
+  });
+
+  it('never puts the BWT key in a log line, the job_runs row or a metric tag', async () => {
+    // The real lane, with a network that quotes the request URL in its error.
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      throw new Error(`network connection lost: ${String(input)}`);
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = scheduled(
+        cronController(SEARCH_INGEST_CRON),
+        makeEnv({
+          BWT_API_KEY: KEY,
+          BWT_SITE_URL: 'https://www.aecintegrations.com/',
+        } as never),
+        ctx,
+      );
+      await vi.runAllTimersAsync();
+      await run;
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+
+    // The lane really called Bing, with the key in the URL.
+    expect(fetchStub.mock.calls.some(([u]) => String(u).includes(`apikey=${KEY}`))).toBe(true);
+    const [row] = await jobRunRows();
+    expect(row?.detail).toMatchObject({ bing: { calls: { traffic: { outcome: 'transient' } } } });
+    expect(JSON.stringify(row)).not.toContain(KEY);
+    // The payloads only: the env argument holds the key by construction.
+    const logged = vi.mocked(logToPosthog).mock.calls.map((c) => c[3]);
+    expect(logged.some((l) => l.message === 'aeci.search_ingest.bing.partial')).toBe(true);
+    expect(JSON.stringify(logged)).not.toContain(KEY);
+    expect(JSON.stringify(logged)).toContain('network_error');
+    const tags = vi.mocked(submitCount).mock.calls.map((c) => [c[3], c[4], c[5]]);
+    expect(JSON.stringify(tags)).not.toContain(KEY);
   });
 });

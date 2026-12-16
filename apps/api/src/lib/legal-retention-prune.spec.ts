@@ -11,7 +11,9 @@
  */
 
 import { AUDIT_LOG_PRUNE_EXEMPT_ACTIONS } from '@aeci/shared';
+import { AUDIT_ENTITY_TYPES } from '@aeci/shared/audit-entity-types';
 import { eq, sql } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -19,32 +21,68 @@ import {
   attestations,
   auditLog,
   billingAccounts,
+  claimAeciCorrections,
+  claimThreadAcknowledgments,
+  claimThreadMessages,
+  claimThreads,
+  claimOwnerAnswers,
   claims,
   connectorCatalogs,
   connectorEvidencedPairs,
   connectorPairs,
   connectorStubMappings,
   connectorStubs,
+  dmcaNotices,
+  integrationFieldChallenges,
+  integrationMoveRequests,
   integrations,
   licenseGrants,
   licenses,
   listingRequests,
   litigationHolds,
+  productRequests,
   products,
   productVendors,
+  productVersions,
   profiles,
+  reviewResponses,
   reviews,
+  reviewUpdates,
+  syncServicePairContests,
+  syncServicePairVetoes,
+  syncServiceVetoObjections,
   taxonomyDataObjects,
   termsAcceptances,
   vendorRequests,
   vendors,
+  workflowInstances,
+  workflowTransitions,
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
-import { pruneAuditIds } from './acceptance-chain';
+import {
+  ACCEPTANCE_CHAIN_PREFIX,
+  ACCEPTANCE_CHAIN_SCHEMA,
+  applyEntries,
+  chainKey,
+  type ChainFile,
+  diffRows,
+  FINGERPRINT_VERSION,
+  fingerprintRows,
+  type PriorRow,
+  pruneAuditIds,
+  type RawRow,
+  serializeChainFile,
+  stateSha256,
+  verifyAcceptanceChain,
+} from './acceptance-chain';
+import { sha256HexBytes } from './hash';
 import {
   emitLegalRetentionPruneMetrics,
   isLegalRetentionRaceError,
   LEGAL_PRUNABLE,
+  AUDIT_ENTITY_HOLD_TIES,
+  auditPrunePredicate,
+  auditRowOfVendor,
   LEGAL_RETENTION_IDS_PER_TABLE,
   LEGAL_RETENTION_ROWS_METRIC,
   LEGAL_RETENTION_RUN_METRIC,
@@ -226,6 +264,7 @@ describe('cutoffs', () => {
       audit: iso(Date.parse('2034-06-15T00:00:00.000Z') - 1461 * DAY),
       acceptance: '2028-06-15T00:00:00.000Z',
       grant: '2029-06-15T00:00:00.000Z',
+      dmca: '2031-06-15T00:00:00.000Z',
     });
   });
 });
@@ -250,17 +289,18 @@ describe('the four-year audit part', () => {
     });
   });
 
+  // The `agreement.*` and `terms.*` prefixes are exempt here too, but a row of theirs that no
+  // acceptance names is an orphan and goes at four years (AECI-1971): see "orphan acceptance
+  // audit rows" below.
   it('keeps every exempt action whatever its age, and escapes the underscore in a prefix', async () => {
     const ancient = shift(CUT.audit, -900);
     const kept = [
       ...AUDIT_LOG_PRUNE_EXEMPT_ACTIONS,
       'litigation_hold.placed',
       'litigation_hold.released',
-      'agreement.accepted',
-      'agreement.linked',
-      'agreement.evidence_removed',
-      'terms.accepted',
-      'terms.evidence_removed',
+      // Exempt prefixes, but not one of the five acceptance actions, so never an orphan.
+      'agreement.other',
+      'terms.other',
     ];
     const keptIds = await Promise.all(kept.map((action) => seedAudit(action, ancient)));
     // `_` is a LIKE wildcard. Unescaped, this lookalike would be exempt too.
@@ -473,7 +513,7 @@ describe('the acceptance part', () => {
         createdAt: ancient,
       },
       {
-        // No `acceptance_ids` array, so it can never be matched: kept.
+        // No `acceptance_ids` array: it names no acceptance, so it is an orphan (AECI-1971).
         id: 'au-linked',
         actorType: 'admin',
         action: 'agreement.linked',
@@ -498,10 +538,12 @@ describe('the acceptance part', () => {
     expect(ids).not.toContain('au-old');
     // Its only acceptance went in this batch, so the evidence row goes too.
     expect(ids).not.toContain('au-evidence');
-    expect(ids).toEqual(expect.arrayContaining(['au-young', 'au-linked']));
+    expect(ids).toContain('au-young');
+    expect(ids).not.toContain('au-linked');
     expect(result.tables.find((x) => x.table === 'audit_log')).toMatchObject({
-      rowsDeleted: 2,
+      rowsDeleted: 3,
       companionRowsDeleted: 2,
+      orphanRowsDeleted: 1,
     });
   });
 
@@ -1012,7 +1054,7 @@ describe('the agreement.* rows that list acceptance ids', () => {
     expect(ids).not.toContain('au-ev-both');
   });
 
-  it('never matches a row whose acceptance list is missing, empty, not an array or malformed', async () => {
+  it('treats a missing, empty, non-array or malformed list as naming no acceptance, without aborting the batch', async () => {
     await seedVendor('v-two', { claimEndedAt: yearsAgo(8) });
     await seedAcceptance('acc-claim', 'v-two', { acceptedAt: yearsAgo(10) });
     await t.db
@@ -1033,13 +1075,402 @@ describe('the agreement.* rows that list acceptance ids', () => {
     await runLegalRetentionPrune(t.db, NOW);
 
     expect(await acceptanceIds()).toEqual([]);
-    // Read raw: Drizzle's JSON column would refuse to parse the malformed row.
+    // Read raw: Drizzle's JSON column would refuse to parse the malformed row. None was a
+    // companion: each names no acceptance, so each is an orphan four years past (AECI-1971).
     const left = (t.raw.prepare('SELECT id FROM audit_log').all() as { id: string }[]).map(
       (r) => r.id,
     );
-    expect(left).toEqual(
-      expect.arrayContaining(['au-l-empty', 'au-l-string', 'au-e-empty', 'au-l-bad']),
-    );
+    for (const id of ['au-l-empty', 'au-l-string', 'au-e-empty', 'au-l-bad']) {
+      expect(left).not.toContain(id);
+    }
+  });
+});
+
+describe('orphan acceptance audit rows, four years after the action (AECI-1971, ruling 60)', () => {
+  const OLD = shift(CUT.audit, -1);
+  const YOUNG = shift(CUT.audit, 1);
+
+  /** One audit row of the five acceptance actions. */
+  async function seedRow(
+    id: string,
+    action: string,
+    createdAt: string,
+    opts: {
+      entityId?: string | null;
+      vendorId?: string | null;
+      actorId?: string | null;
+      afterState?: Record<string, unknown> | null;
+      metadata?: Record<string, unknown> | null;
+    } = {},
+  ) {
+    await t.db.insert(auditLog).values({
+      id,
+      actorId: opts.actorId ?? null,
+      actorType: opts.actorId ? 'user' : 'system',
+      action,
+      entityType: action.startsWith('terms.')
+        ? 'terms_acceptance'
+        : action === 'agreement.linked'
+          ? 'vendor_request'
+          : 'agreement_acceptance',
+      entityId: opts.entityId ?? null,
+      vendorId: opts.vendorId ?? null,
+      afterState: opts.afterState ?? null,
+      metadata: opts.metadata ?? null,
+      createdAt,
+    });
+    return id;
+  }
+
+  async function seedTermsRow(id: string, profileId: string) {
+    await t.db.insert(termsAcceptances).values({
+      id,
+      document: 'terms',
+      version: id,
+      profileId,
+      email: 'reader@example.test',
+      acceptedAt: yearsAgo(1),
+      checkboxLabel: 'By signing in, you agree to our Terms of Service and Privacy Policy.',
+      checkboxLabelSha256: 'a'.repeat(64),
+      checkboxDefaultUnticked: false,
+    });
+  }
+
+  /** One row of each of the five kinds, none naming a live acceptance, at `createdAt`. */
+  async function seedEveryOrphan(createdAt: string, tag: string) {
+    return [
+      await seedRow(`${tag}-accepted`, 'agreement.accepted', createdAt, { entityId: 'acc-gone' }),
+      await seedRow(`${tag}-terms`, 'terms.accepted', createdAt, { entityId: 'tos-gone' }),
+      await seedRow(`${tag}-linked`, 'agreement.linked', createdAt, {
+        entityId: 'claim-1',
+        afterState: { acceptance_ids: ['acc-gone', 'acc-gone-2'] },
+      }),
+      await seedRow(`${tag}-ev-empty`, 'agreement.evidence_removed', createdAt, {
+        metadata: { acceptance_ids: [] },
+      }),
+      await seedRow(`${tag}-ev-gone`, 'agreement.evidence_removed', createdAt, {
+        metadata: { acceptance_ids: ['acc-gone'] },
+      }),
+      await seedRow(`${tag}-tev-gone`, 'terms.evidence_removed', createdAt, {
+        metadata: { acceptance_ids: ['tos-gone'] },
+      }),
+      await seedRow(`${tag}-tev-none`, 'terms.evidence_removed', createdAt, { metadata: null }),
+    ];
+  }
+
+  it('deletes each orphan kind past four years and keeps each one inside them', async () => {
+    const old = await seedEveryOrphan(OLD, 'old');
+    const young = await seedEveryOrphan(YOUNG, 'young');
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    const ids = (await auditRows()).map((r) => r.id);
+    for (const id of old) expect(ids).not.toContain(id);
+    for (const id of young) expect(ids).toContain(id);
+    expect(result.tables.find((x) => x.table === 'audit_log')).toMatchObject({
+      rowsDeleted: old.length,
+      orphanRowsDeleted: old.length,
+      truncated: false,
+    });
+    const [prune] = await pruneRows();
+    const meta = prune!.metadata as { tables: { table: string; orphanRowsDeleted?: number }[] };
+    expect(meta.tables.find((x) => x.table === 'audit_log')?.orphanRowsDeleted).toBe(old.length);
+  });
+
+  it('keeps a row whose acceptance record is live, however old', async () => {
+    await seedVendor('v-live', { claimEndedAt: null });
+    await seedAcceptance('acc-live', 'v-live', { acceptedAt: yearsAgo(10) });
+    await t.db.insert(profiles).values({ id: 'reader-live' });
+    await seedTermsRow('tos-live', 'reader-live');
+    const ancient = yearsAgo(10);
+    const kept = [
+      await seedRow('k-accepted', 'agreement.accepted', ancient, { entityId: 'acc-live' }),
+      await seedRow('k-terms', 'terms.accepted', ancient, { entityId: 'tos-live' }),
+      // One live id is enough.
+      await seedRow('k-linked', 'agreement.linked', ancient, {
+        entityId: 'claim-1',
+        afterState: { acceptance_ids: ['acc-gone', 'acc-live'] },
+      }),
+      await seedRow('k-ev', 'agreement.evidence_removed', ancient, {
+        metadata: { acceptance_ids: ['acc-live'] },
+      }),
+      await seedRow('k-tev', 'terms.evidence_removed', ancient, {
+        metadata: { acceptance_ids: ['tos-live'] },
+      }),
+    ];
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    const ids = (await auditRows()).map((r) => r.id);
+    for (const id of kept) expect(ids).toContain(id);
+  });
+
+  it('keeps vendor.deleted while only a grant names the deleted company, and account.deleted while a Terms row names the profile', async () => {
+    // v-gone has no vendors row and no acceptance, only a grant never accepted.
+    await seedVendor('v-billing', { claimEndedAt: null });
+    await seedGrant('g-pending', 'v-gone', {
+      status: 'pending_acceptance',
+      billingAccountId: 'ba-v-billing',
+    });
+    const vendorDeleted = await seedVendorDeleted('v-gone', yearsAgo(10));
+    // The profile is gone, its Terms row stays, and its deletion is younger than six years.
+    await seedTermsRow('tos-kept', 'p-deleted');
+    await t.db.insert(auditLog).values({
+      id: 'ad-kept',
+      actorType: 'user',
+      action: 'account.deleted',
+      entityType: 'profile',
+      entityId: 'p-deleted',
+      createdAt: yearsAgo(5),
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    const ids = (await auditRows()).map((r) => r.id);
+    expect(ids).toContain(vendorDeleted);
+    expect(ids).toContain('ad-kept');
+  });
+
+  it('deletes an account.deleted row with no Terms acceptance at four years, as an ordinary row', async () => {
+    const seed = (id: string, createdAt: string) =>
+      t.db.insert(auditLog).values({
+        id,
+        actorType: 'user',
+        action: 'account.deleted',
+        entityType: 'profile',
+        entityId: `p-${id}`,
+        createdAt,
+      });
+    await seed('ad-old', OLD);
+    await seed('ad-young', YOUNG);
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    const ids = (await auditRows()).map((r) => r.id);
+    expect(ids).not.toContain('ad-old');
+    expect(ids).toContain('ad-young');
+  });
+
+  it('a vendor hold keeps the held company’s orphans, by any tie, and no other row', async () => {
+    for (const v of ['v-a', 'v-b']) await seedVendor(v, { claimEndedAt: null });
+    await t.db.insert(profiles).values({ id: 'seat-a', vendorId: 'v-a', role: 'vendor_admin' });
+    await t.db.insert(profiles).values({ id: 'reader-1' });
+    await seedClaim('claim-a', { status: 'rejected', resolvedAt: yearsAgo(9), targetId: 'v-a' });
+    await seedHold('vendor', 'v-a');
+
+    const held = [
+      await seedRow('h-column', 'agreement.accepted', OLD, { entityId: 'x1', vendorId: 'v-a' }),
+      // A claim-time acceptance: no vendor column, the company only in `after_state`.
+      await seedRow('h-claim', 'agreement.accepted', OLD, {
+        entityId: 'x2',
+        afterState: { vendor_id: null, vendor_request_id: 'claim-a' },
+      }),
+      await seedRow('h-billing', 'agreement.accepted', OLD, {
+        entityId: 'x3',
+        afterState: { billing_account_id: 'ba-v-a' },
+      }),
+      await seedRow('h-after-vendor', 'agreement.accepted', OLD, {
+        entityId: 'x4',
+        afterState: { vendor_id: 'v-a' },
+      }),
+      await seedRow('h-linked', 'agreement.linked', OLD, {
+        entityId: 'claim-a',
+        vendorId: 'v-a',
+        afterState: { acceptance_ids: [] },
+      }),
+      await seedRow('h-seat', 'terms.accepted', OLD, { entityId: 'tos-x', actorId: 'seat-a' }),
+    ];
+    const gone = [
+      await seedRow('g-other', 'agreement.accepted', OLD, { entityId: 'x5', vendorId: 'v-b' }),
+      await seedRow('g-reader', 'terms.accepted', OLD, { entityId: 'tos-y', actorId: 'reader-1' }),
+      // An evidence-removed row names no company: only a global hold keeps it.
+      await seedRow('g-evidence', 'agreement.evidence_removed', OLD, {
+        metadata: { acceptance_ids: ['acc-gone'] },
+      }),
+    ];
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    const ids = (await auditRows()).map((r) => r.id);
+    for (const id of held) expect(ids).toContain(id);
+    for (const id of gone) expect(ids).not.toContain(id);
+    expect(result).toMatchObject({ status: 'pruned', vendorHolds: 1 });
+  });
+
+  it('a global hold keeps every orphan', async () => {
+    const old = await seedEveryOrphan(OLD, 'old');
+    await seedHold('global', null);
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(result).toMatchObject({ status: 'skipped', reason: 'litigation_hold' });
+    const ids = (await auditRows()).map((r) => r.id);
+    for (const id of old) expect(ids).toContain(id);
+  });
+
+  it('deletes companions and orphans of the same vendor in one run, without a replan', async () => {
+    // acc-claim is due this run. Each JSON kind has a companion naming it and an orphan
+    // naming only an acceptance gone before the run, both on the same vendor.
+    await seedVendor('v-two', { claimEndedAt: yearsAgo(8) });
+    await seedAcceptance('acc-claim', 'v-two', { acceptedAt: yearsAgo(10) });
+    const ancient = yearsAgo(10);
+    await seedRow('c-linked', 'agreement.linked', ancient, {
+      entityId: 'claim-1',
+      vendorId: 'v-two',
+      afterState: { acceptance_ids: ['acc-claim'] },
+    });
+    await seedRow('o-linked', 'agreement.linked', ancient, {
+      entityId: 'claim-2',
+      vendorId: 'v-two',
+      afterState: { acceptance_ids: ['acc-gone'] },
+    });
+    await seedRow('c-ev', 'agreement.evidence_removed', ancient, {
+      metadata: { acceptance_ids: ['acc-claim'] },
+    });
+    await seedRow('o-ev', 'agreement.evidence_removed', ancient, {
+      metadata: { acceptance_ids: ['acc-gone'] },
+    });
+
+    const result = await runLegalRetentionPruneWithReplan(t.db, NOW);
+
+    expect(result.status).toBe('pruned');
+    expect(result).not.toHaveProperty('replanned');
+    const ids = (await auditRows()).map((r) => r.id);
+    for (const id of ['c-linked', 'o-linked', 'c-ev', 'o-ev']) expect(ids).not.toContain(id);
+    expect(result.tables.find((x) => x.table === 'audit_log')).toMatchObject({
+      companionRowsDeleted: 2,
+      orphanRowsDeleted: 2,
+    });
+  });
+
+  it('aborts and replans when an acceptance goes after the plan read it', async () => {
+    // A row the plan saw as live becomes an orphan before the batch: the count sentinel
+    // must abort rather than delete a row the run record does not name.
+    await seedVendor('v-live', { claimEndedAt: null });
+    await seedAcceptance('acc-live', 'v-live', { acceptedAt: yearsAgo(10) });
+    await seedRow('o-1', 'agreement.accepted', OLD, { entityId: 'acc-gone' });
+    await seedRow('k-1', 'agreement.accepted', OLD, { entityId: 'acc-live' });
+    const batch = t.db.batch.bind(t.db);
+    let first = true;
+    const spy = vi.spyOn(t.db, 'batch').mockImplementation(async (stmts) => {
+      if (first) {
+        first = false;
+        t.raw.prepare(`DELETE FROM agreement_acceptances WHERE id = 'acc-live'`).run();
+      }
+      return batch(stmts);
+    });
+
+    const result = await runLegalRetentionPruneWithReplan(t.db, NOW);
+    spy.mockRestore();
+
+    expect(result).toMatchObject({ status: 'pruned', replanned: true });
+    const ids = (await auditRows()).map((r) => r.id);
+    expect(ids).not.toContain('o-1');
+    expect(ids).not.toContain('k-1');
+  });
+
+  it('continues a truncated orphan plan the next night', async () => {
+    const cap = MAX_CHUNKS_PER_TABLE * PRUNE_CHUNK_ROWS;
+    t.raw
+      .prepare(
+        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+         INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, created_at)
+         SELECT printf('o-%06d', i), 'system', 'agreement.accepted', 'agreement_acceptance', 'acc-gone', ? FROM s`,
+      )
+      .run(cap + 5, OLD);
+
+    const first = await runLegalRetentionPrune(t.db, NOW);
+    expect(first.tables.find((x) => x.table === 'audit_log')).toMatchObject({
+      orphanRowsDeleted: cap,
+      truncated: true,
+    });
+    const second = await runLegalRetentionPrune(t.db, NOW);
+    expect(second.tables.find((x) => x.table === 'audit_log')).toMatchObject({
+      orphanRowsDeleted: 5,
+      truncated: false,
+    });
+    const left = t.raw.prepare(`SELECT count(*) AS n FROM audit_log WHERE id LIKE 'o-%'`).get() as {
+      n: number;
+    };
+    expect(left.n).toBe(0);
+  });
+
+  it('leaves the acceptance chain verify with nothing missing', async () => {
+    // acc-old went in an earlier run, which named it in its retention.pruned row. Its
+    // agreement.accepted row is now an orphan. acc-due goes in this run.
+    await seedVendor('v-old', { claimEndedAt: yearsAgo(8) });
+    await seedAcceptance('acc-old', 'v-old', { acceptedAt: yearsAgo(10) });
+    await seedAcceptance('acc-due', 'v-old', { acceptedAt: yearsAgo(10) });
+    await seedRow('o-acc-old', 'agreement.accepted', OLD, { entityId: 'acc-old' });
+    const rawRows = () => ({
+      agreement_acceptances: t.raw.prepare('SELECT * FROM agreement_acceptances').all() as RawRow[],
+      license_grants: t.raw.prepare('SELECT * FROM license_grants').all() as RawRow[],
+    });
+    const before = rawRows();
+    t.raw.prepare(`DELETE FROM agreement_acceptances WHERE id = 'acc-old'`).run();
+    await t.db.insert(auditLog).values({
+      actorType: 'system',
+      action: 'retention.pruned',
+      entityType: 'retention',
+      metadata: {
+        source: 'legal-retention-prune',
+        rowsDeleted: 1,
+        tables: [{ table: 'agreement_acceptances', cutoff: 'x', rowsDeleted: 1, ids: ['acc-old'] }],
+      },
+      createdAt: yearsAgo(1),
+    });
+    const middle = rawRows();
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+    expect(result.tables.find((x) => x.table === 'audit_log')?.orphanRowsDeleted).toBe(1);
+    const after = rawRows();
+
+    const files: { key: string; bytes: Uint8Array }[] = [];
+    const ledger = new Map<string, PriorRow>();
+    let prev: string | null = null;
+    for (const [i, rows] of [before, middle, after].entries()) {
+      const live = [
+        ...(await fingerprintRows('agreement_acceptances', rows.agreement_acceptances)),
+        ...(await fingerprintRows('license_grants', rows.license_grants)),
+      ];
+      const file: ChainFile = {
+        schema: ACCEPTANCE_CHAIN_SCHEMA,
+        seq: i + 1,
+        day: `2034-06-${String(10 + i).padStart(2, '0')}`,
+        created_at: `2034-06-${String(10 + i).padStart(2, '0')}T18:00:00.000Z`,
+        prev_sha256: prev,
+        fingerprint_version: FINGERPRINT_VERSION,
+        entries: diffRows(live, [...ledger.values()]),
+        state_sha256: await stateSha256(live),
+      };
+      applyEntries(ledger, file.entries);
+      const bytes = serializeChainFile(file);
+      prev = await sha256HexBytes(bytes);
+      files.push({ key: chainKey(file.seq), bytes });
+    }
+    const metadatas = (
+      t.raw.prepare(`SELECT metadata FROM audit_log WHERE action = 'retention.pruned'`).all() as {
+        metadata: string;
+      }[]
+    ).map((r) => r.metadata);
+
+    const verdict = await verifyAcceptanceChain({
+      lockRules: [
+        {
+          name: 'acceptance-chain',
+          enabled: true,
+          prefix: ACCEPTANCE_CHAIN_PREFIX,
+          condition: 'indefinitely',
+        },
+      ],
+      files,
+      d1Rows: after,
+      pruneAuditIds: pruneAuditIds(metadatas),
+    });
+
+    const codes = verdict.findings.filter((f) => f.level !== 'info').map((f) => f.code);
+    expect(codes).toEqual([]);
+    expect(verdict.ok).toBe(true);
   });
 });
 
@@ -1572,6 +2003,331 @@ describe('a vendor hold keeps only its company’s audit rows (ruling 55, AECI-1
   });
 });
 
+describe('a vendor hold keeps Sync Service records for every party (AECI-2191, ruling 1)', () => {
+  const OLD = shift(CUT.audit, -1);
+
+  /**
+   * One Sync Service pair: the Sync Service S owns connector p-s, O built and owns the row,
+   * A and B hold the two endpoints, and X holds an unrelated product. A filed the removal,
+   * the objection came from S, and A filed both reports. Every audit row is past the cutoff
+   * and carries no vendor key, so the entity tie is the only way to reach it.
+   */
+  async function seedSyncPair() {
+    for (const v of ['v-o', 'v-s', 'v-a', 'v-b', 'v-x'])
+      await seedVendor(v, { claimEndedAt: null });
+    for (const [p, v] of [
+      ['p-s', 'v-s'],
+      ['p-a', 'v-a'],
+      ['p-b', 'v-b'],
+      ['p-x', 'v-x'],
+    ] as const) {
+      await t.db.insert(products).values({ id: p, slug: p, name: p });
+      await t.db.insert(productVendors).values({ productId: p, vendorId: v });
+    }
+    await t.db.insert(taxonomyDataObjects).values({ id: 'do-1', slug: 'do-1', name: 'Data' });
+    await t.db.insert(integrations).values({
+      id: 'i-ss',
+      sourceProductId: 'p-a',
+      targetProductId: 'p-b',
+      poweredByProductId: 'p-s',
+      builtByVendorId: 'v-o',
+    });
+    await t.db.insert(connectorEvidencedPairs).values({
+      id: 'ep-ss',
+      connectorProductId: 'p-s',
+      productAId: 'p-a',
+      productBId: 'p-b',
+      builtByVendorId: 'v-o',
+    });
+    await t.db.insert(claims).values([
+      { id: 'c-ss', integrationId: 'i-ss', dataObjectId: 'do-1', direction: 'a_to_b' },
+      { id: 'c-ss-2', integrationId: 'i-ss', dataObjectId: 'do-1', direction: 'b_to_a' },
+    ]);
+    const key = { connectorProductId: 'p-s', productAId: 'p-a', productBId: 'p-b' };
+    await t.db.insert(syncServicePairVetoes).values([
+      { id: 'veto-i', integrationId: 'i-ss', ...key, vendorId: 'v-a', reason: 'r', filedAt: OLD },
+      // Withdrawn, so it does not clash with the open one on the same key.
+      {
+        id: 'veto-ep',
+        evidencedPairId: 'ep-ss',
+        ...key,
+        vendorId: 'v-a',
+        reason: 'r',
+        filedAt: OLD,
+        endedAt: OLD,
+        endedHow: 'withdrawn',
+      },
+    ]);
+    await t.db.insert(syncServiceVetoObjections).values({
+      id: 'obj-1',
+      vetoId: 'veto-i',
+      vendorId: 'v-s',
+      ground: 'wrong_product',
+      explanation: 'e',
+    });
+    await t.db.insert(syncServicePairContests).values([
+      {
+        id: 'pc-exist',
+        kind: 'existence',
+        evidencedPairId: 'ep-ss',
+        reason: 'r',
+        submitterVendorId: 'v-a',
+        routedTo: 'aeci',
+      },
+      {
+        id: 'pc-flow',
+        kind: 'data_flow',
+        integrationId: 'i-ss',
+        claimId: 'c-ss',
+        reason: 'r',
+        submitterVendorId: 'v-a',
+        routedTo: 'owner',
+        ownerVendorId: 'v-o',
+      },
+    ]);
+    await t.db.insert(claimOwnerAnswers).values({
+      id: 'oa-1',
+      claimId: 'c-ss',
+      vendorId: 'v-o',
+      asserted: true,
+    });
+    await t.db.insert(claimAeciCorrections).values({
+      id: 'cor-1',
+      claimId: 'c-ss',
+      replacementClaimId: 'c-ss-2',
+      reason: 'r',
+      sourceUrl: 'https://example.com/doc',
+    });
+
+    const rows: [string, string, string][] = [
+      ['al-veto-i', 'sync_service_pair_veto', 'veto-i'],
+      ['al-veto-ep', 'sync_service_pair_veto', 'veto-ep'],
+      ['al-objection', 'sync_service_veto_objection', 'obj-1'],
+      ['al-contest-exist', 'sync_service_pair_contest', 'pc-exist'],
+      ['al-contest-flow', 'sync_service_pair_contest', 'pc-flow'],
+      ['al-owner-answer', 'claim_owner_answer', 'oa-1'],
+      ['al-correction', 'claim_aeci_correction', 'cor-1'],
+    ];
+    for (const [id, entityType, entityId] of rows) {
+      await t.db.insert(auditLog).values({
+        id,
+        actorType: 'admin',
+        action: 'test.action',
+        entityType,
+        entityId,
+        createdAt: OLD,
+      });
+    }
+    return rows.map(([id]) => id);
+  }
+
+  const remaining = async () =>
+    new Set((await t.db.select({ id: auditLog.id }).from(auditLog)).map((r) => r.id));
+
+  it.each([
+    ['the row owner', 'v-o'],
+    ['the Sync Service', 'v-s'],
+    ['the endpoint that filed', 'v-a'],
+    ['the other endpoint', 'v-b'],
+  ])('a hold on %s keeps every row', async (_who, vendorId) => {
+    const ids = await seedSyncPair();
+    await seedHold('vendor', vendorId);
+    await runLegalRetentionPrune(t.db, NOW);
+    const left = await remaining();
+    for (const id of ids) expect(left.has(id), `kept ${id}`).toBe(true);
+  });
+
+  it('a hold on an unrelated company keeps none of them', async () => {
+    const ids = await seedSyncPair();
+    await seedHold('vendor', 'v-x');
+    await runLegalRetentionPrune(t.db, NOW);
+    const left = await remaining();
+    for (const id of ids) expect(left.has(id), `deleted ${id}`).toBe(false);
+  });
+
+  /**
+   * One row per other type with an entity tie, each written with no vendor key and
+   * reaching B only through its own table: a thread A opened with B, its message and
+   * acknowledgment, a field contest on the pair, a reply and an update on a review of B's
+   * product, a version and a product request about B's product, and B's billing account
+   * and DMCA notice.
+   */
+  async function seedOtherTypes(): Promise<string[]> {
+    await t.db
+      .insert(profiles)
+      .values([{ id: 'reader-1' }, { id: 'seat-b', vendorId: 'v-b', role: 'vendor_admin' }]);
+    await t.db.insert(claimThreads).values({ id: 'th-1', vendorAId: 'v-a', vendorBId: 'v-b' });
+    await t.db
+      .insert(claimThreadMessages)
+      .values({ id: 'tm-1', threadId: 'th-1', authorVendorId: 'v-a', body: 'Hello' });
+    await t.db.insert(claimThreadAcknowledgments).values({
+      id: 'tk-1',
+      vendorId: 'v-a',
+      integrationId: 'i-ss',
+      otherVendorId: 'v-b',
+      textVersion: '1',
+      acknowledgedAt: OLD,
+    });
+    await t.db.insert(integrationFieldChallenges).values({
+      id: 'fc-1',
+      integrationId: 'i-ss',
+      field: 'name',
+      currentValue: 'Old',
+      proposedValue: 'New',
+      reason: 'r',
+      submitterVendorId: 'v-a',
+      routedTo: 'aeci',
+      status: 'open',
+    });
+    await t.db.insert(reviews).values({
+      id: 'r-b',
+      productId: 'p-b',
+      reviewerId: 'reader-1',
+      ratingOverall: 4,
+      ratingOnboarding: 4,
+      title: 'Review',
+      body: 'Body',
+    });
+    await t.db
+      .insert(reviewResponses)
+      .values({ id: 'rr-1', reviewId: 'r-b', vendorId: 'v-o', body: 'Thanks' });
+    await t.db.insert(reviewUpdates).values({ id: 'ru-1', reviewId: 'r-b', body: 'Later' });
+    await t.db
+      .insert(productVersions)
+      .values({ id: 'ver-1', productId: 'p-b', label: '1.0', sortKey: 1 });
+    await t.db.insert(productRequests).values({
+      id: 'pr-1',
+      vendorId: 'v-a',
+      requestedBy: 'reader-1',
+      contextProductId: 'p-b',
+      name: 'Thing',
+      maker: 'Maker',
+    });
+    // AECI-2449: a move request A sent about the pair, naming B's product as the old one.
+    await t.db.insert(integrationMoveRequests).values({
+      id: 'mr-1',
+      integrationId: 'i-ss',
+      vendorId: 'v-a',
+      fromProductId: 'p-b',
+      toProductId: 'p-a',
+      reasonCode: 'not_owner',
+    });
+    await t.db.insert(dmcaNotices).values({
+      id: 'dm-1',
+      kind: 'notice',
+      vendorId: 'v-b',
+      receivedAt: OLD,
+      createdBy: 'admin-1',
+      updatedBy: 'admin-1',
+    });
+    const rows: [string, string, string][] = [
+      ['al-thread', 'claim_thread', 'th-1'],
+      ['al-message', 'claim_thread_message', 'tm-1'],
+      ['al-ack', 'claim_thread_acknowledgment', 'tk-1'],
+      ['al-field-contest', 'integration_field_challenge', 'fc-1'],
+      ['al-reply', 'review_response', 'rr-1'],
+      ['al-review-update', 'review_update', 'ru-1'],
+      ['al-version', 'product_version', 'ver-1'],
+      ['al-product-request', 'product_request', 'pr-1'],
+      ['al-move-request', 'integration_move_request', 'mr-1'],
+      ['al-billing', 'billing_account', 'ba-v-b'],
+      ['al-dmca', 'dmca_notice', 'dm-1'],
+    ];
+    for (const [id, entityType, entityId] of rows) {
+      await t.db.insert(auditLog).values({
+        id,
+        actorType: 'admin',
+        action: 'test.action',
+        entityType,
+        entityId,
+        createdAt: OLD,
+      });
+    }
+    return rows.map(([id]) => id);
+  }
+
+  it('the other entity types reach a company through their own table', async () => {
+    await seedSyncPair();
+    const ids = await seedOtherTypes();
+    await seedHold('vendor', 'v-b');
+    await runLegalRetentionPrune(t.db, NOW);
+    const left = await remaining();
+    for (const id of ids) expect(left.has(id), `kept ${id}`).toBe(true);
+  });
+
+  it('an admin row about one of B’s seats is not B’s (ruling of 2026-11-27)', async () => {
+    await seedSyncPair();
+    await seedOtherTypes();
+    await t.db.insert(auditLog).values({
+      id: 'al-about-seat',
+      actorType: 'admin',
+      action: 'profile.banned',
+      entityType: 'profile',
+      entityId: 'seat-b',
+      createdAt: OLD,
+    });
+    await seedHold('vendor', 'v-b');
+    await runLegalRetentionPrune(t.db, NOW);
+    expect((await remaining()).has('al-about-seat')).toBe(false);
+  });
+
+  it('and a hold on an unrelated company keeps none of those', async () => {
+    await seedSyncPair();
+    const ids = await seedOtherTypes();
+    await seedHold('vendor', 'v-x');
+    await runLegalRetentionPrune(t.db, NOW);
+    const left = await remaining();
+    for (const id of ids) expect(left.has(id), `deleted ${id}`).toBe(false);
+  });
+
+  it('a removal is still kept for the other endpoint once the row it was filed on is gone', async () => {
+    await seedSyncPair();
+    // The anchor FK is SET NULL: the veto keeps its pair key, and the key names B's product.
+    await t.db
+      .delete(syncServicePairContests)
+      .where(eq(syncServicePairContests.integrationId, 'i-ss'));
+    await t.db.delete(claims).where(eq(claims.integrationId, 'i-ss'));
+    await t.db.delete(integrations).where(eq(integrations.id, 'i-ss'));
+    const [veto] = await t.db
+      .select({ integrationId: syncServicePairVetoes.integrationId })
+      .from(syncServicePairVetoes)
+      .where(eq(syncServicePairVetoes.id, 'veto-i'));
+    expect(veto?.integrationId).toBeNull();
+    await seedHold('vendor', 'v-b');
+    await runLegalRetentionPrune(t.db, NOW);
+    const left = await remaining();
+    expect(left.has('al-veto-i')).toBe(true);
+    expect(left.has('al-objection')).toBe(true);
+  });
+});
+
+describe('every audited entity type is classified for a hold (AECI-2191)', () => {
+  const branchTypes = () => {
+    const text = new SQLiteSyncDialect().sqlToQuery(auditRowOfVendor(sql`'v'`)).sql;
+    return new Set([...text.matchAll(/WHEN '([a-z_]+)' THEN/g)].map((m) => m[1]!));
+  };
+
+  it('classifies every value in AUDIT_ENTITY_TYPES', () => {
+    const missing = AUDIT_ENTITY_TYPES.filter((type) => !(type in AUDIT_ENTITY_HOLD_TIES));
+    expect(missing, 'add each to AUDIT_ENTITY_HOLD_TIES in legal-retention-prune.ts').toEqual([]);
+  });
+
+  it('keeps the audit predicate well under D1’s 100 KB statement limit', () => {
+    // Each guarded DELETE and each sentinel carries the predicate once. It was 36 KB after
+    // AECI-2191. A tie that pushes it past 64 KB needs a cheaper shape first.
+    const text = new SQLiteSyncDialect().sqlToQuery(auditPrunePredicate(CUT.audit)).sql;
+    expect(text.length).toBeLessThan(64_000);
+  });
+
+  it('marks a type `entity` exactly when auditRowOfVendor has a branch for it', () => {
+    const entity = Object.entries(AUDIT_ENTITY_HOLD_TIES)
+      .filter(([, how]) => how === 'entity')
+      .map(([type]) => type)
+      .sort();
+    expect([...branchTypes()].sort()).toEqual(entity);
+  });
+});
+
 describe('two runs at once (a queued run beside an inline fallback)', () => {
   /** An old audit row, and a hold released four years and a day ago with its audit row. */
   async function seedDueAuditAndHold() {
@@ -1942,5 +2698,676 @@ describe('metrics', () => {
       'outcome:skipped',
       'reason:litigation_hold',
     ]);
+  });
+});
+
+describe('the workflow tables, four years after the action (AECI-1913)', () => {
+  const OLD = shift(CUT.audit, -1);
+  const YOUNG = shift(CUT.audit, 1);
+
+  async function seedInstance(
+    id: string,
+    opts: {
+      type?: 'vendor_claim' | 'review_moderation' | 'correction_request' | 'reviewer_ban';
+      entityId?: string;
+      initiatedAt?: string;
+      completedAt?: string | null;
+      initiatedBy?: string | null;
+      transitions?: { id: string; createdAt: string; actorId?: string }[];
+    } = {},
+  ) {
+    await t.db.insert(workflowInstances).values({
+      id,
+      workflowType: opts.type ?? 'review_moderation',
+      entityId: opts.entityId ?? `e-${id}`,
+      currentState: 'submitted',
+      initiatedBy: opts.initiatedBy ?? null,
+      initiatedAt: opts.initiatedAt ?? OLD,
+      completedAt: opts.completedAt ?? null,
+    });
+    for (const tr of opts.transitions ?? []) {
+      await t.db.insert(workflowTransitions).values({
+        id: tr.id,
+        workflowId: id,
+        toState: 'next',
+        actorId: tr.actorId ?? null,
+        createdAt: tr.createdAt,
+      });
+    }
+  }
+  const instanceIds = async () =>
+    (await t.db.select({ id: workflowInstances.id }).from(workflowInstances))
+      .map((r) => r.id)
+      .sort();
+  const transitionIds = async () =>
+    (await t.db.select({ id: workflowTransitions.id }).from(workflowTransitions))
+      .map((r) => r.id)
+      .sort();
+  const table = (result: Awaited<ReturnType<typeof runLegalRetentionPrune>>, name: string) =>
+    result.tables.find((x) => x.table === name);
+
+  it('deletes an instance whose last action is past the cutoff, and its transitions cascade', async () => {
+    await seedInstance('wf-old', {
+      initiatedAt: shift(OLD, -30),
+      completedAt: OLD,
+      transitions: [
+        { id: 'tr-1', createdAt: shift(OLD, -30) },
+        { id: 'tr-2', createdAt: OLD },
+      ],
+    });
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await instanceIds()).toEqual([]);
+    expect(await transitionIds()).toEqual([]);
+    expect(table(result, 'workflow_instances')).toEqual({
+      table: 'workflow_instances',
+      cutoff: CUT.audit,
+      rowsDeleted: 1,
+      truncated: false,
+    });
+    expect(table(result, 'workflow_transitions')).toEqual({
+      table: 'workflow_transitions',
+      cutoff: CUT.audit,
+      rowsDeleted: 2,
+      truncated: false,
+      cascadeRowsDeleted: 2,
+    });
+    const [run] = await pruneRows();
+    expect(run!.metadata).toMatchObject({
+      rowsDeleted: 3,
+      tables: [
+        { table: 'workflow_instances', cutoff: CUT.audit, rowsDeleted: 1 },
+        {
+          table: 'workflow_transitions',
+          cutoff: CUT.audit,
+          rowsDeleted: 2,
+          cascadeRowsDeleted: 2,
+        },
+      ],
+    });
+    // Not chained: no ids in the run record.
+    expect(JSON.stringify(run!.metadata)).not.toContain('wf-old');
+  });
+
+  it('deletes an open reviewer_ban instance whose only actions are old (it never completes)', async () => {
+    await seedInstance('wf-ban', {
+      type: 'reviewer_ban',
+      entityId: 'reader-x',
+      transitions: [{ id: 'tr-ban', createdAt: OLD }],
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await instanceIds()).toEqual([]);
+    expect(await transitionIds()).toEqual([]);
+  });
+
+  it('keeps an instance with a recent action, and deletes only its old transitions', async () => {
+    await seedInstance('wf-live', {
+      initiatedAt: shift(OLD, -10),
+      transitions: [
+        { id: 'tr-old', createdAt: shift(OLD, -10) },
+        { id: 'tr-edge', createdAt: CUT.audit },
+        { id: 'tr-young', createdAt: YOUNG },
+      ],
+    });
+    // A young instance by its completion alone stays whole.
+    await seedInstance('wf-completed-late', {
+      initiatedAt: OLD,
+      completedAt: YOUNG,
+      transitions: [{ id: 'tr-c-old', createdAt: OLD }],
+    });
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await instanceIds()).toEqual(['wf-completed-late', 'wf-live']);
+    expect(await transitionIds()).toEqual(['tr-edge', 'tr-young']);
+    expect(table(result, 'workflow_instances')).toMatchObject({ rowsDeleted: 0 });
+    expect(table(result, 'workflow_transitions')).toEqual({
+      table: 'workflow_transitions',
+      cutoff: CUT.audit,
+      rowsDeleted: 2,
+      truncated: false,
+    });
+  });
+
+  it('keeps the instance of a request still open or in review while it names no actor', async () => {
+    await seedClaim('q-open', { status: 'open' });
+    await seedClaim('q-review', { status: 'in_review' });
+    await seedClaim('q-done', { status: 'rejected', resolvedAt: OLD });
+    for (const [id, entityId] of [
+      ['wf-open', 'q-open'],
+      ['wf-review', 'q-review'],
+      ['wf-done', 'q-done'],
+    ] as const) {
+      await seedInstance(id, {
+        type: 'vendor_claim',
+        entityId,
+        transitions: [{ id: `tr-${id}`, createdAt: OLD }],
+      });
+    }
+    // An open request's instance that names an actor is not kept.
+    await t.db.insert(profiles).values({ id: 'actor-1' });
+    await seedClaim('q-named', { status: 'open' });
+    await seedInstance('wf-named', {
+      type: 'vendor_claim',
+      entityId: 'q-named',
+      initiatedBy: 'actor-1',
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    // The reconciliation sweep retries an open request through its instance.
+    expect(await instanceIds()).toEqual(['wf-open', 'wf-review']);
+    expect(await transitionIds()).toEqual([]);
+  });
+
+  it('sets a contest’s workflow links to NULL and counts them', async () => {
+    await seedVendor('v-s', { claimEndedAt: null });
+    await t.db.insert(products).values([
+      { id: 'p-x', slug: 'p-x', name: 'p-x' },
+      { id: 'p-y', slug: 'p-y', name: 'p-y' },
+    ]);
+    await t.db.insert(integrations).values({
+      id: 'i-x',
+      sourceProductId: 'p-x',
+      targetProductId: 'p-y',
+    });
+    await seedInstance('wf-contest', { type: 'correction_request', entityId: 'fc-1' });
+    await seedInstance('wf-protest', { type: 'correction_request', entityId: 'fc-1' });
+    await seedInstance('wf-keep', {
+      type: 'correction_request',
+      entityId: 'fc-2',
+      initiatedAt: YOUNG,
+    });
+    await t.db.insert(integrationFieldChallenges).values([
+      {
+        id: 'fc-1',
+        integrationId: 'i-x',
+        field: 'name',
+        reason: 'Old contest',
+        submitterVendorId: 'v-s',
+        routedTo: 'aeci',
+        status: 'declined',
+        workflowId: 'wf-contest',
+        protestWorkflowId: 'wf-protest',
+      },
+      {
+        id: 'fc-2',
+        integrationId: 'i-x',
+        field: 'docs_url',
+        reason: 'New contest',
+        submitterVendorId: 'v-s',
+        routedTo: 'aeci',
+        status: 'open',
+        workflowId: 'wf-keep',
+      },
+    ]);
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    const contests = await t.db
+      .select({
+        id: integrationFieldChallenges.id,
+        workflowId: integrationFieldChallenges.workflowId,
+        protestWorkflowId: integrationFieldChallenges.protestWorkflowId,
+      })
+      .from(integrationFieldChallenges)
+      .orderBy(integrationFieldChallenges.id);
+    expect(contests).toEqual([
+      { id: 'fc-1', workflowId: null, protestWorkflowId: null },
+      { id: 'fc-2', workflowId: 'wf-keep', protestWorkflowId: null },
+    ]);
+    expect(await instanceIds()).toEqual(['wf-keep']);
+    expect(table(result, 'workflow_instances')).toMatchObject({
+      rowsDeleted: 2,
+      contestLinksCleared: 1,
+    });
+    const [run] = await pruneRows();
+    expect(run!.metadata).toMatchObject({
+      tables: [{ table: 'workflow_instances', rowsDeleted: 2, contestLinksCleared: 1 }],
+    });
+  });
+
+  it('prunes the instance of an open contest and protest too: their writers re-create it', async () => {
+    await seedVendor('v-s', { claimEndedAt: null });
+    await t.db.insert(products).values([
+      { id: 'p-x', slug: 'p-x', name: 'p-x' },
+      { id: 'p-y', slug: 'p-y', name: 'p-y' },
+    ]);
+    await t.db
+      .insert(integrations)
+      .values({ id: 'i-x', sourceProductId: 'p-x', targetProductId: 'p-y' });
+    for (const id of ['wf-open-contest', 'wf-declined', 'wf-open-protest']) {
+      await seedInstance(id, {
+        type: 'correction_request',
+        entityId: 'fc',
+        transitions: [{ id: `tr-${id}`, createdAt: OLD }],
+      });
+    }
+    await t.db.insert(integrationFieldChallenges).values([
+      {
+        id: 'fc-open',
+        integrationId: 'i-x',
+        field: 'name',
+        reason: 'Still open',
+        submitterVendorId: 'v-s',
+        routedTo: 'owner',
+        status: 'open',
+        workflowId: 'wf-open-contest',
+      },
+      {
+        id: 'fc-protested',
+        integrationId: 'i-x',
+        field: 'docs_url',
+        reason: 'Declined, protest open',
+        submitterVendorId: 'v-s',
+        routedTo: 'owner',
+        status: 'declined',
+        workflowId: 'wf-declined',
+        protestStatus: 'open',
+        protestWorkflowId: 'wf-open-protest',
+      },
+    ]);
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    // Kept, they would hold the filer past four years. Every contest writer re-creates the
+    // instance instead (`lib/workflow-restore.ts`).
+    expect(await instanceIds()).toEqual([]);
+    expect(await transitionIds()).toEqual([]);
+    const links = await t.db
+      .select({
+        workflowId: integrationFieldChallenges.workflowId,
+        protestWorkflowId: integrationFieldChallenges.protestWorkflowId,
+      })
+      .from(integrationFieldChallenges);
+    expect(links).toEqual([
+      { workflowId: null, protestWorkflowId: null },
+      { workflowId: null, protestWorkflowId: null },
+    ]);
+  });
+
+  it('a global hold keeps every workflow row and reports the tables paused', async () => {
+    await seedInstance('wf-g', { transitions: [{ id: 'tr-g', createdAt: OLD }] });
+    await seedHold('global', null);
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(result).toMatchObject({ status: 'skipped', reason: 'litigation_hold' });
+    expect(result.tables.map((x) => x.table)).toEqual([...LEGAL_PRUNABLE]);
+    expect(table(result, 'workflow_instances')).toMatchObject({ paused: true });
+    expect(table(result, 'workflow_transitions')).toMatchObject({ paused: true });
+    expect(await instanceIds()).toEqual(['wf-g']);
+    expect(await transitionIds()).toEqual(['tr-g']);
+  });
+
+  it('a vendor hold keeps the held company’s workflows by every tie, and deletes the rest', async () => {
+    for (const v of ['v-a', 'v-b']) await seedVendor(v, { claimEndedAt: null });
+    for (const [p, v] of [
+      ['p-a', 'v-a'],
+      ['p-b', 'v-b'],
+      ['p-c', null],
+    ] as const) {
+      await t.db.insert(products).values({ id: p, slug: p, name: p });
+      if (v) await t.db.insert(productVendors).values({ productId: p, vendorId: v });
+    }
+    await t.db
+      .insert(profiles)
+      .values([
+        { id: 'seat-a', vendorId: 'v-a', role: 'vendor_admin' },
+        { id: 'seat-b', vendorId: 'v-b', role: 'vendor_admin' },
+        { id: 'reader-1' },
+      ]);
+    await t.db.insert(integrations).values([
+      { id: 'i-a', sourceProductId: 'p-c', targetProductId: 'p-a' },
+      { id: 'i-b', sourceProductId: 'p-b', targetProductId: 'p-c' },
+    ]);
+    for (const [id, product] of [
+      ['r-a', 'p-a'],
+      ['r-b', 'p-b'],
+    ] as const) {
+      await t.db.insert(reviews).values({
+        id,
+        productId: product,
+        reviewerId: 'reader-1',
+        ratingOverall: 4,
+        ratingOnboarding: 4,
+        title: 'Review',
+        body: 'Body',
+      });
+    }
+    await seedClaim('q-a', { status: 'rejected', targetType: 'vendor', targetId: 'v-a' });
+    await seedClaim('q-pa', { status: 'rejected', targetType: 'product', targetId: 'p-a' });
+    await seedClaim('q-b', { status: 'rejected', targetType: 'vendor', targetId: 'v-b' });
+    await t.db.insert(integrationFieldChallenges).values([
+      // About A's integration, submitted by B.
+      {
+        id: 'fc-a',
+        integrationId: 'i-a',
+        field: 'name',
+        reason: 'r',
+        submitterVendorId: 'v-b',
+        routedTo: 'aeci',
+        status: 'declined',
+      },
+      // Submitted by A about B's integration.
+      {
+        id: 'fc-sub-a',
+        integrationId: 'i-b',
+        field: 'name',
+        reason: 'r',
+        submitterVendorId: 'v-a',
+        routedTo: 'aeci',
+        status: 'declined',
+      },
+      {
+        id: 'fc-b',
+        integrationId: 'i-b',
+        field: 'docs_url',
+        reason: 'r',
+        submitterVendorId: 'v-b',
+        routedTo: 'aeci',
+        status: 'declined',
+      },
+    ]);
+    const held = [
+      ['wf-claim-a', 'vendor_claim', 'q-a'],
+      ['wf-claim-pa', 'vendor_claim', 'q-pa'],
+      ['wf-contest-a', 'correction_request', 'fc-a'],
+      ['wf-contest-sub-a', 'correction_request', 'fc-sub-a'],
+      ['wf-review-a', 'review_moderation', 'r-a'],
+      ['wf-ban-a', 'reviewer_ban', 'seat-a'],
+    ] as const;
+    const free = [
+      ['wf-claim-b', 'vendor_claim', 'q-b'],
+      ['wf-contest-b', 'correction_request', 'fc-b'],
+      ['wf-review-b', 'review_moderation', 'r-b'],
+      ['wf-ban-b', 'reviewer_ban', 'seat-b'],
+      ['wf-ban-reader', 'reviewer_ban', 'reader-1'],
+    ] as const;
+    for (const [id, type, entityId] of [...held, ...free]) {
+      await seedInstance(id, { type, entityId, transitions: [{ id: `tr-${id}`, createdAt: OLD }] });
+    }
+    // Started by A's seat, and moved by A's seat, about nothing of A's.
+    await seedInstance('wf-init-a', { entityId: 'r-b', initiatedBy: 'seat-a' });
+    await seedInstance('wf-actor-a', {
+      entityId: 'r-b',
+      transitions: [{ id: 'tr-actor-a', createdAt: OLD, actorId: 'seat-a' }],
+    });
+    await seedHold('vendor', 'v-a');
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    const keptIds = [...held.map(([id]) => id), 'wf-init-a', 'wf-actor-a'].sort();
+    expect(await instanceIds()).toEqual(keptIds);
+    expect(await transitionIds()).toEqual([...held.map(([id]) => `tr-${id}`), 'tr-actor-a'].sort());
+    expect(table(result, 'workflow_instances')).toMatchObject({ rowsDeleted: free.length });
+    expect(result).toMatchObject({ status: 'pruned', vendorHolds: 1 });
+  });
+
+  it('a transition written after planning on a planned instance aborts the batch; the replan keeps it', async () => {
+    await seedInstance('wf-race', { transitions: [{ id: 'tr-race-old', createdAt: OLD }] });
+    const batch = t.db.batch.bind(t.db);
+    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+      await t.db.insert(workflowTransitions).values({
+        id: 'tr-race-new',
+        workflowId: 'wf-race',
+        toState: 'approved',
+        createdAt: '2034-06-15T02:59:00.000Z',
+      });
+      return batch(stmts);
+    });
+
+    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+
+    expect(isLegalRetentionRaceError(error)).toBe(true);
+    spy.mockRestore();
+    expect(await instanceIds()).toEqual(['wf-race']);
+    expect(await pruneRows()).toEqual([]);
+
+    // The replan sees the new action: the instance stays, its old transition goes.
+    await runLegalRetentionPruneWithReplan(t.db, NOW);
+    expect(await instanceIds()).toEqual(['wf-race']);
+    expect(await transitionIds()).toEqual(['tr-race-new']);
+  });
+
+  it('caps instances per run and reports truncated; the next run continues', async () => {
+    for (let i = 0; i <= LEGAL_RETENTION_IDS_PER_TABLE; i += 1) {
+      await seedInstance(`wf-${String(i).padStart(3, '0')}`);
+    }
+
+    const first = await runLegalRetentionPrune(t.db, NOW);
+    expect(table(first, 'workflow_instances')).toMatchObject({
+      rowsDeleted: LEGAL_RETENTION_IDS_PER_TABLE,
+      truncated: true,
+    });
+    const second = await runLegalRetentionPrune(t.db, NOW);
+    expect(table(second, 'workflow_instances')).toMatchObject({ rowsDeleted: 1, truncated: false });
+    expect(await instanceIds()).toEqual([]);
+  });
+});
+
+describe('copyright notices, three years after the matter closes (AECI-1905)', () => {
+  const dmcaIds = async () =>
+    (await t.db.select({ id: dmcaNotices.id }).from(dmcaNotices)).map((r) => r.id).sort();
+  const dmcaTable = (result: Awaited<ReturnType<typeof runLegalRetentionPrune>>) =>
+    result.tables.find((x) => x.table === 'dmca_notices');
+
+  async function seedNotice(
+    id: string,
+    opts: {
+      kind?: 'notice' | 'counter_notice';
+      noticeId?: string | null;
+      closedAt: string | null;
+      vendorId?: string | null;
+    },
+  ) {
+    await t.db.insert(dmcaNotices).values({
+      id,
+      kind: opts.kind ?? 'notice',
+      noticeId: opts.noticeId ?? null,
+      receivedAt: yearsAgo(5),
+      submitterName: 'Jane Doe',
+      submitterContact: 'jane@example.test',
+      vendorId: opts.vendorId ?? null,
+      action: 'removed',
+      contentIdentified: 'https://example.test/x',
+      closedAt: opts.closedAt,
+      createdBy: 'admin-1',
+      updatedBy: 'admin-1',
+    });
+  }
+
+  it('deletes a notice closed three years and a day ago, and keeps one closed a day short', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(3, 1) });
+    await seedNotice('dn-young', { closedAt: yearsAgo(3, -1) });
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['dn-young']);
+    expect(dmcaTable(result)).toEqual({
+      table: 'dmca_notices',
+      cutoff: CUT.dmca,
+      rowsDeleted: 1,
+      truncated: false,
+    });
+  });
+
+  it('keeps a notice that is not closed, however old', async () => {
+    await seedNotice('dn-open', { closedAt: null });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['dn-open']);
+  });
+
+  it('deletes a notice and its counter-notices together once every one closed three years ago', async () => {
+    await seedNotice('dn-a', { closedAt: yearsAgo(4) });
+    await seedNotice('cn-a1', {
+      kind: 'counter_notice',
+      noticeId: 'dn-a',
+      closedAt: yearsAgo(3, 2),
+    });
+    await seedNotice('cn-a2', {
+      kind: 'counter_notice',
+      noticeId: 'dn-a',
+      closedAt: yearsAgo(3, 1),
+    });
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual([]);
+    expect(dmcaTable(result)).toMatchObject({ rowsDeleted: 3 });
+  });
+
+  it('keeps the whole matter while one counter-notice is open or closed inside the three years', async () => {
+    await seedNotice('dn-open-cn', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-open', { kind: 'counter_notice', noticeId: 'dn-open-cn', closedAt: null });
+    await seedNotice('cn-closed', {
+      kind: 'counter_notice',
+      noticeId: 'dn-open-cn',
+      closedAt: yearsAgo(5),
+    });
+    await seedNotice('dn-young-cn', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-young', {
+      kind: 'counter_notice',
+      noticeId: 'dn-young-cn',
+      closedAt: yearsAgo(3, -1),
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual([
+      'cn-closed',
+      'cn-open',
+      'cn-young',
+      'dn-open-cn',
+      'dn-young-cn',
+    ]);
+  });
+
+  it('deletes a counter-notice that answers no logged notice on its own closed_at', async () => {
+    await seedNotice('cn-orphan', {
+      kind: 'counter_notice',
+      noticeId: 'gone',
+      closedAt: yearsAgo(4),
+    });
+    await seedNotice('cn-null', { kind: 'counter_notice', noticeId: null, closedAt: yearsAgo(4) });
+    await seedNotice('cn-orphan-young', {
+      kind: 'counter_notice',
+      noticeId: 'gone',
+      closedAt: yearsAgo(2),
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['cn-orphan-young']);
+  });
+
+  it('a vendor hold on any row of the matter keeps it; a hold on another vendor does not', async () => {
+    await seedNotice('dn-held', { closedAt: yearsAgo(5), vendorId: 'v-held' });
+    await seedNotice('dn-via-cn', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-held', {
+      kind: 'counter_notice',
+      noticeId: 'dn-via-cn',
+      closedAt: yearsAgo(5),
+      vendorId: 'v-held',
+    });
+    await seedNotice('dn-other', { closedAt: yearsAgo(5), vendorId: 'v-other' });
+    await seedHold('vendor', 'v-held');
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['cn-held', 'dn-held', 'dn-via-cn']);
+  });
+
+  it('a global hold keeps every notice', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5) });
+    await seedHold('global', null);
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(result).toMatchObject({ status: 'skipped', reason: 'litigation_hold' });
+    expect(await dmcaIds()).toEqual(['dn-old']);
+  });
+
+  it('writes one retention.pruned row in the same run, with a count, no ids and no submitter', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-old', {
+      kind: 'counter_notice',
+      noticeId: 'dn-old',
+      closedAt: yearsAgo(5),
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    const rows = await pruneRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.metadata).toMatchObject({
+      rowsDeleted: 2,
+      tables: [{ table: 'dmca_notices', cutoff: CUT.dmca, rowsDeleted: 2 }],
+    });
+    const dmca = (rows[0]!.metadata as { tables: Record<string, unknown>[] }).tables[0]!;
+    expect(Object.keys(dmca).sort()).toEqual(['cutoff', 'rowsDeleted', 'table']);
+    const text = JSON.stringify(rows[0]!.metadata);
+    expect(text).not.toContain('Jane Doe');
+    expect(text).not.toContain('jane@example.test');
+  });
+
+  it('aborts when a counter-notice is logged against a planned notice after planning', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5) });
+    const batch = t.db.batch.bind(t.db);
+    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+      await seedNotice('cn-late', { kind: 'counter_notice', noticeId: 'dn-old', closedAt: null });
+      return batch(stmts);
+    });
+
+    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+
+    expect(isLegalRetentionRaceError(error)).toBe(true);
+    spy.mockRestore();
+    expect(await dmcaIds()).toEqual(['cn-late', 'dn-old']);
+  });
+
+  it('a vendor hold placed after planning aborts the batch', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5), vendorId: 'v-late' });
+    const batch = t.db.batch.bind(t.db);
+    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+      await seedHold('vendor', 'v-late');
+      return batch(stmts);
+    });
+
+    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+
+    expect(isLegalRetentionRaceError(error)).toBe(true);
+    spy.mockRestore();
+    expect(await dmcaIds()).toEqual(['dn-old']);
+  });
+
+  it('caps matters per run and reports truncated; the next run continues', async () => {
+    const n = LEGAL_RETENTION_IDS_PER_TABLE + 1;
+    t.raw
+      .prepare(
+        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+         INSERT INTO dmca_notices (id, kind, received_at, action, closed_at, created_by,
+           created_at, updated_by, updated_at)
+         SELECT printf('dn-%06d', i), 'notice', ?, 'no_action', ?, 'admin-1', ?, 'admin-1', ?
+         FROM s`,
+      )
+      .run(n, yearsAgo(6), yearsAgo(5), yearsAgo(6), yearsAgo(6));
+
+    const first = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(dmcaTable(first)).toMatchObject({
+      rowsDeleted: LEGAL_RETENTION_IDS_PER_TABLE,
+      truncated: true,
+    });
+    expect(await dmcaIds()).toEqual(['dn-000201']);
+
+    const second = await runLegalRetentionPrune(t.db, NOW);
+    expect(dmcaTable(second)).toMatchObject({ rowsDeleted: 1, truncated: false });
+    expect(await dmcaIds()).toEqual([]);
   });
 });

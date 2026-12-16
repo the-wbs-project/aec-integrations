@@ -20,6 +20,7 @@ import {
   auditLog,
   billingAccounts,
   connectorEvidencedPairs,
+  dmcaNotices,
   integrations,
   legalVersions,
   licenses,
@@ -67,6 +68,7 @@ import {
   checkLicenseMirrorDrift,
   checkLogo404Sample,
   checkOwnershipSyncUnknownVendor,
+  checkDmcaRestoreDue,
   checkPlanSnapshotOverdue,
   checkProductsWithoutVendor,
   checkReviewMirrorDrift,
@@ -84,6 +86,15 @@ import {
   checkVendorSuspensionPastWindow,
 } from './data-quality';
 import { HOME_STATS_WATERMARK_KEYS } from './home-stats';
+
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
 
 const NOW = new Date('2026-06-24T04:00:00.000Z');
 const OLD = '2026-01-01T00:00:00.000Z'; // >30d and >48h before NOW
@@ -329,6 +340,28 @@ describe('checkVendorsWithoutProducts', () => {
 
     expect((await checkVendorsWithoutProducts(t.db)).lines).toEqual(['Orphan (v2)']);
   });
+
+  it('links each sample line to its vendor admin page (AECI-1951)', async () => {
+    await seedVendor({ id: 'v2', companyName: 'Orphan' });
+    expect((await checkVendorsWithoutProducts(t.db)).links).toEqual(['/admin/vendors/v2']);
+  });
+
+  it('carries the links into the result, capped like the sample (AECI-1951)', async () => {
+    for (let i = 0; i < 12; i++) {
+      await seedVendor({ id: `v${String(i).padStart(2, '0')}`, companyName: `Orphan ${i}` });
+    }
+    const results = await runDataQualityChecks({ db: t.db, now: NOW });
+    const check = results.find((r) => r.id === 'vendors_without_products')!;
+    expect(check.sample).toHaveLength(10);
+    expect(check.sample_links).toHaveLength(10);
+    // Each link is the vendor its line names.
+    expect(check.sample_links![0]).toBe('/admin/vendors/v00');
+    expect(check.sample[0]).toBe('Orphan 0 (v00)');
+    // A check that links nothing carries no field at all.
+    expect(results.find((r) => r.id === 'taxonomy_missing_description')).not.toHaveProperty(
+      'sample_links',
+    );
+  });
 });
 
 // ── #5 anonymized reviews missing anonymized_at ────────────────────────────────
@@ -454,6 +487,7 @@ describe('checkDefaultMetaDescription', () => {
     id: string;
     name: string;
     description?: string | null;
+    summary?: string | null;
     integrationCount?: number;
     productRole?: string;
   }): Promise<void> {
@@ -462,6 +496,7 @@ describe('checkDefaultMetaDescription', () => {
       slug: over.name.toLowerCase(),
       name: over.name,
       description: over.description ?? null,
+      summary: over.summary ?? null,
       integrationCount: over.integrationCount ?? 0,
       productRole: over.productRole ?? 'application',
       promotionStatus: 'promoted',
@@ -475,6 +510,8 @@ describe('checkDefaultMetaDescription', () => {
     await seedMetaProduct({ id: pid(2), name: 'Blank', description: '   ' });
     await seedMetaProduct({ id: pid(3), name: 'Described', description: 'Has a blurb.' });
     await seedMetaProduct({ id: pid(4), name: 'Integrated', integrationCount: 2 });
+    // AECI-2198: rung 3 is `summary ?? description`, so a short one spares it.
+    await seedMetaProduct({ id: pid(5), name: 'Summarised', summary: 'One line.' });
 
     const { lines } = await checkDefaultMetaDescription(t.db);
     expect(lines).toEqual([
@@ -957,8 +994,10 @@ describe('checkLicenseMirrorDrift', () => {
 
   it('flags a verified vendor with no license at all', async () => {
     await seedVendor('v1', 'autodesk', true, []);
-    const { lines } = await checkLicenseMirrorDrift(t.db);
+    const { lines, links } = await checkLicenseMirrorDrift(t.db);
     expect(lines).toEqual(['autodesk (autodesk) — verified=1, no live license']);
+    // AECI-1951: the vendor's Billing tab, where its licenses are.
+    expect(links).toEqual(['/admin/vendors/v1?tab=billing']);
   });
 
   it('flags a verified vendor whose every license has ended', async () => {
@@ -1001,7 +1040,7 @@ describe('checkLegalAgreementUnpublished', () => {
     agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn } },
   });
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
@@ -1076,7 +1115,7 @@ describe('checkLegalAgreementDateMoved (AECI-1689)', () => {
     });
   };
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
@@ -1214,6 +1253,75 @@ describe('checkPlanSnapshotOverdue', () => {
 
   it('is an error: the ranking evidence is missing', () => {
     expect(CHECKS.find((c) => c.id === 'plan_snapshot_overdue')?.severity).toBe('error');
+  });
+});
+
+// ── copyright restore clock (AECI-1944) ───────────────────────────────────────
+
+describe('checkDmcaRestoreDue', () => {
+  // Received Fri 20 Nov 2026: the restore window is 7 Dec to 11 Dec 2026.
+  const NOW = new Date('2026-12-08T12:00:00.000Z');
+  const NOTICE = '00000000-0000-4000-8000-000000000300';
+  const row = (id: string, over: Partial<typeof dmcaNotices.$inferInsert> = {}) => ({
+    id,
+    kind: 'counter_notice',
+    noticeId: NOTICE,
+    receivedAt: '2026-11-20T15:00:00.000Z',
+    forwardedAt: '2026-11-20T16:00:00.000Z',
+    submitterName: 'Private Person',
+    submitterContact: 'private@example.test',
+    action: 'pending',
+    createdBy: 'admin',
+    updatedBy: 'admin',
+    ...over,
+  });
+
+  it('lists overdue, window-open and unforwarded counter-notices, and nothing else', async () => {
+    await t.db
+      .insert(dmcaNotices)
+      .values([
+        row('cn-open'),
+        row('cn-late', { receivedAt: '2026-11-02T15:00:00.000Z' }),
+        row('cn-unsent', { forwardedAt: null, receivedAt: '2026-12-07T15:00:00.000Z' }),
+        row('cn-unsent-late', { forwardedAt: null, receivedAt: '2026-11-02T15:00:00.000Z' }),
+        row('cn-waiting', { receivedAt: '2026-12-01T15:00:00.000Z' }),
+        row('cn-restored', { restoreOutcome: 'restored' }),
+        row('cn-court', { courtActionAt: '2026-12-01T12:00:00.000Z' }),
+        row(NOTICE, { kind: 'notice', noticeId: null, action: 'removed', contentIdentified: 'x' }),
+      ]);
+    const { lines } = await checkDmcaRestoreDue(t.db, NOW);
+    expect(lines).toEqual([
+      `Counter-notice cn-late (notice ${NOTICE}) — overdue, restore was due by 2026-11-23`,
+      `Counter-notice cn-unsent-late (notice ${NOTICE}) — never forwarded to the complainant, and the restore was due by 2026-11-23`,
+      `Counter-notice cn-open (notice ${NOTICE}) — restore window open, restore by 2026-12-11`,
+      `Counter-notice cn-unsent (notice ${NOTICE}) — not yet forwarded to the complainant, restore due by 2026-12-28`,
+    ]);
+  });
+
+  // Review finding on AECI-1944: a closed row could vanish from the linked log. It stays
+  // on the list instead, because closing a counter-notice does not stop its deadline.
+  it('keeps a counter-notice closed with no outcome, and says so', async () => {
+    await t.db
+      .insert(dmcaNotices)
+      .values([row('cn-closed', { closedAt: '2026-12-01T12:00:00.000Z' })]);
+    const { lines } = await checkDmcaRestoreDue(t.db, NOW);
+    expect(lines).toEqual([
+      `Counter-notice cn-closed (notice ${NOTICE}, closed with no outcome recorded) — restore window open, restore by 2026-12-11`,
+    ]);
+  });
+
+  it('never puts the sender in the digest: ids and dates only', async () => {
+    await t.db.insert(dmcaNotices).values([row('cn-open')]);
+    const { lines } = await checkDmcaRestoreDue(t.db, NOW);
+    expect(lines.join(' ')).not.toMatch(/Private Person|private@example/);
+  });
+
+  it('is clean on an empty log', async () => {
+    expect((await checkDmcaRestoreDue(t.db, NOW)).lines).toEqual([]);
+  });
+
+  it('is an error: a statutory deadline is running', () => {
+    expect(CHECKS.find((c) => c.id === 'dmca_restore_due')?.severity).toBe('error');
   });
 });
 
@@ -1427,7 +1535,7 @@ describe('checkLandingCfCoverage', () => {
     const spec = CHECKS.find((c) => c.id === 'landing_cf_coverage');
     expect(spec).toBeDefined();
     // `error` would route this to the ERROR alert (POST_LAUNCH_MONITORING §1 row
-    // 5a). The column's only reader is the `/admin/audience` ASN breakdown, so a
+    // 1). The column's only reader is the `/admin/audience` ASN breakdown, so a
     // failure is a lost
     // attribute rather than an unusable day.
     expect(spec!.severity).toBe('warn');
@@ -1883,6 +1991,106 @@ describe('checkReviewMirrorDrift', () => {
 
   it('is an error-severity check in the registry', () => {
     expect(CHECKS.find((c) => c.id === 'review_mirror_drift')?.severity).toBe('error');
+  });
+
+  describe('the drift repair (AECI-1651)', () => {
+    const delivery = (vendorId: string, outcome: string, recordHash: string | null) => ({
+      vendorId,
+      reason: 'backfill',
+      attempt: 1,
+      outcome: outcome as 'delivered',
+      recordHash,
+    });
+
+    it('re-sends a stale hash and a v1-only record, and nothing a send cannot fix', async () => {
+      await seedOwned(vid(1), vid(2), vid(3), vid(4), vid(5));
+      const { impl } = versionsFetch({
+        [vid(1)]: { recordHash: HASH_A }, // match
+        [vid(2)]: { recordHash: HASH_B }, // hash differs
+        // vid(3) absent: missing, a PUT would 404
+        [vid(4)]: { recordHash: null }, // v1 only
+        [vid(5)]: { recordHash: HASH_A, skipped: 1 }, // partial: already holds this hash
+      });
+      const resend = vi.fn(async () => {});
+      const out = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: impl,
+        resend,
+      });
+      expect(resend).toHaveBeenCalledTimes(1);
+      expect(resend).toHaveBeenCalledWith([vid(2), vid(4)]);
+      // Today's run still reports the drift; the repair shows in the note.
+      expect(out.lines).toHaveLength(4);
+      expect(out.note).toBe(
+        'compared 5 owned vendor(s) in 1 read(s); re-sent 2 vendor(s) to repair',
+      );
+    });
+
+    it('does not re-send a hash the ledger shows already delivered, so it cannot loop', async () => {
+      await seedOwned(vid(1), vid(2), vid(3));
+      await t.db.insert(ownershipSyncDeliveries).values([
+        delivery(vid(1), 'delivered', HASH_A), // this hash landed: a re-send changes nothing
+        delivery(vid(2), 'delivered', HASH_B), // an older hash landed: re-send the new one
+        delivery(vid(3), 'exhausted', HASH_A), // this hash never landed: re-send
+      ]);
+      const { impl } = versionsFetch({
+        [vid(1)]: { recordHash: HASH_B },
+        [vid(2)]: { recordHash: HASH_B },
+        [vid(3)]: { recordHash: HASH_B },
+      });
+      const resend = vi.fn(async () => {});
+      const out = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: impl,
+        resend,
+      });
+      expect(resend).toHaveBeenCalledWith([vid(2), vid(3)]);
+      expect(out.lines).toHaveLength(3);
+      expect(out.note).toBe(
+        'compared 3 owned vendor(s) in 1 read(s); re-sent 2 vendor(s) to repair, ' +
+          '1 not re-sent (this hash was already delivered)',
+      );
+    });
+
+    it('calls nothing when every vendor matches, and still reports when the re-send throws', async () => {
+      await seedOwned(vid(1));
+      const clean = vi.fn(async () => {});
+      const ok = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: versionsFetch({ [vid(1)]: { recordHash: HASH_A } }).impl,
+        resend: clean,
+      });
+      expect(clean).not.toHaveBeenCalled();
+      expect(ok.note).toBe('compared 1 owned vendor(s) in 1 read(s)');
+
+      const out = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: versionsFetch({ [vid(1)]: { recordHash: HASH_B } }).impl,
+        resend: vi.fn(async () => {
+          throw new Error('queue down');
+        }),
+      });
+      expect(out.lines).toHaveLength(1);
+    });
+
+    it('chunks the ledger read under the D1 parameter cap', async () => {
+      const ids = Array.from({ length: 205 }, (_, i) => vid(i + 1));
+      await seedOwned(...ids);
+      const held = Object.fromEntries(ids.map((id) => [id, { recordHash: HASH_B }]));
+      await t.db.insert(ownershipSyncDeliveries).values(delivery(ids[204]!, 'delivered', HASH_A));
+      const resend = vi.fn(async () => {});
+      await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: versionsFetch(held).impl,
+        resend,
+      });
+      expect(resend).toHaveBeenCalledWith(ids.slice(0, 204));
+    });
   });
 });
 

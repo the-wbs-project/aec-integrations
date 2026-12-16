@@ -58,6 +58,25 @@ describe('stripSecretParams', () => {
   });
 });
 
+describe('stripSecretParams on a nested return path (AECI-2428)', () => {
+  it('drops the token from the path a return parameter holds', () => {
+    const url = '/auth/login?return=%2Fclaims%2Foffer%3Ftoken%3Dabc';
+    expect(stripSecretParams(url)).toBe('/auth/login?return=%2Fclaims%2Foffer');
+  });
+
+  it('drops it one level down, inside welcome next', () => {
+    const url = `https://example.com/welcome?next=${encodeURIComponent('/claims/offer?token=abc&x=1')}`;
+    expect(stripSecretParams(url)).toBe(
+      `https://example.com/welcome?next=${encodeURIComponent('/claims/offer?x=1')}`,
+    );
+  });
+
+  it('leaves a return path with no token untouched, byte for byte', () => {
+    const url = '/auth/login?return=%2Fvendors%2Facme%3Fpage%3D2';
+    expect(stripSecretParams(url)).toBe(url);
+  });
+});
+
 describe('stripSecretParams on form answers (AECI-1919)', () => {
   it('drops every ng.form* field a native pre-hydration submit put in the query', () => {
     expect(

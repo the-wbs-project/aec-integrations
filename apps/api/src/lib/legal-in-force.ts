@@ -13,7 +13,7 @@
  *
  * ── NO READ UNLESS IT CAN MATTER ─────────────────────────────────────────────────
  * The rows can change the answer only once an upcoming agreement's effective moment has
- * come (`legalInForceNeedsPublished`). Before that, and always with today's empty
+ * come (`legalInForceNeedsPublished`). Before that, and always with an empty
  * upcoming map, no query runs and the answer is the build's current versions. So every
  * path behaves exactly as before AECI-1689 until a published date passes.
  */

@@ -3,7 +3,7 @@ title: Replying to reviews
 description: How your company posts a public reply to a review of one of its products, how we check it, and how to edit or withdraw it.
 section: vendors
 order: 10
-last_updated: November 6, 2026
+last_updated: December 7, 2026
 ---
 
 Your company can post one public reply to each published review of a product it owns. The reply shows under the review on the product page. We check every reply before anyone sees it. A reply never changes the review.
@@ -16,6 +16,8 @@ Replying is open to every company that has claimed its listing, on every plan, F
 
 You can reply only to a review that is published. You cannot see reviews that are still waiting for us or that we turned down.
 
+If a reviewer withdraws a published review, it and any replies come off the product page. Your company gets a notice in the portal. A reply still waiting for our review is declined, and the notice tells you why.
+
 ## Write a reply
 
 In the vendor portal, open the product and go to its **Reviews** tab. Each published review shows whether your company has replied. Choose **Reply** on a review to write one.
@@ -26,7 +28,7 @@ Your company gets one reply per review. Nobody can reply to a reply.
 
 ## What we check
 
-We read every reply before it is published. Until we approve it, the portal shows it as **Pending** and readers do not see it.
+We read every reply before it is published. Until we approve it, the portal shows it as **Pending approval** and readers do not see it.
 
 We turn down or remove a reply that:
 
@@ -41,7 +43,7 @@ If you fixed a problem the review describes, your reply may say so and invite th
 
 ## What readers see
 
-A published reply sits under its review, never inside it. It is labeled "Response from" your company name, with the date we published it. If more than one company owns the product, each published reply appears in the order it was published.
+A published reply appears after the review text, in its own panel. It is never mixed with the reviewer's words. It is labeled "Response from" your company name, with the date we published it. If more than one company owns the product, each published reply appears in the order it was published.
 
 The review stays exactly as the reviewer wrote it. A reply never changes the review, its rating, the product's review count or average, or where anything ranks. Reviews stay in the same order with or without a reply.
 
@@ -51,7 +53,7 @@ We do not tell the reviewer that you replied.
 
 Each reply in the portal shows one of these states:
 
-- **Pending.** Waiting for us. You can edit it or withdraw it.
+- **Pending approval.** Waiting for us. You can edit it or withdraw it.
 - **Published.** Live on the product page. You can edit it or withdraw it.
 - **Rejected.** We turned it down. The portal shows our reason. You can resubmit it.
 - **Withdrawn.** You took it down. You can resubmit it.

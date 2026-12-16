@@ -601,7 +601,7 @@ async function sendOperatorCopy(
 }
 
 // ─── Per-template helpers ──────────────────────────────────────────────────────
-// en-US plain copy (emails are not i18n'd at launch — the CLAUDE.md i18n rule is
+// en-US plain copy (emails are not i18n'd at launch — the AGENTS.md i18n rule is
 // for rendered `apps/web` templates). Each builds subject/text/html and returns the
 // `EmailOutcome` from the low-level send.
 
@@ -813,6 +813,96 @@ export function sendReviewRejectedEmail(
 }
 
 /**
+ * A published review was removed (AECI-2331). The `review-rejected` shape: house
+ * layout, the moderator's reason, the review guidelines as the CTA. It names the review
+ * by product and title, says it was removed, and gives the reason. It promises no
+ * appeal (ruling 79). Replies go to `SUPPORT_EMAIL` when it is set, and only then does
+ * the copy say the reviewer can reply.
+ */
+export function sendReviewRemovedEmail(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reviewTitle: string;
+    reason: string;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const guidelines = base ? `${base}/legal/review-guidelines` : null;
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const name = escapeHtml(opts.productName);
+  const title = escapeHtml(opts.reviewTitle);
+  const opening = `We removed your review of ${opts.productName}, "${opts.reviewTitle}", from AEC Integrations. It no longer appears on the product page.`;
+  const openingHtml = `We removed your review of <strong>${name}</strong>, "${title}", from AEC Integrations. It no longer appears on the product page.`;
+  const reasonText = `Moderator note: ${opts.reason}`;
+  const reasonHtml = `<em>${escapeHtml(opts.reason)}</em>`;
+  const reply = 'If you have a question, reply to this email.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `We removed your review of ${opts.productName}.`,
+    heading: `Your review of ${opts.productName} was removed`,
+    ...(guidelines ? { cta: { label: 'Read the review guidelines', url: link(guidelines) } } : {}),
+  });
+  const text = support ? [opening, reasonText, reply] : [opening, reasonText];
+  const html = support ? [openingHtml, reasonHtml, reply] : [openingHtml, reasonHtml];
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'review-removed',
+    subject: `Your review of ${opts.productName} was removed`,
+    render: (link) => houseBody(shared(link), text, html),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
+/**
+ * Confirms to a reviewer that we withdrew their review at their request (AECI-2339,
+ * ruling 83). Not a removal: it carries no moderator reason, and the operator's
+ * note of the request is never sent. `wasPublished` says whether the review had
+ * reached the product page. A review withdrawn while still in moderation never did.
+ */
+export function sendReviewWithdrawnEmail(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reviewTitle: string;
+    wasPublished: boolean;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const guidelines = base ? `${base}/legal/review-guidelines` : null;
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const name = escapeHtml(opts.productName);
+  const title = escapeHtml(opts.reviewTitle);
+  const where = opts.wasPublished
+    ? 'It no longer appears on the product page or in its ratings.'
+    : 'It will not be published.';
+  const opening = `As you asked, we withdrew your review of ${opts.productName}, "${opts.reviewTitle}". ${where}`;
+  const openingHtml = `As you asked, we withdrew your review of <strong>${name}</strong>, "${title}". ${where}`;
+  const kept =
+    'We keep a record of it, unpublished, to prevent abuse. It is still your one review of this product, so you cannot post a new one.';
+  const reply = 'If you did not ask for this, reply to this email.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `We withdrew your review of ${opts.productName}.`,
+    heading: `Your review of ${opts.productName} was withdrawn`,
+    ...(guidelines ? { cta: { label: 'Read the review guidelines', url: link(guidelines) } } : {}),
+  });
+  const text = support ? [opening, kept, reply] : [opening, kept];
+  const html = support ? [openingHtml, kept, reply] : [openingHtml, kept];
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'review-withdrawn',
+    subject: `Your review of ${opts.productName} was withdrawn`,
+    render: (link) => houseBody(shared(link), text, html),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
+/**
  * What the reviewer submitted as an update to a published review (AECI-1613), as the
  * submit route holds it after the commit. Feeds both the reviewer's receipt and the
  * operator's alert, so the two can never describe different updates.
@@ -963,11 +1053,18 @@ export function sendReviewUpdateApprovedEmail(
  * An update to a published review was not published (AECI-1613). The
  * `review-rejected` shape: house layout, the moderator's reason, the review
  * guidelines as the CTA. The original review stays published, and the reviewer may
- * add a new update, so the copy says both.
+ * add a new update, so the copy says both. `afterBan` (AECI-1949) drops the
+ * "add a new update" sentence: a banned person can open neither `/account` nor the
+ * update form.
  */
 export function sendReviewUpdateRejectedEmail(
   c: EmailContext,
-  opts: { to: string | undefined; productName: string; reason: string } & SendDedupe,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reason: string;
+    afterBan?: boolean;
+  } & SendDedupe,
 ): Promise<EmailOutcome> {
   const base = siteUrl(c.env);
   const guidelines = base ? `${base}/legal/review-guidelines` : null;
@@ -976,8 +1073,9 @@ export function sendReviewUpdateRejectedEmail(
   const openingHtml = `Thanks for updating your review of <strong>${name}</strong>. We read the update against our review guidelines and did not publish it.`;
   const reasonText = `Moderator note: ${opts.reason}`;
   const reasonHtml = `<em>${escapeHtml(opts.reason)}</em>`;
-  const next =
-    'Your original review is still published, unchanged. You can add a new update from your account page.';
+  const next = opts.afterBan
+    ? 'Your original review is still published, unchanged.'
+    : 'Your original review is still published, unchanged. You can add a new update from your account page.';
   const shared = (link: LinkTagger) => ({
     preheader: `We read your update to your review of ${opts.productName} and did not publish it.`,
     heading: `Your review update for ${opts.productName} was not published`,
@@ -991,6 +1089,51 @@ export function sendReviewUpdateRejectedEmail(
       houseBody(shared(link), [opening, reasonText, next], [openingHtml, reasonHtml, next]),
     dedupeKey: opts.dedupeKey,
     entity: opts.entity,
+  });
+}
+
+/**
+ * A published update to a review was removed (AECI-2331). The `review-removed` shape.
+ * `reviewPublished` says whether the original review is still on the product page:
+ * an update can be removed after its review was, and then the copy must not say the
+ * review is still published.
+ */
+export function sendReviewUpdateRemovedEmail(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reviewTitle: string;
+    reason: string;
+    reviewPublished: boolean;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const guidelines = base ? `${base}/legal/review-guidelines` : null;
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const name = escapeHtml(opts.productName);
+  const title = escapeHtml(opts.reviewTitle);
+  const opening = `We removed your update to your review of ${opts.productName}, "${opts.reviewTitle}", from AEC Integrations. The update no longer appears on the product page.`;
+  const openingHtml = `We removed your update to your review of <strong>${name}</strong>, "${title}", from AEC Integrations. The update no longer appears on the product page.`;
+  const reasonText = `Moderator note: ${opts.reason}`;
+  const reasonHtml = `<em>${escapeHtml(opts.reason)}</em>`;
+  const after: string[] = [];
+  if (opts.reviewPublished) after.push('Your original review is still published, unchanged.');
+  if (support) after.push('If you have a question, reply to this email.');
+  const shared = (link: LinkTagger) => ({
+    preheader: `We removed your update to your review of ${opts.productName}.`,
+    heading: `Your review update for ${opts.productName} was removed`,
+    ...(guidelines ? { cta: { label: 'Read the review guidelines', url: link(guidelines) } } : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'review-update-removed',
+    subject: `Your review update for ${opts.productName} was removed`,
+    render: (link) =>
+      houseBody(shared(link), [opening, reasonText, ...after], [openingHtml, reasonHtml, ...after]),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
   });
 }
 
@@ -1066,13 +1209,15 @@ export function sendVendorReviewPublishedEmail(
  *     was provisioned silently (no GoTrue invite email, see `createAuthUser`), so the
  *     copy tells them it exists and which address to use. A second line (AECI-1437)
  *     says where the portal lives for later visits: the header's account menu
- *     (top left on a phone), or `/vendor` as an inline link. Sign in stays the one button.
+ *     (top right on a phone, inside the menu), or `/vendor` as an inline link. Sign in stays the one button.
  *  2. **What Free includes**, from `STAGE_2_PAID_TIERS_SPEC.md` §13.3.
  *  3. **How Managed works:** licenses on the company's billing account, one per
- *     product, bought later from Billing. It names no price.
+ *     product, put on a product later by an owner seat from Billing (AECI-2435: a
+ *     member seat cannot open Billing). It names no price.
  *
  * It names the vendor (the company the seat belongs to, even when the claim named a
- * product) and has no "attestations" line: authoring attestations is Managed-only.
+ * product). It has no "attestations" line. Confirming data flows is on every plan
+ * since AECI-2038, and the portal's checklist introduces it.
  * Without `PUBLIC_SITE_URL` there is no button, and the sign-in line names the page
  * instead.
  */
@@ -1102,7 +1247,7 @@ export function sendClaimApprovedEmail(
   // (`layout/user-menu.ts`). Without a host the line names the menu only.
   const portal = portalUrl(c.env);
   const findAgain =
-    'Later, open your vendor portal from the account menu at the top right of any page. On a phone, it is in the menu at the top left.';
+    'Later, open your vendor portal from the account menu at the top right of any page. On a phone, it is in the menu at the top right.';
 
   // Block 2: what Free includes (§13.3). Every seat holds these on every plan.
   const free =
@@ -1110,10 +1255,10 @@ export function sendClaimApprovedEmail(
 
   // Block 3: how Managed works. It names no price.
   const managed =
-    "Managed adds more to each product. It is sold as subscriptions on your company's billing account, and each subscription goes on one product. You can subscribe a product later from Billing in your vendor portal.";
+    "Managed adds more to each product. It is sold as subscriptions on your company's billing account, and each subscription goes on one product. An owner seat can put a subscription on a product later, from Billing in the vendor portal.";
 
   const accountStatus =
-    'A vendor account means this company can manage its AEC Integrations profile. It does not verify product quality or integration accuracy, and no plan changes where you rank or appear.';
+    'A vendor account means this company can manage its AEC Integrations profile. It does not verify product quality or integration accuracy, and payment never changes the order in which products are listed or returned in search.';
 
   const shared = (link: LinkTagger) => ({
     preheader: `You can now manage ${name} on AEC Integrations.`,
@@ -1495,6 +1640,25 @@ export function unreadThreadsLine(n: number): string | null {
   return n === 1 ? '1 conversation has new messages' : `${n} conversations have new messages`;
 }
 
+/** The AECI-1942 digest line, "{N} change requests are waiting for your answer": open
+ *  owner-routed field contests on the seat's company. `null` at zero. */
+export function openContestsLine(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1
+    ? '1 change request is waiting for your answer'
+    : `${n} change requests are waiting for your answer`;
+}
+
+/** The AECI-2229 digest line, "{N} data flow reports are waiting for your answer": open
+ *  owner-routed Sync Service data flow reports on the seat's company (§11e.7). `null`
+ *  at zero. */
+export function openPairReportsLine(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1
+    ? '1 data flow report is waiting for your answer'
+    : `${n} data flow reports are waiting for your answer`;
+}
+
 /**
  * The vendor nudge digest (`attestation-digest`, AECI-1204): every due finding for
  * one vendor, to one seat, once a day.
@@ -1512,6 +1676,14 @@ export function unreadThreadsLine(n: number): string | null {
  * - **Unread threads (AECI-1537, §15.8).** `unreadThreads` adds one line counting the
  *   seat's private row threads with a message it has not read. With no findings,
  *   that line is the subject and heading. It never quotes a message.
+ * - **Open change requests (AECI-1942, §11b.8).** `openContests` adds one line
+ *   counting the field contests other vendors filed on integrations the seat's
+ *   company owns, still open and waiting for its answer. With no findings it leads,
+ *   ahead of the thread line, because the 30-day answer window runs against it.
+ * - **Open data flow reports (AECI-2229, §11e.7).** `openPairReports` adds one line
+ *   counting the Sync Service data flow reports routed to the seat's company, still
+ *   open. They sit under their own Messages section, so they get their own line. With
+ *   no findings it leads after the contest line and ahead of the thread line.
  */
 export function sendAttestationDigestEmail(
   c: EmailContext,
@@ -1522,6 +1694,10 @@ export function sendAttestationDigestEmail(
     findings: readonly AttestationDigestFinding[];
     /** Private row threads with a message this seat has not read (§15.8). */
     unreadThreads?: number;
+    /** Open owner-routed field contests waiting for this company (AECI-1942). */
+    openContests?: number;
+    /** Open owner-routed Sync Service data flow reports for this company (AECI-2229). */
+    openPairReports?: number;
     muteToken: string | null;
     dedupeKey: string;
   },
@@ -1530,6 +1706,8 @@ export function sendAttestationDigestEmail(
   const total = opts.findings.length;
   const threads = opts.unreadThreads ?? 0;
   const threadLine = unreadThreadsLine(threads);
+  const contestLine = openContestsLine(opts.openContests ?? 0);
+  const pairReportLine = openPairReportsLine(opts.openPairReports ?? 0);
   const listed = opts.findings.slice(0, DIGEST_LIST_LIMIT);
   const rest = total - listed.length;
   const portal = portalUrl(c.env);
@@ -1543,25 +1721,45 @@ export function sendAttestationDigestEmail(
       : null;
 
   const first = listed[0] ? digestItem(listed[0]) : null;
-  // A digest can carry the thread line alone (§15.8). It then leads with that line.
-  const threadsOnly = total === 0 && threadLine !== null;
-  const subject = threadsOnly
-    ? threadLine
+  // A digest can carry the contest line (AECI-1942), the data flow report line
+  // (AECI-2229) or the thread line (§15.8) with no finding. It then leads with the
+  // first of them it has, in that order: the two carry a 30-day answer window.
+  const leadLine = total === 0 ? (contestLine ?? pairReportLine ?? threadLine) : null;
+  const subject = leadLine
+    ? leadLine
     : total === 1 && first
       ? first.title
       : `${total} integration records for ${company} need a look`;
-  const heading = threadsOnly
-    ? threadLine
+  const heading = leadLine
+    ? leadLine
     : total === 1
       ? 'One integration record needs a look'
       : `${total} integration records need a look`;
-  const lead = threadsOnly
-    ? `The other company on an integration listed for ${company} has written to you. Read and reply in your vendor portal.`
-    : `Here is what we noticed on the integrations listed for ${company}. Each item says what we saw and what you can do about it.`;
+  const lead =
+    leadLine === null
+      ? `Here is what we noticed on the integrations listed for ${company}. Each item says what we saw and what you can do about it.`
+      : leadLine === contestLine
+        ? `Other vendors have asked ${company} to change details of integrations it maintains. Accept or decline each one under Change requests in Messages on your vendor portal.`
+        : leadLine === pairReportLine
+          ? `Other vendors have reported a wrong data flow on integrations ${company} maintains. Accept or decline each one under Data flow reports you received in Messages on your vendor portal.`
+          : `The other company on an integration listed for ${company} has written to you. Read and reply in your vendor portal.`;
+  const contestText =
+    contestLine && leadLine !== contestLine
+      ? `${contestLine}. Answer each one under Change requests in Messages on your vendor portal.`
+      : null;
+  const pairReportText =
+    pairReportLine && leadLine !== pairReportLine
+      ? `${pairReportLine}. Answer each one under Data flow reports you received in Messages on your vendor portal.`
+      : null;
   // The line never quotes a message: an email can be forwarded, and a thread is
   // private to the two companies (§15.3).
   const threadText =
-    threadLine && !threadsOnly ? `${threadLine}. Your vendor portal shows each one.` : null;
+    threadLine && leadLine !== threadLine
+      ? `${threadLine}. Your vendor portal shows each one.`
+      : null;
+  const extraTexts = [contestText, pairReportText, threadText].filter(
+    (t): t is string => t !== null,
+  );
 
   const sections = (link: LinkTagger) =>
     listed.map((f) => {
@@ -1583,7 +1781,7 @@ export function sendAttestationDigestEmail(
 
   // The mute page is an opt-out, so it is never tagged (`link-tag.ts`).
   const shared = (link: LinkTagger) => ({
-    preheader: threadsOnly ? threadLine : first && total === 1 ? first.title : lead,
+    preheader: leadLine ? leadLine : first && total === 1 ? first.title : lead,
     heading,
     sections: sections(link),
     ...(portal ? { cta: { label: 'Open your vendor portal', url: link(portal) } } : {}),
@@ -1604,11 +1802,11 @@ export function sendAttestationDigestEmail(
     render: (link) =>
       houseBody(
         shared(link),
-        [lead, ...(restText ? [restText] : []), ...(threadText ? [threadText] : [])],
+        [lead, ...(restText ? [restText] : []), ...extraTexts],
         [
           escapeHtml(lead),
           ...(restText ? [escapeHtml(restText)] : []),
-          ...(threadText ? [escapeHtml(threadText)] : []),
+          ...extraTexts.map((t) => escapeHtml(t)),
         ],
       ),
     ...(oneClick ? { headers } : {}),
@@ -1743,6 +1941,12 @@ export interface LegalTermsChangeSubject {
   /** The published bullets, plain text. Escaped here. */
   summary: readonly string[];
   closing: LegalTermsChangeClosing;
+  /**
+   * AECI-2234: the document's first version in force (`legalNoticeIsFirstInForce`). There
+   * is no current or earlier version, only a draft that was never in force, so the lead
+   * says it is the first and no line names a current or earlier version. Absent: false.
+   */
+  firstInForce?: boolean;
   /** The row's `expedited_reason`. Only a Vendor Terms or (AECI-1969) policy version
    *  carries one. */
   expeditedReason: LegalExpeditedReason | null;
@@ -1773,15 +1977,26 @@ const LEGAL_EXPEDITED_SENTENCE: Record<LegalExpeditedReason, string> = {
   error: 'This version takes effect in less than 30 days because it corrects an error.',
 };
 
-/** The closing line per case. Each one restates the agreement; none goes past it. */
-function legalClosingLine(closing: LegalTermsChangeClosing, version: string, date: string): string {
+/**
+ * The closing line per case. Each one restates the agreement; none goes past it. For a
+ * first version in force (AECI-2234) the two accept cases drop their earlier-version
+ * sentence: there is no earlier version in force.
+ */
+function legalClosingLine(
+  closing: LegalTermsChangeClosing,
+  version: string,
+  date: string,
+  firstInForce: boolean,
+): string {
   switch (closing) {
     case 'vendor-terms':
       return `If you keep using the portal after ${date}, the new version applies to your company. If you do not agree, give up your claim before that date.`;
     case 'vendor-policy':
       return `The Vendor Terms make this policy part of your company's agreement with us. If you keep using the portal after ${date}, the new version applies to your company. If you do not agree, give up your claim before that date.`;
     case 'vendor-terms-accept':
-      return `This change needs your acceptance. An owner seat at your company will be asked to accept version ${version} in the vendor portal. Until an owner seat accepts, the earlier version applies to your company.`;
+      return firstInForce
+        ? `This change needs your acceptance. An owner seat at your company will be asked to accept version ${version} in the vendor portal.`
+        : `This change needs your acceptance. An owner seat at your company will be asked to accept version ${version} in the vendor portal. Until an owner seat accepts, the earlier version applies to your company.`;
     case 'managed-monthly-accept':
       return `For this change we ask an owner seat at your company to accept version ${version} in the vendor portal.`;
     case 'managed-binds':
@@ -1789,7 +2004,9 @@ function legalClosingLine(closing: LegalTermsChangeClosing, version: string, dat
     case 'reader-terms':
       return `If you keep using the service after ${date}, the new version applies to you.`;
     case 'reader-terms-accept':
-      return `Because this change reduces your rights, it applies to your account only after you accept it. The next time you sign in, we will ask you to tick a box to accept it. Until you do, the earlier version applies. It never applies to a claim that arose before ${date}.`;
+      return firstInForce
+        ? `Because this change reduces your rights, it applies to your account only after you accept it. The next time you sign in, we will ask you to tick a box to accept it. It never applies to a claim that arose before ${date}.`
+        : `Because this change reduces your rights, it applies to your account only after you accept it. The next time you sign in, we will ask you to tick a box to accept it. Until you do, the earlier version applies. It never applies to a claim that arose before ${date}.`;
     case 'reader-privacy':
       return `The new version applies from ${date}.`;
   }
@@ -1808,7 +2025,7 @@ function bulletBlock(items: readonly string[]): { text: string; html: string } {
 
 /**
  * `legal-terms-change` (AECI-1620, counsel Q3): the change notice for a published version
- * of the Vendor Terms or the Managed plan agreement, and since AECI-1969 (ruling 54) of the
+ * of the Vendor Terms or the Managed Plan Agreement, and since AECI-1969 (ruling 54) of the
  * Listing Accuracy Policy or the Review Guidelines, which the Vendor Terms incorporate. Both agreements' "Changes" sections
  * promise four things, so this always carries all four: the version and its effective
  * date, the summary of every material change, the absolute link to that fixed version,
@@ -1821,6 +2038,10 @@ function bulletBlock(items: readonly string[]): { text: string; html: string } {
  * AECI-1637: a `reader-*` closing is the account notice of a Terms of Service or Privacy
  * Policy version, sent and ledgered as `legal-account-change`. It carries the same four
  * things, an account holder's note, and no portal button.
+ *
+ * AECI-2234: `firstInForce` swaps the lead's "Until then the current version applies" for
+ * "It is the first version of the {title} to take effect", and drops the accept closings'
+ * earlier-version sentence.
  */
 export function sendLegalTermsChangeEmail(
   c: EmailContext,
@@ -1839,7 +2060,11 @@ export function sendLegalTermsChangeEmail(
 
   const subject = `Version ${opts.version} of the ${title} takes effect on ${date}`;
   const heading = `A new version of the ${title}`;
-  const lead = `Version ${opts.version} of the AEC Integrations ${title} takes effect on ${date}. Until then the current version applies.`;
+  const firstInForce = opts.firstInForce === true;
+  // AECI-2234: a first version has no current version to apply until then.
+  const lead = firstInForce
+    ? `Version ${opts.version} of the AEC Integrations ${title} takes effect on ${date}. It is the first version of the ${title} to take effect.`
+    : `Version ${opts.version} of the AEC Integrations ${title} takes effect on ${date}. Until then the current version applies.`;
   const changes = 'What changes:';
   const bullets = bulletBlock(opts.summary);
   const pdf = 'A PDF copy is attached so you can save it.';
@@ -1847,7 +2072,7 @@ export function sendLegalTermsChangeEmail(
     legalDocumentMayBeExpedited(opts.document) && opts.expeditedReason
       ? LEGAL_EXPEDITED_SENTENCE[opts.expeditedReason]
       : null;
-  const closing = legalClosingLine(opts.closing, opts.version, date);
+  const closing = legalClosingLine(opts.closing, opts.version, date, firstInForce);
   const askToAccept =
     opts.closing === 'vendor-terms-accept' || opts.closing === 'managed-monthly-accept';
   const reader = isReaderLegalClosing(opts.closing);
@@ -1904,6 +2129,129 @@ export function sendLegalTermsChangeEmail(
   });
 }
 
+// ─── The day the first versions take effect (AECI-1870) ──────────────────────
+
+/** One document of the day-of notice: the first in-force version that took effect. */
+export interface LegalFirstEffectiveDocument {
+  document: LegalPublishableDocument;
+  version: string;
+}
+
+/** What `legal-first-effective` needs for one account. */
+export interface LegalFirstEffectiveSubject {
+  to: string;
+  /** `YYYY-MM-DD`, the day the versions took effect (12:00 UTC). */
+  effectiveDay: string;
+  /** Every document whose first in-force version took effect at that moment. */
+  documents: readonly LegalFirstEffectiveDocument[];
+  /**
+   * The account is an owner seat of a vendor. With the Vendor Terms in `documents`, it
+   * gets the line about the portal's acceptance screen (AECI-1677).
+   */
+  ownerSeat: boolean;
+  dedupeKey: string;
+  entity: LedgerEntity;
+}
+
+/** The order the list names the documents in: the reader documents, then the vendor ones. */
+const LEGAL_FIRST_EFFECTIVE_ORDER: readonly LegalPublishableDocument[] = [
+  'terms',
+  'privacy',
+  'vendor_terms',
+  'managed_plan',
+  'listing_accuracy',
+  'review_guidelines',
+];
+
+/** The closing for an account with nothing to accept (ruling 69, item 3). */
+const LEGAL_FIRST_EFFECTIVE_NOTHING_TO_DO =
+  'There is nothing you need to do. If a later version reduces your rights, we will ask you to accept it the next time you sign in.';
+
+/**
+ * The plain-text and HTML blocks of the day-of notice (ruling 69, the approved copy).
+ * Exported so a spec and the operator's render check read the exact words. Every URL in
+ * the HTML must already be tagged, so `link` is applied here.
+ */
+export function legalFirstEffectiveBlocks(
+  opts: Pick<LegalFirstEffectiveSubject, 'effectiveDay' | 'documents' | 'ownerSeat'>,
+  site: string | null,
+  link: LinkTagger = (url) => url,
+): { text: string[]; html: string[] } {
+  const date = formatLongDay(opts.effectiveDay);
+  const lead = `At 12:00 UTC on ${date}, the first in-force versions of our legal documents took effect. Before today each was published as a draft.`;
+  const ordered = [...opts.documents].sort(
+    (a, b) =>
+      LEGAL_FIRST_EFFECTIVE_ORDER.indexOf(a.document) -
+      LEGAL_FIRST_EFFECTIVE_ORDER.indexOf(b.document),
+  );
+  const lines = ordered.map((d) => {
+    const title = LEGAL_DOCUMENT_TITLES[d.document];
+    const rest = `, version ${d.version}, in force from ${date}.`;
+    const url = site ? link(`${site}/legal/${LEGAL_DOCUMENT_SLUGS[d.document]}`) : null;
+    return {
+      text: url ? `- ${title}${rest} ${url}` : `- ${title}${rest}`,
+      html: `<li style="margin:0 0 6px">${url ? inlineLink(url, title) : escapeHtml(title)}${escapeHtml(rest)}</li>`,
+    };
+  });
+  const list = {
+    text: lines.map((l) => l.text).join('\n'),
+    html: `<ul style="margin:0;padding-left:20px">${lines.map((l) => l.html).join('')}</ul>`,
+  };
+  const askOwner =
+    opts.ownerSeat && opts.documents.some((d) => d.document === 'vendor_terms')
+      ? [
+          'The next time you sign in to the vendor portal, it will ask an owner seat to accept the Vendor Terms. Your listing stays claimed while it waits.',
+          'Apart from that, there is nothing you need to do. If a later version reduces your rights, we will ask you to accept it the next time you sign in.',
+        ]
+      : [LEGAL_FIRST_EFFECTIVE_NOTHING_TO_DO];
+  return {
+    text: [lead, list.text, ...askOwner],
+    html: [escapeHtml(lead), list.html, ...askOwner.map(escapeHtml)],
+  };
+}
+
+/** The subject and heading of the day-of notice (ruling 69). */
+export const LEGAL_FIRST_EFFECTIVE_SUBJECT = 'Our legal documents are now in force';
+
+/**
+ * `legal-first-effective` (AECI-1870, counsel Q60, ruling 28, ruling 69): the short notice
+ * on the day the first in-force versions of the legal documents take effect. One per
+ * account per effective moment, listing every document whose first in-force version took
+ * effect then, each linked to its page. An owner seat gets one more line when the Vendor
+ * Terms are in the list, because the portal's acceptance screen will ask it to accept
+ * them. A service email: no unsubscribe, no marketing mute, no attachment, not pausable.
+ * Replies go to `SUPPORT_EMAIL`. The consumer (`lib/legal-first-effective-notice.ts`)
+ * refuses to call it before the moment or without a site URL.
+ */
+export function sendLegalFirstEffectiveEmail(
+  c: EmailContext,
+  opts: LegalFirstEffectiveSubject,
+): Promise<EmailOutcome> {
+  const site = siteUrl(c.env);
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const date = formatLongDay(opts.effectiveDay);
+  const render = (link: LinkTagger): EmailContent => {
+    const blocks = legalFirstEffectiveBlocks(opts, site, link);
+    return houseBody(
+      {
+        preheader: `Our legal documents took effect on ${date}.`,
+        heading: LEGAL_FIRST_EFFECTIVE_SUBJECT,
+      },
+      blocks.text,
+      blocks.html,
+    );
+  };
+  return sendTransactionalEmail(c, {
+    to: opts.to,
+    template: 'legal-first-effective',
+    subject: LEGAL_FIRST_EFFECTIVE_SUBJECT,
+    render,
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
 // ─── Entitlement term-expiry warnings (§7.2 — AECI-613) ───────────────────────
 // Sent by the daily 11:00 UTC sweep (`lib/entitlement-expiry.ts`). Since AECI-1406
 // (E6.3) the vendor copy is the renewal notice of `VENDOR_SIGNUP_PROCESS.md` §3 step 8,
@@ -1938,10 +2286,10 @@ export interface EntitlementExpirySubject {
   /** Card licenses Stripe will charge for again (AECI-1596). A card license flagged
    *  `cancel_at_term_end` ends on the date, so it does not count. */
   renewingLicenseCount: number;
-  /** A license accepted an older Managed plan agreement version (decision 9). */
+  /** A license accepted an older Managed Plan Agreement version (decision 9). */
   termsChange: boolean;
   /**
-   * The published Managed plan agreement version this renewal binds, when it differs from
+   * The published Managed Plan Agreement version this renewal binds, when it differs from
    * the version the renewing subscriptions carry (AECI-1690, the agreement's "Changes to
    * this agreement"). Absent: no published version binds, and only the `termsChange`
    * line shows.
@@ -2082,7 +2430,7 @@ export function sendEntitlementExpiringEmail(
   const newVersion = opts.newVersion ?? null;
   const terms =
     opts.termsChange && !newVersion
-      ? `A new version of the Managed plan agreement applies from ${date}.`
+      ? `A new version of the Managed Plan Agreement applies from ${date}.`
       : null;
   // AECI-1690, "Changes to this agreement": the notice names the version and its effective
   // date, summarizes every material change, links the archived text of that version, and
@@ -2092,7 +2440,7 @@ export function sendEntitlementExpiringEmail(
       ? `${site}${legalVersionPagePath('managed_plan', newVersion.version)}`
       : null;
   const versionLead = newVersion
-    ? `Version ${newVersion.version} of the Managed plan agreement ${newVersion.inForce ? 'took' : 'takes'} effect on ${formatLongDay(newVersion.effectiveDay)}. It applies to your subscriptions from the renewal on ${date}.`
+    ? `Version ${newVersion.version} of the Managed Plan Agreement ${newVersion.inForce ? 'took' : 'takes'} effect on ${formatLongDay(newVersion.effectiveDay)}. It applies to your subscriptions from the renewal on ${date}.`
     : null;
   const versionPdf = newVersion?.pdfBase64
     ? `A PDF copy of version ${newVersion.version} is attached so you can save it.`
@@ -2588,7 +2936,7 @@ export interface LicenseGrantPendingSubject {
   source: string;
   /** The grant's term end, ISO. */
   endsAt: string;
-  /** The Managed plan agreement version the accept will name. */
+  /** The Managed Plan Agreement version the accept will name. */
   termsVersion: string;
   dedupeKey: string;
 }
@@ -2614,7 +2962,7 @@ function grantPendingContent(
     opts.source === 'invoice'
       ? `${one ? 'It is' : 'They are'} covered by your invoice.`
       : `${one ? 'It is' : 'They are'} complimentary. There is nothing to pay.`;
-  const accept = `${one ? 'It does' : 'They do'} not start until an owner accepts the Managed plan agreement, version ${opts.termsVersion}, on the Billing tab of the vendor portal. Open Billing, read the agreement, tick the box and accept.`;
+  const accept = `${one ? 'It does' : 'They do'} not start until an owner accepts the Managed Plan Agreement, version ${opts.termsVersion}, on the Billing tab of the vendor portal. Open Billing, read the agreement, tick the box and accept.`;
   const lapse = `If nobody accepts by ${date}, the grant ends unused.`;
   const paragraphs = [lead, how, accept, lapse];
   const subject = reminder
@@ -3162,7 +3510,7 @@ export function sendMailingListWelcomeEmail(
   const base = siteUrl(c.env);
   const browseUrl = base ? `${base}/products` : null;
   const intro =
-    'Thanks for signing up. AEC Integrations is an independent directory and review platform for the software used across architecture, engineering, and construction. No vendor marketing, no pay-for-placement.';
+    'Thanks for signing up. AEC Integrations is an independent directory and review platform for the software used across architecture, engineering, and construction. No pay-for-placement.';
   const what =
     'We organize tools by workflow stage and discipline, the way AEC actually works, not by generic software categories. And we keep product quality separate from onboarding experience, so you can judge software on what matters to your projects.';
   const browseLead =
@@ -3437,14 +3785,14 @@ function subjectReasonSuffix(rows: readonly StuckRequestSummary[]): string {
 // The operator "new signup / new feedback" emails for `/api/subscribe` and
 // `/api/feedback`. Recipient is `SUPPORT_EMAIL`. Fired via `ctx.waitUntil` from
 // `routes/landing-forms.ts`, fail-open like every send. Internal ops mail, en-US: the
-// CLAUDE.md i18n rule is for rendered `apps/web` templates.
+// AGENTS.md i18n rule is for rendered `apps/web` templates.
 
 /**
  * Operator alert: a fresh mailing-list signup (`POST /api/subscribe`, on a real
  * insert — not the idempotent already-listed no-op).
  *
- * House layout. The facts ride the layout's `table`, which links any row whose value
- * is a bare URL, so the `Referrer` row is clickable.
+ * House layout. The facts ride the layout's `table`. Every row is `plain` (AECI-2412),
+ * so a visitor-sent `Referrer` URL shows as text, never as a link from our sender.
  *
  * The single Forest CTA is `/admin/audience`, which is this alert's screen equivalent
  * (AECI-586) and the one action it prompts. No `PUBLIC_SITE_URL` means no button.
@@ -3462,13 +3810,14 @@ export function sendLandingSignupNotification(
     referrer: string | null;
   } & SendDedupe,
 ): Promise<EmailOutcome> {
-  const rows: Array<[string, string]> = [
-    ['Email', opts.email],
-    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`],
-    ['Organization', opts.asOrganization ?? '—'],
-    ['Source', opts.utmSource ?? 'direct'],
-    ['Campaign', opts.utmCampaign ?? '—'],
-    ['Referrer', opts.referrer ?? '—'],
+  // AECI-2412: every value here came from the visitor's request, so none renders as a link.
+  const rows: EmailTableRow[] = [
+    ['Email', opts.email, PLAIN],
+    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`, PLAIN],
+    ['Organization', opts.asOrganization ?? '—', PLAIN],
+    ['Source', opts.utmSource ?? 'direct', PLAIN],
+    ['Campaign', opts.utmCampaign ?? '—', PLAIN],
+    ['Referrer', opts.referrer ?? '—', PLAIN],
   ];
   const base = siteUrl(c.env);
   const intro = 'Someone just joined the AEC Integrations mailing list.';
@@ -3767,6 +4116,191 @@ export function sendContestSubmittedNotification(
 }
 
 /**
+ * Operator alert: a vendor filed a Sync Service pair report that AECi decides
+ * (AECI-2042, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e): an existence report, which always
+ * routes to AECi, or a data flow report on an unclaimed pair, or a protest of an owner's
+ * decline. Same template id, inbox and timing as {@link sendContestSubmittedNotification}
+ * (§11b.8): after the batch commits, through `ctx.waitUntil`, never changing the `201`.
+ */
+export function sendPairContestSubmittedNotification(
+  c: EmailContext,
+  opts: {
+    contestId: string;
+    kind: 'existence' | 'data_flow' | 'protest';
+    integrationName: string;
+    /** The data flow's name, on a data flow report or its protest. */
+    flowName: string | null;
+    reason: string;
+    submitterVendorName: string;
+    pairSlugs: readonly [string, string] | null;
+  },
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const host = environmentHost(c.env);
+  const what =
+    opts.kind === 'existence'
+      ? 'says this integration does not exist or is no longer offered'
+      : opts.kind === 'data_flow'
+        ? `says the data flow ${opts.flowName ?? ''} is wrong`.replace('  ', ' ')
+        : `asks AECi to review the owner's answer on the data flow ${opts.flowName ?? ''}`.replace(
+            '  ',
+            ' ',
+          );
+  const subject =
+    opts.kind === 'existence'
+      ? `[AECi] Existence report: ${opts.integrationName}`
+      : opts.kind === 'data_flow'
+        ? `[AECi] Data flow report: ${opts.integrationName}`
+        : `[AECi] Data flow protest: ${opts.integrationName}`;
+  const intro = `${opts.submitterVendorName} ${what}. AECi decides it.`;
+  const introHtml = `${escapeHtml(opts.submitterVendorName)} ${escapeHtml(what)} on <strong>${escapeHtml(opts.integrationName)}</strong>. AECi decides it.`;
+  const rows: Array<[string, string]> = [
+    ['Integration', opts.integrationName],
+    ...(opts.flowName ? ([['Data flow', opts.flowName]] as Array<[string, string]>) : []),
+    ['Submitted by', opts.submitterVendorName],
+    ['Reason given', opts.reason],
+    ['Report id', opts.contestId],
+  ];
+  if (host) rows.push(['Environment', host]);
+  const pair = opts.pairSlugs ? pairUrl(c.env, opts.pairSlugs[0], opts.pairSlugs[1]) : null;
+  const shared = (link: LinkTagger) => ({
+    preheader: intro,
+    heading: subject.replace('[AECi] ', ''),
+    table: pair ? [...rows, ['Pair page', link(pair)] as const] : rows,
+    ...(base
+      ? { cta: { label: 'Open the contest queue', url: link(`${base}/admin/contests`) } }
+      : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: c.env.SUPPORT_EMAIL ?? '',
+    template: 'contest-submitted-alert',
+    subject,
+    render: (link) => houseBody(shared(link), [intro], [introHtml]),
+  });
+}
+
+/**
+ * Operator alert: a Sync Service objected to a vendor's removal of one of its
+ * integrations (AECI-2192, ruling 66 on AECI-2035, `STAGE_2_VENDOR_PORTAL_SPEC.md`
+ * §11e.2b). Same template id, inbox and timing as {@link sendPairContestSubmittedNotification}:
+ * after the batch commits, through `ctx.waitUntil`, never changing the `201`. It names
+ * the removal's fixed reason, the ground, the explanation and the link, so the
+ * operator can test the ground before opening the queue.
+ */
+export function sendVetoObjectionSubmittedNotification(
+  c: EmailContext,
+  opts: {
+    objectionId: string;
+    integrationName: string;
+    objectorVendorName: string;
+    removingVendorName: string;
+    removalReason: string;
+    ground: string;
+    explanation: string;
+    sourceUrl: string | null;
+    pairSlugs: readonly [string, string] | null;
+  },
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const host = environmentHost(c.env);
+  const subject = `[AECi] Objection to a removal: ${opts.integrationName}`;
+  const intro = `${opts.objectorVendorName} objects to ${opts.removingVendorName}'s removal of this integration. AECi decides it, on the ground given only.`;
+  const introHtml = `${escapeHtml(opts.objectorVendorName)} objects to ${escapeHtml(opts.removingVendorName)}'s removal of <strong>${escapeHtml(opts.integrationName)}</strong>. AECi decides it, on the ground given only.`;
+  const rows: Array<[string, string]> = [
+    ['Integration', opts.integrationName],
+    ['Removed by', opts.removingVendorName],
+    ['Reason the vendor gave', opts.removalReason],
+    ['Objection from', opts.objectorVendorName],
+    ['Ground', opts.ground],
+    ['Explanation', opts.explanation],
+    ...(opts.sourceUrl ? ([['Link given', opts.sourceUrl]] as Array<[string, string]>) : []),
+    ['Objection id', opts.objectionId],
+  ];
+  if (host) rows.push(['Environment', host]);
+  const pair = opts.pairSlugs ? pairUrl(c.env, opts.pairSlugs[0], opts.pairSlugs[1]) : null;
+  const shared = (link: LinkTagger) => ({
+    preheader: intro,
+    heading: subject.replace('[AECi] ', ''),
+    table: pair ? [...rows, ['Pair page', link(pair)] as const] : rows,
+    ...(base
+      ? { cta: { label: 'Open the contest queue', url: link(`${base}/admin/contests`) } }
+      : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: c.env.SUPPORT_EMAIL ?? '',
+    template: 'contest-submitted-alert',
+    subject,
+    render: (link) => houseBody(shared(link), [intro], [introHtml]),
+  });
+}
+
+/** Why a move request needs AECi, as the operator reads it (§4.9.4 rows 5 to 7). */
+const MOVE_REQUEST_REASON_TEXT: Record<
+  'company_change' | 'connector_delivered' | 'not_owner',
+  string
+> = {
+  company_change:
+    'The move changes the company on the integration, and that company has confirmed data, filed a request or started a conversation on it',
+  connector_delivered:
+    'A connector that is not a Sync Service delivers this integration, so its owner cannot move it',
+  not_owner: 'The company asking makes one of the products but does not own the integration',
+};
+
+/**
+ * Operator alert: a vendor asked AECi to move an integration to another product
+ * (AECI-2449, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8). Same template id, inbox and timing
+ * as {@link sendContestSubmittedNotification} (§11b.8): after the batch commits, through
+ * `ctx.waitUntil`, never changing the `201`. A request always routes to AECi. The CTA
+ * opens `/admin/requests`, where the move request section decides it (AECI-2452).
+ */
+export function sendMoveRequestSubmittedNotification(
+  c: EmailContext,
+  opts: {
+    requestId: string;
+    integrationName: string;
+    fromProductName: string;
+    toProductName: string;
+    unchangedProductName: string;
+    requesterVendorName: string;
+    reasonCode: keyof typeof MOVE_REQUEST_REASON_TEXT;
+    note: string | null;
+    pairSlugs: readonly [string, string] | null;
+  },
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const host = environmentHost(c.env);
+  const subject = `[AECi] Move request: ${opts.integrationName}`;
+  const intro = `${opts.requesterVendorName} asks AECi to move ${opts.integrationName} from ${opts.fromProductName} to ${opts.toProductName}. AECi decides it.`;
+  const introHtml = `${escapeHtml(opts.requesterVendorName)} asks AECi to move <strong>${escapeHtml(opts.integrationName)}</strong> from ${escapeHtml(opts.fromProductName)} to ${escapeHtml(opts.toProductName)}. AECi decides it.`;
+  const rows: Array<[string, string]> = [
+    ['Integration', opts.integrationName],
+    ['Product to replace', opts.fromProductName],
+    ['New product', opts.toProductName],
+    ['Other product', opts.unchangedProductName],
+    ['Asked by', opts.requesterVendorName],
+    ['Why AECi decides', MOVE_REQUEST_REASON_TEXT[opts.reasonCode]],
+    ['Note', opts.note ?? 'none'],
+    ['Request id', opts.requestId],
+  ];
+  if (host) rows.push(['Environment', host]);
+  const pair = opts.pairSlugs ? pairUrl(c.env, opts.pairSlugs[0], opts.pairSlugs[1]) : null;
+  const shared = (link: LinkTagger) => ({
+    preheader: intro,
+    heading: subject.replace('[AECi] ', ''),
+    table: pair ? [...rows, ['Pair page', link(pair)] as const] : rows,
+    ...(base
+      ? { cta: { label: 'Open the request queue', url: link(`${base}/admin/requests`) } }
+      : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: c.env.SUPPORT_EMAIL ?? '',
+    template: 'contest-submitted-alert',
+    subject,
+    render: (link) => houseBody(shared(link), [intro], [introHtml]),
+  });
+}
+
+/**
  * Tell the support inbox a seat asked AECi to look at a private row thread
  * (AECI-1535, `STAGE_2_ATTESTATIONS_SPEC.md` §15.3). Modelled on
  * {@link sendContestSubmittedNotification}: house layout, `SUPPORT_EMAIL`. Sent once
@@ -3887,6 +4421,9 @@ export interface ContestEmailFacts {
   proposedValue: string | null;
   /** Both endpoint slugs, for the pair-page link, or `null` when unresolved. */
   pairSlugs: readonly [string, string] | null;
+  /** The ledger entity. `integration_field_challenge` when absent; a Sync Service pair
+   *  report's protest passes `sync_service_pair_contest` (AECI-2110). */
+  entityType?: 'integration_field_challenge' | 'sync_service_pair_contest';
 }
 
 /** One seat of the vendor a vendor-facing protest email goes to. */
@@ -3980,7 +4517,147 @@ export function sendContestProtestOpenedEmail(
         [escapeHtml(why), escapeHtml(reply), escapeHtml(PROTEST_IS_ADVICE)],
       ),
     dedupeKey: opts.dedupeKey,
+    entity: { type: opts.entityType ?? 'integration_field_challenge', id: opts.contestId },
+  });
+}
+
+/**
+ * `contest-submitted-owner` (AECI-1942, §11b.8): the owner's seats learn that a vendor
+ * contested a field on their integration, and the date after which their silence
+ * counts as a decline that the submitter can ask AECi to review (30 days,
+ * §11b.12.3).
+ *
+ * Sent from the submit route after its batch commits, inside `waitUntil`, for an
+ * owner-routed contest only. The caller's key is
+ * `contest-submitted-owner:{contestId}:{profileId}`. A contest is submitted once, so
+ * the contest id is the event.
+ */
+export function sendContestSubmittedOwnerEmail(
+  c: EmailContext,
+  opts: ContestEmailFacts &
+    ContestSeatRecipient & {
+      submitterVendorName: string;
+      contestReason: string;
+      answerBy: string;
+      dedupeKey: string;
+    },
+): Promise<EmailOutcome> {
+  const company = opts.vendorName?.trim() || 'your company';
+  const field = contestFieldLabel(opts.field);
+  const by = formatDeadline(opts.answerBy);
+  const messages = vendorMessagesUrl(c.env, opts.vendorSlug);
+  const lead = `${opts.submitterVendorName} asked ${company} to change the "${field}" detail of ${opts.integrationName}. You maintain this integration, so you decide.`;
+  const answer = `Accept or decline it under Change requests in Messages on your vendor portal. If you have not answered by ${by}, ${opts.submitterVendorName} may ask AEC Integrations to review it. Until they do, you can still answer.`;
+  const quiet =
+    'The listing keeps the value on record while the request is open, and does not show that a request exists.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `Answer by ${by}.`,
+    heading: `Change requested on ${opts.integrationName}`,
+    table: [
+      ...contestFactRows(c.env, opts, link),
+      ['Their reason', opts.contestReason, PLAIN] as const,
+      ['Answer by', by] as const,
+    ],
+    ...(messages ? { cta: { label: 'Answer in Messages', url: link(messages) } } : {}),
+    note: `You get this email because you hold a seat for ${company} on AEC Integrations.`,
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to,
+    template: 'contest-submitted-owner',
+    subject: `Answer by ${by}: change requested on ${opts.integrationName}`,
+    render: (link) =>
+      houseBody(
+        shared(link),
+        [lead, answer, quiet],
+        [escapeHtml(lead), escapeHtml(answer), escapeHtml(quiet)],
+      ),
+    dedupeKey: opts.dedupeKey,
     entity: { type: 'integration_field_challenge', id: opts.contestId },
+  });
+}
+
+/** A data flow direction in a pair's A/B frame, in words. `null` names no product. */
+function pairDirectionWords(
+  direction: string | null,
+  productAName: string | null,
+  productBName: string | null,
+): string {
+  const a = productAName?.trim() || 'the first product';
+  const b = productBName?.trim() || 'the second product';
+  if (direction === 'a_to_b') return `From ${a} to ${b}`;
+  if (direction === 'b_to_a') return `From ${b} to ${a}`;
+  if (direction === 'both') return 'Both ways';
+  return 'not on record';
+}
+
+/**
+ * `pair-report-submitted-owner` (AECI-2229, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.7):
+ * the owner's seats learn that an endpoint vendor reported a wrong data flow on a Sync
+ * Service pair they maintain, and the date after which their silence lets the
+ * submitter ask AECi to review it (30 days, `pairProtestWindow`).
+ *
+ * Sent from the submit route after its batch commits, inside `waitUntil`, for an
+ * owner-routed report only. Only a data flow report routes to the owner: an existence
+ * report is always AECi's (§11e.3). The caller's key is
+ * `pair-report-submitted-owner:{reportId}:{profileId}`. A report is submitted once, so
+ * the report id is the event.
+ */
+export function sendPairReportSubmittedOwnerEmail(
+  c: EmailContext,
+  opts: ContestSeatRecipient & {
+    reportId: string;
+    integrationName: string;
+    flowName: string;
+    /** Both in the pair's A/B frame. `proposedDirection` `null`: "should not be listed". */
+    currentDirection: string | null;
+    proposedDirection: string | null;
+    productAName: string | null;
+    productBName: string | null;
+    submitterVendorName: string;
+    reason: string;
+    answerBy: string;
+    pairSlugs: readonly [string, string] | null;
+    dedupeKey: string;
+  },
+): Promise<EmailOutcome> {
+  const company = opts.vendorName?.trim() || 'your company';
+  const by = formatDeadline(opts.answerBy);
+  const messages = vendorMessagesUrl(c.env, opts.vendorSlug);
+  const words = (d: string | null) => pairDirectionWords(d, opts.productAName, opts.productBName);
+  const proposed =
+    opts.proposedDirection === null ? 'It should not be listed' : words(opts.proposedDirection);
+  const lead = `${opts.submitterVendorName} says the ${opts.flowName} data flow on ${opts.integrationName} is wrong. ${company} maintains its data flows, so you decide.`;
+  const answer = `Accept or decline it under Data flow reports you received in Messages on your vendor portal. If you have not answered by ${by}, ${opts.submitterVendorName} may ask AEC Integrations to review it. Until they do, you can still answer.`;
+  const quiet =
+    'The listing keeps the data flow as it is while the report is open, and does not show that a report exists.';
+  const pair = opts.pairSlugs ? pairUrl(c.env, opts.pairSlugs[0], opts.pairSlugs[1]) : null;
+  const shared = (link: LinkTagger) => ({
+    preheader: `Answer by ${by}.`,
+    heading: `Data flow reported on ${opts.integrationName}`,
+    table: [
+      ['Integration', opts.integrationName, PLAIN] as const,
+      ['Data flow', opts.flowName, PLAIN] as const,
+      ['Direction on record', words(opts.currentDirection), PLAIN] as const,
+      ['What they say is right', proposed, PLAIN] as const,
+      ...(pair ? [['Pair page', link(pair)] as const] : []),
+      ['Their reason', opts.reason, PLAIN] as const,
+      ['Answer by', by] as const,
+    ],
+    ...(messages ? { cta: { label: 'Answer in Messages', url: link(messages) } } : {}),
+    note: `You get this email because you hold a seat for ${company} on AEC Integrations.`,
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to,
+    template: 'pair-report-submitted-owner',
+    subject: `Answer by ${by}: data flow report on ${opts.integrationName}`,
+    render: (link) =>
+      houseBody(
+        shared(link),
+        [lead, answer, quiet],
+        [escapeHtml(lead), escapeHtml(answer), escapeHtml(quiet)],
+      ),
+    dedupeKey: opts.dedupeKey,
+    entity: { type: 'sync_service_pair_contest', id: opts.reportId },
   });
 }
 
@@ -4018,7 +4695,7 @@ export function sendContestProtestReplyReminderEmail(
     subject: `Reminder: reply by ${due} on ${opts.integrationName}`,
     render: (link) => houseBody(shared(link), [lead, reply], [escapeHtml(lead), escapeHtml(reply)]),
     dedupeKey: opts.dedupeKey,
-    entity: { type: 'integration_field_challenge', id: opts.contestId },
+    entity: { type: opts.entityType ?? 'integration_field_challenge', id: opts.contestId },
   });
 }
 
@@ -4401,7 +5078,7 @@ export interface StripeReconcileChangeSummary {
   acceptanceBackfilled: boolean;
   /** The run set the empty billing email to the buyer's, as the checkout webhook would. */
   billingEmailBackfilled: boolean;
-  /** The Managed plan agreement version the monthly catch-up bound (AECI-1690). Absent or
+  /** The Managed Plan Agreement version the monthly catch-up bound (AECI-1690). Absent or
    *  `null`: none. */
   termsBound?: string | null;
 }
@@ -4525,6 +5202,81 @@ export function sendCronJobFailedAlert(
   });
 }
 
+/** The paths that grant a vendor seat (AECI-2405, AECI-2428), as the alert names them. */
+const SEAT_GRANT_PATH_LABELS: Record<string, string> = {
+  invite_accept: 'Invite accepted by the account itself',
+  claim_grant: 'Claim approved by an operator',
+  claim_offer: 'Claim approved on submit by a claim offer',
+  admin_provision: 'Seat added by an operator',
+  seat_unban: 'Seat holder unbanned by an operator',
+};
+
+/**
+ * `seat-login-refused-alert` (AECI-2405, `docs/AUTH_AND_RLS.md` §3.2): a vendor seat
+ * was refused because the account has a sign-in we could not confirm. Recipient is
+ * `SUPPORT_EMAIL`; absent, `'skipped'`. Production only (registry `envRule`).
+ *
+ * It names the vendor, the path, the target user id and the runbook section. It never
+ * names an email address: the operator reads the address from the invite or the claim,
+ * and the runbook says to reply only there.
+ */
+export function sendSeatLoginRefusedAlert(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    vendorId: string;
+    vendorName: string | null;
+    path: string;
+    reason: string;
+    targetUserId: string;
+    identityCount: number;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const vendor = opts.vendorName ?? opts.vendorId;
+  const facts: EmailTableRow[] = [
+    ['Vendor', vendor, { plain: true }],
+    ['Vendor id', opts.vendorId],
+    ['Path', SEAT_GRANT_PATH_LABELS[opts.path] ?? opts.path],
+    ['Target user id', opts.targetUserId],
+    [
+      'Reason',
+      opts.reason === 'unconfirmed_account'
+        ? 'The account has never confirmed its email address'
+        : `${opts.identityCount} sign-in method(s) we could not confirm`,
+    ],
+    ['Environment', tierLabel(c.env)],
+    [
+      'Runbook',
+      'docs/runbooks/account-requests.md, "A seat was refused for a sign-in we could not confirm"',
+    ],
+  ];
+  const intro =
+    `A vendor seat at ${vendor} was not granted. The account has a sign-in method we could not confirm, so it may belong to someone other than the address owner. ` +
+    'Nothing was changed. Follow the runbook before you retry the grant. It sends this once per day for each account.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `Seat refused at ${vendor}: a sign-in we could not confirm.`,
+    heading: 'A vendor seat was refused',
+    table: facts,
+    ...(base
+      ? {
+          cta: {
+            label: 'Open the vendor',
+            url: link(`${base}/admin/vendors/${encodeURIComponent(opts.vendorId)}`),
+          },
+        }
+      : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'seat-login-refused-alert',
+    subject: `[AECi] Vendor seat refused: a sign-in we could not confirm`,
+    render: (link) => houseBody(shared(link), [intro], [escapeHtml(intro)]),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+  });
+}
+
 /**
  * `litigation-hold-reminder` (AECI-1638, `ADMIN_PANEL_SPEC.md` §5.22b): a litigation hold
  * has been open more than 90 days. Sent by the daily legal retention job to
@@ -4583,9 +5335,9 @@ export function sendLitigationHoldReminder(
 /**
  * Operator alert: a feedback submission (`POST /api/feedback`).
  *
- * House layout, like its sibling `landing-signup`. The facts ride the layout's `table`, so
- * a bare-URL `Referrer` row links. A `Tools/software` answer that merely mentions a URL
- * stays plain text, because the layout links a value only when the whole value is a URL.
+ * House layout, like its sibling `landing-signup`. The facts ride the layout's `table`.
+ * The visitor-sent rows are `plain` (AECI-2412): a `Referrer` URL or a URL typed as an
+ * answer shows as text, never as a link from our sender.
  *
  * The single Forest CTA is `/admin/audience`, whose Feedback inbox is this alert's screen
  * equivalent (AECI-586). No `PUBLIC_SITE_URL` means no button.
@@ -4603,13 +5355,15 @@ export function sendLandingFeedbackNotification(
     referrer: string | null;
   },
 ): Promise<EmailOutcome> {
-  const rows: Array<[string, string]> = [
-    ['From', opts.email ?? '(anonymous)'],
-    ['Features requested', opts.features ?? '(none)'],
-    ['Tools/software', opts.tools ?? '(none)'],
+  // AECI-2412: the visitor typed or sent every value but `Subscribed`, so none of
+  // them renders as a link.
+  const rows: EmailTableRow[] = [
+    ['From', opts.email ?? '(anonymous)', PLAIN],
+    ['Features requested', opts.features ?? '(none)', PLAIN],
+    ['Tools/software', opts.tools ?? '(none)', PLAIN],
     ['Subscribed', opts.subscribed ? 'yes' : 'no'],
-    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`],
-    ['Referrer', opts.referrer ?? '—'],
+    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`, PLAIN],
+    ['Referrer', opts.referrer ?? '—', PLAIN],
   ];
   const base = siteUrl(c.env);
   const intro = 'Someone just submitted feedback on AEC Integrations.';
@@ -5225,6 +5979,108 @@ export function sendProductRequestDecidedEmail(
   });
 }
 
+/**
+ * What AECi tells the person who sent a correction (AECI-1948). `note` is the
+ * operator's text: the optional note on a resolve, the reason on a reject. It is
+ * written for the sender and is never an internal note.
+ *
+ * Built so AECI-1195's reply box can reuse it: that issue adds a `reply` variant here
+ * and its own registry id, chosen at the `template:` below, and keeps the rest.
+ */
+export type CorrectionReply =
+  | { kind: 'resolved'; note: string | null }
+  | { kind: 'rejected'; note: string | null };
+
+export interface CorrectionReplyEmail {
+  /** The address typed on the correction form (`vendor_requests.submitter_email`). */
+  to: string;
+  requestId: string;
+  /** The listing the correction was about, with its public path (`/products/{slug}`).
+   *  `null` when the row is gone: the email then names no listing and has no button. */
+  listing: { name: string; path: string } | null;
+  /** When the correction was sent (`vendor_requests.created_at`). */
+  sentAt: string;
+  reply: CorrectionReply;
+  /** `correction-decided:{requestId}`. The caller owns it. */
+  dedupeKey: string;
+}
+
+/**
+ * `correction-decided` (AECI-1948, `ADMIN_PANEL_SPEC.md` §5.17b): tells the person who
+ * sent a correction what AECi decided, with the operator's note when one was written.
+ *
+ *   - `resolved`: "We reviewed your correction to {listing}, sent on {date}, and
+ *     closed it." and "Our note: …" when there is one.
+ *   - `rejected`: "… and did not change the listing." and "Our reason: …" when there
+ *     is one.
+ *
+ * Reply-to is `SUPPORT_EMAIL`, so an answer reaches the support inbox, and only then
+ * does the email invite one. CTA "View the listing" when `PUBLIC_SITE_URL` is set and
+ * the listing still exists. The listing name and the note are escaped.
+ */
+export function sendCorrectionReplyEmail(
+  c: EmailContext,
+  opts: CorrectionReplyEmail,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const { reply, listing } = opts;
+  const sentOn = new Date(opts.sentAt).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+  const what = listing ? `your correction to ${listing.name}` : 'the correction you sent us';
+  const whatHtml = listing
+    ? `your correction to <strong>${escapeHtml(listing.name)}</strong>`
+    : 'the correction you sent us';
+  const outcome = reply.kind === 'resolved' ? 'and closed it.' : 'and did not change the listing.';
+  const lead = `We reviewed ${what}, sent on ${sentOn}, ${outcome}`;
+  const leadHtml = `We reviewed ${whatHtml}, sent on ${sentOn}, ${outcome}`;
+  const label = reply.kind === 'resolved' ? 'Our note' : 'Our reason';
+  const text = [lead];
+  const html = [leadHtml];
+  if (reply.note) {
+    text.push(`${label}: ${reply.note}`);
+    html.push(`${label}: <em>${escapeHtml(reply.note)}</em>`);
+  }
+  if (support) {
+    const ask =
+      reply.kind === 'resolved'
+        ? 'If you have a question, reply to this email.'
+        : 'If you have a public source we have not seen, reply to this email.';
+    text.push(ask);
+    html.push(ask);
+  }
+  const name = listing ? subjectSafe(listing.name) : null;
+  const subject =
+    reply.kind === 'resolved'
+      ? name
+        ? `We reviewed your correction to ${name}`
+        : 'We reviewed your correction'
+      : name
+        ? `We did not change ${name} on AEC Integrations`
+        : 'We did not make your correction on AEC Integrations';
+  const heading =
+    reply.kind === 'resolved' ? 'We reviewed your correction' : 'We did not make your correction';
+  const url = base && listing ? `${base}${listing.path}` : null;
+  const shared = (link: LinkTagger) => ({
+    preheader: lead,
+    heading,
+    ...(url ? { cta: { label: 'View the listing', url: link(url) } } : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to,
+    template: 'correction-decided',
+    subject,
+    render: (link) => houseBody(shared(link), text, html),
+    dedupeKey: opts.dedupeKey,
+    entity: { type: 'vendor_request', id: opts.requestId },
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
 // ─── Low-level transport ───────────────────────────────────────────────────────────
 // Used by the two cron digests (`scheduled.ts`). Dependency-free with an injectable
 // fetch/logger. It holds no ExecutionContext, so it emits no metric itself: each digest
@@ -5618,14 +6474,15 @@ function seatInviteUrl(env: Env, token: string): string | null {
 }
 
 /**
- * The canonical product-pair page for two endpoint slugs
+ * The product-pair page for two endpoint slugs, in its default orientation
  * (`/products/{context}/integrations/{other}`, Stage 1.5 §7.1 / AECI-297), or
  * `null` when `PUBLIC_SITE_URL` is unset.
  *
  * `orderedPairSlugs` is the shared alphabetical primitive the pair route, the
  * `pair:{min}__{max}` cache tag and the IndexNow submitter all resolve through —
- * so a notification link lands on the same URL those already canonicalised to,
- * rather than on the orientation that happens to be stored on the row.
+ * so a notification link lands on one stable URL, rather than on the
+ * orientation that happens to be stored on the row. Both orientations are
+ * indexable since AECI-340; the default one is the link target.
  */
 function pairUrl(env: Env, slugA: string, slugB: string): string | null {
   const base = siteUrl(env);

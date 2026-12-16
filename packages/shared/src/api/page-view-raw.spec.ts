@@ -11,6 +11,16 @@ import {
 import { PAGE_VIEW_IP_HEADERS, PAGE_VIEW_RAW_HEADERS } from './page-views';
 
 describe('stripSecretQueryParams', () => {
+  it('strips a token inside a return or next path (AECI-2428)', () => {
+    const out = stripSecretQueryParams(
+      'https://example.com/auth/login?return=%2Fclaims%2Foffer%3Ftoken%3Dsecret%26x%3D1&next=%2Fa',
+    );
+    const url = new URL(out!);
+    expect(url.searchParams.get('return')).toBe('/claims/offer?x=1');
+    expect(url.searchParams.get('next')).toBe('/a');
+    expect(out).not.toContain('secret');
+  });
+
   it('removes every named secret parameter and keeps the rest', () => {
     const out = stripSecretQueryParams(
       'https://www.aecintegrations.com/auth/callback?code=abc&state=xyz&utm_source=g&token=t&access_token=a&refresh_token=r&key=k&api_key=k2&session=s',

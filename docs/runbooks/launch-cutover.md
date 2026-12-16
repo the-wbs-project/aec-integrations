@@ -1,5 +1,16 @@
 # Launch (DNS) Cutover Runbook — Stage 1 Go-Live
 
+> **Historical. Do not run this again as written (AECI-2368, 2026-12-03).** This is the record of
+> the one-time 2026-07 go-live. Its hosts, accounts and secrets have changed since. Two of its
+> steps are still live procedures, and they now have their own sections in
+> [`hosts-and-keys.md`](./hosts-and-keys.md):
+>
+> - Adding a hostname to the WAF rules (step 5 of §3 below): "Add or remove a hostname in the WAF rules".
+> - Rotating `INDEXNOW_KEY` (§2a below): "Rotate `INDEXNOW_KEY`".
+>
+> The §5 launch signals are checked every week by `.github/workflows/launch-checks.yml`
+> (`docs/POST_LAUNCH_MONITORING.md` §2).
+
 **Owner:** Chris · **Spec:** `STAGE_1_SPEC.md` §11.2 · **Executes:** Phase 7.13 / [AECI-247](https://linear.app/aec-integrations/issue/AECI-247) · **Gate:** Phase 7.12 / [AECI-246](https://linear.app/aec-integrations/issue/AECI-246) (this must be signed off first)
 **Companion docs:** `docs/environments.md` (tiers, promotion, DNS), `docs/email.md` (Resend + Supabase SMTP), `docs/waf-rate-limits.md`, `docs/PHASE_7_COMPLETION.md` (launch-readiness verdict + punts F1–F4).
 
@@ -18,7 +29,7 @@
 Do **not** start the cutover until every box below is checked. These are the AECI-246 punts (F1–F4) plus the standing deploy gates.
 
 - [ ] **AECI-246 launch-readiness gate signed off** (`docs/PHASE_7_COMPLETION.md` §7).
-- [ ] **F1 — Legal counsel review complete.** All four legal pages (`apps/web/src/content/legal/*.md`) have `effective_date` + `counsel_approved_by` + `counsel_approved_on` set and the draft disclaimer removed ("Draft, pending legal review" on three pages, "Pending Legal Review" on the Privacy Policy) (§27 change workflow). Terms / Privacy / Review Guidelines / Listing Accuracy live and correct.
+- [ ] **F1 — Legal documents ready for their first effective date.** No attorney sign-off is needed: Chris and Bill waived it for all six documents on December 9, 2026 (ruling 95, AECI-2461), to be revisited once the product has revenue. All six documents take their first effective date on one day (ruling 74). Before that day, three gates remain. First, AECI-2431: every Managed Plan Agreement version needs acceptance at publish. It is merged (December 8, 2026) and must be in the production release. Second, the first in-force Vendor Terms (legal README item 14.13) lands in the version that takes the first effective date. Third, production card checkout stays off until the effective date: `STRIPE_CHECKOUT_ENABLED` stays `"false"` on production (`docs/environments.md`). On the day, each page in `apps/web/src/content/legal/*.md` gets its `effective_date` set and its draft notice removed (§27 change workflow). Five pages read "Draft. This document is a draft and is not yet in force." The Privacy Policy has no notice (AECI-2461), so it needs only `effective_date` set and its Change history line updated. Terms / Privacy / Review Guidelines / Listing Accuracy / Vendor Terms / Managed Plan Agreement live and correct.
 - [ ] **F3 — Deployed-staging full-surface acceptance passed** (home / search / detail / auth / reviews / requests / admin, with real auth): axe AA + Lighthouse + console-clean + the review-submission / claim-correction / admin-moderation flows.
 - ~~**F4 — BrowserStack full real-device sweep + a11y audit passed**~~ Dropped. The BrowserStack lane was removed on 2026-10-10 (AECI-1269) and ADR 0012 is superseded.
 - [ ] **Production data is present + correct** in `aeci-app-production` D1 (catalog promoted; reviews seeded/real). `demo`→`prod` promote order per `environments.md` already run.
@@ -38,7 +49,7 @@ These are unset pre-launch by design — the integrations fail-open/no-op until 
 | Transactional email (7.5) | `RESEND_API_KEY` (single shared, un-suffixed), `EMAIL_FROM` | Supabase → Resend custom SMTP configured (`docs/email.md`); required for the waitlist broadcast + review/account emails. |
 | Product analytics (7.4) | `POSTHOG_KEY` (+ `POSTHOG_HOST`) | Client-only; CSP `connect-src` already allows PostHog (AECI-89). |
 | Data-quality digest (7.6) | `DATA_QUALITY_EMAIL_FROM`, `SUPPORT_EMAIL` | `SUPPORT_EMAIL` is `support@aecintegrations.com` on every tier (it was `DATA_QUALITY_EMAIL_TO` before AECI-1220). The digest sends from production only; cron already scheduled on prod. |
-| WAF → Datadog (7.7) | `CF_ANALYTICS_API_TOKEN` | Zone Analytics: Read (AECI-262) — for `aeci.waf.ratelimit.blocked`. |
+| WAF → Datadog (7.7) | `CF_ANALYTICS_API_TOKEN` | Zone Analytics: Read (AECI-262) — for `aeci.waf.ratelimit.blocked`. Plus Account Analytics: Read (AECI-2264) — for the weekly D1 query-cost report. |
 | Toxicity (Phase 5/6 dep) | `ANTHROPIC_API_KEY_PRODUCTION` | AECI-258; fail-open null until set. |
 | Search (prod) | `ALGOLIA_APP_ID`, `ALGOLIA_ADMIN_KEY_PRODUCTION` | **Fail-closed** on prod promote — must be set. |
 | Form→Linear pipeline (6.4/6.5) | `LINEAR_API_KEY`, `LINEAR_WEBHOOK_SIGNING_SECRET` | AECI-851. Both un-suffixed, pushed to the prod **API** Worker by `promote-to-prod.yml`, **production only** (a non-prod key files fixture claims as real issues in the shared board). `LINEAR_API_KEY` is **fail-closed** on the prod promote — its absent-key path emits no metric and no log, so a vendor claim routes to nobody and only the 60-minute reconciliation-sweep email notices. The webhook secret is warn-and-skip; without it the Linear→site status sync stops (every delivery 401s). **This row was missing from the original checklist, which is why production launched without either.** |
@@ -80,44 +91,8 @@ These are unset pre-launch by design — the integrations fail-open/no-op until 
 
 ### 2a. Rotating `INDEXNOW_KEY` (AECI-826)
 
-Rotation is a normal operation, not a repair. IndexNow supports it by design — the engine
-verifies ownership by fetching `<key>.txt` from our host at submission time, so a new key
-becomes valid the moment the SSR Worker starts serving the new file.
-
-**Rotate when you need a key value you can actually read back.** That is the situation
-AECI-826 left us in: the 2026-07 key was provisioned correctly and its value was never
-recorded, and no store returns it. It is also the only way to test the key *at all* — a
-rate-limited submission returns HTTP 429 **before** IndexNow fetches `<key>.txt`, so a wrong
-key and a throttle are indistinguishable from our side.
-
-```
-openssl rand -hex 16
-gh secret set INDEXNOW_KEY_PRODUCTION
-gh workflow run promote-to-prod.yml
-```
-
-Then approve the run's `deploy-prod-workers` job in the Actions UI. It waits for Chris (AECI-1239).
-
-Then verify the file-serving half by hand — this is the check the key's unreadability used
-to make impossible:
-
-```
-curl -sI https://www.aecintegrations.com/<newkey>.txt
-```
-
-- [ ] Value recorded in the password manager **at the moment of generation**.
-- [ ] `promote-to-prod` run pushed it to **both** prod Workers (`aeci-api-production`,
-      `aeci-web-production`) — they must match, and they do only because both push steps read
-      the same `${{ secrets.INDEXNOW_KEY_PRODUCTION }}` in the same run.
-- [ ] `<key>.txt` returns `200` on `www.aecintegrations.com`.
-- [ ] `aeci.indexnow.submit{source:runner,outcome:ok}` goes non-zero after the next promote
-      and the next 00:20 UTC `indexnow-send` run (`source:cron` before AECI-1476).
-      **Nothing before this line proves the channel works.**
-
-**In-flight submissions are unaffected.** URLs live in the `indexnow_queue` D1 table until the
-daily send (00:20 UTC from a GitHub Actions runner since AECI-1476) takes them, and the batch route reads
-the key from the API Worker at that moment and hands it to the runner — so a rotation between a promote
-and the send simply sends under the new key. The runner holds no copy of the key.
+**Moved (AECI-2368).** The procedure is [`hosts-and-keys.md`](./hosts-and-keys.md) "Rotate
+`INDEXNOW_KEY`". This heading stays because other docs cite it.
 
 ---
 
@@ -127,9 +102,9 @@ Run top to bottom. Steps 1–3 are config on the prod Worker; step 4 is the DNS 
 
 1. [ ] **Indexing is ON in config.** The production web Worker ships `ALLOW_INDEXING="true"` (AECI-247/277) — removes `x-robots-tag: noindex`, lets the SEO header set + sitemap go crawlable. Nothing to flip by hand; it takes effect on the deploy below. (Provision the launch-only `INDEXNOW_KEY` secret FIRST per §2 — pinging for a still-noindex site is the bug the secret's absence guards against. The Google Indexing secrets that used to sit here were removed in AECI-747.)
 2. [ ] **API points at `www.` in config.** The API Worker ships `PUBLIC_SITE_URL=https://www.aecintegrations.com` (canonical host is `www.` per the ADR 0011 amendment 2026-07-05) so promote-time IndexNow pings + canonical/OG absolute URLs use `www.`. Takes effect on the deploy below.
-3. [ ] **Merge the cutover PR, then run `promote-to-prod`** with the standard `COMMIT_SHA`/`DEPLOYED_AT` vars (CLAUDE.md version-reporting rule). This deploy applies steps 1–2 **and** reconciles the apex + `www` custom domains onto `aeci-web-production` — **it is the DNS flip** (see step 4). Before it, **verify on the tier's existing served host** — at the time of the cutover this was the internal `prod.aecintegrations.com`, which was unaffected by the apex move; that host has since been retired (AECI-807), so a future re-run of this step has no pre-flip hostname to use and must verify on demo instead: home, search, a detail page, `/legal/*`, `/about`, `/contact` all render; dual version gate green; `robots`/canonical now indexable.
+3. [ ] **Merge the cutover PR, then run `promote-to-prod`** with the standard `COMMIT_SHA`/`DEPLOYED_AT` vars (AGENTS.md version-reporting rule). This deploy applies steps 1–2 **and** reconciles the apex + `www` custom domains onto `aeci-web-production` — **it is the DNS flip** (see step 4). Before it, **verify on the tier's existing served host** — at the time of the cutover this was the internal `prod.aecintegrations.com`, which was unaffected by the apex move; that host has since been retired (AECI-807), so a future re-run of this step has no pre-flip hostname to use and must verify on demo instead: home, search, a detail page, `/legal/*`, `/about`, `/contact` all render; dual version gate green; `robots`/canonical now indexable.
 4. [ ] **The apex + www move onto the app** as a side effect of step 3's deploy: `custom_domain: true` on the apex + `www` routes reassigns both hostnames off the (now retired) landing Worker onto `aeci-web-production`. The SSR Worker 301s the bare apex→`www` so the canonical host is `www.` (ADR 0011 amendment 2026-07-05). **After the flip deploys, purge the Cloudflare edge cache** so no stale `www`→apex 301 (≤24h `s-maxage`) lingers and loops against the new direction. (The `LANDING_CF_HEADERS` geo continuity was handled in AECI-275; the app home renders the closing-CTA capture + real OG card per AECI-277 parity.) If you must stage it separately from the code deploy, reassign the custom domains via the Cloudflare dashboard per `environments.md`.
-5. [ ] **Extend the WAF host set to the new production host.** The rate-limit and scraper rules on the `aecintegrations.com` zone are **host-scoped** (`docs/waf-rate-limits.md` → Scope) and **DNS does not carry them** — a hostname that starts serving the app is unprotected until its name is added to all three expressions. Run `scripts/ops/2026-09-waf-host-scope/` (snapshot → dry run → `--apply` → `verify.mjs`) and expect `403` scraper / `200` browser on every app host. **This step is the one the 2026-07 cutover omitted** (AECI-659): production ran with no rate limiting and no scraper block for months, and the §5 check below could not have caught it — `aeci.waf.ratelimit.blocked` reads ~0 for "no rules" exactly as it does for "no attacks". Do this before the broadcast, not after.
+5. [ ] **Extend the WAF host set to the new production host.** The rate-limit and scraper rules on the `aecintegrations.com` zone are **host-scoped** (`docs/waf-rate-limits.md` → Scope) and **DNS does not carry them** — a hostname that starts serving the app is unprotected until its name is added to all three expressions. The 2026-07 run used `scripts/ops/2026-09-waf-host-scope/`. That directory is now a record of one migration and will abort if re-run. A future host change follows [`hosts-and-keys.md`](./hosts-and-keys.md) "Add or remove a hostname in the WAF rules". **This step is the one the 2026-07 cutover omitted** (AECI-659): production ran with no rate limiting and no scraper block for months, and the §5 check below could not have caught it — `aeci.waf.ratelimit.blocked` reads ~0 for "no rules" exactly as it does for "no attacks". Do this before the broadcast, not after.
 6. [ ] **Send the waitlist broadcast** (§4) — one-time Resend broadcast to the entire `mailing_list` with the `?ref=waitlist&token=…` link that lights the welcome banner (AECI-243).
 
 ---
@@ -179,7 +154,7 @@ Unsubscribe: {{unsubscribe_url}}
 ## 5. Post-cutover verification
 
 - [ ] **The app serves the public home** — `https://www.aecintegrations.com` returns the Angular SSR home (not the coming-soon page), and `https://aecintegrations.com` 301s to it (canonical host is `www.`).
-- [ ] **Dual version gate** — `/api/version` and `/_version` both report the target SHA (stale-SSR guard, CLAUDE.md).
+- [ ] **Dual version gate** — `/api/version` and `/_version` both report the target SHA (stale-SSR guard, AGENTS.md).
 - [ ] **Indexable** — `curl -sI https://www.aecintegrations.com/` (the served host) shows no `x-robots-tag: noindex`; `/robots.txt` + `/sitemap.xml` are present and reference `www.`; canonical/OG are absolute `www.` URLs (the apex 301s to `www.`, verified above).
 - [ ] **IndexNow fired** — a promote (or the first crawl-worthy write) buffers URLs into `indexnow_queue`, and the next daily send (00:20 UTC from the `indexnow-send` GitHub Actions run since AECI-1476; 00:05 from the cron before) records `aeci.indexnow.submit{source:runner,outcome:ok}`; the `<key>.txt` file resolves at the root. **Wait for the next 00:20 UTC run before reading it** — since AECI-826 the promote itself makes no submission. **Absence of that metric does not mean the key is missing** (AECI-801): the drain emits nothing when `INDEXNOW_KEY`/`PUBLIC_SITE_URL` are absent and nothing when the buffer is empty, plus the metrics transport itself can be silent. Read it beside `aeci.indexnow.drain`, which is emitted on **every** run and so distinguishes "quiet" from "dead". Check the secret at the store per §2; use this metric only to confirm a submission that did happen was accepted, and see §2a if you need to prove the key value itself.
 - [ ] **Analytics + email** — a PostHog pageview lands with `locale`/`theme` dims; a test transactional email sends via Resend; the 04:00 UTC data-quality digest arrives next cycle.

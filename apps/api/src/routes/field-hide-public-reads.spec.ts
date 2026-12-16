@@ -2,7 +2,7 @@
  * A hidden value renders on no public read (AECI-1238 section B, §11d.7). The write is
  * `admin-field-hides.spec.ts`; this file is every read that could publish the value:
  * the vendor detail and list, the product detail with its vendor facts, captions and
- * endpoint rows, the pair page, the integrations list and legacy detail, and every
+ * endpoint rows, the pair page, the legacy integration detail, and every
  * Algolia record type. The mask is `lib/field-hide-mask.ts`.
  *
  * The seed puts the same value on a sibling record with no hide, so a mask that blanks
@@ -25,11 +25,7 @@ import {
 import { indexEntity } from '../lib/algolia-sync';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
-import {
-  createIntegrationDetailHandler,
-  createIntegrationsListHandler,
-  createProductPairHandler,
-} from './integrations';
+import { createIntegrationDetailHandler, createProductPairHandler } from './integrations';
 import { createProductDetailHandler } from './products';
 import { createVendorDetailHandler, createVendorsListHandler } from './vendors';
 
@@ -246,6 +242,33 @@ describe('a hidden value renders on no public read (AECI-1238 §11d.7)', () => {
     expect(partner.body.vendor_facts.company_size).toBe('51-200');
   });
 
+  // AECI-2198: the description group holds two fields. Its caption goes only once every
+  // member with a value is hidden.
+  it('keeps the description group caption while the summary is still visible', async () => {
+    await t.db
+      .update(products)
+      .set({ summary: 'One line for site teams.' })
+      .where(eq(products.id, P_HELD));
+    const { body } = await productDetail('held-tool');
+    expect(body.description).toBeNull();
+    expect(body.summary).toBe('One line for site teams.');
+    expect(body.under_review).toEqual(['description']);
+    expect(body.captions.description).toMatchObject({ form: 'updated', date: EDITED_AT });
+  });
+
+  it('masks a hidden summary, names it, and drops the caption when both are hidden', async () => {
+    await t.db
+      .update(products)
+      .set({ summary: 'One line for site teams.' })
+      .where(eq(products.id, P_HELD));
+    await t.db.insert(fieldHides).values(hide(49, 'product', P_HELD, 'summary'));
+    const { body } = await productDetail('held-tool');
+    expect(body.summary).toBeNull();
+    expect(body.description).toBeNull();
+    expect(body.under_review).toEqual(['description', 'summary']);
+    expect(body.captions.description).toBeNull();
+  });
+
   it('the product page masks its endpoint rows by row id', async () => {
     const { body } = await productDetail('partner-tool');
     const rows = [...body.integrations_as_source, ...body.integrations_as_target];
@@ -272,17 +295,69 @@ describe('a hidden value renders on no public read (AECI-1238 §11d.7)', () => {
     expect(pair.under_review).toEqual(['description']);
   });
 
-  it('the integrations list and the legacy detail mask the row', async () => {
-    const list = await get(
-      '/api/integrations',
-      '/api/integrations',
-      createIntegrationsListHandler(t.factory),
-    );
-    const row = list.body.data.find((r: JsonBody) => r.id === I_HELD);
-    expect(row.mechanism_name).toBeNull();
-    expect(list.body.data.find((r: JsonBody) => r.id === PAIR).mechanism_name).toBe(
-      'Bridge recipe',
-    );
+  it('the pair page masks each subject link a hide names, from either side (AECI-1822)', async () => {
+    for (const [id, slug] of [
+      [P_HELD, 'held'],
+      [P_PARTNER, 'partner'],
+    ] as const) {
+      await t.db
+        .update(products)
+        .set({
+          toolIntegrationsUrl: `https://${slug}.example/marketplace`,
+          apiDocsUrl: `https://${slug}.example/api`,
+        })
+        .where(eq(products.id, id));
+    }
+    const both = async () => {
+      const forward = await pairPage();
+      const mirror = await get(
+        '/api/products/:slug/integrations/:otherSlug',
+        '/api/products/partner-tool/integrations/held-tool',
+        createProductPairHandler(t.factory),
+      );
+      expect(forward.status).toBe(200);
+      expect(mirror.status).toBe(200);
+      return {
+        held: [forward.body.context_product, mirror.body.other_product],
+        partner: [forward.body.other_product, mirror.body.context_product],
+      };
+    };
+    // One hide per side: each masks its own link and leaves the sibling field and the
+    // other side alone.
+    await t.db
+      .insert(fieldHides)
+      .values([
+        hide(60, 'product', P_HELD, 'tool_integrations_url'),
+        hide(61, 'product', P_PARTNER, 'api_docs_url'),
+      ]);
+    const one = await both();
+    for (const subject of one.held) {
+      expect(subject.tool_integrations_url).toBeNull();
+      expect(subject.api_docs_url).toBe('https://held.example/api');
+      // AECI-1827: the empty pair page shows "Under review" in the link's slot. The
+      // product's other hide (its description) is named too, as on the product page.
+      expect(subject.under_review).toEqual(['description', 'tool_integrations_url']);
+    }
+    for (const subject of one.partner) {
+      expect(subject.api_docs_url).toBeNull();
+      expect(subject.tool_integrations_url).toBe('https://partner.example/marketplace');
+      expect(subject.under_review).toEqual(['api_docs_url']);
+    }
+    // Both links hidden on both sides.
+    await t.db
+      .insert(fieldHides)
+      .values([
+        hide(62, 'product', P_HELD, 'api_docs_url'),
+        hide(63, 'product', P_PARTNER, 'tool_integrations_url'),
+      ]);
+    const all = await both();
+    for (const subject of [...all.held, ...all.partner]) {
+      expect(subject.tool_integrations_url).toBeNull();
+      expect(subject.api_docs_url).toBeNull();
+    }
+  });
+
+  it('the legacy integration detail masks the row', async () => {
     const detail = await get(
       '/api/integrations/:id',
       `/api/integrations/${I_HELD}`,
@@ -322,13 +397,6 @@ describe('a hidden value renders on no public read (AECI-1238 §11d.7)', () => {
       (await productDetail('held-tool')).text,
       (await productDetail('partner-tool')).text,
       (await pairPage()).text,
-      (
-        await get(
-          '/api/integrations',
-          '/api/integrations',
-          createIntegrationsListHandler(t.factory),
-        )
-      ).text,
     ];
     for (const text of texts) {
       expect(text).not.toContain(PRIVATE.reason);

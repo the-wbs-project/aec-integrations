@@ -77,7 +77,7 @@ capturing prod Core Web Vitals, and two operating procedures on top
 | Secrets/vars | `DD_API_KEY` (both Workers, all envs, manually provisioned), `DD_APPLICATION_ID`+`DD_CLIENT_TOKEN` (web, CI-pushed by 4 workflows), `DD_SITE` vars (~12 env blocks), `DD_APP_KEY` (operator), `.dev.vars.example` both apps, `RECOMMENDED_SECRETS` lists |
 | CI | `deploy.yml`, `pr-preview.yml`, `promote-to-demo.yml`, `promote-to-prod.yml`, `refresh-staging.yml` + comments in others |
 | WAF poll | `apps/api/src/lib/waf-metrics.ts` + `packages/shared/src/cloudflare-analytics.ts` (`CF_ZONE_ID`/`CF_ANALYTICS_API_TOKEN` stay — vendor-independent) |
-| Docs naming Datadog | `OBSERVABILITY.md`, `docs/runbooks/alerts.md`, `POST_LAUNCH_MONITORING.md`, `ANALYTICS_BASELINE.md`, `POST_LAUNCH_HEALTH_REPORT.md`, `environments.md`, `CICD_PLAN.md`, `email.md`, `local-tracing.md`, `CODE_REVIEW_CHECKLIST.md`, `ADMIN_PANEL_SPEC.md` §7.2, `STAGE_1_SPEC.md` §26.5/§14, ADR 0022, `CLAUDE.md`, phase-completion docs |
+| Docs naming Datadog | `OBSERVABILITY.md`, `docs/runbooks/alerts.md`, `POST_LAUNCH_MONITORING.md`, `ANALYTICS_BASELINE.md`, `POST_LAUNCH_HEALTH_REPORT.md`, `environments.md`, `CICD_PLAN.md`, `email.md`, `local-tracing.md`, `CODE_REVIEW_CHECKLIST.md`, `ADMIN_PANEL_SPEC.md` §7.2, `STAGE_1_SPEC.md` §26.5/§14, ADR 0022, `AGENTS.md`, phase-completion docs |
 | Admin panel prose | `apps/web/src/app/admin/system/system-status.ts`, `admin-notes.ts` |
 
 ### Existing PostHog state
@@ -255,7 +255,7 @@ request handler that forwards more than one entry goes through `forwardAuditBatc
 (`apps/api/src/lib/moderation-forward.ts`), including the two-row audit + transition
 writes (AECI-1112). Only the one-entry paths keep the injected forwarder. The §26.1
 audit-row-in-the-same-batch invariant is untouched — forwarding is post-commit only.
-`STAGE_1_SPEC.md` §26.5, ADR 0022's wording, and CLAUDE.md's constraint bullet update in
+`STAGE_1_SPEC.md` §26.5, ADR 0022's wording, and AGENTS.md's constraint bullet update in
 §AW7 under ADR 0024's authority.
 
 ### §3.8 What is knowingly lost or changed (state, don't discover)
@@ -296,14 +296,14 @@ auth, `group('vendor', vendor_id, { name })` on vendor-dashboard entry, and
 | § | Issue | Scope |
 |---|---|---|
 | — | AECI-640 | Easy wins, base `main`: demo→dev-project repoint, committed `POSTHOG_PROJECT_KEY` vars, deploy markers, operator provisioning (`phx_` key, repo variables, error-tracking toggle, internal-user exclusion) |
-| — | AECI-641 | Kickoff: this spec + ADR 0024 + index/CLAUDE.md rows |
+| — | AECI-641 | Kickoff: this spec + ADR 0024 + index/AGENTS.md rows |
 | AW1 | AECI-642 | Shared transport → PostHog, dual-emit, rename, audit-forward rewire, drop raw `status` |
 | AW2 | AECI-643 | Browser two-mode init, `PosthogErrorHandler`, web vitals, search enrichment, bench error button, privacy-policy disclosure; RUM stays |
 | AW3 | AECI-644 | `posthogDistinctId` on genuinely-authed logs only |
 | AW4 | AECI-645 | Cardinality arithmetic + tag rules committed to the observability doc |
 | AW5 | AECI-646 | Hidden source maps + inject/upload/delete-after; main-workflow sequencing; `actionlint`/`bash -n` |
 | AW6 | AECI-647 | `observability/posthog/` + `apply.sh` + individually-ported alerts (hourly) + the external liveness sweep (drilled) + dashboards in both projects |
-| AW7 | AECI-648 | Docs sweep (OBSERVABILITY rewrite; RUNBOOKS + POST_LAUNCH_MONITORING reworked, not find-replaced; spec §26.5; CLAUDE.md; purge grep) |
+| AW7 | AECI-648 | Docs sweep (OBSERVABILITY rewrite; RUNBOOKS + POST_LAUNCH_MONITORING reworked, not find-replaced; spec §26.5; AGENTS.md; purge grep) |
 | AW8 | AECI-649 | `docs/ANALYTICS.md`, activation funnel (`search_performed → product_viewed → external_link_clicked`), vendor identify/groups, operator exclusion |
 | AW9 | AECI-650 | Feature flags: `featureFlagDefaults` catalogue/type, no-`undefined` signals, keyless determinism, server `isFeatureEnabled` + warning, **flags never alter cacheable SSR output** (§9.1a — browser reconciliation or API-Worker behaviour only) |
 | AW-final | AECI-651 | Datadog decommission — gated on `stage-2 → main` + §6 green on prod + a 2–4 week prod soak. Deletes code legs, RUM, `observability/datadog/`, every `DD_*`, CSP hosts, **and the live Datadog monitors/dashboards in the UI** |

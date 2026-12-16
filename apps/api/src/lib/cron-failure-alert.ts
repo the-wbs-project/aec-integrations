@@ -24,6 +24,23 @@ export function queueWillRetry(attempts: number): boolean {
   return attempts <= SCHEDULED_JOB_MAX_RETRIES;
 }
 
+/** The first retry's delay. Each later retry doubles it. */
+export const SCHEDULED_JOB_RETRY_BASE_SECONDS = 30;
+
+/**
+ * How long the queue waits before it re-delivers a scheduled job that threw on attempt
+ * `attempts` (1-based): 30 s, then 60 s, then 120 s (AECI-2391).
+ *
+ * A bare `retry()` re-delivers at once. On 2026-12-05 that spent all four request-reconcile
+ * attempts inside a 2-second D1 `internal error` blip, and the job sent a failure email for
+ * a run the next tick repaired. Spaced out, the last attempt lands about 3.5 minutes after
+ * the first: past a short D1 blip, and inside the 15-minute interval of the most frequent
+ * queue-backed crons.
+ */
+export function scheduledJobRetryDelaySeconds(attempts: number): number {
+  return SCHEDULED_JOB_RETRY_BASE_SECONDS * 2 ** Math.max(0, attempts - 1);
+}
+
 /** The alert's send-ledger key: one per job, UTC day and failure reason. */
 export async function cronFailureAlertKey(
   job: string,

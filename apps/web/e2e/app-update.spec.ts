@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // AECI-1493 — a tab left open across a deploy must not get stuck.
 //
@@ -56,21 +57,6 @@ test.describe('stale tab after a deploy (AECI-1493)', () => {
     await markDocument(page);
     await banner.getByRole('button', { name: 'Refresh' }).click();
     await expect.poll(() => documentMarked(page).catch(() => false)).toBe(false);
-  });
-
-  test('dismissing the banner hides it', async ({ page }) => {
-    await page.route('**/_version', (route) => route.fulfill({ json: NEXT_BUILD }));
-    await page.goto('/about');
-    await skipWithoutStamp(page);
-
-    const refresh = page.locator('#app-update-refresh');
-    await expect(async () => {
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-      await expect(refresh).toBeVisible({ timeout: 1000 });
-    }).toPass({ timeout: 15_000 });
-
-    await page.locator('#app-update-dismiss').click();
-    await expect(refresh).toHaveCount(0);
   });
 
   test('a navigation whose chunk 404s becomes a full page load', async ({ page }) => {

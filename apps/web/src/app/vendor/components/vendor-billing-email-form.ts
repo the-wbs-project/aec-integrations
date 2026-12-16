@@ -12,9 +12,8 @@ import {
 
 import { UpdateBillingEmailRequestSchema } from '@aeci/shared';
 
+import { AecButton } from '../../shared/button/button';
 import {
-  BUTTON_PRIMARY_CLASS,
-  BUTTON_SECONDARY_CLASS,
   FIELD_ERROR_CLASS,
   FIELD_HINT_CLASS,
   FIELD_INPUT_CLASS,
@@ -22,6 +21,8 @@ import {
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalStore } from '../vendor-portal-store';
+import { isReplayedEvent } from '../../core/event-replay';
+import { CloseOnEscape } from '../shared/close-on-escape';
 
 /**
  * The billing email block on the vendor Billing tab, under the section's own
@@ -42,10 +43,11 @@ import { VendorPortalStore } from '../vendor-portal-store';
  */
 @Component({
   selector: 'aec-vendor-billing-email-form',
+  imports: [CloseOnEscape, AecButton],
   template: `
-    <div class="space-y-1.5">
+    <div class="space-y-2">
       @if (!editing()) {
-        <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-wrap items-center gap-4">
           @if (current(); as address) {
             <p class="text-sm text-(--text-primary)">
               {{ address }}
@@ -55,7 +57,14 @@ import { VendorPortalStore } from '../vendor-portal-store';
               Not set
             </p>
           }
-          <button #changeButton type="button" [class]="secondaryClass" (click)="open()">
+          <button
+            #changeButton
+            aecButton
+            variant="secondary"
+            compact
+            type="button"
+            (click)="open()"
+          >
             <span i18n="@@vendor.billing.email.change">Change</span>&ngsp;<span
               class="sr-only"
               i18n="@@vendor.billing.email.changeSr"
@@ -64,14 +73,26 @@ import { VendorPortalStore } from '../vendor-portal-store';
           </button>
         </div>
       }
-      <p [class]="hintClass" id="billing-email-hint" i18n="@@vendor.billing.email.hint">
+      <p
+        [class]="hintClass + ' max-w-[30rem] text-pretty'"
+        id="billing-email-hint"
+        i18n="@@vendor.billing.email.hint"
+      >
         Subscription grant, renewal notice and plan-end emails go to this address and to every seat.
       </p>
     </div>
 
     @if (editing()) {
-      <form class="mt-3 space-y-3" (submit)="submit($event)" novalidate>
-        <div class="space-y-1.5">
+      <form
+        aecCloseOnEscape
+        [escapeBusy]="busy()"
+        (escapeCancel)="cancel()"
+        method="dialog"
+        class="mt-4 max-w-[32rem] space-y-4"
+        (submit)="submit($event)"
+        novalidate
+      >
+        <div class="space-y-2">
           <label class="sr-only" for="billing-email-input" i18n="@@vendor.billing.email.inputLabel">
             Billing email address
           </label>
@@ -99,14 +120,20 @@ import { VendorPortalStore } from '../vendor-portal-store';
           }
         </div>
         <div class="flex flex-wrap items-center gap-3">
-          <button type="submit" [disabled]="busy()" [class]="primaryClass">
+          <button aecButton type="submit" [disabled]="busy()">
             @if (busy()) {
               <span i18n="@@vendor.billing.email.saving">Saving…</span>
             } @else {
               <span i18n="@@vendor.billing.email.save">Save</span>
             }
           </button>
-          <button type="button" [disabled]="busy()" [class]="secondaryClass" (click)="cancel()">
+          <button
+            aecButton
+            variant="secondary"
+            type="button"
+            [disabled]="busy()"
+            (click)="cancel()"
+          >
             <span i18n="@@vendor.billing.email.cancel">Cancel</span>
           </button>
         </div>
@@ -135,8 +162,6 @@ export class VendorBillingEmailForm {
   protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly errorClass = FIELD_ERROR_CLASS;
-  protected readonly primaryClass = BUTTON_PRIMARY_CLASS;
-  protected readonly secondaryClass = BUTTON_SECONDARY_CLASS;
 
   protected open(): void {
     this.draft.set(this.current() ?? '');
@@ -155,6 +180,7 @@ export class VendorBillingEmailForm {
   }
 
   protected async submit(event: Event): Promise<void> {
+    if (isReplayedEvent(event)) return;
     event.preventDefault();
     if (this.busy()) return;
     const trimmed = this.draft().trim();

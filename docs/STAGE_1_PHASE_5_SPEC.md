@@ -37,7 +37,7 @@ Phase 5 is **app code**. The data layer and authorization model shipped in earli
 - **`auditInsert()` / `workflowTransitionInsert()`** (`apps/api/src/lib/audit.ts`) — batch builders used by every state-changing write. Each returns an insert statement that the caller puts in the same `db.batch([...])` as the mutation (ADR 0016). The post-commit forward is `forwardAuditLog` in `packages/shared/src/audit-log.ts`.
 - **Cache-neutrality** (`apps/web/src/server-runtime.ts`): `/auth/*`, `/account*`, `/api/*`, `/search` are **non-cacheable** and pass cookies through unchanged; only the `theme` cookie is stripped on cacheable routes. The Supabase session cookie therefore survives by design.
 - **Forms**: Signal Forms is the standard (ADR 0009, AECI-128); `apps/web/src/app/requests/request-form.ts` is the exemplar (model `signal()` + `form()` + `validateStandardSchema(p, ZodSchema)` against a shared `@aeci/shared` schema). Angular Aria for select/combobox/radio (ADR 0010 **Accepted**; AECI-133 — the first-Aria-form issue — was delivered by the AECI-200 review form, now the reference Aria-in-forms impl). Note: Aria@22 ships no `radio`/`select`, so those are realised via listbox/combobox, and discrete-choice controls bridge into Signal Forms via `[(value)]`+`(valueChange)` rather than `[formField]` (native inputs only).
-- **Authorization model**: `AUTH_AND_RLS.md` is **complete** (not a placeholder — CLAUDE.md note corrected). It already specifies the three-layer model and, critically for Phase 5, the **Worker authorization layer** (§4: JWT verify → hard fail; role + ban check before Prisma; audit inside the transaction; endpoint-by-endpoint expectations; GDPR auth→public sync). Phase 5 **implements** AUTH_AND_RLS §4 — it does not redesign it.
+- **Authorization model**: `AUTH_AND_RLS.md` is **complete** (not a placeholder — AGENTS.md note corrected). It already specifies the three-layer model and, critically for Phase 5, the **Worker authorization layer** (§4: JWT verify → hard fail; role + ban check before Prisma; audit inside the transaction; endpoint-by-endpoint expectations; GDPR auth→public sync). Phase 5 **implements** AUTH_AND_RLS §4 — it does not redesign it.
 - **API contracts already specified** in `API_CONTRACTS.md`: `POST /api/reviews` (§6.6), `DELETE /api/account` (§6.8), `GET /api/admin/reviews` + `PATCH /api/admin/reviews/:id` (§6.10). Phase 5 implements these. **Gap filled by this spec:** a public reviews-list endpoint (§5.4) — added to API_CONTRACTS as part of Phase 5.1.
 
 **Net:** Phase 5 ships **zero or near-zero migrations**. The work is auth wiring, two API write paths, one public read path, the admin moderation API+UI, and the front-end (login, review form, review display, account, admin queue).
@@ -48,7 +48,7 @@ Phase 5 is **app code**. The data layer and authorization model shipped in earli
 
 ### 3.1 In scope (Phase 5)
 
-1. **Auth**: Supabase Auth (magic link + Google OAuth), `/auth/login`, `/auth/callback`, session read in the SSR Worker, sign-out, signed-in header state, return-path handling.
+1. **Auth**: Supabase Auth (magic link + Microsoft, LinkedIn and Google OAuth), `/auth/login`, `/auth/callback`, session read in the SSR Worker, sign-out, signed-in header state, return-path handling.
 2. **Worker authz middleware**: JWT verify + role/ban check on the API Worker for every write endpoint (AUTH_AND_RLS §4).
 3. **Reviews — submit**: `POST /api/reviews` (auth-gated; duplicate rejection; banned rejection; locale capture; `status='pending'`), the `/products/:slug/review` form, and **Anthropic Claude toxicity scoring** (flag, never auto-reject).
 4. **Reviews — display**: `GET /api/products/:slug/reviews` (paginated, approved-only) + the reviews section + ratings summary on the product detail page, with the **≥5 threshold** and **"Be the first to review"** empty state.
@@ -85,9 +85,9 @@ Implements `STAGE_1_SPEC.md` §8 and `AUTH_AND_RLS.md` §3–§4.
 
 ### 4.2 Flow
 
-1. An auth-gated CTA (e.g. "Submit a review") on an unauthenticated session links to `/auth/login?return=<path>`. The header and mobile-menu "Sign in" links do the same with the current page (`signInQueryParams` in `apps/web/src/app/auth/return-path.ts`). They omit `return` on `/` and `/auth/*`. The server render uses the path alone, because the edge cache key drops most of the query (`CACHE_STRATEGY.md` §4a), so a cached render stays visitor-neutral. After hydration the link carries the visitor's full URL (`apps/web/src/app/auth/sign-in-link.ts`).
-2. `/auth/login` offers **magic link** (email → Supabase sends link) and **Google OAuth** (Supabase OAuth).
-3. Callback returns to `/auth/callback?return=<path>`; the handler exchanges the code for a session (PKCE), sets the session cookie, ensures the D1 `profiles` row exists (no trigger creates it under ADR 0016, so this call is the primary creator; it is retried and fatal, and a failure signs the user out to `/auth/login?error=profile_unavailable` — AECI-770, `AUTH_AND_RLS.md` §3.1a), and redirects to `return` (validated to be a same-origin path — no open redirect). Every failure redirects to `/auth/login?error=<code>`, and the login page shows one notice per code (AECI-1100): `link_invalid` (the link expired or was already used, or OAuth was cancelled; request a new one), `missing_code` (try again), `auth_not_configured` (sign-in is temporarily unavailable) and `profile_unavailable` (AECI-770). An unknown code renders nothing.
+1. An auth-gated CTA (e.g. "Submit a review") on an unauthenticated session links to `/auth/login?return=<path>`. The header and mobile-menu "Sign in" links do the same with the current page (`signInQueryParams` in `apps/web/src/app/auth/return-path.ts`). They omit `return` on `/` and `/auth/*`. The server render uses the path alone, because the edge cache key drops most of the query (`CACHE_STRATEGY.md` §4a), so a cached render stays visitor-neutral. After hydration the link carries the visitor's full URL (`apps/web/src/app/auth/sign-in-link.ts`). Since AECI-2477 the header and mobile-menu "Sign in", "Sign in to review" and "Add to my stack" are plain `href`s that open the sign-in dialog over the page after hydration, with the link's own `return`. The link is the fallback, and `/auth/login` stays for direct visits, emailed links and redirects (`AUTH_AND_RLS.md` §3.1d).
+2. `/auth/login` offers **Microsoft**, **LinkedIn** and **Google** OAuth (Supabase OAuth, in that order, as "Sign in with …" buttons) and then **magic link** (email → Supabase sends link). Microsoft and LinkedIn were added by AECI-2251 and AECI-2252 (2026-12-03). The provider setup is in `docs/environments.md`.
+3. Callback returns to `/auth/callback?return=<path>`; the handler exchanges the code for a session (PKCE), sets the session cookie, ensures the D1 `profiles` row exists (no trigger creates it under ADR 0016, so this call is the primary creator; it is retried and fatal, and a failure signs the user out to `/auth/login?error=profile_unavailable` — AECI-770, `AUTH_AND_RLS.md` §3.1a), and redirects to `return` (validated to be a same-origin path — no open redirect). Every failure redirects to `/auth/login?error=<code>`, and the login page shows one notice per code (AECI-1100): `link_invalid` (an emailed link expired, was already used, or failed to exchange; request a new one), `provider_failed` (a Microsoft, LinkedIn or Google sign-in was cancelled, refused or failed; AECI-2251, AECI-2252), `missing_code` (try again), `auth_not_configured` (sign-in is temporarily unavailable) and `profile_unavailable` (AECI-770). An unknown code renders nothing.
 4. Session token in an HTTP-only, `Secure`, `SameSite=Lax` cookie (Supabase default).
 
 ### 4.3 Session model & cache-neutrality
@@ -125,7 +125,7 @@ Fields → `SubmitReviewSchema` (`API_CONTRACTS.md` §6.6, shared Zod): overall 
 
 - Built with **Signal Forms** (ADR 0009) reusing the shared Zod schema as the single validation source.
 - Star ratings (radio group) and the role-at-company **select** are the **first Angular Aria controls** — this issue satisfies **AECI-133** (ADR 0010): token-styled, axe-clean, full keyboard support. They are realised as Aria **listbox / combobox stand-ins** (Aria@22 ships no `radio`/`select`) and bridge into Signal Forms via `[(value)]`+`(valueChange)`, **not** `[formField]` — the two deviations already recorded in §2 above. (This line read "bound via `[formField]`" and "both themes" until **AECI-600**; `apps/web/src/app/reviews/review-form.html` has always used `ngListbox`/`ngCombobox` + `(valueChange)`, and AECI-226 removed the dark theme. ADR 0010's "Companion docs hardened" note claimed this file was corrected in AECI-231; these two lines were missed.)
-- On submit → `POST /api/reviews` → confirmation: "Thanks — your review will appear once moderated (usually within 24 hours)."
+- On submit → `POST /api/reviews` → confirmation: "Thanks — your review will appear once moderated." *(AECI-2434 dropped the "usually within 24 hours" promise. No page states a moderation time.)*
 
 ### 5.2 `POST /api/reviews` (Phase 5.6)
 
@@ -140,7 +140,7 @@ Per `STAGE_1_SPEC.md` §22.2. On submit, score the body via **Anthropic Claude**
 > **2026-10-29 — AECI-1258 removed `verified_work_email` and the "Verified reviewer" label.** No
 > code ever set the flag, so the label never rendered on production. The field below is gone from
 > `PublicReviewSchema`, the admin review and `schema.ts`. Public reviews carry no reviewer name at
-> all. `API_CONTRACTS.md` holds the current shape.
+> all. `API_CONTRACTS.md` holds the current shape. AECI-1533 dropped the column from D1 in `0157`.
 
 **New endpoint (API_CONTRACTS gap filled by Phase 5.1).** Returns approved reviews only, paginated, newest-first, with no PII (no reviewer email; `display_name` or "Verified reviewer"). The `ProductDetail` payload additionally embeds the **summary** (`review_count`, `rating_overall_avg`, `rating_onboarding_avg` from the denormalized columns) + the first page for SSR. Shape (to be added to `API_CONTRACTS.md`):
 
@@ -173,7 +173,7 @@ Cacheable (public, approved-only). On approval/rejection the product's review ta
 
 ### 6.1 `/account` (Phase 5.11, frontend)
 
-Non-cacheable, auth-gated. Shows the user's profile (display name, email — read-only from the session), theme preference (already wired), their submitted reviews + statuses, and the **Delete account** action (confirmation step). *(AECI-986 removed the page's standalone sign-out action — session exit belongs to the persistent account menu in the site header, desktop `layout/user-menu.ts` and mobile `layout/nav-menu.ts`.)*
+Non-cacheable, auth-gated. Shows the user's profile (display name, email — read-only from the session), theme preference (already wired), their submitted reviews + statuses, and the **Delete account** action (confirmation step). *(AECI-986 removed the page's standalone sign-out action — session exit belongs to the persistent account menu in the site header, desktop `layout/user-menu.ts` and mobile `layout/nav-menu-account.ts`.)*
 
 ### 6.2 `DELETE /api/account` (Phase 5.11, backend)
 
@@ -231,7 +231,7 @@ Parity with AECI-66 (Phase 2) / AECI-141 (Phase 3) / AECI-180 (Phase 4). Metrics
 
 ## 11. Companion-doc reconciliations (land with Phase 5.1)
 
-- **`CLAUDE.md`**: correct the source-of-truth row — `AUTH_AND_RLS.md` is **complete**, not a placeholder; add `STAGE_1_PHASE_5_SPEC.md` to the index.
+- **`AGENTS.md`**: correct the source-of-truth row — `AUTH_AND_RLS.md` is **complete**, not a placeholder; add `STAGE_1_PHASE_5_SPEC.md` to the index.
 - **`API_CONTRACTS.md`**: add the public `GET /api/products/:slug/reviews` shape (§5.4) and note the `ProductDetail` reviews-summary embed.
 - **`STAGE_1_SPEC.md` §16 Phase 5**: expanded to the 5.1–5.16 breakdown + the Phase 5/6 moderation boundary (§3.2).
 
@@ -249,7 +249,7 @@ Phase 6 ("Requests & moderation") inherits: the review-moderation **FSM** (`work
 |---|---|---|
 | 5.1 | Write this spec + reconcile AUTH_AND_RLS/CLAUDE/API_CONTRACTS (reviews-list endpoint) | — |
 | 5.2 | Supabase Auth spike + client wiring (`@supabase/ssr` + API JWT verify; deps; secrets) | 5.1 |
-| 5.3 | `/auth/login` (magic link + Google OAuth, return-path) | 5.2 |
+| 5.3 | `/auth/login` (magic link + Microsoft, LinkedIn and Google OAuth, return-path) | 5.2 |
 | 5.4 | `/auth/callback` handler (code exchange, session cookie, profile-ensure, safe redirect) | 5.2 |
 | 5.5 | API Worker authz middleware (JWT verify + role/ban; AUTH_AND_RLS §4) | 5.2 |
 | 5.6 | `POST /api/reviews` (dedup, banned, locale, pending) | 5.5 |

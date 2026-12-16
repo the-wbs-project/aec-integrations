@@ -1,7 +1,8 @@
 # 2026-08 promote strand audit — SUPERSEDED, HISTORY ONLY
 
 > **This lane no longer exists as a runnable thing. `audit.mjs` was deleted on 2026-09-08
-> (AECI-796); this file is kept for its §Healing recipes and its 2026-08-13 measurement.**
+> (AECI-796); this file is kept as the record of its 2026-08-13 measurement. The current repair
+> for each bucket is in `docs/runbooks/catalog.md` "Promote strand audit is red" (AECI-2368).**
 >
 > It read `api.airtable.com/v0/appy81IdGJY6Fngf9` directly. The review app has since moved
 > off Airtable onto its own D1, so that base is decommissioned and the script pointed at
@@ -188,7 +189,10 @@ drop out of the sitemap, which is correct — the content is retracted.
 
 ## Healing
 
-> **Vocabulary updated 2026-09-13 (AECI-797).** The recipes below are live and still linked
+> **No longer the runbook (AECI-2368, 2026-12-03).** The current per-bucket repair is in
+> `docs/runbooks/catalog.md` "Promote strand audit is red". The recipes below are history.
+>
+> **Vocabulary updated 2026-09-13 (AECI-797).** The recipes below were then still linked
 > from `docs/runbooks/alerts.md`, so they name the **review app** rather than the Airtable base this
 > lane was written against. The reasoning is unchanged; only the store is. The rest of this
 > file is a 2026-08 run record and deliberately still says Airtable.

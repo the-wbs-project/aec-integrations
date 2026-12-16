@@ -34,8 +34,8 @@ function sessionCookie(expiresAt: number, refreshToken = 'refresh-old'): string 
   return `${COOKIE_NAME}=base64-${b64}`;
 }
 
-function requestWith(cookie: string): Request {
-  return new Request('https://www.example.com/admin/claims', { headers: { cookie } });
+function requestWith(cookie: string, origin = 'https://www.example.com'): Request {
+  return new Request(`${origin}/admin/claims`, { headers: { cookie } });
 }
 
 function goTrue(response: Response) {
@@ -89,6 +89,27 @@ describe('refreshSessionCookies', () => {
 
     expect(result.setCookies.some((c) => c.startsWith(`${COOKIE_NAME}=`))).toBe(true);
     expect(result.setCookies.every((c) => /Path=\//.test(c))).toBe(true);
+    // AECI-2419: the session cookie is Secure over HTTPS.
+    expect(result.setCookies.every((c) => /; Secure/.test(c))).toBe(true);
+  });
+
+  it('leaves Secure off over plain http, so local dev keeps its session (AECI-2419)', async () => {
+    const fetchStub = goTrue(
+      Response.json({
+        access_token: 'access-new',
+        refresh_token: 'refresh-new',
+        token_type: 'bearer',
+        expires_in: 3600,
+        expires_at: nowSeconds() + 3600,
+        user: USER,
+      }),
+    );
+    const request = requestWith(sessionCookie(nowSeconds() - 60), 'http://localhost:8788');
+
+    const result = await refreshSessionCookies(request, ENV, { fetch: fetchStub });
+
+    expect(result.setCookies.length).toBeGreaterThan(0);
+    expect(result.setCookies.some((c) => /Secure/.test(c))).toBe(false);
   });
 
   it('clears the session cookie when the refresh token is dead', async () => {

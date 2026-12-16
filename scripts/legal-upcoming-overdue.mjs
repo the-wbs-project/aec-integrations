@@ -18,7 +18,8 @@
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isEntryPoint } from './lib/is-entry-point.mjs';
 
 /** The README's cleanup window. */
 export const OVERDUE_DAYS = 14;
@@ -77,6 +78,6 @@ export function main(nowMs = Date.now(), log = console.log, read = readFileSync)
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = main();
 }
