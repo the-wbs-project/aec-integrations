@@ -363,8 +363,8 @@
                 <!-- The decision, from the shared state machine (reviewDecisionsFor) -->
                 <div class="grid min-w-0 content-start gap-4">
                   @if (decisionsFor(r).length > 0) {
-                  <!-- AECI-2104: Reject and Remove are the shared danger form. Each opens
-                       under its opener. The help line describes Remove's opener. -->
+                  <!-- AECI-2549: Reject and Remove open the queue's one dialog below.
+                       The help line describes Remove's opener. -->
                   @if (approveRefused(r)) {
                   <p
                     [class]="helpClass"
@@ -392,49 +392,37 @@
                       (click)="approve(r.id)"
                       [disabled]="pendingActionId() === r.id"
                     >
-                      @if (pendingActionId() === r.id) {
+                      @if (busyWith(r.id, 'approve')) {
                       <span i18n="@@admin.reviews.approving">Working…</span>
                       } @else {
                       <span i18n="@@admin.reviews.approve">Approve</span>
                       }
                     </button>
                     } @if (canReject(r)) {
-                    <aec-admin-danger-action
-                      class="min-w-0 flex-1"
-                      [openerLabel]="rejectCopy.opener"
-                      [confirmLabel]="rejectCopy.confirm"
-                      [busyLabel]="rejectCopy.busy"
-                      [reasonLabel]="rejectCopy.label"
-                      [reasonRequired]="rejectCopy.error"
-                      [maxLength]="reasonMax"
-                      [lengthMessage]="rejectCopy.error"
-                      [cancelLabel]="rejectCopy.cancel"
-                      [openerDisabled]="pendingActionId() === r.id && rejectingId() !== r.id"
-                      [busy]="busyWith(r.id, 'reject')"
-                      [open]="rejectingId() === r.id"
-                      (openChange)="onRejectOpen(r.id, $event)"
-                      (confirmed)="confirmReject(r.id, $event)"
-                    />
+                    <button
+                      aecButton
+                      variant="secondary"
+                      compact
+                      type="button"
+                      [id]="'review-' + r.id + '-reject'"
+                      [disabled]="pendingActionId() === r.id"
+                      (click)="openForm(r.id, 'reject')"
+                    >
+                      {{ rejectCopy.opener }}
+                    </button>
                     } @if (canRemove(r)) {
-                    <aec-admin-danger-action
-                      class="min-w-0 flex-1"
-                      data-testid="remove-form"
-                      [openerLabel]="removeCopy.opener"
-                      [confirmLabel]="removeCopy.confirm"
-                      [busyLabel]="removeCopy.busy"
-                      [reasonLabel]="removeCopy.label"
-                      [reasonHelp]="removeCopy.help"
-                      [reasonRequired]="removeCopy.missing"
-                      [maxLength]="reasonMax"
-                      [confirmStep]="removeStep"
-                      [cancelLabel]="removeCopy.cancel"
-                      [openerDescribedBy]="'review-' + r.id + '-remove-help'"
-                      [openerDisabled]="pendingActionId() === r.id && removingId() !== r.id"
-                      [busy]="busyWith(r.id, 'remove')"
-                      [open]="removingId() === r.id"
-                      (openChange)="onRemoveOpen(r.id, $event)"
-                      (confirmed)="confirmRemove(r.id, $event)"
-                    />
+                    <button
+                      aecButton
+                      variant="secondary"
+                      compact
+                      type="button"
+                      [id]="'review-' + r.id + '-remove'"
+                      [attr.aria-describedby]="'review-' + r.id + '-remove-help'"
+                      [disabled]="pendingActionId() === r.id"
+                      (click)="openForm(r.id, 'remove')"
+                    >
+                      {{ removeCopy.opener }}
+                    </button>
                     }
                   </div>
                   <!-- AECI-2339: Withdraw is not a moderation decision, so it sits on its
@@ -495,6 +483,57 @@
     (pageChange)="setPage($event)"
   />
   }
+
+  <!-- AECI-2549: the queue's one Reject and Remove dialog, outside the rows, so the
+       decided row's removal cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogTitle()"
+    [subtitle]="dialogRow() ? rowLabel(dialogRow()!) : null"
+    [busy]="dialogBusy()"
+    testId="review-decision-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (dialogRow(); as r) { @if (dialogMode() === 'reject') {
+      <aec-admin-danger-action
+        embedded
+        [open]="true"
+        [openerLabel]="rejectCopy.opener"
+        [confirmLabel]="rejectCopy.confirm"
+        [busyLabel]="rejectCopy.busy"
+        [reasonLabel]="rejectCopy.label"
+        [reasonRequired]="rejectCopy.error"
+        [maxLength]="reasonMax"
+        [lengthMessage]="rejectCopy.error"
+        [cancelLabel]="rejectCopy.cancel"
+        [error]="formError()"
+        [busy]="busyWith(r.id, 'reject')"
+        (confirmed)="confirmReject($event)"
+        (cancelled)="dlg.close()"
+      />
+      } @else if (dialogMode() === 'remove') {
+      <aec-admin-danger-action
+        data-testid="remove-form"
+        embedded
+        [open]="true"
+        [openerLabel]="removeCopy.opener"
+        [confirmLabel]="removeCopy.confirm"
+        [busyLabel]="removeCopy.busy"
+        [reasonLabel]="removeCopy.label"
+        [reasonHelp]="removeCopy.help"
+        [reasonRequired]="removeCopy.missing"
+        [maxLength]="reasonMax"
+        [confirmStep]="removeStep"
+        [cancelLabel]="removeCopy.cancel"
+        [error]="formError()"
+        [busy]="busyWith(r.id, 'remove')"
+        (confirmed)="confirmRemove($event)"
+        (cancelled)="dlg.close()"
+      />
+      } }
+    </ng-template>
+  </aec-admin-form-dialog>
 
   <!-- AECI-218 ban dialog: opened from the notice's "Ban reviewer" button. A
        required reason mirrors the reject form. Opened from the click handler
