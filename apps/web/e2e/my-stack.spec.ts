@@ -259,3 +259,154 @@ test.describe('My stack — the stack page flows (AECI-2507, mock-ups 3b to 3i)'
     await expect(group.getByTestId('stack-item')).toHaveCount(1);
   });
 });
+
+/** No serious or critical axe violation on the stack page, the header left out. */
+async function expectNoBlockingAxe(page: import('@playwright/test').Page): Promise<void> {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .exclude('aec-site-header')
+    .analyze();
+  const blocking = results.violations.filter(
+    (v) => v.impact === 'serious' || v.impact === 'critical',
+  );
+  expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+}
+
+test.describe('My stack — edge cases from the pre-launch test (AECI-2551)', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  test.beforeEach(async ({ context }) => {
+    test.skip(!sessionCookies, 'No minted Supabase session — see docs/environments.md.');
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await context.addCookies(sessionCookies!);
+  });
+
+  test.afterEach(async ({ context, page }) => {
+    // Some tests end the session: put it back so the cleanup can run.
+    await context.addCookies(sessionCookies!);
+    await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+  });
+
+  test('stack page: an expired session says so and offers sign-in back here', async ({
+    context,
+    page,
+  }) => {
+    await resetStack(page);
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+
+    // The session ends while the page is open.
+    await context.clearCookies();
+    await page.getByRole('button', { name: 'Actions for Fixture Procore' }).click();
+    await page.getByRole('button', { name: 'Remove' }).click();
+
+    const step = page.getByTestId('stack-session-ended');
+    await expect(step).toHaveCount(1);
+    await expect(step).toHaveText(/Your session has ended\.\s+Sign in again/);
+    await expect(page.getByTestId('stack-edit-error')).toHaveCount(0);
+    await expect(page.getByTestId('stack-session-sign-in')).toHaveAttribute(
+      'href',
+      '/auth/login?return=%2Faccount%2Fstack',
+    );
+    await expectNoBlockingAxe(page);
+
+    // A download saves no error file: no download starts, and the step stays.
+    let downloaded = false;
+    page.on('download', () => {
+      downloaded = true;
+    });
+    await page.getByTestId('stack-download-json').click();
+    await expect(step).toHaveCount(1);
+    await expect(page.getByTestId('stack-download-error')).toHaveCount(0);
+    expect(downloaded).toBe(false);
+  });
+
+  test('product page: an expired session offers sign-in and keeps the press', async ({
+    context,
+    page,
+  }) => {
+    await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+    await page.goto(PRODUCT_PATH);
+    const toggle = page.getByTestId('stack-save-button');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    await context.clearCookies();
+    await toggle.click();
+
+    await expect(page.getByTestId('stack-session-ended')).toBeVisible();
+    await expect(page.getByTestId('stack-save-status-row')).not.toContainText('Try again');
+    await expect(page.getByTestId('stack-session-sign-in')).toHaveAttribute(
+      'href',
+      `/auth/login?return=${encodeURIComponent(PRODUCT_PATH)}`,
+    );
+    const intent = await page.evaluate(() => localStorage.getItem('aeci.myStack.saveIntent'));
+    expect(JSON.parse(intent ?? '{}')).toMatchObject({ productId: PRODUCT_ID });
+  });
+
+  test('a download with a live session saves the file the API sent', async ({ page }) => {
+    await resetStack(page);
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('stack-download-csv').click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^my-stack-\d{4}-\d{2}-\d{2}\.csv$/);
+  });
+
+  test('a full stack and a full set of groups each say why their control is off', async ({
+    page,
+  }) => {
+    // 200 products and 20 groups, served in place of the real read. The page reads
+    // the list and the matches, nothing else.
+    const items = Array.from({ length: 200 }, (_, i) => ({
+      id: `e2e-item-${i}`,
+      group_id: null,
+      added_at: '2026-12-01T00:00:00.000Z',
+      product: {
+        id: `e2e-product-${i}`,
+        name: `Product ${String(i).padStart(3, '0')}`,
+        slug: null,
+        logo_url: null,
+        vendor_name: null,
+        listed: false,
+      },
+    }));
+    const groups = Array.from({ length: 20 }, (_, i) => ({
+      id: `e2e-group-${i}`,
+      label: `Group ${i + 1}`,
+      position: i,
+    }));
+    await page.route('**/api/account/stack', (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            json: {
+              items,
+              groups,
+              settings: { excluded_from_totals: false, notice_seen_at: '2026-12-01T00:00:00Z' },
+              limits: { max_items: 200, max_groups: 20, max_label_length: 40 },
+            },
+            headers: { 'Cache-Control': 'private, no-store' },
+          })
+        : route.continue(),
+    );
+    await page.route('**/api/account/stack/matches?*', (route) =>
+      route.fulfill({ json: { data: [] } }),
+    );
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+
+    const hint = page.locator('#stack-add-hint');
+    await expect(hint).toHaveText('Your stack is full. Remove a product to add another.');
+    await expect(page.locator('#stack-add-product')).toHaveAttribute(
+      'aria-describedby',
+      /stack-add-hint/,
+    );
+
+    const newGroup = page.getByTestId('stack-new-group');
+    await expect(newGroup).toHaveAttribute('aria-disabled', 'true');
+    await expect(newGroup).toHaveAttribute('aria-describedby', 'stack-groups-full');
+    await expect(page.getByTestId('stack-groups-full')).toHaveText('You can have up to 20 groups.');
+    await expectNoBlockingAxe(page);
+  });
+});

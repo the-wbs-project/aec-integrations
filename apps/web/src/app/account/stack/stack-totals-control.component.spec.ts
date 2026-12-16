@@ -6,8 +6,10 @@
  * wiring: the sentence and the help text describe the button, which keeps focus while
  * it saves.
  */
+import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MyStackResponse, StackSettings } from '@aeci/shared';
@@ -15,6 +17,7 @@ import type { MyStackResponse, StackSettings } from '@aeci/shared';
 import { Analytics } from '../../analytics/analytics';
 import { AccountApi } from '../account-api';
 import { MyStackStore } from './my-stack-store';
+import { stackFailureOf } from './stack-failure';
 import { StackTotalsControl } from './stack-totals-control';
 
 function settle(): Promise<void> {
@@ -32,9 +35,13 @@ function response(excluded: boolean): MyStackResponse {
 
 function setup(initial: StackSettings | null, write?: () => Promise<MyStackResponse>) {
   const settings = signal<StackSettings | null>(initial);
+  const sessionEnded = signal(false);
   let release: (() => void) | null = null;
   const store = {
     settings,
+    sessionEnded,
+    // The real store's rule: a 401 is a session that ended once the store says so.
+    failureOf: (err: unknown) => stackFailureOf(err, sessionEnded()),
     write: vi.fn(async (call: () => Promise<MyStackResponse>) => {
       const res = await call();
       settings.set(res.settings);
@@ -54,6 +61,7 @@ function setup(initial: StackSettings | null, write?: () => Promise<MyStackRespo
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
+      provideRouter([]),
       { provide: MyStackStore, useValue: store },
       { provide: AccountApi, useValue: api },
       { provide: Analytics, useValue: analytics },
@@ -161,8 +169,51 @@ describe('StackTotalsControl (AECI-2501, MY_STACK_SPEC.md §6)', () => {
     expect(t.text('stack-totals-status')).toBe('');
     const error = t.q('stack-totals-error')!;
     expect(error.getAttribute('role')).toBe('alert');
-    expect(error.textContent).toContain('Could not save. Your setting has not changed.');
+    expect(error.textContent).toContain(
+      'Could not save that change. Your setting has not changed. Try again.',
+    );
     expect(t.analytics.stackTotalsSwitchChanged).not.toHaveBeenCalled();
+  });
+
+  // AECI-2551: the limiter's 429 carries no Retry-After, so the line says a minute.
+  it('says to wait a minute on a 429', async () => {
+    const t = setup({ excluded_from_totals: false, notice_seen_at: null }, async () => {
+      throw new HttpErrorResponse({ status: 429, error: { error: { code: 'RATE_LIMITED' } } });
+    });
+    t.q('stack-totals-button')!.click();
+    await settle();
+    t.fixture.detectChanges();
+    expect(t.text('stack-totals-error')).toBe(
+      'Too many changes in a short time. Wait a minute, then try again.',
+    );
+    expect(t.text('stack-totals-state')).toBe('Your stack counts toward vendor totals.');
+  });
+
+  // AECI-2551: a session that ended shows the sign-in step, never "Try again".
+  it('offers sign-in, back to this page, when the session ended', async () => {
+    const t = setup({ excluded_from_totals: false, notice_seen_at: null }, async () => {
+      throw new HttpErrorResponse({ status: 401, error: { error: { code: 'UNAUTHENTICATED' } } });
+    });
+    t.store.write.mockImplementationOnce(async (call: () => Promise<MyStackResponse>) => {
+      try {
+        return await call();
+      } catch (err) {
+        t.store.sessionEnded.set(true);
+        throw err;
+      }
+    });
+    t.q('stack-totals-button')!.click();
+    await settle();
+    t.fixture.detectChanges();
+    expect(t.q('stack-totals-error')).toBeNull();
+    expect(t.text('stack-session-ended')).toBe('Your session has ended. Sign in again');
+    expect(t.q('stack-session-sign-in')!.getAttribute('href')).toBe('/auth/login');
+    expect(t.text('stack-totals-state')).toBe('Your stack counts toward vendor totals.');
+
+    // The stack page shows one step for the whole page, so its copy hides its own.
+    t.fixture.componentRef.setInput('showSessionStep', false);
+    t.fixture.detectChanges();
+    expect(t.q('stack-session-ended')).toBeNull();
   });
 
   it('follows the stored setting when another copy of the control saves it', () => {

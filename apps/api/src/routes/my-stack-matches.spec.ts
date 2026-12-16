@@ -58,8 +58,9 @@ const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}
 const ME = u(900);
 const OTHER = u(901);
 
-// The stack: S1 in group G1, S2 in group G2. SH is hidden and SU is not promoted, so
-// neither is listed and neither may match anything.
+// The stack: S1 in group G1, S2 in group G2. SH is hidden, so it is not listed and may
+// match nothing. SU is not promoted but not hidden, so its public page still shows it
+// (AECI-2551). It joins the stack only in the test that saves it.
 const S1 = u(1);
 const S2 = u(2);
 const SH = u(3);
@@ -73,7 +74,7 @@ const E = u(15); // E → SH, the stack side is hidden
 const F = u(16); // no edges
 const G = u(17); // S1 → G and S2 – G, both live
 const H = u(18); // H → OTHER's saved product only
-const J = u(19); // J → SU, the stack side is not promoted
+const J = u(19); // J → SU, the stack side is not promoted (saved in one test only)
 const CONNECTOR = u(20);
 const OTHERS = u(21);
 
@@ -169,7 +170,6 @@ beforeEach(async () => {
     { profileId: ME, productId: S1, groupId: G1 },
     { profileId: ME, productId: S2, groupId: G2 },
     { profileId: ME, productId: SH, groupId: null },
-    { profileId: ME, productId: SU, groupId: null },
     { profileId: OTHER, productId: OTHERS, groupId: G_OTHER },
   ]);
 });
@@ -218,7 +218,7 @@ const ids = (body: ProductsListResponse) => body.data.map((row) => row.id);
 describe('GET /api/account/stack/products', () => {
   it('keeps only the products a live edge joins to a listed stack product', async () => {
     const body = await page('/api/account/stack/products?sort=name&perPage=100');
-    // C (retired), D (vetoed), E (hidden stack side), J (unpromoted stack side), F (no
+    // C (retired), D (vetoed), E (hidden stack side), J (SU is not saved), F (no
     // edge) and H (another account's stack) are out. So are S1 and S2: no edge joins
     // either to the rest of the stack.
     expect(ids(body)).toEqual([A, B, G]);
@@ -353,8 +353,17 @@ describe('GET /api/account/stack/matches', () => {
     ]);
     // Both arms count, in name order (case-blind).
     expect(byId.get(G)!.map((m) => m.product.id)).toEqual([S1, S2]);
-    // Retired, vetoed, unlisted stack side, no edge, unknown id: nothing.
+    // Retired, vetoed, hidden stack side, a product not on the list, no edge, unknown id:
+    // nothing.
     for (const id of [C, D, E, F, J, unknown]) expect(byId.get(id)).toEqual([]);
+  });
+
+  it('counts a saved product that is not promoted but not hidden (AECI-2551)', async () => {
+    // The public page shows it, so the stack lists it and it matches like any other.
+    await t.db.insert(stackItems).values({ profileId: ME, productId: SU, groupId: null });
+    const body = await matches([J]);
+    expect(body.data[0]!.matches.map((m) => m.product.id)).toEqual([SU]);
+    expect(ids(await page('/api/account/stack/products?sort=name&perPage=100'))).toContain(J);
   });
 
   it('matches a stack product against the rest of the stack', async () => {

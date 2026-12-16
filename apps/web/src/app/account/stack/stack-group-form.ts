@@ -13,9 +13,12 @@ import {
 
 import {
   STACK_GROUP_LABEL_MAX,
-  StackGroupLabelSchema,
+  normalizeStackGroupLabel,
   sameStackGroupLabel,
+  stackGroupLabelLength,
+  stackGroupLabelProblem,
   type StackGroup,
+  type StackGroupLabelProblem,
 } from '@aeci/shared';
 
 import { AecButton } from '../../shared/button/button';
@@ -32,7 +35,11 @@ import { AecFormSubmit } from '../../shared/form-field/form-submit';
  * "Rename" in a group's menu opens it in place of that group's header.
  *
  * - The placeholder is "Preconstruction", a neutral example (§5).
- * - It checks the name before it asks the API: 1 to 40 characters, and not a name the
+ * - It checks the name before it asks the API, by the API's own rule
+ *   (`stackGroupLabelProblem`, AECI-2551): trimmed and in NFC, 1 to 40 characters
+ *   counted in code points, at least one visible character, no control character. It
+ *   sets no `maxlength`, which counts UTF-16 units and cut an emoji name mid-character.
+ *   A name over 40 says so as the reader types, and is never cut. And not a name the
  *   reader already uses, ignoring case (`sameStackGroupLabel`). A duplicate says "You
  *   already have a group called Field tools.", with the group's own spelling. The API
  *   checks too (`409 STACK_GROUP_DUPLICATE`), and the page passes that back as
@@ -66,7 +73,6 @@ import { AecFormSubmit } from '../../shared/form-field/form-submit';
             [id]="inputId()"
             type="text"
             autocomplete="off"
-            [attr.maxlength]="labelMax"
             i18n-placeholder="@@myStack.group.placeholder"
             placeholder="Preconstruction"
             [value]="draft()"
@@ -127,7 +133,6 @@ export class StackGroupForm {
   readonly save = output<string>();
   readonly cancelled = output<void>();
 
-  protected readonly labelMax = STACK_GROUP_LABEL_MAX;
   protected readonly labelClass = FIELD_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly errorClass = FIELD_ERROR_CLASS;
@@ -155,22 +160,26 @@ export class StackGroupForm {
   }
 
   protected onInput(event: Event): void {
-    this.draft.set((event.target as HTMLInputElement).value);
-    this.localError.set('');
+    const value = (event.target as HTMLInputElement).value;
+    this.draft.set(value);
     this.shownServerError.set('');
+    // Too long says so at once, counted as the API counts (AECI-2551). Other problems
+    // wait for the save, so an empty box is not an error while the reader types.
+    this.localError.set(
+      stackGroupLabelProblem(value) === 'too_long' ? labelProblemText('too_long', value) : '',
+    );
   }
 
   protected submit(): void {
-    const parsed = StackGroupLabelSchema.safeParse(this.draft());
-    if (!parsed.success) {
-      this.localError.set(
-        $localize`:@@myStack.group.labelError:Enter a group name of 1 to ${STACK_GROUP_LABEL_MAX}:MAX: characters.`,
-      );
+    const problem = stackGroupLabelProblem(this.draft());
+    if (problem !== null) {
+      this.localError.set(labelProblemText(problem, this.draft()));
       this.focus();
       return;
     }
+    const label = normalizeStackGroupLabel(this.draft());
     const taken = this.groups().find(
-      (g) => g.id !== this.groupId() && sameStackGroupLabel(g.label, parsed.data),
+      (g) => g.id !== this.groupId() && sameStackGroupLabel(g.label, label),
     );
     if (taken) {
       this.localError.set(
@@ -180,6 +189,22 @@ export class StackGroupForm {
       return;
     }
     this.localError.set('');
-    this.save.emit(parsed.data);
+    this.save.emit(label);
+  }
+}
+
+/** The message for each way a name can fail, the API's rule (AECI-2551). */
+function labelProblemText(problem: StackGroupLabelProblem, raw: string): string {
+  switch (problem) {
+    case 'too_long': {
+      const count = stackGroupLabelLength(raw);
+      return $localize`:@@myStack.group.labelTooLong:Group names can be up to ${STACK_GROUP_LABEL_MAX}:MAX: characters. This one has ${count}:COUNT:.`;
+    }
+    case 'invisible':
+      return $localize`:@@myStack.group.labelInvisible:Enter a group name with at least one letter, number or symbol.`;
+    case 'control':
+      return $localize`:@@myStack.group.labelControl:Remove the tab or line break from the group name.`;
+    default:
+      return $localize`:@@myStack.group.labelEmpty:Enter a group name.`;
   }
 }

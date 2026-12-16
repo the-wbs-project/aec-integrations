@@ -88,6 +88,9 @@ import { readProductsPage } from './products';
 type StackContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type Handler = (c: StackContext) => Promise<Response>;
 
+/** The UTF-8 byte-order mark the CSV download starts with (AECI-2551). */
+export const STACK_EXPORT_CSV_BOM = '\uFEFF';
+
 /** `metadata.source` of the forward, the account routes' own. */
 const FORWARD_SOURCE = 'account';
 
@@ -103,6 +106,18 @@ async function parseJsonBody<T>(c: StackContext, schema: ZodType<T>): Promise<T>
 
 function notFound(what: 'item' | 'group'): ApiError {
   return new ApiError(404, ApiErrorCode.NOT_FOUND, `Stack ${what} not found`);
+}
+
+/**
+ * A body `group_id` that names no group of the caller's: `404 NOT_FOUND` with
+ * `field: 'group_id'` (AECI-2551). The same answer as a group deleted while the write
+ * ran (`scrubStackError`), so a page whose copy is stale gets one code for both and
+ * re-reads the list.
+ */
+function groupNotFound(): ApiError {
+  return new ApiError(404, ApiErrorCode.NOT_FOUND, 'Stack group not found', {
+    field: 'group_id',
+  });
 }
 
 function invalid(field: string, message: string): ApiError {
@@ -206,10 +221,14 @@ export function createExportMyStackHandler(
     });
     if (format === 'csv') {
       headers.set('Content-Type', 'text/csv; charset=utf-8');
-      const body = toCsv(
-        STACK_EXPORT_CSV_COLUMNS,
-        rows.map((row) => STACK_EXPORT_CSV_COLUMNS.map((column) => row[column])),
-      );
+      // A UTF-8 byte-order mark first (AECI-2551): Excel on Windows reads a CSV without
+      // one as the system code page and garbles every non-Latin name.
+      const body =
+        STACK_EXPORT_CSV_BOM +
+        toCsv(
+          STACK_EXPORT_CSV_COLUMNS,
+          rows.map((row) => STACK_EXPORT_CSV_COLUMNS.map((column) => row[column])),
+        );
       return new Response(body, { status: 200, headers });
     }
     const body: StackExport = {
@@ -317,9 +336,7 @@ export function createAddStackItemHandler(dbFor: DbFactory = getDb): Handler {
       .where(and(eq(products.id, payload.product_id), stackListedOn(products)))
       .limit(1);
     if (!product) throw invalid('product_id', 'Unknown product');
-    if (groupId !== null && !(await ownGroup(db, userId, groupId))) {
-      throw invalid('group_id', 'Unknown group');
-    }
+    if (groupId !== null && !(await ownGroup(db, userId, groupId))) throw groupNotFound();
 
     const [existing] = await db
       .select({ id: stackItems.id })
@@ -394,9 +411,7 @@ export function createMoveStackItemHandler(dbFor: DbFactory = getDb): Handler {
 
     const item = await ownItem(db, userId, itemId);
     if (!item) throw notFound('item');
-    if (target !== null && !(await ownGroup(db, userId, target))) {
-      throw invalid('group_id', 'Unknown group');
-    }
+    if (target !== null && !(await ownGroup(db, userId, target))) throw groupNotFound();
     if (item.groupId === target) return respond(c, db, []);
 
     const owned = and(eq(stackItems.id, itemId), eq(stackItems.profileId, userId));

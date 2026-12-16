@@ -72,7 +72,7 @@ migration that recreates a table here.
 
 | Table | Step | Columns |
 |---|---|---|
-| `stack_groups` | A | `id`, `profile_id`, `label` (text, 1 to 40 characters, trimmed), `position`, `created_at`, `updated_at` |
+| `stack_groups` | A | `id`, `profile_id`, `label` (text, trimmed, then NFC, 1 to 40 characters counted in code points, at least one visible character, AECI-2551), `position`, `created_at`, `updated_at` |
 | `stack_items` | A | `id`, `profile_id`, `product_id`, `group_id` (null means "no group"), `added_at`. Unique on (`profile_id`, `product_id`, `group_id`). A plain index on (`profile_id`, `group_id`) serves every read by account (AECI-2468) |
 | `profiles.stack_excluded_from_totals` | A | Integer boolean, default `0`. `1` leaves the list out of every vendor total (§10) |
 | `profiles.stack_notice_seen_at` | A | When the first-save notice was shown (§6). Null until then |
@@ -84,6 +84,11 @@ A product the reader saved can later leave the catalog, in one of two ways (corr
 - **Hidden.** AECi hides the product and the product row stays. The item row stays too. The list shows it
   as "No longer listed", and it counts toward no match and no total (`stackListedOn`). It reads as listed
   again if the product is unhidden.
+
+"Listed" is the public product page's own rule: `hidden_at IS NULL` (`visibleProductOn`, ADR 0052). It
+does not read `promotion_status` (AECI-2551). No public read does, because promote resets that column. A
+D1 row whose status is not `promoted` still has a public page, so the stack lists it too, and the page's
+"In my stack" and the list never disagree.
 - **Retracted.** A retraction deletes the product row (`apps/api/src/lib/retract-product.ts`). The item
   rows cascade away with it, through `stack_items.product_id`. The reader's list simply no longer holds
   the product. Nothing shows as "No longer listed", and nothing records that the item was there.
@@ -92,7 +97,8 @@ Only a hidden product ever shows as "No longer listed". The retraction plan neve
 item rows it removes, because no ops path may read list rows (§4 rule 2).
 
 Caps: 200 items and 20 groups per account. They stop abuse and bound the match query. A write over a cap
-returns `422 STACK_LIMIT`.
+returns `422 STACK_LIMIT`. The page takes both numbers from `STACK_MAX_ITEMS` and `STACK_MAX_GROUPS` in
+`@aeci/shared`.
 
 ## 4. Access controls (Q59, plan finding 5.9)
 
@@ -300,6 +306,49 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
   shows nothing. A "Filter your list" box shows once the list holds 15 or more products. While it
   filters, each group header reads "2 of 4 products". When the list drops below 15 the box hides and its
   text clears, so it never filters out of sight (AECI-2476).
+
+**At a cap (AECI-2551).** Each disabled control says why, in a visible sentence that is its
+`aria-describedby`.
+
+- At 200 products the add box is disabled, and its hint reads "Your stack is full. Remove a product to add
+  another." in place of "Keep typing to add the next one.".
+- At 20 groups "New group" stays focusable with `aria-disabled`, and a line under the list header reads
+  "You can have up to 20 groups.".
+
+**Group names (AECI-2551).** The page checks a name by the API's rule (`stackGroupLabelProblem` in
+`@aeci/shared`): trimmed, then NFC, 1 to 40 characters counted in code points, at least one visible
+character, no control character. The input sets no `maxlength`, because that counts UTF-16 units and cut
+an emoji name mid-character. A name over 40 says so as the reader types: "Group names can be up to 40
+characters. This one has 41.". It is never cut. A name with nothing visible reads "Enter a group name with
+at least one letter, number or symbol.". A name another tab took reads "You already have a group called
+Field tools.", with the stored spelling from a fresh read. When that read does not find it, the sentence
+names no group: "You already have a group with that name.".
+
+**When a save fails (AECI-2551).** One sentence per kind of failure, the same on the stack page, its two
+dialogs, the product page and the totals control (`account/stack/stack-failure.ts`).
+
+| Failure | What the reader sees |
+|---|---|
+| The page was out of date: `404` (an item or group another tab removed), `409`, `422` | The store reads the list again first, so counts, groups and the add box show the server's list. A `404` then reads "Your stack changed in another tab. This page now shows the latest version." |
+| `422 STACK_LIMIT` | "Your stack is full. Remove a product to add another." or "You can have up to 20 groups." |
+| `429` | "Too many changes in a short time. Wait a minute, then try again." The `write` bucket sends no `Retry-After` (`docs/waf-rate-limits.md` §6.1) |
+| `401`, and the browser cannot repair the session | "Your session has ended. Sign in again", a link to `/auth/login?return=<this page>`. The header turns to "Sign in". The stack page shows it once, at the top. On the product page the press is kept as the save intent, so the save completes after sign-in, as the signed-out flow does |
+| Anything else | "Could not save that change. Try again." The totals control adds "Your setting has not changed." (above) |
+
+A `401` follows the rule of the authenticated reads (`auth/session-recovery.ts`, AECI-954). The browser
+first tries to repair its session. When one survives, the write runs once more. A `401` comes from the
+session guard before any write, so the retry cannot write twice. A retry that still answers `401` is a
+plain failure, because signing in again would not fix it.
+
+Some failures are not failures. Removing a product another tab already removed (`404`, and the fresh read
+no longer holds it) reads as removed. Undo of a product already saved is a `200` that writes nothing. On
+the product page a failed Undo keeps its Undo button, and a failed "Add to a group" keeps the select, so the
+reader can try again.
+
+**Download (AECI-2551).** "Download CSV" and "Download JSON" fetch the file in script, then hand it to
+the browser under the API's own file name. A plain link saved the API's error body as the file when the
+session had ended. A `401` shows the session step above, and any other failure "Could not download your
+stack. Try again." under the buttons. The API's `private, no-store` is unchanged.
 
 **Terms sentence.** The Terms gain a sentence in which the reader confirms they may share this
 information. Counsel called it weak protection (Q59). We keep it.

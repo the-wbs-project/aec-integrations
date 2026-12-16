@@ -9,7 +9,7 @@
  * `requireAuth()` authenticates them — no token is threaded by hand. Only ever
  * called from user actions / `afterNextRender`, never during SSR render.
  */
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams, type HttpResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
@@ -199,10 +199,19 @@ export class AccountApi {
     );
   }
 
-  /** The same-origin URL behind "Download my stack". A plain link: the API answers
-   *  with `Content-Disposition: attachment`, so the browser saves the file. */
-  stackExportUrl(format: StackExportFormat): string {
-    return `/api/account/stack/export?format=${format}`;
+  /**
+   * "Download my stack" (§4.7), fetched in script (AECI-2551): the body as a `Blob`,
+   * with the headers, so the page reads the API's file name and can tell a failure from
+   * a file. A plain link saved an error body as the file when the session had ended.
+   */
+  downloadStack(format: StackExportFormat): Promise<HttpResponse<Blob>> {
+    return firstValueFrom(
+      this.http.get('/api/account/stack/export', {
+        params: { format },
+        observe: 'response',
+        responseType: 'blob',
+      }),
+    );
   }
 
   /** Catalog products by name, for the My stack add box. The public `GET /api/products`

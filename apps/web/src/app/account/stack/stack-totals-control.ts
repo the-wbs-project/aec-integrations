@@ -12,6 +12,8 @@ import { Analytics } from '../../analytics/analytics';
 import { AecButton } from '../../shared/button/button';
 import { AccountApi } from '../account-api';
 import { MyStackStore } from './my-stack-store';
+import { stackFailureText, type StackFailure } from './stack-failure';
+import { StackSessionEnded } from './stack-session-ended';
 
 /** Gives each copy of the control its own element ids: it renders in several places. */
 let nextId = 0;
@@ -32,7 +34,10 @@ let nextId = 0;
  * ── SAVING ─────────────────────────────────────────────────────────────────
  * The sentence and the button change the moment the button is pressed. The save runs
  * through `PATCH /api/account/stack/settings`. On a failure the state goes back and an
- * error says nothing changed. A second press while a save runs does nothing.
+ * error says nothing changed, in the wording every My stack surface shares
+ * (`stack-failure.ts`, AECI-2551): a `429` says to wait a minute, and a session that
+ * ended shows "Sign in again" (`aec-stack-session-ended`), back to this page. A second
+ * press while a save runs does nothing.
  *
  * ── ACCESSIBILITY ──────────────────────────────────────────────────────────
  * The state sentence and the help text describe the button (`aria-describedby`), so a
@@ -46,7 +51,7 @@ let nextId = 0;
 @Component({
   selector: 'aec-stack-totals-control',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AecButton],
+  imports: [AecButton, StackSessionEnded],
   host: { class: 'block' },
   template: `
     @if (ready()) {
@@ -102,15 +107,24 @@ let nextId = 0;
         >
           {{ status() }}
         </p>
-        @if (failed()) {
+        @if (failure() === 'session') {
+          @if (showSessionStep()) {
+            <aec-stack-session-ended class="mt-2" [tone]="tone()" />
+          }
+        } @else if (failure(); as kind) {
           <p
             class="mt-2 text-sm font-semibold"
             [class]="onBrand() ? 'text-(--text-on-brand)' : 'text-(--status-error)'"
             role="alert"
             data-testid="stack-totals-error"
-            i18n="@@myStack.totals.failed"
           >
-            Could not save. Your setting has not changed. Try again.
+            @if (kind === 'rate') {
+              {{ rateText }}
+            } @else {
+              <ng-container i18n="@@myStack.totals.failed"
+                >Could not save that change. Your setting has not changed. Try again.</ng-container
+              >
+            }
           </p>
         }
       </div>
@@ -133,6 +147,12 @@ export class StackTotalsControl {
    * sentence already says what vendors may see (mock-up 1e, `MY_STACK_SPEC.md` §6).
    */
   readonly showHelp = input(true);
+
+  /**
+   * Whether this copy shows its own "Sign in again" step when the session ended. The
+   * stack page shows one step for the whole page, so its copy sets this to `false`.
+   */
+  readonly showSessionStep = input(true);
 
   protected readonly onBrand = computed(() => this.tone() === 'on-brand');
 
@@ -157,7 +177,9 @@ export class StackTotalsControl {
     () => this.store.settings()?.excluded_from_totals ?? false,
   );
   protected readonly saving = signal(false);
-  protected readonly failed = signal(false);
+  /** Why the last save failed, or `null`. One wording with every surface (AECI-2551). */
+  protected readonly failure = signal<StackFailure | null>(null);
+  protected readonly rateText = stackFailureText('rate');
   /** The visible status line, also the polite live region. */
   protected readonly status = signal('');
 
@@ -166,7 +188,7 @@ export class StackTotalsControl {
     const previous = this.excluded();
     const next = !previous;
     this.excluded.set(next);
-    this.failed.set(false);
+    this.failure.set(null);
     this.saving.set(true);
     this.status.set($localize`:@@myStack.totals.saving:Saving…`);
     try {
@@ -179,10 +201,10 @@ export class StackTotalsControl {
       this.status.set(
         $localize`:@@myStack.totals.saved:Saved. This applies from the next monthly total.`,
       );
-    } catch {
+    } catch (err) {
       this.excluded.set(previous);
       this.status.set('');
-      this.failed.set(true);
+      this.failure.set(this.store.failureOf(err));
     } finally {
       this.saving.set(false);
     }

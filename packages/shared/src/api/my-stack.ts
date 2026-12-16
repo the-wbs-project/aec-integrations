@@ -35,17 +35,69 @@ export type StackLimitKind = z.infer<typeof StackLimitKindSchema>;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /**
- * A group label: trimmed, then 1 to {@link STACK_GROUP_LABEL_MAX} characters, no control
- * characters. Length counts code points, so an emoji is one character.
+ * A character a reader can see (AECI-2551): not a space or separator (`\p{Z}`), not a
+ * control, format, surrogate, private-use or unassigned code point (`\p{C}`, which
+ * holds the zero-width space U+200B, the joiners and the byte-order mark), not a
+ * combining mark on its own (`\p{M}`), and not one of the Hangul fillers, which are
+ * letters that draw nothing.
  */
-export const StackGroupLabelSchema = z
-  .string()
-  .trim()
-  .refine((s) => s.length > 0, { message: 'Label is required' })
-  .refine((s) => [...s].length <= STACK_GROUP_LABEL_MAX, {
-    message: `Label is at most ${STACK_GROUP_LABEL_MAX} characters`,
-  })
-  .refine((s) => !CONTROL_CHARS.test(s), { message: 'Label has a control character' });
+const VISIBLE_CHAR = /[^\p{Z}\p{C}\p{M}ᅟᅠㅤﾠ]/u;
+
+/** The label as the API stores it: trimmed, then in Unicode NFC. */
+export function normalizeStackGroupLabel(raw: string): string {
+  return raw.trim().normalize('NFC');
+}
+
+/**
+ * The label's length as the API counts it: code points after
+ * {@link normalizeStackGroupLabel}, so an emoji is one character. The page counts the
+ * same way, never in UTF-16 units (`maxlength`).
+ */
+export function stackGroupLabelLength(raw: string): number {
+  return [...normalizeStackGroupLabel(raw)].length;
+}
+
+/**
+ * What is wrong with a label, or `null` when it is valid (AECI-2551). The page shows a
+ * message for each, and the API refuses each as `400 VALIDATION_FAILED`.
+ *
+ *  - `empty`: nothing left after trimming.
+ *  - `invisible`: no character a reader can see, such as only a zero-width space.
+ *  - `too_long`: more than {@link STACK_GROUP_LABEL_MAX} code points.
+ *  - `control`: a control character such as a tab.
+ */
+export type StackGroupLabelProblem = 'empty' | 'invisible' | 'too_long' | 'control';
+
+export function stackGroupLabelProblem(raw: string): StackGroupLabelProblem | null {
+  const label = normalizeStackGroupLabel(raw);
+  if (label.length === 0) return 'empty';
+  if (CONTROL_CHARS.test(label)) return 'control';
+  if (!VISIBLE_CHAR.test(label)) return 'invisible';
+  if ([...label].length > STACK_GROUP_LABEL_MAX) return 'too_long';
+  return null;
+}
+
+const LABEL_PROBLEM_MESSAGES: Record<StackGroupLabelProblem, string> = {
+  empty: 'Label is required',
+  invisible: 'Label needs at least one visible character',
+  too_long: `Label is at most ${STACK_GROUP_LABEL_MAX} characters`,
+  control: 'Label has a control character',
+};
+
+/**
+ * A group label: trimmed, then NFC, then 1 to {@link STACK_GROUP_LABEL_MAX} code points
+ * with at least one visible character and no control character
+ * ({@link stackGroupLabelProblem}). The parsed value is the normalised label, which is
+ * what the API stores. Labels stored before AECI-2551 are read as they are.
+ */
+export const StackGroupLabelSchema = z.string().transform((raw, ctx) => {
+  const problem = stackGroupLabelProblem(raw);
+  if (problem !== null) {
+    ctx.addIssue({ code: 'custom', message: LABEL_PROBLEM_MESSAGES[problem] });
+    return z.NEVER;
+  }
+  return normalizeStackGroupLabel(raw);
+});
 
 /** A catalog product id as the request names it. Existence is checked by the API. */
 const ProductIdSchema = z.string().min(1).max(100);
@@ -66,13 +118,13 @@ export const MoveStackItemSchema = z.strictObject({
 export type MoveStackItemInput = z.infer<typeof MoveStackItemSchema>;
 
 /**
- * True when two group labels are the same name: trimmed, and ignoring case (AECI-2501).
+ * True when two group labels are the same name: trimmed, NFC, and ignoring case (AECI-2501).
  * The API refuses a create or rename that would give the account two such groups
  * (`409 STACK_GROUP_DUPLICATE`), and the page checks first with the same rule.
  * `compareText` is the repo's case-blind comparison, so accents still count.
  */
 export function sameStackGroupLabel(a: string, b: string): boolean {
-  return compareText(a.trim(), b.trim()) === 0;
+  return compareText(normalizeStackGroupLabel(a), normalizeStackGroupLabel(b)) === 0;
 }
 
 /** `POST /api/account/stack/groups` and `PATCH /api/account/stack/groups/:groupId`. */
