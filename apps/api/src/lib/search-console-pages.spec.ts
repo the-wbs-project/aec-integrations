@@ -1198,7 +1198,7 @@ function daysThrough(from: string, through: string): string[] {
 }
 
 describe('readSearchConsoleFreshness', () => {
-  it('says not connected with no ledger row, stale after 7 days, and fresh otherwise', async () => {
+  it('says not connected with no ledger row, stale after 8 days, and fresh otherwise', async () => {
     expect(await readSearchConsoleFreshness(t.db, 'google', NOW)).toEqual({
       fetchedAt: null,
       note: 'search_console_not_connected',
@@ -1208,16 +1208,18 @@ describe('readSearchConsoleFreshness', () => {
       host: 'www.aecintegrations.com',
       day: '2026-12-01',
       rows: 0,
-      fetchedAt: '2026-12-13T21:00:00.000Z',
+      fetchedAt: '2026-12-12T21:00:00.000Z',
       source: 'weekly',
     });
+    // 8 days and 1 hour old: stale (ruled 2026-12-16, SEARCH_CONSOLE_STALE_DAYS = 8).
     expect(await readSearchConsoleFreshness(t.db, 'google', NOW)).toEqual({
-      fetchedAt: '2026-12-13T21:00:00.000Z',
+      fetchedAt: '2026-12-12T21:00:00.000Z',
       note: 'search_console_stale',
     });
+    // 7 days and 1 hour old: a weekly run a few hours late still reads fresh.
     expect(
-      await readSearchConsoleFreshness(t.db, 'google', new Date('2026-12-15T00:00:00.000Z')),
-    ).toEqual({ fetchedAt: '2026-12-13T21:00:00.000Z', note: null });
+      await readSearchConsoleFreshness(t.db, 'google', new Date('2026-12-19T22:00:00.000Z')),
+    ).toEqual({ fetchedAt: '2026-12-12T21:00:00.000Z', note: null });
     // Bing has no rows: not connected, whatever Google holds.
     expect((await readSearchConsoleFreshness(t.db, 'bing', NOW)).note).toBe(
       'search_console_not_connected',

@@ -1499,7 +1499,7 @@ windows" above.
 `data-quality-error` alert and is in the daily digest.
 
 **What it measures.** Whether the newest `search_console_pulls.fetched_at` for Google is older than
-`SEARCH_CONSOLE_STALE_DAYS`. A tier that never pulled passes with "nothing to measure". The vendor
+`SEARCH_CONSOLE_STALE_DAYS` (8 days, ruled 2026-12-16). A tier that never pulled passes with "nothing to measure". The vendor
 Performance page shows the same staleness note to vendors (`VENDOR_PERFORMANCE_SPEC.md` §4.4).
 
 **What a firing means.** No run wrote a day for that long. Either the job stopped, which

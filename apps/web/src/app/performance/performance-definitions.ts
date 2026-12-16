@@ -95,8 +95,8 @@ export class PerformanceDefinitions {
       },
       {
         key: 'own',
-        term: $localize`:@@performance.def.own.term:Your own visits`,
-        text: $localize`:@@performance.def.own:We leave out visits by your team only while they are signed in. We cannot recognise your team when they are signed out, so those visits count.`,
+        term: $localize`:@@performance.def.own.termViews:Your own views`,
+        text: $localize`:@@performance.def.ownViews:We leave out views by your team only while they are signed in. We cannot recognise your team when they are signed out, so those views count.`,
       },
       {
         key: 'pair',
@@ -147,13 +147,13 @@ export class PerformanceDefinitions {
         key: 'filter',
         term: $localize`:@@performance.def.filter.term:Automation filter`,
         text: version
-          ? $localize`:@@performance.def.filter:We judge each visit with a set of checks. The checks are a heuristic. When they change, we date the change here and do not compare across it. This period uses version ${version}:VERSION:.`
-          : $localize`:@@performance.def.filterNone:We judge each visit with a set of checks. The checks are a heuristic. When they change, we date the change here and do not compare across it. No day in this period has been checked yet.`,
+          ? $localize`:@@performance.def.filterView:We judge each view with a set of checks. The checks are a heuristic. When they change, we date the change here and do not compare across it. This period uses version ${version}:VERSION:.`
+          : $localize`:@@performance.def.filterNoneView:We judge each view with a set of checks. The checks are a heuristic. When they change, we date the change here and do not compare across it. No day in this period has been checked yet.`,
       },
       {
         key: 'floor',
         term: $localize`:@@performance.def.floor.term:Small groups`,
-        text: $localize`:@@performance.def.floorHidden:A source or country with fewer than ${SMALL_GROUP_FLOOR}:FLOOR: visits shows as "Hidden for privacy", here and in the CSV. So do a few cells beside it, so that a small one cannot be worked out from the rest. These tables have no total row, because a total would reveal those cells.`,
+        text: $localize`:@@performance.def.floorHiddenCounts:A source with fewer than ${SMALL_GROUP_FLOOR}:FLOOR: arrivals, or a country with fewer than ${SMALL_GROUP_FLOOR}:FLOOR: views, shows as "Hidden for privacy", here and in the CSV. When needed, more cells are hidden beside it, so that at least 2 cells, together counting ${SMALL_GROUP_FLOOR}:FLOOR: or more, are hidden. These tables have no total row, because a total would reveal those cells.`,
       },
       {
         key: 'dates',

@@ -71,6 +71,18 @@ import { PerformanceTableBase } from './performance-table-base';
             />
           </div>
         }
+        @if (s.unlisted() > 0) {
+          <p class="m-0 mb-3 text-t-14" data-perf-unlisted-toggle data-perf-noprint>
+            <button
+              type="button"
+              [class]="linkButton"
+              [attr.aria-controls]="idPrefix() + '-it-cap'"
+              (click)="toggleUnlisted()"
+            >
+              {{ unlistedToggleText() }}
+            </button>
+          </p>
+        }
         <div
           [class]="t.region"
           role="region"
@@ -364,7 +376,18 @@ import { PerformanceTableBase } from './performance-table-base';
             >&ngsp; <span class="sr-only" i18n="@@performance.pairs.and">and</span>&ngsp;
             <span>{{ names[1].name }}</span> </span
           >&ngsp;
-          <span [class]="t.sub">{{ relationText(row) }}</span>
+          @if (!row.unlisted) {
+            <span [class]="t.sub">{{ relationText(row) }}</span>
+          } @else {
+            <span class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" data-perf-unlisted>
+              <span [class]="unlistedBadge">{{ notListedText }}</span>
+              @if (unlistedReasonText(row.unlisted); as why) {
+                <span class="text-t-12 text-(--text-secondary)" data-perf-unlisted-reason>{{
+                  why
+                }}</span>
+              }
+            </span>
+          }
         </th>
         <td [class]="t.num">{{ fmt(row.views) }}</td>
         <td [class]="t.num">{{ crawlFigure(row.crawls) }}</td>

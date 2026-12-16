@@ -22,6 +22,7 @@ import type { VendorPerformanceResponse } from '@aeci/shared/api/vendor-performa
 
 import {
   PerformanceSessionError,
+  type PerformanceExportQuery,
   type PerformanceQuery,
   type PerformanceSource,
   type PerformanceTableKind,
@@ -75,7 +76,7 @@ export class HttpPerformanceSource implements PerformanceSource {
   }
 
   /** A plain link: the browser sends the session cookie, and the file downloads. */
-  exportHref(query: PerformanceQuery): string {
+  exportHref(query: PerformanceExportQuery): string {
     return `${this.base()}/export${queryString(query)}`;
   }
 }

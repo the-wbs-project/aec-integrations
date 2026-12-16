@@ -155,7 +155,7 @@ describe('the CSV says what the JSON says', () => {
       const allProducts = await readVendorPerformanceProducts(t.db, {
         vendorId: V,
         mode,
-        query: { sort: 'views', offset: 0, limit: 100, zero: 'exclude' },
+        query: { sort: 'views', offset: 0, limit: 100, zero: 'exclude', unlisted: 'exclude' },
         now: NOW,
       });
       const productIds = new Set(rows.filter((r) => r.section === 'product').map((r) => r.key));
@@ -340,8 +340,9 @@ describe('floor modes', () => {
         expect(row[7]).toBe('hidden');
       }
     } else {
+      // Enough views: withheld to protect small groups, its own marker (ruled 2026-12-16).
       expect(rows).toEqual([
-        ['country', 'current', '', 'views', '', '', '', 'withheld_small_sample'],
+        ['country', 'current', '', 'views', '', '', '', 'withheld_small_groups'],
       ]);
     }
     // No hidden count appears anywhere in the country rows.

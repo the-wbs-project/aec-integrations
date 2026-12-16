@@ -12,6 +12,7 @@ import type {
   PerformanceSeriesEntry,
   PerformanceSuggestion,
   SearchEngineData,
+  UnlistedMark,
   VendorNote,
   VendorPerformanceResponse,
 } from '@aeci/shared/api/vendor-performance';
@@ -20,8 +21,10 @@ import {
   type CrawlDisplayGroup,
   DEFAULT_WINDOW_DAYS,
   MAX_WINDOW_DAYS,
+  SEARCH_CONSOLE_STALE_DAYS,
   SMALL_SAMPLE_VIEWS,
   TABLE_FIRST_ROWS,
+  type UnlistedReason,
   defaultTableDir,
   pairDisplayNames,
   planSuppression,
@@ -33,6 +36,7 @@ import {
   PerformanceNoEntitlementError,
   PerformanceSessionError,
   type PerformanceQuery,
+  type PerformanceExportQuery,
   type PerformanceSource,
   type PerformanceTableKind,
   type PerformanceTablePages,
@@ -109,6 +113,8 @@ interface FixtureProduct {
   readonly ref: PerformanceProductRef;
   /** Share of the vendor's product views. 0 = no views in any window. */
   readonly weight: number;
+  /** An owned product AECi hid from the public site (ruled 2026-12-16, P and Q). */
+  readonly hidden?: true;
 }
 
 interface FixturePair {
@@ -120,6 +126,11 @@ interface FixturePair {
   readonly relation: PerformancePairRow['relation'];
   readonly weight: number;
   readonly crawlWeight: number;
+  /**
+   * A pair the public site does not show, and why (ruled 2026-12-16, P and Q). `own`
+   * says whether it is the vendor's own doing. A vendor never sees a pair that is not.
+   */
+  readonly unlisted?: { readonly reason: UnlistedReason; readonly own: boolean };
 }
 
 type Range = readonly [number, number];
@@ -263,6 +274,66 @@ const SMALL_WORLD: FixtureWorld = {
   countries: COUNTRIES,
   suggestions: smallSuggestions,
 };
+
+// The "not on the public site" rows (ruled 2026-12-16, P and Q). An operator sees four
+// unlisted integrations and one hidden product. A vendor sees the two integrations it
+// retired or vetoed itself and its own hidden product. The pair another vendor retired
+// and the pair with another vendor's hidden product stay out of vendor mode entirely.
+const QUIET = ref(0x104, 'Summit Quiet Survey');
+const HUSHED = ref(0x207, 'Hushed Takeoff');
+const UNLISTED_WORLD: FixtureWorld = {
+  ...SMALL_WORLD,
+  products: [...SMALL_WORLD.products, { ref: QUIET, weight: 5, hidden: true }],
+  pairs: [
+    ...SMALL_PAIRS,
+    {
+      own: FIELD,
+      other: REVIT,
+      ownsBoth: false,
+      relation: delivered,
+      weight: 4,
+      crawlWeight: 6,
+      unlisted: { reason: 'retired', own: true },
+    },
+    {
+      own: MODEL,
+      other: ACC,
+      ownsBoth: false,
+      relation: delivered,
+      weight: 3,
+      crawlWeight: 5,
+      unlisted: { reason: 'vetoed', own: true },
+    },
+    {
+      own: COORD,
+      other: PROCORE,
+      ownsBoth: false,
+      relation: delivered,
+      weight: 3,
+      crawlWeight: 4,
+      unlisted: { reason: 'retired', own: false },
+    },
+    {
+      own: MODEL,
+      other: HUSHED,
+      ownsBoth: false,
+      relation: delivered,
+      weight: 2,
+      crawlWeight: 3,
+      unlisted: { reason: 'product_hidden', own: false },
+    },
+  ],
+};
+
+/** The row mark one mode sees, or `null` when the row stays out of that mode. */
+function markFor(
+  mode: FloorMode,
+  unlisted: { reason: UnlistedReason; own: boolean } | undefined,
+): UnlistedMark | null | undefined {
+  if (!unlisted) return undefined;
+  if (mode === 'vendor') return unlisted.own ? {} : null;
+  return { reasons: [unlisted.reason] };
+}
 
 // The large vendor (ruled 2026-12-15): 100 products, 400 integrations, so every
 // large-list control shows. Production's largest vendor has 24 products.
@@ -602,7 +673,9 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
     pairPool.map((p) => p.weight),
   );
 
-  const pairs: PerformancePairRow[] = pairPool.map((p, i) => {
+  const pairs: PerformancePairRow[] = pairPool.flatMap((p, i) => {
+    const mark = markFor(mode, p.unlisted);
+    if (mark === null) return [];
     const v = pairViewsSplit[i]!;
     const pv = pairPrevSplit[i]!;
     const clicks = (n: number) =>
@@ -613,11 +686,12 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
             elsewhere: Math.round(n * 0.25),
           }
         : null;
-    return {
+    const row: PerformancePairRow = {
       pair_key: pairKey(p.own, p.other),
       products: canonical(p.own, p.other),
       owns_both: p.ownsBoth,
-      relation: p.relation,
+      // An unlisted pair has no relation the public site states.
+      relation: mark ? { tier: null, via: null } : p.relation,
       views: v,
       crawls: world.failCrawls ? null : pairCrawls[i]!,
       assistant_fetches: world.failCrawls ? null : pairAssist[i]!,
@@ -630,7 +704,9 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
             outbound_clicks: clicks(pv),
           }
         : null,
+      ...(mark ? { unlisted: mark } : {}),
     };
+    return [row];
   });
 
   const products: PerformanceProductRow[] = pool.map((p, i) => {
@@ -652,6 +728,7 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
             outbound_clicks: collected ? Math.round(prevViews[i]! * 0.1) : null,
           }
         : null,
+      ...(p.hidden ? { unlisted: markFor(mode, { reason: 'product_hidden', own: true })! } : {}),
     };
   });
 
@@ -694,7 +771,9 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
   // ── Sources and countries ──
   const arrivals = productViews + (picked ? 0 : sumNullable(current, 'profile_views'));
   const breakdown = (weights: readonly (readonly [string, number])[]): FlooredBreakdown => {
-    if (arrivals < SMALL_SAMPLE_VIEWS) return { unavailable: 'small_sample', rows: arrivals };
+    if (arrivals < SMALL_SAMPLE_VIEWS) {
+      return { unavailable: 'small_sample', rows: arrivals, cause: 'too_few_views' };
+    }
     const counts = allocate(
       arrivals,
       weights.map(([, w]) => w),
@@ -713,7 +792,9 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
     }));
     const total = cells.reduce((a, c) => a + c.count, 0);
     if (mode === 'vendor') {
-      if (plan.withhold) return { unavailable: 'small_sample', rows: arrivals };
+      if (plan.withhold) {
+        return { unavailable: 'small_sample', rows: arrivals, cause: 'protects_small_groups' };
+      }
       // The cells it sees, then the hidden ones by key, with no flag and no count.
       const shown = cells.filter((c) => !c.below_floor && !c.complementary);
       const hidden: HiddenCell[] = cells
@@ -722,7 +803,9 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
         .sort((a, b) => compareText(a.key, b.key));
       return { cells: [...shown, ...hidden] };
     }
-    return plan.withhold ? { cells, total, small_sample: true } : { cells, total };
+    return plan.withhold
+      ? { cells, total, small_sample: true, withheld_cause: 'protects_small_groups' }
+      : { cells, total };
   };
   const sources = breakdown(world.sources);
   const countries = breakdown(world.countries);
@@ -828,7 +911,7 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       notes.push({
         code: 'search_console_stale',
         severity: 'warn',
-        message: 'The last search console pull is older than 7 days.',
+        message: `The last search console pull is older than ${SEARCH_CONSOLE_STALE_DAYS} days.`,
         params: { engine, last_pulled_at: e.last_pulled_at },
       });
     }
@@ -837,8 +920,19 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
   const sortedProducts = sortRows('products', products, 'views', 'desc');
   const sortedPairs = sortRows('pairs', pairs, 'views', 'desc');
   const first = world.firstRows ?? TABLE_FIRST_ROWS;
-  const active = <T extends PerformanceProductRow | PerformancePairRow>(rows: T[]) =>
-    rows.filter((r) => !isIdle(r));
+  const firstPage = <T extends PerformanceProductRow | PerformancePairRow>(rows: T[]) => {
+    const listed = rows.filter((r) => !r.unlisted);
+    const active = listed.filter((r) => !isIdle(r));
+    return {
+      floor_mode: mode,
+      rows: active.slice(0, first),
+      total: active.length,
+      zero_activity: listed.length - active.length,
+      unlisted: rows.filter((r) => r.unlisted && !isIdle(r)).length,
+      offset: 0,
+      limit: Math.max(1, first),
+    };
+  };
 
   const response: VendorPerformanceResponse = {
     floor_mode: mode,
@@ -860,7 +954,10 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
     },
     scope: {
       product: picked ? picked.ref : null,
-      products: [...world.products.map((p) => p.ref)].sort((a, b) => compareText(a.name, b.name)),
+      products: world.products
+        .filter((p) => !p.hidden)
+        .map((p) => p.ref)
+        .sort((a, b) => compareText(a.name, b.name)),
     },
     totals: {
       profile_views: picked
@@ -878,20 +975,8 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
     },
     series: current,
     previous_series: previous,
-    products: {
-      rows: active(sortedProducts).slice(0, first),
-      total: active(sortedProducts).length,
-      zero_activity: sortedProducts.length - active(sortedProducts).length,
-      offset: 0,
-      limit: Math.max(1, first),
-    },
-    pairs: {
-      rows: active(sortedPairs).slice(0, first),
-      total: active(sortedPairs).length,
-      zero_activity: sortedPairs.length - active(sortedPairs).length,
-      offset: 0,
-      limit: Math.max(1, first),
-    },
+    products: firstPage(sortedProducts),
+    pairs: firstPage(sortedPairs),
     crawls: world.failCrawls ? { unavailable: 'failed' } : { groups },
     ...(mode === 'operator'
       ? {
@@ -1060,6 +1145,9 @@ export const PERFORMANCE_FIXTURE_STATES = [
   'large',
   'large-more',
   'product-selected',
+  'unlisted-none',
+  'unlisted-some',
+  'unlisted-on',
   'noent',
   'noent-connector',
 ] as const;
@@ -1075,6 +1163,8 @@ export interface PerformanceFixture {
   readonly initialQuery: PerformanceQuery;
   /** The preview opens the first integration row and shows the chart as a table. */
   readonly drill?: boolean;
+  /** The preview presses both "Show N not on the public site" toggles once loaded. */
+  readonly showUnlisted?: boolean;
   /** `null` for the states with no data: loading, the two failed reads and the two
    *  no-entitlement states. */
   readonly world: FixtureWorld | null;
@@ -1231,6 +1321,31 @@ export function performanceFixture(state: PerformanceFixtureState): PerformanceF
         initialQuery: { product: FIELD.id },
         world: SMALL_WORLD,
       };
+    case 'unlisted-none':
+      return {
+        state,
+        label: 'Not on the public site: none, so no toggle',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: SMALL_WORLD,
+      };
+    case 'unlisted-some':
+      return {
+        state,
+        label: 'Not on the public site: some, toggle off',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: UNLISTED_WORLD,
+      };
+    case 'unlisted-on':
+      return {
+        state,
+        label: 'Not on the public site: toggle on in both tables',
+        today: '2026-12-10',
+        initialQuery: {},
+        showUnlisted: true,
+        world: UNLISTED_WORLD,
+      };
     case 'noent':
       return {
         state,
@@ -1310,27 +1425,33 @@ export class FixturePerformanceSource implements PerformanceSource {
         kind === 'products' ? built.products : built.pairs;
       const q = query.q?.trim().toLowerCase();
       const matched = q ? all.filter((r) => rowName(r).toLowerCase().includes(q)) : all;
-      const active = matched.filter((r) => !isIdle(r));
-      const idle = matched.filter((r) => isIdle(r));
+      // The reader's paging rule: an unlisted row counts only with activity, and joins the
+      // active rows only when asked for (ruled 2026-12-16, P and Q).
+      const include = query.unlisted === 'include';
+      const active = matched.filter((r) => !isIdle(r) && (include || !r.unlisted));
+      const idle = matched.filter((r) => isIdle(r) && !r.unlisted);
       const listed = query.zero === 'only' ? idle : active;
       const sorted = sortRows(kind, listed, query.sort, query.dir ?? defaultTableDir(query.sort));
       return {
+        floor_mode: this.mode,
         rows: sorted.slice(query.offset, query.offset + query.limit),
         total: active.length,
         zero_activity: idle.length,
+        unlisted: matched.filter((r) => r.unlisted && !isIdle(r)).length,
         offset: query.offset,
         limit: query.limit,
       } as PerformanceTablePages[K];
     });
   }
 
-  exportHref(query: PerformanceQuery): string {
+  exportHref(query: PerformanceExportQuery): string {
     const params = new URLSearchParams();
     if (query.from && query.to) {
       params.set('from', query.from);
       params.set('to', query.to);
     }
     if (query.product) params.set('product', query.product);
+    if (query.unlisted === 'include') params.set('unlisted', 'include');
     const qs = params.toString();
     return `/preview/performance/sample.csv${qs ? `?${qs}` : ''}`;
   }

@@ -1,5 +1,5 @@
 /**
- * The operator-only composition (AECI-940, PENDING RULING 2026-12-15) against the
+ * The operator-only composition (AECI-940, ruled 2026-12-16) against the
  * real-D1 harness. Every candidate row takes exactly one reason, the reasons sum to the
  * candidates, and `counted` is the summary's views for the same query.
  */

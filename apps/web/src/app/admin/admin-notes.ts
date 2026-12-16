@@ -1,6 +1,7 @@
 import { Component, computed, input } from '@angular/core';
 
 import type { AdminNote, AdminNoteCode } from '@aeci/shared';
+import { SEARCH_CONSOLE_STALE_DAYS } from '@aeci/shared/api/vendor-performance-rules';
 
 import { Chip } from '../shared/chip/chip';
 
@@ -327,11 +328,11 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
   search_console_not_connected: (p) =>
     $localize`:@@admin.notes.searchConsoleNotConnected:Search engine data for ${str(p, 'engine')}:ENGINE: is not connected for these pages yet.`,
   search_console_stale: (p) =>
-    $localize`:@@admin.notes.searchConsoleStale:${str(p, 'engine')}:ENGINE: data is out of date. The last pull was ${str(p, 'last_pulled_at')}:LAST_PULLED_AT:, more than 7 days ago.`,
+    $localize`:@@admin.notes.searchConsoleStale:${str(p, 'engine')}:ENGINE: data is out of date. The last pull was ${str(p, 'last_pulled_at')}:LAST_PULLED_AT:, more than ${SEARCH_CONSOLE_STALE_DAYS}:STALE_DAYS: days ago.`,
   pair_attribution_starts_at: (p) =>
     $localize`:@@admin.notes.pairAttributionStartsAt:Integration page views are attributed to their two products from ${str(p, 'since')}:SINCE:. Days before that have no integration page figures. That is missing data, not zero.`,
   small_group_suppressed: () =>
-    $localize`:@@admin.notes.smallGroupSuppressedSees:A vendor sees the marked source and country cells as "Hidden for privacy". Some count fewer than 5 visits, and others are hidden beside them so the small ones cannot be worked out.`,
+    $localize`:@@admin.notes.smallGroupSuppressedSees:A vendor sees the marked source and country cells as "Hidden for privacy". Some count fewer than 5 views, and others are hidden beside them so the hidden cells together count 5 or more.`,
   partial_failure: (p) =>
     $localize`:@@admin.notes.partialFailure:The ${str(p, 'section')}:SECTION: section did not load. The rest of the figures are current.`,
   window_partly_measured: (p) =>

@@ -30,7 +30,7 @@ interface Metric {
 
 /**
  * §5.2 item 2, attention and actions (AECI-941). Three cards: people viewing the pages,
- * visits sent to the vendor's sites, and automated requests. Views and clicks never
+ * clicks to the vendor's sites, and automated requests. Views and clicks never
  * share a card, and nothing on the page runs a funnel across them. The previous period
  * is an absolute count beside the change ("5 more", "3 fewer"), never a percentage
  * (§2.3 rule 8). No comparison is drawn across a classifier version change (rule 10).
@@ -226,7 +226,7 @@ export class PerformanceAttention {
       },
       {
         key: 'clicks',
-        title: $localize`:@@performance.card.clicks:Visits sent to your sites`,
+        title: $localize`:@@performance.card.clicksToYou:Clicks to your sites`,
         cols: '',
         metrics: [
           metric(

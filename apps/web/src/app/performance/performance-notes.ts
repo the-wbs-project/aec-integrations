@@ -38,15 +38,15 @@ export function performanceNoteText(
   const p = note.params ?? {};
   switch (note.code) {
     case 'classification_is_heuristic':
-      return $localize`:@@performance.note.heuristic:Views leave out visits we judged to be automated. That judgement is a heuristic, so a few automated visits may remain and a few people may be left out.`;
+      return $localize`:@@performance.note.heuristicViews:Views leave out requests we judged to be automated. That judgement is a heuristic, so a few automated requests may remain and a few people may be left out.`;
     case 'days_unclassified': {
       // A share of the days with views in both periods (the reader counts both), never
       // of the calendar days.
       const days = num(p, 'days');
       const withViews = num(p, 'days_with_views');
       return days === 1
-        ? $localize`:@@performance.note.unclassifiedOf.one:1 of the ${withViews}:WITH_VIEWS: days with views in this period and the one before has not been checked for automated visits yet, so its views are not filtered.`
-        : $localize`:@@performance.note.unclassifiedOf.many:${days}:DAYS: of the ${withViews}:WITH_VIEWS: days with views in this period and the one before have not been checked for automated visits yet, so their views are not filtered.`;
+        ? $localize`:@@performance.note.unclassifiedOf.one:1 of the ${withViews}:WITH_VIEWS: days with views in this period and the one before has not been checked for automated requests yet, so its views are not filtered.`
+        : $localize`:@@performance.note.unclassifiedOf.many:${days}:DAYS: of the ${withViews}:WITH_VIEWS: days with views in this period and the one before have not been checked for automated requests yet, so their views are not filtered.`;
     }
     case 'classification_version_seam': {
       const on = str(p, 'changed_on');
@@ -72,7 +72,7 @@ export function performanceNoteText(
       // cells are hidden, the operator which cells a vendor does not see.
       return mode === 'operator'
         ? performanceFloorWording().operatorNote
-        : $localize`:@@performance.note.floor:Some source and country cells are hidden for privacy. Some count fewer than ${SMALL_GROUP_FLOOR}:FLOOR: visits, and others are hidden beside them so a small one cannot be worked out.`;
+        : $localize`:@@performance.note.floor:Some source and country cells are hidden for privacy. Some count fewer than ${SMALL_GROUP_FLOOR}:FLOOR:, and others are hidden beside them so the hidden cells together count ${SMALL_GROUP_FLOOR}:FLOOR: or more.`;
     case 'window_partly_measured': {
       const from = str(p, 'measured_from');
       const date = from ? formatDay(from, locale, true) : '';

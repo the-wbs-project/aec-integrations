@@ -14,7 +14,9 @@ import type {
 import {
   type CrawlDisplayGroup,
   MAX_SUGGESTIONS,
+  SEARCH_CONSOLE_STALE_DAYS,
   SMALL_SAMPLE_VIEWS,
+  type WithheldCause,
 } from '@aeci/shared/api/vendor-performance-rules';
 
 import { AecButton } from '../shared/button/button';
@@ -320,9 +322,10 @@ interface ShownCell {
             class="m-0 mt-2 max-w-measure text-t-14 text-(--text-secondary)"
             i18n="@@performance.sources.desc"
           >
-            Arrivals by people, by the site their browser said they came from and by country. A
-            source is what the browser reported, so it can be wrong. "Direct or not recorded" mixes
-            typed addresses, bookmarks and browsers that send nothing.
+            Sources count arrivals by people, by the site their browser said they came from.
+            Countries count every view by people. A source is what the browser reported, so it can
+            be wrong. "Direct or not recorded" mixes typed addresses, bookmarks and browsers that
+            send nothing.
           </p>
           <div class="mt-4 grid gap-6 lg:grid-cols-2">
             @for (b of breakdowns(); track b.key) {
@@ -355,12 +358,16 @@ interface ShownCell {
                       data-perf-withheld
                       i18n="@@performance.sources.none"
                     >
-                      No visits by people in this period.
+                      No views by people in this period.
                     </p>
                   }
                   @case ('small') {
-                    <p class="m-0 mt-2 text-t-14 text-(--text-secondary)" data-perf-withheld>
-                      {{ smallText(b.rows) }}
+                    <p
+                      class="m-0 mt-2 text-t-14 text-(--text-secondary)"
+                      data-perf-withheld
+                      [attr.data-perf-withheld-cause]="b.cause"
+                    >
+                      {{ withheldText(b.cause, b.rows) }}
                     </p>
                   }
                   @default {
@@ -380,13 +387,8 @@ interface ShownCell {
                                 >Share</span
                               >
                             </th>
-                            <th
-                              scope="col"
-                              [class]="t.headNum"
-                              i18n="@@performance.sources.col.arrivals"
-                            >
-                              Arrivals
-                            </th>
+                            <!-- What the table counts: arrivals for sources, views for countries. -->
+                            <th scope="col" [class]="t.headNum">{{ b.countLabel }}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -444,10 +446,22 @@ interface ShownCell {
                       </table>
                     </div>
                     @if (b.withheldFromVendor) {
-                      <p [class]="foot" data-perf-operator-only="withheld">
-                        <span [class]="mark" class="ms-0 me-1">{{ floor.markerWithheld }}</span
+                      <p
+                        [class]="foot"
+                        data-perf-operator-only="withheld"
+                        [attr.data-perf-withheld-cause]="b.cause"
+                      >
+                        <span [class]="mark" class="ms-0 me-1">{{
+                          b.cause === 'too_few_views'
+                            ? floor.markerWithheldFew
+                            : floor.markerWithheldGroups
+                        }}</span
                         >&ngsp;
-                        <span>{{ floor.withheldFoot }}</span>
+                        <span>{{
+                          b.cause === 'too_few_views'
+                            ? floor.withheldFootFew
+                            : floor.withheldFootGroups
+                        }}</span>
                       </p>
                     }
                   }
@@ -456,10 +470,10 @@ interface ShownCell {
             }
           </div>
           @if (mode() === 'vendor' && anyHidden()) {
-            <p [class]="foot" data-perf-hidden-foot i18n="@@performance.floor.vendorFoot">
+            <p [class]="foot" data-perf-hidden-foot i18n="@@performance.floor.vendorFootCounts">
               A cell marked "Hidden for privacy" is hidden to protect small counts. Some count fewer
-              than 5 visits. Others are hidden beside them, so a small one cannot be worked out. The
-              tables carry no total for the same reason.
+              than 5. Others are hidden beside them, so the hidden cells together count 5 or more.
+              The tables carry no total for the same reason.
             </p>
           }
           @if (mode() === 'operator') {
@@ -693,7 +707,7 @@ export class PerformanceDiscovery {
   protected readonly barTrack = PERF_BAR_TRACK;
   protected readonly barFill = PERF_BAR_FILL;
 
-  /** The operator's words for hidden cells, one PENDING RULING block. */
+  /** The operator's words for hidden cells, one PENDING RULING 2026-12-15 block. */
   protected readonly floor = performanceFloorWording();
   protected readonly unnamedBot = $localize`:@@performance.other.unnamed:No crawler name`;
   protected readonly notConnectedText = $localize`:@@performance.search.engineOff:Not connected yet.`;
@@ -862,16 +876,19 @@ export class PerformanceDiscovery {
       key: 'sources' | 'countries',
       title: string,
       column: string,
+      countLabel: string,
       b: FlooredBreakdown | undefined,
     ) => {
       const base = {
         key,
         title,
         column,
+        countLabel,
         cells: [] as ShownCell[],
         total: null as string | null,
         rows: 0,
         withheldFromVendor: false,
+        cause: null as WithheldCause | null,
       };
       if (!b) return { ...base, state: 'none' as const };
       if ('unavailable' in b) {
@@ -880,6 +897,7 @@ export class PerformanceDiscovery {
           ...base,
           state: b.rows === 0 ? ('none' as const) : ('small' as const),
           rows: b.rows,
+          cause: b.cause,
         };
       }
       if (b.cells.length === 0) return { ...base, state: 'none' as const };
@@ -889,8 +907,9 @@ export class PerformanceDiscovery {
         cells: this.shownCells(key, b.cells),
         // No total beside floored cells in the vendor view (§2.4), whatever the payload holds.
         total: this.mode() === 'operator' && b.total !== undefined ? this.fmt(b.total) : null,
-        // Operator only: the vendor sees this table withheld (`planSuppression`).
+        // Operator only: the vendor sees this table withheld, and why.
         withheldFromVendor: this.mode() === 'operator' && b.small_sample === true,
+        cause: b.withheld_cause ?? null,
       };
     };
     return [
@@ -898,19 +917,30 @@ export class PerformanceDiscovery {
         'sources',
         $localize`:@@performance.sources.title:Claimed source`,
         $localize`:@@performance.sources.col.source:Source`,
+        $localize`:@@performance.sources.col.arrivals:Arrivals`,
         r?.sources,
       ),
       make(
         'countries',
         $localize`:@@performance.countries.title:Country`,
         $localize`:@@performance.countries.col:Country`,
+        $localize`:@@performance.countries.col.views:Views`,
         r?.countries,
       ),
     ];
   });
 
-  protected smallText(rows: number): string {
-    return $localize`:@@performance.sources.small:Too few visits in this period to break down. Breakdowns show once a period has ${SMALL_SAMPLE_VIEWS}:MIN: or more arrivals. This one has ${rows}:ROWS:.`;
+  /**
+   * One message per cause (ruled 2026-12-16). Only "too few views" says more views would
+   * show the table. A table withheld to protect small groups never says so: more views in
+   * the period would not necessarily show it.
+   */
+  protected withheldText(cause: WithheldCause | null, rows: number): string {
+    if (cause === 'protects_small_groups') {
+      return $localize`:@@performance.sources.withheldGroups:Withheld to protect small groups. Any table we could show here would let a small count be worked out.`;
+    }
+    const n = this.fmt(rows);
+    return $localize`:@@performance.sources.tooFewViews:Too few views in this period to break down. Breakdowns show once a period has ${SMALL_SAMPLE_VIEWS}:MIN: or more views. This one has ${n}:ROWS:.`;
   }
 
   // ── Search ──
@@ -947,7 +977,8 @@ export class PerformanceDiscovery {
   protected staleText(name: string, d: SearchEngineData): string {
     const when = formatInstant(d.last_pulled_at, this.locale);
     const through = formatDay(d.data_through, this.locale, true);
-    return $localize`:@@performance.search.stale:${name}:ENGINE: data is out of date. The last pull was ${when}:WHEN:, more than 7 days ago. The figures stop on ${through}:THROUGH:.`;
+    const days = SEARCH_CONSOLE_STALE_DAYS;
+    return $localize`:@@performance.search.staleDays:${name}:ENGINE: data is out of date. The last pull was ${when}:WHEN:, more than ${days}:DAYS: days ago. The figures stop on ${through}:THROUGH:.`;
   }
 
   protected pageName(p: SearchPageRow): string {

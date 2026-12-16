@@ -17,6 +17,9 @@ import {
   SECONDARY_SUPPRESSION,
   TABLE_MAX_LIMIT,
   TABLE_STEP_ROWS,
+  UNLISTED_MODES,
+  UNLISTED_REASONS,
+  WITHHELD_CAUSES,
 } from './vendor-performance-rules';
 
 /**
@@ -87,6 +90,7 @@ export const VendorNoteCodeSchema = AdminNoteCodeSchema.extract([
   // PENDING RULING 2026-12-15: §4.4 proposes it for the vendor subset; not ruled.
   // Delete this line if Chris rules it operator-only.
   'referrer_source_is_unverified',
+  // Ruled 2026-12-16 (ruling T): vendors see the "partly measured" warning.
   'window_partly_measured',
   // AECI-940, ruled 2026-12-16: the day in-app navigation began to count toward product
   // and profile views. It replaced the operator-only `views_exclude_in_app_navigation`.
@@ -166,8 +170,18 @@ export const VendorPerformanceQuerySchema = z
   .superRefine(checkWindowQuery);
 export type VendorPerformanceQuery = z.infer<typeof VendorPerformanceQuerySchema>;
 
-/** The CSV export takes the summary query unchanged (§4.2). */
-export const VendorPerformanceExportQuerySchema = VendorPerformanceQuerySchema;
+/**
+ * Whether a table, or the CSV, lists the rows not on the public site (ruled 2026-12-16,
+ * P and Q). `exclude`, the default, lists only what the public site shows. `include` adds
+ * the unlisted rows with activity, each marked. Off unless asked.
+ */
+export const UnlistedModeSchema = z.enum(UNLISTED_MODES);
+
+/** The CSV export: the summary query, plus whether to write the unlisted rows (§4.2). */
+export const VendorPerformanceExportQuerySchema = z
+  .object({ ...windowQueryShape, unlisted: UnlistedModeSchema.default('exclude') })
+  .superRefine(checkWindowQuery);
+export type VendorPerformanceExportQuery = z.infer<typeof VendorPerformanceExportQuerySchema>;
 
 /** Whether the table lists rows with activity (`exclude`, the default) or only rows without. */
 export const PerformanceZeroModeSchema = z.enum(['exclude', 'only']);
@@ -193,6 +207,7 @@ const tablePageQuery = {
   limit: z.coerce.number().int().min(1).max(TABLE_MAX_LIMIT).default(TABLE_STEP_ROWS),
   q: z.string().trim().min(1).max(100).optional(),
   zero: PerformanceZeroModeSchema.default('exclude'),
+  unlisted: UnlistedModeSchema.default('exclude'),
 };
 
 /** `GET .../performance/products`. With `product`, the table holds that product only. */
@@ -354,6 +369,27 @@ export type PerformanceSeriesEntry = z.infer<typeof PerformanceSeriesEntrySchema
 
 // ─── Tables ─────────────────────────────────────────────────────────────────
 
+/** The two floor modes of the one reader (§4.3). */
+export const FloorModeSchema = z.enum(['vendor', 'operator']);
+export type FloorMode = z.infer<typeof FloorModeSchema>;
+
+/** Why a row is not on the public site (`UNLISTED_REASONS`). Operator mode only. */
+export const UnlistedReasonSchema = z.enum(UNLISTED_REASONS);
+
+/**
+ * The mark on a row the public site does not show (ruled 2026-12-16, P and Q). A row
+ * without it is listed. The page labels a marked row "Not on the public site".
+ *
+ * - Operator mode: `{ reasons }`, at least one, in `UNLISTED_REASONS` order.
+ * - Vendor mode: `{}`. A vendor never gets a reason, so it never learns what another
+ *   party did. The table and summary checks refuse `reasons` in a vendor payload.
+ */
+export const UnlistedMarkSchema = z.union([
+  z.object({ reasons: z.array(UnlistedReasonSchema).min(1) }).strict(),
+  z.object({}).strict(),
+]);
+export type UnlistedMark = z.infer<typeof UnlistedMarkSchema>;
+
 /** A Products table row (§5.2 item 4). `previous` is null when the previous window was not measured. */
 export const PerformanceProductRowSchema = z.object({
   product: PerformanceProductRefSchema,
@@ -369,6 +405,8 @@ export const PerformanceProductRowSchema = z.object({
       outbound_clicks: CountSchema.nullable(),
     })
     .nullable(),
+  /** Present only on a row the public site does not show. */
+  unlisted: UnlistedMarkSchema.optional(),
 });
 export type PerformanceProductRow = z.infer<typeof PerformanceProductRowSchema>;
 
@@ -415,27 +453,73 @@ export const PerformancePairRowSchema = z.object({
       outbound_clicks: PairOutboundClicksSchema.nullable(),
     })
     .nullable(),
+  /** Present only on a row the public site does not show. Its `relation` is then empty. */
+  unlisted: UnlistedMarkSchema.optional(),
 });
 export type PerformancePairRow = z.infer<typeof PerformancePairRowSchema>;
 
 /**
  * One page of a table, and the summary's first rows of it.
  *
- * - `total`: rows with activity that match `q`. The heading's "10 of 100".
- * - `zero_activity`: rows with no activity that match `q`. The folded line's count.
+ * - `total`: rows with activity that match `q`. The heading's "10 of 100". With
+ *   `unlisted: 'include'` it counts the unlisted rows with activity too.
+ * - `zero_activity`: listed rows with no activity that match `q`. The folded line's count.
+ * - `unlisted`: rows with activity that match `q` and that the public site does not
+ *   show, whatever `unlisted` mode was asked. The toggle's "Show N not on the public
+ *   site". Zero means the page renders no toggle. In vendor mode it counts only the rows
+ *   a vendor may see (§4.4, "As built, the unlisted rows").
  * - `rows`: the slice `[offset, offset + limit)` of whichever set `zero` picked.
  *
- * A row has no activity when its view and click counts are all zero in the window
- * (crawls do not count as activity). The summary always lists `zero: 'exclude'`.
+ * A row has no activity when it has no views by people in the window (ruled
+ * 2026-12-16, ruling Z). Crawls do not make a row active. The summary always lists
+ * `zero: 'exclude'` and `unlisted: 'exclude'`. An unlisted row with no activity is never
+ * listed.
+ *
+ * `floor_mode` is the reader's, so the check below can refuse an operator-only reason
+ * in a vendor page.
  */
-function tablePageSchema<T extends z.ZodType>(row: T) {
-  return z.object({
-    rows: z.array(row),
-    total: CountSchema,
-    zero_activity: CountSchema,
-    offset: CountSchema,
-    limit: z.number().int().min(1).max(TABLE_MAX_LIMIT),
-  });
+function tablePageSchema<T extends z.ZodType<{ unlisted?: UnlistedMark | undefined }>>(row: T) {
+  return z
+    .object({
+      floor_mode: FloorModeSchema,
+      rows: z.array(row),
+      total: CountSchema,
+      zero_activity: CountSchema,
+      unlisted: CountSchema,
+      offset: CountSchema,
+      limit: z.number().int().min(1).max(TABLE_MAX_LIMIT),
+    })
+    .superRefine((page, ctx) => {
+      const why = unlistedRowIssue(page.rows, page.floor_mode);
+      if (why)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rows', why.index, 'unlisted'],
+          message: why.message,
+        });
+    });
+}
+
+/**
+ * The leak check on unlisted rows: a vendor row never carries a reason, and an operator
+ * row always does. It cannot tell from the shape whose doing a row was. The reader holds
+ * that rule (`vendorMaySeeUnlisted` in `apps/api/src/lib/vendor-performance.ts`).
+ */
+function unlistedRowIssue(
+  rows: readonly { unlisted?: UnlistedMark | undefined }[],
+  mode: FloorMode,
+): { index: number; message: string } | null {
+  for (const [index, r] of rows.entries()) {
+    if (r.unlisted === undefined) continue;
+    const hasReasons = 'reasons' in r.unlisted;
+    if (mode === 'vendor' && hasReasons) {
+      return { index, message: 'A vendor row never carries the reason it is unlisted' };
+    }
+    if (mode === 'operator' && !hasReasons) {
+      return { index, message: 'An operator row says why it is unlisted' };
+    }
+  }
+  return null;
 }
 
 export const PerformanceProductsPageSchema = tablePageSchema(PerformanceProductRowSchema);
@@ -445,10 +529,6 @@ export const PerformancePairsPageSchema = tablePageSchema(PerformancePairRowSche
 export type PerformancePairsPage = z.infer<typeof PerformancePairsPageSchema>;
 
 // ─── Floored breakdowns ─────────────────────────────────────────────────────
-
-/** The two floor modes of the one reader (§4.3). */
-export const FloorModeSchema = z.enum(['vendor', 'operator']);
-export type FloorMode = z.infer<typeof FloorModeSchema>;
 
 /**
  * One referrer-source or country cell with its count.
@@ -503,14 +583,22 @@ export type FlooredCell = z.infer<typeof FlooredCellSchema>;
  *
  * - `failed`: its source failed. A `partial_failure` note names the section. The page
  *   keeps the figures it already held, with their time, and offers a retry (§5.3).
- * - `small_sample`: the window has fewer than `SMALL_SAMPLE_VIEWS` counted views, or
- *   no safe set of hidden cells leaves a cell to show (`planSuppression`). `rows` is
- *   the window's counted views in scope, a figure the vendor already sees, never the
+ * - `small_sample`: the table is withheld from the vendor. `cause` says why, and the
+ *   page gives one message per cause (ruled 2026-12-16): `too_few_views` when the
+ *   window has fewer than `SMALL_SAMPLE_VIEWS` counted views, `protects_small_groups`
+ *   when no safe set of hidden cells leaves a cell to show (`planSuppression`). `rows`
+ *   is the window's counted views in scope, a figure the vendor already sees, never the
  *   table's own sum.
  */
+export const WithheldCauseSchema = z.enum(WITHHELD_CAUSES);
+
 export const BreakdownWithheldSchema = z.union([
   z.object({ unavailable: z.literal('failed') }),
-  z.object({ unavailable: z.literal('small_sample'), rows: CountSchema }),
+  z.object({
+    unavailable: z.literal('small_sample'),
+    rows: CountSchema,
+    cause: WithheldCauseSchema,
+  }),
 ]);
 
 /**
@@ -520,16 +608,22 @@ export const BreakdownWithheldSchema = z.union([
  * only: in the vendor view a total beside a hidden cell would let a vendor recover it
  * by subtraction (§2.4, amended 2026-12-15).
  *
- * `small_sample` is operator mode only (AECI-940 default, pending Chris's ruling): the
- * operator sees the cells a vendor would see withheld as `small_sample`, and this flag
- * says so. It is never `true` in the vendor payload, where the table is withheld.
+ * `small_sample` is operator mode only: the operator sees the cells a vendor would see
+ * withheld as `small_sample`, and this flag says so, with `withheld_cause` beside it. It
+ * is never `true` in the vendor payload, where the table is withheld.
  */
 export const FlooredBreakdownSchema = z.union([
-  z.object({
-    cells: z.array(FlooredCellSchema),
-    total: CountSchema.optional(),
-    small_sample: z.boolean().optional(),
-  }),
+  z
+    .object({
+      cells: z.array(FlooredCellSchema),
+      total: CountSchema.optional(),
+      small_sample: z.boolean().optional(),
+      withheld_cause: WithheldCauseSchema.optional(),
+    })
+    .refine((b) => (b.small_sample === true) === (b.withheld_cause !== undefined), {
+      message: 'withheld_cause is present exactly when small_sample is true',
+      path: ['withheld_cause'],
+    }),
   BreakdownWithheldSchema,
 ]);
 export type FlooredBreakdown = z.infer<typeof FlooredBreakdownSchema>;
@@ -606,7 +700,7 @@ export const SearchPageRowSchema = z.object({
 });
 export type SearchPageRow = z.infer<typeof SearchPageRowSchema>;
 
-/** One engine's figures. `stale` when the last pull is older than 7 days (§5.3). */
+/** One engine's figures. `stale` when the last pull is older than `SEARCH_CONSOLE_STALE_DAYS` (8, §5.3). */
 export const SearchEngineDataSchema = z.object({
   impressions: CountSchema,
   clicks: CountSchema,
@@ -785,6 +879,17 @@ export const VendorPerformanceResponseSchema = z
     if (r.floor_mode === 'operator' && r.other_crawlers === undefined) {
       issue(['other_crawlers'], 'The operator payload carries other_crawlers');
     }
+    for (const key of ['products', 'pairs'] as const) {
+      if (r[key].floor_mode !== r.floor_mode) {
+        issue([key, 'floor_mode'], 'A table page carries the report floor mode');
+      }
+      // The summary's first rows list only what the public site shows (§4.1).
+      r[key].rows.forEach((row, i) => {
+        if (row.unlisted !== undefined) {
+          issue([key, 'rows', i, 'unlisted'], 'The summary lists no unlisted row');
+        }
+      });
+    }
     for (const key of ['sources', 'countries'] as const) {
       const b = r[key];
       if (!('cells' in b)) continue;
@@ -840,9 +945,9 @@ export type VendorPerformanceResponse = z.infer<typeof VendorPerformanceResponse
 // ─── Operator-only composition ──────────────────────────────────────────────
 
 //
-// PENDING RULING 2026-12-15: the composition panel is a proposal Chris has not ruled
-// on. Everything in this section, `COMPOSITION_REASONS` in the rules module, the
-// `/composition` route and `lib/vendor-performance-composition.ts` come out together.
+// Ruled 2026-12-16 (ruling H): the composition panel is kept. Everything in this
+// section, `COMPOSITION_REASONS` in the rules module, the `/composition` route and
+// `lib/vendor-performance-composition.ts` belong together.
 
 /**
  * Counted views by class on each row's day's latest classifier version. The two

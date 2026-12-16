@@ -13,8 +13,12 @@
  *
  * Rows stored under a retired merged label (`RETIRED_NAMED_BOT_LABELS` in
  * `bot-classification.ts`: `OpenAI`, `Meta`) are not named here, so they count as
- * Other. PENDING RULING 2026-12-15: that is the recommended default. Naming one would
- * put rows of mixed purpose in a named group.
+ * Other. Ruled 2026-12-16 (ruling L). Naming one would put rows of mixed purpose in a
+ * named group.
+ *
+ * The groups and their named crawlers: ruled 2026-12-16 (ruling J). SEO-tool crawlers
+ * (AhrefsBot, SemrushBot, MJ12bot, DotBot, DataForSeoBot) are never named: Other
+ * (rulings of 2026-12-15 and K of 2026-12-16).
  *
  * `crawl-display-groups.spec.ts` checks that every label here is one
  * `bot-classification.ts` writes today, so a label rename fails the build instead of
@@ -30,19 +34,19 @@ export const CRAWL_DISPLAY_ALLOW_LIST: Readonly<Record<string, NamedGroup>> = {
   Googlebot: 'search_indexing',
   Bingbot: 'search_indexing',
 
-  // AI search indexing. PENDING RULING 2026-12-15: a fourth group, or Other.
-  'OAI-SearchBot (OpenAI)': 'ai_search_indexing', // PENDING RULING 2026-12-15
-  'Claude-SearchBot (Anthropic)': 'ai_search_indexing', // PENDING RULING 2026-12-15
-  PerplexityBot: 'ai_search_indexing', // PENDING RULING 2026-12-15
+  // AI search indexing, a fourth group (ruled 2026-12-16).
+  'OAI-SearchBot (OpenAI)': 'ai_search_indexing',
+  'Claude-SearchBot (Anthropic)': 'ai_search_indexing',
+  PerplexityBot: 'ai_search_indexing',
 
-  // AI training.
-  'GPTBot (OpenAI)': 'ai_training', // PENDING RULING 2026-12-15
-  'ClaudeBot (Anthropic)': 'ai_training', // PENDING RULING 2026-12-15
+  // AI training (ruled 2026-12-16).
+  'GPTBot (OpenAI)': 'ai_training',
+  'ClaudeBot (Anthropic)': 'ai_training',
 
-  // On-demand assistant fetch.
-  'ChatGPT-User (OpenAI)': 'assistant_fetch', // PENDING RULING 2026-12-15
-  'Claude-User (Anthropic)': 'assistant_fetch', // PENDING RULING 2026-12-15
-  'Perplexity-User': 'assistant_fetch', // PENDING RULING 2026-12-15
+  // On-demand assistant fetch (ruled 2026-12-16).
+  'ChatGPT-User (OpenAI)': 'assistant_fetch',
+  'Claude-User (Anthropic)': 'assistant_fetch',
+  'Perplexity-User': 'assistant_fetch',
 };
 
 /** The display group of a stored `bot_name`. Unlisted and NULL labels are `other`. */

@@ -21,6 +21,9 @@
  *   total       each headline figure, current and previous
  *   product     every Products row, rows with no activity included (§4.2, amended)
  *   pair        every Integrations row, both orientations merged
+ *               With `unlisted=include`, the rows not on the public site follow, each
+ *               with a `public_site` row marked `not_listed` (operator mode adds the
+ *               reasons, as `not_listed:retired|vetoed`). Without it they are left out.
  *   crawl       each crawl group, then its named crawlers
  *   other_crawler  operator only: each crawler inside Other
  *   source, country  the floored breakdowns
@@ -29,8 +32,9 @@
  * **Unknown is not zero (§2.3 rule 7).** A figure the report does not have is an empty
  * `value` with a `marker` saying why: `before_measurement`, `degraded`, `not_collected`,
  * `not_applicable`, `not_measured` (a previous period that was not fully measured),
- * `failed`, `hidden` (vendor mode, a floored or complementary cell) or
- * `withheld_small_sample`. A zero `value` is a measured zero.
+ * `failed`, `hidden` (vendor mode, a floored or complementary cell),
+ * `withheld_small_sample` (too few views in the period) or `withheld_small_groups`
+ * (withheld to protect small groups). A zero `value` is a measured zero.
  *
  * Cells go through `toCsv` (`@aeci/shared/csv`): the formula-injection guard, then RFC
  * 4180 quoting, CRLF rows. UTF-8, no byte-order mark, like the repo's other CSVs.
@@ -41,7 +45,10 @@ import {
   type FlooredBreakdown,
   type PerformanceCount,
   type PerformanceSeriesEntry,
+  type UnlistedMark,
+  type UnlistedMode,
   type VendorPerformanceResponse,
+  type WithheldCause,
   pairDisplayNames,
 } from '@aeci/shared';
 import { toCsv, type CsvValue } from '@aeci/shared/csv';
@@ -80,12 +87,12 @@ type Row = [
 const DAILY_MEASURES = ['profile_views', 'product_views', 'pair_views', 'outbound_clicks'] as const;
 
 /** The §5.2 item 7 definitions, in plain words. The floor line depends on the mode. */
-function definitions(mode: FloorMode): [string, string][] {
+function definitions(mode: FloorMode, unlisted: UnlistedMode): [string, string][] {
   return [
     ['days', 'Days are UTC calendar days. Both window dates are included.'],
     [
       'view',
-      "A view is one recorded page request by a person. Requests by AEC Integrations staff, the company's own visits to its listings and requests classed as automation are left out. The classes are a heuristic judgement.",
+      "A view is one recorded page request by a person. Requests by AEC Integrations staff, the company's own views of its listings and requests classed as automation are left out. The classes are a heuristic judgement.",
     ],
     [
       'pair_view',
@@ -113,7 +120,11 @@ function definitions(mode: FloorMode): [string, string][] {
     ],
     [
       'unlisted',
-      'The product and integration rows list only what the public site shows. A product taken off the site, or an integration that was retired, removed by a company that makes one of its products, or touches a product taken off the site, has no row. Its views still count in the totals, so the rows can add up to less.',
+      unlisted === 'include'
+        ? mode === 'vendor'
+          ? 'The product and integration rows include those not on the public site that had views, marked not_listed on their public_site row. Only your own products, or integrations you retired or removed yourself, are listed that way. Any other row the public site does not show has no row here. Every view still counts in the totals.'
+          : 'The product and integration rows include those not on the public site that had views, marked not_listed on their public_site row with the reasons: retired, vetoed (removed by a company that makes one of its products) or product_hidden (a product taken off the site). Every view still counts in the totals.'
+        : 'The product and integration rows list only what the public site shows. A product taken off the site, or an integration that was retired, removed by a company that makes one of its products, or touches a product taken off the site, has no row. Its views still count in the totals, so the rows can add up to less.',
     ],
     [
       'claimed_at',
@@ -122,9 +133,10 @@ function definitions(mode: FloorMode): [string, string][] {
     [
       'sources_and_countries',
       mode === 'vendor'
-        ? 'A source or country marked hidden shows as "Hidden for privacy" on the page. It counts fewer than 5, or is hidden so that a small one cannot be worked out from the rest. These tables carry no total.'
-        : // PENDING RULING 2026-12-15, with the page's operator marker (performance-floor-wording.ts).
-          'Exact counts. A marked cell is one a vendor sees as "Hidden for privacy", with no count. below_floor marks a cell that counts fewer than 5. complementary marks a cell of 5 or more hidden so that a below_floor cell cannot be worked out.',
+        ? 'A source or country marked hidden shows as "Hidden for privacy" on the page. It counts fewer than 5, or is hidden beside one so that at least 2 cells, together counting 5 or more, are hidden. These tables carry no total.'
+        : // "Hidden for privacy" is the vendor's wording, ruled 2026-12-16 (ruling O). The
+          // operator's own words stay PENDING RULING 2026-12-15 (performance-floor-wording.ts).
+          'Exact counts. A marked cell is one a vendor sees as "Hidden for privacy", with no count. below_floor marks a cell that counts fewer than 5. complementary marks a cell of 5 or more hidden so that at least 2 cells, together counting 5 or more, are hidden (rule N, ruled 2026-12-16).',
     ],
   ];
 }
@@ -191,11 +203,21 @@ function fig(
   return [section, period, '', measure, key, label, v, v === null ? marker : ''];
 }
 
+/** The marker of a withheld table, one per cause (ruled 2026-12-16). */
+function withheldMarker(cause: WithheldCause): string {
+  return cause === 'too_few_views' ? 'withheld_small_sample' : 'withheld_small_groups';
+}
+
+/** The marker on an unlisted row's `public_site` row: the reasons in operator mode only. */
+function unlistedMarker(mark: UnlistedMark): string {
+  return 'reasons' in mark ? `not_listed:${mark.reasons.join('|')}` : 'not_listed';
+}
+
 function breakdownRows(section: 'source' | 'country', b: FlooredBreakdown): Row[] {
   // Sources count arrivals, countries count every counted view (§2.4 "As built").
   const measure = section === 'source' ? 'arrivals' : 'views';
   if (!('cells' in b)) {
-    const marker = b.unavailable === 'failed' ? 'failed' : 'withheld_small_sample';
+    const marker = b.unavailable === 'failed' ? 'failed' : withheldMarker(b.cause);
     return [[section, 'current', '', measure, '', '', null, marker]];
   }
   const rows: Row[] = b.cells.map((c): Row => {
@@ -205,15 +227,32 @@ function breakdownRows(section: 'source' | 'country', b: FlooredBreakdown): Row[
   });
   // Operator mode only: a vendor file carries no total beside floored cells (§2.4).
   if (b.total !== undefined) rows.push([section, 'current', '', 'total', '', '', b.total, '']);
-  if (b.small_sample) {
-    rows.push([section, 'current', '', 'vendor_view', '', '', null, 'withheld_small_sample']);
+  if (b.small_sample && b.withheld_cause) {
+    rows.push([
+      section,
+      'current',
+      '',
+      'vendor_view',
+      '',
+      '',
+      null,
+      withheldMarker(b.withheld_cause),
+    ]);
   }
   return rows;
 }
 
-/** The file for a report. Pure, so the spec can read the rows the page would show. */
-export function buildPerformanceCsv(report: PerformanceReport): string {
+/**
+ * The file for a report. Pure, so the spec can read the rows the page would show.
+ * `unlisted` is the query's: the rows not on the public site are written only when asked.
+ */
+export function buildPerformanceCsv(
+  report: PerformanceReport,
+  unlisted: UnlistedMode = 'exclude',
+): string {
   const r: VendorPerformanceResponse = report.body;
+  const keep = (row: { unlisted?: UnlistedMark | undefined }) =>
+    row.unlisted === undefined || unlisted === 'include';
   const rows: Row[] = [];
   const about = (measure: string, label: CsvValue, key = '') =>
     rows.push(['about', '', '', measure, key, label === null ? '' : String(label), null, '']);
@@ -234,9 +273,10 @@ export function buildPerformanceCsv(report: PerformanceReport): string {
   about('last_refreshed_at', r.measurement.last_refreshed_at);
   about('outbound_clicks', r.measurement.outbound_clicks);
   about('outbound_clicks_from', r.measurement.outbound_clicks_from ?? 'not collected');
+  about('unlisted_rows', unlisted === 'include' ? 'included' : 'excluded');
 
   for (const n of r.notes) rows.push(['note', '', '', n.code, '', n.message, null, '']);
-  for (const [term, text] of definitions(r.floor_mode)) {
+  for (const [term, text] of definitions(r.floor_mode, unlisted)) {
     rows.push(['definition', '', '', term, '', text, null, '']);
   }
 
@@ -253,10 +293,22 @@ export function buildPerformanceCsv(report: PerformanceReport): string {
     rows.push(...totalRows(key, r.totals[key]));
   }
 
-  for (const p of report.productRows) {
+  for (const p of report.productRows.filter(keep)) {
     const prev = p.previous;
     const id = p.product.id;
     const name = p.product.name;
+    if (p.unlisted) {
+      rows.push([
+        'product',
+        'current',
+        '',
+        'public_site',
+        id,
+        name,
+        null,
+        unlistedMarker(p.unlisted),
+      ]);
+    }
     rows.push(
       fig('product', 'current', 'views', id, name, p.views, ''),
       fig('product', 'current', 'pair_views', id, name, p.pair_views, ''),
@@ -275,9 +327,21 @@ export function buildPerformanceCsv(report: PerformanceReport): string {
     );
   }
 
-  for (const p of report.pairRows) {
+  for (const p of report.pairRows.filter(keep)) {
     const label = pairDisplayNames(p.products[0].name, p.products[1].name, compareText).join(' / ');
     const key = p.pair_key;
+    if (p.unlisted) {
+      rows.push([
+        'pair',
+        'current',
+        '',
+        'public_site',
+        key,
+        label,
+        null,
+        unlistedMarker(p.unlisted),
+      ]);
+    }
     for (const period of ['current', 'previous'] as const) {
       const src = period === 'current' ? p : p.previous;
       const missing = period === 'previous' && src === null ? 'not_measured' : null;
@@ -381,8 +445,12 @@ export function performanceCsvFilename(report: PerformanceReport): string {
  */
 export async function exportVendorPerformanceCsv(
   db: Db,
-  input: PerformanceReadInput<PerformanceWindowQuery>,
+  input: PerformanceReadInput<PerformanceWindowQuery & { unlisted?: UnlistedMode | undefined }>,
 ): Promise<{ filename: string; csv: string; report: PerformanceReport }> {
   const report = await readPerformanceReport(db, input);
-  return { filename: performanceCsvFilename(report), csv: buildPerformanceCsv(report), report };
+  return {
+    filename: performanceCsvFilename(report),
+    csv: buildPerformanceCsv(report, input.query.unlisted ?? 'exclude'),
+    report,
+  };
 }
