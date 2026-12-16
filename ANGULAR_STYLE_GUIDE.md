@@ -394,7 +394,7 @@ No hardcoded colors in templates or component styles. Use the semantic tokens de
 
 - `rgb(0 0 0 / α)` — pure black only, for the `DESIGN.md` §Shadows recipe and the CDK backdrop. Any other channel value is banned. The underscore form Tailwind arbitrary values use (`rgb(0_0_0/0.18)`) is equally allowed.
 - `bg-transparent` / `border-transparent` — keywords with no token equivalent. `white` and `black` are NOT in this category: `--surface-base` is pure white, and `text-(--surface-base)` is what the app uses in 64 places.
-- Two files may spell a color literal: `apps/web/src/styles.css`, because it is the token definition site, and `apps/web/src/app/auth/login.html`, because the Google "G" mark's four fills are fixed by the Sign-in-with-Google branding guidelines.
+- Two files may spell a color literal: `apps/web/src/styles.css`, because it is the token definition site, and `apps/web/src/app/auth/sign-in-form.html` (`login.html` until AECI-2477), because the Google "G", Microsoft and LinkedIn marks' fills are fixed by each provider's branding guidelines.
 
 For the canonical token list see `DESIGN.md`. For the v0 → token translation table see `docs/design/v0-porting-rules.md` §1. Don't restate either here.
 

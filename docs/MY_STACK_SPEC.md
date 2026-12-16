@@ -227,21 +227,24 @@ It is not a switch: a switch that was off but meant "counted" read as opt-in.
 
 - "My stack" sits in the header account menu and the mobile menu, between "Account" and the portal
   doors (mock-ups 6b and 6c).
-- A signed-out reader sees "Add to my stack" on the product page (mock-up 1a). It goes to sign-in. After
-  sign-in the reader returns to the product and the product is saved without a second click. The
-  sign-in pop-up of mock-up 1b is its own issue.
+- A signed-out reader sees "Add to my stack" on the product page (mock-up 1a). It opens the sign-in
+  dialog over the product page (mock-up 1b, AECI-2477). After sign-in the reader returns to the product
+  and the product is saved without a second click.
   - **The cached page (AECI-2508).** While the switch is on, the server renders one neutral control for
     every visitor, as `ReviewCta` does: "Add to my stack", a link to `/auth/login?return=/products/<slug>`.
     It reads nothing about the visitor, so the HTML is the same signed in or out. After hydration it
     becomes the toggle for a signed-in reader, stays the link for a signed-out one, and goes for a
-    signed-in reader whose list is off or failed.
+    signed-in reader whose list is off or failed. For a signed-out reader a press opens the sign-in
+    dialog (AECI-2477), titled "Sign in to save your stack", with the same return path. A modified click
+    still follows the link to `/auth/login`.
   - **The save intent.** A press while signed out records the product in the local-storage key
     `aeci.myStack.saveIntent` (the public product id and the time). The return path stays the plain
     product path. A flag in the URL would reach the analytics pageview with the product saved (§4 rule
     4), and a bookmarked or shared copy would save the product for whoever opened it later. Back on the
     product page and signed in, the hero takes the intent: it saves the product once, with the same
     status line and, on a first save, the notice. The intent lasts 30 minutes, names one product, and is
-    removed by the first signed-in product page that reads it, whichever product that page shows. It
+    removed by the first signed-in product page that reads it, whichever product that page shows.
+    Cancelling the sign-in dialog before any sign-in method starts removes it too (AECI-2477). It
     therefore survives Google, Microsoft and LinkedIn sign-in, the emailed link opened in the same
     browser, the Terms tick box and `/welcome`. An emailed link opened in another browser signs the
     reader in but saves nothing: the reader presses the button again. So does a press before the page
@@ -656,7 +659,7 @@ Chris ruled on 2026-12-10, when he signed off the UI mock-ups (`docs/design/mock
 | 9 | Does a signed-in reader with an empty stack see anything on the browse pages | One prompt line, "Save the software you use to see what works with it.", linking to the stack page. On a phone it sits above the list, not in the filter drawer. The filter stays hidden. This amends ruling 4 for signed-in readers only (§13) |
 | 10 | How does a reader leave the vendor totals | A sentence and a button, not a switch: "Leave me out" and "Count me in". The same control in the notice, on `/account` and on the stack page (§6) |
 | 11 | Which first-save notice | Option B: two sentences, the totals control, "Privacy details" and "Got it". It stays until closed (§6) |
-| 12 | Does a signed-out reader see "Add to my stack" | Yes. It goes to sign-in, and the product is saved on return (§6) |
+| 12 | Does a signed-out reader see "Add to my stack" | Yes. It opens the sign-in dialog, and the product is saved on return (§6) |
 | 13 | Two groups with the same label | Refused, ignoring case, by the page and the API (§6, `409 STACK_GROUP_DUPLICATE`) |
 
 Step A has no open question.

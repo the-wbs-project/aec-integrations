@@ -147,7 +147,7 @@ describe('colour rules stay quiet on the near-misses that deferred them', () => 
 });
 
 describe('allow list', () => {
-  it('exempts styles.css and login.html from exactly the rules named', () => {
+  it('exempts styles.css and sign-in-form.html from exactly the rules named', () => {
     const styles = COLOR_LITERAL_ALLOW.hex[0];
     const login = COLOR_LITERAL_ALLOW.hex[1];
 
@@ -155,7 +155,7 @@ describe('allow list', () => {
     expect(hits(styles, '  --surface-base: oklch(100% 0 0);')).toEqual([]);
     expect(hits(login, '<path fill="#EA4335" />')).toEqual([]);
 
-    // login.html is exempt from hex ONLY — it is still covered by everything else.
+    // sign-in-form.html is exempt from hex ONLY — it is still covered by everything else.
     expect(hits(login, '<div class="bg-zinc-100"></div>')).toContain('no-tailwind-palette');
     expect(hits(login, '  color: rgb(255 0 0);')).toContain('no-color-function');
   });

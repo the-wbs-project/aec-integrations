@@ -328,7 +328,12 @@ import { RoleBadge } from './role-badge';
            renders its neutral form, a sign-in link, the same for every visitor
            (ReviewCta's pattern). Off, nothing. -->
       @if (stackOn) {
-        <aec-stack-save-button heroActions [productId]="p.id" [slug]="p.slug" />
+        <aec-stack-save-button
+          heroActions
+          [productId]="p.id"
+          [slug]="p.slug"
+          [productName]="p.name"
+        />
       }
       <!-- The status row and the first-save notice: after hydration only, so the cached
            server HTML holds neither. Each renders nothing until it knows a signed-in

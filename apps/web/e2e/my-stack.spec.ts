@@ -107,20 +107,27 @@ test.describe('My stack — the cached product page is the same for every reader
   });
 });
 
-test.describe('My stack — signed out, the button goes to sign-in (AECI-2508)', () => {
-  test('a press records the intent for this product and opens sign-in', async ({ page }) => {
+test.describe('My stack — signed out, the button opens the sign-in dialog (AECI-2508, AECI-2477)', () => {
+  test('a press records the intent and opens the dialog; Cancel forgets it', async ({ page }) => {
     test.skip(!productSeeded, 'fixture-procore not seeded');
     await page.goto(PRODUCT_PATH);
     const link = page.getByTestId('stack-save-sign-in');
     await expect(link).toHaveText('Add to my stack');
+    // The no-script fallback: a plain link to sign-in with the product as the return.
+    await expect(link).toHaveAttribute('href', '/auth/login?return=%2Fproducts%2Ffixture-procore');
     // Before hydration the server's link is a plain link: it goes to sign-in and records
-    // nothing, as with no script (§6). The intent is the hydrated link's job, so press
-    // that one. Pressed earlier, as CI's fast runner did, the read below found null.
+    // nothing, as with no script (§6). The dialog and the intent are the hydrated link's
+    // job, so press that one.
     await untilHydrated(link);
     await link.click();
-    await expect(page).toHaveURL(/\/auth\/login\?return=%2Fproducts%2Ffixture-procore$/);
+    const dialog = page.getByRole('dialog', { name: 'Sign in to save your stack' });
+    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${PRODUCT_PATH}$`));
     const intent = await page.evaluate(() => localStorage.getItem('aeci.myStack.saveIntent'));
     expect(JSON.parse(intent ?? 'null')).toEqual({ productId: PRODUCT_ID, at: expect.any(Number) });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('aeci.myStack.saveIntent'))).toBeNull();
   });
 });
 

@@ -79,7 +79,7 @@ are never edited.
 
 | Page | What it describes | Code that decides what it says |
 |---|---|---|
-| `account/signing-in.md` | The four sign-in methods, first sign-in, the Terms page, sign-in errors, signing out | `apps/web/src/app/auth/login.html`, `apps/web/src/app/auth/auth.service.ts`, `apps/web/src/app/auth/last-sign-in-method.ts`, `apps/web/src/app/auth/return-path.ts`, `apps/web/src/app/auth/terms-accept.ts`, `apps/web/src/server/routes/auth-callback.ts` |
+| `account/signing-in.md` | The four sign-in methods, the sign-in dialog, first sign-in, the Terms page, sign-in errors, signing out | `apps/web/src/app/auth/login.html`, `apps/web/src/app/auth/sign-in-form.html`, `apps/web/src/app/auth/sign-in-dialog/`, `apps/web/src/app/auth/auth.service.ts`, `apps/web/src/app/auth/last-sign-in-method.ts`, `apps/web/src/app/auth/return-path.ts`, `apps/web/src/app/auth/terms-accept.ts`, `apps/web/src/server/routes/auth-callback.ts` |
 | `account/your-data.md` | The account page, About you, your reviews, My stack (saving, groups, the vendor-totals control, download, delete), what deletion removes and keeps | `apps/web/src/app/account/account.html`, `apps/web/src/app/account/account.ts`, `apps/web/src/app/account/stack/` (`/account/stack`, the hero's "Add to my stack", the first-save notice), `packages/shared/src/api/my-stack.ts`, `apps/api/src/routes/account.ts`, `apps/web/src/app/account/profile-details/profile-details-form.ts`, `packages/shared/src/api/profile-details.ts`, `packages/shared/src/api/found-via.ts`; overlaps the Privacy Policy "Deletion" |
 
 ### Vendor guide

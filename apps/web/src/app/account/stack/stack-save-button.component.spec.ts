@@ -20,6 +20,7 @@ import type { MyStackResponse, StackGroup } from '@aeci/shared';
 
 import { Analytics } from '../../analytics/analytics';
 import { AuthService } from '../../auth/auth.service';
+import { SignInDialogService } from '../../auth/sign-in-dialog/sign-in-dialog.service';
 import { AccountApi } from '../account-api';
 import { MY_STACK_ON } from './my-stack-flag';
 import { StackSaveButton } from './stack-save-button';
@@ -53,7 +54,7 @@ function stack(
   imports: [StackSaveButton, StackSaveStatus],
   providers: [StackSaveState],
   template: `
-    <aec-stack-save-button [productId]="productId" slug="revit" />
+    <aec-stack-save-button [productId]="productId" slug="revit" productName="Revit" />
     <aec-stack-save-status />
   `,
 })
@@ -156,6 +157,44 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
       productId: string;
     } | null;
     expect(stored?.productId).toBe(PRODUCT_ID);
+  });
+
+  // AECI-2477: the press opens the sign-in dialog over the product page.
+  it('signed out: a press opens the sign-in dialog back to this product', async () => {
+    const { fixture, el } = setup({ signedIn: false });
+    const dialog = TestBed.inject(SignInDialogService);
+    dialog.attachHost();
+    await hydrate(fixture);
+
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    q(el, 'stack-save-sign-in')!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(dialog.opening()).toMatchObject({
+      prompt: 'stack',
+      returnPath: '/products/revit',
+      product: 'Revit',
+    });
+    expect(localStorage.getItem(STACK_SAVE_INTENT_KEY)).not.toBeNull();
+  });
+
+  it('signed out: cancelling the dialog forgets the press, a started sign-in keeps it', async () => {
+    const { fixture, el } = setup({ signedIn: false });
+    const dialog = TestBed.inject(SignInDialogService);
+    dialog.attachHost();
+    await hydrate(fixture);
+    const press = () =>
+      q(el, 'stack-save-sign-in')!.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+      );
+
+    press();
+    dialog.close();
+    expect(localStorage.getItem(STACK_SAVE_INTENT_KEY)).toBeNull();
+
+    press();
+    dialog.markStarted();
+    dialog.close();
+    expect(localStorage.getItem(STACK_SAVE_INTENT_KEY)).not.toBeNull();
   });
 
   it('shows nothing when the API answers 404 (the switch is off)', async () => {

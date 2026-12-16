@@ -9,8 +9,9 @@ import {
   input,
   viewChild,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
 
+import { signInHref } from '../../auth/return-path';
+import { SignInDialogTrigger } from '../../auth/sign-in-dialog/sign-in-dialog-trigger';
 import { AecButton } from '../../shared/button/button';
 import { AecIcon } from '../../shared/icon/icon';
 import { StackSaveState } from './stack-save-state';
@@ -27,8 +28,9 @@ import { StackSaveState } from './stack-save-state';
  * visitor. After hydration (`afterNextRender`, browser only) `StackSaveState` finds out
  * who is reading:
  *
- *  - signed out: the same link. A press records the save intent (`stack-save-intent.ts`)
- *    before it goes, so the product is saved on the way back;
+ *  - signed out: the same link. A press opens the sign-in dialog (AECI-2477) and records
+ *    the save intent (`stack-save-intent.ts`), so the product is saved on the way back.
+ *    Cancelling the dialog before any sign-in method starts clears the intent;
  *  - signed in with a list: the toggle. "Add to my stack", or "In my stack" with a check
  *    (`aria-pressed`). Pressing "In my stack" removes the product from every group;
  *  - signed in, list off or failed: nothing.
@@ -46,7 +48,7 @@ import { StackSaveState } from './stack-save-state';
 @Component({
   selector: 'aec-stack-save-button',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AecButton, AecIcon, RouterLink],
+  imports: [AecButton, AecIcon, SignInDialogTrigger],
   host: { class: 'inline-flex empty:hidden' },
   template: `
     @if (state.view() === 'reader') {
@@ -70,15 +72,19 @@ import { StackSaveState } from './stack-save-state';
       </button>
     } @else if (state.view() !== 'hidden') {
       <!-- Neutral and signed out: a link to sign in, so it works before hydration
-             and with no script. nofollow: crawlers have no reason to follow it. -->
+             and with no script. nofollow: crawlers have no reason to follow it.
+             After hydration a press opens the sign-in dialog (AECI-2477) and records
+             the save intent. Cancelling the dialog clears it again. -->
       <a
         aecButton
         class="grow"
         [variant]="variant()"
-        routerLink="/auth/login"
-        [queryParams]="signInParams()"
+        [attr.href]="signInHref()"
+        aecSignInDialogTrigger="stack"
+        [signInProduct]="productName()"
         rel="nofollow"
         (click)="state.recordIntent(productId())"
+        (signInDismissed)="state.clearIntent()"
         data-testid="stack-save-sign-in"
       >
         <span i18n="@@myStack.save.add">Add to my stack</span>
@@ -93,11 +99,13 @@ export class StackSaveButton {
   readonly productId = input.required<string>();
   /** The product's slug, for the sign-in return path. */
   readonly slug = input.required<string>();
+  /** The product's name, for the dialog's "You'll come back to <product>." */
+  readonly productName = input<string | null>(null);
   /** `on-brand-secondary` in the Forest hero, `secondary` on a white surface. */
   readonly variant = input<'secondary' | 'on-brand-secondary'>('on-brand-secondary');
 
   /** Back to this product after sign-in. The plain path: nothing else rides in it. */
-  protected readonly signInParams = computed(() => ({ return: `/products/${this.slug()}` }));
+  protected readonly signInHref = computed(() => signInHref(`/products/${this.slug()}`));
 
   private readonly toggleRef = viewChild<ElementRef<HTMLElement>>('toggle');
 

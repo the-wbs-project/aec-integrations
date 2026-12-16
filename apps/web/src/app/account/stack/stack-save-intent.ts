@@ -2,7 +2,8 @@
  * The signed-out "Add to my stack" intent (AECI-2508, `docs/MY_STACK_SPEC.md` §6).
  *
  * A signed-out reader presses "Add to my stack" on a product page. The button records
- * this intent, then goes to the sign-in page with a return path to the product. Back on
+ * this intent and opens the sign-in dialog (AECI-2477), with a return path to the
+ * product. Cancelling the dialog before a method starts removes the intent. Back on
  * that product page, signed in, the hero saves the product once and removes the intent.
  *
  * ── WHY LOCAL STORAGE, NOT THE URL ─────────────────────────────────────────
@@ -47,6 +48,15 @@ export function recordStackSaveIntent(productId: string, now: number = Date.now(
     globalThis.localStorage?.setItem(STACK_SAVE_INTENT_KEY, JSON.stringify(value));
   } catch {
     // Storage blocked: sign-in still works, and the reader presses the button again.
+  }
+}
+
+/** Remove any recorded intent: the reader cancelled the sign-in dialog (AECI-2477). */
+export function clearStackSaveIntent(): void {
+  try {
+    globalThis.localStorage?.removeItem(STACK_SAVE_INTENT_KEY);
+  } catch {
+    // Storage blocked: nothing was recorded either.
   }
 }
 
