@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Backfill `page_views.bot_purpose` on bot rows written BEFORE migration 0156 (AECI-762,
+# Backfill `page_views.bot_purpose` on bot rows written BEFORE migration 0159 (AECI-762,
 # VENDOR_PERFORMANCE_SPEC.md §3.5).
 #
-# Since 0156 ingest stores the purpose of each bot label beside it (`botPurposeOf` in
+# Since 0159 ingest stores the purpose of each bot label beside it (`botPurposeOf` in
 # apps/api/src/lib/bot-classification.ts). For most labels the purpose follows from the
 # stored label alone, so older rows can take it after the fact. Six labels mixed two
 # purposes on stored rows (`LEGACY_MERGED_LABELS`): `OpenAI`, `Meta`, `PerplexityBot`,
@@ -18,7 +18,7 @@ set -euo pipefail
 #
 # HOW TO UNDO: there is no rollback flag. Ingest writes the same values for a new row, so
 # the backfilled rows cannot be told apart afterwards. Every row it writes was created
-# before the 0156 deploy. A rollback is
+# before the 0159 deploy. A rollback is
 #   UPDATE page_views SET bot_purpose = NULL WHERE created_at < '<deploy time>';
 #
 # NOT RUN ON ANY DEPLOYED TIER in AECI-762. Dry-run by default; `--apply` writes;
@@ -91,12 +91,12 @@ fi
 # that is sent.
 sql_of() { grep -v '^--' "$1"; }
 
-# Preflight: migration 0156 must be applied to this tier first.
+# Preflight: migration 0159 must be applied to this tier first.
 if ! d1 "SELECT COUNT(bot_purpose) FROM page_views LIMIT 1;" >/dev/null 2>&1; then
   cat >&2 <<MSG
 REFUSING: page_views.bot_purpose does not exist on $TARGET.
 
-  Apply migration 0156 first. The deploy lane applies it before 'wrangler deploy';
+  Apply migration 0159 first. The deploy lane applies it before 'wrangler deploy';
   locally run 'pnpm --filter @aeci/api db:migrate:local'.
 
   Run this backfill AFTER the API Worker that writes the column is live. Rows written

@@ -166,8 +166,8 @@ export const vendors = sqliteTable(
     verified: integer('verified', { mode: 'boolean' }).notNull().default(false),
     promotionStatus: text('promotion_status').notNull().default('pending'),
     // AECI-533 stopped declaring the review app's curation columns here: `source_url`,
-    // `admin_notes` and the five `vqs_*` scores. They still exist in D1 until AECI-1660
-    // drops them (`docs/migrations.md` §3.2). Nothing in the app read them.
+    // `admin_notes` and the five `vqs_*` scores (`0111`). AECI-1660 dropped them from D1
+    // (`0156`). Nothing in the app read them.
 
     lastReviewedAt: lastReviewedAt(),
     maintainedBy: maintainedBy(),
@@ -373,8 +373,8 @@ export const products = sqliteTable(
     // AECI-533 stopped declaring nine review-app curation columns on this table:
     // `tool_integration_check_notes`, `research_notes`, `priority_score`,
     // `score_computed_at`, `search_volume_monthly`, `search_checked_at`,
-    // `reddit_mentions_24mo`, `reddit_checked_at` and `admin_notes`. They still exist in
-    // D1 until AECI-1660 drops them (`docs/migrations.md` §3.2). The two below stay
+    // `reddit_mentions_24mo`, `reddit_checked_at` and `admin_notes` (`0111`). AECI-1660
+    // dropped them from D1 (`0156`). The two below stay
     // because each carries a CHECK (and `priority_tier` an index), so dropping either
     // forces a `products` recreate that cascades into its children (§3.3a).
     priorityTier: text('priority_tier'),
@@ -4404,7 +4404,7 @@ export const pageViews = sqliteTable(
     // AECI-762. What the crawler fetched the page for: `index`, `training`,
     // `assistant_fetch`, `preview` or `other` (`BOT_PURPOSES` in
     // `lib/bot-classification.ts`). Set at ingest from `bot_name` by `botPurposeOf`.
-    // NULL on a row that is not a bot, and on every row written before migration 0156
+    // NULL on a row that is not a bot, and on every row written before migration 0159
     // that the one-time backfill could not reach (a label that mixed purposes, see
     // `LEGACY_MERGED_LABELS`). Not a classifier input. No CHECK constraint and no index,
     // for the reasons `client_verdict` records: a CHECK edit is a D1 table recreate.
@@ -4940,7 +4940,7 @@ export const outboundLinkChecks = sqliteTable(
 //
 // What Google Search Console and Bing Webmaster Tools report per URL. Five tables:
 // the daily figures, the latest index state, the top queries per window, the day
-// pull ledger, and the window pull ledger (migration 0159). Exempt from `audit_log` under ADR 0022 (2026-12-15 amendment, by the
+// pull ledger, and the window pull ledger (migration 0162). Exempt from `audit_log` under ADR 0022 (2026-12-15 amendment, by the
 // 2026-11-24 route for operator-only readings of an external system): every row is
 // a copy of an engine's own aggregate, and the ledger is run bookkeeping. No
 // visitor data: a row names a URL, never a person, session or `page_views` row.

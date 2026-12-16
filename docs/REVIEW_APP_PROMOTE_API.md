@@ -283,7 +283,7 @@ Every vendor in this array becomes a vendor **of the product** (a
 | `ownershipType` | `"public"` \| `"private"` \| `"subsidiary"` \| `"nonprofit"` \| null | — | AECI-1310. Keep sending `publicPrivate`. |
 | `headquartersSourceUrl`, `foundedYearSourceUrl`, `companySizeSourceUrl`, `publicPrivateSourceUrl`, `parentCompanySourceUrl`, `fundingSourceUrl` | `http` or `https` URL \| null | — | AECI-1310. The page the fact was read from. It becomes a public link, so anything else fails validation for the whole promote. A null fact with a URL is a negative check. `publicPrivateSourceUrl` covers `ownershipType` too. |
 | `headquartersCheckedAt`, `foundedYearCheckedAt`, `companySizeCheckedAt`, `publicPrivateCheckedAt`, `parentCompanyCheckedAt`, `fundingCheckedAt` | string \| null | — | AECI-1310. When the fact was checked, as you stored it. See `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.23. |
-| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the D1 copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 drops the column. |
+| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the D1 copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 dropped the column (`0156`). |
 | `verified` | boolean | — | **Accepted and ignored (AECI-520).** `vendors.verified` is the paid vendor-portal entitlement bit: it is set when AECi approves a vendor claim and cleared only by a deliberate entitlement action, so a routine push must not move it (previously a push carrying `verified: false` could silently un-verify a paying vendor). Still accepted so your existing build keeps validating; send it or don't, the server drops it. A newly created vendor is always `verified: false`. |
 | `lastReviewedAt` | ISO-8601 string \| null | — | **The review signal (AECI-616).** Refused on a vendor-maintained record (§3.6a). Send it ONLY when a human actually re-checked this record; it becomes the date in the public "Reviewed <date>." maintenance marker. **Omitting it leaves the stored value untouched** — that is the point, so a routine re-push never re-advertises the record as freshly reviewed. `null` clears it. Rejected with a 400 if unparseable (stricter than the other free-form fields here, because a garbage value would render as *no date* and be indistinguishable from "never reviewed"). See §3.6. |
 
@@ -314,7 +314,7 @@ Omit it entirely for a vendor-only / integration-only push (§3.5). When present
 | `researchStatus` | `"pending"` \| `"in_progress"` \| `"done"` \| `"blocked"` \| null | — | Stored. The admin catalog coverage page shows its distribution. |
 | `priorityTier` | `"tier_1"` … `"tier_5"` \| null | — | |
 | `googleTrendsIndex` | int 0–100 \| null | — | **No longer sent** since AECI-655 — still accepted and still persisted, so an older sender keeps working. |
-| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the D1 copy, so promote stopped storing them. AECI-1660 drops the columns. |
+| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the D1 copy, so promote stopped storing them. AECI-1660 dropped the columns (`0156`). |
 | `priorityScore` | number \| null | — | **Accepted and ignored (AECI-533).** As above. |
 | `searchVolumeMonthly`, `redditMentions24mo` | int \| null | — | **No longer sent** since AECI-655, and **accepted and ignored** since AECI-533. As above. |
 
@@ -1814,7 +1814,7 @@ mapping. The fields promote never carries are marked *live-only* below.
 `publicPrivate`, `parentCompany`, `companySize`, `fundingStage`, `linkedinUrl`, `xUrl`,
 `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`,
 `phoneNumber`, `contactEmail`, `logoUrl`, `lastReviewedAt`, and live-only `maintainedBy`.
-`crunchbaseUrl` is retired (AECI-2513): the column is no longer declared, and the key is always `null`. It stays
+`crunchbaseUrl` is retired (AECI-2513): the column is no longer declared, AECI-2516 dropped it from D1 in `0158`, and the key is always `null`. It stays
 in the record so a receiver that requires every key still accepts it. Nulling it moved the
 `recordHash` of the three owned vendors that had a value, so the AECI-2513 deploy needs a full
 `ops:backfill-ownership-sync` on production before the next 04:00 UTC run.

@@ -1,4 +1,4 @@
--- AECI-762: set page_views.bot_purpose on bot rows written before migration 0156.
+-- AECI-762: set page_views.bot_purpose on bot rows written before migration 0159.
 -- One chunk of at most 20,000 rows per run, lowest ids first. run.sh repeats it until
 -- a run changes nothing. The CASE mirrors botPurposeOf in
 -- apps/api/src/lib/bot-classification.ts, and the NOT IN list is LEGACY_MERGED_LABELS.

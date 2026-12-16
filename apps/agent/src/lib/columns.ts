@@ -9,9 +9,10 @@
  * The failure mode is **an internal COLUMN on an otherwise-public table**. The
  * public site never renders `vendors.contact_email` or `products.priority_tier`,
  * but they sit in the same row as `name` and `slug`, one `SELECT *` away from a
- * model that will happily quote them back. (`products.admin_notes` and the VQS
- * columns are no longer declared in `schema.ts` since AECI-533, but stay on the
- * list below until AECI-1660 drops them from D1.)
+ * model that will happily quote them back. (AECI-1660, AECI-1533 and AECI-2516
+ * dropped the review-app curation columns, `reviews.verified_work_email` and
+ * `vendors.crunchbase_url` from D1, so they are no longer on the list.
+ * `admin_notes` stays: `vendor_requests` still carries it.)
  *
  * AECI-779 is the prior art and it is exactly this shape: `attestations.note` is
  * curation-internal when `source = 'aeci'`, and it leaked into the public pair
@@ -83,30 +84,16 @@ export const DENIED_TABLES: readonly string[] = [
  * column) and the `camelCase` a mapper might produce.
  */
 export const DENIED_COLUMNS: readonly string[] = [
-  // ── products / vendors: operator notes ────────────────────────────────────
-  'admin_notes',
-  'research_notes',
+  // ── operator notes ────────────────────────────────────────────────────────
+  'admin_notes', // vendor_requests.
   'research_status',
-  'tool_integration_check_notes',
   'notes', // integrations + connector_evidenced_pairs — curation-internal.
   // ── vendors: direct contact details ───────────────────────────────────────
   'contact_email',
   'phone_number',
-  // ── vendors: the Vendor Quality Score, an internal prioritisation signal ──
-  'vqs_credibility',
-  'vqs_momentum',
-  'vqs_fit',
-  'vqs_total',
-  'vqs_computed_at',
   // ── products: curation prioritisation and demand research ────────────────
   'priority_tier',
-  'priority_score',
-  'score_computed_at',
   'google_trends_index',
-  'search_volume_monthly',
-  'search_checked_at',
-  'reddit_mentions_24mo',
-  'reddit_checked_at',
   // ── pipeline state, not product facts ─────────────────────────────────────
   'promotion_status',
   'promoted_at',
@@ -118,7 +105,6 @@ export const DENIED_COLUMNS: readonly string[] = [
   'moderated_by',
   'toxicity_score',
   'reviewer_id',
-  'verified_work_email',
   'anonymized_at',
   // ── attestations / claims: server-side provenance (AECI-779's neighbourhood)
   'attested_by_vendor_id',

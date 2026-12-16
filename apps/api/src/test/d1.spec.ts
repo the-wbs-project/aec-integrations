@@ -1509,7 +1509,7 @@ describe('connector lane (AECI-714)', () => {
       ['product_vendors', 'product_id', 'CASCADE'],
       ['product_versions', 'product_id', 'CASCADE'],
       ['reviews', 'product_id', 'CASCADE'],
-      // AECI-936 (0158): search-console per-URL rows. A recreate NULLs the entity
+      // AECI-936 (0161): search-console per-URL rows. A recreate NULLs the entity
       // columns and keeps every row. The URL stays, so the resolver can fill them again.
       ['search_console_daily', 'pair_product_a_id', 'SET NULL'],
       ['search_console_daily', 'pair_product_b_id', 'SET NULL'],
@@ -2015,7 +2015,7 @@ describe('seed/connector-lists-fixtures.sql (AECI-1788)', () => {
   });
 });
 
-// AECI-936 (0158): the search-console per-URL tables. Every entity column is
+// AECI-936 (0161): the search-console per-URL tables. Every entity column is
 // `ON DELETE SET NULL`, so a retraction detaches the entity and keeps the row: the
 // tables are the only copy of what the engines reported. drizzle-kit has dropped an
 // `ON DELETE` clause before (AECI-607), so the clause is pinned on the real migration.

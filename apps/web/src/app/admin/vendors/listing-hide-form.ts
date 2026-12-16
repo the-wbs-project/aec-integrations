@@ -56,13 +56,13 @@ const STALE_CODES = new Set([
 ]);
 
 /**
- * The inline hide or restore form for one listing (AECI-1238,
+ * The hide or restore form for one listing (AECI-1238,
  * `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.6, `ADMIN_PANEL_SPEC.md` §5.7). The
- * "Listing visibility" section on the Vendor tab uses it for the company, and the
- * Products tab uses it for one product.
+ * "Listing visibility" section on the Vendor tab uses it for the company, inside the
+ * console's form dialog (AECI-2483), and the Products tab uses it for one product,
+ * inside its row-action dialog.
  *
- * Two steps, no browser dialog, the way the integration retire on the same page
- * works. Step 1 takes the fields: for a hide, the kind, the date AECi received the
+ * Two steps, no browser `confirm()`. Step 1 takes the fields: for a hide, the kind, the date AECi received the
  * request, the source link (required for a complaint), the reason shown to the
  * vendor and an optional internal note; for a restore, the reason and the note.
  * Step 2 repeats what will be sent, shows the host's projected impact block (the

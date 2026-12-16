@@ -470,11 +470,11 @@ deletes, four years after the action, an acceptance audit record that no accepta
 more. Since AECI-1905 it also deletes a copyright notice and its counter-notices three years after
 the matter closed. A litigation hold is its off switch, and the only one any job has.
 
-1. Open `/admin/legal` and scroll to **Litigation holds**. Choose **Place a hold**.
+1. Open `/admin/legal` and scroll to **Litigation holds**. Choose **Place a hold**. The form opens in a dialog.
 2. Pick the scope. For any real legal process, start with **Everything (global)**. Narrow it to
    one vendor only once the attorney confirms the scope, as "Unsure of the scope"
-   below describes. **One vendor** when the matter is about one company: enter its vendor id from
-   `/admin/vendors`. **Everything (global)** when the matter is wider, or you do not yet know its
+   below describes. **One vendor** when the matter is about one company: type the company's name and
+   choose it from the list. **Everything (global)** when the matter is wider, or you do not yet know its
    scope. Also choose global when the matter needs a record a vendor hold does not reach (see
    step 4): a row whose only link to the company is a product, integration or claim already
    deleted, or something a former team member did before October 2026.

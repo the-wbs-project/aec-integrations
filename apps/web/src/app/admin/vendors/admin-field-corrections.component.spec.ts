@@ -9,6 +9,8 @@
  *      internal note, and the new lock joins the list with an announcement.
  *   4. Lift needs a reason, and drops the lock from the list.
  *   5. A refusal from the API is said in words, not swallowed.
+ *   6. AECI-2483: both forms open in the shared dialog, never under the row. A save
+ *      closes it and announces once closed; a refusal keeps it open.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -21,6 +23,8 @@ import { AdminFieldCorrections, fieldCorrectionErrorMessage } from './admin-fiel
 import { AdminVendorsApi } from './admin-vendors-api';
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve));
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
 const VENDOR_ID = '00000000-0000-4000-8000-000000000010';
 const PRODUCT_ID = '00000000-0000-4000-8000-000000000020';
 const SOURCE = 'https://www.example.com/register';
@@ -120,7 +124,10 @@ beforeEach(() => {
     ],
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+});
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let i = 0; i < 3; i++) {
@@ -136,42 +143,56 @@ async function create(locks: AdminFieldOverride[] = []) {
   fixture.componentRef.setInput('vendorName', 'Autodesk');
   const announced: string[] = [];
   fixture.componentInstance.announce.subscribe((m) => announced.push(m));
+  document.body.appendChild(fixture.nativeElement);
   await settle(fixture);
   const el = fixture.nativeElement as HTMLElement;
   return { fixture, el, announced };
 }
 
-const byId = (el: HTMLElement, suffix: string) =>
-  el.querySelector(`#admin-field-corrections-${VENDOR_ID}-${suffix}`) as
+/** The overlay renders into the CDK container on `document.body`. */
+const dialog = () =>
+  document.querySelector<HTMLElement>('[data-testid="admin-field-corrections-dialog"]');
+
+/** Ids are unique on the page, and the form lives in the overlay: search the document. */
+const byId = (suffix: string) =>
+  document.querySelector(`#admin-field-corrections-${VENDOR_ID}-${suffix}`) as
     | HTMLInputElement
     | HTMLSelectElement
     | HTMLTextAreaElement
     | HTMLButtonElement;
 
-function choose(el: HTMLElement, suffix: string, value: string): void {
-  const select = byId(el, suffix) as HTMLSelectElement;
+function choose(suffix: string, value: string): void {
+  const select = byId(suffix) as HTMLSelectElement;
   select.value = value;
   select.dispatchEvent(new Event('change'));
 }
 
-function type(el: HTMLElement, suffix: string, value: string): void {
-  const input = byId(el, suffix) as HTMLInputElement;
+function type(suffix: string, value: string): void {
+  const input = byId(suffix) as HTMLInputElement;
   input.value = value;
   input.dispatchEvent(new Event('input'));
 }
 
-async function openForm(fixture: ComponentFixture<AdminFieldCorrections>, el: HTMLElement) {
-  (byId(el, 'open') as HTMLButtonElement).click();
+const liftSubmitButton = (id: string) =>
+  document.querySelector<HTMLButtonElement>(`#admin-field-lock-${id}-form button[type="submit"]`)!;
+
+const submitForm = () =>
+  dialog()!.querySelector<HTMLButtonElement>('form button[type="submit"]')!.click();
+
+async function openForm(fixture: ComponentFixture<AdminFieldCorrections>, _el?: HTMLElement) {
+  const opener = byId('open') as HTMLButtonElement;
+  opener.focus();
+  opener.click();
   await settle(fixture);
 }
 
-async function fillPhone(fixture: ComponentFixture<AdminFieldCorrections>, el: HTMLElement) {
-  choose(el, 'record', `vendor:${VENDOR_ID}`);
+async function fillPhone(fixture: ComponentFixture<AdminFieldCorrections>, _el?: HTMLElement) {
+  choose('record', `vendor:${VENDOR_ID}`);
   await settle(fixture);
-  choose(el, 'field', 'phone_number');
+  choose('field', 'phone_number');
   await settle(fixture);
-  type(el, 'value', '+1 555 0100');
-  type(el, 'source', SOURCE);
+  type('value', '+1 555 0100');
+  type('source', SOURCE);
   await settle(fixture);
 }
 
@@ -195,7 +216,7 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
     const { fixture, el } = await create();
     expect(api.setFieldOverride).not.toHaveBeenCalled();
     await openForm(fixture, el);
-    const options = Array.from((byId(el, 'record') as HTMLSelectElement).options).map((o) =>
+    const options = Array.from((byId('record') as HTMLSelectElement).options).map((o) =>
       o.textContent?.trim(),
     );
     expect(options).toEqual(['Choose a record', 'Autodesk (company)', 'Revit (product)']);
@@ -218,9 +239,7 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
     const { fixture, el } = await create();
     await openForm(fixture, el);
     await settle(fixture);
-    const options = Array.from((byId(el, 'record') as HTMLSelectElement).options).map(
-      (o) => o.value,
-    );
+    const options = Array.from((byId('record') as HTMLSelectElement).options).map((o) => o.value);
     expect(api.listProducts.mock.calls.map((c) => (c[1] as { page: number }).page)).toEqual([
       1, 2, 3,
     ]);
@@ -260,9 +279,9 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
     const { fixture, el } = await create();
     await openForm(fixture, el);
     const fieldValues = async (key: string) => {
-      choose(el, 'record', key);
+      choose('record', key);
       await settle(fixture);
-      return Array.from((byId(el, 'field') as HTMLSelectElement).options).map((o) => o.value);
+      return Array.from((byId('field') as HTMLSelectElement).options).map((o) => o.value);
     };
     const powered = await fieldValues(`integration:${POWERED}`);
     expect(powered).toContain('name');
@@ -274,11 +293,11 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
     const { fixture, el } = await create();
     await openForm(fixture, el);
     await fillPhone(fixture, el);
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    submitForm();
     await settle(fixture);
     expect(api.setFieldOverride).not.toHaveBeenCalled();
-    expect(el.textContent).toContain('Enter a reason for the vendor.');
-    expect(byId(el, 'reason').getAttribute('aria-invalid')).toBe('true');
+    expect(dialog()!.textContent).toContain('Enter a reason for the vendor.');
+    expect(byId('reason').getAttribute('aria-invalid')).toBe('true');
   });
 
   // AECI-1614: the source is public, so a correction cannot be saved without one.
@@ -288,20 +307,20 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
       const { fixture, el } = await create();
       await openForm(fixture, el);
       await fillPhone(fixture, el);
-      type(el, 'source', source);
-      type(el, 'reason', REASON);
+      type('source', source);
+      type('reason', REASON);
       await settle(fixture);
-      (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+      submitForm();
       await settle(fixture);
       expect(api.setFieldOverride).not.toHaveBeenCalled();
-      expect(el.textContent).toContain('Enter the source as a full https:// link.');
-      const input = byId(el, 'source') as HTMLInputElement;
+      expect(dialog()!.textContent).toContain('Enter the source as a full https:// link.');
+      const input = byId('source') as HTMLInputElement;
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect(input.getAttribute('aria-describedby')).toContain('source-error');
-      type(el, 'source', SOURCE);
+      type('source', SOURCE);
       await settle(fixture);
       expect(input.getAttribute('aria-invalid')).toBeNull();
-      expect(el.textContent).not.toContain('Enter the source as a full https:// link.');
+      expect(dialog()!.textContent).not.toContain('Enter the source as a full https:// link.');
     },
   );
 
@@ -322,9 +341,9 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
     const { fixture, el, announced } = await create();
     await openForm(fixture, el);
     await fillPhone(fixture, el);
-    type(el, 'reason', REASON);
-    type(el, 'note', 'Checked the register.');
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    type('reason', REASON);
+    type('note', 'Checked the register.');
+    submitForm();
     await settle(fixture);
 
     expect(api.setFieldOverride).toHaveBeenCalledWith({
@@ -337,8 +356,14 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
       internalNote: 'Checked the register.',
     });
     expect(el.textContent).toContain(REASON);
+    // Announced once the dialog has closed, not while it is still open.
+    expect(announced).toEqual([]);
+    await closeDelay();
+    await settle(fixture);
+    expect(dialog()).toBeNull();
+    expect(byId('form')).toBeNull();
     expect(announced[0]).toContain('Field corrected and locked');
-    expect(byId(el, 'form')).toBeNull();
+    expect(document.activeElement).toBe(byId('open'));
   });
 
   it('says why when the field is already locked', async () => {
@@ -346,10 +371,10 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
     const { fixture, el } = await create();
     await openForm(fixture, el);
     await fillPhone(fixture, el);
-    type(el, 'reason', REASON);
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    type('reason', REASON);
+    submitForm();
     await settle(fixture);
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain('already locked');
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain('already locked');
   });
 
   it('lifts a lock with a reason and drops it from the list', async () => {
@@ -360,22 +385,16 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
     await settle(fixture);
 
     // No reason: nothing sent.
-    (
-      el.querySelector(
-        `#admin-field-lock-${lock.id}-form button[type="submit"]`,
-      ) as HTMLButtonElement
-    ).click();
+    liftSubmitButton(lock.id).click();
     await settle(fixture);
     expect(api.liftFieldOverride).not.toHaveBeenCalled();
 
-    const reason = el.querySelector(`#admin-field-lock-${lock.id}-reason`) as HTMLTextAreaElement;
+    const reason = document.querySelector(
+      `#admin-field-lock-${lock.id}-reason`,
+    ) as HTMLTextAreaElement;
     reason.value = 'The vendor sent the registry extract.';
     reason.dispatchEvent(new Event('input'));
-    (
-      el.querySelector(
-        `#admin-field-lock-${lock.id}-form button[type="submit"]`,
-      ) as HTMLButtonElement
-    ).click();
+    liftSubmitButton(lock.id).click();
     await settle(fixture);
 
     expect(api.liftFieldOverride).toHaveBeenCalledWith(
@@ -384,14 +403,18 @@ describe('AdminFieldCorrections (AECI-1237)', () => {
       '',
     );
     expect(el.textContent).toContain("No field is locked on this vendor's records.");
+    await closeDelay();
+    await settle(fixture);
     expect(announced[0]).toContain('Lock lifted');
   });
 });
 
 describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
-  const termBoxes = (el: HTMLElement) =>
+  const termBoxes = (_el?: HTMLElement) =>
     Array.from(
-      el.querySelectorAll(`#admin-field-corrections-${VENDOR_ID}-terms input[type="checkbox"]`),
+      document.querySelectorAll(
+        `#admin-field-corrections-${VENDOR_ID}-terms input[type="checkbox"]`,
+      ),
     ) as HTMLInputElement[];
 
   async function chooseCategories(
@@ -399,18 +422,18 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
     el: HTMLElement,
   ) {
     await openForm(fixture, el);
-    choose(el, 'record', `product:${PRODUCT_ID}`);
+    choose('record', `product:${PRODUCT_ID}`);
     await settle(fixture);
-    choose(el, 'field', 'category_slugs');
+    choose('field', 'category_slugs');
     await settle(fixture);
   }
 
   it('offers the four facets on a product, after the links', async () => {
     const { fixture, el } = await create();
     await openForm(fixture, el);
-    choose(el, 'record', `product:${PRODUCT_ID}`);
+    choose('record', `product:${PRODUCT_ID}`);
     await settle(fixture);
-    const labels = Array.from((byId(el, 'field') as HTMLSelectElement).options).map((o) =>
+    const labels = Array.from((byId('field') as HTMLSelectElement).options).map((o) =>
       o.textContent?.trim(),
     );
     expect(labels.slice(-4)).toEqual(['Categories', 'Audiences', 'Phases', 'Trades']);
@@ -422,10 +445,10 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
     const { fixture, el } = await create();
     await chooseCategories(fixture, el);
 
-    const fieldset = el.querySelector('form fieldset') as HTMLFieldSetElement;
+    const fieldset = dialog()!.querySelector('form fieldset') as HTMLFieldSetElement;
     expect(fieldset.querySelector('legend')?.textContent?.trim()).toBe('Correct terms');
     // No text input for a facet.
-    expect(byId(el, 'value')).toBeNull();
+    expect(byId('value')).toBeNull();
     const boxes = termBoxes(el);
     expect(boxes.map((b) => b.closest('label')?.textContent?.trim())).toEqual([
       'BIM Authoring',
@@ -433,7 +456,7 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
       'Project Management',
     ]);
     expect(boxes.map((b) => b.checked)).toEqual([true, true, false]);
-    expect(el.textContent).toContain('2 of 10 selected');
+    expect(dialog()!.textContent).toContain('2 of 10 selected');
     expect(api.getTaxonomy).toHaveBeenCalledTimes(1);
   });
 
@@ -453,10 +476,10 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
     estimating!.click();
     pm!.click();
     await settle(fixture);
-    expect(el.textContent).toContain('2 of 10 selected');
-    type(el, 'source', SOURCE);
-    type(el, 'reason', REASON);
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    expect(dialog()!.textContent).toContain('2 of 10 selected');
+    type('source', SOURCE);
+    type('reason', REASON);
+    submitForm();
     await settle(fixture);
 
     expect(api.setFieldOverride).toHaveBeenCalledWith(
@@ -488,13 +511,15 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
     estimating!.click();
     pm!.click();
     await settle(fixture);
-    type(el, 'source', SOURCE);
-    type(el, 'reason', REASON);
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    type('source', SOURCE);
+    type('reason', REASON);
+    submitForm();
     await settle(fixture);
 
     // Reopen without a page load (as after a lift): the set is AECi's, not the one
     // the products list returned before the correction.
+    await closeDelay();
+    await settle(fixture);
     await chooseCategories(fixture, el);
     expect(termBoxes(el).map((b) => b.checked)).toEqual([false, false, true]);
     expect(api.listProducts).toHaveBeenCalledTimes(1);
@@ -506,9 +531,9 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
     await chooseCategories(fixture, el);
     for (const box of termBoxes(el).filter((b) => b.checked)) box.click();
     await settle(fixture);
-    type(el, 'source', SOURCE);
-    type(el, 'reason', REASON);
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    type('source', SOURCE);
+    type('reason', REASON);
+    submitForm();
     await settle(fixture);
     expect(api.setFieldOverride).toHaveBeenCalledWith(expect.objectContaining({ value: [] }));
   });
@@ -536,7 +561,7 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
     const { fixture, el } = await create();
     await chooseCategories(fixture, el);
     const boxes = termBoxes(el);
-    expect(el.textContent).toContain('10 of 10 selected');
+    expect(dialog()!.textContent).toContain('10 of 10 selected');
     expect(boxes[10]!.disabled).toBe(true);
     expect(boxes[0]!.disabled).toBe(false);
   });
@@ -590,56 +615,95 @@ describe('fieldCorrectionErrorMessage', () => {
   });
 });
 
-describe('AdminFieldCorrections focus (AECI-2112)', () => {
+describe('AdminFieldCorrections dialog and focus (AECI-2112, AECI-2483)', () => {
   const escape = (target: EventTarget) =>
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  const liftReason = (el: HTMLElement, id: string, value: string) => {
-    const reason = el.querySelector(`#admin-field-lock-${id}-reason`) as HTMLTextAreaElement;
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  const liftReason = (id: string, value: string) => {
+    const reason = document.querySelector(`#admin-field-lock-${id}-reason`) as HTMLTextAreaElement;
     reason.value = value;
     reason.dispatchEvent(new Event('input'));
   };
-  const liftSubmit = (el: HTMLElement, id: string) =>
-    (
-      el.querySelector(`#admin-field-lock-${id}-form button[type="submit"]`) as HTMLButtonElement
-    ).click();
   async function openLift(fixture: ComponentFixture<unknown>, el: HTMLElement, id: string) {
-    (el.querySelector(`#admin-field-lock-lift-${id}`) as HTMLButtonElement).click();
+    const opener = el.querySelector(`#admin-field-lock-lift-${id}`) as HTMLButtonElement;
+    opener.focus();
+    opener.click();
+    await settle(fixture);
+  }
+  async function closed(fixture: ComponentFixture<unknown>) {
+    await closeDelay();
     await settle(fixture);
   }
 
-  it('Escape closes the correction form and returns focus to "Correct a field"', async () => {
-    const { fixture, el } = await create();
+  it('"Correct a field" opens a wide dialog on its title, with nothing inline', async () => {
+    const { fixture, el } = await create([makeLock()]);
+    expect(byId('open').getAttribute('aria-haspopup')).toBe('dialog');
     await openForm(fixture, el);
-    escape(byId(el, 'record'));
-    await settle(fixture);
-    expect(byId(el, 'form')).toBeNull();
-    expect(document.activeElement).toBe(byId(el, 'open'));
+    const d = dialog()!;
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Correct a field');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.className).toContain('40rem');
+    expect(d.querySelector(`#admin-field-corrections-${VENDOR_ID}-record`)).not.toBeNull();
+    expect(el.querySelector('form')).toBeNull();
   });
 
-  it('Escape closes a lift form and returns focus to its Lift button', async () => {
+  it('Lift opens a dialog on its title naming the lock, and nothing under the row', async () => {
+    const lock = makeLock();
+    const { fixture, el } = await create([lock]);
+    const opener = el.querySelector(`#admin-field-lock-lift-${lock.id}`)!;
+    expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+    await openLift(fixture, el, lock.id);
+    const d = dialog()!;
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Lift this lock?');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.textContent).toContain('Autodesk');
+    expect(d.textContent).toContain('Phone number: +1 555 0100');
+    expect(el.querySelector('form')).toBeNull();
+    expect(el.querySelectorAll('tbody tr')).toHaveLength(1);
+  });
+
+  it('Escape closes the correction dialog and returns focus to "Correct a field"', async () => {
+    const { fixture, el, announced } = await create();
+    await openForm(fixture, el);
+    escape(byId('record'));
+    await closed(fixture);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(byId('open'));
+    expect(announced).toEqual([]);
+  });
+
+  it('Cancel closes a lift dialog and returns focus to its Lift button', async () => {
     const lock = makeLock();
     const { fixture, el } = await create([lock]);
     await openLift(fixture, el, lock.id);
-    escape(el.querySelector(`#admin-field-lock-${lock.id}-reason`)!);
-    await settle(fixture);
-    expect(el.querySelector(`#admin-field-lock-${lock.id}-form`)).toBeNull();
+    [...dialog()!.querySelectorAll('button')]
+      .find((b) => b.textContent?.trim() === 'Cancel')!
+      .click();
+    await closed(fixture);
+    expect(dialog()).toBeNull();
     expect(document.activeElement?.id).toBe(`admin-field-lock-lift-${lock.id}`);
   });
 
-  it('Escape does nothing while a lift is in flight', async () => {
+  it('cannot be dismissed while a lift is in flight', async () => {
     let resolve!: (v: unknown) => void;
     api.liftFieldOverride.mockReturnValue(new Promise((r) => (resolve = r)));
     const lock = makeLock();
     const { fixture, el } = await create([lock]);
     await openLift(fixture, el, lock.id);
-    liftReason(el, lock.id, 'The vendor sent the registry extract.');
-    liftSubmit(el, lock.id);
+    liftReason(lock.id, 'The vendor sent the registry extract.');
+    liftSubmitButton(lock.id).click();
     await settle(fixture);
-    escape(el.querySelector(`#admin-field-lock-${lock.id}-reason`)!);
-    await settle(fixture);
-    expect(el.querySelector(`#admin-field-lock-${lock.id}-form`)).not.toBeNull();
+    escape(document.querySelector(`#admin-field-lock-${lock.id}-reason`)!);
+    const cancel = [...dialog()!.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel',
+    )!;
+    expect(cancel.disabled).toBe(true);
+    await closed(fixture);
+    expect(dialog()).not.toBeNull();
     resolve({ override: makeLock({ lifted_at: 'now' }) });
     await settle(fixture);
+    await closed(fixture);
   });
 
   it('after a lift, focus goes to the Lift button of the row that took its place', async () => {
@@ -648,9 +712,10 @@ describe('AdminFieldCorrections focus (AECI-2112)', () => {
     const second = makeLock({ id: '00000000-0000-4000-8000-000000000102', field: 'website' });
     const { fixture, el } = await create([first, second]);
     await openLift(fixture, el, first.id);
-    liftReason(el, first.id, 'The vendor sent the registry extract.');
-    liftSubmit(el, first.id);
+    liftReason(first.id, 'The vendor sent the registry extract.');
+    liftSubmitButton(first.id).click();
     await settle(fixture);
+    await closed(fixture);
     expect(document.activeElement?.id).toBe(`admin-field-lock-lift-${second.id}`);
   });
 
@@ -659,39 +724,66 @@ describe('AdminFieldCorrections focus (AECI-2112)', () => {
     const lock = makeLock();
     const { fixture, el } = await create([lock]);
     await openLift(fixture, el, lock.id);
-    liftReason(el, lock.id, 'The vendor sent the registry extract.');
-    liftSubmit(el, lock.id);
+    liftReason(lock.id, 'The vendor sent the registry extract.');
+    liftSubmitButton(lock.id).click();
     await settle(fixture);
+    await closed(fixture);
     expect(document.activeElement?.id).toBe(`admin-field-corrections-${VENDOR_ID}-heading`);
   });
 
-  it('a refused lift moves focus to its message', async () => {
+  it('a refused lift keeps the dialog open and moves focus to its message', async () => {
     api.liftFieldOverride.mockRejectedValue(apiError(500, 'INTERNAL'));
     const lock = makeLock();
-    const { fixture, el } = await create([lock]);
+    const { fixture, el, announced } = await create([lock]);
     await openLift(fixture, el, lock.id);
-    liftReason(el, lock.id, 'The vendor sent the registry extract.');
-    liftSubmit(el, lock.id);
+    liftReason(lock.id, 'The vendor sent the registry extract.');
+    liftSubmitButton(lock.id).click();
     await settle(fixture);
+    await closed(fixture);
+    expect(dialog()).not.toBeNull();
     expect(document.activeElement?.id).toBe(`admin-field-lock-${lock.id}-error`);
+    expect(document.activeElement?.getAttribute('role')).toBe('alert');
+    expect(announced).toEqual([]);
   });
 
-  it('a refused correction moves focus to its message', async () => {
+  it('a lift that lost the race closes, says so and reloads the list', async () => {
+    api.liftFieldOverride.mockRejectedValue(apiError(409, 'FIELD_OVERRIDE_LIFTED'));
+    const lock = makeLock();
+    const { fixture, el, announced } = await create([lock]);
+    api.listFieldOverrides.mockResolvedValue({ overrides: [] });
+    await openLift(fixture, el, lock.id);
+    liftReason(lock.id, 'The vendor sent the registry extract.');
+    liftSubmitButton(lock.id).click();
+    await settle(fixture);
+    await closed(fixture);
+    await settle(fixture);
+    expect(dialog()).toBeNull();
+    expect(announced).toEqual(['This lock was already lifted. The list has been reloaded.']);
+    expect(api.listFieldOverrides).toHaveBeenCalledTimes(2);
+    expect(el.textContent).toContain("No field is locked on this vendor's records.");
+    expect(document.activeElement?.id).toBe(`admin-field-corrections-${VENDOR_ID}-heading`);
+  });
+
+  it('a refused correction keeps the dialog open and moves focus to its message', async () => {
     api.setFieldOverride.mockRejectedValue(apiError(409, 'FIELD_OVERRIDE_ACTIVE'));
     const { fixture, el } = await create();
     await openForm(fixture, el);
     await fillPhone(fixture, el);
-    type(el, 'reason', REASON);
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    type('reason', REASON);
+    submitForm();
     await settle(fixture);
+    await closed(fixture);
+    expect(dialog()).not.toBeNull();
     expect(document.activeElement?.id).toBe(`admin-field-corrections-${VENDOR_ID}-form-error`);
   });
 });
 
 describe('AdminFieldCorrections data list locks (AECI-2353)', () => {
-  const termBoxes = (el: HTMLElement) =>
+  const termBoxes = (_el?: HTMLElement) =>
     Array.from(
-      el.querySelectorAll(`#admin-field-corrections-${VENDOR_ID}-terms input[type="checkbox"]`),
+      document.querySelectorAll(
+        `#admin-field-corrections-${VENDOR_ID}-terms input[type="checkbox"]`,
+      ),
     ) as HTMLInputElement[];
 
   beforeEach(() => {
@@ -716,18 +808,18 @@ describe('AdminFieldCorrections data list locks (AECI-2353)', () => {
 
   async function chooseDataList(fixture: ComponentFixture<AdminFieldCorrections>, el: HTMLElement) {
     await openForm(fixture, el);
-    choose(el, 'record', `product:${PRODUCT_ID}`);
+    choose('record', `product:${PRODUCT_ID}`);
     await settle(fixture);
-    choose(el, 'field', 'data_object_slugs');
+    choose('field', 'data_object_slugs');
     await settle(fixture);
   }
 
   it('offers "Data it holds" on a module or a platform, last', async () => {
     const { fixture, el } = await create();
     await openForm(fixture, el);
-    choose(el, 'record', `product:${PRODUCT_ID}`);
+    choose('record', `product:${PRODUCT_ID}`);
     await settle(fixture);
-    const labels = Array.from((byId(el, 'field') as HTMLSelectElement).options).map((o) =>
+    const labels = Array.from((byId('field') as HTMLSelectElement).options).map((o) =>
       o.textContent?.trim(),
     );
     expect(labels.at(-1)).toBe('Data it holds');
@@ -742,7 +834,7 @@ describe('AdminFieldCorrections data list locks (AECI-2353)', () => {
       'Submittals',
     ]);
     expect(boxes.map((b) => b.checked)).toEqual([true, false]);
-    expect(el.textContent).toContain('1 of 33 selected');
+    expect(dialog()!.textContent).toContain('1 of 33 selected');
     expect(api.getDataObjects).toHaveBeenCalledTimes(1);
   });
 
@@ -760,9 +852,9 @@ describe('AdminFieldCorrections data list locks (AECI-2353)', () => {
     await chooseDataList(fixture, el);
     termBoxes(el)[1]!.click();
     await settle(fixture);
-    type(el, 'source', SOURCE);
-    type(el, 'reason', REASON);
-    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    type('source', SOURCE);
+    type('reason', REASON);
+    submitForm();
     await settle(fixture);
     expect(api.setFieldOverride).toHaveBeenCalledWith(
       expect.objectContaining({ field: 'data_object_slugs', value: ['rfis', 'submittals'] }),

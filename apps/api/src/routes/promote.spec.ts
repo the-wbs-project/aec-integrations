@@ -5373,8 +5373,8 @@ describe('createPromoteHandler — hasApiDocs is accepted and ignored', () => {
 
 describe('createPromoteHandler — review-app curation fields are not stored', () => {
   it('accepts the seven ignored fields, stores the kept ones, and writes none of the rest', async () => {
-    // `schema.ts` no longer declares these columns, but they stay in D1 until AECI-1660
-    // drops them. Read them raw: a promote that still wrote one would leave a value.
+    // `0156` (AECI-1660) dropped these columns from D1. The promote must still accept
+    // the fields, store the kept ones, and land the product and vendor.
     const res = await promote({
       vendors: [{ ref: 'v1', companyName: 'Autodesk', sourceUrl: 'https://research.example' }],
       product: {
@@ -5397,9 +5397,7 @@ describe('createPromoteHandler — review-app curation fields are not stored', (
 
     const product = t.raw
       .prepare(
-        `SELECT description, research_status, priority_tier, google_trends_index,
-                tool_integration_check_notes, research_notes, priority_score,
-                search_volume_monthly, reddit_mentions_24mo, admin_notes
+        `SELECT description, research_status, priority_tier, google_trends_index
            FROM products WHERE id = ?`,
       )
       .get(body.product?.id) as Record<string, unknown>;
@@ -5408,18 +5406,19 @@ describe('createPromoteHandler — review-app curation fields are not stored', (
       research_status: 'done',
       priority_tier: 'tier_2',
       google_trends_index: 55,
-      tool_integration_check_notes: null,
-      research_notes: null,
-      priority_score: null,
-      search_volume_monthly: null,
-      reddit_mentions_24mo: null,
-      admin_notes: null,
     });
 
     const vendor = t.raw
-      .prepare(`SELECT company_name, source_url FROM vendors WHERE id = ?`)
+      .prepare(`SELECT company_name FROM vendors WHERE id = ?`)
       .get(body.vendors[0]?.id) as Record<string, unknown>;
-    expect(vendor).toEqual({ company_name: 'Autodesk', source_url: null });
+    expect(vendor).toEqual({ company_name: 'Autodesk' });
+
+    const columnsOf = (table: string) =>
+      (t.raw.prepare(`SELECT name FROM pragma_table_info(?)`).all(table) as { name: string }[]).map(
+        (c) => c.name,
+      );
+    expect(columnsOf('products')).not.toContain('research_notes');
+    expect(columnsOf('vendors')).not.toContain('source_url');
   });
 });
 
