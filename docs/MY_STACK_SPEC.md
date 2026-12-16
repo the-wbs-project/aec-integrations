@@ -506,6 +506,8 @@ whole-list, account and employer deletion recorded in `audit_log` after the rest
 the account id, which is all a replay needs. Single-item edits carry no product id (§4.3), so they are lost
 like any other write after the restore point. The restore also removes those audit rows, so the replay
 list is read before the restore (`--replay-since`). A replay writes `stack.restore_replayed` per account.
+An account erasure (`account.deleted`) replays through `ops:account-erase --reason restore-replay`, which
+runs the app's own erasure batch (AECI-2463).
 The step is `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions". The
 restore procedures in `docs/environments.md` and `docs/CICD_PLAN.md` §6.2 point at it.
 
