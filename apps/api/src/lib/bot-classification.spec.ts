@@ -252,6 +252,18 @@ describe('purpose split (AECI-762)', () => {
       'SemrushBot',
       'other',
     ],
+    // Chris, 2026-12-16 (ruling K): the other SEO-tool crawlers, the same way.
+    ['Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)', 'MJ12bot', 'other'],
+    [
+      'Mozilla/5.0 (compatible; DotBot/1.2; +https://opensiteexplorer.org/dotbot; help@moz.com)',
+      'DotBot',
+      'other',
+    ],
+    [
+      'Mozilla/5.0 (compatible; DataForSeoBot/1.0; +https://dataforseo.com/dataforseo-bot)',
+      'DataForSeoBot',
+      'other',
+    ],
   ] as const)('labels %s', (ua, botName, purpose) => {
     expect(classifyTraffic(ua, null)).toEqual({ isBot: true, botName });
     expect(botPurposeOf(botName)).toBe(purpose);

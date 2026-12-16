@@ -144,7 +144,7 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
                 >This is the Performance page {{ subjectName() }} will see,</strong
               >&ngsp;
               <span i18n="@@performance.operator.body"
-                >built from the same data. Three things differ here:</span
+                >built from the same data. Four things differ here:</span
               >
             </p>
             <ul class="m-0 mt-2 list-disc ps-5">
@@ -154,6 +154,10 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
               </li>
               <li i18n="@@performance.operator.diff3">
                 Suggestions under "Worth a look" are plain text here. The vendor gets them as links.
+              </li>
+              <li i18n="@@performance.operator.diff4">
+                Rows not on the public site say why here. The vendor sees only the ones it took off
+                itself, with no reason.
               </li>
             </ul>
           </div>
@@ -395,7 +399,9 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
                 [clicksCollected]="clicksCollected()"
                 [seam]="seam()"
                 [selectedId]="r.scope.product?.id ?? null"
+                [mode]="mode()"
                 (productPick)="pickProduct($event)"
+                (unlistedShown)="setUnlisted('products', $event)"
               />
             }
             <aec-perf-pairs-table
@@ -405,6 +411,8 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
               [query]="currentQuery()"
               [clicksCollected]="clicksCollected()"
               [seam]="seam()"
+              [mode]="mode()"
+              (unlistedShown)="setUnlisted('pairs', $event)"
             />
           }
 
@@ -460,7 +468,7 @@ export class PerformancePage {
 
   protected readonly idPrefix = `perf-${nextPageId++}`;
   protected readonly card = PERF_CARD;
-  /** The operator's words for hidden cells, one PENDING RULING block. */
+  /** The operator's words for hidden cells, one PENDING RULING 2026-12-15 block. */
   protected readonly floor = performanceFloorWording();
   protected readonly skeletonTables = [0, 1];
   protected readonly skeletonRows = [0, 1, 2, 3];
@@ -494,7 +502,23 @@ export class PerformancePage {
   protected readonly clicksCollected = computed(
     () => this.report()?.measurement.outbound_clicks === 'available',
   );
-  protected readonly exportHref = computed(() => this.source.exportHref(this.currentQuery()));
+  /**
+   * Which tables list the rows not on the public site (ruled 2026-12-16, P and Q). Off
+   * again on every new report. The CSV asks for them while either table lists them, so
+   * the file matches what the page shows.
+   */
+  private readonly unlistedShown = signal({ products: false, pairs: false });
+  protected readonly exportHref = computed(() => {
+    const shown = this.unlistedShown();
+    return this.source.exportHref({
+      ...this.currentQuery(),
+      ...(shown.products || shown.pairs ? { unlisted: 'include' as const } : {}),
+    });
+  });
+
+  protected setUnlisted(table: 'products' | 'pairs', on: boolean): void {
+    this.unlistedShown.update((s) => ({ ...s, [table]: on }));
+  }
 
   protected readonly firstUseDay = computed(() => {
     const r = this.report();
@@ -510,7 +534,7 @@ export class PerformancePage {
     if (!r) return '';
     const from = formatDay(r.window.from, this.locale);
     const to = formatDay(r.window.to, this.locale, true);
-    return $localize`:@@performance.zero.body:We measured every day from ${from}:FROM: to ${to}:TO: and found no views of your pages by people, and no outbound clicks. That is normal for a new listing. Crawlers did visit, and they are counted below.`;
+    return $localize`:@@performance.zero.body:We measured every day from ${from}:FROM: to ${to}:TO: and found no views of your pages by people, and no outbound clicks. That is normal for a new listing. Crawlers did request your pages, and they are counted below.`;
   });
 
   constructor() {
@@ -579,6 +603,7 @@ export class PerformancePage {
         this.keptCrawls.set(null);
       }
       this.report.set(r);
+      this.unlistedShown.set({ products: false, pairs: false });
       this.reportQuery = q;
       this.phase.set('ready');
       this.live.announce(

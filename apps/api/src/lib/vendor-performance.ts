@@ -48,14 +48,16 @@
  * Small reads beside them: the vendor row, its owned products, the classification
  * ledger (one row per day and version), the degraded-day set from `metrics_daily`, the
  * oldest and newest `page_views` instants (two index ends), and for the Integrations
- * table the live catalog edges of the owned products. The summary adds the
+ * table the catalog edges of the owned products with each one's live test and, for an
+ * edge that fails it, why (retired, vetoed, a hidden product) and whose doing that was.
+ * The summary adds the
  * suggestions' catalog reads (`vendor-performance-suggestions.ts`), which run only when
  * a pair or a product passes a suggestion threshold.
  *
  * Siblings built on this module: the CSV export (`vendor-performance-export.ts`,
  * through {@link readPerformanceReport}, so the file and the page read the same
  * numbers) and the operator-only composition (`vendor-performance-composition.ts`,
- * PENDING RULING 2026-12-15).
+ * ruled 2026-12-16).
  *
  * **Row-read arithmetic.** Let V be the vendor's `page_views` rows over the window and
  * the previous window together (views and crawls), and H the human part of them. Each
@@ -110,6 +112,11 @@ import {
   type PerformanceSeriesEntry,
   type PerformanceWindow,
   type PerformanceZeroMode,
+  type UnlistedMark,
+  type UnlistedMode,
+  type UnlistedReason,
+  UNLISTED_REASONS,
+  withheldCauseOf,
   type VendorNote,
   type PerformanceNoteCode,
   type VendorPerformanceResponse,
@@ -136,13 +143,14 @@ import {
   pageViews,
   products,
   productVendors,
+  syncServicePairVetoes,
   vendors,
 } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { note, readDegradedArrivalDays, shiftDay, type UtcWindow } from './admin-analytics';
 import { automationClassFilterForWindow, daysInWindow } from './admin-classification';
 import { crawlDisplayGroupOf } from './crawl-display-groups';
-import { visibleProductWhere } from './listing-visibility';
+import { noHiddenEndpointOn, visibleProductWhere } from './listing-visibility';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
@@ -181,6 +189,8 @@ export interface PerformanceTableQuery extends PerformanceWindowQuery {
   limit: number;
   q?: string | undefined;
   zero: PerformanceZeroMode;
+  /** Whether the page lists the rows not on the public site (ruled 2026-12-16, P and Q). */
+  unlisted: UnlistedMode;
 }
 
 export interface PerformanceReadInput<Q> {
@@ -271,15 +281,14 @@ export function toWire(w: PerformanceWindowRange): PerformanceWindow {
 /**
  * The products a vendor owns, A to Z by name then id.
  *
- * PENDING RULING 2026-12-15: every `product_vendors` row for the vendor, co-owned
- * products included. The alternative is the primary vendor only (`is_primary`), the
- * rule outbound-click ownership uses (§3.2). The self-visit flag already reads every
- * row (§3.3, Chris 2026-10-12), so that is the default. A ruling changes this one
- * function.
+ * Ruled 2026-12-16 (ruling R): every `product_vendors` row for the vendor, co-owned
+ * products included, so a product shared by two vendors is visible to both. The
+ * self-visit flag reads every row too (§3.3, Chris 2026-10-12).
  *
  * `listed` is the subset the public site shows (`visibleProductWhere`, ADR 0052). A
- * product AECi hid still counts in the totals through `all`, but it gets no table row,
- * no picker entry and no suggestion (PENDING RULING 2026-12-15, spec §4.4).
+ * product AECi hid still counts in the totals through `all`. It gets no picker entry and
+ * no suggestion, and its Products row is unlisted: shown only behind the "not on the
+ * public site" toggle (ruled 2026-12-16, P and Q).
  */
 export async function ownedProductsOf(
   db: Db,
@@ -677,13 +686,14 @@ export function breakdownWalkQuery(
 
 /**
  * One floored table (§2.4). The hidden cells come from `planSuppression` in the shared
- * rules, the one place the rule lives (PENDING RULING 2026-12-15).
+ * rules, the one place the rule lives (rule N, ruled 2026-12-16).
  *
  * - Vendor mode: the cells it sees, largest first, then the hidden cells as
  *   `{ key, count: null }` ordered by key with `compareText`. A hidden cell carries no
  *   flag, so a floored cell and a complementary one look the same. When the window is
  *   a small sample, or the rule finds no safe set of hidden cells, the table is
- *   withheld as `small_sample`, with `rows` the window's counted views. No total.
+ *   withheld as `small_sample`, with `rows` the window's counted views and the cause
+ *   (`withheldCauseOf`: too few views first, else protecting small groups). No total.
  * - Operator mode: every cell with its exact count, largest first, `below_floor` and
  *   `complementary` marking what a vendor does not see, a total, and
  *   `small_sample: true` when a vendor would see the table withheld.
@@ -699,7 +709,13 @@ export function flooredBreakdown(
   const complementary = new Set(plan.complementary);
   const withheld = currentViews < SMALL_SAMPLE_VIEWS || plan.withhold;
   if (mode === 'vendor') {
-    if (withheld) return { unavailable: 'small_sample', rows: currentViews };
+    if (withheld) {
+      return {
+        unavailable: 'small_sample',
+        rows: currentViews,
+        cause: withheldCauseOf(currentViews),
+      };
+    }
     const shown: FlooredCell[] = [];
     const hidden: FlooredCell[] = [];
     entries.forEach(([key, count], i) => {
@@ -717,7 +733,7 @@ export function flooredBreakdown(
       complementary: complementary.has(i),
     })),
     total: entries.reduce((a, [, n]) => a + n, 0),
-    ...(withheld ? { small_sample: true } : {}),
+    ...(withheld ? { small_sample: true, withheld_cause: withheldCauseOf(currentViews) } : {}),
   };
 }
 
@@ -754,36 +770,101 @@ interface CatalogPair {
   via: string | null;
 }
 
+/**
+ * One cause that keeps a row off the public site, and whether it is the vendor's own
+ * doing or its own record. `own` decides what vendor mode may list
+ * ({@link vendorMaySeeUnlisted}). Operator mode lists every cause as a reason.
+ */
+export interface UnlistedCause {
+  reason: UnlistedReason;
+  own: boolean;
+}
+
+/** An edge that fails the public pair page's live test, with what failed. */
+interface DelistedEdge {
+  retired: boolean;
+  /** Retired by its owner (`retired_by` owner or NULL), and the owner is this vendor. */
+  ownRetire: boolean;
+  vetoed: boolean;
+  /** Every open veto on it was filed by this vendor, and there is at least one. */
+  ownVeto: boolean;
+  /** The live test found a hidden endpoint or connector. */
+  touchesHidden: boolean;
+  /** The edge's product ids, connector included: which of them is hidden is read later. */
+  ids: string[];
+}
+
 /** The catalog edges of the owned products, split by the public site's live test. */
 interface Catalog {
   /** Live edges, both tables: each one's pair is listed. */
   live: CatalogPair[];
   /**
-   * Pair keys with an edge that is not live: retired, vetoed by an endpoint vendor
+   * Per pair key, its edges that are not live: retired, vetoed by an endpoint vendor
    * (AECI-2042), or touching a hidden product as an endpoint or connector. Such a pair
-   * is listed only when a live edge of it also exists. Its views still count.
+   * is listed only when a live edge of it also exists. Else it is unlisted. Its views
+   * still count.
    */
-  delisted: Set<string>;
+  delisted: Map<string, DelistedEdge[]>;
 }
 
 /**
  * Every catalog edge of the scope, both tables, each tested with the predicate the
  * public pair page uses (`liveIntegrationOn`, `liveEvidencedPairOn`). The test is a
  * selected column rather than a `WHERE`, so one read per table returns both halves.
+ * The columns beside it say what failed. They are read for every edge, but the veto
+ * subqueries run only on a vetoed edge (`CASE` stops at the first false term), so the
+ * cost stays one indexed read per table. The ids go through `json_each`, so the
+ * parameter count is fixed: two id arrays and three vendor ids per table.
  */
-async function readCatalogPairs(db: Db, scopeIds: readonly string[]): Promise<Catalog> {
-  const out: Catalog = { live: [], delisted: new Set() };
+async function readCatalogPairs(
+  db: Db,
+  scopeIds: readonly string[],
+  vendorId: string,
+): Promise<Catalog> {
+  const out: Catalog = { live: [], delisted: new Map() };
   if (scopeIds.length === 0) return out;
   const ids = JSON.stringify(scopeIds);
   const inIds = (col: SQL) => sql`${col} in (select value from json_each(${ids}))`;
-  const liveFlag = (live: SQL) => sql<number>`case when ${live} then 1 else 0 end`;
+  const flag = (cond: SQL) => sql<number>`case when ${cond} then 1 else 0 end`;
+  // Retired by the owner (NULL predates 0046 and is an owner retire), and the owner is
+  // this vendor (`built_by_vendor_id`, the §8.10 owner).
+  const ownRetire = (retiredAt: SQL, retiredBy: SQL, builtBy: SQL) =>
+    flag(
+      sql`${retiredAt} is not null and coalesce(${retiredBy}, 'owner') = 'owner' and ${builtBy} = ${vendorId}`,
+    );
+  // Every open veto is this vendor's, and one exists. A denormalised `vetoed_at` with no
+  // open veto row reads as someone else's, the safe side.
+  const ownVeto = (vetoedAt: SQL, anchor: SQL) => {
+    const open = sql`from ${syncServicePairVetoes} where ${anchor} and ${syncServicePairVetoes.endedAt} is null`;
+    return flag(
+      sql`${vetoedAt} is not null and exists (select 1 ${open} and ${syncServicePairVetoes.vendorId} = ${vendorId}) and not exists (select 1 ${open} and (${syncServicePairVetoes.vendorId} is null or ${syncServicePairVetoes.vendorId} <> ${vendorId}))`,
+    );
+  };
   const [edges, evidenced] = await Promise.all([
     db
       .select({
         source: integrations.sourceProductId,
         target: integrations.targetProductId,
         poweredBy: integrations.poweredByProductId,
-        live: liveFlag(liveIntegrationOn(integrations)),
+        live: flag(liveIntegrationOn(integrations)),
+        retired: flag(sql`${integrations.retiredAt} is not null`),
+        ownRetire: ownRetire(
+          sql`${integrations.retiredAt}`,
+          sql`${integrations.retiredBy}`,
+          sql`${integrations.builtByVendorId}`,
+        ),
+        vetoed: flag(sql`${integrations.vetoedAt} is not null`),
+        ownVeto: ownVeto(
+          sql`${integrations.vetoedAt}`,
+          sql`${syncServicePairVetoes.integrationId} = ${integrations.id}`,
+        ),
+        visible: flag(
+          noHiddenEndpointOn([
+            integrations.sourceProductId,
+            integrations.targetProductId,
+            integrations.poweredByProductId,
+          ]),
+        ),
       })
       .from(integrations)
       .where(
@@ -797,7 +878,25 @@ async function readCatalogPairs(db: Db, scopeIds: readonly string[]): Promise<Ca
         a: connectorEvidencedPairs.productAId,
         b: connectorEvidencedPairs.productBId,
         via: connectorEvidencedPairs.connectorProductId,
-        live: liveFlag(liveEvidencedPairOn(connectorEvidencedPairs)),
+        live: flag(liveEvidencedPairOn(connectorEvidencedPairs)),
+        retired: flag(sql`${connectorEvidencedPairs.retiredAt} is not null`),
+        ownRetire: ownRetire(
+          sql`${connectorEvidencedPairs.retiredAt}`,
+          sql`${connectorEvidencedPairs.retiredBy}`,
+          sql`${connectorEvidencedPairs.builtByVendorId}`,
+        ),
+        vetoed: flag(sql`${connectorEvidencedPairs.vetoedAt} is not null`),
+        ownVeto: ownVeto(
+          sql`${connectorEvidencedPairs.vetoedAt}`,
+          sql`${syncServicePairVetoes.evidencedPairId} = ${connectorEvidencedPairs.id}`,
+        ),
+        visible: flag(
+          noHiddenEndpointOn([
+            connectorEvidencedPairs.productAId,
+            connectorEvidencedPairs.productBId,
+            connectorEvidencedPairs.connectorProductId,
+          ]),
+        ),
       })
       .from(connectorEvidencedPairs)
       .where(
@@ -807,58 +906,174 @@ async function readCatalogPairs(db: Db, scopeIds: readonly string[]): Promise<Ca
         ),
       ),
   ]);
-  const add = (a: string, b: string, via: string | null, live: number) => {
-    if (Number(live) === 1) out.live.push({ a, b, via });
-    else out.delisted.add(`${a}:${b}`);
+  type Flags = Pick<
+    (typeof edges)[number],
+    'live' | 'retired' | 'ownRetire' | 'vetoed' | 'ownVeto' | 'visible'
+  >;
+  const add = (a: string, b: string, via: string | null, connector: string | null, f: Flags) => {
+    if (Number(f.live) === 1) {
+      out.live.push({ a, b, via });
+      return;
+    }
+    const key = `${a}:${b}`;
+    const list = out.delisted.get(key) ?? [];
+    list.push({
+      retired: Number(f.retired) === 1,
+      ownRetire: Number(f.ownRetire) === 1,
+      vetoed: Number(f.vetoed) === 1,
+      ownVeto: Number(f.ownVeto) === 1,
+      touchesHidden: Number(f.visible) === 0,
+      ids: [a, b, ...(connector ? [connector] : [])],
+    });
+    out.delisted.set(key, list);
   };
   for (const e of edges) {
     const [a, b] = canonicalPairIds(e.source, e.target);
     if (a === null || b === null || a === b) continue;
     // A connector endpoint row (Convention A) is powered by one of its own endpoints.
     const via = e.poweredBy && e.poweredBy !== a && e.poweredBy !== b ? e.poweredBy : null;
-    add(a, b, via, e.live);
+    add(a, b, via, e.poweredBy, e);
   }
   for (const e of evidenced) {
     const [a, b] = canonicalPairIds(e.a, e.b);
     if (a === null || b === null || a === b) continue;
-    add(a, b, e.via, e.live);
+    add(a, b, e.via, e.via, e);
   }
   return out;
 }
 
-/**
- * Names for the products a row may show: only those the public site shows
- * (`visibleProductWhere`). A pair with a hidden side finds no name and gets no row.
- */
-async function productRefs(
-  db: Db,
-  ids: readonly string[],
-): Promise<Map<string, PerformanceProductRef>> {
-  if (ids.length === 0) return new Map();
-  const rows = await db
-    .select({ id: products.id, name: products.name, slug: products.slug })
-    .from(products)
-    .where(
-      and(
-        inArray(products.id, sql`(select value from json_each(${JSON.stringify(ids)}))`),
-        visibleProductWhere,
-      ),
-    );
-  return new Map(rows.map((r) => [r.id, r]));
+/** The products a row may name: the visible ones, and separately the hidden ones. */
+interface ProductRefs {
+  /** Products the public site shows (`visibleProductWhere`). */
+  visible: ReadonlyMap<string, PerformanceProductRef>;
+  /** Products AECi hid (ADR 0052). Named only on an unlisted row a reader may see. */
+  hidden: ReadonlyMap<string, PerformanceProductRef>;
 }
 
-function pageOf<T>(
+/**
+ * Names for the products a row may show, split by the public site's test. A product
+ * that is neither was deleted since the row was written, and gets no row.
+ */
+async function productRefs(db: Db, ids: readonly string[]): Promise<ProductRefs> {
+  if (ids.length === 0) return { visible: new Map(), hidden: new Map() };
+  const rows = await db
+    .select({
+      id: products.id,
+      name: products.name,
+      slug: products.slug,
+      visible: sql<number>`case when ${visibleProductWhere} then 1 else 0 end`,
+    })
+    .from(products)
+    .where(inArray(products.id, sql`(select value from json_each(${JSON.stringify(ids)}))`));
+  const visible = new Map<string, PerformanceProductRef>();
+  const hidden = new Map<string, PerformanceProductRef>();
+  for (const r of rows) {
+    const ref = { id: r.id, name: r.name, slug: r.slug };
+    (Number(r.visible) === 1 ? visible : hidden).set(r.id, ref);
+  }
+  return { visible, hidden };
+}
+
+// ─── Rows not on the public site ──────────────────────────────────────────────
+
+/**
+ * The causes that keep a pair off the public site: each non-live edge's failures, and
+ * each hidden side. Empty when the pair is listed. `null` when a side no longer exists.
+ *
+ * Whose doing each cause is:
+ * - `retired`: own when the vendor's owner retire did it (`ownRetire`).
+ * - `vetoed`: own when every open veto is the vendor's (`ownVeto`).
+ * - `product_hidden`: own when the hidden product is one the vendor owns. A hidden
+ *   connector or other side the vendor does not own is never its own. When the live
+ *   test saw a hidden product that the name read no longer finds hidden (a restore in
+ *   between), the cause counts as another party's, the safe side.
+ */
+function pairUnlistedCauses(
+  a: string,
+  b: string,
+  edges: readonly DelistedEdge[],
+  refs: ProductRefs,
+  ownedIds: ReadonlySet<string>,
+): UnlistedCause[] | null {
+  if (
+    !(refs.visible.has(a) || refs.hidden.has(a)) ||
+    !(refs.visible.has(b) || refs.hidden.has(b))
+  ) {
+    return null;
+  }
+  const causes: UnlistedCause[] = [];
+  const hiddenCause = (ids: readonly string[]) => {
+    const hiddenIds = ids.filter((id) => refs.hidden.has(id));
+    causes.push({
+      reason: 'product_hidden',
+      own: hiddenIds.length > 0 && hiddenIds.every((id) => ownedIds.has(id)),
+    });
+  };
+  for (const e of edges) {
+    if (e.retired) causes.push({ reason: 'retired', own: e.ownRetire });
+    if (e.vetoed) causes.push({ reason: 'vetoed', own: e.ownVeto });
+    if (e.touchesHidden) hiddenCause(e.ids);
+  }
+  const hiddenSides = [a, b].filter((id) => refs.hidden.has(id));
+  if (hiddenSides.length > 0) hiddenCause(hiddenSides);
+  return causes;
+}
+
+/**
+ * Ruled 2026-12-16 (P and Q): the vendor-mode boundary of the "not on the public site"
+ * toggle. The one place it lives.
+ *
+ * A vendor may see an unlisted row only when every cause keeping it off the public site
+ * is its own doing or its own record: its own product AECi hid, an integration it
+ * retired itself, a pair it vetoed itself. It never sees the name of another vendor's
+ * product AECi hid, a pair hidden because of the other side, or a reason anyone gave.
+ * A row that fails this is left out of the vendor page and of the vendor count N. The
+ * operator sees every unlisted row with its reasons.
+ */
+export function vendorMaySeeUnlisted(causes: readonly UnlistedCause[]): boolean {
+  return causes.every((c) => c.own);
+}
+
+/** The mark a row carries in each mode, or null when the mode may not list the row. */
+function unlistedMark(mode: FloorMode, causes: readonly UnlistedCause[]): UnlistedMark | null {
+  if (mode === 'vendor') return vendorMaySeeUnlisted(causes) ? {} : null;
+  const found = new Set(causes.map((c) => c.reason));
+  return { reasons: UNLISTED_REASONS.filter((r) => found.has(r)) };
+}
+
+const isUnlisted = (r: { unlisted?: UnlistedMark | undefined }): boolean =>
+  r.unlisted !== undefined;
+
+/**
+ * One page of a sorted table. `rows` holds the listed rows and the unlisted rows with
+ * activity a mode may see, in sort order. Unlisted rows join the active set only with
+ * `unlisted: 'include'`, so the toggle keeps the sort, the search and the paging of the
+ * listed rows. `unlisted` counts them either way: the toggle's N.
+ */
+function pageOf<T extends { unlisted?: UnlistedMark | undefined }>(
+  mode: FloorMode,
   rows: readonly T[],
   isZero: (r: T) => boolean,
-  opts: { offset: number; limit: number; zero: PerformanceZeroMode },
-): { rows: T[]; total: number; zero_activity: number; offset: number; limit: number } {
-  const active = rows.filter((r) => !isZero(r));
-  const zero = rows.filter(isZero);
+  opts: { offset: number; limit: number; zero: PerformanceZeroMode; unlisted: UnlistedMode },
+): {
+  floor_mode: FloorMode;
+  rows: T[];
+  total: number;
+  zero_activity: number;
+  unlisted: number;
+  offset: number;
+  limit: number;
+} {
+  const include = opts.unlisted === 'include';
+  const active = rows.filter((r) => !isZero(r) && (include || !isUnlisted(r)));
+  const zero = rows.filter((r) => isZero(r) && !isUnlisted(r));
   const set = opts.zero === 'only' ? zero : active;
   return {
+    floor_mode: mode,
     rows: set.slice(opts.offset, opts.offset + opts.limit),
     total: active.length,
     zero_activity: zero.length,
+    unlisted: rows.filter((r) => isUnlisted(r) && !isZero(r)).length,
     offset: opts.offset,
     limit: opts.limit,
   };
@@ -870,13 +1085,19 @@ function matches(q: string | undefined, ...names: string[]): boolean {
   return names.some((n) => n.toLocaleLowerCase('en').includes(needle));
 }
 
+/**
+ * Every Products row: the listed products, then with no product picked the owned
+ * products AECi hid, marked unlisted. A hidden owned product is the vendor's own record,
+ * so both modes may list it. Only one with activity is kept: an unlisted row is never
+ * listed with no activity.
+ */
 function buildProductRows(
   scope: PerformanceScopeRead,
   views: ViewsFold,
   previousMeasured: boolean,
+  mode: FloorMode,
 ): PerformanceProductRow[] {
-  const list = scope.picked ? [scope.picked] : scope.listed;
-  return list.map((product) => {
+  const row = (product: PerformanceProductRef): PerformanceProductRow => {
     const v = views.productViews.get(product.id) ?? { cur: 0, prev: 0 };
     const p = views.productPairViews.get(product.id) ?? { cur: 0, prev: 0 };
     return {
@@ -888,7 +1109,17 @@ function buildProductRows(
         ? { views: v.prev, pair_views: p.prev, outbound_clicks: null }
         : null,
     };
-  });
+  };
+  if (scope.picked) return [row(scope.picked)];
+  const listedIds = new Set(scope.listed.map((p) => p.id));
+  const out = scope.listed.map(row);
+  for (const product of scope.owned) {
+    if (listedIds.has(product.id)) continue;
+    const mark = unlistedMark(mode, [{ reason: 'product_hidden', own: true }]);
+    const r = row(product);
+    if (mark && !productIsZero(r)) out.push({ ...r, unlisted: mark });
+  }
+  return out;
 }
 
 function sortProducts(
@@ -953,10 +1184,18 @@ interface PairInputs {
   views: ViewsFold;
   crawls: CrawlsFold | null;
   catalog: Catalog;
-  refs: ReadonlyMap<string, PerformanceProductRef>;
+  refs: ProductRefs;
   previousMeasured: boolean;
+  mode: FloorMode;
 }
 
+/**
+ * Every Integrations row: each pair with a live edge, each pair with views or crawls,
+ * and the unlisted pairs with views a mode may see, marked. A pair is unlisted when it
+ * has no live edge and a non-live edge or a hidden side keeps it off the public site
+ * ({@link pairUnlistedCauses}). A pair with no edge at all and both sides shown is
+ * listed, as before.
+ */
 function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): PerformancePairRow[] {
   const keys = new Map<string, { a: string; b: string; via: string | null; edge: boolean }>();
   for (const e of inp.catalog.live) {
@@ -978,14 +1217,30 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
   for (const [key, k] of keys) {
     // A picked product narrows the table to its own pairs.
     if (!inScope.has(k.a) && !inScope.has(k.b)) continue;
-    // Off the public site: every edge of the pair is retired, vetoed or touches a
-    // hidden product. Its views count in the totals, but it is not listed or named.
-    if (!k.edge && inp.catalog.delisted.has(key)) continue;
-    const ra = inp.refs.get(k.a);
-    const rb = inp.refs.get(k.b);
-    // A product deleted since the row was written, or one hidden from the public site.
-    if (!ra || !rb) continue;
     const v = inp.views.pairViews.get(key) ?? { cur: 0, prev: 0 };
+    let mark: UnlistedMark | undefined;
+    if (!k.edge) {
+      // No live edge. Off the public site when an edge failed the live test or a side
+      // is hidden. Its views count in the totals either way.
+      const causes = pairUnlistedCauses(
+        k.a,
+        k.b,
+        inp.catalog.delisted.get(key) ?? [],
+        inp.refs,
+        scope.ownedIds,
+      );
+      // A product deleted since the row was written.
+      if (causes === null) continue;
+      if (causes.length > 0) {
+        const m = unlistedMark(inp.mode, causes);
+        // Not for this mode, or no views by people: never listed (ruling Z).
+        if (m === null || v.cur === 0) continue;
+        mark = m;
+      }
+    }
+    const ra = inp.refs.visible.get(k.a) ?? (mark ? inp.refs.hidden.get(k.a) : undefined);
+    const rb = inp.refs.visible.get(k.b) ?? (mark ? inp.refs.hidden.get(k.b) : undefined);
+    if (!ra || !rb) continue;
     const c = inp.crawls?.pairs.get(key);
     const crawls = inp.crawls ? (c?.crawls ?? { cur: 0, prev: 0 }) : null;
     const assistant = inp.crawls ? (c?.assistant ?? { cur: 0, prev: 0 }) : null;
@@ -995,7 +1250,7 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
       owns_both: scope.ownedIds.has(k.a) && scope.ownedIds.has(k.b),
       relation: {
         tier: k.edge ? 'delivered' : null,
-        via: k.via ? (inp.refs.get(k.via) ?? null) : null,
+        via: k.via ? (inp.refs.visible.get(k.via) ?? null) : null,
       },
       views: v.cur,
       crawls: crawls?.cur ?? null,
@@ -1009,6 +1264,7 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
             outbound_clicks: null,
           }
         : null,
+      ...(mark ? { unlisted: mark } : {}),
     });
   }
   return rows;
@@ -1064,10 +1320,26 @@ function sortPairs(
   });
 }
 
-/** Views and clicks are all zero: crawls are not activity (§4.1). */
-const productIsZero = (r: PerformanceProductRow) =>
-  r.views === 0 && r.pair_views === 0 && (r.outbound_clicks ?? 0) === 0;
+/**
+ * No activity: no views by people in the window (ruled 2026-12-16, ruling Z). Crawls do
+ * not make a row active. Clicks count too once collected, because a click is a person's.
+ */
+function productIsZero(r: PerformanceProductRow): boolean {
+  return r.views === 0 && r.pair_views === 0 && (r.outbound_clicks ?? 0) === 0;
+}
 const pairIsZero = (r: PerformancePairRow) => r.views === 0;
+
+/** Every product id a pair row may name, delisted edges and their connectors included. */
+function pairProductIds(catalog: Catalog, views: ViewsFold, crawls: CrawlsFold | null): string[] {
+  const ids = new Set<string>();
+  for (const e of catalog.live) [e.a, e.b, e.via].forEach((id) => id && ids.add(id));
+  for (const list of catalog.delisted.values()) {
+    for (const e of list) e.ids.forEach((id) => ids.add(id));
+  }
+  for (const v of views.pairViews.values()) [v.a, v.b].forEach((id) => ids.add(id));
+  for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => ids.add(id));
+  return [...ids];
+}
 
 // ─── Shared reads ─────────────────────────────────────────────────────────────
 
@@ -1163,9 +1435,13 @@ function count(c: WindowCounts, previousMeasured: boolean): PerformanceCount {
  */
 export interface PerformanceReport {
   body: VendorPerformanceResponse;
-  /** Every Products row, rows with no activity included, by views high to low. */
+  /**
+   * Every Products row, rows with no activity included, by views high to low. Unlisted
+   * rows with activity the mode may see are in it, marked: the CSV writes them only when
+   * asked.
+   */
   productRows: PerformanceProductRow[];
-  /** Every Integrations row, rows with no activity included, by views high to low. */
+  /** Every Integrations row, the same way. */
   pairRows: PerformancePairRow[];
   scope: PerformanceScopeRead;
 }
@@ -1198,7 +1474,7 @@ export async function readPerformanceReport(
     readMeasurement(db, now),
     readDegradedArrivalDays(db, span),
     readViews(db, scope, w),
-    readCatalogPairs(db, scope.scopeIds),
+    readCatalogPairs(db, scope.scopeIds, scope.vendorId),
   ]);
   const { classes } = viewsRead;
   const views = foldViews(viewsRead.rows, scope, w);
@@ -1240,36 +1516,41 @@ export async function readPerformanceReport(
     return c;
   };
 
-  // Tables: the first rows of each, by views, rows with activity only.
-  const pairIds = new Set<string>();
-  for (const e of catalog.live) [e.a, e.b, e.via].forEach((id) => id && pairIds.add(id));
-  for (const v of views.pairViews.values()) [v.a, v.b].forEach((id) => pairIds.add(id));
-  for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => pairIds.add(id));
-  const refs = await productRefs(db, [...pairIds]);
-  const first = { offset: 0, limit: TABLE_FIRST_ROWS, zero: 'exclude' as const };
+  // Tables: the first rows of each, by views, listed rows with activity only.
+  const refs = await productRefs(db, pairProductIds(catalog, views, crawls));
+  const first = {
+    offset: 0,
+    limit: TABLE_FIRST_ROWS,
+    zero: 'exclude' as const,
+    unlisted: 'exclude' as const,
+  };
   const productRows = sortProducts(
-    buildProductRows(scope, views, previousMeasured),
+    buildProductRows(scope, views, previousMeasured, mode),
     DEFAULT_TABLE_SORT,
     'desc',
   );
   const pairRows = sortPairs(
-    buildPairRows(scope, { views, crawls, catalog, refs, previousMeasured }),
+    buildPairRows(scope, { views, crawls, catalog, refs, previousMeasured, mode }),
     DEFAULT_TABLE_SORT,
     'desc',
   );
-  const productsPage = pageOf(productRows, productIsZero, first);
-  const pairsPage = pageOf(pairRows, pairIsZero, first);
+  const productsPage = pageOf(mode, productRows, productIsZero, first);
+  const pairsPage = pageOf(mode, pairRows, pairIsZero, first);
 
   // "Worth a look" (§5.2 item 6). Its own reads, so a failure costs only this section.
-  // Only pairs and products the tables list: a suggestion never names one they hide.
-  const listedPairs = new Set(pairRows.map((r) => r.pair_key));
+  // Only pairs and products the public site shows: a suggestion never names an
+  // unlisted row, even one behind the toggle.
+  const listedPairs = new Set(pairRows.filter((r) => !isUnlisted(r)).map((r) => r.pair_key));
   const currentPairViews = new Map<string, { a: string; b: string; views: number }>();
   for (const [key, v] of views.pairViews) {
     if (v.cur > 0 && listedPairs.has(key))
       currentPairViews.set(key, { a: v.a, b: v.b, views: v.cur });
   }
   const currentProductViews = new Map<string, number>();
-  for (const [id, v] of views.productViews) if (v.cur > 0) currentProductViews.set(id, v.cur);
+  const listedProducts = new Set(scope.listed.map((p) => p.id));
+  for (const [id, v] of views.productViews) {
+    if (v.cur > 0 && listedProducts.has(id)) currentProductViews.set(id, v.cur);
+  }
   const suggestions = await section('suggestions', () =>
     readSuggestions(db, {
       vendorId: scope.vendorId,
@@ -1277,7 +1558,7 @@ export async function readPerformanceReport(
       owned: scope.listed,
       scopeIds: scope.scopeIds,
       picked: scope.picked,
-      refs,
+      refs: refs.visible,
       pairViews: currentPairViews,
       productViews: currentProductViews,
       pairClicks: null,
@@ -1453,7 +1734,7 @@ function buildNotes(f: NoteFacts): VendorNote[] {
         'small_group_suppressed',
         f.mode === 'operator'
           ? 'A vendor sees the marked source and country cells as "Hidden for privacy": some count fewer than 5, and others are hidden beside them.'
-          : 'Some sources and countries are hidden for privacy. A hidden cell may count fewer than 5, or be hidden so that one cannot be worked out from the rest.',
+          : 'Some sources and countries are hidden for privacy. A hidden cell may count fewer than 5, or be hidden beside one so the hidden cells together count 5 or more.',
       ),
     );
   }
@@ -1504,10 +1785,11 @@ export async function readVendorPerformanceProducts(
   ]);
   const views = foldViews(viewsRead.rows, scope, w);
   const previousMeasured = w.prevFrom >= measuredFromOf(measurement, w);
-  const rows = buildProductRows(scope, views, previousMeasured).filter((r) =>
+  const rows = buildProductRows(scope, views, previousMeasured, input.mode).filter((r) =>
     matches(query.q, r.product.name),
   );
   return pageOf(
+    input.mode,
     sortProducts(rows, query.sort, query.dir ?? defaultTableDir(query.sort)),
     productIsZero,
     query,
@@ -1525,23 +1807,21 @@ export async function readVendorPerformancePairs(
   const [measurement, viewsRead, catalog, crawls] = await Promise.all([
     readMeasurement(db, input.now),
     readViews(db, scope, w),
-    readCatalogPairs(db, scope.scopeIds),
+    readCatalogPairs(db, scope.scopeIds, scope.vendorId),
     section('crawls', () => readCrawls(db, scope, w)),
   ]);
   const views = foldViews(viewsRead.rows, scope, w);
-  const ids = new Set<string>();
-  for (const e of catalog.live) [e.a, e.b, e.via].forEach((id) => id && ids.add(id));
-  for (const v of views.pairViews.values()) [v.a, v.b].forEach((id) => ids.add(id));
-  for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => ids.add(id));
-  const refs = await productRefs(db, [...ids]);
+  const refs = await productRefs(db, pairProductIds(catalog, views, crawls));
   const rows = buildPairRows(scope, {
     views,
     crawls,
     catalog,
     refs,
     previousMeasured: w.prevFrom >= measuredFromOf(measurement, w),
+    mode: input.mode,
   }).filter((r) => matches(query.q, r.products[0].name, r.products[1].name));
   return pageOf(
+    input.mode,
     sortPairs(rows, query.sort, query.dir ?? defaultTableDir(query.sort)),
     pairIsZero,
     query,

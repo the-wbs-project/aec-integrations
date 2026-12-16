@@ -61,6 +61,18 @@ import { PerformanceTableBase } from './performance-table-base';
             />
           </div>
         }
+        @if (s.unlisted() > 0) {
+          <p class="m-0 mb-3 text-t-14" data-perf-unlisted-toggle data-perf-noprint>
+            <button
+              type="button"
+              [class]="linkButton"
+              [attr.aria-controls]="idPrefix() + '-pt-cap'"
+              (click)="toggleUnlisted()"
+            >
+              {{ unlistedToggleText() }}
+            </button>
+          </p>
+        }
         <div
           [class]="t.region"
           role="region"
@@ -301,14 +313,29 @@ import { PerformanceTableBase } from './performance-table-base';
           data-row-head
           class="focus-visible:outline-3 focus-visible:-outline-offset-3"
         >
-          <button
-            type="button"
-            class="cursor-pointer rounded-mark text-start font-semibold text-(--text-primary) underline decoration-(--border-strong) underline-offset-3 hover:text-(--accent-primary) hover:decoration-current focus-visible:outline-3 focus-visible:outline-offset-2"
-            [attr.aria-pressed]="row.product.id === selectedId()"
-            (click)="productPick.emit(row.product.id === selectedId() ? null : row.product.id)"
-          >
-            {{ row.product.name }}
-          </button>
+          @if (row.unlisted) {
+            <!-- Not on the public site: never the product filter, so no button. -->
+            <span class="font-semibold text-(--text-primary)">{{ row.product.name }}</span>
+          } @else {
+            <button
+              type="button"
+              class="cursor-pointer rounded-mark text-start font-semibold text-(--text-primary) underline decoration-(--border-strong) underline-offset-3 hover:text-(--accent-primary) hover:decoration-current focus-visible:outline-3 focus-visible:outline-offset-2"
+              [attr.aria-pressed]="row.product.id === selectedId()"
+              (click)="productPick.emit(row.product.id === selectedId() ? null : row.product.id)"
+            >
+              {{ row.product.name }}
+            </button>
+          }
+          @if (row.unlisted) {
+            <span class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" data-perf-unlisted>
+              <span [class]="unlistedBadge">{{ notListedText }}</span>
+              @if (unlistedReasonText(row.unlisted); as why) {
+                <span class="text-t-12 text-(--text-secondary)" data-perf-unlisted-reason>{{
+                  why
+                }}</span>
+              }
+            </span>
+          }
           @if (row.product.id === selectedId()) {
             <span [class]="t.sub" i18n="@@performance.products.only"
               >Showing only this product</span

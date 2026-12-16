@@ -10,7 +10,9 @@ import {
   VendorPerformanceResponseSchema,
   type VendorPerformanceResponse,
 } from '@aeci/shared';
-import { ARRIVAL_COVERAGE_METRIC } from '@aeci/shared';
+import { ARRIVAL_COVERAGE_METRIC, planSuppression } from '@aeci/shared';
+import { compareText } from '@aeci/shared/text-sort';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -144,6 +146,7 @@ const tableQuery = (q: Partial<PerformanceTableQuery> = {}): PerformanceTableQue
   offset: 0,
   limit: 25,
   zero: 'exclude',
+  unlisted: 'exclude',
   ...q,
 });
 
@@ -702,15 +705,28 @@ describe('floor modes', () => {
     await views(6, IN, { productId: P1, cfCountry: 'US' });
     await views(3, IN, { productId: P1, cfCountry: 'DE' });
     const v = await report({}, 'vendor');
-    expect(v.countries).toEqual({ unavailable: 'small_sample', rows: 9 });
+    expect(v.countries).toEqual({ unavailable: 'small_sample', rows: 9, cause: 'too_few_views' });
     const o = await report();
-    expect(o.countries).toMatchObject({ small_sample: true, total: 9 });
+    expect(o.countries).toMatchObject({
+      small_sample: true,
+      withheld_cause: 'too_few_views',
+      total: 9,
+    });
   });
 
   it('never leaves exactly one floored cell with nothing to hide beside it', () => {
     const lone = new Map([['Google', 3]]);
-    expect(flooredBreakdown(lone, 'vendor', 40)).toEqual({ unavailable: 'small_sample', rows: 40 });
-    expect(flooredBreakdown(lone, 'operator', 40)).toMatchObject({ small_sample: true, total: 3 });
+    // Enough views, so the cause is the small group, and its message never asks for more views.
+    expect(flooredBreakdown(lone, 'vendor', 40)).toEqual({
+      unavailable: 'small_sample',
+      rows: 40,
+      cause: 'protects_small_groups',
+    });
+    expect(flooredBreakdown(lone, 'operator', 40)).toMatchObject({
+      small_sample: true,
+      withheld_cause: 'protects_small_groups',
+      total: 3,
+    });
   });
 
   /**
@@ -744,20 +760,41 @@ describe('floor modes', () => {
     expect('cells' in o && o.small_sample === true).toBe(!('cells' in v));
   });
 
-  it('vendor mode: the four leaking tables are withheld but the last, which hides three', () => {
-    const shape = (table: Record<string, number>) =>
-      flooredBreakdown(new Map(Object.entries(table)), 'vendor', 112);
-    expect(shape({ US: 100, GB: 1, DE: 1 })).toEqual({ unavailable: 'small_sample', rows: 112 });
-    expect(shape({ US: 100, GB: 2, DE: 1 })).toEqual({ unavailable: 'small_sample', rows: 112 });
-    expect(shape({ US: 100, FR: 5, GB: 1 })).toEqual({ unavailable: 'small_sample', rows: 112 });
-    expect(shape({ US: 100, CA: 5, FR: 5, GB: 2 })).toEqual({
-      cells: [
-        { key: 'US', count: 100, below_floor: false, complementary: false },
-        { key: 'CA', count: null },
-        { key: 'FR', count: null },
-        { key: 'GB', count: null },
-      ],
-    });
+  /**
+   * The four leak cases of the AECI-940 review, plus the coordinator's example, under
+   * rule N as ruled 2026-12-16 (at least 2 hidden cells summing to at least the floor).
+   * The expected shape is also checked against `planSuppression`, so the two cannot drift.
+   */
+  it.each([
+    // Hidden sum 2 is under 5, and US is the only cell left to join: withheld.
+    { table: { US: 100, GB: 1, DE: 1 }, shown: null },
+    // Hidden sum 3 is under 5: withheld the same way.
+    { table: { US: 100, GB: 2, DE: 1 }, shown: null },
+    // GB 1 alone is one cell: FR 5 joins it, summing to 6.
+    { table: { US: 100, FR: 5, GB: 1 }, shown: ['US'] },
+    // GB 2 alone is one cell: FR, the later of the two 5s in key order, joins it.
+    { table: { US: 100, CA: 5, FR: 5, GB: 2 }, shown: ['US', 'CA'] },
+    // Three floored cells summing to 6 meet both thresholds: US shown, three hidden.
+    { table: { US: 40, CA: 3, GB: 2, IN: 1 }, shown: ['US'] },
+  ])('vendor mode hides the cells rule N asks for in $table', ({ table, shown }) => {
+    const entries = Object.entries(table).sort((a, b) => b[1] - a[1] || compareText(a[0], b[0]));
+    const plan = planSuppression(entries.map(([, n]) => n));
+    const v = flooredBreakdown(new Map(entries), 'vendor', 112);
+    expect(plan.withhold).toBe(shown === null);
+    if (shown === null) {
+      expect(v).toEqual({ unavailable: 'small_sample', rows: 112, cause: 'protects_small_groups' });
+      return;
+    }
+    const hidden = new Set([...plan.belowFloor, ...plan.complementary]);
+    expect(entries.filter((_, i) => !hidden.has(i)).map(([key]) => key)).toEqual(shown);
+    const shownCells = entries
+      .filter((_, i) => !hidden.has(i))
+      .map(([key, count]) => ({ key, count, below_floor: false, complementary: false }));
+    const hiddenCells = entries
+      .filter((_, i) => hidden.has(i))
+      .map(([key]) => ({ key, count: null }))
+      .sort((a, b) => compareText(a.key, b.key));
+    expect(v).toEqual({ cells: [...shownCells, ...hiddenCells] });
   });
 });
 
@@ -881,8 +918,12 @@ describe('review follow-ups', () => {
     await views(3, IN, { productId: P1 });
     await views(2, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3 });
     await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3, isBot: true });
-    expect(await productsPage({}, V, 'vendor')).toEqual(await productsPage({}, V, 'operator'));
-    expect(await pairsPage({}, 'vendor')).toEqual(await pairsPage({}, 'operator'));
+    // Only the floor_mode echo differs: neither table carries a floored cell.
+    const same = <T extends { floor_mode: string }>(p: T) => ({ ...p, floor_mode: 'x' });
+    expect(same(await productsPage({}, V, 'vendor'))).toEqual(
+      same(await productsPage({}, V, 'operator')),
+    );
+    expect(same(await pairsPage({}, 'vendor'))).toEqual(same(await pairsPage({}, 'operator')));
   });
 
   it('narrows crawls to the picked product, pair pages included', async () => {
@@ -931,8 +972,8 @@ describe('review follow-ups', () => {
 });
 
 /**
- * The tables list only what the public site shows (PENDING RULING 2026-12-15, spec §4.4
- * "As built, the reader"). The pair page and the product page's Integrations list read
+ * The tables list only what the public site shows (ruled 2026-12-16, P and Q: off by
+ * default, behind the "not on the public site" toggle; spec §4.4 "As built, the reader"). The pair page and the product page's Integrations list read
  * `liveIntegrationWhere` / `liveEvidencedPairWhere` (`routes/integrations.ts`): a row is
  * live when it is not retired, not vetoed by an endpoint vendor (AECI-2042) and touches
  * no hidden product as source, target or connector. A product page reads
@@ -986,11 +1027,12 @@ describe('what the public site does not show', () => {
       { productId: Q, vendorId: V },
     ]);
     await t.db.insert(integrations).values([
-      // 1. Retired by its owner.
+      // 1. Retired by its owner, which is V: V's own doing.
       {
         id: 'i-retired',
         sourceProductId: P1,
         targetProductId: P3,
+        builtByVendorId: V,
         retiredAt: '2026-11-20T00:00:00.000Z',
         retiredBy: 'owner',
       },
@@ -1169,6 +1211,183 @@ describe('what the public site does not show', () => {
     });
     for (const name of UNLISTED_NAMES) expect(csv).not.toContain(name);
     expect(csv).toMatch(/definition,,,unlisted,/);
+    expect(csv).toContain('about,,,unlisted_rows,,excluded,,');
+  });
+
+  // ── The toggle (ruled 2026-12-16, P and Q) and its vendor-mode boundary ──
+  //
+  // Operator mode sees every unlisted pair with views, with its reasons:
+  //   P1:P3 retired by V itself     P2:P3 vetoed by V       P1:E vetoed by V
+  //   P1:Q  V's own product hidden  P2:H  W's product hidden
+  //   P2:E  W's connector hidden    P1:Z  retired by AECi
+  // Vendor mode sees only the first four: its own doing or its own record.
+  const OPERATOR_UNLISTED: Record<string, string[]> = {
+    [`${P1}:${P3}`]: ['retired'],
+    [`${P2}:${P3}`]: ['vetoed'],
+    [`${P1}:${E}`]: ['vetoed'],
+    [`${P1}:${Q}`]: ['product_hidden'],
+    [`${P2}:${H}`]: ['product_hidden'],
+    [`${P2}:${E}`]: ['product_hidden'],
+    [`${P1}:${Z}`]: ['retired'],
+  };
+  const VENDOR_UNLISTED = [`${P1}:${P3}`, `${P2}:${P3}`, `${P1}:${E}`, `${P1}:${Q}`];
+  const NOT_FOR_VENDOR = ['Hushed', 'Hidden Hub'];
+
+  it('operator: counts every unlisted pair with views, and lists each with its reasons when asked', async () => {
+    await seedHiddenStates();
+    const r = await report();
+    // The summary never lists them, but carries the toggle's count.
+    expect(r.pairs).toMatchObject({ floor_mode: 'operator', total: 3, unlisted: 7 });
+    expect(r.pairs.rows.every((p) => p.unlisted === undefined)).toBe(true);
+
+    const off = await pairsPage({ limit: 100 });
+    expect(off).toMatchObject({ total: 3, unlisted: 7 });
+    const on = await pairsPage({ limit: 100, unlisted: 'include' });
+    expect(on).toMatchObject({ total: 10, unlisted: 7, zero_activity: 0 });
+    const marked = Object.fromEntries(
+      on.rows.flatMap((p) =>
+        p.unlisted && 'reasons' in p.unlisted ? [[p.pair_key, p.unlisted.reasons]] : [],
+      ),
+    );
+    expect(marked).toEqual(OPERATOR_UNLISTED);
+    // The listed rows are unchanged and keep their relation. An unlisted row has none.
+    for (const p of on.rows) {
+      if (p.unlisted) expect(p.relation).toEqual({ tier: null, via: null });
+    }
+    expect(on.rows.filter((p) => !p.unlisted).map((p) => p.pair_key)).toEqual(LISTED);
+    // The no-activity fold never gains an unlisted row (P4:E is vetoed with no views).
+    expect(await pairsPage({ zero: 'only', unlisted: 'include' })).toMatchObject({
+      rows: [],
+      zero_activity: 0,
+    });
+  });
+
+  it('operator: sort, search and paging treat the unlisted rows as rows of the same table', async () => {
+    await seedHiddenStates();
+    const byName = await pairsPage({ limit: 100, unlisted: 'include', sort: 'name' });
+    const names = byName.rows.map((p) =>
+      [p.products[0].name, p.products[1].name].sort(compareText).join(' / '),
+    );
+    expect(names).toEqual([...names].sort(compareText));
+    // Paging walks the same order, with no repeat and no gap.
+    const first = await pairsPage({ limit: 4, unlisted: 'include', sort: 'name' });
+    const rest = await pairsPage({ offset: 4, limit: 25, unlisted: 'include', sort: 'name' });
+    expect([...first.rows, ...rest.rows].map((p) => p.pair_key)).toEqual(
+      byName.rows.map((p) => p.pair_key),
+    );
+    // Search narrows the toggle's count too: Gamma is on two unlisted pairs, none listed.
+    expect(await pairsPage({ q: 'Gamma' })).toMatchObject({ total: 0, unlisted: 2 });
+    const gamma = await pairsPage({ q: 'Gamma', unlisted: 'include' });
+    expect(gamma.rows.map((p) => p.pair_key).sort()).toEqual([`${P1}:${P3}`, `${P2}:${P3}`]);
+  });
+
+  it('vendor: counts and lists only its own doing, with no reason and no other party named', async () => {
+    await seedHiddenStates();
+    const r = await report({}, 'vendor');
+    expect(r.pairs).toMatchObject({ floor_mode: 'vendor', unlisted: VENDOR_UNLISTED.length });
+    const on = await pairsPage({ limit: 100, unlisted: 'include' }, 'vendor');
+    expect(on.unlisted).toBe(VENDOR_UNLISTED.length);
+    const unlisted = on.rows.filter((p) => p.unlisted);
+    expect(unlisted.map((p) => p.pair_key).sort()).toEqual([...VENDOR_UNLISTED].sort());
+    for (const p of unlisted) expect(p.unlisted).toEqual({});
+    const wire = JSON.stringify(on);
+    for (const name of NOT_FOR_VENDOR) expect(wire).not.toContain(name);
+    expect(wire).not.toContain('reasons');
+    // A search for a name it may not see finds nothing, and counts nothing.
+    for (const name of NOT_FOR_VENDOR) {
+      expect(await pairsPage({ q: name, unlisted: 'include' }, 'vendor')).toMatchObject({
+        rows: [],
+        total: 0,
+        unlisted: 0,
+      });
+    }
+  });
+
+  it('vendor: a pair another vendor also vetoed is not its own doing', async () => {
+    await seedHiddenStates();
+    await t.db.insert(syncServicePairVetoes).values({
+      evidencedPairId: 'e-vetoed',
+      connectorProductId: S,
+      productAId: P1,
+      productBId: E,
+      vendorId: W,
+      vendorName: 'Vendor W',
+      reason: 'We do not support this',
+      reasonCode: 'not_supported',
+      filedAt: VETOED_AT,
+    });
+    const on = await pairsPage({ limit: 100, unlisted: 'include' }, 'vendor');
+    expect(on.rows.some((p) => p.pair_key === `${P1}:${E}`)).toBe(false);
+    expect(on.unlisted).toBe(VENDOR_UNLISTED.length - 1);
+    // The operator still sees it, vetoed.
+    const op = await pairsPage({ limit: 100, unlisted: 'include' });
+    expect(op.rows.find((p) => p.pair_key === `${P1}:${E}`)?.unlisted).toEqual({
+      reasons: ['vetoed'],
+    });
+  });
+
+  it('vendor: a retire by the owner of record is its own only when it is that owner', async () => {
+    await seedHiddenStates();
+    await t.db
+      .update(integrations)
+      .set({ builtByVendorId: W })
+      .where(eq(integrations.id, 'i-retired'));
+    const on = await pairsPage({ limit: 100, unlisted: 'include' }, 'vendor');
+    expect(on.rows.some((p) => p.pair_key === `${P1}:${P3}`)).toBe(false);
+    expect(on.unlisted).toBe(VENDOR_UNLISTED.length - 1);
+  });
+
+  it('both modes: its own hidden product is a Products row behind the toggle', async () => {
+    await seedHiddenStates();
+    for (const mode of ['operator', 'vendor'] as const) {
+      const r = await report({}, mode);
+      expect(r.products).toMatchObject({ total: 3, unlisted: 1 });
+      expect(r.products.rows.map((p) => p.product.name)).not.toContain('Quiet');
+      const on = await productsPage({ limit: 100, unlisted: 'include' }, V, mode);
+      expect(on).toMatchObject({ total: 4, unlisted: 1, zero_activity: 0 });
+      const quiet = on.rows.find((p) => p.product.id === Q);
+      expect(quiet?.views).toBe(6);
+      expect(quiet?.unlisted).toEqual(mode === 'operator' ? { reasons: ['product_hidden'] } : {});
+    }
+    // Still never the product filter, and never a suggestion.
+    await expect(report({ product: Q })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('none: a vendor with nothing unlisted counts zero, so the page renders no toggle', async () => {
+    await views(3, IN, { productId: P1 });
+    for (const mode of ['operator', 'vendor'] as const) {
+      const r = await report({}, mode);
+      expect(r.products.unlisted).toBe(0);
+      expect(r.pairs.unlisted).toBe(0);
+    }
+  });
+
+  it('writes the unlisted rows to the CSV only when asked, labelled, with reasons for the operator only', async () => {
+    await seedHiddenStates();
+    const csvOf = async (mode: 'operator' | 'vendor', unlisted: 'include' | 'exclude') =>
+      (
+        await exportVendorPerformanceCsv(t.db, {
+          vendorId: V,
+          mode,
+          query: { unlisted },
+          now: NOW,
+        })
+      ).csv;
+    const opOff = await csvOf('operator', 'exclude');
+    expect(opOff).not.toContain('public_site');
+    const opOn = await csvOf('operator', 'include');
+    expect(opOn).toContain('about,,,unlisted_rows,,included,,');
+    expect(opOn).toContain(`product,current,,public_site,${Q},Quiet,,not_listed:product_hidden`);
+    expect(opOn).toContain(
+      `pair,current,,public_site,${P2}:${H},Beta / Hushed,,not_listed:product_hidden`,
+    );
+    expect(opOn).toContain(`pair,current,,public_site,${P1}:${Z},Alpha / Zeta,,not_listed:retired`);
+    const vOn = await csvOf('vendor', 'include');
+    expect(vOn).toContain(`product,current,,public_site,${Q},Quiet,,not_listed\r\n`);
+    expect(vOn).toContain(`pair,current,,public_site,${P1}:${P3},Alpha / Gamma,,not_listed`);
+    expect(vOn).not.toContain('not_listed:');
+    for (const name of NOT_FOR_VENDOR) expect(vOn).not.toContain(name);
+    expect(vOn).not.toContain('Zeta,,not_listed');
   });
 });
 

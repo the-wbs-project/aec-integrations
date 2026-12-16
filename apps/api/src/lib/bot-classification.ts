@@ -260,8 +260,8 @@ export type BotPurpose = (typeof BOT_PURPOSES)[number];
  * counted beside Googlebot as search indexing. This deliberately differs from the
  * traffic classifier, which still gives them `purpose_indexing` (`BOT_PURPOSE_BY_LABEL`
  * in `traffic-classifier.ts`). That map is a classifier rule input, and moving it
- * changes reason codes and needs a version bump. MJ12bot, DotBot and DataForSeoBot
- * still read `index` until Chris rules on them.
+ * changes reason codes and needs a version bump. MJ12bot, DotBot and DataForSeoBot read
+ * `other` too (Chris, 2026-12-16, ruling K), the same way and for the same reason.
  */
 const PURPOSE_BY_LABEL: Readonly<Record<string, BotPurpose>> = {
   'Google-InspectionTool': 'other',
@@ -288,10 +288,10 @@ const PURPOSE_BY_LABEL: Readonly<Record<string, BotPurpose>> = {
   'Facebook (link preview)': 'preview',
   AhrefsBot: 'other',
   SemrushBot: 'other',
-  MJ12bot: 'index',
-  DotBot: 'index',
+  MJ12bot: 'other',
+  DotBot: 'other',
   PetalBot: 'index',
-  DataForSeoBot: 'index',
+  DataForSeoBot: 'other',
   'Censys (scanner)': 'other',
   'Uptime monitor': 'other',
   [GENERIC_BOT_LABEL]: 'other',

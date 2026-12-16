@@ -7,7 +7,7 @@
  *   GET /api/admin/vendors/:id/performance/pairs     one page of the Integrations table
  *   GET /api/admin/vendors/:id/performance/export    the report as CSV (§4.2)
  *   GET /api/admin/vendors/:id/performance/composition  operator only, what the counted
- *                                                    views are made of (PENDING RULING)
+ *                                                    views are made of (ruled 2026-12-16)
  *
  * `requireAdmin()` only (registered in `index.ts`). No `analytics.view` check: the
  * operator checks the data whatever plan the vendor holds. Reads: no audit row, never
@@ -159,9 +159,8 @@ export function createAdminVendorPerformanceExportHandler(
 }
 
 /**
- * `GET /api/admin/vendors/:id/performance/composition`. Operator only, and PENDING
- * RULING 2026-12-15: a proposal Chris has not ruled on, removable with its module
- * (`lib/vendor-performance-composition.ts`). There is no vendor twin.
+ * `GET /api/admin/vendors/:id/performance/composition`. Operator only. Ruled 2026-12-16
+ * (ruling H): kept (`lib/vendor-performance-composition.ts`). There is no vendor twin.
  */
 export function createAdminVendorPerformanceCompositionHandler(
   dbFor: DbFactory = getDb,

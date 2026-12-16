@@ -135,6 +135,7 @@
  * every pull replaces its day or window whole and the ledger row comes last.
  */
 
+import { SEARCH_CONSOLE_STALE_DAYS } from '@aeci/shared/api/vendor-performance-rules';
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 import { compareText } from '@aeci/shared/text-sort';
 import { and, eq, gte, lt, max, sql } from 'drizzle-orm';
@@ -231,10 +232,11 @@ export const SCP_MAX_CHAIN = 30;
 export const SCP_INLINE_MAX_CHUNKS = 3;
 /** Top query strings kept per URL and window. */
 export const SCP_TOP_QUERIES = 10;
-/** A ledger whose newest `fetched_at` is older than this is stale (§4.4). The job
- *  runs weekly, so a ledger can read stale for a short time just before the next
- *  Sunday's run. The number is the spec's (§4.4, §5.3), not tuned here. */
-export const SEARCH_CONSOLE_STALE_DAYS = 7;
+/** A ledger whose newest `fetched_at` is older than this is stale (§4.4, §5.3). Ruled
+ *  2026-12-16: 8 days, one more than the weekly cadence, so a run that lands a few hours
+ *  late does not read stale. The constant lives in the shared rules module, so the page's
+ *  stale text and this test read one number. */
+export { SEARCH_CONSOLE_STALE_DAYS };
 
 export const SEARCH_CONSOLE_PAGES_RUN_METRIC = 'aeci.search_console_pages.run';
 export const SEARCH_CONSOLE_PAGES_ROWS_METRIC = 'aeci.search_console_pages.rows';

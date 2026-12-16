@@ -113,7 +113,8 @@ describe('PerformancePage', () => {
       const { el } = await mount('default', 'operator');
       const banner = el.querySelector('[data-perf-operator-banner]');
       expect(text(banner)).toContain('Summit BIM will see');
-      expect(banner?.querySelectorAll('li')).toHaveLength(3);
+      // Three ruled 2026-12-15, the fourth (unlisted rows say why) ruled 2026-12-16.
+      expect(banner?.querySelectorAll('li')).toHaveLength(4);
     });
 
     it('shows exact floored counts with a text marker and a total to the operator', async () => {
@@ -124,8 +125,15 @@ describe('PerformancePage', () => {
       const markers = [...sources.querySelectorAll('[data-floor-marker]')].map(text);
       expect(markers.length).toBeGreaterThan(0);
       expect(new Set(markers)).toEqual(new Set(['Vendor sees: Hidden for privacy']));
+      // Under rule N (ruled 2026-12-16) the sources' two floored cells sum to 6, so nothing
+      // joins them. The countries' two sum to 4, so AU (5) joins as a complementary cell.
       const reasons = new Set([...sources.querySelectorAll('[data-floor-reason]')].map(text));
-      expect(reasons).toEqual(new Set(['Under 5', 'Protects a cell under 5']));
+      expect(reasons).toEqual(new Set(['Under 5']));
+      const countries = el.querySelector('[data-perf-breakdown="countries"]')!;
+      const countryReasons = new Set(
+        [...countries.querySelectorAll('[data-floor-reason]')].map(text),
+      );
+      expect(countryReasons).toEqual(new Set(['Under 5', 'Protects a cell under 5']));
       expect(text(sources)).not.toContain('Vendor sees fewer than 5');
       // Every marked cell still shows its exact count.
       for (const m of sources.querySelectorAll('[data-floor-marker]')) {
@@ -291,6 +299,78 @@ describe('PerformancePage', () => {
     await settle(fixture);
     const facts = text(el.querySelector('aec-perf-scope'));
     expect(facts).toContain('Dec 3');
+  });
+
+  describe('rows not on the public site (ruled 2026-12-16, P and Q)', () => {
+    const toggle = (el: HTMLElement, table: 'aec-perf-products-table' | 'aec-perf-pairs-table') =>
+      el.querySelector<HTMLButtonElement>(`${table} [data-perf-unlisted-toggle] button`);
+
+    it('renders no control when no row is off the public site', async () => {
+      for (const mode of ['vendor', 'operator'] as const) {
+        const { el } = await mount('unlisted-none', mode);
+        expect(el.querySelector('[data-perf-unlisted-toggle]')).toBeNull();
+        expect(el.querySelector('[data-perf-unlisted]')).toBeNull();
+      }
+    });
+
+    it('offers "Show N" per table, off by default, with the count the mode may see', async () => {
+      const operator = await mount('unlisted-some', 'operator');
+      expect(text(toggle(operator.el, 'aec-perf-products-table'))).toBe(
+        'Show 1 not on the public site',
+      );
+      expect(text(toggle(operator.el, 'aec-perf-pairs-table'))).toBe(
+        'Show 4 not on the public site',
+      );
+      expect(operator.el.querySelector('[data-perf-unlisted]')).toBeNull();
+      // A vendor's count leaves out the pairs hidden by another party.
+      const vendor = await mount('unlisted-some', 'vendor');
+      expect(text(toggle(vendor.el, 'aec-perf-pairs-table'))).toBe('Show 2 not on the public site');
+    });
+
+    it('lists the marked rows when on, with the reason for the operator only', async () => {
+      const operator = await mount('unlisted-on', 'operator');
+      toggle(operator.el, 'aec-perf-pairs-table')!.click();
+      toggle(operator.el, 'aec-perf-products-table')!.click();
+      await settle(operator.fixture);
+      const opPairs = operator.el.querySelector('aec-perf-pairs-table')!;
+      expect(opPairs.querySelectorAll('[data-perf-unlisted]')).toHaveLength(4);
+      expect(text(toggle(operator.el, 'aec-perf-pairs-table'))).toBe(
+        'Hide the 4 not on the public site',
+      );
+      const reasons = new Set(
+        [...opPairs.querySelectorAll('[data-perf-unlisted-reason]')].map(text),
+      );
+      expect(reasons).toEqual(new Set(['Retired', 'Vetoed', 'Product hidden']));
+      expect(text(opPairs)).toContain('Hushed Takeoff');
+      const opProducts = operator.el.querySelector('aec-perf-products-table')!;
+      expect(text(opProducts.querySelector('[data-perf-unlisted]'))).toContain(
+        'Not on the public site',
+      );
+      // The CSV asks for the same rows.
+      const csv = operator.el.querySelector<HTMLAnchorElement>('a[data-perf-csv]');
+      expect(csv?.getAttribute('href')).toContain('unlisted=include');
+
+      const vendor = await mount('unlisted-on', 'vendor');
+      toggle(vendor.el, 'aec-perf-pairs-table')!.click();
+      await settle(vendor.fixture);
+      const vPairs = vendor.el.querySelector('aec-perf-pairs-table')!;
+      expect(vPairs.querySelectorAll('[data-perf-unlisted]')).toHaveLength(2);
+      expect(vPairs.querySelector('[data-perf-unlisted-reason]')).toBeNull();
+      // Never another vendor's hidden product, never a reason.
+      expect(text(vendor.el)).not.toContain('Hushed Takeoff');
+      expect(text(vPairs)).not.toMatch(/Retired|Vetoed|Product hidden/);
+    });
+
+    it('turns off again and drops the marked rows and the CSV parameter', async () => {
+      const { el, fixture } = await mount('unlisted-some', 'operator');
+      toggle(el, 'aec-perf-pairs-table')!.click();
+      await settle(fixture);
+      toggle(el, 'aec-perf-pairs-table')!.click();
+      await settle(fixture);
+      expect(el.querySelector('[data-perf-unlisted]')).toBeNull();
+      const csv = el.querySelector<HTMLAnchorElement>('a[data-perf-csv]');
+      expect(csv?.getAttribute('href')).not.toContain('unlisted');
+    });
   });
 
   it('links the CSV button to the source export for the current filters', async () => {

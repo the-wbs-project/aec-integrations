@@ -40,6 +40,11 @@ export interface PerformanceFocusRequest {
  *   reply to an old sort can never overwrite the rows of a newer one.
  * - After "Show 25 more" the state asks the component to focus the first new row, and
  *   hands one sentence ("Showing 35 of 100 products") to the page's one polite region.
+ * - **The "not on the public site" toggle** (ruled 2026-12-16, P and Q). `unlisted` is the
+ *   count of rows with activity the public site does not show. The control renders only
+ *   when it is above zero. Off by default, and off again on every new summary. On, the
+ *   first rows are asked again with `unlisted: 'include'`, and every later step keeps it,
+ *   so sort, search and paging run over the one list.
  */
 export class PerformanceTableState<K extends PerformanceTableKind> {
   readonly rows = signal<readonly RowOf<K>[]>([]);
@@ -47,6 +52,10 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
   readonly total = signal(0);
   /** Rows with no activity that match the search. The folded line's count. */
   readonly zeroActivity = signal(0);
+  /** Rows with activity the public site does not show, matching the search. */
+  readonly unlisted = signal(0);
+  /** Whether the table lists them. Off by default. */
+  readonly showUnlisted = signal(false);
   /** Every row the table has before any search, so the search box does not vanish while a search narrows it. */
   readonly size = signal(0);
   /** The active sort key. Named `sortKey`, not `sort`, so a read is not an array sort. */
@@ -91,6 +100,8 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
     this.rows.set(page.rows as readonly RowOf<K>[]);
     this.total.set(page.total);
     this.zeroActivity.set(page.zero_activity);
+    this.unlisted.set(page.unlisted);
+    this.showUnlisted.set(false);
     this.size.set(page.total + page.zero_activity);
     this.sortKey.set(DEFAULT_TABLE_SORT as PerformanceTableSorts[K]);
     this.dir.set(defaultTableDir(DEFAULT_TABLE_SORT));
@@ -99,6 +110,12 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
     this.failed.set(false);
     this.closeZero();
     this.focusRequest.set(null);
+  }
+
+  /** The "Show N not on the public site" control: lists them, or hides them again. */
+  setShowUnlisted(on: boolean): void {
+    this.showUnlisted.set(on);
+    void this.reload();
   }
 
   setSort(sort: PerformanceTableSorts[K], dir: 'asc' | 'desc'): void {
@@ -130,6 +147,7 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
       this.rows.set(page.rows as readonly RowOf<K>[]);
       this.total.set(page.total);
       this.zeroActivity.set(page.zero_activity);
+      this.unlisted.set(page.unlisted);
       this.closeZero();
       this.phase.set('idle');
       this.announce(this.showing(page.rows.length, page.total));
@@ -225,6 +243,7 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
       offset,
       limit,
       zero,
+      unlisted: this.showUnlisted() ? 'include' : 'exclude',
       ...(q ? { q } : {}),
     });
   }

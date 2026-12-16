@@ -3,11 +3,10 @@
  * `GET /api/admin/vendors/:id/performance/composition`, shape
  * `VendorPerformanceCompositionResponseSchema`).
  *
- * PENDING RULING 2026-12-15. A proposal Chris has not ruled on: a panel that shows the
- * operator what the counted views of one vendor and window are made of, so the data can
- * be checked before a vendor sees it. Self-contained so it can be removed whole: this
- * file, its spec, the route handler and registration, the composition schema and
- * `COMPOSITION_REASONS`.
+ * Ruled 2026-12-16 (ruling H): kept. A panel that shows the operator what the counted
+ * views of one vendor and window are made of, so the data can be checked before a
+ * vendor sees it. Self-contained: this file, its spec, the route handler and
+ * registration, the composition schema and `COMPOSITION_REASONS`.
  *
  * **Never in a vendor payload.** It carries class counts and exclusion reasons, which a
  * vendor never sees (`ADMIN_PANEL_SPEC.md` §13 D19(g)). It has no floor mode argument,

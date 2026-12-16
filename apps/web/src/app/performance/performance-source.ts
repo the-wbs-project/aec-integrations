@@ -6,7 +6,11 @@ import type {
   PerformanceZeroMode,
   VendorPerformanceResponse,
 } from '@aeci/shared/api/vendor-performance';
-import type { PairTableSort, ProductTableSort } from '@aeci/shared/api/vendor-performance-rules';
+import type {
+  PairTableSort,
+  ProductTableSort,
+  UnlistedMode,
+} from '@aeci/shared/api/vendor-performance-rules';
 
 /**
  * Where the Performance page gets its data (AECI-941, `VENDOR_PERFORMANCE_SPEC.md` §5.1).
@@ -51,6 +55,13 @@ export interface PerformanceTableQuery<K extends PerformanceTableKind> extends P
   readonly limit: number;
   readonly q?: string;
   readonly zero?: PerformanceZeroMode;
+  /** The "not on the public site" toggle (ruled 2026-12-16). Off unless `include`. */
+  readonly unlisted?: UnlistedMode;
+}
+
+/** The CSV query: the page's filters, and the rows not on the public site when a table lists them. */
+export interface PerformanceExportQuery extends PerformanceQuery {
+  readonly unlisted?: UnlistedMode;
 }
 
 export interface PerformanceSource {
@@ -62,7 +73,7 @@ export interface PerformanceSource {
     query: PerformanceTableQuery<K>,
   ): Promise<PerformanceTablePages[K]>;
   /** The CSV link for the query. The download button is a plain link to it. */
-  exportHref(query: PerformanceQuery): string;
+  exportHref(query: PerformanceExportQuery): string;
 }
 
 export const PERFORMANCE_SOURCE = new InjectionToken<PerformanceSource>('PERFORMANCE_SOURCE');

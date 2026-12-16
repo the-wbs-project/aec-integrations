@@ -12,7 +12,9 @@
  * only other zod-free files.
  *
  * A value marked `PENDING RULING 2026-12-15` is a default Chris has not ruled on.
- * Each is one constant or one array entry, so a ruling is a one-line change.
+ * Each is one constant or one array entry, so a ruling is a one-line change. A value
+ * marked `Ruled 2026-12-16` was settled in Chris's rulings of that day
+ * (`VENDOR_PERFORMANCE_SPEC.md` §1.1); "for now" means he may revisit the number.
  */
 
 /**
@@ -27,21 +29,60 @@ export const SMALL_GROUP_FLOOR = 5;
  * The small-sample threshold (§5.3 "Small sample"). Below this many counted views in
  * the window, the breakdowns are withheld and the counts stay.
  *
- * PENDING RULING 2026-12-15: §1.1 amendment point 14 leaves the number open. 20 is
- * the wireframe's placeholder.
+ * Ruled 2026-12-16, for now (ruling M): 20 counted views.
  */
 export const SMALL_SAMPLE_VIEWS = 20;
 
 /**
- * Secondary suppression (§2.4, the OPEN note of 2026-12-15). A headline figure can
- * equal a floored table's sum (countries do, with no product picked), so a vendor
- * knows the sum of the hidden cells. Hiding more cells beside the floored ones keeps
- * that sum from pinning any one of them. The extra cells carry `complementary: true`
- * in operator mode (see `FlooredCellSchema`). The rule itself is
- * {@link planSuppression}.
+ * Why a vendor sees a breakdown withheld. Each cause has its own message (ruled
+ * 2026-12-16, copy fixes), and the "20 or more views" line belongs to the first only.
  *
- * PENDING RULING 2026-12-15: recommended to Chris, not ruled. Setting this to
- * `false` turns the rule off in the reader and in the response check.
+ * - `too_few_views`: the window has fewer than {@link SMALL_SAMPLE_VIEWS} counted views.
+ * - `protects_small_groups`: the window has enough views, but no safe set of hidden
+ *   cells leaves a cell to show ({@link planSuppression}). More views in the period
+ *   would not necessarily show it.
+ */
+export const WITHHELD_CAUSES = ['too_few_views', 'protects_small_groups'] as const;
+export type WithheldCause = (typeof WITHHELD_CAUSES)[number];
+
+/** The cause a withheld breakdown carries: the view count is tested first. */
+export function withheldCauseOf(currentViews: number): WithheldCause {
+  return currentViews < SMALL_SAMPLE_VIEWS ? 'too_few_views' : 'protects_small_groups';
+}
+
+/**
+ * The search-console stale threshold (§4.4, §5.3): an engine whose newest per-URL pull
+ * is older than this many days reads `search_console_stale`. Ruled 2026-12-16: 8 days,
+ * so a weekly pull that lands a few hours late does not read stale.
+ */
+export const SEARCH_CONSOLE_STALE_DAYS = 8;
+
+/**
+ * Why a Products or Integrations row is not on the public site (ruled 2026-12-16, P and
+ * Q: the "Show N not on the public site" toggle). Operator mode only: a vendor row carries
+ * no reason (`VENDOR_PERFORMANCE_SPEC.md` §4.4, "As built, the unlisted rows").
+ *
+ * - `retired`: every catalog edge of the pair is retired (by its owner or by AECi).
+ * - `vetoed`: an endpoint vendor vetoed the Sync Service pair (AECI-2042).
+ * - `product_hidden`: AECi hid a product of the row, an endpoint or a connector
+ *   (ADR 0052).
+ */
+export const UNLISTED_REASONS = ['retired', 'vetoed', 'product_hidden'] as const;
+export type UnlistedReason = (typeof UNLISTED_REASONS)[number];
+
+/** Whether a table lists the rows not on the public site. Off by default. */
+export const UNLISTED_MODES = ['exclude', 'include'] as const;
+export type UnlistedMode = (typeof UNLISTED_MODES)[number];
+
+/**
+ * Secondary suppression (§2.4). A headline figure can equal a floored table's sum
+ * (countries do, with no product picked), so a vendor knows the sum of the hidden
+ * cells. Hiding more cells beside the floored ones keeps that sum from saying more than
+ * "fewer than 5" about any one of them. The extra cells carry `complementary: true` in
+ * operator mode (see `FlooredCellSchema`). The rule itself is {@link planSuppression}.
+ *
+ * Ruled 2026-12-16 (rule N): the rule is on, with the thresholds below. Setting this
+ * to `false` turns it off in the reader and in the response check.
  */
 export const SECONDARY_SUPPRESSION = true;
 
@@ -49,10 +90,12 @@ export const SECONDARY_SUPPRESSION = true;
  * The fewest cells a vendor table may hide, and the smallest sum they may hide
  * together. See {@link planSuppression}.
  *
- * PENDING RULING 2026-12-15: the AECI-940 review's conservative rule, not ruled.
+ * Ruled 2026-12-16 (rule N): at least 2 cells, summing to at least the floor itself.
+ * The sum is derived from {@link SMALL_GROUP_FLOOR}, never a second literal. Change it
+ * here only: the reader, the response check and the specs all read these constants.
  */
 export const MIN_HIDDEN_CELLS = 2;
-export const MIN_HIDDEN_SUM = 2 * SMALL_GROUP_FLOOR;
+export const MIN_HIDDEN_SUM = SMALL_GROUP_FLOOR;
 
 /** Which cells of one floored table a vendor does not see, by index. */
 export interface SuppressionPlan {
@@ -65,7 +108,8 @@ export interface SuppressionPlan {
 }
 
 /**
- * The secondary-suppression rule, in one place (§2.4). PENDING RULING 2026-12-15.
+ * The secondary-suppression rule, in one place (§2.4). The thresholds are ruled
+ * (rule N, 2026-12-16). Whether the rule runs at all is {@link SECONDARY_SUPPRESSION}.
  *
  * `counts` are one table's cells, largest first, every one positive.
  *
@@ -79,11 +123,16 @@ export interface SuppressionPlan {
  * one by one until at least {@link MIN_HIDDEN_CELLS} cells are hidden and their sum
  * is at least {@link MIN_HIDDEN_SUM}. If that hides every cell, the table is withheld.
  *
- * Why that is enough: a hidden cell is pinned only when the bounds above leave it one
- * value. Its range is `[max(1, S - (k-1)m), min(m, S - (k-1))]` for `k` hidden cells
- * with sum `S` under a smallest visible cell `m`. With `k >= 2` and `S >= 10` the top
- * is above 1, and the bottom reaches the top only when every hidden cell equals `m`,
- * which a floored cell (below 5, while `m` is at least 5) rules out.
+ * What it guarantees, and no more: a hidden cell is pinned only when the bounds above
+ * leave it one value. Its range is `[max(1, S - (k-1)m), min(m, S - (k-1))]` for `k`
+ * hidden cells with sum `S` under a smallest visible cell `m` (at least 5). The bottom
+ * reaches the top in two cases only. Every hidden cell equals `m`, which a floored cell
+ * rules out. Or `S = k`, so every hidden cell is 1. That second case is real: five
+ * cells of 1 beside one large cell hide five cells summing to 5, and a vendor who knows
+ * the sum knows each is 1. It was real under the earlier sum of 10 too, at ten cells of
+ * 1. When `S` is just above `k` the range narrows to a few small values, such as 1 or 2.
+ * Either way the vendor learns no more than that the cell is below the floor, which is
+ * the disclosure "fewer than 5" already makes. No hidden count of 5 or more is pinned.
  */
 export function planSuppression(counts: readonly number[]): SuppressionPlan {
   const belowFloor = counts.flatMap((n, i) => (isBelowFloor(n) ? [i] : []));
@@ -144,8 +193,8 @@ export const MAX_SUGGESTIONS = 3;
  * `unconfirmed_flows`: a pair needs at least this many counted views in the window,
  * and at least one claim the vendor has not answered.
  *
- * PENDING RULING 2026-12-15: §5.2 item 6 says "a viewed pair" and gives no number. 5
- * matches the small-group floor, so a suggestion never rests on one or two visits.
+ * Ruled 2026-12-16, for now (ruling S): 5 views. It matches the small-group floor, so a
+ * suggestion never rests on one or two views.
  */
 export const SUGGEST_MIN_PAIR_VIEWS = 5;
 
@@ -161,9 +210,8 @@ export const SUGGEST_MIN_MECHANISM_CLICKS = 1;
  * `missing_docs_link` while outbound clicks are `not_collected`: the pair's counted
  * views stand in for clicks, and need at least this many in the window.
  *
- * PENDING RULING 2026-12-15: the spec's trigger is a click, which no D1 source holds
- * yet (§2.1, ADR 0024). Without a stand-in the rule could never fire. Set this to
- * `Infinity` to keep the rule silent until clicks exist.
+ * Ruled 2026-12-16, for now (ruling S): 5 views. The spec's trigger is a click, which no
+ * D1 source holds yet (§2.1, ADR 0024), so the pair's views stand in.
  */
 export const SUGGEST_MIN_MECHANISM_VIEWS = 5;
 
@@ -171,7 +219,7 @@ export const SUGGEST_MIN_MECHANISM_VIEWS = 5;
  * `empty_usefulness`: a product needs at least this many counted views of its own page
  * in the window, and an empty "How teams use it" field.
  *
- * PENDING RULING 2026-12-15: §5.2 item 6 says "a viewed product" and gives no number.
+ * Ruled 2026-12-16, for now (ruling S): 5 views.
  */
 export const SUGGEST_MIN_PRODUCT_VIEWS = 5;
 
@@ -215,9 +263,8 @@ export const SUGGESTION_HREFS = {
  * window takes exactly one: the first test it fails, or `counted` when it passes all
  * four. The tests are the §2.3 rule 1 predicates, in the reader's order.
  *
- * PENDING RULING 2026-12-15: the whole composition panel is a proposal Chris has not
- * ruled on. It is self-contained: the route, the schema, this list and
- * `lib/vendor-performance-composition.ts` come out together.
+ * Ruled 2026-12-16 (ruling H): the composition panel is kept. It is self-contained:
+ * the route, the schema, this list and `lib/vendor-performance-composition.ts`.
  */
 export const COMPOSITION_REASONS = [
   'counted',
@@ -234,18 +281,14 @@ export type CompositionReason = (typeof COMPOSITION_REASONS)[number];
  * (`apps/api/src/lib/crawl-display-groups.ts`). Everything else is `other`, which
  * is always last.
  *
- * `search_indexing` names Google and Bing (ruled). The three AI groups are not ruled.
- * There is no preview or social group: those crawlers count as Other (proposed with
- * the AI lists).
+ * Ruled 2026-12-16 (ruling J): search indexing (Google, Bing), AI search indexing as a
+ * fourth group, AI training and on-demand assistant fetch. There is no preview or social
+ * group: those crawlers count as Other.
  */
 export const CRAWL_DISPLAY_GROUPS = [
   'search_indexing',
-  // PENDING RULING 2026-12-15: AI search indexing as its own group. If Chris folds it
-  // into Other, delete this entry and its three rows in crawl-display-groups.ts.
   'ai_search_indexing',
-  // PENDING RULING 2026-12-15: the AI training list.
   'ai_training',
-  // PENDING RULING 2026-12-15: the on-demand assistant fetch list.
   'assistant_fetch',
   'other',
 ] as const;

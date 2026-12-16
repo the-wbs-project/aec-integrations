@@ -5679,7 +5679,7 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
   period: one seek of `page_view_classifications_view_version_idx` per counted candidate row, on
   that row's day's latest version. It returns no class count. It added no index.
 - The operator-only composition, `GET /api/admin/vendors/:id/performance/composition` (AECI-940,
-  PENDING RULING 2026-12-15, `apps/api/src/lib/vendor-performance-composition.ts`). It reads each
+  kept, ruled 2026-12-16, `apps/api/src/lib/vendor-performance-composition.ts`). It reads each
   human candidate row's class on its day's latest version, one seek of the same index per row,
   and returns class counts to the operator only. It added no index.
 

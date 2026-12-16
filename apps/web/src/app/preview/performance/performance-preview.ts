@@ -22,6 +22,7 @@ import { PerformancePage } from '../../performance/performance-page';
 import {
   PERFORMANCE_SOURCE,
   PERFORMANCE_TODAY,
+  type PerformanceExportQuery,
   type PerformanceQuery,
   type PerformanceSource,
   type PerformanceTableKind,
@@ -39,6 +40,7 @@ const SUBJECT = 'Summit BIM';
  * (`isPreviewPath`). The fixtures live in `performance/performance-fixtures.ts` and are
  * the same ones the admin Insights tab shows until its endpoint merges. `state=drill`
  * opens the first integration's click split and switches the chart to its table.
+ * `state=unlisted-on` presses both "Show N not on the public site" toggles.
  */
 @Component({
   selector: 'aec-performance-preview',
@@ -137,10 +139,14 @@ export class PerformancePreview implements PerformanceSource {
     afterNextRender(() => {
       this.hydrated = true;
       this.drill();
+      this.showUnlisted();
     });
     effect(() => {
       this.fixture();
-      if (untracked(() => this.hydrated)) this.drill();
+      if (untracked(() => this.hydrated)) {
+        this.drill();
+        this.showUnlisted();
+      }
     });
   }
 
@@ -162,6 +168,24 @@ export class PerformancePreview implements PerformanceSource {
     setTimeout(tick, 100);
   }
 
+  /** `state=unlisted-on`: once the report lands, press both "Show N not on the public site". */
+  private showUnlisted(): void {
+    if (!this.fixture().showUnlisted) return;
+    const root = this.host.nativeElement;
+    let tries = 0;
+    const tick = () => {
+      const toggles = root.querySelectorAll<HTMLButtonElement>(
+        '[data-perf-unlisted-toggle] button',
+      );
+      if (toggles.length === 2) {
+        toggles.forEach((b) => b.click());
+        return;
+      }
+      if (++tries < 40) setTimeout(tick, 100);
+    };
+    setTimeout(tick, 100);
+  }
+
   summary(q: PerformanceQuery) {
     return this.source().summary(q);
   }
@@ -170,7 +194,7 @@ export class PerformancePreview implements PerformanceSource {
     return this.source().table(kind, q);
   }
 
-  exportHref(q: PerformanceQuery): string {
+  exportHref(q: PerformanceExportQuery): string {
     return this.source().exportHref(q);
   }
 }

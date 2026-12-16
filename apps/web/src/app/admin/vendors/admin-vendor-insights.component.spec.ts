@@ -10,7 +10,7 @@
  *      suggestions render as plain text (operator difference 3).
  *   4. A failed read shows the page's retry, and the retry reads again.
  *   5. The vendor page keeps its one live region: the report forwards to it.
- *   6. The composition panel (PENDING RULING 2026-12-15) reads nothing until opened,
+ *   6. The composition panel (ruled 2026-12-16) reads nothing until opened,
  *      then reads `/performance/composition` with the page's filters, and retries.
  */
 import { provideHttpClient } from '@angular/common/http';
@@ -231,7 +231,7 @@ it('the composition fixture is a valid response', () => {
   expect(VendorPerformanceCompositionResponseSchema.safeParse(COMPOSITION).success).toBe(true);
 });
 
-describe('AdminVendorInsights composition panel (PENDING RULING 2026-12-15)', () => {
+describe('AdminVendorInsights composition panel (ruled 2026-12-16)', () => {
   it('reads nothing until opened, then reads with the page filters', async () => {
     const { el, http, fixture } = await mount({ tab: 'insights', product: PRODUCT });
     http.expectOne((r) => r.url.startsWith(BASE) && !r.url.includes('/performance/'));

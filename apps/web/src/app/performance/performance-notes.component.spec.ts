@@ -20,10 +20,10 @@ describe('performanceNoteText', () => {
         'en-US',
       );
     expect(text(1)).toBe(
-      '1 of the 12 days with views in this period and the one before has not been checked for automated visits yet, so its views are not filtered.',
+      '1 of the 12 days with views in this period and the one before has not been checked for automated requests yet, so its views are not filtered.',
     );
     expect(text(3)).toBe(
-      '3 of the 12 days with views in this period and the one before have not been checked for automated visits yet, so their views are not filtered.',
+      '3 of the 12 days with views in this period and the one before have not been checked for automated requests yet, so their views are not filtered.',
     );
   });
 

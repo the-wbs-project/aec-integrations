@@ -37,10 +37,8 @@ const CLASS_KEYS: readonly ClassKey[] = [
  * "What the counted views are made of": the Insights tab's operator-only composition
  * panel (AECI-941) over `GET /api/admin/vendors/:id/performance/composition` (AECI-940).
  *
- * PENDING RULING 2026-12-15. The panel is a proposal Chris has not ruled on. It is
- * self-contained: it lives only on the admin tab, owns its own read, and nothing in the
- * shared Performance page knows it exists. If Chris declines it, this file, its spec and
- * its one line in `admin-vendor-insights.ts` come out with the API route.
+ * Ruled 2026-12-16 (ruling H): kept. It is self-contained: it lives only on the admin
+ * tab, owns its own read, and nothing in the shared Performance page knows it exists.
  *
  * Lazy: nothing is fetched until the operator opens it. Once open, it follows the page's
  * filters, so it describes the same rows the report counts.
