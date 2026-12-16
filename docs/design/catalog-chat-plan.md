@@ -118,7 +118,7 @@ The model can do only what its tools allow. This is the main guardrail.
 
 | Tool | Reads | Keep? |
 |---|---|---|
-| `find_products` | D1, plus Algolia for typed names | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. Names match with typo tolerance through Algolia since AECI-2489. Returns the true total and counts applications and hybrids by default since AECI-2554. |
+| `find_products` | D1, plus Algolia for typed names | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. Names match with typo tolerance through Algolia since AECI-2489. Returns the true total and counts applications and hybrids by default since AECI-2554. Pages with an offset, carries the vendor's slug, ownership and size, and filters by ownership since AECI-2560. |
 | `count_integrations` | D1 | Keep. |
 | `get_product` | API Worker | Keep. |
 | `get_vendor` | API Worker | Keep. |
@@ -128,6 +128,7 @@ The model can do only what its tools allow. This is the main guardrail.
 | `resolve_terms` | D1 vocabularies | Built in AECI-2489. |
 | `similar_products` | API Worker | Built in AECI-2489. The product page's "Similar products" list, in its order. |
 | `integrations_between_categories` | D1 | Built in AECI-2554. The products in one category that integrate with any product in another, with a true total. |
+| `integrations_with_partners` | API Worker, plus D1 for partner slugs | Built in AECI-2561. Which of up to 25 products integrate with any of some partners (slugs or a category), optionally for one data object. Replaces one `get_pair` per pair. AECI-2561 also cut `get_product`, `get_vendor` and `get_pair` to named fields. |
 
 ### Tools we probably need
 
@@ -375,6 +376,7 @@ Small steps, each testable on its own.
 12. Let the test page take a typed list of products as a stand-in for "My stack". Phase A has no site sign-in.
 13. Show each answer's cost on the test page, gate and accuracy check included, with a running conversation total. Render answers from Markdown and collapse the thinking and the lookup log. **Built in AECI-2556.** The figures come from the same records that go to PostHog.
 14. Add an Opus 5.5 comparison column to the test page, off by default, and let effort be set per conversation. **Built in AECI-2557.** Sonnet stays the answering model and the only one the eval suite scores. The model and effort are fixed when a conversation is created.
+15. Let `find_products` page through every match and carry each product's company facts, and answer "do any of these integrate with X" in one lookup. Trim every lookup to the fields the model uses. **Built in AECI-2560 and AECI-2561,** from Chris's sessions of 2026-12-16.
 
 Alongside, not in the chat Worker: AECI-2444, the vendor-text scoring function and the whole-catalog audit run.
 

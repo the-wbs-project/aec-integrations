@@ -23,7 +23,9 @@
  * gets "unknown" and not a false "none".
  *
  * ── WHAT A ROW CARRIES ───────────────────────────────────────────────────────
- * Named fields only, each picked one at a time. The integration's own name,
+ * Named fields only, each picked one at a time. Partner categories and data
+ * objects travel as names: the answer quotes names, and a filter takes its
+ * slug from resolve_terms (AECI-2561). The integration's own name,
  * mechanism name and description are vendor-editable and are never read into
  * the output (`src/lib/vendor-text.ts`). No review counts or ratings.
  */
@@ -81,7 +83,8 @@ export type ListIntegrationsArgs = v.InferOutput<typeof ListIntegrationsInput>;
 
 export type IntegrationRow = {
   partner: { slug: string; name: string; vendor_name: string | null };
-  partner_categories: { slug: string; name: string }[];
+  /** The partner's category names (AECI-2561: names only; filters take slugs from resolve_terms). */
+  partner_categories: string[];
   delivery: {
     lane: Lane;
     connector: { slug: string; name: string } | null;
@@ -89,7 +92,8 @@ export type IntegrationRow = {
   };
   /** Relative to the asked-about product: `outbound` = from it to the partner. */
   direction: string | null;
-  data_objects: { slug: string; name: string }[];
+  /** The names of the data objects it moves (AECI-2561: names only). */
+  data_objects: string[];
   /** The page's agreement state for the row's data flows. */
   attestation: string | null;
 };
@@ -116,13 +120,14 @@ export type ListIntegrationsResult =
       integrations: IntegrationRow[];
     };
 
-type ProductPayload = {
+export type ProductPayload = {
   name?: unknown;
   integrations_as_source?: unknown;
   integrations_as_target?: unknown;
 };
 
-function asRows(value: unknown): ProductIntegrationItem[] {
+/** The two endpoint buckets of a product payload, or `[]` when absent. */
+export function asRows(value: unknown): ProductIntegrationItem[] {
   return Array.isArray(value) ? (value as ProductIntegrationItem[]) : [];
 }
 
@@ -131,21 +136,22 @@ function clean(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function toOutput(row: LaneRow): IntegrationRow {
+/** One output row, built from named fields one at a time. Shared with `integrations_with_partners`. */
+export function toIntegrationRow(row: LaneRow): IntegrationRow {
   return {
     partner: {
       slug: row.partner.slug,
       name: row.partner.name,
       vendor_name: row.partnerVendorName,
     },
-    partner_categories: row.partnerCategories.map((term) => ({ slug: term.slug, name: term.name })),
+    partner_categories: row.partnerCategories.map((term) => term.name),
     delivery: {
       lane: row.lane,
       connector: row.connector ? { slug: row.connector.slug, name: row.connector.name } : null,
       mechanism_kinds: [...row.mechanismKinds],
     },
     direction: row.direction,
-    data_objects: row.dataObjects.map((term) => ({ slug: term.slug, name: term.name })),
+    data_objects: row.dataObjects.map((term) => term.name),
     attestation: row.agreement,
   };
 }
@@ -222,7 +228,7 @@ export async function listIntegrations(
           note: `Showing the first ${returned.length} of ${matched.length} in the page's order. Say the list was cut.`,
         }
       : {}),
-    integrations: returned.map(toOutput),
+    integrations: returned.map(toIntegrationRow),
   };
 }
 

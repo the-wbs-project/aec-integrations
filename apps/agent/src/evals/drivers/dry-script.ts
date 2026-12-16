@@ -15,7 +15,7 @@ import {
   fauxToolCall,
   type FauxResponseStep,
 } from '@earendil-works/pi-ai/providers/faux';
-import type { TranscriptContext } from '@earendil-works/pi-ai';
+import type { JsonObject, TranscriptContext } from '@earendil-works/pi-ai';
 
 import { ADJUST_LEAD, FOLLOW_UP_HEADING, READING_LEAD } from '../../lib/instruction';
 import type { EvalCase, EvalTurn, TurnExpectation } from '../types';
@@ -31,10 +31,10 @@ const READING_TEXT = `${READING_LEAD} a question about the catalog's records.`;
 const ADJUST_TEXT = `${ADJUST_LEAD} something else, tell me and I will check that.`;
 const FOLLOW_UP_TEXT = `**${FOLLOW_UP_HEADING}**\n- Which software do you use today?`;
 
-type Call = { name: string; args: Record<string, string> };
+type Call = { name: string; args: JsonObject };
 
 /** The input each tool takes, aimed at the case's first cited product. */
-function argsFor(tool: string, cites: readonly string[]): Record<string, string> {
+function argsFor(tool: string, cites: readonly string[]): JsonObject {
   const slug = cites[0] ?? 'procore';
   switch (tool) {
     case 'count_integrations':
@@ -51,6 +51,8 @@ function argsFor(tool: string, cites: readonly string[]): Record<string, string>
       return { name: slug };
     case 'integrations_between_categories':
       return { category: 'accounting-erp', partnerCategory: 'ai' };
+    case 'integrations_with_partners':
+      return { productSlugs: [slug], partnerSlugs: [cites[1] ?? 'quickbooks-online'] };
     default:
       return {};
   }

@@ -108,10 +108,10 @@ describe('list_integrations', () => {
     expect(out.integrations).toEqual([
       {
         partner: { slug: 'esub', name: 'eSUB', vendor_name: null },
-        partner_categories: [{ slug: 'estimating', name: 'Estimating' }],
+        partner_categories: ['Estimating'],
         delivery: { lane: 'direct', connector: null, mechanism_kinds: ['api'] },
         direction: 'outbound',
-        data_objects: [{ slug: 'rfis', name: 'RFIs' }],
+        data_objects: ['RFIs'],
         attestation: 'unverified',
       },
     ]);

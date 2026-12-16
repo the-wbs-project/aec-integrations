@@ -25,6 +25,7 @@ import { getPairTool } from './get-pair';
 import { getProductTool } from './get-product';
 import { getVendorTool } from './get-vendor';
 import { integrationsBetweenCategoriesTool } from './integrations-between-categories';
+import { integrationsWithPartnersTool } from './integrations-with-partners';
 import { listIntegrationsTool } from './list-integrations';
 import { resolveTermsTool } from './resolve-terms';
 import { similarProductsTool } from './similar-products';
@@ -36,11 +37,12 @@ export type CatalogToolDeps = {
   AlgoliaCaller;
 
 /**
- * The nine catalog tools. Over D1: `find_products` (with Algolia for typed
+ * The ten catalog tools. Over D1: `find_products` (with Algolia for typed
  * names, AECI-2489), `count_integrations`, `resolve_terms` and
  * `integrations_between_categories` (AECI-2554). Over the API
  * Worker's public endpoints: `get_product`, `get_vendor`, `get_pair`,
- * `similar_products` and `list_integrations` (which also reads trades from D1).
+ * `similar_products`, `list_integrations` (which also reads trades from D1)
+ * and `integrations_with_partners` (AECI-2561, which checks partner slugs in D1).
  *
  * `search_catalog` (AI Search over the R2 corpus) is deliberately NOT here
  * (AECI-2487). Its corpus copies vendor-written text, and Phase A leaves vendor
@@ -58,5 +60,6 @@ export function createCatalogTools(env: CatalogToolDeps): ToolDefinition[] {
     resolveTermsTool(env.DB),
     similarProductsTool(env),
     integrationsBetweenCategoriesTool(env.DB),
+    integrationsWithPartnersTool(env),
   ] as ToolDefinition[];
 }
