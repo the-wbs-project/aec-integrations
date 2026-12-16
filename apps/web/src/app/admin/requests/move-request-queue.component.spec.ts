@@ -2,13 +2,14 @@
  * The move request section of `/admin/requests` (AECI-2452, `docs/ADMIN_PANEL_SPEC.md`
  * §5.17c): the row, "Move it" with its required reason and the internal note, the
  * required decline reason, the badge decrement, the stale notice and the stale refusal,
- * and the "Already decided" reload on a lost race (no decrement).
+ * and the "Already decided" reload on a lost race (no decrement). Since AECI-2483 each
+ * decision opens the section's dialog, which renders into the CDK overlay.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminIntegrationMoveRequest } from '@aeci/shared';
 
@@ -86,10 +87,25 @@ async function setup(
 }
 
 async function render(fixture: ComponentFixture<unknown>): Promise<void> {
-  fixture.detectChanges();
-  await settle();
-  fixture.detectChanges();
+  for (let i = 0; i < 3; i++) {
+    fixture.detectChanges();
+    await settle();
+  }
 }
+
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+async function afterClose(fixture: ComponentFixture<unknown>): Promise<void> {
+  await closeDelay();
+  await render(fixture);
+}
+/** AECI-2483: the decision dialog renders into the CDK overlay on `document.body`. */
+const dialog = () =>
+  document.querySelector<HTMLElement>('[data-testid="request-decision-dialog"]')!;
+
+afterEach(() => {
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+});
 
 const text = (el: Element | null | undefined) =>
   (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -107,8 +123,17 @@ async function type(
   await render(fixture);
 }
 
-async function submit(fixture: ComponentFixture<unknown>, el: HTMLElement): Promise<void> {
-  el.querySelector('form')!.dispatchEvent(new Event('submit'));
+/** Click a decision opener (focused first, as a pointer does) and wait for the dialog. */
+async function open(fixture: ComponentFixture<unknown>, el: HTMLElement, key: string) {
+  const opener = action(el, key);
+  opener.focus();
+  opener.click();
+  await render(fixture);
+  return dialog();
+}
+
+async function submit(fixture: ComponentFixture<unknown>): Promise<void> {
+  dialog().querySelector('form')!.dispatchEvent(new Event('submit'));
   await render(fixture);
 }
 
@@ -135,29 +160,31 @@ describe('MoveRequestQueue', () => {
 
   it('"Move it" needs a reason, sends it with the internal note, and decrements the badge', async () => {
     const { fixture, el, api, decrement } = await setup([row()]);
-    action(el, 'move').click();
-    await render(fixture);
-    expect(text(el.querySelector('[data-testid="request-decision-summary"]'))).toContain(
-      'moves from Beta to Gamma',
-    );
+    const d = await open(fixture, el, 'move');
+    // Title first, then what the move does, before any field or the confirm.
+    expect(text(d.querySelector('h2'))).toBe('Move Summit for Beta');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(text(d)).toContain('moves from Beta to Gamma');
+    // Never a form under the row.
+    expect(el.querySelector('form')).toBeNull();
 
-    await submit(fixture, el);
+    await submit(fixture);
     expect(api.decideMoveRequest).not.toHaveBeenCalled();
-    expect(text(el.querySelector('[role="alert"]'))).toBe(
+    expect(text(dialog().querySelector('[role="alert"]'))).toBe(
       'Enter a reason. This decision always needs one.',
     );
 
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[data-testid="move-request-internal-note"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[data-testid="move-request-internal-note"]')!,
       'Ticket 4411',
     );
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
       'Beta is gone.',
     );
-    await submit(fixture, el);
+    await submit(fixture);
     expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
       action: 'move',
       reason: 'Beta is gone.',
@@ -166,36 +193,38 @@ describe('MoveRequestQueue', () => {
       name: 'Summit for Gamma',
     });
     expect(decrement).toHaveBeenCalledWith('requests');
-    expect(text(el.querySelector('[data-testid="move-request-outcome"]'))).toBe(
-      'Moved. Reason: Beta is gone.',
-    );
+    // The dialog closes first, then the row changes and the page speaks (AECI-2126).
+    expect(live(el)).toBe('');
+    await afterClose(fixture);
+    expect(document.querySelector('[data-testid="request-decision-dialog"]')).toBeNull();
+    const outcome = el.querySelector('[data-testid="move-request-outcome"]');
+    expect(text(outcome)).toBe('Moved. Reason: Beta is gone.');
+    expect(document.activeElement).toBe(outcome);
     expect(live(el)).toBe('Summit for Beta moved. The vendors have been told.');
   });
 
   it('"Move it" prefills the name renamed for the new product and says why', async () => {
     const { fixture, el } = await setup([row()]);
-    action(el, 'move').click();
-    await render(fixture);
-    const input = el.querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!;
+    await open(fixture, el, 'move');
+    const input = dialog().querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!;
     expect(input.value).toBe('Summit for Gamma');
-    expect(text(el.querySelector(`label[for="${input.id}"]`))).toBe('Integration name');
-    expect(text(el.querySelector('[data-testid="move-request-name-hint"]'))).toBe(
+    expect(text(dialog().querySelector(`label[for="${input.id}"]`))).toBe('Integration name');
+    expect(text(dialog().querySelector('[data-testid="move-request-name-hint"]'))).toBe(
       'The name mentioned Beta, so it now names Gamma. Edit it if you need to.',
     );
   });
 
   it('"Move it" sends no name when it is left as the current one, and a typed one trimmed', async () => {
     const { fixture, el, api } = await setup([row({ integration_name: 'Summit bridge' })]);
-    action(el, 'move').click();
-    await render(fixture);
-    const input = el.querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!;
+    await open(fixture, el, 'move');
+    const input = dialog().querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!;
     expect(input.value).toBe('Summit bridge');
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
       'Beta is gone.',
     );
-    await submit(fixture, el);
+    await submit(fixture);
     expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
       action: 'move',
       reason: 'Beta is gone.',
@@ -204,65 +233,71 @@ describe('MoveRequestQueue', () => {
 
   it('"Move it" refuses to clear the name', async () => {
     const { fixture, el, api } = await setup([row()]);
-    action(el, 'move').click();
-    await render(fixture);
+    await open(fixture, el, 'move');
     await type(
       fixture,
-      el.querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!,
+      dialog().querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!,
       '  ',
     );
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
       'Beta is gone.',
     );
-    await submit(fixture, el);
+    await submit(fixture);
     expect(api.decideMoveRequest).not.toHaveBeenCalled();
-    expect(text(el.querySelector('[role="alert"]'))).toBe(
+    expect(text(dialog().querySelector('[role="alert"]'))).toBe(
       "Enter a name. An integration's name cannot be left empty.",
     );
   });
 
   it('"Move it" shows a locked name read-only and never sends it', async () => {
     const { fixture, el, api } = await setup([row({ name_locked: true })]);
-    action(el, 'move').click();
-    await render(fixture);
-    expect(el.querySelector('[data-testid="move-request-name"]')).toBeNull();
-    const locked = text(el.querySelector('[data-testid="move-request-name-locked"]'));
+    await open(fixture, el, 'move');
+    expect(dialog().querySelector('[data-testid="move-request-name"]')).toBeNull();
+    const locked = text(dialog().querySelector('[data-testid="move-request-name-locked"]'));
     expect(locked).toContain('Summit for Beta');
     expect(locked).toContain('locked this name with a field correction');
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
       'Beta is gone.',
     );
-    await submit(fixture, el);
+    await submit(fixture);
     expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
       action: 'move',
       reason: 'Beta is gone.',
     });
   });
 
+  it('Cancel closes the dialog and returns focus to its opener, sending nothing', async () => {
+    const { fixture, el, api } = await setup([row()]);
+    const d = await open(fixture, el, 'move');
+    [...d.querySelectorAll('button')].find((b) => text(b) === 'Cancel')!.click();
+    await afterClose(fixture);
+    expect(document.querySelector('[data-testid="request-decision-dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(action(el, 'move'));
+    expect(api.decideMoveRequest).not.toHaveBeenCalled();
+  });
+
   it('"Decline" offers no name field', async () => {
     const { fixture, el } = await setup([row()]);
-    action(el, 'decline').click();
-    await render(fixture);
-    expect(el.querySelector('[data-testid="move-request-name"]')).toBeNull();
+    await open(fixture, el, 'decline');
+    expect(dialog().querySelector('[data-testid="move-request-name"]')).toBeNull();
   });
 
   it('"Decline" needs a reason and leaves out a blank note', async () => {
     const decide = vi.fn(async () => row({ status: 'declined', decision_reason: 'Not yet.' }));
     const { fixture, el, api } = await setup([row()], decide);
-    action(el, 'decline').click();
-    await render(fixture);
-    await submit(fixture, el);
+    await open(fixture, el, 'decline');
+    await submit(fixture);
     expect(api.decideMoveRequest).not.toHaveBeenCalled();
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[aria-required="true"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[aria-required="true"]')!,
       'Not yet.',
     );
-    await submit(fixture, el);
+    await submit(fixture);
     expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
       action: 'decline',
       reason: 'Not yet.',
@@ -283,17 +318,21 @@ describe('MoveRequestQueue', () => {
       throw apiError(409, 'INTEGRATION_MOVE_REQUEST_STALE', { stale_reason: 'row_gone' });
     });
     const { fixture, el, decrement } = await setup([row()], decide);
-    action(el, 'move').click();
-    await render(fixture);
+    await open(fixture, el, 'move');
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
       'Beta is gone.',
     );
-    await submit(fixture, el);
+    await submit(fixture);
     expect(decrement).not.toHaveBeenCalled();
-    expect(text(el.querySelector('[role="alert"]'))).toContain('no longer on record');
+    // The dialog stays open with the refusal, and the row behind it says why.
+    await afterClose(fixture);
+    const alert = dialog().querySelector('[role="alert"]');
+    expect(text(alert)).toContain('no longer on record');
+    expect(document.activeElement).toBe(alert);
     expect(el.querySelector('[data-testid="move-request-stale"]')).not.toBeNull();
+    expect(action(el, 'move').disabled).toBe(true);
   });
 
   it('names the review app when promote still writes the row', async () => {
@@ -301,15 +340,14 @@ describe('MoveRequestQueue', () => {
       throw apiError(409, 'INTEGRATION_MOVE_PROMOTE_WRITABLE');
     });
     const { fixture, el } = await setup([row()], decide);
-    action(el, 'move').click();
-    await render(fixture);
+    await open(fixture, el, 'move');
     await type(
       fixture,
-      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      dialog().querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
       'Beta is gone.',
     );
-    await submit(fixture, el);
-    expect(text(el.querySelector('[role="alert"]'))).toContain('review app');
+    await submit(fixture);
+    expect(text(dialog().querySelector('[role="alert"]'))).toContain('review app');
   });
 
   it('reloads on "Already decided" without touching the badge', async () => {
@@ -317,11 +355,16 @@ describe('MoveRequestQueue', () => {
       throw apiError(409, 'INTEGRATION_MOVE_REQUEST_NOT_OPEN');
     });
     const { fixture, el, api, decrement } = await setup([row()], decide);
-    action(el, 'decline').click();
-    await render(fixture);
-    await type(fixture, el.querySelector<HTMLTextAreaElement>('[aria-required="true"]')!, 'No.');
-    await submit(fixture, el);
+    await open(fixture, el, 'decline');
+    await type(
+      fixture,
+      dialog().querySelector<HTMLTextAreaElement>('[aria-required="true"]')!,
+      'No.',
+    );
+    await submit(fixture);
     expect(decrement).not.toHaveBeenCalled();
+    await afterClose(fixture);
+    expect(document.querySelector('[data-testid="request-decision-dialog"]')).toBeNull();
     expect(api.listMoveRequests).toHaveBeenCalledTimes(2);
     expect(live(el)).toBe('Already decided. The list has been reloaded.');
   });

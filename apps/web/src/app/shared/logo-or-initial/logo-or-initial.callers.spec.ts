@@ -61,8 +61,8 @@ const GROUP_PARENTS: Record<string, number> = {
 };
 
 const CALLERS: Record<string, Partial<Record<Kind, number>>> = {
-  // AECI-2507: a saved row on /account/stack. The stack read carries no claim status, so
-  // the row passes `[src]="null"` and always shows the initial tile: it fails closed.
+  // AECI-2507, AECI-2510: a saved row on /account/stack. The stack read withholds an
+  // unclaimed or unlisted product's logo, so the row is a server-filtered link.
   'account/stack/stack-item-row.ts': { link: 1 },
   'admin/requests/product-request-queue.ts': { admin: 1 },
   'admin/vendors/vendor-detail.html': { admin: 1 },

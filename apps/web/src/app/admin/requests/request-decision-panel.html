@@ -1,0 +1,81 @@
+<!-- AECI-2483: the body of a /admin/requests decision dialog. The dialog's title and
+     description name the decision and say what it does. -->
+@let base = idBase(); @let opt = option();
+<form
+  method="dialog"
+  novalidate
+  class="grid gap-4"
+  (submit)="submit($event)"
+  (keydown.escape)="onEscape($event)"
+  [attr.aria-busy]="busy() ? 'true' : null"
+  [attr.data-decision-panel]="opt.key"
+  data-testid="request-decision-panel"
+>
+  <ng-content />
+
+  @if (opt.kind === 'decline') {
+  <div class="grid gap-2">
+    <label
+      [for]="base + '-reason'"
+      [class]="labelClass"
+      i18n="@@admin.requests.decision.reasonLabel"
+      >Reason</label
+    >
+    <textarea
+      [id]="base + '-reason'"
+      rows="3"
+      [attr.maxlength]="reasonMaxLength()"
+      [value]="reason()"
+      (input)="onReason($event)"
+      aria-required="true"
+      [attr.aria-invalid]="reasonError() ? 'true' : null"
+      [attr.aria-describedby]="reasonDescribedBy()"
+      [class]="inputClass"
+      class="min-h-24 resize-y py-3"
+    ></textarea>
+    <p [id]="base + '-reason-hint'" [class]="hintClass">{{ reasonHint() }}</p>
+  </div>
+  } @else if (opt.note; as note) {
+  <!-- AECI-1948: an optional note on an accept, sent with the outcome. -->
+  <div class="grid gap-2">
+    <label [for]="base + '-reason'" [class]="labelClass">{{ note.label }}</label>
+    <textarea
+      [id]="base + '-reason'"
+      rows="3"
+      [attr.maxlength]="reasonMaxLength()"
+      [value]="reason()"
+      (input)="onReason($event)"
+      [attr.aria-required]="note.required ? 'true' : null"
+      [attr.aria-invalid]="note.required && reasonError() ? 'true' : null"
+      [attr.aria-describedby]="reasonDescribedBy()"
+      [class]="inputClass"
+      class="min-h-24 resize-y py-3"
+      data-testid="request-decision-note"
+    ></textarea>
+    <p [id]="base + '-reason-hint'" [class]="hintClass">{{ note.hint }}</p>
+  </div>
+  } @if (message(); as text) {
+  <p [id]="base + '-error'" tabindex="-1" role="alert" [class]="failedClass">{{ text }}</p>
+  }
+  <div class="mt-2 flex flex-wrap items-center gap-3">
+    <button
+      aecButton
+      [variant]="opt.kind === 'decline' ? 'danger' : 'primary'"
+      compact
+      type="submit"
+      [disabled]="busy()"
+      data-testid="request-decision-confirm"
+    >
+      {{ busy() ? opt.busyLabel : opt.confirmLabel }}
+    </button>
+    <button
+      aecButton
+      variant="ghost"
+      (click)="cancel()"
+      [disabled]="busy()"
+      i18n="@@admin.productRequests.cancel"
+    >
+      Cancel
+    </button>
+  </div>
+</form>

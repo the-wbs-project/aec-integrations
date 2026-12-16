@@ -1,6 +1,6 @@
 # Classification-day ledger backfill (AECI-940)
 
-Fills `page_view_classification_days` for days classified before migration 0157. Since 0157,
+Fills `page_view_classification_days` for days classified before migration 0160. Since 0160,
 the traffic classification writer (`classifyDay` in
 `apps/api/src/lib/traffic-classification-writer.ts`) stores one ledger row per day and
 classifier version, in the same batch as the classification rows. This script writes the same

@@ -1097,29 +1097,50 @@
     {
       "idx": 156,
       "version": "6",
-      "when": 1797324581637,
-      "tag": "0156_page_views_bot_purpose",
+      "when": 1797344396220,
+      "tag": "0156_drop_review_app_curation_columns",
       "breakpoints": true
     },
     {
       "idx": 157,
       "version": "6",
-      "when": 1797326635416,
-      "tag": "0157_classification_day_ledger",
+      "when": 1797344398392,
+      "tag": "0157_drop_verified_work_email",
       "breakpoints": true
     },
     {
       "idx": 158,
       "version": "6",
-      "when": 1797345010006,
-      "tag": "0158_search_console_tables",
+      "when": 1797344400616,
+      "tag": "0158_drop_crunchbase_url",
       "breakpoints": true
     },
     {
       "idx": 159,
       "version": "6",
-      "when": 1797353335485,
-      "tag": "0159_search_console_window_pulls",
+      "when": 1797391336231,
+      "tag": "0159_page_views_bot_purpose",
+      "breakpoints": true
+    },
+    {
+      "idx": 160,
+      "version": "6",
+      "when": 1797391339060,
+      "tag": "0160_classification_day_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "6",
+      "when": 1797391341815,
+      "tag": "0161_search_console_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "6",
+      "when": 1797391344753,
+      "tag": "0162_search_console_window_pulls",
       "breakpoints": true
     }
   ]

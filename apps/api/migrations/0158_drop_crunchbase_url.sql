@@ -1,0 +1,16 @@
+-- AECI-2516, phase two of AECI-2513: drop `vendors.crunchbase_url`, which `0155`
+-- stopped declaring. Written by hand into a `drizzle-kit generate --custom` file. `0155`
+-- already moved the snapshot, so drizzle-kit has nothing left to generate here.
+--
+-- Safe to apply only once the `0155` Worker is live on the tier. That Worker no longer
+-- names the column in any SELECT or INSERT (`docs/migrations.md` §3.2). Production SHA
+-- `0a9cfd4e`, deployed 2026-12-13, contains it, and demo runs the same build.
+--
+-- A plain DROP COLUMN, NOT a recreate. The column has no index, FK, CHECK or UNIQUE, so
+-- SQLite rewrites each row in place and runs no DROP TABLE. No ON DELETE action fires
+-- on any child of `vendors` (`docs/migrations.md` §3.3a).
+--
+-- Data: production held 229 non-null values. Nothing reads them, and Crunchbase is not
+-- a source AECi cites, so no backup is kept. Chris approved the drop on AECI-2516 on
+-- 2026-12-10 (§3.3). `src/test/migration-0158.spec.ts` is the tripwire.
+ALTER TABLE `vendors` DROP COLUMN `crunchbase_url`;

@@ -248,7 +248,7 @@ export const PRODUCT_FK_HANDLING: Readonly<Record<string, FkOutcome>> = {
   // script may read list rows, even to count them (§4.2). Item rows carry no audit
   // contents, so there is nothing to tombstone.
   'stack_items.product_id': 'fk-action',
-  // AECI-936 (0158): search-console per-URL rows. ON DELETE SET NULL detaches the
+  // AECI-936 (0161): search-console per-URL rows. ON DELETE SET NULL detaches the
   // product and keeps the row and its URL: the tables are the only copy of what the
   // engines reported, and the engines do not give history back. Never deleted, never
   // tombstoned (derived, ADR 0022).

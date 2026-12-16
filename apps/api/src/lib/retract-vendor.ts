@@ -187,7 +187,7 @@ export const VENDOR_FK_HANDLING: Readonly<Record<string, VendorFkOutcome>> = {
   // AECI-2192 (0135): an objection the vendor filed to a removal is NULLed by SET NULL
   // and survives, with its `vendor_name` snapshot.
   'sync_service_veto_objections.vendor_id': 'fk-action',
-  // AECI-936 (0158): search-console per-URL rows for a vendor page. ON DELETE SET NULL
+  // AECI-936 (0161): search-console per-URL rows for a vendor page. ON DELETE SET NULL
   // detaches the vendor and keeps the row and its URL, the only copy of the data.
   'search_console_daily.vendor_id': 'fk-action',
   'search_console_url_status.vendor_id': 'fk-action',

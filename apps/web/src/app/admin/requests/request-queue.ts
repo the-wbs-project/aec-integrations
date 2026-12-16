@@ -1,13 +1,14 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
+import { DOCUMENT } from '@angular/common';
 import {
   Component,
-  ElementRef,
   Injector,
   afterNextRender,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -28,6 +29,12 @@ import {
   CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { AdminDisclosureButton } from '../console/disclosure-button';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import {
@@ -41,6 +48,7 @@ import {
   type RequestDecisionChoice,
   type RequestDecisionOption,
 } from './request-decision';
+import { RequestDecisionPanel } from './request-decision-panel';
 import { RequestStatusTabs, type RequestTab } from './request-status-tabs';
 
 /** One request covers a launch-scale moderation backlog. The API caps `perPage`
@@ -80,9 +88,11 @@ type Decision = 'resolve' | 'reject';
  * ── ONE DECISION PATTERN (AECI-1950) ─────────────────────────────────────────
  * Chris's ruling of 2026-12-03 (option A, `ADMIN_PANEL_SPEC.md` §5.17a): the three
  * sections decide alike, through `RequestDecision`. Resolve and Reject each open the
- * inline confirm panel; nothing acts on one click. Reject needs a reason. The API
- * still accepts a reject without one (`ModerateRequestSchema`), so the panel is what
- * enforces it. A decided row stays in the list with its chip and outcome line. A
+ * section's confirm dialog (AECI-2483, one `aec-admin-form-dialog` outside the rows);
+ * nothing acts on one click. Reject needs a reason. The API still accepts a reject
+ * without one (`ModerateRequestSchema`), so the panel is what enforces it. The dialog
+ * closes on success, and only then does the row change and the region announce. A
+ * decided row stays in the list with its chip and outcome line. A
  * committed decision on an `open` row decrements `AdminSummaryStore`, so the nav badge
  * ticks down without a round-trip.
  *
@@ -132,7 +142,9 @@ type Decision = 'resolve' | 'reject';
 @Component({
   selector: 'aec-request-queue',
   imports: [
+    AdminDialogBody,
     AdminDisclosureButton,
+    AdminFormDialog,
     AecButton,
     Chip,
     DatePipe,
@@ -141,6 +153,7 @@ type Decision = 'resolve' | 'reject';
     NewTabIcon,
     ProductRequestQueue,
     RequestDecision,
+    RequestDecisionPanel,
     RequestStatusTabs,
     RouterLink,
   ],
@@ -149,8 +162,10 @@ type Decision = 'resolve' | 'reject';
 export class RequestQueue {
   private readonly api = inject(AdminRequestsApi);
   private readonly summaryStore = inject(AdminSummaryStore);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
 
   // AECI-2111: the console recipe and the queues' shared detail-row classes.
   protected readonly t = CONSOLE_TABLE;
@@ -183,13 +198,25 @@ export class RequestQueue {
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
 
-  /** Id of the request whose panel is open. One at a time. */
-  protected readonly openId = signal<string | null>(null);
+  /** The request and decision the dialog shows. Kept until `(closed)`, so the dialog's
+   *  content does not vanish while it closes. */
+  protected readonly dialogId = signal<string | null>(null);
+  protected readonly dialogKey = signal<string | null>(null);
+  protected readonly dialogRow = computed(
+    () => this.requests().find((r) => r.id === this.dialogId()) ?? null,
+  );
+  protected readonly dialogOption = computed(
+    () =>
+      this.decisionOptions()
+        .get(this.dialogId() ?? '')
+        ?.find((o) => o.key === this.dialogKey()) ?? null,
+  );
   /** Id of the request whose decision is in flight. */
   protected readonly pendingId = signal<string | null>(null);
-  /** Id of the request whose last decision failed, and the refusal. */
-  protected readonly errorId = signal<string | null>(null);
+  /** The dialog's refusal. */
   protected readonly formError = signal<string | null>(null);
+  /** The decided row, applied once the dialog has closed. */
+  private decidedOnClose: AdminVendorRequest | null = null;
   /** Polite live-region message: the outcome of each decision. */
   protected readonly liveMessage = signal('');
 
@@ -240,29 +267,39 @@ export class RequestQueue {
   protected setTab(tab: RequestTab): void {
     if (this.tab() === tab) return;
     this.tab.set(tab);
-    this.onClosed();
+    this.formError.set(null);
     void this.load();
   }
 
-  /** A panel opened: it closes any other, and an earlier refusal no longer applies. */
-  protected onOpened(id: string): void {
-    this.openId.set(id);
-    this.clearError();
-  }
-
-  protected onClosed(): void {
-    this.openId.set(null);
-    this.clearError();
-  }
-
-  private clearError(): void {
-    this.errorId.set(null);
+  /** A row's decision: open the dialog. Runs in the opener's click, never an effect. */
+  protected openDecision(id: string, key: string): void {
+    this.dialogId.set(id);
+    this.dialogKey.set(key);
     this.formError.set(null);
+    this.decidedOnClose = null;
+    this.dialog().open();
   }
 
-  /** The row's refusal, for its panel. */
-  protected errorFor(id: string): string | null {
-    return this.errorId() === id ? this.formError() : null;
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). A decided row
+   * changes now, the region announces, and focus goes to the row's outcome line. After
+   * a lost race the list reloads first. Cancel leaves focus on the opener.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const id = this.dialogId();
+    const key = this.dialogKey();
+    const decided = this.decidedOnClose;
+    this.decidedOnClose = null;
+    this.dialogId.set(null);
+    this.dialogKey.set(null);
+    this.formError.set(null);
+    if (decided) {
+      this.requests.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
+    }
+    if (result.message) this.liveMessage.set(result.message);
+    if (result.reload) await this.load();
+    if (!id) return;
+    this.refocus([`request-${id}-outcome`, `request-${id}-${key}`, 'admin-requests-heading']);
   }
 
   /** Only open / in-review rows can be moderated; terminal rows are read-only. */
@@ -369,10 +406,11 @@ export class RequestQueue {
 
   // ── Decisions ──────────────────────────────────────────────────────────────
 
-  /** Resolve or reject through the confirm panel. Success keeps the row with its
-   *  outcome, decrements the badge for an `open` row and announces. A 422 or 404 means
-   *  another admin decided it first: reload without decrementing, since that admin's
-   *  own decision already did. Anything else is a retryable failure in the panel. */
+  /** Resolve or reject through the confirm dialog. Success closes it, keeps the row
+   *  with its outcome, decrements the badge for an `open` row and announces. A 422 or
+   *  404 means another admin decided it first: close, reload without decrementing,
+   *  since that admin's own decision already did. Anything else is a retryable failure
+   *  in the dialog. */
   protected async decide(r: AdminVendorRequest, choice: RequestDecisionChoice): Promise<void> {
     if (this.pendingId()) return;
     const kind = choice.key as Decision;
@@ -381,7 +419,7 @@ export class RequestQueue {
     // counted, and decrementing on one would walk the badge below the real backlog
     // until the next full visit to /admin.
     const wasOpen = r.status === 'open';
-    this.clearError();
+    this.formError.set(null);
     this.pendingId.set(r.id);
     try {
       const decided = await this.api.moderate(
@@ -390,30 +428,28 @@ export class RequestQueue {
           ? { action: 'reject', reason: choice.reason }
           : { action: 'resolve', ...(choice.reason ? { reason: choice.reason } : {}) },
       );
-      this.openId.set(null);
-      this.settle(decided);
       if (wasOpen) this.summaryStore.decrement('requests');
-      this.liveMessage.set(
+      this.decidedOnClose = decided;
+      this.pendingId.set(null);
+      this.dialog().finish(
         kind === 'reject'
           ? $localize`:@@admin.requests.announce.rejected:Request rejected.`
           : $localize`:@@admin.requests.announce.resolved:Request resolved.`,
       );
     } catch (err) {
+      this.pendingId.set(null);
       if (err instanceof HttpErrorResponse && (err.status === 422 || err.status === 404)) {
-        this.openId.set(null);
-        this.liveMessage.set(
+        this.dialog().finish(
           $localize`:@@admin.requests.announce.alreadyDecided:Already decided. The list has been reloaded.`,
+          { reload: true },
         );
-        void this.load();
       } else {
-        this.errorId.set(r.id);
         this.formError.set(
           $localize`:@@admin.requests.action.failed:Something went wrong. Please try again.`,
         );
+        // The disabled confirm drops focus: move it to the refusal (AECI-1994).
         this.focusAfterRender(`request-${r.id}-error`);
       }
-    } finally {
-      this.pendingId.set(null);
     }
   }
 
@@ -445,20 +481,11 @@ export class RequestQueue {
     ];
   }
 
-  /** The decided row stays in the list (AECI-1950). Its chip and outcome line change in
-   *  place, and focus moves to the outcome line, because the panel it was in is gone. */
-  private settle(decided: AdminVendorRequest): void {
-    this.requests.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
-    this.focusAfterRender(`request-${decided.id}-outcome`);
-  }
-
-  /** Focus an element of this queue once the next render lands. */
+  /** Focus an element once the next render lands. The dialog renders in the CDK
+   *  overlay on `document.body`, outside this component. */
   private focusAfterRender(elementId: string): void {
     afterNextRender(
-      {
-        write: () =>
-          this.host.nativeElement.querySelector<HTMLElement>(`[id="${elementId}"]`)?.focus(),
-      },
+      { write: () => this.document.getElementById(elementId)?.focus() },
       { injector: this.injector },
     );
   }
