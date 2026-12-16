@@ -415,6 +415,17 @@ export async function seatLossOutcome(
         ne(profiles.id, excludeUserId),
       ),
     );
+  return seatLossOutcomeOf(remaining);
+}
+
+/**
+ * The decision of {@link seatLossOutcome}, from the seats that remain. Exported for the
+ * restore replay (`scripts/account-erase.ts`, AECI-2463), which reads the seats over
+ * `wrangler` and must decide exactly as the app does.
+ */
+export function seatLossOutcomeOf(
+  remaining: readonly { bannedAt: string | null }[],
+): SeatLossOutcome {
   if (remaining.length === 0) return 'vacant';
   return remaining.some((r) => r.bannedAt === null) ? 'none' : 'lapse';
 }

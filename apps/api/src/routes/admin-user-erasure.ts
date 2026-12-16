@@ -73,6 +73,26 @@ const ERASURE_TARGET_CHANGED_TOKEN = 'account-erasure-target-changed';
 /** The `reviewer_ban` workflow state an erasure closes the ban in. */
 export const BAN_ERASED_STATE = 'erased';
 
+/**
+ * Closes a banned account's `reviewer_ban` instance as `erased`, with its transition.
+ * Shared with the restore replay (`scripts/account-erase.ts`, AECI-2463), which
+ * replays an operator erasure the same way.
+ */
+export function closeBanStatements(
+  db: Db,
+  workflowId: string,
+  transition: WorkflowTransitionEntry,
+  now: string,
+): BatchStmt[] {
+  return [
+    db
+      .update(workflowInstances)
+      .set({ currentState: BAN_ERASED_STATE, completedAt: now, finalOutcome: 'completed' })
+      .where(eq(workflowInstances.id, workflowId)),
+    workflowTransitionInsert(db, transition),
+  ];
+}
+
 type Outcome =
   | 'ok'
   | 'not_found'
@@ -276,17 +296,7 @@ export function createAdminEraseUserHandler(
       leadStmts: (tx) => [targetGuard(tx, id)],
       tailStmts: (tx) =>
         banWorkflow && banTransition
-          ? [
-              tx
-                .update(workflowInstances)
-                .set({
-                  currentState: BAN_ERASED_STATE,
-                  completedAt: now,
-                  finalOutcome: 'completed',
-                })
-                .where(eq(workflowInstances.id, banWorkflow.id)),
-              workflowTransitionInsert(tx, banTransition),
-            ]
+          ? closeBanStatements(tx, banWorkflow.id, banTransition, now)
           : [],
       tailTransitions: banTransition ? [banTransition] : [],
       onBatchError: async (error) => {
