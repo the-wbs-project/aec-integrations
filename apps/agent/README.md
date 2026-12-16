@@ -571,7 +571,7 @@ It reads two more things from the same stream: the `catalogRecords` data part an
 
 **Answers are rendered from Markdown** (AECI-2556): tables, bold, italic, lists, headings, inline code, fenced code and links. `public/chat-render.js` escapes the model's text first, then writes its own tags, so no markup the model writes survives. Only `http` and `https` links become links, and they open in a new tab with `rel="noopener noreferrer"`. `src/lib/chat-render.spec.ts` runs it under Node.
 
-**Thinking and the lookup log are collapsed** behind one "Show thinking and N lookups" toggle per answer. The records list stays visible.
+**Thinking and the lookup log are collapsed** behind one "Show thinking and N lookups" toggle per answer. The records list is collapsed too, behind its own "Show the records" toggle. The page total for every column sits in the composer, which stays on screen.
 
 **Each answer shows its cost** in dollars, with the answer's input, output, cache-read and cache-write tokens, the gate's cost and the accuracy check's cost. Each column shows a running total. A refused message adds its gate cost. See "Usage records" for where each figure comes from.
 

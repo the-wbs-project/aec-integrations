@@ -40,7 +40,8 @@
 
       Answers are rendered from Markdown by `public/chat-render.js`, which
       escapes the model's text before it writes any tag. Thinking and the
-      lookup log sit in a collapsed `<details>` per answer.
+      lookup log sit in a collapsed `<details>` per answer, and so do the records the
+      lookups returned. The running total for the whole page sits in the composer.
 
       The Opus switch (AECI-2557) adds a second column. Each column is its own
       conversation, created with `initialData.model` (`sonnet` or `opus`) and
@@ -352,6 +353,16 @@
       .records .kind {
         color: var(--muted);
       }
+      .records summary {
+        cursor: pointer;
+        color: var(--muted);
+      }
+      .grand-total {
+        margin: 0 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
       .label-off {
         display: inline-block;
         margin-top: 8px;
@@ -389,6 +400,11 @@
         border-radius: 6px;
         background: var(--panel);
         padding: 12px;
+        /* Stays in view, so the running total is always on screen. */
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.06);
       }
       .composer .row {
         margin-top: 8px;
@@ -470,6 +486,7 @@
       <div id="columns" class="columns"></div>
 
       <form class="composer" id="composer">
+        <p class="grand-total" id="grand-total" role="status">Total so far $0.0000</p>
         <label for="prompt">Message</label>
         <textarea
           id="prompt"
@@ -509,6 +526,7 @@
         var newEl = document.getElementById('new-conversation');
         var idEl = document.getElementById('conversation-id');
         var columnsEl = document.getElementById('columns');
+        var grandTotalEl = document.getElementById('grand-total');
         var mainEl = document.querySelector('main');
         var formEl = document.getElementById('composer');
         var promptEl = document.getElementById('prompt');
@@ -710,20 +728,22 @@
 
         // The records the lookups returned, rebuilt on every write. Flue keeps
         // one `catalogRecords` part per answer and each write carries the whole
-        // list so far, so the latest write replaces the box. Always visible.
+        // list so far, so the latest write replaces the box. Collapsed until
+        // opened; a rewrite keeps the reader's open or closed choice.
         function renderRecords(turn, data) {
           var box = turn.querySelector(':scope > .records');
           if (!box) {
-            box = document.createElement('div');
+            box = document.createElement('details');
             box.className = 'records';
             place(turn, box);
           }
+          var wasOpen = box.open;
           box.textContent = '';
+          box.open = wasOpen;
           var records = data && Array.isArray(data.records) ? data.records : [];
-          var head = document.createElement('div');
-          head.className = 'kind';
+          var head = document.createElement('summary');
           head.textContent = records.length
-            ? 'Records the lookups returned (' + records.length + ')'
+            ? 'Show the records the lookups returned (' + records.length + ')'
             : 'The lookups returned no records.';
           box.appendChild(head);
           if (!records.length) return;
@@ -860,6 +880,27 @@
             ', cache write ' +
             R.formatCount(t.cacheWrite) +
             '.';
+          renderGrandTotal();
+        }
+
+        // The running total for every column on the page, next to the composer.
+        function renderGrandTotal() {
+          var all = [];
+          var perColumn = [];
+          state.columns.forEach(function (c) {
+            var costs = c.costs.map(function (e) {
+              return e.cost;
+            });
+            all = all.concat(costs);
+            var sum = R.addCosts(costs);
+            perColumn.push(c.label + ' ' + R.formatUsd(sum.totalUsd));
+          });
+          var total = R.addCosts(all);
+          grandTotalEl.textContent =
+            'Total so far ' +
+            R.formatUsd(total.totalUsd) +
+            (total.known ? '' : ' (some costs still arriving)') +
+            (perColumn.length > 1 ? ': ' + perColumn.join(', ') : '');
         }
 
         // The guard's `X-Chat-Gate-Usage` header (`src/lib/chat-guard.ts`).
