@@ -265,6 +265,7 @@ export async function runExpensiveStatusItems(
     reviewMirror: createReviewMirrorDriftDeps(env),
     browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
     searchConsolePullEnabled: searchConsolePullEnabled(env),
+    outboundClicksEnabled: Boolean(env.OUTBOUND_CLICKS_INGEST_TOKEN),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
 

@@ -64,6 +64,8 @@ const PARAMS_BY_CODE: Partial<Record<AdminNoteCode, AdminNote['params']>> = {
   pair_attribution_starts_at: { since: '2026-10-09' },
   partial_failure: { section: 'crawls' },
   window_partly_measured: { measured_from: '2026-11-20', measured_days: 25, days: 30 },
+  outbound_clicks_partial: { days_collected: 12, days: 30, since: '2026-12-03' },
+  outbound_clicks_truncated: { days: 2 },
 };
 
 const ALL_CODES: ReadonlyArray<{ code: AdminNoteCode; params?: AdminNote['params'] }> =

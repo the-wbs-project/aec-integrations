@@ -16,9 +16,10 @@
  *    with no docs link: on an `integrations` row, neither the row's `docs_url` nor a
  *    per-side `docs` link for the vendor's endpoint (`integration_vendor_links`); on an
  *    evidenced pair, no `docs_url`. It fires on at least
- *    `SUGGEST_MIN_MECHANISM_CLICKS` delivered clicks once clicks are collected. Until
- *    then the pair's counted views stand in, at `SUGGEST_MIN_MECHANISM_VIEWS` (PENDING
- *    RULING 2026-12-15).
+ *    `SUGGEST_MIN_MECHANISM_CLICKS` delivered clicks on the days the click export stored
+ *    (§3.8). On the window's days it has not stored, the pair's counted views stand in,
+ *    at `SUGGEST_MIN_MECHANISM_VIEWS` (PENDING RULING 2026-12-15). With no stored day at
+ *    all, every view of the window stands in.
  * 3. **`empty_usefulness`: an empty rich field on a viewed product.** An owned product
  *    with at least `SUGGEST_MIN_PRODUCT_VIEWS` counted views of its own page and an
  *    empty "How teams use it" field (`products.usefulness` null, unreadable, or with no
@@ -82,8 +83,14 @@ export interface SuggestionInputs {
   pairViews: ReadonlyMap<string, { a: string; b: string; views: number }>;
   /** Counted views of each owned product's own page in the window; viewed only. */
   productViews: ReadonlyMap<string, number>;
-  /** Delivered clicks per pair key, or null while clicks are not collected. */
+  /** Delivered clicks per pair key over the stored days, or null while clicks are not collected. */
   pairClicks: ReadonlyMap<string, number> | null;
+  /**
+   * Counted views per pair key on the window days the click export has not stored: the
+   * stand-in for those days. Null while clicks are not collected, when every view of the
+   * window stands in (`pairViews`).
+   */
+  pairViewsWithoutClicks?: ReadonlyMap<string, number> | null;
 }
 
 /** A candidate with the figure it is ranked on, largest first within its kind. */
@@ -307,10 +314,15 @@ export async function suggestionCandidates(db: Db, inp: SuggestionInputs): Promi
   const flowsKeys = [...inp.pairViews.entries()]
     .filter(([, v]) => v.views >= SUGGEST_MIN_PAIR_VIEWS)
     .map(([k]) => k);
-  const docsKeys = [...inp.pairViews.keys()].filter((k) =>
+  // Clicks where the export stored the day; views stand in for the days it did not.
+  const standInViews = (k: string): number =>
     inp.pairClicks === null
-      ? (inp.pairViews.get(k)?.views ?? 0) >= SUGGEST_MIN_MECHANISM_VIEWS
-      : (inp.pairClicks.get(k) ?? 0) >= SUGGEST_MIN_MECHANISM_CLICKS,
+      ? (inp.pairViews.get(k)?.views ?? 0)
+      : (inp.pairViewsWithoutClicks?.get(k) ?? 0);
+  const docsKeys = [...inp.pairViews.keys()].filter(
+    (k) =>
+      (inp.pairClicks !== null && (inp.pairClicks.get(k) ?? 0) >= SUGGEST_MIN_MECHANISM_CLICKS) ||
+      standInViews(k) >= SUGGEST_MIN_MECHANISM_VIEWS,
   );
   const wanted = new Set([...flowsKeys, ...docsKeys]);
 

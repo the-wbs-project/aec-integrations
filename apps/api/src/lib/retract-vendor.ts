@@ -49,6 +49,8 @@
  *   integration_vendor_links      vendor_id                set null    allowed; NULLed by the FK action
  *   search_console_daily, _url_status, _query_windows
  *                                 vendor_id                set null    allowed; NULLed by the FK action
+ *   outbound_click_daily          vendor_id, owner_vendor_id
+ *                                                          set null    allowed; NULLed by the FK action
  *
  * Vendor replies (`review_responses`, AECI-1175, migration 0058) and the contests the
  * vendor filed are deleted EXPLICITLY, before the vendor row, and counted on the
@@ -192,6 +194,10 @@ export const VENDOR_FK_HANDLING: Readonly<Record<string, VendorFkOutcome>> = {
   'search_console_daily.vendor_id': 'fk-action',
   'search_console_url_status.vendor_id': 'fk-action',
   'search_console_query_windows.vendor_id': 'fk-action',
+  // AECI-940 (0163): outbound click totals for a vendor page, and for a link the vendor
+  // owned. SET NULL detaches the vendor and keeps the row and its raw keys.
+  'outbound_click_daily.vendor_id': 'fk-action',
+  'outbound_click_daily.owner_vendor_id': 'fk-action',
 };
 
 /**

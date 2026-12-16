@@ -414,7 +414,7 @@ never exempt.
 Exempt (derived, log-class, ledger and service-log writes):
 
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
-`notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classification_days` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
+`notification_sends` · `outbound_click_daily` · `outbound_click_pulls` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classification_days` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `search_console_daily` · `search_console_pulls` · `search_console_query_windows` · `search_console_url_status` · `search_console_window_pulls` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
@@ -887,3 +887,35 @@ narrowed leg (4) above. The conditions are what make it acceptable. AECI-936 bui
 
 The ruling changes no leg of the exemption. A re-pull deletes only what the engine still holds, as
 above. The re-run script and the gap read write nothing of their own.
+
+## Amendment 2026-12-16: the outbound click totals (AECI-940)
+
+Nothing above is reversed, and no new class is added. Two tables join the consolidated list:
+`outbound_click_daily` and its day ledger `outbound_click_pulls` (`DATABASE_SCHEMA.md` §9.25 and §9.26,
+migration `0163`).
+
+**The tables.** Daily totals of the consented PostHog event `external_link_clicked`, by source page,
+link owner, link origin and link purpose, and a ledger of which UTC days are stored. A GitHub Actions
+job asks PostHog and posts a day to `POST /api/internal/outbound-clicks/day` (`API_CONTRACTS.md`
+§6.12b). The writer is `apps/api/src/lib/outbound-clicks.ts`.
+
+**Why they are exempt.** They pass the four legs of the 2026-11-24 route, an operator-only reading of
+an external system. (1) They are not domain state. (2) Only the admin Insights tab reads them. (3)
+PostHog is the record. The export can rebuild any day, and the entity columns are derived from ids
+the event carries. (4) A post replaces its own day, as the search-console pulls do. The ledger is run
+bookkeeping like `job_runs`: its `rows = 0` is a fact about our run.
+
+**The prune.** Rows older than 730 days go in the first batch of each ingest write, ledger first. It
+is a retention delete, and the 2026-08-12 rule says a scheduled delete is never exempt. This one is
+not a cron, and it writes no `retention.pruned` row. That is a deliberate default, not a ruling. The
+rows are a copy of an external reading, the day replace already deletes in the same place, and a
+total must not outlive the events it counts. If Chris wants the prune on the 03:00 retention job, it
+moves there with its row.
+
+**What would end the exemption.** Leg (2). The vendor Performance page (AECI-2499, the handoff) would
+read these tables. That is not public, but it is not operator-only either, so the handoff re-runs this
+test before it ships. An operator edit through the app, or a delete outside a re-post and the prune,
+fails a leg and audits in the same `db.batch`.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md` EX-002
+names the writer. The consolidated list in the 2026-10-29 amendment carries them.

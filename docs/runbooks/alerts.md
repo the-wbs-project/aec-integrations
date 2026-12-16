@@ -91,6 +91,7 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 | A cron's heartbeat is missing or stale | The CI liveness sweep, every 3 h, fails red in GitHub Actions | [Cron runs missing or stuck in flight on `/admin/system`](#cron-runs-missing-or-stuck-in-flight-on-adminsystem) |
 | `[AECi] Scheduled job failed: search-console-pages` email | The Worker, the same day, on any run short of clean | [Search console pages partial or failed](#search-console-pages-partial-or-failed), then [Re-pull Search Console days or windows](#re-pull-search-console-days-or-windows) |
 | `search_console_pull_missed`, `search_console_stale` or `search_console_gaps` in the ERROR data-quality alert | The 04:00 UTC data-quality run | [Search console pull missed](#search-console-pull-missed), [Search console stale](#search-console-stale), [Search console gaps](#search-console-gaps) |
+| The outbound click export is red, its heartbeat is missing, or `outbound_clicks_stale` or `outbound_clicks_gaps` is listed in the data-quality email (AECI-940) | GitHub Actions run, the CI liveness sweep, and the daily data-quality alert | [Outbound click export failed or stale](#outbound-click-export-failed-or-stale) |
 | "Logpush job disabled" email | Cloudflare | [Logpush job disabled](#logpush-job-disabled) |
 | Promote strand audit fails red | GitHub Actions, daily | `docs/runbooks/catalog.md` "Promote strand audit is red" |
 | Stripe reconcile changed subscriptions email | The Worker, daily | `docs/runbooks/subscriptions.md` "Stripe reconcile changed subscriptions" |
@@ -2986,6 +2987,223 @@ cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SE
 9. A new cron trigger takes about 15 minutes to propagate after a deploy.
 
 To prove one acceptance, use `legal.md` "Prove an acceptance was not edited".
+
+## Outbound click export failed or stale
+
+Use this when the `outbound-clicks-export` run in GitHub Actions is red, the liveness sweep reports
+`outbound-clicks-export` MISSING or STALE, or the daily data-quality email lists `outbound_clicks_stale`
+or `outbound_clicks_gaps`. Both checks are `error`, so they page through the daily `data-quality-error`
+alert.
+
+What the job does: `.github/workflows/outbound-clicks-export.yml` runs at 02:20 UTC. It asks PostHog
+for daily totals of the `external_link_clicked` event, grouped inside PostHog, and posts each of the
+last 7 complete UTC days to `POST /api/internal/outbound-clicks/day`. The Worker replaces the day and
+writes its ledger row last (`DATABASE_SCHEMA.md` §9.25 and §9.26, `VENDOR_PERFORMANCE_SPEC.md` §3.8).
+The Performance report shows a click figure only for stored days. A day not stored reads as
+unavailable, never as zero, so a stopped export hides click figures day by day. It never shows a wrong
+number. Nothing is lost while the export is down, because PostHog keeps the events and a later run
+posts the days again.
+
+Three signals belong to this job:
+
+- **The run is red.** The script exits 1 when PostHog or our API failed, a day was not stored, or the
+  guard tripped. It exits 2 on a missing secret.
+- **The liveness sweep reports `outbound-clicks-export` MISSING or STALE.** Its heartbeat,
+  `aeci.outbound_clicks.ingest`, is emitted for every stored day. A 401 emits nothing, so a missing
+  token reads as MISSING. The sweep's message names the workflow, not a Cloudflare cron.
+- **`outbound_clicks_stale`** is the newest stored day more than 2 days before today (UTC). An empty
+  ledger does not raise it. On a fresh install the check returns only the note "No day stored yet", and the
+  liveness sweep's `activeFrom` covers a job that never ran. **`outbound_clicks_gaps`** is a day between the
+  oldest and the newest stored day with no ledger row. Both are skipped on a tier with no
+  `OUTBOUND_CLICKS_INGEST_TOKEN`, so only production raises them.
+
+Read the red run's log first. Then match it here.
+
+| What the log shows | Means | Do |
+|---|---|---|
+| `OUTBOUND_CLICKS_INGEST_TOKEN is empty` or `POSTHOG_OUTBOUND_CLICKS_API_KEY is empty` (exit 2) | A GitHub secret is not set | Set it. "Outbound click export: first-time setup" below has the steps |
+| `… was not stored (401)` | The Worker has no `OUTBOUND_CLICKS_INGEST_TOKEN`, or it differs from the GitHub secret `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION` | Set both from the same value. Only `promote-to-prod` pushes the Worker secret from the GitHub one, so setting or rotating the GitHub secret does nothing until the next promote. Push it the same day: re-run `promote-to-prod` on the current prod SHA, or run `wrangler secret put OUTBOUND_CLICKS_INGEST_TOKEN --env production` from `apps/api`. Then dispatch the workflow and confirm a green run |
+| `PostHog query returned HTTP 401` or `403` | The personal API key was revoked, expired, or has the wrong scope or project | Create a new key with the scope "query read" only, on the production project only, and replace the GitHub secret `POSTHOG_OUTBOUND_CLICKS_API_KEY`. No push to the Worker is needed |
+| `PostHog query returned HTTP 429` or a 5xx | PostHog is rate-limiting or down | Re-dispatch once, later. Do not loop it |
+| `PostHog holds N external_link_clicked events … and the filtered query kept none` | The guard tripped. A filter stopped matching: the `$virt_traffic_type` bot verdict, the internal-user filter or the host. Nothing was posted for that chunk | Do not widen the filters to make it green. Find what changed in PostHog (a renamed property, a changed bot verdict) and fix `clickTotalsQuery` in `apps/api/src/lib/outbound-clicks-export.ts`. Then re-dispatch for the days the run named |
+| `… was not stored (400)` | Our API refused the body. The `day` is outside the window or not a real date, a row is outside the schema, or the day holds more than 5,000 rows | Read the response text in the log. A `day` must be a real, complete UTC day on or after 2026-10-10. A schema error or a day over the row cap is a runner defect, because the runner cuts a day at 5,000 rows first: file it |
+| `… was not stored (413)` | The body is over 2,000,000 bytes. A day within the 5,000 row cap does not reach it | File it. This is the only 413 |
+| A `::warning::` that a day "was cut at the row cap" | The day was truncated. It was posted, and the run is green | See "A truncated day" below |
+| `… was not stored (500)` | A D1 error. PostHog Logs under `source:outbound-clicks-ingest` carries the trace id | Re-dispatch once. A repeat is a D1 problem: see "A scheduled job failed" |
+
+**A truncated day.** The job log prints a `::warning::` and the day's line ends `TRUNCATED`. The day was
+posted. The runner kept its 5,000 largest rows and counted the rest as unattributed. The Performance report
+adds the note "On N days of this period we kept only the largest click groups", and click figures on those
+days are a floor. The cause is almost always forged events: the PostHog project key is public, so anyone can
+send `external_link_clicked` with made-up ids. Check in PostHog for the truncated day. Count the events by
+`source_entity_id` and by `$host`, and look for thousands of distinct ids that are not in the catalog.
+A real busy day holds a few hundred rows, so a cut day is not traffic. Nothing needs re-running. A day
+stays truncated until the day is posted again and fits. Do not raise the cap to make the warning go away.
+If it repeats daily, file an issue for an upstream filter.
+
+**A high `unresolved` count.** The Worker drops a row whose source page or owner id is not in the catalog and
+adds its clicks to the ledger's `unresolved`. A few clicks after a product was retracted are normal. A count
+that is a large share of the day's `clicks` means forged or stale ids. Read it with the ledger query under
+"Confirming it is fixed", which lists `unresolved` and `truncated`. Nothing is stored for those rows, so
+there is nothing to clean up. A count that stays high for days is the same forged-event problem as a
+truncated day: look in PostHog.
+
+**A gap.** `outbound_clicks_gaps` names each day. The usual cause is a post that stopped between
+batches, or a day the runs missed while the export was down. Re-dispatch the workflow for just that
+day, with `from` and `to` set to it. A day older than 7 days is not re-pulled by the daily run, so a
+gap there stays until you do this.
+
+```bash
+gh workflow run outbound-clicks-export.yml -f from=2026-12-10 -f to=2026-12-10
+```
+
+Replace the two dates with the day the check named. Re-posting a day is safe: it replaces the day whole. Never post a day by hand with `curl` while the job
+runs. Two posts of one day at once can leave a mix of rows, and the workflow's concurrency group only
+protects workflow runs.
+
+**Stale after a long stop.** Dispatch with `from` set to the day after the newest stored day and `to`
+set to yesterday. The run posts them oldest first. One run holds up to 31 days to a PostHog query and
+all of them are fine in one dispatch.
+
+If the heartbeat is missing and there is no red run, the schedule did not fire. GitHub disables a
+scheduled workflow after 60 days without repository activity, and can delay or drop a scheduled run
+under load. List the recent runs to tell which.
+
+```bash
+gh run list --workflow outbound-clicks-export.yml --limit 5
+```
+
+Check the secrets exist by name. Neither store returns the value.
+
+```bash
+gh secret list
+```
+
+```bash
+pnpm --dir apps/api exec wrangler secret list --env production
+```
+
+**Confirming it is fixed.** A green run, then `outbound_click_pulls` holds a row for yesterday and for
+every day the check named. This read changes nothing.
+
+```bash
+pnpm --dir apps/api exec wrangler d1 execute aeci-app-production --env production --remote --command "select day, rows, clicks, unattributed, unresolved, truncated, source, pulled_at from outbound_click_pulls order by day desc limit 10"
+```
+
+The next 04:00 UTC data-quality run then lists neither check.
+
+## Outbound click export: first-time setup
+
+Do this once, before the first production run of `outbound-clicks-export`, and again to rotate either
+secret. It needs a PostHog admin, the GitHub repository settings and the Cloudflare deploy path. Until
+the token reaches the Worker, every post answers 401. An empty ledger does not raise
+`outbound_clicks_stale`, so nothing pages while you set up. The liveness entry does. Its `activeFrom` is
+2026-12-23T00:00:00Z. The ingest token must be on the production Worker, and the first dispatch must have
+stored a day, before that time. Otherwise the liveness sweep reports `outbound-clicks-export` MISSING. The
+steps need not happen in one sitting, but they must finish before that date. The Performance report shows
+no click figure until a day is stored.
+
+0. **Check the WAF and prove one day posts.** This is the "not checked yet" item of
+   `docs/waf-rate-limits.md` §6.2. The first production run must not be the first time the zone sees this
+   path and its JSON body. First run the corpus check of `docs/waf-rate-limits.md` §2a. It needs the
+   production slug list, built by two read-only queries described in
+   `scripts/ops/2026-09-waf-secret-file-block/README.md` §1. With `/tmp/aeci-slugs.txt` written, run it
+   from the repository root.
+
+```bash
+node scripts/ops/2026-09-waf-secret-file-block/check-corpus.mjs /tmp/aeci-slugs.txt
+```
+
+   It must end with `failures=0` and exit 0. Then, after steps 1 to 4 below, dispatch a one-day export for
+   yesterday and confirm it is not challenged or blocked. Step 5 is that dispatch. Do not start the backfill
+   until it is green.
+
+1. **Create the PostHog key.** In PostHog, open the production project (`aec-integrations`, 354071),
+   then personal API keys in your account settings. Create a key named `aeci-outbound-clicks-export`.
+   Give it the scope "query read" and nothing else. Limit it to the production project only. PostHog
+   shows the value once. The key never goes in a Worker or in the repository (ADR 0024).
+
+2. **Set the GitHub secret for the key.** The command prompts for the value.
+
+```bash
+gh secret set POSTHOG_OUTBOUND_CLICKS_API_KEY
+```
+
+3. **Generate the ingest token and set its GitHub secret.** This command generates a random value
+   and sends it straight to GitHub, so you never see it.
+
+```bash
+openssl rand -hex 32 | gh secret set OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION
+```
+
+4. **Push the token to the Worker.** Setting the GitHub secret does not reach the Worker by itself.
+   Run `promote-to-prod` on the current production SHA. It pushes `OUTBOUND_CLICKS_INGEST_TOKEN`
+   to `aeci-api-production`. This is the normal path.
+
+   If you cannot promote now, set the Worker secret by hand instead. You must hold the value for
+   that, so do not use the pipe in step 3. Print a value, copy it, set the GitHub secret from it,
+   then set the Worker secret from the same value. Each command below prompts for the value.
+
+```bash
+openssl rand -hex 32
+```
+
+```bash
+gh secret set OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION
+```
+
+```bash
+pnpm --dir apps/api exec wrangler secret put OUTBOUND_CLICKS_INGEST_TOKEN --env production
+```
+
+5. **Dispatch one day.** Set `from` and `to` to yesterday's date in UTC. The example is for a run on
+   2026-12-16. It must be green and store the day before you go on. A 401 means step 4 has not
+   reached the Worker. A challenge or a block page in the log means the zone rules need a look (step 0).
+
+```bash
+gh workflow run outbound-clicks-export.yml -f from=2026-12-15 -f to=2026-12-15
+```
+
+```bash
+gh run watch
+```
+
+6. **Run the backfill.** One dispatch covers the whole history, from 2026-10-10, the day clicks first
+   carried their owner (AECI-933), to yesterday. Set `to` to yesterday's date in UTC. The example is for
+   a run on 2026-12-16.
+
+```bash
+gh workflow run outbound-clicks-export.yml -f from=2026-10-10 -f to=2026-12-15
+```
+
+```bash
+gh run watch
+```
+
+   The run posts one day at a time, oldest first, and prints each day's totals. A `::warning::` that a
+   day was cut at the row cap means forged events. See "A truncated day" in "Outbound click export
+   failed or stale".
+
+7. **Verify.** All three must hold.
+   - The run is green.
+   - The ledger holds a row for every day from 2026-10-10 to yesterday. This read changes nothing.
+
+```bash
+pnpm --dir apps/api exec wrangler d1 execute aeci-app-production --env production --remote --command "select count(*) as days, min(day) as first_day, max(day) as last_day, sum(unresolved) as unresolved, sum(truncated) as truncated_days from outbound_click_pulls"
+```
+
+   - The admin Insights tab for a vendor with outbound clicks shows the clicks card, and its facts
+     list says "Clicks collected from 2026-10-10".
+
+8. **Move `activeFrom`.** The liveness entry `outbound-clicks-export` in
+   `observability/posthog/project-config.json` carries `activeFrom` 2026-12-23T00:00:00Z. Before it
+   passes, the sweep prints PENDING instead of MISSING. The first production heartbeat must land before
+   then. Once it is in, delete the `activeFrom` line in a PR, so a later outage reads MISSING (the
+   AECI-1568 lesson). If the first run will slip past 2026-12-23, move `activeFrom` to the day after the
+   first production run in a PR before that date.
+
+To rotate the token later, repeat steps 3 and 4 and dispatch the workflow once. To rotate the PostHog
+key, repeat steps 1 and 2.
 
 ## Runbooks kept in other files
 

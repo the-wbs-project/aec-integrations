@@ -7538,6 +7538,112 @@ datatool copy (`LOG_TABLES`).
 **Migration `0162`** is one plain `CREATE TABLE`. It recreates nothing and touches no other table. The
 local fixture adds two rows: one window with rows, one with `rows = 0`.
 
+### 9.25 `outbound_click_daily` (AECI-940, migration 0163)
+
+The clicks on outbound links, as daily totals. One row per UTC day, source page, link owner, link
+origin and link purpose. `VENDOR_PERFORMANCE_SPEC.md` §3.8 is the contract. The clicks exist only as
+the consented PostHog event `external_link_clicked` (`ANALYTICS.md` §4). ADR 0024 keeps every PostHog
+key out of the Workers, so a GitHub Actions job asks PostHog for the totals and posts one day at a time
+to `POST /api/internal/outbound-clicks/day` (`API_CONTRACTS.md` §6.12b). Production only.
+
+**Written by** `writeOutboundClickDay` in `apps/api/src/lib/outbound-clicks.ts`. A post **replaces the
+day**. The first batch prunes past retention, then deletes the day's rows and its §9.26 ledger row. The
+rows follow in multi-row inserts, 7 rows a statement under D1's 100-parameter cap, in batches of 50
+statements. **The ledger row is the last statement of the last batch**, as in §9.23. A write that stops
+between batches leaves no ledger row, so the day reads as unavailable, never as a partial figure and
+never as zero. The export re-posts the trailing 7 days every day, so a late event lands and the last
+post wins.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text, PK part | The UTC day of the click, `YYYY-MM-DD` |
+| `source_entity_type` | text, PK part | `product`, `vendor` or `pair`: the kind of page the click came from. No CHECK |
+| `source_key` | text, PK part | The event's `source_entity_id`, lowercased: a uuid, or `a:b` for a pair (`VENDOR_PERFORMANCE_SPEC.md` §3.2) |
+| `owner_key` | text, PK part | The event's `owner_vendor_id`, lowercased. `''` means the owner was unknown |
+| `link_origin` | text, PK part | `vendor` or `aeci` |
+| `link_purpose` | text, PK part | `website`, `docs`, `listing`, `social`, `pricing`, `connector` or `source` |
+| `product_id` | text, nullable, FK `products` SET NULL | The source product page, when it still exists |
+| `vendor_id` | text, nullable, FK `vendors` SET NULL | The source vendor profile page |
+| `pair_product_a_id` | text, nullable, FK `products` SET NULL | A source pair page's lower endpoint id |
+| `pair_product_b_id` | text, nullable, FK `products` SET NULL | A source pair page's higher endpoint id |
+| `owner_vendor_id` | text, nullable, FK `vendors` SET NULL | The vendor whose site the link leads to, when known and it still exists |
+| `clicks` | integer | At least 1. A day with none for a key has no row |
+| `pulled_at` | text | When the day was stored |
+
+**Raw keys beside entity columns.** The primary key is the raw event keys, so a day replaces whole and
+a retraction never collides two rows. The entity columns are resolved at write time and
+existence-checked, as in §9.20. **A row whose source id (product, vendor, or either pair side) or
+non-empty owner id is not in the catalog is dropped, not stored.** Its clicks are added to the ledger's
+`unresolved` (§9.26) and returned as the response's `unresolved`, a click count. The PostHog project key is
+public, so an unknown id is forged or stale. A row that resolved when written keeps its row if the catalog row
+is deleted later, and the FK sets that entity column to NULL (Retraction, below). A reader credits a click only
+through the entity columns.
+
+**Indexes.** Four partial indexes serve the per-vendor read, as in §9.20: `outbound_click_daily_product_idx
+(product_id, day)`, `outbound_click_daily_vendor_idx (vendor_id, day)`, `outbound_click_daily_pair_a_idx
+(pair_product_a_id, day)` and `outbound_click_daily_pair_b_idx (pair_product_b_id, day)`, each
+`WHERE <column> IS NOT NULL`. The owner column has no index: the report reads clicks by the page they
+came from, then splits by owner.
+
+**Retention: 730 days** (`OUTBOUND_CLICKS_RETENTION_DAYS`). That is the privacy policy's two years for
+product analytics events, so a total never outlives the events it counts. The prune runs on every
+ingest write, in that write's first batch: ledger rows older than the floor, then click rows. Ledger
+first, so a prune that stops half way leaves rows with no ledger row, which read as unavailable, never a
+ledger row over missing rows. It is **not** in `retention-prune.ts` and writes no `retention.pruned`
+row. If the export stops, `outbound_clicks_stale` fires long before a row passes two years.
+
+**Retraction.** Every entity FK is `ON DELETE SET NULL`. A retraction detaches the entity and keeps the
+row and its raw keys, because this table is the only copy of the totals. Both lanes leave it to the FK
+action: `product_id`, `pair_product_a_id` and `pair_product_b_id` in `PRODUCT_FK_HANDLING`, `vendor_id`
+and `owner_vendor_id` in `VENDOR_FK_HANDLING` (`fk-action`). A `products` or `vendors` table recreate
+fires the same SET NULL (`docs/migrations.md` §0). The raw keys survive, so the columns can be filled
+again, but plan that with any recreate of either parent.
+
+**No personal data.** A row is a daily total for a catalog page. The query groups inside PostHog, and no
+person, session, IP address or event row leaves it. Account erasure has no step for it
+(`AUTH_AND_RLS.md` §8).
+
+**Exempt from `audit_log`** (ADR 0022, 2026-12-16 amendment, the 2026-11-24 route for operator-only
+readings of an external system). It is a reading of an external system, rebuilt by re-running the
+export, and only the admin Insights tab reads it. The vendor handoff (AECI-2499) re-runs that test.
+The datatool copy treats it as a log table (`LOG_TABLES`): cleared on the destination, reloaded only on
+request.
+
+### 9.26 `outbound_click_pulls` (AECI-940, migration 0163)
+
+The day ledger for §9.25, §9.23's twin: one row per UTC day whose totals are stored. A day with a row
+and no §9.25 rows had no clicks, a real zero (`rows = 0`). **A day with no row is unavailable, never
+zero** (`VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7). A reader trusts a day only through its ledger row.
+
+**Written by** `writeOutboundClickDay` as the last statement of the day's last batch (§9.25). The first
+batch of a re-post deletes the day's old ledger row with its old rows, so a re-post that fails between
+batches turns that day into a gap until the next run posts it again. It reads as unavailable, never as a
+mix of old and new rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text, PK | The UTC day stored |
+| `rows` | integer | §9.25 rows stored for the day. 0 is a real answer |
+| `clicks` | integer | The sum of the day's `clicks` |
+| `unattributed` | integer | The day's events with no usable ownership properties: counted here, never in a row (`VENDOR_PERFORMANCE_SPEC.md` §3.2, no backfill). It also holds the clicks of malformed groups and of rows the runner folded in at the row cap |
+| `unresolved` | integer, default 0 | Clicks in rows the Worker dropped at write time because a source page or owner id is not in the catalog (§9.25). Never stored as rows. A high figure means forged or stale ids |
+| `truncated` | boolean, default false | True when the runner cut the day at `OUTBOUND_CLICKS_MAX_ROWS_PER_DAY` (5,000) rows or at PostHog's 50,000 row limit and folded the rest into `unattributed`. The report adds the `outbound_clicks_truncated` note |
+| `pulled_at` | text | When the day was stored |
+| `source` | text | `daily` for the 02:20 UTC run, `manual` for a dispatched re-run or the backfill. No CHECK |
+
+No foreign keys and no secondary index: the PK serves the reader and the data-quality checks.
+`outbound_clicks_stale` reads the newest ledgered day, and `outbound_clicks_gaps` finds a day between
+the oldest and the newest with no row. Both are `error` and both are skipped on a tier with no
+`OUTBOUND_CLICKS_INGEST_TOKEN`. An empty ledger raises neither (a fresh install). The liveness entry's `activeFrom`
+covers a job that never ran. The gaps walk skips a stored day that is not a real calendar day or is after today. Same audit, erasure, retention and copy rules as §9.25. It travels with
+§9.25 in the datatool copy.
+
+**Migration `0163`** is two plain `CREATE TABLE`s and the four indexes. It was regenerated on 2026-12-16 (AECI-940)
+to carry `unresolved` and `truncated`. It had not shipped, so no later migration adds them. It recreates nothing and touches
+no other table. A local fixture, `apps/api/seed/outbound-clicks-fixtures.sql`, writes invented rows with
+days relative to today. It is opt-in (`pnpm --filter @aeci/api db:seed:outbound-clicks:local`, listed in
+`OPT_IN_SEED_FILES`). Five days ago is a gap and nine days ago is a ledgered zero.
+
 ---
 
 ## 10. Future-ready tables

@@ -88,7 +88,7 @@
 > 12. **Comparing ranges (V).** Comparing two date ranges can isolate a small group. Accepted as a limit, recorded in §2.4.
 > 13. **No activity (Z).** A row has no activity when it has no views by people and no clicks. Crawls do not make a row active.
 > 14. **The composition panel (H).** The operator-only composition read and its panel on the admin Insights tab are kept (§4.4).
-> 15. **Rows not on the public site (P, Q).** The Products and Integrations tables list only what the public site shows. Each table gets a control, "Show N not on the public site", only when at least one such row had activity in the period. It is off by default. Turned on, those rows join the same table, sorted and paged with the rest, each marked "Not on the public site". Operator mode also shows why: retired, vetoed, or product hidden. The CSV includes them only when asked, marked per row. §4.4 has the build. The reason is a fourth operator difference beside the three of point 9 of the 2026-12-15 block, and the admin tab's opening note lists it.
+> 15. **Rows not on the public site (P, Q).** The Products and Integrations tables list only what the public site shows. Each table gets a control, "Show N not on the public site", only when at least one such row had views in the period. Clicks alone never list a row (§3.8). It is off by default. Turned on, those rows join the same table, sorted and paged with the rest, each marked "Not on the public site". Operator mode also shows why: retired, vetoed, or product hidden. The CSV includes them only when asked, marked per row. §4.4 has the build. The reason is a fourth operator difference beside the three of point 9 of the 2026-12-15 block, and the admin tab's opening note lists it.
 > 16. **The vendor-mode boundary for those rows (P, Q).** A vendor sees only rows that are off the site by its own doing or that are its own record: an integration it retired, a pair it alone vetoed, its own hidden product. It never sees another vendor's hidden product, a pair hidden because of the other side, or another party's reason. Those rows are left out of the vendor's count N as well. The vendor's marker carries no reason.
 > 17. **Small things.** A plain dropdown for up to 10 products, a searchable picker above that. The chart uses the same colours on both hosts. Filters resetting to 30 days on returning to the tab is accepted.
 > 18. **Copy.** The country table's count column says Views. Sources count arrivals, and their column says Arrivals. A withheld table gives one message per cause: too few views, or withheld to protect small groups. The second never claims 20 or more views would fix it. "Views" is used throughout, "arrivals" only for sources, and never "visits". Search data reads stale after 8 days (`SEARCH_CONSOLE_STALE_DAYS`, §5.3).
@@ -307,6 +307,93 @@ Not re-parented. What this spec needs from it: a `bot_purpose` value beside `bot
 
 **Amended 2026-12-06 (AECI-2262).** That separate decision is made. Chris ruled on 2026-11-29 that AECI-2262 is it. A per-product daily rollup now exists: `page_view_product_daily` (`DATABASE_SCHEMA.md` §9.18). It is not per vendor. It is keyed by day, attributed product, `human`, `owner_visit` and the traffic class at the day's build version, and it holds only `NOT_INTERNAL` rows. The pair fan-out is §3.1's: a pair view counts once for each endpoint product. It is pruned at 400 days with the raw rows. The first readers are the home "Most viewed" and trending keys. This report does not read it yet. When AECI-940 builds `GET /api/vendor/performance`, it should read closed days from the rollup and today raw, like `countProductViewsSince`. Its §2.3 rule 1 population (`owner_visit = 0`, automation classes out) is a filter on stored columns, but that reader does not offer it yet. Three things the report needs are still live reads over the window: distinct visitors, and the ASN and country breakdowns (Chris, 2026-11-29). §2.3 rule 5, "once in the vendor's total", still cannot be summed from per-product rows when one vendor owns both endpoints. The vendor total stays a raw read until a pair dimension is added.
 
+
+### 3.8 Outbound clicks in D1 — AECI-940
+
+Outbound clicks are the consented PostHog event `external_link_clicked` with the five properties of §3.2.
+PostHog is the record, and ADR 0024 keeps every PostHog key out of the Workers, so a Worker cannot ask it.
+This section records how the report gets the numbers. The text below is **as built**. §3.2 still governs
+what a click means and which bucket it falls in.
+
+**As built (AECI-940, 2026-12-16).**
+
+- **A runner copies daily totals.** `.github/workflows/outbound-clicks-export.yml` runs at 02:20 UTC and holds
+  a read-only PostHog personal API key as a GitHub secret. `apps/api/scripts/outbound-clicks-export.ts`
+  runs one HogQL query per chunk of up to 31 UTC days against the production project (354071). The query
+  groups inside PostHog by day, source page, owner, origin and purpose, so only totals leave it: no person,
+  session, IP address or event row. It posts each day to `POST /api/internal/outbound-clicks/day`
+  (`API_CONTRACTS.md` §6.12b). Each run re-pulls the trailing 7 complete UTC days, because late events land
+  for a day or two. The Worker replaces the day. The one-time history backfill starts on 2026-10-10, the day
+  clicks first carried their owner (AECI-933). Events before it carry no owner and are never read.
+- **What a total counts.** Event `external_link_clicked`, `$host` = `www.aecintegrations.com`, PostHog's own bot
+  verdict (`$virt_traffic_type = 'Regular'`) and PostHog's internal-user filter. The count covers visitors who
+  accepted analytics only, so it is an undercount by design. It is not filtered by our own traffic classes.
+  Vendor staff clicking their own links are **not** removed: PostHog has no owner-visit flag, unlike
+  `page_views.owner_visit` (§3.3). **A click is never divided by views.** The two have different populations
+  (§2.1 "never totals").
+- **Click totals can be inflated by a third party.** The PostHog project key is public, so anyone can send
+  `external_link_clicked` with any properties. Click totals come from analytics the browser reports. Views are
+  counted by our servers and cannot be inflated that way. The report says so in operator mode: the click definition on
+  the Performance page adds "Click totals come from analytics the browser reports, so a third party can inflate them.
+  Views are counted by our servers and cannot be inflated that way." The vendor-facing wording is **not shipped**. It
+  is a handoff item for AECI-2499, with the other vendor wording.
+- **The query bounds forged events.** The HogQL query normalises inside PostHog. A group whose type, id, owner,
+  origin or purpose is malformed collapses into one null bucket per day, and that bucket counts as `unattributed`.
+  The runner then caps each day at `OUTBOUND_CLICKS_MAX_ROWS_PER_DAY` (5,000) rows. It keeps the largest rows, folds the
+  rest into `unattributed` and posts the day with `truncated: true`. A one-day answer that hits HogQL's 50,000 row
+  limit does not fail the run. Its `unattributed` count comes from a per-day total query, it is marked truncated, a
+  `::warning::` is logged, and every other day still posts.
+- **A guard stops a silent zero.** A second query, with the filters removed, counts the chunk's raw clicks. If
+  PostHog holds at least 20 and the filtered query kept none, the run fails red and posts nothing for that
+  chunk. A filter has stopped matching.
+- **Storage.** `outbound_click_daily` and the day ledger `outbound_click_pulls` (`DATABASE_SCHEMA.md` §9.25 and
+  §9.26, migration `0163`). Retention is 730 days, the privacy policy's two years for product analytics
+  events. The prune of rows past 730 days stays on the post, an **open ruling for Chris** (ADR 0022, "prune location"). Both tables are exempt from `audit_log` (ADR 0022, 2026-12-16 amendment), and the vendor handoff
+  (AECI-2499) re-runs that test.
+- **A day not stored is unavailable, never zero** (§2.3 rule 7). A stored day with no clicks is a real zero. The
+  ledger row tells them apart.
+- **The reader** is `readClickFacts` in `apps/api/src/lib/vendor-performance.ts` over `lib/outbound-clicks.ts`.
+  `measurement.outbound_clicks` is `available` when at least one day of the current window is stored, else
+  `not_collected`. The new required field `measurement.outbound_clicks_from` is the oldest stored day over all
+  time, or null. The page shows it in its facts list as "Clicks collected from <date>".
+  - **Totals** count the stored days of the window only. `previous` is given only when **both** windows are fully
+    stored, every day with a ledger row. Otherwise it is null, because a partly stored current window set against a
+    whole previous one would read as a fall. The `outbound_clicks_partial` note says why the comparison is missing.
+    The series is null on a day not stored.
+  - **Rows that do not resolve are dropped.** At write time the Worker drops any row whose source id (product,
+    vendor, or either pair side) or non-empty owner id is not in the catalog, and adds its clicks to the ledger's
+    `unresolved`. A forged or stale id is never stored as a click. A row that resolved when written keeps its row if
+    the catalog row is deleted later, with the entity column set to NULL.
+  - **Clicks never create a row.** On the Integrations table a click only adds to a pair row the views rules already
+    list (a live edge, or views or crawls). A pair that is not on the public site is not listed because it has clicks.
+    The clicks come from browser-reported analytics with client-set ids, so they cannot decide what the report lists.
+  - **Delivered clicks** are the §3.2 rule: `owner_vendor_id` is the vendor V. **Product rows** carry the delivered
+    clicks from the product's own page. **Pair rows** carry the three §3.2 buckets: `to_you` (delivered),
+    `shared` (`link_origin = 'aeci'` and the owner is not V) and `elsewhere`.
+  - **A window with a truncated day** gets the `outbound_clicks_truncated` note (§4.4), with the number of days the
+    export cut at the row cap. Click figures on those days are a floor.
+  - **A window only partly stored** gets the `outbound_clicks_partial` note (§4.4). A click read that throws
+    fails its own section, `clicks`, with a `partial_failure` note.
+  - **`missing_docs_link`** (§5.2 item 6) fires on at least `SUGGEST_MIN_MECHANISM_CLICKS` delivered clicks over
+    the stored days, or on at least `SUGGEST_MIN_MECHANISM_VIEWS` views on the window days not stored (all the
+    views while clicks are not collected).
+  - **The CSV** gains an `about` row `outbound_clicks_from`. The `outbound_clicks` definition says clicks are
+    counted for visitors who accepted analytics, so the real number is higher. A day not stored is blank with
+    the marker `not_collected`.
+- **Vendor mode has no small-number floor for clicks.** Listing counts, like views, have none. The §2.4 floor
+  covers the country and referrer breakdowns only, and clicks add no breakdown. A pair row with 1 click is
+  shown. AECI-2499 re-runs this at the handoff. **A default, pending Chris's ruling.**
+- **The scope of "delivered", a default, pending Chris's ruling.** The report counts delivered clicks from its own
+  pages: the vendor's profile when no product is picked, its products' pages, and pair pages with an endpoint it
+  owns. It does not count clicks on the vendor's links that sit on **other** vendors' pages, such as a
+  third-party pair page that links to V's docs. §3.2 allows both readings. Counting the second needs a read by
+  `owner_vendor_id`, which has no index.
+- **Alerts.** Liveness entry `outbound-clicks-export` on `aeci.outbound_clicks.ingest`. Two `error`
+  data-quality checks, `outbound_clicks_stale` and `outbound_clicks_gaps`. On an empty ledger (a fresh install)
+  `outbound_clicks_stale` returns no finding, only the note "No day stored yet". The liveness entry's `activeFrom`
+  (2026-12-23T00:00:00Z) covers a job that never ran. Triage and first-time setup are in
+  `docs/runbooks/alerts.md`.
+
 ---
 
 ## 4. API contract — Epic C
@@ -383,6 +470,8 @@ A **vendor-safe subset** of `AdminNoteCodeSchema` (`packages/shared/src/api/admi
 | `small_group_suppressed` | §2.4 floor applied | new |
 | `partial_failure` | A section's source failed | new |
 | `in_app_navigation_counted_from` | Gated: the window or its previous period starts before in-app navigation counted toward product and profile views (`params.since`). Ruled 2026-12-16, vendor-visible. It replaced the operator-only `views_exclude_in_app_navigation` | new (AECI-940) |
+| `outbound_clicks_partial` | Gated: outbound clicks are collected, but the export has not stored every day of the window, so the click totals cover fewer days than the window. `params.days_collected`, `params.days`, `params.since` (§3.8) | new (AECI-940) |
+| `outbound_clicks_truncated` | `warn`, gated: on some stored days of the window the export cut the day at its row cap (or at PostHog's row limit) and folded the rest into `unattributed`, so click figures on those days are a floor. A flood of forged events is the likely cause. `params.days` (§3.8) | new (AECI-940) |
 | `referrer_source_is_unverified` | **PROPOSED 2026-12-15, not ruled.** Unconditional with any referrer-source breakdown. Proposed vendor wording: "A visitor's browser reports where it came from. We cannot check that report, so a source shown here is the one the browser claimed." | exists (AECI-624) |
 
 AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set stays a subset and both surfaces use the same words. Codes are additive; removing one is a contract change. The earlier list named `automation_filter_applied`, `arrival_telemetry_degraded` and `classifier_version_changed`. None exists in `AdminNoteCodeSchema`: AECI-1460 retired the first, and the other two were never the admin names. The table above replaces them.
@@ -395,10 +484,10 @@ The wireframe pass (AECI-939) found that the vendor set had no code for "a brows
 - **Floor.** A counted source or country cell is `{ key, count, below_floor, complementary }`. The response's `floor_mode` picks vendor or operator (§4.3). The operator gets every cell that way. A vendor gets the cells it sees that way, then each hidden cell as `{ key, count: null }`, last, ordered by key. A hidden cell carries no flag, so a vendor cannot tell a floored cell from a complementary one.
 - **Secondary suppression, ruled 2026-12-16 (rule N).** `complementary` marks a cell of 5 or more that a vendor does not see, only to protect the floored ones. The rule is `planSuppression` in the rules module. The smallest shown cells join the floored ones until at least 2 cells are hidden and they sum to at least 5, the floor. If that hides every cell, the table is withheld. §2.4 states what that guarantees. The first rule hid one extra cell beside a lone floored one, and the AECI-940 review showed four tables where a vendor could still work a count out. Under the ruled sum, `{US 100, GB 1, DE 1}` and `{US 100, GB 2, DE 1}` are withheld, `{US 100, FR 5, GB 1}` hides FR and GB, `{US 100, CA 5, FR 5, GB 2}` hides FR and GB, and `{US 40, CA 3, GB 2, IN 1}` shows US and hides the other three. The specs read `MIN_HIDDEN_CELLS` and `MIN_HIDDEN_SUM`, never a literal.
 - **Withheld, with a cause (ruled 2026-12-16).** A withheld vendor table carries `cause`: `too_few_views` below `SMALL_SAMPLE_VIEWS`, else `protects_small_groups`. An operator table flagged `small_sample` carries the same value as `withheld_cause`. The page and the CSV give one message per cause.
-- **Unknown states.** A day without figures is `{ day, unavailable: true, reason }`. Outbound clicks are `not_collected` until a click source exists in D1, and every click figure is then null. Profile views are `{ not_applicable: true }` while a product is picked.
+- **Unknown states.** A day without figures is `{ day, unavailable: true, reason }`. Outbound clicks are `not_collected` while no day of the window is stored in D1 (§3.8), and every click figure is then null. Since 2026-12-16 a window day the export has not stored is null too. Profile views are `{ not_applicable: true }` while a product is picked.
 - **Tables.** `offset` and `limit`, the reason recorded in `API_CONTRACTS.md` §3.1. A row has no activity when its view and click counts are all zero (ruled 2026-12-16, Z). Each page carries its `floor_mode` and `unlisted`, the count of rows not on the public site with activity.
 - **Crawls.** Grouped by the read-time allow-list `apps/api/src/lib/crawl-display-groups.ts`, keyed on `bot_name`. The AI group lists, the fourth AI search indexing group, and Other for the retired `OpenAI` and `Meta` labels are ruled (2026-12-16, §1.1).
-- **Notes.** The six "new" codes above are in `AdminNoteCodeSchema`. `referrer_source_is_unverified` is in `VendorNoteCodeSchema` by default, pending the ruling. The reader adds two more, both in the vendor subset: `window_partly_measured` and `in_app_navigation_counted_from`. The second replaced the operator-only `views_exclude_in_app_navigation` on Chris's ruling of 2026-12-16, so the report has no operator-only code any more and the schema's operator-only check went with it. The admin set no longer holds the old code either.
+- **Notes.** The six "new" codes above are in `AdminNoteCodeSchema`. `referrer_source_is_unverified` is in `VendorNoteCodeSchema` by default, pending the ruling. The reader adds two more, both in the vendor subset: `window_partly_measured` and `in_app_navigation_counted_from`. The second replaced the operator-only `views_exclude_in_app_navigation` on Chris's ruling of 2026-12-16, so the report has no operator-only code any more and the schema's operator-only check went with it. The admin set no longer holds the old code either. On 2026-12-16 AECI-940 also added `outbound_clicks_truncated` and `outbound_clicks_partial` (§3.8). Both are a `warn` in `VendorNoteCodeSchema` and `AdminNoteCodeSchema`. The first says the export cut some days at its row cap. The second says outbound clicks are collected, but the export has not stored every day of the window.
 - **Composition.** An operator-only response that explains the counted views. Kept, ruled 2026-12-16 (below).
 - **Settled by the reader.** The D1 read budget (§4.3) and which population each breakdown counts (§2.4). See below.
 
@@ -606,7 +695,7 @@ Amend `STAGE_2_5_SPEC.md` §7.1 point 5 in the same PR so the prohibition it sta
 | AECI-933, AECI-935 | `ANALYTICS.md` §4 (rows), §6 (funnel) |
 | AECI-934 | `DATABASE_SCHEMA.md` §9.1, `ADMIN_PANEL_SPEC.md` §13 (a decision beside D13) |
 | AECI-936, AECI-937, AECI-938 | `DATABASE_SCHEMA.md` §9 (new subsections), `OBSERVABILITY.md` (the crons), `environments.md` (secrets), `ANALYTICS_BASELINE.md` (what is now automatic) |
-| AECI-940 | `ADMIN_PANEL_SPEC.md` §6 (the two admin endpoint rows move from "not yet shipped" to shipped), `API_CONTRACTS.md` (the admin endpoint and the floor marker), `DATABASE_SCHEMA.md` §9.7 "Read by" list and the `admin-classification.ts` docblock (the window class filter, §2.2), the `AdminNoteCodeSchema` table for the §4.4 codes it adds, `OBSERVABILITY.md` if the reader needs a D1 budget entry (§4.3) |
+| AECI-940 | `ADMIN_PANEL_SPEC.md` §6 (the two admin endpoint rows move from "not yet shipped" to shipped), `API_CONTRACTS.md` (the admin endpoint and the floor marker), `DATABASE_SCHEMA.md` §9.7 "Read by" list and the `admin-classification.ts` docblock (the window class filter, §2.2), the `AdminNoteCodeSchema` table for the §4.4 codes it adds, `OBSERVABILITY.md` if the reader needs a D1 budget entry (§4.3) The outbound click export (§3.8): `DATABASE_SCHEMA.md` §9.25 and §9.26, `API_CONTRACTS.md` §6.12b, `ANALYTICS.md` §4, `OBSERVABILITY.md` (the heartbeat), `POST_LAUNCH_MONITORING.md`, `waf-rate-limits.md` §6.2, `environments.md` and `CICD_PLAN.md` (the secrets and the workflow), `runbooks/alerts.md`, ADR 0022 (2026-12-16 amendment) |
 | AECI-941 | `ADMIN_PANEL_SPEC.md` §5.7 (the Insights tab, as built), `DESIGN.md` (the surface entry and its anchor site), `docs/design/LESSONS.md` |
 | AECI-2499, the handoff (§1.2) | `STAGE_2_VENDOR_PORTAL_SPEC.md` §6 (an as-built subsection), `API_CONTRACTS.md` §6.14 (the vendor endpoint), `AUTH_AND_RLS.md` §4 (the capability consumer), the help pages (§5.6), `ROADMAP.md` §1.4 and §4.4 |
 | AECI-942 | `privacy-policy.md`, `/methodology` content, `STAGE_2_5_SPEC.md` §7.1. Ships with the handoff |

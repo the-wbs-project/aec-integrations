@@ -1410,6 +1410,13 @@ them. The window ledger `search_console_window_pulls` (§9.24, migration 0162) h
 either: a row names an engine, a host and a window's dates, with counts. It names no URL and no
 person.
 
+**The outbound click tables have nothing to erase (AECI-940).** `outbound_click_daily` and
+`outbound_click_pulls` (`DATABASE_SCHEMA.md` §9.25 and §9.26, migration 0163) hold daily totals of
+`external_link_clicked` per catalog page. PostHog groups the events before they leave it, so no
+person, session, IP address or event row reaches D1. A row names a page, a link's owner and a count.
+Erasure has no step for them. The count covers consented visitors only, and deleting a person in
+PostHog changes the next re-post of the day, not a row we hold.
+
 **`user_activity_daily` rows are deleted, not nulled (AECI-1208).** The per-user daily
 activity log (`DATABASE_SCHEMA.md` §9.11) has no FK to `profiles`, so the table above does not
 list it. The erasure batch runs `DELETE FROM user_activity_daily WHERE user_id = ?` before the

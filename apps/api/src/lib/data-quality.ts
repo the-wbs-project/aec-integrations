@@ -73,6 +73,11 @@ import type { AlgoliaLogoReader, LogoEntity } from './algolia-unclaimed-logo';
 import { ARRIVAL_CF_COVERAGE_MIN, readArrivalCfCoverage } from './arrival-coverage';
 import { businessWindowEnd } from './business-days';
 import { readRestoresDue } from './dmca-notices';
+import {
+  checkOutboundClicksGaps,
+  checkOutboundClicksStale,
+  OUTBOUND_CLICKS_STALE_DAYS,
+} from './outbound-clicks';
 import { fieldHideDues } from './field-hide-dues';
 import { hideMasksSql } from './field-hides';
 import { textAsc } from './collation';
@@ -275,6 +280,9 @@ export interface DataQualityDeps {
   /** Whether the tier runs the Google per-page pull (`searchConsolePullEnabled`,
    *  AECI-936). Absent or false → the three `search_console_*` checks are skipped. */
   searchConsolePullEnabled?: boolean;
+  /** Whether the tier receives the outbound click export (`OUTBOUND_CLICKS_INGEST_TOKEN`
+   *  set, AECI-940). Absent or false → the two `outbound_clicks_*` checks are skipped. */
+  outboundClicksEnabled?: boolean;
   /** The `api_cache_drift` wiring (AECI-2259): reads through the API cache and fresh.
    *  `undefined` → that check is skipped. Only the nightly job builds it, from the
    *  `CachedReads` loopback (`apiCacheDriftDepsFrom`). */
@@ -2471,6 +2479,25 @@ export const CHECKS: CheckSpec[] = [
     severity: 'error',
     run: ({ db, now, searchConsolePullEnabled }) =>
       checkSearchConsoleGaps(db, now, searchConsolePullEnabled === true),
+  },
+  {
+    id: 'outbound_clicks_stale',
+    label: `Outbound click totals older than ${OUTBOUND_CLICKS_STALE_DAYS} days`,
+    // `error` (AECI-940): the daily PostHog export stopped, and the Performance report's
+    // click figures go unavailable day by day. Skipped on a tier without the ingest
+    // token, so a seeded database is clean.
+    severity: 'error',
+    run: ({ db, now, outboundClicksEnabled }) =>
+      checkOutboundClicksStale(db, now, outboundClicksEnabled === true),
+  },
+  {
+    id: 'outbound_clicks_gaps',
+    label: 'Days with no stored outbound click totals',
+    // `error` (AECI-940). A write that stopped between batches leaves one. Skipped as
+    // its sibling.
+    severity: 'error',
+    run: ({ db, now, outboundClicksEnabled }) =>
+      checkOutboundClicksGaps(db, now, outboundClicksEnabled === true),
   },
   {
     id: 'outbound_links_dead',

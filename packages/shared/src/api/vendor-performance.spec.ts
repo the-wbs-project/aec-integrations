@@ -63,6 +63,7 @@ function operatorResponse(): VendorPerformanceResponse {
       claimed_at: null,
       last_refreshed_at: '2026-12-10T00:52:00.000Z',
       outbound_clicks: 'not_collected',
+      outbound_clicks_from: null,
     },
     scope: { product: null, products: [P1] },
     totals: {
@@ -195,6 +196,8 @@ describe('VendorNoteCodeSchema', () => {
         'classification_version_seam',
         'days_unclassified',
         'in_app_navigation_counted_from',
+        'outbound_clicks_partial',
+        'outbound_clicks_truncated',
         'pair_attribution_starts_at',
         'partial_failure',
         'referrer_source_is_unverified',
@@ -358,7 +361,21 @@ describe('VendorPerformanceResponseSchema', () => {
     ).toContain('Clicks are unavailable exactly while not collected');
     // A measured day may not report zero clicks while clicks are not collected.
     const series = r.series.map((d) => ('unavailable' in d ? d : { ...d, outbound_clicks: 0 }));
-    expect(issues({ ...r, series })).toContain('Null exactly while clicks are not collected');
+    expect(issues({ ...r, series })).toContain('Null on every day while clicks are not collected');
+    // Once collected, a day the export has not stored may be null, and the first stored
+    // day is required.
+    const collected = {
+      ...r,
+      measurement: { ...r.measurement, outbound_clicks: 'available' as const },
+      totals: { ...r.totals, outbound_clicks: { current: 0, previous: null } },
+    };
+    expect(issues(collected)).toContain('Collected clicks have a first stored day');
+    expect(
+      issues({
+        ...collected,
+        measurement: { ...collected.measurement, outbound_clicks_from: '2026-12-01' },
+      }),
+    ).toEqual([]);
   });
 
   it('keeps an unmeasured day a gap, never a zero', () => {

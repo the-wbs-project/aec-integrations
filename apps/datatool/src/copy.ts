@@ -75,13 +75,18 @@ const MAX_BATCH_STATEMENTS = 1000;
  * each week with no prune. They reference `products` and `vendors` with SET NULL,
  * and nothing references them. The day ledger travels with the daily rows and the
  * window ledger with the window rows, so a copy never claims a day or window was
- * pulled when its rows were skipped. */
+ * pulled when its rows were skipped.
+ * The two `outbound_click_*` tables (AECI-940) are the same kind: daily click totals
+ * posted from PostHog on production only, with their day ledger travelling beside them
+ * for the same reason. */
 export const LOG_TABLES: readonly string[] = [
   'page_view_classification_days',
   'page_view_classifications',
   'page_views',
   'audit_log',
   'job_runs',
+  'outbound_click_daily',
+  'outbound_click_pulls',
   'search_console_daily',
   'search_console_pulls',
   'search_console_query_windows',

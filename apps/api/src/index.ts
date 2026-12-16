@@ -77,6 +77,7 @@ import {
 } from './routes/my-stack';
 import { createActivityArrivalHandler } from './routes/activity-arrival';
 import { createIndexNowRunnerRouter } from './routes/internal-indexnow';
+import { createOutboundClicksIngestRouter } from './routes/internal-outbound-clicks';
 import { createAdminAuditLogHandler } from './routes/admin-audit';
 import { createAdminListDataObjectsHandler } from './routes/admin-data-objects';
 import {
@@ -809,6 +810,15 @@ app.route('/', reviewPromote);
 // rate-limited (`docs/waf-rate-limits.md` §6.2): token-gated, machine to machine,
 // once a day, and a 429 would cost the day's submission. See `routes/internal-indexnow.ts`.
 app.route('/', createIndexNowRunnerRouter());
+
+// The outbound-click export's ingest route (AECI-940, `VENDOR_PERFORMANCE_SPEC.md` §3.8).
+// A GitHub Actions job asks PostHog for daily click totals and posts one UTC day at a
+// time; the Worker holds no PostHog key (ADR 0024).
+//   - POST /api/internal/outbound-clicks/day
+// Bearer `OUTBOUND_CLICKS_INGEST_TOKEN`, own sub-router and `onError`. Deliberately NOT
+// rate-limited (`docs/waf-rate-limits.md` §6.2): token-gated, machine to machine, and the
+// history backfill posts hundreds of days in one run. See `routes/internal-outbound-clicks.ts`.
+app.route('/', createOutboundClicksIngestRouter());
 
 // AECI-193 auth-spike sub-router. Own router because `requireUserAuth()`
 // extends `Variables` (`c.get('user')`), which the `phase28` type doesn't

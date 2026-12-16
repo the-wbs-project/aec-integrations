@@ -431,6 +431,7 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
             [idPrefix]="idPrefix"
             [exportHref]="exportHref()"
             [classifierVersion]="report()?.measurement?.classifier_version ?? null"
+            [mode]="mode()"
           />
         }
       }

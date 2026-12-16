@@ -1351,6 +1351,10 @@ const SEVERITY: Record<AdminNoteCode, 'info' | 'warn'> = {
   // A dated seam, like `pair_attribution_starts_at` and the classifier version seam:
   // it explains a change in what was counted, and the figures on each side stand.
   in_app_navigation_counted_from: 'info',
+  // Click totals over fewer days than the window read as a fall: `warn`.
+  outbound_clicks_partial: 'warn',
+  // A day cut at the row cap: its click totals are a floor.
+  outbound_clicks_truncated: 'warn',
 };
 
 /** Build a note. `message` is the untranslated operator fallback; the UI renders

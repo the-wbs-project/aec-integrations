@@ -108,7 +108,7 @@ function definitions(mode: FloorMode, unlisted: UnlistedMode): [string, string][
     ],
     [
       'outbound_clicks',
-      'Outbound clicks are counted only for people who accepted analytics. Until they are collected the value is blank and marked not_collected.',
+      'An outbound click is a click from one of these pages to a link that leaves AEC Integrations. Clicks are counted only for visitors who accepted analytics, so the real number is higher. They are collected from outbound_clicks_from. A day not collected is blank and marked not_collected. It is not zero.',
     ],
     [
       'previous',
@@ -272,6 +272,7 @@ export function buildPerformanceCsv(
   about('claimed_at', r.measurement.claimed_at ?? 'not claimed');
   about('last_refreshed_at', r.measurement.last_refreshed_at);
   about('outbound_clicks', r.measurement.outbound_clicks);
+  about('outbound_clicks_from', r.measurement.outbound_clicks_from ?? 'not collected');
   about('unlisted_rows', unlisted === 'include' ? 'included' : 'excluded');
 
   for (const n of r.notes) rows.push(['note', '', '', n.code, '', n.message, null, '']);

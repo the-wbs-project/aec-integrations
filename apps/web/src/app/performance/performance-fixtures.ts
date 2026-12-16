@@ -950,6 +950,7 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       claimed_at: world.claimedAt,
       last_refreshed_at: `${world.today}T00:52:00.000Z`,
       outbound_clicks: world.clicks,
+      outbound_clicks_from: collected ? world.startedAt : null,
     },
     scope: {
       product: picked ? picked.ref : null,

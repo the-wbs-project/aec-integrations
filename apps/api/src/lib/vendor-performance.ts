@@ -83,8 +83,11 @@
  * ─── States, never zeros ────────────────────────────────────────────────────
  *
  * A day before `measurement.earliest_available_day` or a degraded day is `unavailable` in the
- * series (§2.3 rule 7). Outbound clicks have no D1 source, so every click figure is
- * null and `measurement.outbound_clicks` is `not_collected`. The search block has no
+ * series (§2.3 rule 7). Outbound clicks come from `outbound_click_daily`, the daily
+ * PostHog export (`lib/outbound-clicks.ts`, §3.8): a day its ledger lacks has a null
+ * click figure, never zero, and a window with no stored day reads `not_collected`. The
+ * click totals cover the stored days only, with an `outbound_clicks_partial` note, and
+ * a previous click figure is compared only when every previous day is stored. The search block has no
  * per-URL data yet ({@link readSearchBlock}). A crawl or breakdown read that throws
  * returns its section as `{ unavailable: 'failed' }` with a `partial_failure` note,
  * and the rest of the report still returns. The views walk is the report: if it
@@ -152,6 +155,7 @@ import { automationClassFilterForWindow, daysInWindow } from './admin-classifica
 import { crawlDisplayGroupOf } from './crawl-display-groups';
 import { noHiddenEndpointOn, visibleProductWhere } from './listing-visibility';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
+import { foldOutboundClicks, readOutboundClicks, type OutboundClicksFold } from './outbound-clicks';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
 
@@ -1122,18 +1126,24 @@ function buildProductRows(
   scope: PerformanceScopeRead,
   views: ViewsFold,
   previousMeasured: boolean,
+  clicks: ClickFacts,
   mode: FloorMode,
 ): PerformanceProductRow[] {
   const row = (product: PerformanceProductRef): PerformanceProductRow => {
     const v = views.productViews.get(product.id) ?? { cur: 0, prev: 0 };
     const p = views.productPairViews.get(product.id) ?? { cur: 0, prev: 0 };
+    const c = clicks.fold.productDelivered.get(product.id) ?? { cur: 0, prev: 0 };
     return {
       product,
       views: v.cur,
       pair_views: p.cur,
-      outbound_clicks: null,
+      outbound_clicks: clicks.available ? c.cur : null,
       previous: previousMeasured
-        ? { views: v.prev, pair_views: p.prev, outbound_clicks: null }
+        ? {
+            views: v.prev,
+            pair_views: p.prev,
+            outbound_clicks: clicks.previousCovered ? c.prev : null,
+          }
         : null,
     };
   };
@@ -1213,6 +1223,7 @@ interface PairInputs {
   catalog: Catalog;
   refs: ProductRefs;
   previousMeasured: boolean;
+  clicks: ClickFacts;
   mode: FloorMode;
 }
 
@@ -1239,12 +1250,15 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
       if (!keys.has(key)) keys.set(key, { a: v.a, b: v.b, via: null, edge: false });
     }
   }
+  // Clicks add to a row the rules above create. They never create one: a click is
+  // browser-reported and its ids are client-set (§3.8).
   const inScope = new Set(scope.scopeIds);
   const rows: PerformancePairRow[] = [];
   for (const [key, k] of keys) {
     // A picked product narrows the table to its own pairs.
     if (!inScope.has(k.a) && !inScope.has(k.b)) continue;
     const v = inp.views.pairViews.get(key) ?? { cur: 0, prev: 0 };
+    const k2 = inp.clicks.fold.pairBuckets.get(key);
     let mark: UnlistedMark | undefined;
     if (!k.edge) {
       // No live edge. Off the public site when an edge failed the live test or a side
@@ -1260,7 +1274,8 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
       if (causes === null) continue;
       if (causes.length > 0) {
         const m = unlistedMark(inp.mode, causes);
-        // Not for this mode, or no views by people: never listed (ruling Z).
+        // Not for this mode, or no views by people: never listed (ruling Z). Clicks do
+        // not list an unlisted pair: they never create a row.
         if (m === null || v.cur === 0) continue;
         mark = m;
       }
@@ -1271,6 +1286,7 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
     const c = inp.crawls?.pairs.get(key);
     const crawls = inp.crawls ? (c?.crawls ?? { cur: 0, prev: 0 }) : null;
     const assistant = inp.crawls ? (c?.assistant ?? { cur: 0, prev: 0 }) : null;
+    const zeroClicks = { to_you: 0, shared: 0, elsewhere: 0 };
     rows.push({
       pair_key: key,
       products: [ra, rb],
@@ -1282,13 +1298,13 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
       views: v.cur,
       crawls: crawls?.cur ?? null,
       assistant_fetches: assistant?.cur ?? null,
-      outbound_clicks: null,
+      outbound_clicks: inp.clicks.available ? { ...(k2?.cur ?? zeroClicks) } : null,
       previous: inp.previousMeasured
         ? {
             views: v.prev,
             crawls: crawls?.prev ?? null,
             assistant_fetches: assistant?.prev ?? null,
-            outbound_clicks: null,
+            outbound_clicks: inp.clicks.previousCovered ? { ...(k2?.prev ?? zeroClicks) } : null,
           }
         : null,
       ...(mark ? { unlisted: mark } : {}),
@@ -1325,8 +1341,9 @@ function sortPairs(
         return r.crawls ?? 0;
       case 'assistant_fetches':
         return r.assistant_fetches ?? 0;
+      // Every bucket, as the column shows it. Not collected: the name order decides.
       case 'outbound_clicks':
-        return 0; // not collected: the name order decides
+        return pairClickTotal(r);
       // Never reached: `change` goes through `byChange`, nulls last.
       case 'change':
         return r.previous === null ? 0 : r.views - r.previous.views;
@@ -1347,6 +1364,12 @@ function sortPairs(
   });
 }
 
+/** All three click buckets of a pair row; 0 while not collected. */
+function pairClickTotal(r: PerformancePairRow): number {
+  const c = r.outbound_clicks;
+  return c ? c.to_you + c.shared + c.elsewhere : 0;
+}
+
 /**
  * No activity: no views by people in the window (ruled 2026-12-16, ruling Z). Crawls do
  * not make a row active. Clicks count too once collected, because a click is a person's.
@@ -1354,7 +1377,97 @@ function sortPairs(
 function productIsZero(r: PerformanceProductRow): boolean {
   return r.views === 0 && r.pair_views === 0 && (r.outbound_clicks ?? 0) === 0;
 }
-const pairIsZero = (r: PerformancePairRow) => r.views === 0;
+const pairIsZero = (r: PerformancePairRow) => r.views === 0 && pairClickTotal(r) === 0;
+
+// ─── Outbound clicks ──────────────────────────────────────────────────────────
+
+/**
+ * What the report knows about outbound clicks for one request (§3.8). `available` is
+ * true when the export stored at least one day of the current window. A previous click
+ * figure is compared only when every previous day is stored (`previousCovered`), the
+ * clicks form of the `earliest_available_day` rule: a total over part of a period
+ * would read as a fall.
+ */
+export interface ClickFacts {
+  available: boolean;
+  /** The oldest stored day overall, or null. */
+  since: string | null;
+  /** Stored days in the window and its previous period. */
+  pulled: ReadonlySet<string>;
+  /** Stored days in the current window. */
+  currentDays: number;
+  /** Stored days in the current window the runner cut at the row cap. */
+  truncatedDays: number;
+  previousCovered: boolean;
+  fold: OutboundClicksFold;
+}
+
+const NO_CLICKS: ClickFacts = {
+  available: false,
+  since: null,
+  pulled: new Set(),
+  currentDays: 0,
+  truncatedDays: 0,
+  previousCovered: false,
+  fold: { deliveredPerDay: new Map(), productDelivered: new Map(), pairBuckets: new Map() },
+};
+
+async function readClickFacts(
+  db: Db,
+  scope: PerformanceScopeRead,
+  w: PerformanceWindowRange,
+): Promise<ClickFacts> {
+  const { rows, coverage } = await readOutboundClicks(
+    db,
+    { vendorId: scope.picked ? null : scope.vendorId, productIds: scope.scopeIds },
+    w.prevFrom,
+    w.to,
+  );
+  const currentDays = daysInWindow(w.from, w.to).filter((d) => coverage.pulled.has(d)).length;
+  if (currentDays === 0) return { ...NO_CLICKS, since: coverage.since };
+  const current = daysInWindow(w.from, w.to);
+  return {
+    available: true,
+    since: coverage.since,
+    pulled: coverage.pulled,
+    currentDays,
+    truncatedDays: current.filter((d) => coverage.truncated.has(d)).length,
+    // Compared only when BOTH periods are fully stored: a partly stored current window
+    // against a whole previous one would read as a fall (§3.8). The
+    // `outbound_clicks_partial` note explains the missing comparison.
+    previousCovered:
+      currentDays === current.length &&
+      daysInWindow(w.prevFrom, w.prevTo).every((d) => coverage.pulled.has(d)),
+    fold: foldOutboundClicks(rows, {
+      vendorId: scope.vendorId,
+      scopeIds: scope.scopeIds,
+      picked: scope.picked !== null,
+      currentFrom: w.from,
+      pulled: coverage.pulled,
+    }),
+  };
+}
+
+/**
+ * Counted views per pair key on the current window's days the click export has NOT
+ * stored. `missing_docs_link` reads them as the stand-in for clicks on those days only
+ * (§4.4): a day with stored clicks fires on clicks, a day without falls back to views.
+ */
+function pairViewsWithoutClicks(
+  rows: readonly ViewGroup[],
+  w: PerformanceWindowRange,
+  clicks: ClickFacts,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    if (r.day < w.from || clicks.pulled.has(r.day)) continue;
+    const [a, b] = canonicalPairIds(r.pairA, r.pairB);
+    if (r.productId !== null || a === null || b === null) continue;
+    const key = `${a}:${b}`;
+    out.set(key, (out.get(key) ?? 0) + Number(r.views));
+  }
+  return out;
+}
 
 /** Every product id a pair row may name, delisted edges and their connectors included. */
 function pairProductIds(catalog: Catalog, views: ViewsFold, crawls: CrawlsFold | null): string[] {
@@ -1453,6 +1566,13 @@ function count(c: WindowCounts, previousMeasured: boolean): PerformanceCount {
   return { current: c.cur, previous: previousMeasured ? c.prev : null };
 }
 
+/** Delivered clicks over the stored days of `[from, to]`. */
+function sumDays(clicks: ClickFacts, from: string, to: string): number {
+  let n = 0;
+  for (const [day, c] of clicks.fold.deliveredPerDay) if (day >= from && day <= to) n += c;
+  return n;
+}
+
 // ─── The summary ──────────────────────────────────────────────────────────────
 
 /**
@@ -1509,10 +1629,14 @@ export async function readPerformanceReport(
     vendorId: scope.picked ? null : scope.vendorId,
     productIds: scope.scopeIds,
   };
-  const [crawls, breakdownRows] = await Promise.all([
+  const [crawls, breakdownRows, clicksRead] = await Promise.all([
     section('crawls', () => readCrawls(db, scope, w)),
     section('breakdowns', () => breakdownWalkQuery(db, scopeEntity, classes.predicate, w)),
+    section('clicks', () => readClickFacts(db, scope, w)),
   ]);
+  const clicks = clicksRead ?? NO_CLICKS;
+  const clicksOn = (day: string): number | null =>
+    clicks.available && clicks.pulled.has(day) ? (clicks.fold.deliveredPerDay.get(day) ?? 0) : null;
 
   const startedAt = measurement.startedAt;
   const measuredFrom = measuredFromOf(measurement, w);
@@ -1530,7 +1654,7 @@ export async function readPerformanceReport(
         profile_views: picked ? null : profile,
         product_views: product,
         pair_views: pair,
-        outbound_clicks: null,
+        outbound_clicks: clicksOn(day),
       };
     });
 
@@ -1552,12 +1676,12 @@ export async function readPerformanceReport(
     unlisted: 'exclude' as const,
   };
   const productRows = sortProducts(
-    buildProductRows(scope, views, previousMeasured, mode),
+    buildProductRows(scope, views, previousMeasured, clicks, mode),
     DEFAULT_TABLE_SORT,
     'desc',
   );
   const pairRows = sortPairs(
-    buildPairRows(scope, { views, crawls, catalog, refs, previousMeasured, mode }),
+    buildPairRows(scope, { views, crawls, catalog, refs, previousMeasured, clicks, mode }),
     DEFAULT_TABLE_SORT,
     'desc',
   );
@@ -1588,7 +1712,13 @@ export async function readPerformanceReport(
       refs: refs.visible,
       pairViews: currentPairViews,
       productViews: currentProductViews,
-      pairClicks: null,
+      // Delivered clicks on the stored days, and views standing in on the days without.
+      pairClicks: clicks.available
+        ? new Map([...clicks.fold.pairBuckets].map(([k, b]) => [k, b.cur.to_you]))
+        : null,
+      pairViewsWithoutClicks: clicks.available
+        ? pairViewsWithoutClicks(viewsRead.rows, w, clicks)
+        : null,
     }),
   );
 
@@ -1622,6 +1752,8 @@ export async function readPerformanceReport(
     crawlsFailed: crawls === null,
     breakdownsFailed: breakdownRows === null,
     suggestionsFailed: suggestions === null,
+    clicksFailed: clicksRead === null,
+    clicks,
     sources,
     countries,
   });
@@ -1638,14 +1770,20 @@ export async function readPerformanceReport(
         : null,
       claimed_at: scope.claimedAt,
       last_refreshed_at: measurement.lastRefreshedAt,
-      outbound_clicks: 'not_collected',
+      outbound_clicks: clicks.available ? 'available' : 'not_collected',
+      outbound_clicks_from: clicks.since,
     },
     scope: { product: scope.picked, products: scope.listed },
     totals: {
       profile_views: picked ? { not_applicable: true } : count(totalsOf(0), previousMeasured),
       product_views: count(totalsOf(1), previousMeasured),
       pair_views: count(totalsOf(2), previousMeasured),
-      outbound_clicks: { unavailable: 'not_collected' },
+      outbound_clicks: clicks.available
+        ? {
+            current: sumDays(clicks, w.from, w.to),
+            previous: clicks.previousCovered ? sumDays(clicks, w.prevFrom, w.prevTo) : null,
+          }
+        : { unavailable: 'not_collected' },
       crawls: crawls ? count(crawls.total, previousMeasured) : { unavailable: 'failed' },
       assistant_fetches: crawls
         ? count(crawls.assistant, previousMeasured)
@@ -1681,6 +1819,8 @@ interface NoteFacts {
   crawlsFailed: boolean;
   breakdownsFailed: boolean;
   suggestionsFailed: boolean;
+  clicksFailed: boolean;
+  clicks: ClickFacts;
   sources: FlooredBreakdown;
   countries: FlooredBreakdown;
 }
@@ -1767,6 +1907,24 @@ function buildNotes(f: NoteFacts): VendorNote[] {
       ),
     );
   }
+  if (f.clicks.available && f.clicks.currentDays < f.w.days && f.clicks.since !== null) {
+    notes.push(
+      vnote(
+        'outbound_clicks_partial',
+        `Outbound clicks are stored for ${f.clicks.currentDays} of the ${f.w.days} days in this period, so the click totals cover those days only. Clicks are collected from ${f.clicks.since}.`,
+        { days_collected: f.clicks.currentDays, days: f.w.days, since: f.clicks.since },
+      ),
+    );
+  }
+  if (f.clicks.available && f.clicks.truncatedDays > 0) {
+    notes.push(
+      vnote(
+        'outbound_clicks_truncated',
+        `On ${f.clicks.truncatedDays} days of this period the click export kept only the largest rows and counted the rest as unattributed, so click figures on those days are a floor.`,
+        { days: f.clicks.truncatedDays },
+      ),
+    );
+  }
   if ([f.sources, f.countries].some(hasHiddenCells)) {
     notes.push(
       vnote(
@@ -1798,6 +1956,7 @@ function buildNotes(f: NoteFacts): VendorNote[] {
     [f.crawlsFailed, 'crawls'],
     [f.breakdownsFailed, 'breakdowns'],
     [f.suggestionsFailed, 'suggestions'],
+    [f.clicksFailed, 'clicks'],
   ] as const) {
     if (failed) {
       notes.push(
@@ -1818,15 +1977,20 @@ export async function readVendorPerformanceProducts(
   const { query } = input;
   const w = resolvePerformanceWindow(query, input.now);
   const scope = await readScope(db, input.vendorId, query.product);
-  const [measurement, viewsRead] = await Promise.all([
+  const [measurement, viewsRead, clicks] = await Promise.all([
     readMeasurement(db, input.now),
     readViews(db, scope, w),
+    section('clicks', () => readClickFacts(db, scope, w)),
   ]);
   const views = foldViews(viewsRead.rows, scope, w);
   const previousMeasured = w.prevFrom >= measuredFromOf(measurement, w);
-  const rows = buildProductRows(scope, views, previousMeasured, input.mode).filter((r) =>
-    matches(query.q, r.product.name),
-  );
+  const rows = buildProductRows(
+    scope,
+    views,
+    previousMeasured,
+    clicks ?? NO_CLICKS,
+    input.mode,
+  ).filter((r) => matches(query.q, r.product.name));
   return pageOf(
     input.mode,
     sortProducts(rows, query.sort, query.dir ?? defaultTableDir(query.sort)),
@@ -1843,12 +2007,14 @@ export async function readVendorPerformancePairs(
   const { query } = input;
   const w = resolvePerformanceWindow(query, input.now);
   const scope = await readScope(db, input.vendorId, query.product);
-  const [measurement, viewsRead, catalog, crawls] = await Promise.all([
+  const [measurement, viewsRead, catalog, crawls, clicksRead] = await Promise.all([
     readMeasurement(db, input.now),
     readViews(db, scope, w),
     readCatalogPairs(db, scope.scopeIds, scope.vendorId),
     section('crawls', () => readCrawls(db, scope, w)),
+    section('clicks', () => readClickFacts(db, scope, w)),
   ]);
+  const clicks = clicksRead ?? NO_CLICKS;
   const views = foldViews(viewsRead.rows, scope, w);
   const refs = await productRefs(db, pairProductIds(catalog, views, crawls));
   const rows = buildPairRows(scope, {
@@ -1857,6 +2023,7 @@ export async function readVendorPerformancePairs(
     catalog,
     refs,
     previousMeasured: w.prevFrom >= measuredFromOf(measurement, w),
+    clicks,
     mode: input.mode,
   }).filter((r) => matches(query.q, r.products[0].name, r.products[1].name));
   return pageOf(

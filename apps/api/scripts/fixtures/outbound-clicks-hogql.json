@@ -1,0 +1,97 @@
+{
+  "_note": "AECI-940. A recorded-shape HogQL answer for the outbound click export, written by hand from the query's SELECT list and PostHog's documented query response (columns, results, types). It is NOT a capture of a live answer: no PostHog key was used. Ids are the local seed's catalog ids (seed/catalog.sql), so a local post resolves. Range 2026-12-10 to 2026-12-12; 2026-12-12 has no events.",
+  "columns": [
+    "day",
+    "source_entity_type",
+    "source_entity_id",
+    "owner_vendor_id",
+    "link_origin",
+    "link_purpose",
+    "clicks"
+  ],
+  "types": [
+    ["day", "String"],
+    ["source_entity_type", "Nullable(String)"],
+    ["source_entity_id", "Nullable(String)"],
+    ["owner_vendor_id", "Nullable(String)"],
+    ["link_origin", "Nullable(String)"],
+    ["link_purpose", "Nullable(String)"],
+    ["clicks", "UInt64"]
+  ],
+  "results": [
+    [
+      "2026-12-10",
+      "product",
+      "b0000000-0000-4000-8000-000000000001",
+      "a0000000-0000-4000-8000-000000000001",
+      "vendor",
+      "website",
+      5
+    ],
+    [
+      "2026-12-10",
+      "pair",
+      "b0000000-0000-4000-8000-000000000001:b0000000-0000-4000-8000-000000000002",
+      "a0000000-0000-4000-8000-000000000001",
+      "vendor",
+      "docs",
+      3
+    ],
+    [
+      "2026-12-10",
+      "pair",
+      "b0000000-0000-4000-8000-000000000002:b0000000-0000-4000-8000-000000000001",
+      "A0000000-0000-4000-8000-000000000001",
+      "vendor",
+      "docs",
+      1
+    ],
+    [
+      "2026-12-10",
+      "pair",
+      "b0000000-0000-4000-8000-000000000001:b0000000-0000-4000-8000-000000000002",
+      "a0000000-0000-4000-8000-000000000002",
+      "aeci",
+      "listing",
+      2
+    ],
+    [
+      "2026-12-10",
+      "vendor",
+      "a0000000-0000-4000-8000-000000000001",
+      "a0000000-0000-4000-8000-000000000001",
+      "vendor",
+      "docs",
+      1
+    ],
+    ["2026-12-10", null, null, null, null, null, 4],
+    [
+      "2026-12-11",
+      "product",
+      "b0000000-0000-4000-8000-000000000001",
+      "a0000000-0000-4000-8000-000000000001",
+      "vendor",
+      "website",
+      2
+    ],
+    ["2026-12-11", "product", "b0000000-0000-4000-8000-000000000002", null, "aeci", "source", 1],
+    [
+      "2026-12-11",
+      "integration",
+      "b0000000-0000-4000-8000-000000000002",
+      "a0000000-0000-4000-8000-000000000001",
+      "vendor",
+      "docs",
+      1
+    ],
+    [
+      "2026-12-11",
+      "product",
+      "b0000000-0000-4000-8000-000000000001",
+      "a0000000-0000-4000-8000-000000000001",
+      "partner",
+      "website",
+      1
+    ]
+  ]
+}

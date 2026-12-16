@@ -124,7 +124,7 @@ describe('CRON_JOBS ↔ the PostHog liveness registry', () => {
   it('watches exactly the known GitHub Actions jobs, and only those', () => {
     // Pinned so the `scheduler` field cannot quietly hide a real cron from the
     // equality above.
-    expect(runners).toEqual(['indexnow-send']);
+    expect(runners).toEqual(['indexnow-send', 'outbound-clicks-export']);
   });
 
   it('has no side list of unwatched crons', () => {

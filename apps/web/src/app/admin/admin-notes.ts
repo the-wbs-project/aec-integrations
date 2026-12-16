@@ -340,6 +340,10 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
   // AECI-940, ruled 2026-12-16: the day in-app navigation began to count.
   in_app_navigation_counted_from: (p) =>
     $localize`:@@admin.notes.inAppNavigationCountedFrom:Product and profile views count visits that moved to the page from inside the site from ${str(p, 'since')}:SINCE:. Before that day they count only visits that opened the page directly, so earlier figures are lower. Integration page views always counted both.`,
+  outbound_clicks_partial: (p) =>
+    $localize`:@@admin.notes.outboundClicksPartial:Outbound clicks are stored for ${num(p, 'days_collected')}:DAYS_COLLECTED: of the ${num(p, 'days')}:DAYS: days in this period, so the click totals cover those days only. Clicks are collected from ${str(p, 'since')}:SINCE:.`,
+  outbound_clicks_truncated: (p) =>
+    $localize`:@@admin.notes.outboundClicksTruncated:On ${num(p, 'days')}:DAYS: days of this period the click export kept only the largest rows and counted the rest as unattributed. Clicks on those days are a floor. Forged analytics events are the likely cause.`,
 };
 
 /**

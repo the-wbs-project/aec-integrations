@@ -139,6 +139,8 @@ export type AdminWindow = z.infer<typeof AdminWindowSchema>;
  * | `partial_failure` | AECI-940. A `warn`, **gated**: one section's source failed and the rest of the report stands. `params.section` names it (`crawls`, `sources`, `countries`, `search`, `suggestions`) |
  * | `window_partly_measured` | AECI-940. A `warn`, **gated**: the window starts before the oldest day `page_views` holds (`params.measured_from`), so its totals cover `params.measured_days` of `params.days` days. The previous period is not compared unless all of it is measured |
  * | `in_app_navigation_counted_from` | AECI-940. An `info`, **gated**: the Performance window or its previous period starts before ingest named the product or vendor on an in-app (SPA) navigation (`SPA_ENTITY_ATTRIBUTION_STARTS_AT`, ruled 2026-12-16). Product and profile views before `params.since` count only visits that opened the page directly. Integration-page views always counted both. Shown to the operator and the vendor. It replaced the operator-only `views_exclude_in_app_navigation` |
+ * | `outbound_clicks_truncated` | AECI-940. A `warn`, **gated**: on `params.days` stored days of the window the export cut the day at its row cap or PostHog's row limit and folded the rest into the unattributed count. A flood of forged `external_link_clicked` events is the likely cause. Click totals on those days are a floor |
+ * | `outbound_clicks_partial` | AECI-940. A `warn`, **gated**: outbound clicks are collected, but the daily PostHog export has not stored every day of the window, so the click totals cover `params.days_collected` of `params.days` days. `params.since` is the oldest stored day. A previous click figure is compared only when every previous day is stored |
  * | `stub_actions_never_fetched` | `params.never_fetched` of `params.total` stubs on this page carry `actions IS NULL`, which means the per-listing inventory has never been fetched — **not** that the listing has no actions. The inventory is ~73k actions across MindCloud alone and is fetched lazily, so most stubs carry null indefinitely (§9a.3) |
  */
 export const AdminNoteCodeSchema = z.enum([
@@ -219,6 +221,11 @@ export const AdminNoteCodeSchema = z.enum([
   // navigation began to count toward product and profile views (ruled 2026-12-16).
   'window_partly_measured',
   'in_app_navigation_counted_from',
+  // AECI-940 — outbound clicks from the daily PostHog export: some window days are not
+  // stored, so the click totals cover fewer days than the window.
+  'outbound_clicks_partial',
+  // AECI-940 — a stored day was cut at the row cap (most likely forged events).
+  'outbound_clicks_truncated',
 ]);
 export type AdminNoteCode = z.infer<typeof AdminNoteCodeSchema>;
 

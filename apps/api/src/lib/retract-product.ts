@@ -41,6 +41,8 @@
  *   licenses                   assigned_product_id    set null    --force when live; NULLed + audited
  *   search_console_daily / _url_status / _query_windows (product_id, pair_product_a_id,
  *   pair_product_b_id)                                set null    FK action; NULLed, row kept
+ *   outbound_click_daily (product_id, pair_product_a_id,
+ *   pair_product_b_id)                                set null    FK action; NULLed, row kept
  *
  * `licenses.assigned_product_id` (AECI-1350, migration 0073) is NULLed by the plan, never
  * left to its `ON DELETE SET NULL`. A license is domain state, and the FK action would
@@ -261,6 +263,11 @@ export const PRODUCT_FK_HANDLING: Readonly<Record<string, FkOutcome>> = {
   'search_console_query_windows.product_id': 'fk-action',
   'search_console_query_windows.pair_product_a_id': 'fk-action',
   'search_console_query_windows.pair_product_b_id': 'fk-action',
+  // AECI-940 (0163): outbound click totals per source page. SET NULL detaches the
+  // product and keeps the row and its raw source key, the only copy of the totals.
+  'outbound_click_daily.product_id': 'fk-action',
+  'outbound_click_daily.pair_product_a_id': 'fk-action',
+  'outbound_click_daily.pair_product_b_id': 'fk-action',
 };
 
 /** Every FK into a table this lane DELETEs from (other than `products` itself),

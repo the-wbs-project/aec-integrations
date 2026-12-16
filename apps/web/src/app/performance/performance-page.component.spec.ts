@@ -152,6 +152,16 @@ describe('PerformancePage', () => {
       expect(def).not.toContain('"fewer than');
     });
 
+    it('tells the operator, not yet the vendor, that a third party can inflate clicks (AECI-940)', async () => {
+      const op = text((await mount('default', 'operator')).el.querySelector('[data-def="click"]'));
+      expect(op).toContain('a third party can inflate them');
+      const vendor = text(
+        (await mount('default', 'vendor')).el.querySelector('[data-def="click"]'),
+      );
+      expect(vendor).toContain('A click is not a lead.');
+      expect(vendor).not.toContain('third party');
+    });
+
     it('shows hidden cells as "Hidden for privacy", last, with no count, flag or total', async () => {
       const { el } = await mount('default', 'vendor');
       const sources = el.querySelector('[data-perf-breakdown="sources"]')!;
