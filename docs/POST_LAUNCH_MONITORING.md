@@ -1706,6 +1706,22 @@ unchanged. The residual series ends. A row carries the deploy SHA, so the three 
 after the last tier deployed (AECI-1465). Each of those three times is the `DEPLOYED_AT` the deploy
 passed to `wrangler deploy`, cut to the minute. Production's row shows on the overview until 2026-11-25.
 
+**AECI-940: in-app navigation names its product or vendor (ruled 2026-12-16). Rows pending.**
+From this deploy, ingest stores `product_id` or `vendor_id` on an in-app (SPA) view of a product or
+vendor page, by the slug in its path, as it already did for an arrival. No row is added or removed,
+and no class changes. So the overview's arrival and class series do not move, and each tier's row
+reads arrivals comparable: **yes**. What moves is every per-product and per-vendor count: home
+trending and "Most viewed", the `/admin/traffic` product breakdown, the digest's top products and the
+vendor Performance report. Each tier gets one row, added after that tier deploys, with its SHA and
+the `DEPLOYED_AT` cut to the minute, in the same PR as the matching `COLLECTION_METHOD_CHANGES`
+entry. The row's change cell reads "AECI-940: in-app (SPA) views of product and vendor pages name
+their product or vendor". Its effect cell reads "Per-product and per-vendor view counts rise from
+this deploy. Totals and classes do not move." The Performance report carries its own dated note
+for the same change, driven by `SPA_ENTITY_ATTRIBUTION_STARTS_AT` (`VENDOR_PERFORMANCE_SPEC.md`
+§4.4), which is set to production's deploy day in the same PR as production's row. A run of
+`scripts/ops/2026-12-spa-entity-backfill/` fills older rows. It is not a collection change and adds
+no row here. Its README says how it moves the Performance seam.
+
 ---
 
 ## 4. Triage → ticket loop

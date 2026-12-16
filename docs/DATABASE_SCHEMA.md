@@ -4398,7 +4398,7 @@ The guard is `dedupe_key` + its UNIQUE index (see the DDL below) at ingest, plus
 - **Read through one helper.** `lib/product-attributed-views.ts` expands a row into one row per product it names. Home trending, the `/admin` product breakdown and the digest's top products all go through it, so a pair view counts once for each endpoint. The breakdown groups on the attributed id before it joins `products`, so the join runs once per group, not once per view (AECI-1492). The pair columns never feed `integration_count` (`count-lockstep.spec.ts`).
 - **Older rows.** `scripts/ops/2026-10-pair-page-view-backfill/` re-derives the columns from `concrete_path`. It has not run on production. Rows older than AECI-585 have no `concrete_path` and cannot be attributed.
 
-**`path` vs `concrete_path` (AECI-585).** `path` is the route the *writer* named: the pattern (`/products/:slug`) when it knows one, and the concrete path otherwise (the browser tracker, an arrival on any other page). Until AECI-1297 an SSR resolver supplied the pattern. Since then the gateway parses it from the URL (`parseLandingPath`), on a cache hit and a miss alike, and the API resolves the entity id from the concrete path. It has always been that mix. `concrete_path` is new and is *always* the real URL path, locale-stripped and without query or hash. Both are stored because they answer different questions: grouping "top pages" wants the pattern, naming an individual row wants the concrete path. Product and vendor rows could always recover a name through their FK; taxonomy rows could not, which is what made this column necessary.
+**`path` vs `concrete_path` (AECI-585).** `path` is the route the *writer* named: the pattern (`/products/:slug`) when it knows one, and the concrete path otherwise (the browser tracker, an arrival on any other page). Until AECI-1297 an SSR resolver supplied the pattern. Since then the gateway parses it from the URL (`parseLandingPath`), on a cache hit and a miss alike, and the API resolves the entity id from the concrete path. It has always been that mix. Since AECI-940 (ruled 2026-12-16) the API also resolves the product or vendor id of an in-app (`spa`) row from its concrete path, which the tracker sends as `route`. `concrete_path` is new and is *always* the real URL path, locale-stripped and without query or hash. Both are stored because they answer different questions: grouping "top pages" wants the pattern, naming an individual row wants the concrete path. Product and vendor rows could always recover a name through their FK; taxonomy rows could not, which is what made this column necessary.
 
 **Turnstile verdict (AECI-1457, migration `0095`, ADR 0049).** `turnstile_verdict` is Cloudflare Turnstile's per-view answer: `pass`, `fail` or `unknown` (`TURNSTILE_VERDICTS` in `@aeci/shared`). It is classifier evidence, never an exclusion axis. Nothing reads it as "drop this row". `fail` means siteverify rejected the token: an invalid token, or a `cData` that is present and differs from the one expected. `unknown` means the check ran and could not answer: a siteverify timeout, an outage, a spent token, or a success whose expected `cData` is missing. It is never automation evidence. A widget that cannot produce a token (it raises an error, or times out) sends none, so the row stores NULL and the metric says `verdict:absent`. Two writers set it:
 
@@ -4425,6 +4425,10 @@ create table page_views (
   id bigserial primary key,
   path text not null, -- route PATTERN when the writer knows one, else concrete; public routes only (AECI-575)
   concrete_path text, -- always the real URL path, locale-stripped, no query/hash (AECI-585); null before it shipped
+  -- The product or vendor the page is about: from an explicit entity_type, else by slug from
+  -- concrete_path, for an arrival since AECI-1297 and for an in-app ('spa') view since AECI-940
+  -- (ruled 2026-12-16). Earlier SPA rows hold NULL unless scripts/ops/2026-12-spa-entity-backfill/
+  -- has run. A taxonomy page reached in-app names no term. Unknown or retired slug: NULL.
   product_id uuid references products(id),
   vendor_id uuid references vendors(id),
   -- AECI-929 / §13 D25: the two endpoint products of an integration pair page, lower id
@@ -4551,8 +4555,8 @@ create table page_views (
 
   -- AECI-934 (§13 D26, migration 0068). 1 = a verified vendor_admin session viewed an
   -- entity that vendor owns: the row's vendor_id, any product_vendors row (primary or
-  -- not) for product_id or either pair endpoint, or, for an SPA hop that stores no
-  -- entity id, the /products/:slug or /vendors/:slug in the path. Decided once at
+  -- not) for product_id or either pair endpoint, or, for a row that stores no entity id
+  -- (every SPA hop before AECI-940), the /products/:slug or /vendors/:slug in the path. Decided once at
   -- ingest (lib/operator-session.ts + lib/owner-visit.ts), with the same expiry grace
   -- as is_operator (D22). One boolean: the vendor id is never stored.
   -- Null = unknown and reads as NOT an owner visit. Every row written before 0068 is null

@@ -3800,8 +3800,10 @@ In priority order. "Chris" marks a ruling only he can make.
 7. **Bing stage 1 before AECI-821.** Recommended: show it (§5.24.7).
 8. **`page_views.product_id` scope.** Resolved by AECI-818: narrowed. Ingest sets `product_id` from
    an explicit `entity_type` as well as from a detail-page arrival (`resolveEntity` in
-   `routes/page-views.ts`), so it is not provably detail-only. The cohort match therefore also
-   requires `path = '/products/:slug'`, or `'/vendors/:slug'` for a vendor.
+   `lib/page-view-ingest.ts`), so it is not provably detail-only. The cohort match therefore also
+   requires `path = '/products/:slug'`, or `'/vendors/:slug'` for a vendor. Since AECI-940 an
+   in-app (SPA) view of a detail page sets it too. Its `path` is the concrete path, not the
+   pattern, so the cohort match still leaves it out, as it should: a crawler fetch is an arrival.
 
 ## 6. API surface
 
@@ -4976,7 +4978,7 @@ D1–D4 were settled when this document was drafted. **D5–D11 were settled by 
 
   **The ownership rule is wider than the primary vendor, and covers both ends of a pair.** The flag is true when the row's `vendor_id` is the session vendor, or when any `product_vendors` row ties that vendor to the row's `product_id` or to either pair endpoint (`pair_product_a_id`, `pair_product_b_id`, D25). Chris ruled on 2026-10-12 that a co-owner viewing its own listing is not buyer demand, so non-primary rows count. A vendor looking at a pair page that includes one of its products is looking at its own listing.
 
-  **SPA hops are matched by the slug in the path.** The browser tracker sends only `{ route, navigation }`, so an in-app hop to a product or vendor page stores no entity id. That is the common case, because a vendor clicking from its portal to its listing is an SPA hop. Chris ruled on 2026-10-12 that the flag reads the `/products/:slug` or `/vendors/:slug` slug from the path. Only the flag reads it: `product_id` and `vendor_id` storage is unchanged. Sub-pages such as `/products/:slug/review` do not match.
+  **SPA hops are matched by the slug in the path.** The browser tracker sends only `{ route, navigation }`, so until AECI-940 an in-app hop to a product or vendor page stored no entity id. That is the common case, because a vendor clicking from its portal to its listing is an SPA hop. Chris ruled on 2026-10-12 that the flag reads the `/products/:slug` or `/vendors/:slug` slug from the path. Since AECI-940 (ruled 2026-12-16) ingest stores the hop's `product_id` or `vendor_id` from the same slug, so the flag gives the same answer through the id, and the slug branch is left for a row whose id did not resolve. Sub-pages such as `/products/:slug/review` do not match.
 
   **The D22 expiry grace applies to vendor sessions too.** The grace is part of the one shared verification, and its reasoning carries over unchanged. `is_owner_visit` grants nothing, and a vendor browsing its own listing across an hourly token expiry would otherwise be counted as a buyer in its own report. The containment is the same: `verifySupabaseJwtWithinGrace` stays separate from the authorization path.
 

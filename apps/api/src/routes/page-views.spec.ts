@@ -12,6 +12,7 @@ import {
   products,
   productVendors,
   profiles,
+  slugRedirects,
   taxonomyAudiences,
   taxonomyCategories,
   taxonomyPhases,
@@ -791,8 +792,24 @@ describe('is_owner_visit (AECI-934 / §13 D26)', () => {
   it('flags an SPA hop to the vendor’s own product page, which sends only the route', async () => {
     const row = await postAs(VENDOR_ADMIN_ID, { route: '/products/ours-app', navigation: 'spa' });
     expect(row.isOwnerVisit).toBe(true);
-    // Only the flag reads the path: product attribution is unchanged.
-    expect(row.productId).toBeNull();
+    // AECI-940: the hop now names its product too, by the same slug.
+    expect(row.productId).toBe(u(1));
+  });
+
+  it('flags an SPA hop to the vendor’s own vendor page, and not to another’s', async () => {
+    const own = await postAs(VENDOR_ADMIN_ID, { route: '/vendors/ours', navigation: 'spa' });
+    expect(own).toMatchObject({ isOwnerVisit: true, vendorId: OURS });
+    await t.db.delete(pageViews);
+    const other = await postAs(VENDOR_ADMIN_ID, { route: '/vendors/theirs', navigation: 'spa' });
+    expect(other).toMatchObject({ isOwnerVisit: false, vendorId: THEIRS });
+  });
+
+  it('stores false for an SPA hop to another vendor’s product page', async () => {
+    const row = await postAs(VENDOR_ADMIN_ID, {
+      route: '/products/theirs-app',
+      navigation: 'spa',
+    });
+    expect(row).toMatchObject({ isOwnerVisit: false, productId: u(2) });
   });
 
   it('flags the vendor’s own vendor page', async () => {
@@ -1222,10 +1239,59 @@ describe('arrival entity from the path (AECI-1297)', () => {
     expect(row.productId).toBe(u(2));
   });
 
-  it('leaves an SPA row unattributed, as before', async () => {
+  // AECI-940 (Chris, 2026-12-16): in-app navigation counts toward product and profile
+  // views. The tracker sends `{ route, navigation: 'spa' }`, `route` being the concrete
+  // path, and ingest resolves it with the same slug lookup an arrival uses.
+  it('resolves the product id of an SPA row from its route', async () => {
     const row = await arrive({ route: '/products/revit', navigation: 'spa' });
-    expect(row.productId).toBeNull();
+    expect(row.productId).toBe(u(1));
+    expect(row.vendorId).toBeNull();
     expect(row.navigation).toBe('spa');
+    expect(row.path).toBe('/products/revit');
+    expect(row.concretePath).toBe('/products/revit');
+    expect([row.pairProductAId, row.pairProductBId]).toEqual([null, null]);
+  });
+
+  it('resolves the vendor id of an SPA row from its route', async () => {
+    const row = await arrive({ route: '/vendors/autodesk', navigation: 'spa' });
+    expect(row.vendorId).toBe(u(3));
+    expect(row.productId).toBeNull();
+  });
+
+  it.each([
+    ['an unknown slug', '/products/ghost'],
+    ['a retired slug, which 301s before it renders', '/products/revit-old'],
+    ['a product sub-page', '/products/revit/review'],
+    ['a vendor sub-page', '/vendors/autodesk/claim'],
+    ['a non-entity page', '/products'],
+  ])('keeps an SPA row on %s with null ids', async (_label, route) => {
+    // A retired slug is not looked up through `slug_redirects`, as for an arrival.
+    await t.db
+      .insert(slugRedirects)
+      .values({ entity: 'product', fromSlug: 'revit-old', toSlug: 'revit' });
+    const row = await arrive({ route, navigation: 'spa' });
+    expect([row.productId, row.vendorId]).toEqual([null, null]);
+    expect(row.concretePath).toBe(route);
+  });
+
+  it('leaves a taxonomy page reached in-app without a term, as before', async () => {
+    // The ruling covers product and profile views only.
+    const row = await arrive({ route: '/trades/electrical', navigation: 'spa' });
+    expect([row.taxonomyKind, row.taxonomyId]).toEqual([null, null]);
+  });
+
+  it('leaves a row that states no navigation unattributed, as before', async () => {
+    const row = await arrive({ route: '/products/revit' });
+    expect(row.productId).toBeNull();
+    expect(row.navigation).toBeNull();
+  });
+
+  it('resolves a DNT/GPC SPA row the same way and still minimises it', async () => {
+    const { res, settle } = post({ route: '/products/revit', navigation: 'spa' }, { dnt: '1' });
+    expect((await res).status).toBe(204);
+    await settle();
+    const [row] = await t.db.select().from(pageViews);
+    expect(row).toMatchObject({ productId: u(1), privacySignal: true, userAgentHash: null });
   });
 });
 

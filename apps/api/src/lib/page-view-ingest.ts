@@ -231,7 +231,8 @@ const NO_ENTITY: ResolvedEntity = {
 
 /**
  * The row's entity columns. An explicit `entity_type` in the body wins; an arrival
- * without one is resolved from its concrete path (AECI-1297, `resolveEntityBySlug`).
+ * without one is resolved from its concrete path (AECI-1297, `resolveEntityBySlug`),
+ * and so is an in-app (SPA) view of a product or vendor page (AECI-940).
  *
  * `resolveEntityById` maps `(entity_type, entity_id)` onto the row's entity columns, confirming the
  * referenced row exists (cheap PK lookup) so a stale/spoofed id is stored as null.
@@ -244,14 +245,28 @@ const NO_ENTITY: ResolvedEntity = {
  * existence check below IS the integrity guarantee, exactly as it is for the
  * product and vendor branches.
  */
-async function resolveEntity(db: Db, payload: PageViewPayload): Promise<ResolvedEntity> {
+async function resolveEntity(
+  db: Db,
+  payload: PageViewPayload,
+  concretePath: string,
+): Promise<ResolvedEntity> {
   if (payload.entity_type) return resolveEntityById(db, payload);
   // AECI-1297 — the gateway writes every arrival, on an edge-cache HIT too, where
   // no resolver ran to name the entity. It sends `{ route, path }` only, so the
-  // entity comes from the concrete path. Arrivals only: a `browser-spa` row has
-  // always been attributed by `route` alone, and this keeps it that way.
+  // entity comes from the concrete path.
   if (payload.navigation === 'arrival' && payload.path) {
     return resolveEntityBySlug(db, parseLandingPath(payload.path).entity);
+  }
+  // AECI-940 (Chris, 2026-12-16): an in-app navigation counts toward product and
+  // profile views. The browser tracker sends `{ route, navigation: 'spa' }` with
+  // `route` already the concrete path, so the same slug lookup names the product
+  // or vendor. Products and vendors only: a taxonomy page reached in-app keeps no
+  // term, as before, because the ruling covers product and profile views.
+  if (payload.navigation === 'spa') {
+    const entity = parseLandingPath(concretePath).entity;
+    if (entity?.type === 'product' || entity?.type === 'vendor') {
+      return resolveEntityBySlug(db, entity);
+    }
   }
   return NO_ENTITY;
 }
@@ -489,9 +504,19 @@ async function resolveViews(
   db: Db,
   views: readonly PageViewViewMessage[],
 ): Promise<ResolvedView[]> {
+  // Keyed on everything `resolveEntity` reads. An SPA row with no `entity_type` names its
+  // page by `concretePath` (its `route`), so two in-app views of one page share one read
+  // and two different pages never share a key. Every other row keeps the key it had.
   const entityOf = memo(
-    (p: PageViewPayload) => resolveEntity(db, p),
-    (p) => JSON.stringify([p.entity_type, p.entity_id, p.navigation, p.path]),
+    (v: PageViewViewMessage) => resolveEntity(db, v.payload, v.concretePath),
+    (v) =>
+      JSON.stringify([
+        v.payload.entity_type,
+        v.payload.entity_id,
+        v.payload.navigation,
+        v.payload.path,
+        !v.payload.entity_type && v.payload.navigation === 'spa' ? v.concretePath : null,
+      ]),
   );
   const pairOf = memo(
     (path: string) => resolvePairProducts(db, parsePairPagePath(path)),
@@ -505,7 +530,7 @@ async function resolveViews(
   );
   const settled = await mapWithConcurrency(views, WORKER_CONNECTION_LIMIT, async (v) => {
     const [entity, session, pair] = await Promise.all([
-      entityOf(v.payload),
+      entityOf(v),
       v.session ?? (v.userId === null ? Promise.resolve(ANONYMOUS_SESSION) : sessionOf(v.userId)),
       pairOf(v.concretePath),
     ]);

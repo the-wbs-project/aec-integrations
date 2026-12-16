@@ -159,13 +159,14 @@ describe('PerformancePage', () => {
       expect(el.querySelector('[data-perf-hidden-foot]')).not.toBeNull();
     });
 
-    it('renders the operator-only note in operator mode only, and the partly-measured note', async () => {
-      const operator = await mount('default', 'operator');
-      expect(
-        operator.el.querySelector('[data-note="views_exclude_in_app_navigation"]'),
-      ).not.toBeNull();
-      const vendor = await mount('default', 'vendor');
-      expect(vendor.el.querySelector('[data-note="views_exclude_in_app_navigation"]')).toBeNull();
+    it('renders the in-app navigation seam in both modes, and the partly-measured note', async () => {
+      // AECI-940, ruled 2026-12-16: the seam is vendor-visible, in plain words.
+      for (const mode of ['operator', 'vendor'] as const) {
+        const page = await mount('default', mode);
+        const seam = page.el.querySelector('[data-note="in_app_navigation_counted_from"]');
+        expect(text(seam)).toContain('moved to the page from inside the site');
+        expect(text(seam)).toContain('2026');
+      }
       const first = await mount('first', 'vendor');
       expect(text(first.el.querySelector('[data-note="window_partly_measured"]'))).toMatch(
         /cover \d+ of the 30 days/,
