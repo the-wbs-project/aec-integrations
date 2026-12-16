@@ -37,6 +37,7 @@
 
 import {
   OUTBOUND_CLICKS_MAX_ROWS_PER_DAY,
+  OUTBOUND_CLICKS_MAX_ROW_CLICKS,
   OutboundClickRowSchema,
   isUtcDay,
   outboundClickRowKey,
@@ -326,8 +327,13 @@ export function parseClickTotals(body: HogqlResponse, from: string, to: string):
     }
     const key = outboundClickRowKey(parsed.data);
     const seen = bucket.rows.get(key);
-    if (seen) seen.clicks += parsed.data.clicks;
-    else bucket.rows.set(key, { ...parsed.data });
+    // Two groups summed past the per-row bound (both orientations of a forged pair key)
+    // would make the route refuse the day: the excess goes to unattributed instead.
+    if (seen) {
+      const sum = seen.clicks + parsed.data.clicks;
+      seen.clicks = Math.min(sum, OUTBOUND_CLICKS_MAX_ROW_CLICKS);
+      bucket.unattributed += sum - seen.clicks;
+    } else bucket.rows.set(key, { ...parsed.data });
   }
   return {
     days: [...byDay].map(([day, b]) =>

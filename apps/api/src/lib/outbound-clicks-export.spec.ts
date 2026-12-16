@@ -336,6 +336,20 @@ describe('queryClickRange: a day that hits the HogQL row limit (security review 
   });
 });
 
+describe('a summed row past the per-row bound', () => {
+  it('keeps the row at the bound and counts the excess as unattributed', () => {
+    const half = 600_000;
+    const results = [
+      ['2026-12-15', 'pair', `${REVIT}:${AUTOCAD}`, AUTODESK, 'vendor', 'docs', half],
+      ['2026-12-15', 'pair', `${AUTOCAD}:${REVIT}`, AUTODESK, 'vendor', 'docs', half],
+    ];
+    const [d] = parseClickTotals({ columns: COLUMNS, results }, '2026-12-15', '2026-12-15').days;
+    expect(d!.rows).toEqual([expect.objectContaining({ clicks: 1_000_000 })]);
+    expect(d!.unattributed).toBe(2 * half - 1_000_000);
+    expect(OutboundClickDayRequestSchema.safeParse({ ...d, source: 'daily' }).success).toBe(true);
+  });
+});
+
 describe('parseDayTotals', () => {
   it('reads day to clicks, and refuses a non-count', () => {
     expect([

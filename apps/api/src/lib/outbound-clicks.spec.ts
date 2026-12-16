@@ -78,7 +78,10 @@ async function manyRows(n: number): Promise<OutboundClickRow[]> {
     companyName: `Owner ${i}`,
   }));
   for (let i = 0; i < owners.length; i += 7) {
-    await t.db.insert(vendors).values(owners.slice(i, i + 7)).onConflictDoNothing();
+    await t.db
+      .insert(vendors)
+      .values(owners.slice(i, i + 7))
+      .onConflictDoNothing();
   }
   return owners.map((o) => row({ owner_vendor_id: o.id }));
 }

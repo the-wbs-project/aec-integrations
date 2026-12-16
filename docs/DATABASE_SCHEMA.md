@@ -7572,9 +7572,12 @@ post wins.
 
 **Raw keys beside entity columns.** The primary key is the raw event keys, so a day replaces whole and
 a retraction never collides two rows. The entity columns are resolved at write time and
-existence-checked, as in §9.20. An id with no live row stores NULL. A reader credits a click only
-through the entity columns. The route counts the rows it could not resolve and returns them as
-`unresolved`.
+existence-checked, as in §9.20. **A row whose source id (product, vendor, or either pair side) or
+non-empty owner id is not in the catalog is dropped, not stored.** Its clicks are added to the ledger's
+`unresolved` (§9.26) and returned as the response's `unresolved`, a click count. The PostHog project key is
+public, so an unknown id is forged or stale. A row that resolved when written keeps its row if the catalog row
+is deleted later, and the FK sets that entity column to NULL (Retraction, below). A reader credits a click only
+through the entity columns.
 
 **Indexes.** Four partial indexes serve the per-vendor read, as in §9.20: `outbound_click_daily_product_idx
 (product_id, day)`, `outbound_click_daily_vendor_idx (vendor_id, day)`, `outbound_click_daily_pair_a_idx
@@ -7622,17 +7625,21 @@ mix of old and new rows.
 | `day` | text, PK | The UTC day stored |
 | `rows` | integer | §9.25 rows stored for the day. 0 is a real answer |
 | `clicks` | integer | The sum of the day's `clicks` |
-| `unattributed` | integer | The day's events with no usable ownership properties: counted here, never in a row (`VENDOR_PERFORMANCE_SPEC.md` §3.2, no backfill) |
+| `unattributed` | integer | The day's events with no usable ownership properties: counted here, never in a row (`VENDOR_PERFORMANCE_SPEC.md` §3.2, no backfill). It also holds the clicks of malformed groups and of rows the runner folded in at the row cap |
+| `unresolved` | integer, default 0 | Clicks in rows the Worker dropped at write time because a source page or owner id is not in the catalog (§9.25). Never stored as rows. A high figure means forged or stale ids |
+| `truncated` | boolean, default false | True when the runner cut the day at `OUTBOUND_CLICKS_MAX_ROWS_PER_DAY` (5,000) rows or at PostHog's 50,000 row limit and folded the rest into `unattributed`. The report adds the `outbound_clicks_truncated` note |
 | `pulled_at` | text | When the day was stored |
 | `source` | text | `daily` for the 02:20 UTC run, `manual` for a dispatched re-run or the backfill. No CHECK |
 
 No foreign keys and no secondary index: the PK serves the reader and the data-quality checks.
 `outbound_clicks_stale` reads the newest ledgered day, and `outbound_clicks_gaps` finds a day between
 the oldest and the newest with no row. Both are `error` and both are skipped on a tier with no
-`OUTBOUND_CLICKS_INGEST_TOKEN`. Same audit, erasure, retention and copy rules as §9.25. It travels with
+`OUTBOUND_CLICKS_INGEST_TOKEN`. An empty ledger raises neither (a fresh install). The liveness entry's `activeFrom`
+covers a job that never ran. The gaps walk skips a stored day that is not a real calendar day or is after today. Same audit, erasure, retention and copy rules as §9.25. It travels with
 §9.25 in the datatool copy.
 
-**Migration `0163`** is two plain `CREATE TABLE`s and the four indexes. It recreates nothing and touches
+**Migration `0163`** is two plain `CREATE TABLE`s and the four indexes. It was regenerated on 2026-12-16 (AECI-940)
+to carry `unresolved` and `truncated`. It had not shipped, so no later migration adds them. It recreates nothing and touches
 no other table. A local fixture, `apps/api/seed/outbound-clicks-fixtures.sql`, writes invented rows with
 days relative to today. It is opt-in (`pnpm --filter @aeci/api db:seed:outbound-clicks:local`, listed in
 `OPT_IN_SEED_FILES`). Five days ago is a gap and nine days ago is a ledgered zero.

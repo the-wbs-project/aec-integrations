@@ -4237,7 +4237,8 @@ As built (AECI-940, 2026-12-16): `measurement.outbound_clicks_from` is required 
 `outbound_click_daily` stores, over all time, or `null` when none is stored. It is the dated seam of
 `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 10 for clicks. The schema refuses `null` beside an `available`
 `measurement.outbound_clicks`. `totals.outbound_clicks` counts the stored days of the window only, and
-`previous` is non-null only when every day of the previous period is stored. A section whose click read
+`previous` is non-null only when **both** windows are fully stored, every day with a ledger row. A click
+never creates a row in the Integrations table: it adds to a pair row the views rules already list. A section whose click read
 failed is `partial_failure` with `params.section` `clicks`.
 
 As built: `measurement.started_at` is the oldest day `page_views` still holds, the same for
@@ -4292,7 +4293,8 @@ the report's. `total` counts rows with activity that match `q`, for the heading'
 with the unlisted ones only under `unlisted=include`. `zero_activity` counts listed rows without
 activity that match `q`, for the folded line. `unlisted` counts the rows off the public site with
 activity that match `q`, for "Show N not on the public site". A row has no activity when its view
-and click counts are all zero (ruled 2026-12-16).
+and click counts are all zero (ruled 2026-12-16). Clicks never make a row off the public site appear: they add
+to a row the views rules already list (AECI-940).
 Crawls do not count as activity. Sorting runs in memory over the whole list, because the counts
 are computed per request. A name sort uses `compareText` from `@aeci/shared/text-sort`, the
 in-memory twin of `textAsc` / `textDesc`. A pair's name is its two product names A to Z
@@ -4361,6 +4363,7 @@ operator.
 | `window_partly_measured` | `warn` | Gated. The window starts before `earliest_available_day`. `params.measured_from`, `params.measured_days`, `params.days` |
 | `in_app_navigation_counted_from` | `info` | Gated. Both floor modes. The window's previous period starts before in-app navigation counted toward product and profile views. `params.since`. Replaced the operator-only `views_exclude_in_app_navigation` (ruled 2026-12-16) |
 | `outbound_clicks_partial` | `warn` | Gated (AECI-940). Some days of the window are not stored in `outbound_click_daily`, and at least one is. `params.days_collected`, `params.days`, `params.since` (the oldest stored day). In `VendorNoteCodeSchema` and `AdminNoteCodeSchema` |
+| `outbound_clicks_truncated` | `warn` | Gated (AECI-940). On `params.days` stored days of the window the export cut the day at its row cap (5,000) or at PostHog's row limit and folded the rest into `unattributed`, so click figures on those days are a floor. Forged analytics events are the likely cause. In `VendorNoteCodeSchema` and `AdminNoteCodeSchema` |
 
 **Suggestions.** `PerformanceSuggestionSchema`, a union on `kind`. The three rules of
 `VENDOR_PERFORMANCE_SPEC.md` §5.2 item 6, from `apps/api/src/lib/vendor-performance-suggestions.ts`.
@@ -9734,32 +9737,42 @@ post of the same day replaces it whole.
     }
   ],
   "unattributed": 12,
+  "truncated": false,
   "source": "daily"
 }
 ```
 
 | Field | Rule |
 |---|---|
-| `day` | `YYYY-MM-DD`, a complete UTC day (before today), on or after `max(today − 730 days, 2026-10-10)`. 2026-10-10 is when clicks first carried their owner (AECI-933) |
-| `rows` | At most 5,000, unique by `(source_entity_type, source_entity_id, owner_vendor_id, link_origin, link_purpose)`. An empty list is a real zero day |
+| `day` | `YYYY-MM-DD`, a real calendar day (`2026-11-31`, `2026-11-99` and `2026-02-30` are refused with 400), a complete UTC day (before today), on or after `max(today − 730 days, 2026-10-10)`. 2026-10-10 is when clicks first carried their owner (AECI-933) |
+| `rows` | At most 5,000 (`OUTBOUND_CLICKS_MAX_ROWS_PER_DAY`). A longer list is refused with 400 by the schema, not 413. The runner cuts a day at the cap first, so a 400 here is a runner bug. Unique by `(source_entity_type, source_entity_id, owner_vendor_id, link_origin, link_purpose)`. An empty list is a real zero day |
 | `source_entity_type` | `product`, `vendor` or `pair` |
 | `source_entity_id` | A uuid, or `uuid:uuid` for a pair (`canonicalPairIds` order) |
 | `owner_vendor_id` | A uuid, or `null` when the owner is unknown |
 | `link_origin` | `vendor` or `aeci` |
 | `link_purpose` | `website`, `docs`, `listing`, `social`, `pricing`, `connector` or `source` |
 | `clicks` | Integer 1 to 1,000,000 |
-| `unattributed` | Integer 0 to 1,000,000. Events with no usable ownership properties. Stored on the ledger row, never in a row |
+| `unattributed` | Integer 0 to 1,000,000,000. Events with no usable ownership properties, malformed groups, and clicks the runner folded in at the row cap. Stored on the ledger row, never in a row |
+| `truncated` | Boolean, default `false`. True when the runner cut the day at the row cap or at PostHog's 50,000 row limit. Stored on the ledger row. The report adds `outbound_clicks_truncated` |
 | `source` | `daily` or `manual` |
 
 Response `200`:
 
 ```json
-{ "day": "2026-12-15", "rows": 41, "clicks": 130, "unattributed": 12, "unresolved": 1, "replaced": true }
+{ "day": "2026-12-15", "rows": 41, "clicks": 130, "unattributed": 12, "unresolved": 3, "truncated": false, "replaced": true }
 ```
 
-`unresolved` counts rows whose source page or owner no longer exists in the catalog. They are kept with
-that entity column NULL, so a reader never credits a deleted entity. `replaced` is true when the day had
-a ledger row before this post.
+`rows` and `clicks` are what was stored. `unresolved` is a **click count**, not a row count. The Worker drops
+any row whose source id (product, vendor, or either pair side) or non-empty owner id is not in the catalog,
+and adds its clicks to `unresolved` on the ledger. A forged or stale id is never stored as a click. A row that
+resolved when written keeps its row if the catalog row is deleted later, with that entity column NULL.
+`truncated` echoes the request. `replaced` is true when the day had a ledger row before this post.
+
+**Two posts of one day can interleave.** A day with more than 50 statements spans several `db.batch` calls, and
+D1 has no transaction across them. If two posts of the same day run at once, one post's rows can land after the
+other's delete and the day holds a mix. The workflow's concurrency group `outbound-clicks-export` (never
+cancelled) runs one export at a time, which prevents it. A manual `curl` to this route must not run while the
+job runs. Dispatch the workflow instead.
 
 **What a post writes.** One or more `db.batch`es: the retention prune, the delete of the day's old rows
 and ledger row, the rows, and the ledger row last (`DATABASE_SCHEMA.md` §9.25). No `audit_log` row (ADR
@@ -9769,8 +9782,9 @@ Emits `aeci.outbound_clicks.ingest{outcome:ok, source:daily|manual}` once per st
 liveness heartbeat (`OBSERVABILITY.md`).
 
 Errors: `UNAUTHENTICATED` (401: missing or wrong token, or the secret unset) · `PAYLOAD_TOO_LARGE` (413:
-the body is over 2,000,000 bytes, checked before parsing) · `MALFORMED_REQUEST` (400: the body is not
-JSON) · `VALIDATION_FAILED` (400: a body outside the schema, a duplicate row key, or a `day` that is not
+the body is over 2,000,000 bytes, `MAX_BODY_BYTES`, checked before parsing. This is the only 413) ·
+`MALFORMED_REQUEST` (400: the body is not JSON) · `VALIDATION_FAILED` (400: a body outside the schema,
+including more than 5,000 rows, an impossible date and a duplicate row key, or a `day` that is not
 complete or is outside the window above; `field` is `day` for the last) · `INTERNAL_ERROR` (500: a D1
 error, which the runner retries). Rejected requests are logged under `source:outbound-clicks-ingest`
 with the response's `trace_id`. Production only: staging and demo hold no token and answer 401.

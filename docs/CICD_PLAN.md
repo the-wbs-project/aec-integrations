@@ -1517,6 +1517,11 @@ because GitHub delays scheduled runs). A run the schedule never started is caugh
 |---|---|---|---|
 | [`outbound-clicks-export.yml`](../.github/workflows/outbound-clicks-export.yml) | `20 2 * * *` + `workflow_dispatch` (`from`, `to`) | Runs `ops:outbound-clicks-export` (`apps/api/scripts/outbound-clicks-export.ts`) against `https://www.aecintegrations.com` with `POSTHOG_OUTBOUND_CLICKS_API_KEY` and `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION`. It asks PostHog for daily `external_link_clicked` totals, grouped inside PostHog, and posts each of the last 7 complete UTC days to `POST /api/internal/outbound-clicks/day`. The Worker replaces the day and writes its ledger row last. A dispatch with `from` and `to` re-runs days or backfills history from 2026-10-10. Concurrency group `outbound-clicks-export`, no cancel-in-progress, `contents: read` | PostHog refused the key (401 or 403), our API refused the token (401) or a day, a day failed after three tries, or the guard found PostHog holding clicks that the filters dropped entirely. Runbook: `docs/runbooks/alerts.md` "Outbound click export failed or stale" |
 
+**Bounds and races (2026-12-16).** The PostHog project key is public, so the event can be forged. The runner caps
+each day at 5,000 rows, folds the rest into `unattributed` and posts it `truncated`, with a `::warning::` in the log
+and a green run. The concurrency group is also what keeps two posts of one day from interleaving. A manual `curl` to
+the route must not run while the job runs (`API_CONTRACTS.md` §6.12b).
+
 **Why a runner.** Outbound clicks exist only as a PostHog event, and ADR 0024 keeps every PostHog key out
 of the Workers. The key lives here as a GitHub secret and only totals reach D1
 (`VENDOR_PERFORMANCE_SPEC.md` §3.8). Production only: staging and demo hold no token.
