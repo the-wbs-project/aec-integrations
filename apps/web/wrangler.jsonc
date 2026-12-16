@@ -266,8 +266,8 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFqjjpvZ5o__r2fa",
         // AECI-1714: the browser report is on. See the top-level vars note.
         "BROWSER_EVIDENCE_ENABLED": "true",
-        // AECI-2474: My stack off, as the API's demo block. See the top-level vars note.
-        "MY_STACK_ENABLED": "false",
+        // AECI-2474: My stack on, as the API's demo block (AECI-2464). See the top-level vars note.
+        "MY_STACK_ENABLED": "true",
       },
       "observability": {
         "enabled": true,

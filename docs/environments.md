@@ -178,7 +178,7 @@ the four blocks.
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"false"` |
-| **Demo** | `"false"` |
+| **Demo** | `"true"` since 2026-12-16 (AECI-2464) |
 | **Production** | `"false"` |
 
 Threads are off on every deployed tier for now (Chris, 2026-10-31). Local dev keeps them on so the
@@ -217,10 +217,10 @@ the same API block.
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
-| **Demo** | `"false"` |
+| **Demo** | `"true"` since 2026-12-16 (AECI-2464) |
 | **Production** | `"false"` |
 
-**Switch-on gate.** Demo and production stay off until the step A legal text (AECI-2215, the
+**Switch-on gate.** Demo went on 2026-12-16 by Chris's ruling, the day its step A text took effect. Production stays off until the step A legal text (AECI-2215, the
 Privacy Policy and Terms sentences in `MY_STACK_SPEC.md` §12) is live on that tier. Turning it on
 is one PR that changes the tier's block in both `wrangler.jsonc` files and the API spec's
 assertion, then a normal deploy of both Workers.
