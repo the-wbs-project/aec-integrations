@@ -154,6 +154,7 @@ import { AecIcon } from '../shared/icon/icon';
         aria-labelledby="powers-filters-title"
         [class]="panelClass"
         data-testid="powers-filter-panel"
+        data-md-skip
       >
         <span id="powers-filters-title" class="sr-only" i18n="@@listing.filters.title"
           >Filters</span

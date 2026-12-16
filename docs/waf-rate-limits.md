@@ -742,6 +742,7 @@ Evaluated on 2026-09-28. **Zero matched**, for the two new rules and for both pr
 | IndexNow key file | `/{key}.txt` (the `/:file{[^/]+\.txt}` route). Extension `txt` is not in any set                                                                                                                                                                                                                                          |
 | `/.well-known/*`  | `security.txt`, `acme-challenge/*`, `assetlinks.json`, `apple-app-site-association`, `cf-custom-hostname-challenge/*`, `traffic-advice`                                                                                                                                                                                   |
 | SEO files         | `/robots.txt`, `/sitemap.xml`, plus observed `/llms.txt` and `/ads.txt` 404s                                                                                                                                                                                                                                              |
+| Markdown copies | `/x.md` and `/index.md` (AECI-1433, 2026-12-16). Extension `md` is in no blocklist set. `/llms.txt` is served since AECI-785 |
 | Static assets     | `main-*.js`, `chunk-*.js`, `*.js.map`, `styles-*.css`, `favicon.ico`, `favicon.svg`, `apple-touch-icon.png`, `manifest.webmanifest`, `/branding/*`                                                                                                                                                                        |
 | Stale assets      | every observed 404 for an old `chunk-`/`main-`/`polyfills-`/`styles-` hash, at the root or relative to a nested route (`/categories/chunk-*.js`)                                                                                                                                                                          |
 | Catalog pages     | all 294 prod product slugs (plus `/claim`, `/correction`, `/review`, and the pair form `/products/:a/integrations/:b`), all 194 vendor slugs (plus `/claim`, `/correction`, `/vendor/:slug/*`), 107 taxonomy slugs, 2 `slug_redirects` sources, and every observed 404 under a real route prefix, including retired slugs |
@@ -1040,6 +1041,12 @@ UTC day after the rule, 2026-12-15. A rising solve rate for this rule in **Secur
 would mean real people are matching it.
 
 **Turn it off.** Set `enabled: false` on the rule in the dashboard, or delete it.
+
+### 2e. Markdown copies and the two challenge rules (AECI-1433) — operator step owed
+
+Rules 2c and 2d match `http.request.uri.path.extension eq ""`, so they reach page paths only. Since AECI-1433 every public page has a Markdown copy at `/x.md` with the same content. A client those rules challenge on `/x` reaches `/x.md` unchallenged. The `Accept: text/markdown` form stays on the extensionless path, so the rules still reach it.
+
+The fix is one clause in each rule's expression. Replace `(http.request.uri.path.extension eq "")` with `(http.request.uri.path.extension in {"" "md"})`. Check it afterwards with the request tracer, as in 2c and 2d. It is a dashboard change on the zone, so it is not in the AECI-1433 diff.
 
 ## 3. What these rules intentionally do NOT cover
 

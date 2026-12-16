@@ -134,7 +134,7 @@ Section numbers in the retired specs are frozen. Open issues anchor to them, and
 | §5 | AECI-244 VoiceOver and NVDA speech run. No open issue. The run is not logged | Platform |
 | §5 | AECI-1254 docs FAQ, waiting on real pilot questions | Managed |
 | §6 | Docs de-stale sweep: AECI-599 under epic AECI-1067 | Platform |
-| §7 | AECI-784 site-wide JSON-LD entity graph, AECI-785 `llms.txt`, AECI-787 RSS feed, under AECI-788 | SEO |
+| §7 | AECI-784 site-wide JSON-LD entity graph, AECI-785 `llms.txt` and AECI-1433 Markdown copies (§7.3), AECI-787 RSS feed, under AECI-788 | SEO |
 | §7.1 | The owed `/methodology` and trust-line edits at the first seated vendor. No issue yet | Pilot |
 | §10 | Vendor Performance page, epics AECI-930, AECI-931, AECI-932 | Insights |
 | §13 | AECI-715 connector coverage surface, AECI-716 reachable-lane publication | SEO |

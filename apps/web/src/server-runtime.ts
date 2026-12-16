@@ -139,6 +139,7 @@ import {
 } from './server/cache-tags';
 import { createRequestContext, type AeciRequestContext } from './server/request-context';
 import { webMyStackEnabled } from './my-stack-bootstrap-inject';
+import { buildLlmsTxt } from './server/llms';
 import { buildRobotsTxt } from './server/robots';
 import { NOINDEX_DIRECTIVE, indexingAllowed, pathForcesNoindex } from './server/robots-policy';
 import { applySecurityHeaders, applySeoHeaders } from './server/seo-headers';
@@ -151,6 +152,8 @@ import {
 import { refreshSessionCookies, withRefreshedCookies } from './server/auth/session-refresh';
 import { createAuthWhoamiHandler } from './server/routes/auth-whoami';
 import { createIndexNowKeyHandler } from './server/routes/indexnow-key';
+import { htmlRequestFor, markdownRequestFor, markdownResponseFrom } from './server/markdown-copy';
+import { markdownTwinPath } from './app/core/markdown-twin';
 import { createVersionHandler } from './server/routes/version';
 import { SITEMAP_MAX_URLS, staticSitemapEntries, streamSitemapXml } from './server/sitemap';
 
@@ -799,6 +802,30 @@ export const cacheGateway = {
       );
     }
     let response: Response;
+    // AECI-1433 — a Markdown copy (`/x.md`, or `/x` with `Accept: text/markdown`). Made
+    // here from the HTML page's own cache entry, so it needs no entry or tag of its own
+    // (`server/markdown-copy.ts`). No arrival row: a copy is not a page view.
+    const mdRequest =
+      request.method === 'GET' || request.method === 'HEAD'
+        ? markdownRequestFor(url, request.headers.get('Accept'), stripLocalePrefix)
+        : null;
+    if (mdRequest) {
+      const cf = {
+        ...(request as { cf?: CfLike }).cf,
+        cacheKey: cacheKeyFor(mdRequest.htmlUrl),
+      };
+      const html = await Renderer.fetch(htmlRequestFor(request, mdRequest.htmlUrl), { cf });
+      const copy = await markdownResponseFrom(request, mdRequest, html, stripLocalePrefix);
+      const routeClass = cacheTagInputsForPath(
+        stripLocalePrefix(mdRequest.htmlUrl.pathname).path,
+      )?.route;
+      submitCount(ctx, env, request, 'aeci.markdown.served', 1, [
+        `route_class:${routeClass ?? 'other'}`,
+        `via:${mdRequest.via}`,
+        `status_class:${Math.floor(copy.status / 100)}xx`,
+      ]);
+      return withGatewayServerTiming(copy, request);
+    }
     if (request.method === 'GET' || request.method === 'HEAD') {
       // Structural `CfLike` rather than the global `IncomingRequestCfProperties`,
       // matching `applyCfContextHeaders` below — it names only the fields we read,
@@ -1779,7 +1806,30 @@ async function handleSsr(
   emitRenderMetric(response.status);
   emitRenderCount('miss', response.status);
 
-  return response;
+  return withMarkdownAlternateLink(response, url.pathname, localePath);
+}
+
+/**
+ * AECI-1433 — a 200 page that has a Markdown copy names it in a `Link` header, beside
+ * the `<link rel="alternate">` `MetaService` writes into the head. Path-derived, so it
+ * is the same for every visitor and safe in the cached payload.
+ */
+function withMarkdownAlternateLink(
+  response: Response,
+  pathname: string,
+  localePath: string,
+): Response {
+  if (response.status !== 200) return response;
+  const twin = markdownTwinPath(localePath);
+  if (twin === null) return response;
+  const prefix = pathname.slice(0, pathname.length - localePath.length);
+  const headers = new Headers(response.headers);
+  headers.append('Link', `<${prefix}${twin}>; rel="alternate"; type="text/markdown"`);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 // ─── Hono app wiring ───────────────────────────────────────────────────────
@@ -1938,6 +1988,22 @@ export function createApp(options: {
   app.get('/robots.txt', (c) => {
     const origin = new URL(c.req.url).origin;
     return new Response(buildRobotsTxt(origin, indexingAllowed(c.env)), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': buildCacheControl({ edge: 86_400, browser: 86_400 }),
+      },
+    });
+  });
+
+  // GET /llms.txt — the index for AI assistants (AECI-785, STAGE_2_5_SPEC.md §7.3). Static
+  // and build-inlined (`server/llms.ts`), so it changes only on deploy and needs no
+  // `Cache-Tag`; links are built from the request origin, like robots.txt. Served in every
+  // tier; the egress stamp above adds `noindex` off production. Registered before the
+  // IndexNow `*.txt` param route below, which would otherwise answer it with a 404.
+  app.get('/llms.txt', (c) => {
+    const origin = new URL(c.req.url).origin;
+    return new Response(buildLlmsTxt(origin), {
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',

@@ -886,3 +886,54 @@ describe('MetaService.setListingCanonical (AECI-1904)', () => {
     );
   });
 });
+
+describe('MetaService Markdown alternate link (AECI-1433)', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    for (const el of document.head.querySelectorAll(
+      'link[rel="canonical"], link[rel="alternate"]',
+    )) {
+      el.remove();
+    }
+  });
+
+  const alternate = (doc: Document): string | null =>
+    doc.head.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') ??
+    null;
+
+  it('names the page copy beside the canonical', () => {
+    const { service, doc } = setup();
+    service.setStaticPageMeta({
+      title: 'About · AEC Integrations',
+      description: 'About.',
+      canonical: 'https://www.aecintegrations.com/about',
+    });
+    expect(alternate(doc)).toBe('https://www.aecintegrations.com/about.md');
+  });
+
+  it('names /index.md for the home page', () => {
+    const { service, doc } = setup();
+    service.setHomeMeta({ canonical: 'https://www.aecintegrations.com/' });
+    expect(alternate(doc)).toBe('https://www.aecintegrations.com/index.md');
+  });
+
+  it('removes the link on a page with no copy, and on a not-found page', () => {
+    const { service, doc } = setup();
+    service.setHomeMeta({ canonical: 'https://www.aecintegrations.com/' });
+    service.setStaticPageMeta({
+      title: 'Unsubscribe · AEC Integrations',
+      description: 'Unsubscribe.',
+      canonical: 'https://www.aecintegrations.com/unsubscribe',
+      noindex: true,
+    });
+    expect(alternate(doc)).toBeNull();
+
+    service.setHomeMeta({ canonical: 'https://www.aecintegrations.com/' });
+    service.setNotFoundMeta({
+      kind: 'product',
+      slug: 'missing',
+      canonical: 'https://www.aecintegrations.com/products/missing',
+    });
+    expect(alternate(doc)).toBeNull();
+  });
+});
