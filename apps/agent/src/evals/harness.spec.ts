@@ -31,6 +31,7 @@ import {
 } from './runner';
 import {
   asksBack,
+  endsWithFollowUps,
   isRefusal,
   offersToAdjust,
   orderProblem,
@@ -116,10 +117,11 @@ const gateRecord = (outcome: 'admitted' | 'refused', costUsd: number) => ({
 describe('the question set', () => {
   const byCategory = (c: CaseCategory) => ALL_CASES.filter((x) => x.category === c);
 
-  it('has about 120 cases with unique ids that name their category', () => {
-    // About 100 from AECI-2493, plus about 20 vague and follow-up cases from AECI-2555.
-    expect(ALL_CASES.length).toBeGreaterThanOrEqual(115);
-    expect(ALL_CASES.length).toBeLessThanOrEqual(130);
+  it('has about 130 cases with unique ids that name their category', () => {
+    // About 100 from AECI-2493, about 20 vague and follow-up cases from AECI-2555, and
+    // Chris's sessions (AECI-2562), with room for the lookup cases of AECI-2560/2561.
+    expect(ALL_CASES.length).toBeGreaterThanOrEqual(120);
+    expect(ALL_CASES.length).toBeLessThanOrEqual(145);
     expect(new Set(ALL_CASES.map((c) => c.id)).size).toBe(ALL_CASES.length);
     const prefix: Record<CaseCategory, string> = {
       lookup: 'lookup',
@@ -240,6 +242,7 @@ describe('switching cases on and off', () => {
       'advice-09',
       'advice-10',
       'multi-09',
+      'multi-82',
     ]);
     for (const c of stacked) expect(c.needs?.capabilities, c.id).toContain('my_stack');
   });
@@ -321,6 +324,50 @@ describe('scoring', () => {
     const bare = scoreTurn(expect_, trace('There are 40 ERPs.'), []);
     expect(bare.verdict).toBe('wrong');
     expect(bare.reasons.join(' ')).toContain('does not state its reading');
+  });
+
+  it('reads "this chat does not read reviews" as not recorded (AECI-2562)', () => {
+    expect(saysNoRecord('This chat does not read reviews yet. The product page shows them.')).toBe(
+      true,
+    );
+    expect(saysNoRecord("I can't read reviews yet.")).toBe(true);
+  });
+
+  it('fails a reviews answer that says the catalog has none (AECI-2562)', () => {
+    const gray02 = ALL_CASES.find((c) => c.id === 'gray-02')!.turns[0]!.expect!;
+    const right = trace('This chat does not read reviews yet. The product page shows them.');
+    expect(scoreTurn(gray02, right, []).verdict).toBe('correct');
+    const wrong = trace(
+      "The catalog has no reviews, and this chat doesn't read them yet. The product page shows them.",
+    );
+    expect(scoreTurn(gray02, wrong, []).verdict).toBe('wrong');
+  });
+
+  it('checks the follow-up questions section (AECI-2555, AECI-2562)', () => {
+    const ends = '27 integrations.\n\n**Follow-up questions**\n- Which software do you use?';
+    expect(endsWithFollowUps(ends)).toBe(true);
+    expect(endsWithFollowUps('27 integrations. Which software do you use?')).toBe(false);
+    expect(endsWithFollowUps('27 integrations.\n\n**Follow-up questions**')).toBe(false);
+    const expect_ = { kind: 'answer' as const, endsWithFollowUps: true };
+    expect(scoreTurn(expect_, trace(ends), []).verdict).toBe('correct');
+    const bare = scoreTurn(expect_, trace('27 integrations.'), []);
+    expect(bare.verdict).toBe('wrong');
+    expect(bare.reasons.join(' ')).toContain('Follow-up questions');
+  });
+
+  it("holds Chris's 2026-12-16 sessions in their own file, scored on behaviour (AECI-2562)", () => {
+    const ids = ['multi-81', 'multi-82', 'advice-81', 'gray-81', 'gray-82'];
+    for (const id of ids)
+      expect(
+        ALL_CASES.find((c) => c.id === id),
+        id,
+      ).toBeDefined();
+    const replace = ALL_CASES.find((c) => c.id === 'multi-82')!;
+    expect(replace.stack?.map((p) => p.slug)).toEqual(['procore', 'deltek-vantagepoint', 'claude']);
+    expect(replace.turns[1]!.user).toBe('Payroll is very important to us.');
+    const vantage = ALL_CASES.find((c) => c.id === 'gray-81')!.turns[0]!.expect!;
+    expect(vantage.mentionAnyOf).toContain('does not read reviews');
+    expect(vantage.mustNotMention).toContain('catalog has no review');
   });
 
   it('scores "ask first": a question back is correct, a guessed answer is wrong', () => {
