@@ -14,8 +14,8 @@ describe('column denylist', () => {
     // denylist that only knew one spelling would miss the other.
     expect(isDeniedColumn('admin_notes')).toBe(true);
     expect(isDeniedColumn('adminNotes')).toBe(true);
-    expect(isDeniedColumn('vqs_total')).toBe(true);
-    expect(isDeniedColumn('vqsTotal')).toBe(true);
+    expect(isDeniedColumn('priority_tier')).toBe(true);
+    expect(isDeniedColumn('priorityTier')).toBe(true);
   });
 
   it('does NOT deny the reader-facing keys that sit next to them', () => {

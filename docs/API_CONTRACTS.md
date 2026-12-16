@@ -11037,7 +11037,7 @@ export const UpdateVendorProfileSchema = z
 export const UpdateVendorProfileResponseSchema = z.object({ vendor: VendorAccountSchema });
 ```
 
-`vendors.source_url` is not a field here. It recorded where AECi's own research came from, and since AECI-533 it is no longer a declared column (the review app keeps it; AECI-1660 drops it from D1).
+`vendors.source_url` is not a field here. It recorded where AECi's own research came from, and since AECI-533 it is no longer a declared column (the review app keeps it; AECI-1660 dropped it from D1 in `0156`).
 
 The portal company form (`vendor-profile-form.ts`) offers only the five links the public vendor hero renders: LinkedIn, X, Facebook, Instagram and YouTube. `wiki_url` and `github_org` stay in the schema and the allow-list, but no portal control writes them until the site shows them.
 

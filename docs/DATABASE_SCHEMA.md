@@ -226,7 +226,6 @@ create table vendors (
   facebook_url text,
   instagram_url text,
   youtube_url text,
-  crunchbase_url text,  -- retired (AECI-2513): undeclared in schema.ts since 0155; the DROP is phase two
   wiki_url text,
   github_org text,
   phone_number text,
@@ -240,9 +239,10 @@ create table vendors (
   -- Operational
   verified boolean not null default false, -- DENORMALIZED MIRROR of licenses (§8.6c). true IFF a live license exists on any of the vendor's billing accounts (reconcileVerifiedMirror in apps/api/src/lib/license.ts; the admin license grant and revoke are the only routes that move it). It mirrored vendor_entitlements (§8.6) until AECI-1375 (2026-10-17) retired the last route that wrote that table; migration 0082 dropped the table (AECI-1358, 2026-10-17). Enforced by an ESLint sole-writer rule + the daily license_mirror_drift check (entitlement_mirror_drift retired 2026-10-17, AECI-1375). No route handler writes it; promote cannot (AECI-520). See STAGE_2_PAID_TIERS_SPEC §2.1.
   promotion_status text not null default 'pending' check (promotion_status in ('pending', 'ready', 'promoted', 'retracted', 'rejected')),
-  -- AECI-533 (0111, no-op): source_url, admin_notes and the five vqs_* score columns are
-  -- no longer declared in schema.ts. They are review-app curation data that nothing here
-  -- read. They stay physically in D1 until AECI-1660 drops them (docs/migrations.md §3.2).
+  -- Dropped: source_url, admin_notes and the five vqs_* score columns, review-app curation
+  -- data that nothing here read (AECI-533 undeclared them in 0111; AECI-1660 dropped them in
+  -- 0156). crunchbase_url likewise (AECI-2513 undeclared it in 0155; AECI-2516 dropped it in
+  -- 0158). docs/migrations.md §3.2.
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -361,11 +361,11 @@ create table products (
   priority_tier text check (priority_tier in ('tier_1', 'tier_2', 'tier_3', 'tier_4', 'tier_5')),
   google_trends_index integer check (google_trends_index between 0 and 100),
 
-  -- AECI-533 (0111, no-op): tool_integration_check_notes, research_notes, priority_score,
+  -- Dropped: tool_integration_check_notes, research_notes, priority_score,
   -- score_computed_at, search_volume_monthly, search_checked_at, reddit_mentions_24mo,
-  -- reddit_checked_at and admin_notes are no longer declared in schema.ts. Promote
-  -- accepts and ignores the matching payload fields. They stay physically in D1 until
-  -- AECI-1660 drops them (docs/migrations.md §3.2).
+  -- reddit_checked_at and admin_notes (AECI-533 undeclared them in 0111; AECI-1660 dropped
+  -- them in 0156). Promote accepts and ignores the matching payload fields
+  -- (docs/migrations.md §3.2).
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -1607,11 +1607,10 @@ create table reviews (
   withdrawn_at timestamptz, -- AECI-2339: set with status = 'withdrawn'; the vendor `reviews` cursor reads it, and /account shows the date
   withdrawal_note text,     -- AECI-2339: required on withdraw. The operator's internal record of the request. Admin-only: never on /account or any vendor read
 
-  -- verified_work_email: no code ever set it, so its "Verified reviewer" label never
-  -- rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
-  -- (0096 is a no-op). The physical DROP COLUMN (AECI-1533) has NOT shipped: the
-  -- column is still in the live table, `integer DEFAULT false NOT NULL`. The 0109
-  -- recreate carries it verbatim so its drop stays AECI-1533's own change.
+  -- verified_work_email (dropped): no code ever set it, so its "Verified reviewer" label
+  -- never rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
+  -- (0096 is a no-op). The 0109 and 0146 recreates carried it verbatim, and AECI-1533
+  -- dropped it with a plain DROP COLUMN in 0157.
 
   -- Localization
   locale text not null default 'en-US',
