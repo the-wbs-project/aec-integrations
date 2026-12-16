@@ -43,19 +43,30 @@ export function fontsSettled(doc: Document, capMs: number): Promise<void> {
 }
 
 /**
- * AECI-1819 (WCAG 2.4.11): asks for the nearest scroll that shows `target` with its
- * `scroll-margin-bottom`, which lifts a control the banner covers and moves nothing
- * when it is already clear. Chrome applies the margin only when focus makes it scroll,
- * so two cases slipped past the CSS rule alone: a control already inside the viewport
- * but under the banner, and a field pushed down after it took focus, when the field
- * Tab just left showed its error message above it. Skips the banner itself, a modal
- * and the CDK overlay container, the same set the CSS rule leaves out: scrolling from
- * inside the open mobile menu moved the locked page behind it (AECI-1818).
+ * AECI-1819 (WCAG 2.4.11): scrolls the window just far enough that `target` ends above
+ * the banner, with the same 0.5rem gap as the `scroll-margin-bottom` rule in
+ * `index.html`, and moves nothing when it is already clear. The CSS rule alone missed
+ * two cases. Chrome applies the margin only when focus makes it scroll, so a control
+ * already inside the viewport but under the banner stayed there. And a field could be
+ * pushed down after it took focus, when the field Tab just left showed its error above
+ * it. Only the window scrolls: `scrollIntoView` would also move a horizontal scroller,
+ * which jumped the portal tab row under the pointer (AECI-1809). It never scrolls the
+ * control's top out of view. Skips the banner itself, a modal and the CDK overlay
+ * container, the same set the CSS rule leaves out: scrolling from inside the open mobile
+ * menu moved the locked page behind it (AECI-1818).
  */
 export function keepClearOfBanner(target: EventTarget | null, doc: Document): void {
-  if (!(target instanceof HTMLElement) || doc.activeElement !== target) return;
+  const view = doc.defaultView;
+  if (!view || !(target instanceof HTMLElement) || doc.activeElement !== target) return;
   if (target.closest('aec-consent-banner, [aria-modal="true"], .cdk-overlay-container')) return;
-  target.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  const root = doc.documentElement;
+  const reserve = parseFloat(root.style.getPropertyValue('--aec-consent-reserve')) || 0;
+  if (reserve <= 0) return;
+  const gap = parseFloat(view.getComputedStyle(root).fontSize) / 2 || 8;
+  const box = target.getBoundingClientRect();
+  const over = box.bottom - (view.innerHeight - reserve - gap);
+  if (over <= 0) return;
+  view.scrollBy({ top: Math.min(over, Math.max(0, box.top)), behavior: 'instant' });
 }
 
 /**

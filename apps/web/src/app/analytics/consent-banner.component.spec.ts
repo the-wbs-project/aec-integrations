@@ -159,68 +159,85 @@ describe('ConsentBanner', () => {
     // viewport, or when a blurred field's error pushes it down after the focus scroll.
     describe('keepClearOfBanner', () => {
       let host: HTMLElement;
+      let scrollBy: { mock: { calls: unknown[][] } };
       beforeEach(() => {
         host = document.createElement('div');
         document.body.appendChild(host);
+        scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => undefined);
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(640);
+        root.style.setProperty('--aec-consent-reserve', '200px');
       });
       afterEach(() => host.remove());
 
-      function focusable(parent: HTMLElement = host): HTMLInputElement {
+      /** A focused input whose box spans `top` to `bottom` in the viewport. */
+      function focusable(top: number, bottom: number, parent: HTMLElement = host) {
         const input = document.createElement('input');
-        input.scrollIntoView = vi.fn();
+        input.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
         parent.appendChild(input);
         input.focus();
         return input;
       }
 
-      it('asks for the nearest scroll on the focused control', () => {
-        const input = focusable();
+      // 640 viewport, 200 reserve and an 8px gap leave 432px above the banner.
+      it('scrolls the window just far enough to clear the banner', () => {
+        const input = focusable(400, 450);
         keepClearOfBanner(input, document);
-        expect(input.scrollIntoView).toHaveBeenCalledWith({
-          block: 'nearest',
-          inline: 'nearest',
-          behavior: 'instant',
-        });
+        expect(scrollBy).toHaveBeenCalledWith({ top: 18, behavior: 'instant' });
+      });
+
+      it('never scrolls the top of the control out of view', () => {
+        const input = focusable(10, 500);
+        keepClearOfBanner(input, document);
+        expect(scrollBy).toHaveBeenCalledWith({ top: 10, behavior: 'instant' });
+      });
+
+      it('moves nothing when the control is already clear', () => {
+        keepClearOfBanner(focusable(300, 420), document);
+        expect(scrollBy).not.toHaveBeenCalled();
+      });
+
+      it('moves nothing when no reserve is published', () => {
+        root.style.removeProperty('--aec-consent-reserve');
+        keepClearOfBanner(focusable(400, 450), document);
+        expect(scrollBy).not.toHaveBeenCalled();
       });
 
       it('leaves a control that no longer has focus alone', () => {
-        const input = focusable();
+        const input = focusable(400, 450);
         input.blur();
         keepClearOfBanner(input, document);
-        expect(input.scrollIntoView).not.toHaveBeenCalled();
+        expect(scrollBy).not.toHaveBeenCalled();
       });
 
       it('leaves a modal, the CDK overlay and the banner itself alone', () => {
-        for (const wrap of [
-          '[aria-modal="true"]',
-          '.cdk-overlay-container',
-          'aec-consent-banner',
-        ]) {
-          const box =
-            wrap === 'aec-consent-banner'
-              ? document.createElement('aec-consent-banner')
-              : document.createElement('div');
-          if (wrap === '[aria-modal="true"]') box.setAttribute('aria-modal', 'true');
-          if (wrap === '.cdk-overlay-container') box.className = 'cdk-overlay-container';
+        const modal = document.createElement('div');
+        modal.setAttribute('aria-modal', 'true');
+        const overlay = document.createElement('div');
+        overlay.className = 'cdk-overlay-container';
+        const banner = document.createElement('aec-consent-banner');
+        for (const box of [modal, overlay, banner]) {
           host.appendChild(box);
-          const input = focusable(box);
-          keepClearOfBanner(input, document);
-          expect(input.scrollIntoView, wrap).not.toHaveBeenCalled();
+          keepClearOfBanner(focusable(400, 450, box), document);
         }
+        expect(scrollBy).not.toHaveBeenCalled();
       });
 
       it('runs on focus while the banner shows, and not once the visitor decides', async () => {
         withLayout();
         const { fixture, el } = create('unknown');
         await hydrate(fixture);
-        const first = focusable();
-        expect(first.scrollIntoView).toHaveBeenCalled();
+        // The banner publishes its own reserve, 120px here, so 512px stay clear above it.
+        focusable(500, 540);
+        expect(scrollBy).toHaveBeenCalledTimes(1);
 
         (el.querySelector('#consent-accept') as HTMLButtonElement).click();
         fixture.detectChanges();
         await fixture.whenStable();
-        const second = focusable();
-        expect(second.scrollIntoView).not.toHaveBeenCalled();
+        await settle();
+        const calls = scrollBy.mock.calls.length;
+        root.style.setProperty('--aec-consent-reserve', '200px');
+        focusable(500, 540);
+        expect(scrollBy).toHaveBeenCalledTimes(calls);
       });
     });
   });
