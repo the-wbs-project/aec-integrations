@@ -51,7 +51,8 @@ export function fontsSettled(doc: Document, capMs: number): Promise<void> {
  * pushed down after it took focus, when the field Tab just left showed its error above
  * it. Only the window scrolls: `scrollIntoView` would also move a horizontal scroller,
  * which jumped the portal tab row under the pointer (AECI-1809). It never scrolls the
- * control's top out of view. Skips the banner itself, a modal and the CDK overlay
+ * control's top above its own `scroll-margin-top`, the sticky bar's clearance, and leaves
+ * alone a region too tall to fit, such as `<main>` after the skip link. Skips the banner itself, a modal and the CDK overlay
  * container, the same set the CSS rule leaves out: scrolling from inside the open mobile
  * menu moved the locked page behind it (AECI-1818).
  */
@@ -63,10 +64,14 @@ export function keepClearOfBanner(target: EventTarget | null, doc: Document): vo
   const reserve = parseFloat(root.style.getPropertyValue('--aec-consent-reserve')) || 0;
   if (reserve <= 0) return;
   const gap = parseFloat(view.getComputedStyle(root).fontSize) / 2 || 8;
+  const clear = view.innerHeight - reserve - gap;
   const box = target.getBoundingClientRect();
-  const over = box.bottom - (view.innerHeight - reserve - gap);
-  if (over <= 0) return;
-  view.scrollBy({ top: Math.min(over, Math.max(0, box.top)), behavior: 'instant' });
+  // A region taller than the clear space, such as <main> after the skip link, cannot fit.
+  if (box.bottom <= clear || box.bottom - box.top > clear) return;
+  // Keep the top below a sticky bar too: the element's own `scroll-margin-top` holds it.
+  const top = box.top - (parseFloat(view.getComputedStyle(target).scrollMarginTop) || 0);
+  const by = Math.min(box.bottom - clear, top);
+  if (by > 0) view.scrollBy({ top: by, behavior: 'instant' });
 }
 
 /**

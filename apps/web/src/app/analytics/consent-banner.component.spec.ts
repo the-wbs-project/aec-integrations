@@ -185,10 +185,16 @@ describe('ConsentBanner', () => {
         expect(scrollBy).toHaveBeenCalledWith({ top: 18, behavior: 'instant' });
       });
 
-      it('never scrolls the top of the control out of view', () => {
-        const input = focusable(10, 500);
+      it('never scrolls the top of the control above its scroll-margin-top', () => {
+        const input = focusable(90, 450);
+        input.style.scrollMarginTop = '80px';
         keepClearOfBanner(input, document);
         expect(scrollBy).toHaveBeenCalledWith({ top: 10, behavior: 'instant' });
+      });
+
+      it('leaves a region taller than the clear space alone, such as main after the skip link', () => {
+        keepClearOfBanner(focusable(10, 500), document);
+        expect(scrollBy).not.toHaveBeenCalled();
       });
 
       it('moves nothing when the control is already clear', () => {
