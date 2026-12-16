@@ -66,6 +66,8 @@ export class ListingSortIds {
  */
 @Component({
   selector: 'aec-listing-sort-select',
+  // A control, not page content: out of the Markdown copy (AECI-1433).
+  host: { 'data-md-skip': '' },
   imports: [AecIcon, Combobox, ComboboxPopup, ComboboxWidget, Listbox, Option, OverlayModule],
   template: `
     <div class="inline-flex items-center gap-2">

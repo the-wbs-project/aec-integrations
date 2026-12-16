@@ -162,7 +162,7 @@ describe('affectedUrlsForPromote', () => {
     expect(urls).not.toContain(`${BASE}/integrations/11111111-2222-4333-8444-555555555555`);
   });
 
-  it('emits only the canonical pair URL for an integration carrying both slugs — never the legacy detail URL (AECI-297 / AECI-298)', () => {
+  it('emits both pair orientations for an integration carrying both slugs — never the legacy detail URL (AECI-297 / AECI-298 / AECI-340)', () => {
     const response: PromoteResponse = {
       vendors: [],
       product: null,
@@ -180,9 +180,12 @@ describe('affectedUrlsForPromote', () => {
       preserved: [],
     };
     const urls = affectedUrlsForPromote(response, BASE);
-    // Pair context = alphabetically-first slug; the retired /integrations/{id}
-    // detail URL is not submitted (AECI-298).
-    expect(urls).toEqual([`${BASE}/products/navisworks/integrations/revit`]);
+    // Both orientations, A to Z first: each is an indexed page (AECI-340). The
+    // retired /integrations/{id} detail URL is not submitted (AECI-298).
+    expect(urls).toEqual([
+      `${BASE}/products/navisworks/integrations/revit`,
+      `${BASE}/products/revit/integrations/navisworks`,
+    ]);
     expect(urls).not.toContain(`${BASE}/integrations/id-1`);
   });
 

@@ -418,6 +418,60 @@ describe('data flow: the owner decides on a claimed pair (ruling 10)', () => {
   });
 });
 
+describe('a former owner may not decide (AECI-2558)', () => {
+  const decide = (id: string, body: unknown) =>
+    call(AUTH_RIVETS, `/api/vendor/pair-contests/${id}/decision`, 'POST', body);
+  const reportOf = async (id: string) =>
+    (await t.db.query.syncServicePairContests.findFirst({
+      where: eq(syncServicePairContests.id, id),
+    }))!;
+
+  it('refuses an accept and a decline once the claim on the pair has ended', async () => {
+    const id = (await flow()).body.contest.id as string;
+    await t.db
+      .update(connectorEvidencedPairs)
+      .set({ claimedAt: null })
+      .where(eq(connectorEvidencedPairs.id, PAIR));
+    expect((await decide(id, { decision: 'accept' })).status).toBe(404);
+    expect((await decide(id, { decision: 'decline', note: 'We do send RFIs.' })).status).toBe(404);
+    expect((await reportOf(id)).status).toBe('open');
+    expect(await liveAnswer(CLAIM)).toBeUndefined();
+  });
+
+  it('refuses the previous owner once another vendor owns the pair', async () => {
+    const id = (await flow()).body.contest.id as string;
+    await t.db
+      .update(connectorEvidencedPairs)
+      .set({ builtByVendorId: PROCORE })
+      .where(eq(connectorEvidencedPairs.id, PAIR));
+    expect((await decide(id, { decision: 'accept' })).status).toBe(404);
+    expect((await reportOf(id)).status).toBe('open');
+    expect(await liveAnswer(CLAIM)).toBeUndefined();
+  });
+
+  it('refuses a report AECi now holds, and AECi decides it instead', async () => {
+    const id = (await flow()).body.contest.id as string;
+    await t.db
+      .update(syncServicePairContests)
+      .set({ routedTo: 'aeci' })
+      .where(eq(syncServicePairContests.id, id));
+    expect((await decide(id, { decision: 'accept' })).status).toBe(404);
+    const admin = await call(AUTH_ADMIN, `/api/admin/pair-contests/${id}`, 'PATCH', {
+      decision: 'decline',
+      note: 'The flow is right.',
+    });
+    expect(admin.status).toBe(200);
+    expect((await reportOf(id)).status).toBe('declined');
+  });
+
+  it('refuses when the claim ends between the read and the write', async () => {
+    const id = (await flow()).body.contest.id as string;
+    raceBeforeBatch('UPDATE connector_evidenced_pairs SET claimed_at = NULL WHERE id = ?', PAIR);
+    expect((await decide(id, { decision: 'decline', note: 'We do send RFIs.' })).status).toBe(404);
+    expect((await reportOf(id)).status).toBe('open');
+  });
+});
+
 describe('a protest after a decline stays advice only (§11b.12)', () => {
   it('files within the window, and an upheld protest writes nothing to the listing', async () => {
     const id = (await flow()).body.contest.id as string;

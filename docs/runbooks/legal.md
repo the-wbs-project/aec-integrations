@@ -652,20 +652,31 @@ restore.
 **The restore also deletes the audit rows that record those deletions.** So list the accounts before
 you restore, not after.
 
-1. **Before the restore**, on the tier you will restore, list every account with a whole-list
-   deletion (`stack.deleted`), an account deletion (`account.deleted`), an employer deletion or an
-   earlier replay after the restore point. Set `SINCE` to the restore point as an ISO 8601 time.
-   A bookmark does not carry its time. Record the UTC time when you take a bookmark, and take the
-   bookmark for that time with `--timestamp`. Run the listing right before the restore,
-   so no later deletion is missed. The ids go to the file. The summary line goes to the terminal.
+1. **Before the restore**, on the tier you will restore, take two lists. Set `SINCE` to the restore
+   point as an ISO 8601 time. A bookmark does not carry its time. Record the UTC time when you take a
+   bookmark, and take the bookmark for that time with `--timestamp`. Run both listings right before
+   the restore, so no later deletion is missed. The ids go to the files. The summary lines go to the
+   terminal.
+
+   The first list is every account with a whole-list deletion (`stack.deleted`), an account deletion
+   (`account.deleted`), an employer deletion or an earlier replay after the restore point. It names
+   living accounts too.
 
 ```bash
 pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env production --replay-since "$SINCE" > /tmp/stack-replay-ids.txt
 ```
 
+   The second list is every account erasure (`account.deleted`) after the restore point, oldest
+   first, under a header line. The account replay refuses a file without that header, so the first
+   list can never be used to erase an account.
+
+```bash
+pnpm --silent --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --replay-since "$SINCE" > /tmp/account-replay-ids.txt
+```
+
 2. **Restore**, as `docs/environments.md` "Recovering from a bad promote" says.
-3. **Dry run the replay**, then apply it with `--confirm-count` set to the number of accounts the dry
-   run listed. Each account gets a `stack.restore_replayed` audit row.
+3. **Dry run the list replay**, then apply it with `--confirm-count` set to the number of accounts the
+   dry run listed. Each account gets a `stack.restore_replayed` audit row.
 
 ```bash
 pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay
@@ -675,13 +686,35 @@ pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file
 pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay --apply --allow-production --confirm-count "$COUNT" --operator chrisw@thewbsproject.com
 ```
 
-4. **An `account.deleted` id came back as a whole account**, not only a list. The replay deletes its
-   list. The rest of the account has no replay procedure yet (AECI-2463). Tell Chris.
-5. **Delete `/tmp/stack-replay-ids.txt`.**
+4. **Re-run the account erasures** (AECI-2463). The script runs the same erasure statements the app
+   runs, one batch per account, oldest first. It takes the address for the address-matched rows
+   from the newest Terms acceptance of the account, because the original erasure deleted the
+   sign-in record. Each account gets a new `account.deleted` audit row with
+   `metadata.source = 'restore-replay'`. It sends no email and touches no sign-in record. Dry run
+   it first. The plan lists each account, whether an address is recorded, and the count to pass.
 
-**If the restore already ran without step 1**, the audit rows are gone. Rebuild the list from two
+```bash
+pnpm --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --ids-file /tmp/account-replay-ids.txt
+```
+
+```bash
+pnpm --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --ids-file /tmp/account-replay-ids.txt --apply --allow-production --confirm-count "$COUNT" --operator chrisw@thewbsproject.com
+```
+
+   Two results need Chris. An account marked `NOT ERASED: last seat of its company` is left as it
+   is: its erasure also ends the company's claim, which the script does not plan. An account
+   marked `NO ADDRESS RECORDED` is erased without the address-matched rows (billing email, pending
+   confirmations, claim offers, found-via text), because no address is on record. Tell Chris the
+   ids in both cases. A failed account is all or nothing: run the dry run again and apply the count
+   it lists.
+5. **Delete `/tmp/stack-replay-ids.txt` and `/tmp/account-replay-ids.txt`.**
+
+**If the restore already ran without step 1**, the audit rows are gone. Rebuild the lists from two
 other copies. Employer runs are on their Linear issues (step 7 above). Self-service deletions are in
 PostHog Logs, which receives a copy of each `stack.deleted` and `account.deleted` audit row.
+A rebuilt account list must start with the line
+`# account-erase replay list: account.deleted rows only`, then hold only `account.deleted` ids,
+oldest first.
 
 Single-item edits are not replayed. Their audit rows carry no product id (§4.3), so they are lost like
 any other write after the restore point. Vendor totals are not recomputed here. That arrives with

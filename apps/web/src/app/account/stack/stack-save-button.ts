@@ -121,7 +121,8 @@ const VIEW_ID = 'view';
     SignInDialogTrigger,
     StackSaveMenu,
   ],
-  host: { class: 'ph-no-capture inline-flex empty:hidden' },
+  // `data-md-skip`: a visitor action, not page content (AECI-1433).
+  host: { class: 'ph-no-capture inline-flex empty:hidden', 'data-md-skip': '' },
   template: `
     @if (state.view() === 'reader') {
       <div

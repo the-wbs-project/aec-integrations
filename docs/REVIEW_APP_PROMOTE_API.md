@@ -2656,7 +2656,8 @@ is required from the review app.
   purge set.
 - **Pair pages are purged now (AECI-297).** A promote that touches an integration —
   including a claims-only re-push — emits the Stage 1.5 `pair:{min}__{max}` cache tag
-  and buffers the canonical pair URL for both search engines, so the consolidated
+  and buffers both orientations of the pair URL for both search engines (since
+  AECI-340 each is an indexed page with its own canonical), so the consolidated
   product-pair page refreshes for both orientations. **The two engines are buffered,
   not submitted, and they are buffered differently.** IndexNow gets a row in
   `indexnow_queue` for a daily cron to submit (00:05 UTC, highest tier first, since

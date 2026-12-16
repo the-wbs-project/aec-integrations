@@ -4,8 +4,8 @@
  * `REQUEST`, `REQUEST_CONTEXT`, `RESPONSE_INIT`, `TransferState`, `HttpClient`).
  *
  * Covers the pair-specific rules on top of the shared detail scaffold:
- *   - canonical is ALWAYS the alphabetically-first orientation;
- *   - an empty pair (no mechanisms) sets `noindex`;
+ *   - a pair with an integration canonicalises to its own orientation (AECI-340);
+ *   - an empty pair (no mechanisms) sets `noindex` and keeps the A-to-Z canonical;
  *   - NOT_FOUND → `RESPONSE_INIT.status = 404` + `setNotFoundMeta`;
  *   - hydration reuses the TransferState value without an HTTP fetch;
  *   - per-mechanism vendor / connector cache tags are pushed onto `ctx.embedded`.
@@ -173,9 +173,18 @@ function apiClient(impl: (path: string) => Promise<unknown>): ServerApiClient {
 }
 
 describe('productsPairResolver — server path', () => {
-  it('canonicalises to the alphabetically-first orientation even when viewed from the other side', async () => {
+  // AECI-340 (STAGE_1_5_SPEC.md §11.2): both orientations of a real pair are indexable,
+  // each with a self-referential canonical.
+  it('canonicalises a pair with an integration to its own orientation, from either side', async () => {
     const meta = metaStub();
-    const ctx = createRequestContext(apiClient(async () => pairFixture()));
+    const ctx = createRequestContext(
+      apiClient(async () =>
+        pairFixture({
+          context_product: productListItem('revit', 'Revit'),
+          other_product: productListItem('procore', 'Procore'),
+        }),
+      ),
+    );
     // Viewed from Revit (the non-default orientation): revit > procore.
     const { run } = setup({
       platform: 'server',
@@ -190,8 +199,46 @@ describe('productsPairResolver — server path', () => {
 
     expect(meta.setEntityMeta).toHaveBeenCalledWith(
       expect.objectContaining({
-        canonical: 'https://example.test/products/procore/integrations/revit',
+        canonical: 'https://example.test/products/revit/integrations/procore',
+        name: 'Revit integrations with Procore',
         noindex: false,
+      }),
+    );
+    expect(meta.setPairJsonLd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        canonical: 'https://example.test/products/revit/integrations/procore',
+      }),
+    );
+  });
+
+  it('keeps an empty pair on the alphabetically-first canonical, noindex', async () => {
+    const meta = metaStub();
+    const ctx = createRequestContext(
+      apiClient(async (path) =>
+        path.endsWith('/alternatives')
+          ? null
+          : pairFixture({
+              context_product: productListItem('revit', 'Revit'),
+              other_product: productListItem('procore', 'Procore'),
+              mechanisms: [],
+            }),
+      ),
+    );
+    const { run } = setup({
+      platform: 'server',
+      contextSlug: 'revit',
+      otherSlug: 'procore',
+      ctx,
+      responseInit: { status: 200 },
+      meta,
+    });
+
+    await run();
+
+    expect(meta.setEntityMeta).toHaveBeenCalledWith(
+      expect.objectContaining({
+        canonical: 'https://example.test/products/procore/integrations/revit',
+        noindex: true,
       }),
     );
   });
@@ -569,7 +616,7 @@ describe('productsPairResolver — version-selection noindex', () => {
     expect(meta.setPairJsonLd).toHaveBeenCalledWith(
       expect.objectContaining({
         canonical: 'https://example.test/products/procore/integrations/revit',
-        name: 'Procore and Revit integrations',
+        name: 'Procore integrations with Revit',
         context: expect.objectContaining({ slug: 'procore' }),
         other: expect.objectContaining({ slug: 'revit' }),
       }),
@@ -640,12 +687,12 @@ describe('productsPairResolver — version-selection noindex', () => {
     expect(name.startsWith('Procore and Revit: Not on record')).toBe(true);
   });
 
-  it('leaves a pair with integrations on its existing title and description', async () => {
+  it('frames a pair with integrations from the context product (AECI-340)', async () => {
     const meta = await runWith({ version_diff: diff(true) });
     const entity = meta.setEntityMeta.mock.calls[0]![0];
-    expect(entity.name).toBe('Procore and Revit integrations');
+    expect(entity.name).toBe('Procore integrations with Revit');
     expect(entity.description).toBe(
-      'How Procore and Revit exchange data across their integrations.',
+      'Procore connects to Revit through 1 integration: Native. Procore sends data to Revit.',
     );
     expect(entity.titleFallbacks.length).toBeGreaterThan(0);
   });
@@ -677,10 +724,10 @@ describe('productsPairResolver — version-selection noindex', () => {
     });
     const entity = meta.setEntityMeta.mock.calls[0]![0];
     expect(entity.name).toBe(
-      'Arcoro Workforce Management and Procore Project Management integrations',
+      'Arcoro Workforce Management integrations with Procore Project Management',
     );
     expect(entity.titleFallbacks).toEqual([
-      'Arcoro Workforce Management + Procore Project Management integration',
+      'Arcoro Workforce Management + Procore Project Management integrations',
       'Arcoro Workforce Management + Procore Project Management',
     ]);
     expect(meta.setPairJsonLd.mock.calls[0]![0].name).toBe(entity.name);

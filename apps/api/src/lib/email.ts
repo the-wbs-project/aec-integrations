@@ -6474,14 +6474,15 @@ function seatInviteUrl(env: Env, token: string): string | null {
 }
 
 /**
- * The canonical product-pair page for two endpoint slugs
+ * The product-pair page for two endpoint slugs, in its default orientation
  * (`/products/{context}/integrations/{other}`, Stage 1.5 §7.1 / AECI-297), or
  * `null` when `PUBLIC_SITE_URL` is unset.
  *
  * `orderedPairSlugs` is the shared alphabetical primitive the pair route, the
  * `pair:{min}__{max}` cache tag and the IndexNow submitter all resolve through —
- * so a notification link lands on the same URL those already canonicalised to,
- * rather than on the orientation that happens to be stored on the row.
+ * so a notification link lands on one stable URL, rather than on the
+ * orientation that happens to be stored on the row. Both orientations are
+ * indexable since AECI-340; the default one is the link target.
  */
 function pairUrl(env: Env, slugA: string, slugB: string): string | null {
   const base = siteUrl(env);

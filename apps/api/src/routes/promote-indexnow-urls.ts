@@ -21,10 +21,10 @@
  *   - product → `/products/{slug}` detail. The `/products` index only when the
  *     product was `created`.
  *   - each vendor → `/vendors/{slug}` detail.
- *   - each integration with both endpoint slugs → the canonical pair page
- *     `/products/{context}/integrations/{other}` (Stage 1.5, §6.2 / §7.3; context =
- *     alphabetically-first slug; the other orientation canonicalises to it). This is
- *     the *only* URL an integration contributes — the retired `/integrations/{id}`
+ *   - each integration with both endpoint slugs → the pair page in BOTH
+ *     orientations, `/products/{a}/integrations/{b}` and the reverse (Stage 1.5,
+ *     §6.2 / §11.2; each is indexable with a self-canonical since AECI-340). These
+ *     are the *only* URLs an integration contributes — the retired `/integrations/{id}`
  *     detail route (Stage 1.5 / AECI-294) now 301-redirects to the pair page, and
  *     submitting a redirecting URL to indexing services is undesirable, so AECI-298
  *     dropped it. An integration missing either endpoint slug contributes nothing.
@@ -133,10 +133,10 @@ export function affectedUrlsForPromote(
     urls.add(`${base}/vendors/${vendor.slug}`);
   }
 
-  // Pair pages (Stage 1.5, §6.2 / §7.3): an integration contributes only the
-  // consolidated product-pair page at the canonical default-context URL
-  // `/products/{context}/integrations/{other}` (context = alphabetically-first
-  // slug; the other orientation canonicalises to it). The legacy
+  // Pair pages (Stage 1.5, §6.2 / §11.2): an integration contributes the
+  // consolidated product-pair page in BOTH orientations,
+  // `/products/{a}/integrations/{b}` and the reverse. Since AECI-340 each is an
+  // indexable page with a self-referential canonical. The legacy
   // `/integrations/{id}` route is a 301 redirect now, so it is not submitted
   // (AECI-298). Slugs come from the response integration results (populated by the
   // claims ingest, AECI-297); guard on both — an integration missing either slug
@@ -145,6 +145,7 @@ export function affectedUrlsForPromote(
     if (integration.sourceSlug && integration.targetSlug) {
       const [context, other] = sortedPairSlugs(integration.sourceSlug, integration.targetSlug);
       urls.add(`${base}/products/${context}/integrations/${other}`);
+      urls.add(`${base}/products/${other}/integrations/${context}`);
     }
   }
 

@@ -5149,7 +5149,7 @@ it survives to the next run.
 to the append, and each row binds four values (`url`, `queued_at`, `source`, `priority`), so
 `enqueueIndexNowUrls` emits one `INSERT` per `INDEXNOW_INSERT_ROWS_PER_STATEMENT` (25) URLs
 and counts the inserted rows from `RETURNING`. It was 33 while a row bound three values. The set is genuinely unbounded — `affectedUrlsForPromote`
-emits one URL per integration in the promote payload, and the largest production submission
+emits two URLs per integration in the promote payload (both pair orientations, AECI-340), and the largest production submission
 carried 107 — and an over-cap statement would be rejected by D1 and then swallowed by the
 hook's fail-open catch, buffering nothing at all. The chunks run in sequence rather than in
 a `db.batch`: the inserts are ADR 0022 log-class and idempotent, so there is nothing for

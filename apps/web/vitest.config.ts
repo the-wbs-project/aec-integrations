@@ -1,6 +1,18 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // The Angular build loads `.md` as text (`angular.json` `"loader": { ".md": "text" }`).
+  // Mirror it so a Node spec can import a module that inlines Markdown, such as
+  // `server/llms.ts` through `server-runtime.ts` (AECI-785).
+  plugins: [
+    {
+      name: 'aeci-md-as-text',
+      transform(code, id) {
+        if (!id.endsWith('.md')) return null;
+        return { code: `export default ${JSON.stringify(code)};`, map: null };
+      },
+    },
+  ],
   test: {
     environment: 'node',
     // `e2e/**/*.unit.spec.ts` pin the Playwright config helpers (AECI-1955);

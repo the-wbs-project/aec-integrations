@@ -745,9 +745,12 @@ export interface AccountErasureRequest {
 
 /**
  * Every statement of the erasure, in order, ending with the audit row and the
- * profile delete (`AUTH_AND_RLS.md` §8). Built fresh per attempt.
+ * profile delete (`AUTH_AND_RLS.md` §8). Built fresh per attempt. Exported for the
+ * restore replay (`scripts/account-erase.ts`, AECI-2463), so a replayed erasure
+ * removes exactly what the app's erasure removes. A new erasure statement goes here
+ * and both get it.
  */
-function erasureStatements(
+export function erasureStatements(
   db: Db,
   userId: string,
   email: string | undefined,

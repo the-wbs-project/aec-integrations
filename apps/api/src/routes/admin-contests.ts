@@ -142,6 +142,10 @@ import {
   contestStillOpenSentinel,
 } from '../lib/integration-contests';
 import {
+  openOwnerPairReportsOn,
+  reroutePairReportsToAeciStatements,
+} from '../lib/sync-service-pair-contests';
+import {
   createLinearIssueForContest,
   drizzleContestLinearStore,
   type ContestAppliedMode,
@@ -629,6 +633,10 @@ async function fileContestIssue(
  * `rerouteToAeciStatements`'s, shared with the became-connector-powered accept. The vendor
  * decide handler also refuses a caller that no longer owns the row, so a contest
  * submitted in the gap is covered too.
+ *
+ * AECI-2558: the open data flow reports on the row that wait on its owner
+ * (`sync_service_pair_contests`, §11e.4) move to AECi in the same batch, by the same
+ * rule. Their decide handler checks the current owner too.
  */
 async function rerouteOwnerContests(
   db: Db,
@@ -659,6 +667,15 @@ async function rerouteOwnerContests(
   );
   stmts.push(...reroute.stmts);
   audits.push(...reroute.audits);
+  const reports = await openOwnerPairReportsOn(db, anchor);
+  const moved = reroutePairReportsToAeciStatements(db, reports, actor, now, {
+    source: 'admin-moderation',
+    reason: deciding ? 'owner-changed' : 'owner-set-by-admin',
+    transitionReason: 'owner changed: re-routed to AECi',
+    ...(deciding ? { extra: { reroutedBy: deciding.id } } : {}),
+  });
+  stmts.push(...moved.stmts);
+  audits.push(...moved.audits);
 }
 
 /**
