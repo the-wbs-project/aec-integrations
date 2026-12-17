@@ -521,7 +521,7 @@ const FILTERED: FilteredCase[] = [
     url: async (page) => {
       const [first, second] = busiest((await facetCounts(page)).phases);
       return first && second
-        ? `/products?phase_id=${[first.id, second.id].sort().join(',')}`
+        ? `/products?phase=${[first.slug, second.slug].sort().join(',')}`
         : null;
     },
   },
@@ -531,7 +531,7 @@ const FILTERED: FilteredCase[] = [
       const [phase] = busiest((await facetCounts(page)).phases);
       if (!phase) return null;
       const [audience] = busiest((await facetCounts(page, `?phase_id=${phase.id}`)).audiences);
-      return audience ? `/phases/${phase.slug}?audience_id=${audience.id}` : null;
+      return audience ? `/phases/${phase.slug}?audience=${audience.slug}` : null;
     },
   },
 ];
@@ -617,7 +617,7 @@ const FILTER_PLANS: { name: string; plan: (page: Page) => Promise<FilterPlan | n
               { group: 'Phases', name: first.name },
               { group: 'Phases', name: second.name },
             ],
-            end: `/products?phase_id=${[first.id, second.id].sort().join(',')}`,
+            end: `/products?phase=${[first.slug, second.slug].sort().join(',')}`,
           }
         : null;
     },
@@ -632,7 +632,7 @@ const FILTER_PLANS: { name: string; plan: (page: Page) => Promise<FilterPlan | n
         ? {
             start: `/phases/${phase.slug}`,
             clicks: [{ group: 'Audiences', name: audience.name }],
-            end: `/phases/${phase.slug}?audience_id=${audience.id}`,
+            end: `/phases/${phase.slug}?audience=${audience.slug}`,
           }
         : null;
     },
@@ -716,7 +716,9 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
       let clickedAt = 0;
       for (const click of steps!.clicks) {
         clickedAt = await clickFilter(page, click);
-        await expect(page).toHaveURL(new RegExp(click.group === 'Phases' ? 'phase_id=' : '_id='));
+        await expect(page).toHaveURL(
+          new RegExp(click.group === 'Phases' ? '[?&]phase=' : '[?&](audience|trade|category)='),
+        );
         await layoutSettled(page);
       }
       await expect(page).toHaveURL(urlEndingWith(steps!.end));
@@ -758,7 +760,7 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
     await markDocument(page);
 
     const clickedAt = await clickFilter(page, { group: 'Phases', name: phase!.name });
-    await expect(page).toHaveURL(/phase_id=/);
+    await expect(page).toHaveURL(/[?&]phase=/);
     const filteredAt = await layoutSettled(page);
     const filteredCards = await cards.count();
 
@@ -768,7 +770,7 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
     expect(await cards.count(), 'the "Load more" page is still there').toBe(loaded);
 
     await page.goForward();
-    await expect(page).toHaveURL(/phase_id=/);
+    await expect(page).toHaveURL(/[?&]phase=/);
     await expectRestored(page, filteredAt, 'Forward across the filter click');
     expect(await cards.count()).toBe(filteredCards);
   });
@@ -792,7 +794,7 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
     await markDocument(page);
 
     const clickedAt = await clickFilter(page, { group: 'Phases', name: phase!.name });
-    await expect(page).toHaveURL(/phase_id=/);
+    await expect(page).toHaveURL(/[?&]phase=/);
     // The filter starts at its own page 1: the panel drops `?page=`.
     await expect(page).not.toHaveURL(/[?&]page=/);
     await layoutSettled(page);

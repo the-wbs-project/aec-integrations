@@ -144,6 +144,16 @@ describe('GET /api/products/facets', () => {
     expect(bySlug.audiences.find((a) => a.slug === 'aud-x')?.product_count).toBe(1);
   });
 
+  it('a slug list filters exactly like its id list (AECI-2572)', async () => {
+    const bySlugs = ProductFacetsResponseSchema.parse(
+      await (await get('/api/products/facets?category=cat-a&trade=electrical')).json(),
+    );
+    const byIds = ProductFacetsResponseSchema.parse(
+      await (await get(`/api/products/facets?category_id=${u(11)}&trade_id=${u(41)}`)).json(),
+    );
+    expect(bySlugs).toEqual(byIds);
+  });
+
   it('a trade filter matching nothing zeroes the other dimensions', async () => {
     const body = ProductFacetsResponseSchema.parse(
       await (await get(`/api/products/facets?trade_id=${u(42)}`)).json(),

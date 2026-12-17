@@ -891,6 +891,8 @@ The **four** taxonomy dimensions (`category_id` / `audience_id` / `phase_id` / `
 
 **Slug filters (AECI-1508).** `category_slug` / `audience_slug` / `phase_slug` / `trade_slug` filter one dimension by a single term **slug** (`z.string().min(1).max(200)`, no list). They exist for the taxonomy browse grid's lock: the slug is in the page URL, so the SSR resolver fetches the grid in parallel with `GET /api/{kind}s/:slug` instead of waiting for the term's id. A slug is its own clause, so it ANDs with a `{kind}_id` list on the same dimension. An unknown slug returns an empty page (`total: 0`), never a 404. Sort, `textAsc` collation and the `id ASC` tiebreak are the same as for the id filters. The facet sidebar still locks by `{kind}_id`.
 
+**Slug-list filters (AECI-2572).** `category` / `audience` / `phase` / `trade` are the multi-select filters by **comma-separated term slug list**, parsed by `termSlugList` in `packages/shared/src/api/common.ts`: trimmed, empties dropped, at least one, each at most 200 characters. **OR within a dimension, AND across dimensions**, the same rows and order as the id list naming the same terms. Each is its own clause, so it ANDs with a `{kind}_id` list or a `{kind}_slug` lock on the same dimension. An unknown slug matches nothing and is not an error. An empty list is `400 VALIDATION_FAILED` at the param key. These are the names the page URL carries: the facet sidebar writes `?category=bim,mep` and the listing passes it through unchanged, so a shared link names its filters. `GET /api/products/facets` takes them too, disjunctively like the ids.
+
 ```typescript
 export const ProductsListQuerySchema = PageQuerySchema.extend({
   sort: ProductSortSchema,                         // default 'created'
@@ -903,6 +905,10 @@ export const ProductsListQuerySchema = PageQuerySchema.extend({
   audience_slug: termSlug.optional(),
   phase_slug: termSlug.optional(),
   trade_slug: termSlug.optional(),
+  category: termSlugList.optional(),             // AECI-2572 (sidebar, by slug)
+  audience: termSlugList.optional(),
+  phase: termSlugList.optional(),
+  trade: termSlugList.optional(),
   vendor_id: z.string().uuid().optional(),
   product_role: ProductRoleSchema.optional(),
   connector_kind: connectorKindList.optional(),    // AECI-1662 ("Connector type")
