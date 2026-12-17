@@ -6772,6 +6772,7 @@ up holding three thresholds. `coverage` is deliberately un-rounded: the bar is
 meaning *not assessed* rather than *blind*.
 
 ⚠️ **`browser_starts` is a count of BUNDLE EXECUTIONS, not of people (AECI-870).**
+History: the field left the wire in AECI-1460, and AECI-2568 retired the `app_started` beacon itself on 2026-12-17.
 The Tier 2 `app_started` beacon runs with `persistence: 'memory'`, so every full
 page load mints a fresh anonymous distinct id and PostHog resolves a fresh person
 behind it — persons ≈ starts. The object therefore carries **no people or session

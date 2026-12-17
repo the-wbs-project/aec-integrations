@@ -169,10 +169,11 @@ Connection budget and fan-out (AECI-666, ADR 0021's 2026-08-27 amendment). `Lint
 - A new **product event** shipped without its row in `ANALYTICS.md` §4, or a **renamed** shipped
   event (a rename splits the series; there is no rename-and-backfill)
 - Free text in an event property (§2 of `ANALYTICS.md`) — identifiers and shapes, never contents
-- A browser capture placed in the wrong consent tier: errors + web vitals + `app_started` are
-  Tier 2 (every visitor, DNT/GPC included, memory persistence, no identifier); pageviews, the
-  event catalogue and `identify`/groups are Tier 3 (consented only). Writing anything persistent
-  pre-consent is a defect
+- A browser capture placed in the wrong consent tier: errors + web vitals are Tier 2, and
+  nothing else is (every visitor, DNT/GPC included, memory persistence, no identifier). The
+  Privacy Policy names exactly those two, so any other event before consent is a defect: AECI-2568
+  retired `app_started` for that reason. Pageviews, the event catalogue and `identify`/groups are
+  Tier 3 (consented only). Writing anything persistent pre-consent is a defect
 - A new `page_views` column that does not say what a privacy-signal row stores in it. A DNT/GPC
   row (`privacy_signal = true`, AECI-1386) is an anonymous counter. A column that identifies the
   browser, network or link must be added to `PRIVACY_NULLED` in `routes/page-views.ts`, and the

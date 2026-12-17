@@ -14,24 +14,28 @@
  * Each test fails rather than passes on silence. posthog-js drops every capture from a
  * browser it takes for a bot, and Playwright's headless Chromium looks like one, so the
  * spec sends a desktop Chrome user agent and hides `navigator.webdriver` and the
- * `HeadlessChrome` brand. Every case then requires `app_started`, and the Accept case
- * requires `$pageview` and `$$heatmap`.
+ * `HeadlessChrome` brand. Every pre-consent case throws one uncaught error and requires
+ * the `$exception` it produces (`posthog-probe.ts`), and the Accept case requires
+ * `$pageview` and `$$heatmap`. No case may see `app_started` (AECI-2568).
  */
 import type { BrowserContext, Page } from '@playwright/test';
 
 import { expect, test, type PostHogRequest } from './fixtures';
 import { untilAppStable, untilHydrated } from './hydration';
 import { postHogEvents } from './outside-hosts';
+import { provokeException } from './posthog-probe';
 
 const CONSENT_STORAGE_KEY = 'aeci_analytics_consent';
 
 /**
- * Events allowed before consent. `$exception` and `$web_vitals` are the policy's error
- * reports and performance measurements. `app_started` is the Tier 2 liveness beacon
- * (`docs/ANALYTICS.md` §4). Whether it fits the policy's two kinds is a separate
- * question, tracked in AECI-2568, and it is what proves the client ran here.
+ * Events allowed before consent: the policy's error reports and performance
+ * measurements, and nothing else. AECI-2568 removed the `app_started` beacon from this
+ * list and from the client.
  */
-const OPERATIONAL_EVENTS = new Set(['$exception', '$web_vitals', 'app_started']);
+const OPERATIONAL_EVENTS = new Set(['$exception', '$web_vitals']);
+
+/** The retired page-load beacon. No case may see it, before or after consent. */
+const RETIRED_BEACON = 'app_started';
 
 /** posthog-js's heatmap flush interval (`DEFAULT_FLUSH_INTERVAL`), plus a margin. */
 const HEATMAP_FLUSH_MS = 6_000;
@@ -145,11 +149,13 @@ test.describe('PostHog before and after consent (AECI-2563)', () => {
     await page.goto('/about');
     // The banner shows only once the page has hydrated and no choice is stored.
     await expect(page.locator('#consent-accept')).toBeVisible();
+    await provokeException(page);
     await interact(page);
 
     await attachRequests('posthog-before-consent', postHogRequests);
     const names = eventNames(postHogRequests);
-    expect(names, 'the client ran and sent its beacon').toContain('app_started');
+    expect(names, 'the client ran and reported the probe error').toContain('$exception');
+    expect(names).not.toContain(RETIRED_BEACON);
     expect(nonOperational(postHogRequests), 'non-operational PostHog requests').toEqual([]);
     expect(await postHogStorage(page), 'PostHog storage before consent').toEqual([]);
   });
@@ -170,8 +176,9 @@ test.describe('PostHog before and after consent (AECI-2563)', () => {
     await attachRequests('posthog-after-accept', postHogRequests);
     const names = eventNames(postHogRequests);
     expect(names, 'events after Accept').toEqual(
-      expect.arrayContaining(['app_started', '$pageview', '$$heatmap']),
+      expect.arrayContaining(['$pageview', '$$heatmap']),
     );
+    expect(names).not.toContain(RETIRED_BEACON);
     // Replay stays off after consent too (D5).
     expect(postHogRequests.filter((r) => /\/s\/?$/.test(r.line)).map((r) => r.line)).toEqual([]);
     expect(names).not.toContain('$snapshot');
@@ -185,10 +192,13 @@ test.describe('PostHog before and after consent (AECI-2563)', () => {
     await untilHydrated(decline);
     await decline.click();
     await expect(decline).toBeHidden();
+    await provokeException(page);
     await interact(page);
 
     await attachRequests('posthog-after-decline', postHogRequests);
-    expect(eventNames(postHogRequests)).toContain('app_started');
+    const names = eventNames(postHogRequests);
+    expect(names, 'the client ran and reported the probe error').toContain('$exception');
+    expect(names).not.toContain(RETIRED_BEACON);
     expect(nonOperational(postHogRequests), 'non-operational PostHog requests').toEqual([]);
     expect(await postHogStorage(page), 'PostHog storage after Decline').toEqual([]);
   });
@@ -216,11 +226,14 @@ test.describe('PostHog before and after consent (AECI-2563)', () => {
       );
       await page.goto('/about');
       await untilAppStable(page);
+      await provokeException(page);
       await interact(page);
 
       await attachRequests(`posthog-with-${signal}`, postHogRequests);
       await expect(page.locator('#consent-accept')).toHaveCount(0);
-      expect(eventNames(postHogRequests)).toContain('app_started');
+      const names = eventNames(postHogRequests);
+      expect(names, 'the client ran and reported the probe error').toContain('$exception');
+      expect(names).not.toContain(RETIRED_BEACON);
       expect(nonOperational(postHogRequests), 'non-operational PostHog requests').toEqual([]);
       expect(await postHogStorage(page), `PostHog storage with ${signal}`).toEqual([]);
     });

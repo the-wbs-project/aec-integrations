@@ -22,14 +22,13 @@ vi.mock('posthog-js/dist/module.full.no-external', async () => {
 });
 
 import {
-  APP_STARTED_EVENT,
   Analytics,
   INTERNAL_PERSON_PROPERTY,
   VENDOR_GROUP_TYPE,
   type PlanCtaPage,
   type PlanCtaPlacement,
 } from './analytics';
-import { ConsentService, type ConsentState } from './consent';
+import { CONSENT_STORAGE_KEY, ConsentService, type ConsentState } from './consent';
 import { scrubStackEvent } from './posthog-stack-scrubber';
 import {
   POSTHOG_CLIENT_FACTORY,
@@ -40,7 +39,14 @@ import {
 /** Resolve queued fire-and-forget `boot().then(capture)` microtasks. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-function setup(opts: { platform?: 'browser' | 'server'; consent?: ConsentState } = {}) {
+function setup(
+  opts: {
+    platform?: 'browser' | 'server';
+    consent?: ConsentState;
+    /** Use the real `ConsentService`, so it reads DNT/GPC and storage itself. */
+    realConsent?: boolean;
+  } = {},
+) {
   const events = new Subject<NavigationEnd>();
   const state = signal<ConsentState>(opts.consent ?? 'granted');
   const client = {
@@ -61,7 +67,7 @@ function setup(opts: { platform?: 'browser' | 'server'; consent?: ConsentState }
     providers: [
       { provide: PLATFORM_ID, useValue: opts.platform ?? 'browser' },
       { provide: Router, useValue: { events } },
-      { provide: ConsentService, useValue: { state } },
+      ...(opts.realConsent ? [] : [{ provide: ConsentService, useValue: { state } }]),
       { provide: POSTHOG_CLIENT_FACTORY, useValue: factory },
     ],
   });
@@ -417,21 +423,66 @@ describe('Analytics — custom events carry locale + theme (§14.1)', () => {
 });
 
 describe('Analytics — Tier 2 operational slice (§3.3, runs for EVERY visitor)', () => {
-  it('boots the client with NO consent decision and fires app_started', async () => {
+  // AECI-2568: the Privacy Policy limits pre-consent telemetry to error reports and
+  // performance measurements. Boot must send no event of its own, so the retired
+  // `app_started` beacon (or anything like it) fails these.
+  it('boots the client with NO consent decision and sends no event', async () => {
     const { client, factory } = setup({ consent: 'unknown' });
+    TestBed.tick();
     await flush();
     expect(factory).toHaveBeenCalledTimes(1);
-    expect(client.capture).toHaveBeenCalledWith(APP_STARTED_EVENT, {
-      locale: 'en-US',
-      theme: 'light',
-    });
+    expect(captured(client)).toEqual([]);
   });
 
-  it('boots the client when consent is DENIED (the DNT / GPC path)', async () => {
+  it('boots the client when consent is DENIED and sends no event', async () => {
     const { client, factory } = setup({ consent: 'denied' });
+    TestBed.tick();
     await flush();
     expect(factory).toHaveBeenCalledTimes(1);
-    expect(captured(client)).toEqual([APP_STARTED_EVENT]);
+    expect(captured(client)).toEqual([]);
+  });
+
+  describe('with a browser privacy signal over a stored Accept', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      localStorage.removeItem(CONSENT_STORAGE_KEY);
+    });
+
+    const signals = {
+      'Do Not Track': { doNotTrack: '1' },
+      'Global Privacy Control': { globalPrivacyControl: true },
+    } as const;
+
+    for (const [name, props] of Object.entries(signals)) {
+      it(`${name}: boots, sends no event, stays at Tier 2, still reports errors`, async () => {
+        localStorage.setItem(CONSENT_STORAGE_KEY, 'granted');
+        vi.stubGlobal(
+          'navigator',
+          Object.assign(Object.create(Object.getPrototypeOf(navigator) as object), props),
+        );
+        const { analytics, client, factory } = setup({ realConsent: true });
+        expect(TestBed.inject(ConsentService).state()).toBe('denied');
+        TestBed.tick();
+        await flush();
+
+        expect(factory).toHaveBeenCalledTimes(1);
+        expect(captured(client)).toEqual([]);
+        expect(client.set_config).not.toHaveBeenCalled();
+
+        const error = new Error('kaboom');
+        analytics.captureException(error);
+        await flush();
+        expect(client.captureException).toHaveBeenCalledWith(error);
+        expect(captured(client)).toEqual([]);
+      });
+    }
+  });
+
+  it('sends no boot event after consent either: the first capture is $pageview', async () => {
+    const { client } = setup({ consent: 'granted' });
+    TestBed.tick();
+    await flush();
+    expect(captured(client)).toEqual(['$pageview']);
   });
 
   it('never upgrades to Tier 3 while consent is unknown or denied', async () => {
@@ -1045,9 +1096,8 @@ describe('Analytics — My stack events through the before_send scrub (AECI-2550
       (analytics as unknown as Record<string, (input: unknown) => void>)[name](wider);
     }
     await flush();
-    // Leave out what the client sends on its own: the boot beacon and the consented
-    // page view.
-    const own = new Set([APP_STARTED_EVENT, '$pageview']);
+    // Leave out what the client sends on its own: the consented page view.
+    const own = new Set(['$pageview']);
     return client.capture.mock.calls
       .filter(([event]) => !own.has(event as string))
       .map(

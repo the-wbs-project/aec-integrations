@@ -20,10 +20,10 @@
  *
  * **Tier 2 — operational, every visitor.** The client boots at app bootstrap
  * for EVERYONE, DNT/GPC browsers included, with memory-only persistence and no
- * identifier. It carries errors, web vitals, and the `app_started` liveness
- * beacon. This is the PostHog counterpart of the consent-independent Datadog
- * RUM that stays live through the dual-run window (§AW-final retires RUM, not
- * this).
+ * identifier. It carries error reports and web vitals, and nothing else: the
+ * Privacy Policy's "operational telemetry" names exactly those two. The
+ * `app_started` beacon that used to ride here was retired by AECI-2568
+ * (2026-12-17) because it was neither.
  *
  * **Tier 3 — product analytics, banner-gated.** On `consent.state() ===
  * 'granted'` the SAME client is upgraded in place (`upgrade()`): persistence
@@ -108,15 +108,6 @@ export type ExternalLinkPurpose =
 
 /** Catalog index/listing surfaces — arriving from one means `source: 'browse'`. */
 const BROWSE_ROOTS = new Set(['products', 'vendors', 'integrations', 'categories']);
-
-/**
- * The Tier 2 liveness beacon (§3.3). Fired once per page load for every
- * visitor, so "did the browser plane reach PostHog at all?" is answerable
- * without waiting for an organic error. It had a Datadog RUM twin
- * (`aeci.app_started`) until AECI-651 removed the Datadog leg; this is now the
- * only browser-plane heartbeat.
- */
-export const APP_STARTED_EVENT = 'app_started';
 
 /**
  * PostHog's group type for a vendor account (`docs/ANALYTICS.md` §8). Exported
@@ -247,11 +238,11 @@ export class Analytics {
         this.currentUrl = e.urlAfterRedirects;
       });
 
-    // Tier 2 (§3.3): boot immediately, unconditionally, for every visitor —
-    // no consent check, no DNT check. This is the operational slice.
-    void this.boot()
-      .then((client) => client?.capture(APP_STARTED_EVENT, { ...analyticsDimensions() }))
-      .catch(() => undefined);
+    // Tier 2 (§3.3): boot immediately, unconditionally, for every visitor, so
+    // error reports and web vitals are captured from page load. Boot sends no
+    // event of its own: before consent, and under DNT/GPC, only those two may
+    // leave the browser (Privacy Policy; AECI-2568 retired `app_started`).
+    void this.boot().catch(() => undefined);
 
     // Tier 3 (§3.3): upgrade the SAME client the moment consent is granted (or
     // immediately, for a returning visitor whose decision is already stored).

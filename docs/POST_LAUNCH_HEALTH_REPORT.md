@@ -263,6 +263,8 @@ work" as a valid outcome.
 **Actions / follow-ups:** re-run this measurement when `app_started` sustains **200+ page loads a
 day** for a week, or immediately after the first paid or outbound marketing campaign lands. That is
 the named re-open trigger; the scale, not the mechanism, is what would make the proxy worth it.
+(2026-12-17: AECI-2568 retired `app_started`, so the page-load half of this trigger needs restating.
+See `ANALYTICS_BASELINE.md`.)
 
 ## 2026-09-09 — AECI-827: the long memory now corrects itself
 

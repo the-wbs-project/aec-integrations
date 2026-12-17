@@ -50,6 +50,13 @@ The Datadog global `__AECI_DD__` was removed with Datadog in AECI-651. Its absen
 
 ### 0a-bis. `app_started` is the browser-side liveness precondition (AECI-870)
 
+> **Retired 2026-12-17 (AECI-2568).** The client no longer sends `app_started`. The Privacy Policy
+> allows only error reports and performance measurements before consent. The rule below still
+> holds, with a different signal. Read D1 `page_views.browser_evidence` instead. A row with `ran` or
+> `interacted` means our page script ran in that browser (AECI-1713). Zero such rows on a day with
+> full-document arrivals is the defect. Privacy-signal rows and held regions carry NULL there, so the
+> check covers the rest of the traffic only. The rest of this section is history.
+
 **The `curl` in §0 answers "is the PostHog snippet injected". It cannot answer "did
 the bundle actually execute in a real browser".** `app_started` does, and since
 AECI-870 the 05:00 digest reads it back and prints it as **"browser starts"** beside

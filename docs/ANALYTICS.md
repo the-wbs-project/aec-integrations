@@ -109,9 +109,11 @@ here** — see §7.
 | `$pageview` | automatic (`capture_pageview: 'history_change'`) | PostHog defaults + the two super-properties | Covers SPA navigations, because the Angular Router drives `history.pushState`. Consented visitors only. |
 | `$identify` | automatic, on `identify(user.id)` after consented sign-in (AECI-649) | PostHog defaults | The Supabase user id and nothing else — **never** the email (§2). Consent-gated: a signed-in visitor who declined, or who sends DNT/GPC, stays anonymous. |
 | `$groupidentify` | automatic, on `group('vendor', vendor_id, { name })` at vendor-dashboard entry | `vendor_id`, `name` | The B2B piece — it is what makes "how many **vendors** activated" answerable. One vendor with four seats is one activated vendor. |
-| `app_started` | app bootstrap (AECI-643) | the two dimensions | **Tier 2** — fires for *every* visitor, consented or not. A liveness beacon: it is how you tell "nobody visited" from "the bundle is broken". **Read back by the 05:00 digest and `/admin/overview?recompute=1` from AECI-870 until AECI-1460 removed both reads on 2026-10-23** — see the note below. |
+| ~~`app_started`~~ | **Retired 2026-12-17 (AECI-2568). Not sent at any tier.** Was: app bootstrap (AECI-643) | the two dimensions | Was **Tier 2**: it fired for every visitor before consent and under DNT/GPC, carrying the page address and referrer. The Privacy Policy limits pre-consent telemetry to error reports and performance measurements, and this was neither. No reader was left: AECI-1460 removed the digest and `/admin/overview` reads on 2026-10-23. Production holds rows from 2026-09-07 until this change was promoted to production, and none after. The note below is history. |
 
 **`app_started` was read back, and what it means is narrower than it looks (AECI-870).**
+History only: the event was retired on 2026-12-17 (AECI-2568), so nothing below describes a live signal.
+For "does the bundle run in real browsers", read D1 `page_views.browser_evidence` (`ran` / `interacted`, AECI-1713).
 As-built 2026-10-23 (AECI-1460): neither the digest nor `/admin/overview` reads it any more, and
 `posthog-query.ts` and `posthog-browser-starts.ts` are deleted. Read it in PostHog. What it means, below, still holds.
 `apps/api/src/lib/posthog-query.ts` counts it for the digest's UTC day and this
@@ -254,13 +256,13 @@ most important thing to understand before reading any chart here.
 | Tier | Runs for | Carries | Persistence |
 |---|---|---|---|
 | **1 — server** | always, no consent concept | Worker logs, all metrics, audit forwards, deploy markers | n/a |
-| **2 — browser operational** | **every visitor, including DNT/GPC** | errors, `$web_vitals`, `app_started` | **memory only** — no identifier, no localStorage, no cookie |
+| **2 — browser operational** | **every visitor, including DNT/GPC** | errors (`$exception`) and `$web_vitals`, and nothing else. These are the Privacy Policy's "error reports" and "performance measurements". AECI-2568 retired `app_started` from this tier on 2026-12-17 | **memory only** — no identifier, no localStorage, no cookie |
 | **3 — product analytics** | consented visitors only; DNT/GPC are a hard deny | `$pageview` + the event catalogue above, `identify`, groups | localStorage |
 | **`page_views` (D1, not PostHog)** | every visitor; DNT/GPC become an anonymous counter row | page, hour, country, coarse verdicts, and the browser report (`browser_evidence`, AECI-1713), which is a column on this row and never a PostHog event. For DNT/GPC: no UA hash, network, Ray ID, referrer host, link token, browser report or raw envelope | none in the browser |
 
 Consequences you must hold in your head when reading a number:
 
-- **Every event in §4 except `app_started` and `deployment` is a
+- **Every event in §4 except `deployment` is a
   consented-slice count, not a total.** It is a funnel, not a census.
 - The authoritative counts live elsewhere: page views in the `page_views` D1
   table, mailing-list signups in the `mailing_list` table, reviews and requests in
@@ -586,8 +588,8 @@ a personal key in a Worker (ADR 0024). AECI-2240 revisits it.
   the only tier on `aec-integrations` (354071). Events in 354071 from **before**
   that change carry mixed tiers — filter by `$host` when reading history.
 - **The digest excluded the operator itself, with a `$identify` retro-join
-  (AECI-870). The read was removed by AECI-1460 on 2026-10-23. The trap below still applies to any
-  HogQL read of `app_started`.** The project-level "filter internal and test users" setting above
+  (AECI-870). The read was removed by AECI-1460 on 2026-10-23, and the event itself by AECI-2568 on
+  2026-12-17. The trap below still applies to any HogQL read of the historical `app_started` rows.** The project-level "filter internal and test users" setting above
   governs the PostHog UI; it does not govern a HogQL read through the query API.
   So `fetchPosthogBrowserStarts` does the exclusion in the query: it resolves the
   PostHog persons behind the Supabase user ids of every `profiles` row with
