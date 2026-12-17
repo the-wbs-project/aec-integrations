@@ -37,6 +37,7 @@ import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { expect, test } from './fixtures';
 import { untilHydrated } from './hydration';
 import { postHogEvents, type PostHogEvent } from './outside-hosts';
+import { provokeException } from './posthog-probe';
 import { setupWrite } from './stack-setup-write';
 
 const PRODUCT_SLUG = 'fixture-procore';
@@ -397,13 +398,15 @@ test.describe('Heatmaps and dead clicks wait for consent (AECI-2550)', () => {
     await page.goto('/about');
     // The client boots after hydration and reads the project config.
     await page.waitForTimeout(3_000);
+    await provokeException(page);
     await page.mouse.click(400, 500);
     await page.mouse.move(420, 520);
     await page.waitForTimeout(HEATMAP_FLUSH_MS);
     await flushAnalytics(page);
     const events = postHogRequests.flatMap((r) => postHogEvents(r.text)).map((e) => e.event);
-    // The client ran: the operational slice still sends.
-    expect(events, 'events that reached PostHog').toContain('app_started');
+    // The client ran: the operational slice still reports the probe error (AECI-2568).
+    expect(events, 'events that reached PostHog').toContain('$exception');
+    expect(events).not.toContain('app_started');
     expect(events.filter((e) => ['$$heatmap', '$dead_click', '$rageclick'].includes(e))).toEqual(
       [],
     );

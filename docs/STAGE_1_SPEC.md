@@ -1064,7 +1064,7 @@ Tracks what authenticated and anonymous users do on the site from the browser. B
 
 | Tier | Runs for | Carries | Persistence |
 |---|---|---|---|
-| **2 — operational** | **every visitor, including DNT/GPC browsers** | exception capture, `$web_vitals`, `app_started` | **memory only** — no identifier, no localStorage, no cookie |
+| **2 — operational** | **every visitor, including DNT/GPC browsers** | exception capture, `$web_vitals` (`app_started` retired 2026-12-17, AECI-2568) | **memory only** — no identifier, no localStorage, no cookie |
 | **3 — product analytics** | consented visitors only; the banner **and** DNT/GPC are a hard deny | `$pageview` + the custom event catalogue, `identify`, vendor groups | localStorage |
 
 Tier 2 preserves the exact posture Datadog RUM held before the swap (consent-independent, replay off) rather than narrowing error coverage to the consenting minority. Because it writes no identifier, each page load is a fresh anonymous id — error counts are **occurrence** counts, not affected-visitor counts. On consent grant the same client upgrades in place to Tier 3.
@@ -1121,8 +1121,9 @@ Single platform for performance, error tracking, logs, and audit-log forwarding.
 > surviving record of the 26 retired monitors' thresholds.
 
 **Frontend:** the **two-mode PostHog client** of §14.1 — exception capture (via an Angular
-`ErrorHandler`, because Angular swallows app errors before `window.onerror`), Core Web Vitals, and
-`app_started`, all on the anonymous Tier 2 slice. Datadog Browser RUM ran beside it until
+`ErrorHandler`, because Angular swallows app errors before `window.onerror`) and Core Web Vitals,
+both on the anonymous Tier 2 slice. The `app_started` beacon rode there too until AECI-2568 retired it
+on 2026-12-17: the Privacy Policy allows only error reports and performance measurements before consent. Datadog Browser RUM ran beside it until
 AECI-651 removed it. Session replay is off.
 
 **Backend (both SSR Worker and API Worker):** a shared transport with thin per-Worker adapters
