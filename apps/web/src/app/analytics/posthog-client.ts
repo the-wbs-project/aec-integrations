@@ -284,7 +284,6 @@ export const TIER_3_PRODUCT_ANALYTICS_CONFIG = {
   // `posthog-js@1.393.0`: `Heatmaps.isEnabled` and `isDeadClicksEnabledForAutocapture`
   // both treat `null` as unset and fall back to the project setting, and `set_config`
   // calls `heatmaps.startIfEnabled()` and `deadClicksAutocapture.startIfEnabledOrStop()`.
-  // `before_send` still drops them on a product page and `/account/stack`.
   capture_heatmaps: null,
   capture_dead_clicks: null,
 } as const;

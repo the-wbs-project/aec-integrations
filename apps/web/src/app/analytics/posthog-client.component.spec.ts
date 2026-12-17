@@ -75,9 +75,31 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(lastInitConfig()['disable_session_recording']).toBe(true);
   });
 
+  // AECI-2563: heatmaps and dead clicks are usage data, which the Privacy Policy says
+  // depends on consent. The production project has heatmaps on, so the client must pin
+  // both off before consent rather than leave them to the project setting.
+  it('pins heatmaps and dead clicks off before consent', async () => {
+    await createPostHogClient();
+    const cfg = lastInitConfig();
+    expect(cfg['capture_heatmaps']).toBe(false);
+    expect(cfg['capture_dead_clicks']).toBe(false);
+  });
+
+  it('enables the two operational signals: exceptions + web vitals', async () => {
+    await createPostHogClient();
+    const cfg = lastInitConfig();
+    expect(cfg['capture_exceptions']).toBe(true);
+    expect(cfg['capture_performance']).toEqual({ web_vitals: true, web_vitals_attribution: true });
+  });
+
+  it('loads the web-vitals attribution build before init (AECI-2502)', async () => {
+    await createPostHogClient();
+    expect(attribution.initCallsWhenLoaded).toBe(0);
+  });
+
   // AECI-2550: a heatmap or dead click is the click position on an address. Pinning
-  // both off site-wide ended them everywhere. Now they are off before consent (usage data,
-  // which the Privacy Policy says depends on consent), follow the project setting at
+  // both off site-wide ended them everywhere. Now they are off before consent (AECI-2563, the
+  // test above, with My stack on or off), follow the project setting at
   // Tier 3, and `before_send` drops them on a product page and `/account/stack`
   // (`posthog-heatmap-scrubber.ts`), where a click on a My stack control could pair the
   // reader with a product.
@@ -102,25 +124,6 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     } finally {
       delete g.__AECI_MY_STACK__;
     }
-  });
-
-  it('pins heatmaps off before consent where My stack is off too: the rule is consent, not My stack', async () => {
-    await createPostHogClient();
-    const cfg = lastInitConfig();
-    expect(cfg['capture_heatmaps']).toBe(false);
-    expect(cfg['capture_dead_clicks']).toBe(false);
-  });
-
-  it('enables the two operational signals: exceptions + web vitals', async () => {
-    await createPostHogClient();
-    const cfg = lastInitConfig();
-    expect(cfg['capture_exceptions']).toBe(true);
-    expect(cfg['capture_performance']).toEqual({ web_vitals: true, web_vitals_attribution: true });
-  });
-
-  it('loads the web-vitals attribution build before init (AECI-2502)', async () => {
-    await createPostHogClient();
-    expect(attribution.initCallsWhenLoaded).toBe(0);
   });
 
   it('sets respect_dnt FALSE so DNT does not suppress the operational slice (D2)', async () => {
