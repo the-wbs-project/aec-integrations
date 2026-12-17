@@ -298,6 +298,17 @@ Consequences you must hold in your head when reading a number:
   is the accepted price of running ops telemetry without asking permission.
 - **Session replay is off** (D5). Enabling it is a separate privacy review, not
   a config toggle.
+- **Heatmaps and dead clicks are Tier 3 only** (AECI-2563). They record where a
+  visitor clicked, which is usage data, and the Privacy Policy says that depends on
+  consent. `TIER_2_OPERATIONAL_CONFIG` sets `capture_heatmaps` and
+  `capture_dead_clicks` to `false`. On consent, `TIER_3_PRODUCT_ANALYTICS_CONFIG` sets
+  both to `null`, which hands them back to the project setting. It must be `null`:
+  posthog-js's `set_config` skips `undefined`. Production's project has heatmaps on.
+  Before this fix nothing in the client held them back, so the production client sent
+  heatmap points for visitors who had not consented, from the Tier 2 launch until
+  AECI-2563. A project setting never decides what runs before consent: the Tier 2
+  config does. `e2e/analytics-consent.spec.ts` runs the production project config and
+  fails on any pre-consent request that is not an operational event.
 - **Who uses the product, per signed-in user per day, is first-party D1, not
   PostHog** (AECI-1208). `user_activity_daily` (`DATABASE_SCHEMA.md` §9.11) records
   each signed-in user's days, surfaces and arrival `utm_source` / `utm_campaign` /

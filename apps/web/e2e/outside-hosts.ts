@@ -46,8 +46,15 @@ export function outsideOriginPattern(baseURL: string | undefined): RegExp {
   return new RegExp(`^https?://(?!(?:${local})(?::\\d+)?(?:[/?#]|$))`, 'i');
 }
 
-/** An empty answer for each PostHog endpoint the client calls. */
-export function postHogAnswer(url: URL): { contentType: string; body: string } {
+/**
+ * An empty answer for each PostHog endpoint the client calls. `remoteConfig` fills the
+ * project config (`/array/<key>/config`), for a spec that needs a project setting on,
+ * such as `heatmaps` (AECI-2550). It is empty by default.
+ */
+export function postHogAnswer(
+  url: URL,
+  remoteConfig: Readonly<Record<string, unknown>> = {},
+): { contentType: string; body: string } {
   if (url.pathname.endsWith('.js')) return { contentType: 'application/javascript', body: '' };
   if (url.pathname.includes('/flags') || url.pathname.includes('/decide')) {
     return {
@@ -59,7 +66,9 @@ export function postHogAnswer(url: URL): { contentType: string; body: string } {
       }),
     };
   }
-  if (url.pathname.includes('/config')) return { contentType: 'application/json', body: '{}' };
+  if (url.pathname.includes('/config')) {
+    return { contentType: 'application/json', body: JSON.stringify(remoteConfig) };
+  }
   return { contentType: 'application/json', body: JSON.stringify({ status: 1 }) };
 }
 
@@ -153,4 +162,44 @@ export function recordTypedValues(binding: string): void {
   };
   window.addEventListener('input', report, true);
   window.addEventListener('change', report, true);
+}
+
+/** One event as posthog-js sends it. */
+export interface PostHogEvent {
+  readonly event: string;
+  readonly properties?: Record<string, unknown>;
+  readonly $set?: Record<string, unknown>;
+  readonly $set_once?: Record<string, unknown>;
+}
+
+function isEvent(value: unknown): value is PostHogEvent {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { event?: unknown }).event === 'string'
+  );
+}
+
+/**
+ * AECI-2550: the events inside one request's decoded text (`postHogRequestText`). The
+ * client sends a JSON array, a `{ batch: [...] }` object or one event, raw, gzipped or
+ * base64. Each line of the text is tried, and a line that is not JSON is skipped.
+ */
+export function postHogEvents(text: string): PostHogEvent[] {
+  const events: PostHogEvent[] = [];
+  for (const line of text.split('\n')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray((parsed as { batch?: unknown } | null)?.batch)
+        ? (parsed as { batch: unknown[] }).batch
+        : [parsed];
+    events.push(...list.filter(isEvent));
+  }
+  return events;
 }
