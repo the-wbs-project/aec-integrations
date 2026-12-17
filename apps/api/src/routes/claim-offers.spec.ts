@@ -37,6 +37,19 @@ import {
   createUpdateClaimOfferHandler,
 } from './claim-offers';
 import { createClaimSubmitHandler } from './requests';
+import { sendClaimSubmittedNotification } from '../lib/email';
+
+vi.mock('../lib/email', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/email')>();
+  return {
+    ...actual,
+    sendClaimSubmittedNotification: vi.fn(actual.sendClaimSubmittedNotification),
+  };
+});
+
+/** The `claimOffer` the last operator alert carried. */
+const alertedOffer = () =>
+  vi.mocked(sendClaimSubmittedNotification).mock.calls.at(-1)?.[1].claimOffer;
 
 const VENDOR_ID = '11111111-1111-4111-8111-111111111111';
 const ADMIN_ID = '44444444-4444-4444-8444-444444444444';
@@ -356,6 +369,8 @@ describe('claim submit with an offer', () => {
       .from(auditLog)
       .where(eq(auditLog.action, 'vendor_claim.granted'));
     expect(granted[0]).toMatchObject({ actorId: ADMIN_ID, actorType: 'system' });
+    // The operator alert waits for the approval, so it says the claim is done.
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'approved' });
   });
 
   it('queue: the claim goes in open and the offer is claimed', async () => {
@@ -369,6 +384,7 @@ describe('claim submit with an offer', () => {
     expect(res.body).toMatchObject({ approved: false, confirmation_required: false });
     expect((await t.db.select().from(vendorRequests))[0].status).toBe('open');
     expect((await offerRow()).claimedAt).not.toBeNull();
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'queued' });
   });
 
   it('a second submit with the same offer writes nothing', async () => {
@@ -428,6 +444,7 @@ describe('claim submit with an offer', () => {
     const claim = (await t.db.select().from(vendorRequests))[0];
     expect(claim.status).toBe('open');
     expect(claim.routedToOwnersAt).not.toBeNull();
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'queued' });
   });
 
   it('a failed approval leaves an ordinary open claim', async () => {
@@ -442,6 +459,7 @@ describe('claim submit with an offer', () => {
     expect(res.body.approved).toBe(false);
     expect((await t.db.select().from(vendorRequests))[0].status).toBe('open');
     expect((await offerRow()).claimedAt).not.toBeNull();
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'approval_failed' });
   });
 });
 
