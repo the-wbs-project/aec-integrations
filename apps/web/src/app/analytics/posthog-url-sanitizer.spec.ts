@@ -77,6 +77,59 @@ describe('stripSecretParams on a nested return path (AECI-2428)', () => {
   });
 });
 
+// AECI-2550 (`MY_STACK_SPEC.md` §4.4): the signed-out "Add to my stack" returns to a
+// bare product page, so its sign-in or callback page view would name the product.
+describe('stripSecretParams on a product return path (AECI-2550)', () => {
+  it('reduces a bare product return path to the route template', () => {
+    expect(stripSecretParams('/auth/login?return=%2Fproducts%2Ffixture-procore')).toBe(
+      '/auth/login?return=%2Fproducts%2F%3Aslug',
+    );
+    expect(stripSecretParams(`${ORIGIN}/auth/login?return=/products/revit/`)).toBe(
+      `${ORIGIN}/auth/login?return=%2Fproducts%2F%3Aslug`,
+    );
+  });
+
+  it('reduces it inside a nested welcome next too', () => {
+    const inner = `/welcome?next=${encodeURIComponent('/products/revit')}`;
+    const out = stripSecretParams(`/auth/login?return=${encodeURIComponent(inner)}`);
+    expect(decodeURIComponent(decodeURIComponent(out))).not.toContain('revit');
+  });
+
+  it('leaves the review return path and every other path alone', () => {
+    const review = '/auth/login?return=%2Fproducts%2Frevit%2Freview';
+    expect(stripSecretParams(review)).toBe(review);
+    const vendor = '/auth/login?return=%2Fvendors%2Facme';
+    expect(stripSecretParams(vendor)).toBe(vendor);
+  });
+
+  // AECI-2477: the sign-in dialog does not load /auth/login. Its methods come back
+  // through /auth/callback with the same return, beside the method word.
+  it('reduces the return on the callback page the dialog comes back through', () => {
+    expect(
+      stripSecretParams(`${ORIGIN}/auth/callback?method=google&return=%2Fproducts%2Frevit`),
+    ).toBe(`${ORIGIN}/auth/callback?method=google&return=%2Fproducts%2F%3Aslug`);
+    const event = {
+      event: '$pageview',
+      properties: {
+        $current_url: `${ORIGIN}/auth/callback?return=%2Fproducts%2Frevit&method=magic_link`,
+        $session_entry_url: `${ORIGIN}/auth/callback?return=%2Fproducts%2Frevit&method=magic_link`,
+      },
+    } as unknown as CaptureResult;
+    expect(JSON.stringify(sanitizePostHogEvent(event))).not.toContain('revit');
+  });
+
+  it('scrubs the sign-in page view the SDK builds, and the next page referrer', () => {
+    const event = {
+      event: '$pageview',
+      properties: {
+        $current_url: `${ORIGIN}/auth/login?return=%2Fproducts%2Frevit`,
+        $referrer: `${ORIGIN}/auth/login?return=%2Fproducts%2Frevit`,
+      },
+    } as unknown as CaptureResult;
+    expect(JSON.stringify(sanitizePostHogEvent(event))).not.toContain('revit');
+  });
+});
+
 describe('stripSecretParams on form answers (AECI-1919)', () => {
   it('drops every ng.form* field a native pre-hydration submit put in the query', () => {
     expect(

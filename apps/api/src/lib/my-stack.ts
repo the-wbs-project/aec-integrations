@@ -28,7 +28,7 @@ import {
   sameStackGroupLabel,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, asc, eq, isNull, sql, type Column, type SQL } from 'drizzle-orm';
+import { asc, eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { ZodError } from 'zod';
 
@@ -39,6 +39,8 @@ import { ApiError } from '../errors';
 import type { BatchStmt } from './audit';
 import { auditActorType, type AuthzVariables } from './authz';
 import { claimedProductExtra } from './claimed-vendors';
+import { toProductLink } from './drizzle-helpers';
+import { visibleProductOn } from './listing-visibility';
 import { ONE_ROW } from './integration-claims';
 
 // ─── The release switch ────────────────────────────────────────────────────────
@@ -72,15 +74,18 @@ export function requireMyStackEnabled(): MiddlewareHandler<{
 // ─── Listed ────────────────────────────────────────────────────────────────────
 
 /**
- * A saved product is LISTED while it is a public catalog product: promoted and not
- * hidden (`lib/listing-visibility.ts`). One that is not reads as "No longer listed" and
- * counts toward no match or total (§3). Column-based, so it works over an `alias()`.
+ * A saved product is LISTED while its public product page shows it: the one rule every
+ * public product read uses, `visibleProductOn` (`hidden_at IS NULL`,
+ * `lib/listing-visibility.ts`, ADR 0052). One that is not reads as "No longer listed"
+ * and counts toward no match or total (§3). Column-based, so it works over an `alias()`.
+ *
+ * It does not test `promotion_status` (AECI-2551). No public read does: promote resets
+ * that column, and retraction deletes the row (`retract-product.ts`), so a D1 row
+ * that is not `promoted` is still shown on its public page. Testing it here made the
+ * stack say "No longer listed" for a product whose page said "In my stack".
  */
-export function stackListedOn(t: {
-  readonly hiddenAt: Column;
-  readonly promotionStatus: Column;
-}): SQL {
-  return and(isNull(t.hiddenAt), eq(t.promotionStatus, 'promoted'))!;
+export function stackListedOn(t: { readonly hiddenAt: Column }): SQL {
+  return visibleProductOn(t);
 }
 
 // ─── The read ──────────────────────────────────────────────────────────────────
@@ -112,9 +117,11 @@ function stackVendorNameSql() {
  * id. An unlisted product keeps its name but loses its slug, logo and vendor name, so
  * the page gives it no link.
  *
- * The logo is a row logo, so it follows `toProductLink` (AECI-2510, ADR 0059 floor 3,
- * ADR 0051 decision 4): it shows only while the product is claimed (`claimedProductExtra`)
- * and listed. An unclaimed product gets `null`, and the page draws its initial tile.
+ * The logo is a row logo, so it follows the public list card's rule (AECI-2510, ADR 0059
+ * floor 3, ADR 0051 decision 4): it shows only while the product is claimed and listed,
+ * through the same claimed test (`claimedProductExtra`) and the same mapper
+ * (`toProductLink`) every public product link uses. An unclaimed product, a claim that
+ * ended and a removed logo all read `logo_url: null`, and the page draws its initial tile.
  */
 export async function readMyStack(db: Db, profileId: string): Promise<MyStackResponse> {
   const [itemRows, groupRows, profileRows] = await db.batch([
@@ -160,7 +167,15 @@ export async function readMyStack(db: Db, profileId: string): Promise<MyStackRes
           id: row.productId,
           name: row.name,
           slug: listed ? row.slug : null,
-          logo_url: listed && Number(row.claimed) === 1 ? row.logoUrl : null,
+          logo_url: listed
+            ? toProductLink({
+                id: row.productId,
+                name: row.name,
+                slug: row.slug,
+                logoUrl: row.logoUrl,
+                claimed: Number(row.claimed) === 1,
+              }).logo_url
+            : null,
           vendor_name: listed ? (row.vendorName ?? null) : null,
           listed,
         },

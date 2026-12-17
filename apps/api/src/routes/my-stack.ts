@@ -11,7 +11,8 @@
  *
  * Every write commits its `audit_log` row in the same `db.batch` (§4.3). The row's
  * entity is the owner's profile and it holds no product id, no group id and no label
- * (`stackAuditEntry`). The forward to PostHog Logs runs post-commit. A write that
+ * (`stackAuditEntry`). The forward to PostHog Logs runs post-commit, except for the
+ * item writes and the notice stamp (`STACK_UNFORWARDED_ACTIONS`, AECI-2550). A write that
  * changes nothing writes nothing and audits nothing. Where the row a write touches can
  * vanish between the read and the batch, the audit row is guarded on it
  * (`auditInsertWhere`) and only a landed row is forwarded.
@@ -81,15 +82,41 @@ import {
   stackListedOn,
   withScrubbedErrors,
 } from '../lib/my-stack';
-import { readStackMatches, stackPartnerWhere } from '../lib/my-stack-matches';
+import {
+  readStackMatches,
+  readStackProductsByMatches,
+  readStackScopeGroups,
+  stackScopeWhere,
+  type StackScope,
+} from '../lib/my-stack-matches';
 import { readProductFacets } from './product-facets';
 import { readProductsPage } from './products';
 
 type StackContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type Handler = (c: StackContext) => Promise<Response>;
 
+/** The UTF-8 byte-order mark the CSV download starts with (AECI-2551). */
+export const STACK_EXPORT_CSV_BOM = '\uFEFF';
+
 /** `metadata.source` of the forward, the account routes' own. */
 const FORWARD_SOURCE = 'account';
+
+/**
+ * Audit actions that stay in D1 and are never forwarded to PostHog Logs (AECI-2550,
+ * `docs/MY_STACK_SPEC.md` §4.4). Each can come from the product hero. The forwarded
+ * record carries the reader's id and the time, and the same reader's page view of
+ * `/products/<slug>` sits a second earlier in PostHog, so the pair would say which
+ * product was saved, removed or moved. The notice stamp follows the first save. The
+ * D1 `audit_log` row is written as before. Group, delete-all and settings writes happen
+ * only on `/account/stack` or `/account` and still forward: `docs/runbooks/legal.md`
+ * reads the `stack.deleted` copy after a restore.
+ */
+export const STACK_UNFORWARDED_ACTIONS: ReadonlySet<string> = new Set([
+  STACK_AUDIT_ACTIONS.itemAdded,
+  STACK_AUDIT_ACTIONS.itemRemoved,
+  STACK_AUDIT_ACTIONS.itemMoved,
+  STACK_AUDIT_ACTIONS.noticeSeen,
+]);
 
 async function parseJsonBody<T>(c: StackContext, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
@@ -103,6 +130,18 @@ async function parseJsonBody<T>(c: StackContext, schema: ZodType<T>): Promise<T>
 
 function notFound(what: 'item' | 'group'): ApiError {
   return new ApiError(404, ApiErrorCode.NOT_FOUND, `Stack ${what} not found`);
+}
+
+/**
+ * A body `group_id` that names no group of the caller's: `404 NOT_FOUND` with
+ * `field: 'group_id'` (AECI-2551). The same answer as a group deleted while the write
+ * ran (`scrubStackError`), so a page whose copy is stale gets one code for both and
+ * re-reads the list.
+ */
+function groupNotFound(): ApiError {
+  return new ApiError(404, ApiErrorCode.NOT_FOUND, 'Stack group not found', {
+    field: 'group_id',
+  });
 }
 
 function invalid(field: string, message: string): ApiError {
@@ -119,14 +158,16 @@ async function commit(db: Db, stmts: BatchStmt[], limit?: 'items' | 'groups'): P
   }
 }
 
-/** Forwards the audit rows that landed, then answers with the list. */
+/** Forwards the audit rows that landed, less {@link STACK_UNFORWARDED_ACTIONS}, then
+ *  answers with the list. */
 async function respond(
   c: StackContext,
   db: Db,
   audits: readonly AuditLogEntry[],
   status: 200 | 201 = 200,
 ): Promise<Response> {
-  if (audits.length > 0) forwardAuditBatch(c, audits, [], FORWARD_SOURCE);
+  const forwarded = audits.filter((entry) => !STACK_UNFORWARDED_ACTIONS.has(entry.action));
+  if (forwarded.length > 0) forwardAuditBatch(c, forwarded, [], FORWARD_SOURCE);
   return json(await readMyStack(db, c.get('auth').userId), { status });
 }
 
@@ -206,10 +247,14 @@ export function createExportMyStackHandler(
     });
     if (format === 'csv') {
       headers.set('Content-Type', 'text/csv; charset=utf-8');
-      const body = toCsv(
-        STACK_EXPORT_CSV_COLUMNS,
-        rows.map((row) => STACK_EXPORT_CSV_COLUMNS.map((column) => row[column])),
-      );
+      // A UTF-8 byte-order mark first (AECI-2551): Excel on Windows reads a CSV without
+      // one as the system code page and garbles every non-Latin name.
+      const body =
+        STACK_EXPORT_CSV_BOM +
+        toCsv(
+          STACK_EXPORT_CSV_COLUMNS,
+          rows.map((row) => STACK_EXPORT_CSV_COLUMNS.map((column) => row[column])),
+        );
       return new Response(body, { status: 200, headers });
     }
     const body: StackExport = {
@@ -249,12 +294,37 @@ export function createStackMatchesHandler(dbFor: DbFactory = getDb): Handler {
 }
 
 /**
- * `GET /api/account/stack/products?<GET /api/products params>[&group_id=]`: the
- * "Works with my stack" filter (§13). The same params, paging, sort and shape as
- * `GET /api/products`, through the same builder (`readProductsPage`), narrowed to the
- * products a live edge joins to the stack or to one of the caller's groups. It changes
- * which products appear, never their order. A `group_id` that is not the caller's is
- * `404 NOT_FOUND`, the same answer as an unknown one.
+ * The scope of a browse read (AECI-2564): the whole stack, or the caller's ticked
+ * groups and how they combine. Every ticked id must be one of the caller's groups,
+ * else `404 NOT_FOUND` with `field: 'group_ids'`: another account's id and a missing
+ * one answer alike, and a page whose copy is stale (a group deleted in another tab)
+ * re-reads the list and drops it. One extra batch, read before the list, as the single
+ * `group_id` check read before AECI-2564.
+ */
+async function resolveScope(
+  db: Db,
+  userId: string,
+  scope: StackScope,
+): Promise<{ scope: StackScope; withListed: readonly string[] }> {
+  if (scope.groupIds === undefined) return { scope, withListed: [] };
+  const { found, withListed } = await readStackScopeGroups(db, userId, scope.groupIds);
+  if (found !== scope.groupIds.length) {
+    throw new ApiError(404, ApiErrorCode.NOT_FOUND, 'Stack group not found', {
+      field: 'group_ids',
+    });
+  }
+  return { scope, withListed };
+}
+
+/**
+ * `GET /api/account/stack/products?<GET /api/products params>[&group_ids=][&group_match=]
+ * [&stack_sort=matches]`: the "Works with my stack" filter (§13). The same params,
+ * paging, sort and shape as `GET /api/products`, through the same builder
+ * (`readProductsPage`), narrowed to the products a live edge joins to the stack, or to
+ * the ticked groups (`any` or `all`, {@link stackScopeWhere}). The filter changes which
+ * products appear, never their order. `stack_sort=matches` is the reader's own "Most
+ * matches with my stack" order (AECI-2564, `readStackProductsByMatches`): it replaces
+ * `sort`, counts within the same scope, and returns the same shape, filters and total.
  *
  * It does not call `reportMissingVendors`: that sends product ids to PostHog, and here
  * they would be the match set, which analytics never carries (§4.4). A read: never
@@ -262,11 +332,20 @@ export function createStackMatchesHandler(dbFor: DbFactory = getDb): Handler {
  */
 export function createStackProductsHandler(dbFor: DbFactory = getDb): Handler {
   return withScrubbedErrors(async (c) => {
-    const { group_id: groupId, ...query } = StackProductsQuerySchema.parse(queryOf(c));
+    const {
+      group_ids: groupIds,
+      group_match: match,
+      stack_sort: stackSort,
+      ...query
+    } = StackProductsQuerySchema.parse(queryOf(c));
     const { db } = dbFor(c.env);
     const userId = c.get('auth').userId;
-    if (groupId !== undefined && !(await ownGroup(db, userId, groupId))) throw notFound('group');
-    const body = await readProductsPage(db, query, stackPartnerWhere(db, userId, groupId));
+    const { scope, withListed } = await resolveScope(db, userId, { groupIds, match });
+    const narrow = stackScopeWhere(db, userId, scope, withListed);
+    const body =
+      stackSort === 'matches'
+        ? await readStackProductsByMatches(db, userId, query, scope, narrow)
+        : await readProductsPage(db, query, narrow);
     validateResponseInDev(c.env, () => {
       ProductsListResponseSchema.parse(body);
     });
@@ -275,20 +354,24 @@ export function createStackProductsHandler(dbFor: DbFactory = getDb): Handler {
 }
 
 /**
- * `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]`:
- * the sidebar's counts while "Works with my stack" is on (AECI-2219). The same
- * builder as `GET /api/products/facets` (`readProductFacets`), narrowed by the same
- * stack condition as {@link createStackProductsHandler}, so each count is the number
- * of products the filtered list would show under that term. A `group_id` that is not
- * the caller's is `404 NOT_FOUND`. A read: never rate-limited.
+ * `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_ids=]
+ * [&group_match=]`: the sidebar's counts while "Works with my stack" is on (AECI-2219).
+ * The same builder as `GET /api/products/facets` (`readProductFacets`), narrowed by the
+ * same stack condition as {@link createStackProductsHandler}, so each count is the
+ * number of products the filtered list would show under that term, in the same scope
+ * and mode. The ticked ids follow the list's rule. A read: never rate-limited.
  */
 export function createStackProductFacetsHandler(dbFor: DbFactory = getDb): Handler {
   return withScrubbedErrors(async (c) => {
-    const { group_id: groupId, ...query } = StackProductFacetsQuerySchema.parse(queryOf(c));
+    const {
+      group_ids: groupIds,
+      group_match: match,
+      ...query
+    } = StackProductFacetsQuerySchema.parse(queryOf(c));
     const { db } = dbFor(c.env);
     const userId = c.get('auth').userId;
-    if (groupId !== undefined && !(await ownGroup(db, userId, groupId))) throw notFound('group');
-    const body = await readProductFacets(db, query, stackPartnerWhere(db, userId, groupId));
+    const { scope, withListed } = await resolveScope(db, userId, { groupIds, match });
+    const body = await readProductFacets(db, query, stackScopeWhere(db, userId, scope, withListed));
     validateResponseInDev(c.env, () => {
       ProductFacetsResponseSchema.parse(body);
     });
@@ -317,9 +400,7 @@ export function createAddStackItemHandler(dbFor: DbFactory = getDb): Handler {
       .where(and(eq(products.id, payload.product_id), stackListedOn(products)))
       .limit(1);
     if (!product) throw invalid('product_id', 'Unknown product');
-    if (groupId !== null && !(await ownGroup(db, userId, groupId))) {
-      throw invalid('group_id', 'Unknown group');
-    }
+    if (groupId !== null && !(await ownGroup(db, userId, groupId))) throw groupNotFound();
 
     const [existing] = await db
       .select({ id: stackItems.id })
@@ -394,9 +475,7 @@ export function createMoveStackItemHandler(dbFor: DbFactory = getDb): Handler {
 
     const item = await ownItem(db, userId, itemId);
     if (!item) throw notFound('item');
-    if (target !== null && !(await ownGroup(db, userId, target))) {
-      throw invalid('group_id', 'Unknown group');
-    }
+    if (target !== null && !(await ownGroup(db, userId, target))) throw groupNotFound();
     if (item.groupId === target) return respond(c, db, []);
 
     const owned = and(eq(stackItems.id, itemId), eq(stackItems.profileId, userId));

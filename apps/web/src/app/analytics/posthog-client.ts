@@ -304,6 +304,8 @@ export async function createPostHogClient(): Promise<PostHogClient | null> {
     posthog.init(cfg.key, {
       api_host: cfg.host,
       ...TIER_2_OPERATIONAL_CONFIG,
+      // AECI-2550: heatmaps and dead clicks stay with the project setting. `beforeSend`
+      // drops them on a product page and `/account/stack` (`posthog-heatmap-scrubber.ts`).
       // Exception filters, URL secret stripping and the web-vitals attribution
       // allowlist (AECI-2502). See `beforeSend` in `posthog-sdk.ts`.
       before_send: beforeSend,

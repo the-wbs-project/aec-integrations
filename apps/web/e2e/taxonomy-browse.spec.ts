@@ -3,7 +3,8 @@ import { type APIRequestContext } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 import { chooseSort, chooseView } from './listing-toolbar';
-import { untilHydrated } from './hydration';
+import { untilAppStable, untilHydrated } from './hydration';
+import { expectNoSidewaysScroll } from './no-sideways-scroll';
 
 // AECI-61 / Phase 2.15 / AECI-544 — taxonomy browse pages: /categories/:slug,
 // /audiences/:slug, /phases/:slug, /trades/:slug. The four routes share one
@@ -213,6 +214,25 @@ for (const { kind, segment, listKey } of KINDS) {
     // The row component is shared, so one kind clicks a row (AECI-2027). The
     // ?view=table SSR test above still runs for every kind.
     if (segment === 'phases') {
+      // AECI-2517: the shared table fits a phone on a term page too.
+      test('Table view does not scroll sideways at 320px (AECI-2517)', async ({
+        page,
+        request,
+      }) => {
+        const term = await firstTerm(request, listKey);
+        test.skip(term === null, `no ${kind} terms seeded in this environment`);
+        test.skip(term!.product_count === 0, `${kind} "${term?.slug}" has no products`);
+        await page.setViewportSize({ width: 320, height: 800 });
+        await page.goto(`/${segment}/${term!.slug}?view=table`);
+        await untilAppStable(page);
+        await expect(page.locator('tr[aec-product-card]').first()).toBeVisible();
+        await expectNoSidewaysScroll(page, 'a term page in Table view must not scroll sideways');
+        const box = await page
+          .locator('aec-product-table')
+          .evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(box, 'the table must fit its box').toBeLessThanOrEqual(0);
+      });
+
       test('clicking a product row navigates to /products/:slug', async ({ page, request }) => {
         const term = await firstTerm(request, listKey);
         test.skip(term === null, `no ${kind} terms seeded in this environment`);

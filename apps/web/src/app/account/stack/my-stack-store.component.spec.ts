@@ -13,6 +13,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MyStackResponse } from '@aeci/shared';
 
 import { Analytics } from '../../analytics/analytics';
+import { AuthService } from '../../auth/auth.service';
+import { SessionStatus } from '../../auth/session-status';
 import { AccountApi } from '../account-api';
 import { MyStackStore, STACK_NOTICE_OPEN_KEY } from './my-stack-store';
 import { MY_STACK_ON } from './my-stack-flag';
@@ -49,7 +51,9 @@ function setup(
   api: Partial<Record<keyof AccountApi, unknown>>,
   platform = 'browser',
   switchOn = true,
+  liveSession = false,
 ) {
+  const sessionStatus = { markSignedOut: vi.fn() };
   const analytics = {
     stackItemAdded: vi.fn(),
     stackEdited: vi.fn(),
@@ -65,9 +69,14 @@ function setup(
       { provide: PLATFORM_ID, useValue: platform },
       { provide: AccountApi, useValue: api },
       { provide: Analytics, useValue: analytics },
+      {
+        provide: AuthService,
+        useValue: { sessionSnapshot: vi.fn(async () => ({ signedIn: liveSession })) },
+      },
+      { provide: SessionStatus, useValue: sessionStatus },
     ],
   });
-  return { store: TestBed.inject(MyStackStore), analytics };
+  return { store: TestBed.inject(MyStackStore), analytics, sessionStatus };
 }
 
 describe('MyStackStore (AECI-2218)', () => {
@@ -307,5 +316,135 @@ describe('MyStackStore: remove and move from the product page (AECI-2508)', () =
     expect(payload).toContain('item_moved');
     expect(payload).not.toContain(GROUP_ID);
     expect(payload).not.toContain(LABEL);
+  });
+
+  // ─── AECI-2551 ──────────────────────────────────────────────────────────────
+
+  function failure(status: number, code: string): HttpErrorResponse {
+    return new HttpErrorResponse({ status, error: { error: { code, message: code } } });
+  }
+
+  it.each([
+    [404, 'NOT_FOUND', 'stale'],
+    [409, 'STACK_GROUP_DUPLICATE', 'duplicate'],
+    [422, 'STACK_LIMIT', 'limit'],
+  ])('re-reads the list after a %i, so the page shows the server', async (status, code, kind) => {
+    const fresh = stackFixture({ groups: [] });
+    const getStack = vi.fn(async () => fresh);
+    getStack.mockResolvedValueOnce(stackFixture());
+    const { store } = setup({ getStack });
+    await store.load();
+    const err = await store
+      .write(async () => {
+        throw failure(status, code);
+      })
+      .catch((e: unknown) => e);
+    expect(getStack).toHaveBeenCalledTimes(2);
+    expect(store.groups()).toEqual([]);
+    expect(store.availability()).toBe('ready');
+    expect(store.failureOf(err)).toBe(kind);
+  });
+
+  it('does not re-read after a 429 or a 500', async () => {
+    for (const [status, code] of [
+      [429, 'RATE_LIMITED'],
+      [500, 'INTERNAL'],
+    ] as const) {
+      TestBed.resetTestingModule();
+      const getStack = vi.fn(async () => stackFixture());
+      const { store } = setup({
+        getStack,
+        removeStackItem: vi.fn(async () => {
+          throw failure(status, code);
+        }),
+      });
+      await store.load();
+      await expect(store.removeProduct(PRODUCT_ID)).rejects.toBeInstanceOf(HttpErrorResponse);
+      expect(getStack).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('a 401 with no session left ends the session and signs the header out', async () => {
+    const add = vi.fn(async () => {
+      throw failure(401, 'UNAUTHENTICATED');
+    });
+    const { store, sessionStatus } = setup({
+      getStack: vi.fn(async () => stackFixture()),
+      addStackItem: add,
+    });
+    await store.load();
+    expect(await store.save(PRODUCT_ID, 'product_page')).toBe('session');
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(store.sessionEnded()).toBe(true);
+    expect(sessionStatus.markSignedOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 401 the browser repairs is retried once', async () => {
+    const add = vi.fn(async () => stackFixture());
+    add.mockRejectedValueOnce(failure(401, 'UNAUTHENTICATED'));
+    const { store, sessionStatus } = setup(
+      { getStack: vi.fn(async () => stackFixture()), addStackItem: add },
+      'browser',
+      true,
+      true,
+    );
+    await store.load();
+    expect(await store.save(PRODUCT_ID, 'product_page')).toBe('added');
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(store.sessionEnded()).toBe(false);
+    expect(sessionStatus.markSignedOut).not.toHaveBeenCalled();
+  });
+
+  it('a retry that still answers 401 is a plain failure, never a sign-in loop', async () => {
+    const add = vi.fn(async () => {
+      throw failure(401, 'UNAUTHENTICATED');
+    });
+    const { store } = setup(
+      { getStack: vi.fn(async () => stackFixture()), addStackItem: add },
+      'browser',
+      true,
+      true,
+    );
+    await store.load();
+    expect(await store.save(PRODUCT_ID, 'product_page')).toBe('error');
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(store.sessionEnded()).toBe(false);
+  });
+
+  it('a read with no session left fails and ends the session', async () => {
+    const { store } = setup({
+      getStack: vi.fn(async () => {
+        throw failure(401, 'UNAUTHENTICATED');
+      }),
+    });
+    await store.load();
+    expect(store.availability()).toBe('failed');
+    expect(store.sessionEnded()).toBe(true);
+  });
+
+  it('treats a removal another tab already made as done', async () => {
+    const getStack = vi.fn(async () => stackFixture({ items: [] }));
+    getStack.mockResolvedValueOnce(stackFixture());
+    const { store } = setup({
+      getStack,
+      removeStackItem: vi.fn(async () => {
+        throw notFound();
+      }),
+    });
+    await store.load();
+    const removed = await store.removeProduct(PRODUCT_ID);
+    expect(removed.map((i) => i.id)).toEqual(['item-1']);
+    expect(store.items()).toEqual([]);
+  });
+
+  it('still throws a 404 on remove when the re-read keeps the item', async () => {
+    const { store } = setup({
+      getStack: vi.fn(async () => stackFixture()),
+      removeStackItem: vi.fn(async () => {
+        throw notFound();
+      }),
+    });
+    await store.load();
+    await expect(store.removeProduct(PRODUCT_ID)).rejects.toBeInstanceOf(HttpErrorResponse);
   });
 });

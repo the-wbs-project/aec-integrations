@@ -30,6 +30,7 @@ import {
   type PlanCtaPlacement,
 } from './analytics';
 import { ConsentService, type ConsentState } from './consent';
+import { scrubStackEvent } from './posthog-stack-scrubber';
 import {
   POSTHOG_CLIENT_FACTORY,
   TIER_3_PRODUCT_ANALYTICS_CONFIG,
@@ -1004,4 +1005,87 @@ describe('Analytics — My stack events carry counts only (AECI-2218)', () => {
     expect(everything).not.toContain(LABEL);
     expect(everything).not.toContain('Procore');
   });
+});
+
+// AECI-2550 (`MY_STACK_SPEC.md` §4.4): the SDK adds the page address to every event, so
+// a save on `/products/<slug>` named the product. Every `stack*` method, found by name so
+// a new one is covered without editing this test, is run through the `before_send` step
+// as the SDK would hand it over: dropped on a page that shows one product, and with no
+// product, group or address in it anywhere else.
+describe('Analytics — My stack events through the before_send scrub (AECI-2550)', () => {
+  const SLUG = 'fixture-procore';
+  const PRODUCT_ID = '00000000-0000-4000-8000-000000000062';
+  const GROUP_ID = '00000000-0000-4000-8000-0000000000g1';
+  const LABEL = 'Field tools';
+  const ORIGIN = 'https://staging.aecintegrations.com';
+  const wider = {
+    item_count: 2,
+    group_count: 1,
+    surface: 'product_page',
+    first_save: true,
+    change: 'item_removed',
+    format: 'csv',
+    enabled: true,
+    scope: 'group',
+    excluded: true,
+    product_id: PRODUCT_ID,
+    group_id: GROUP_ID,
+    label: LABEL,
+    slug: SLUG,
+  };
+
+  const stackMethods = Object.getOwnPropertyNames(Analytics.prototype).filter((name) =>
+    /^stack[A-Z]/.test(name),
+  );
+
+  /** Every stack event the wrapper captures, as posthog-js would build it on `path`. */
+  async function sdkEvents(path: string) {
+    const { analytics, client } = setup();
+    for (const name of stackMethods) {
+      (analytics as unknown as Record<string, (input: unknown) => void>)[name](wider);
+    }
+    await flush();
+    // Leave out what the client sends on its own: the boot beacon and the consented
+    // page view.
+    const own = new Set([APP_STARTED_EVENT, '$pageview']);
+    return client.capture.mock.calls
+      .filter(([event]) => !own.has(event as string))
+      .map(
+        ([event, props]) =>
+          ({
+            event,
+            properties: {
+              ...(props as Record<string, unknown>),
+              $current_url: `${ORIGIN}${path}`,
+              $pathname: path,
+              $session_entry_url: `${ORIGIN}/products/${SLUG}`,
+              $referrer: `${ORIGIN}/products/${SLUG}`,
+            },
+          }) as unknown as Parameters<typeof scrubStackEvent>[0],
+      );
+  }
+
+  it('finds every stack method, and each sends one `stack_` event', async () => {
+    expect(stackMethods.length).toBeGreaterThanOrEqual(6);
+    const events = await sdkEvents('/account/stack');
+    expect(events).toHaveLength(stackMethods.length);
+    for (const event of events) expect(event!.event.startsWith('stack_')).toBe(true);
+  });
+
+  for (const path of [`/products/${SLUG}`, `/products/${SLUG}/review`]) {
+    it(`sends no stack event from ${path}`, async () => {
+      for (const event of await sdkEvents(path)) expect(scrubStackEvent(event)).toBeNull();
+    });
+  }
+
+  for (const path of ['/account/stack', '/account', '/products', '/categories/bim']) {
+    it(`from ${path}, sends no product, group or product address`, async () => {
+      const kept = (await sdkEvents(path)).map((event) => scrubStackEvent(event));
+      expect(kept.every((event) => event !== null)).toBe(true);
+      const text = JSON.stringify(kept);
+      for (const secret of [SLUG, PRODUCT_ID, GROUP_ID, LABEL, '/products/']) {
+        expect(text, secret).not.toContain(secret);
+      }
+    });
+  }
 });

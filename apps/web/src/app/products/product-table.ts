@@ -31,6 +31,14 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
  * The vendor and rating columns collapse below the `md` viewport breakpoint,
  * where the filter rail also collapses; the row explains why that is the
  * viewport and not a container query (`product-card.ts`).
+ *
+ * Below `md` the table fits its box at every phone width, 320px up (AECI-2517).
+ * The layout is fixed, so no cell's content can widen the table. The count
+ * column takes a set width and the name column takes the rest and wraps, so a
+ * long name, a long vendor or the My stack match lines never push it sideways.
+ * Cells pad 12px instead of 16px, and the count puts its noun under the number.
+ * From `md` the table is the automatic layout it was. The host still scrolls
+ * sideways as a last resort, so the page never does (`DESIGN.md` "ProductTable").
  */
 @Component({
   selector: 'aec-product-table',
@@ -38,7 +46,7 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
   host: { class: 'block overflow-x-auto border-t' },
   template: `
     <table
-      class="w-full border-collapse text-start text-t-14 md:min-w-[36rem]"
+      class="w-full table-fixed border-collapse text-start text-t-14 md:table-auto md:min-w-[36rem]"
       i18n-aria-label="@@products.index.table.aria"
       aria-label="Products"
     >
@@ -59,7 +67,9 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
           >
             Product quality
           </th>
-          <th scope="col" [class]="thEnd" i18n="@@products.index.col.integrations">Integrations</th>
+          <th scope="col" [class]="thEnd + ' max-md:w-30'" i18n="@@products.index.col.integrations">
+            Integrations
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -91,6 +101,7 @@ export class ProductTable {
   /** AECI-2509 — the slugs of the rows the reader saved, for the "In your stack" mark. */
   readonly stackSaved = input<ReadonlySet<string> | null>(null);
 
-  protected readonly thStart = `${TH_CLASS} text-start`;
-  protected readonly thEnd = `${TH_CLASS} text-end`;
+  // AECI-2517: 12px side padding below `md`, the same as the row's cells.
+  protected readonly thStart = `${TH_CLASS} text-start max-md:px-3`;
+  protected readonly thEnd = `${TH_CLASS} text-end max-md:px-3`;
 }
