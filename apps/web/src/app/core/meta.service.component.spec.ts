@@ -628,7 +628,7 @@ describe('MetaService.setEntityMeta canonical (AECI-803)', () => {
       entity: 'category',
       name: 'Project Management',
       description: 'Tools.',
-      canonical: `${ORIGIN}/categories/project-management?category_id=abc&page=2&sort=name`,
+      canonical: `${ORIGIN}/categories/project-management?category=abc&page=2&sort=name`,
     });
 
     expect(canonicalOf(doc)).toBe(`${ORIGIN}/categories/project-management?page=2`);
@@ -640,7 +640,7 @@ describe('MetaService.setEntityMeta canonical (AECI-803)', () => {
       entity: 'index',
       name: 'Products',
       description: 'The directory.',
-      canonical: `${ORIGIN}/products?category_id=abc`,
+      canonical: `${ORIGIN}/products?category=abc`,
     });
 
     expect(canonicalOf(doc)).toBe(`${ORIGIN}/products`);

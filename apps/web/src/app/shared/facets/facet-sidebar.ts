@@ -48,8 +48,9 @@ import type { RefinementItem } from './refinement-item';
  *
  * Interaction (facets in the URL, not Algolia history): **multi-select** per
  * dimension (AECI-223) — clicking a term toggles it in/out of that dimension's
- * set. The set is encoded as a **sorted** comma-separated `{kind}_id` param
- * (e.g. `category_id=a,b`): the API reads it as an `in (...)` clause (OR within
+ * set. The set is encoded as a **sorted** comma-separated list of term slugs
+ * in a `{kind}` param (e.g. `category=bim,mep`, AECI-2572: slugs, not UUIDs, so a
+ * shared link says what it filters by). The API reads it as an `in (...)` clause (OR within
  * the dimension; AND across dimensions), and the *sorted* order keeps the edge
  * cache key + SSR transfer-cache key stable regardless of click order. `page`
  * resets to 1; emptying the set drops the param.
@@ -303,13 +304,13 @@ export class FacetSidebar {
     const qp = this.queryParamMap();
 
     const taxonomy = DIMENSIONS.filter((d) => d.kind !== locked).map((d): FacetGroup => {
-      const activeIds = parseIds(qp.get(d.param));
+      const activeSlugs = parseIds(qp.get(d.param));
       const items: RefinementItem[] = facets[d.responseKey]
         .map((term) => ({
-          value: term.id,
+          value: term.slug,
           label: term.name,
           count: term.product_count,
-          isRefined: activeIds.has(term.id),
+          isRefined: activeSlugs.has(term.slug),
         }))
         // Hide terms with no matches under the current filters (mirrors
         // Algolia's count>0 default on `/search`), but always keep the active
@@ -455,7 +456,7 @@ export class FacetSidebar {
 
 /**
  * AECI-1662 — the "Connector type" filter's URL and API param: a sorted CSV of
- * stored kinds (`integration_platform`, `sync_service`), like a `{kind}_id` list.
+ * stored kinds (`integration_platform`, `sync_service`), like a `{kind}` slug list.
  * In `LISTING_CACHE_KEY_PARAMS`, `MULTI_VALUE_CACHE_KEY_PARAMS` and both listing
  * configs' `passthroughParams`.
  */
@@ -498,7 +499,7 @@ interface FacetGroup {
   readonly items: RefinementItem[];
 }
 
-/** Decode a (possibly null) `{kind}_id` CSV param into its set of selected ids. */
+/** Decode a (possibly null) CSV filter param into its set of selected values. */
 function parseIds(raw: string | null): Set<string> {
   return new Set((raw ?? '').split(',').filter((id) => id.length > 0));
 }
@@ -529,6 +530,8 @@ function shallowEqualParams(
 
 /**
  * The four taxonomy dimensions, mapping kind → response key → URL/API param.
+ * The param holds term slugs (AECI-2572). An old `{kind}_id` link is answered
+ * with a 301 to this form by the SSR Worker (`legacy-filter-redirect.ts`).
  * Array order is render order: Categories → Audiences → Trades → Phases, which
  * runs widest-to-narrowest on *what the tool is* before ending on *when it is
  * used*. Trades (AECI-544) sit next to Audiences because both answer "who is
@@ -539,8 +542,8 @@ const DIMENSIONS: readonly {
   responseKey: Exclude<keyof ProductFacetsResponse, 'connector_kinds'>;
   param: string;
 }[] = [
-  { kind: 'category', responseKey: 'categories', param: 'category_id' },
-  { kind: 'audience', responseKey: 'audiences', param: 'audience_id' },
-  { kind: 'trade', responseKey: 'trades', param: 'trade_id' },
-  { kind: 'phase', responseKey: 'phases', param: 'phase_id' },
+  { kind: 'category', responseKey: 'categories', param: 'category' },
+  { kind: 'audience', responseKey: 'audiences', param: 'audience' },
+  { kind: 'trade', responseKey: 'trades', param: 'trade' },
+  { kind: 'phase', responseKey: 'phases', param: 'phase' },
 ];

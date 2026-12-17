@@ -1008,8 +1008,8 @@ describe('createApp Cache-Tag header (AECI-56, CACHE_STRATEGY.md §2–3)', () =
     // tag namespace is introduced by the facet sidebar.
     const { binding } = recordingApiBinding();
     const cases: [string, string][] = [
-      ['/products?category_id=abc', 'route:index,index:products'],
-      ['/categories/structural?audience_id=a', 'route:browse,category:structural'],
+      ['/products?category=bim', 'route:index,index:products'],
+      ['/categories/structural?audience=contractors', 'route:browse,category:structural'],
     ];
     for (const [path, expected] of cases) {
       const res = await appReturningOk().fetch(
@@ -1068,6 +1068,89 @@ describe('createApp Cache-Tag header (AECI-56, CACHE_STRATEGY.md §2–3)', () =
     // Single sentinel tag — 404s have no entity identity, just the absence
     // class. Bulk-purge target after admin fixes a config typo, etc.
     expect(res.headers.get('cache-tag')).toBe('route:404');
+  });
+});
+
+describe('createApp old filter-id links → slug 301 (AECI-2572)', () => {
+  const term = (id: string, slug: string) => ({
+    id,
+    slug,
+    name: slug,
+    description: null,
+    display_order: 0,
+    product_count: 1,
+    integration_count: 0,
+  });
+  const taxonomy = {
+    categories: [term('c-1', 'bim')],
+    audiences: [],
+    phases: [],
+    trades: [term('t-1', 'electrical')],
+    total_products: 2,
+  };
+
+  it('301s a listing URL with id params to the slug form, without invoking SSR', async () => {
+    const { binding, calls } = recordingApiBinding(
+      new Response(JSON.stringify(taxonomy), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const ssrRenderer = vi.fn<SsrRenderer>(
+      fixedRenderer(new Response('<html>x</html>', { status: 200 })),
+    );
+    const res = await createApp({ ssrRenderer }).fetch(
+      new Request(
+        'https://www.aecintegrations.com/products?trade_id=t-1&category_id=c-1&utm_source=x',
+      ),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(301);
+    expect(res.headers.get('location')).toBe(
+      'https://www.aecintegrations.com/products?category=bim&trade=electrical',
+    );
+    expect(res.headers.get('cache-control')).toContain('s-maxage=86400');
+    // A slug change purges `taxonomy`, which must reach this cached redirect too.
+    expect(res.headers.get('cache-tag')).toBe('taxonomy');
+    expect(new URL(calls[0]!.url).pathname).toBe('/api/taxonomy');
+    expect(ssrRenderer).not.toHaveBeenCalled();
+  });
+
+  it('answers an uncached 302 without the id params when the taxonomy read fails', async () => {
+    const { binding } = recordingApiBinding(
+      new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'down' } }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const ssrRenderer = vi.fn<SsrRenderer>(
+      fixedRenderer(new Response('<html>x</html>', { status: 200 })),
+    );
+    const res = await createApp({ ssrRenderer }).fetch(
+      new Request('https://www.aecintegrations.com/products?category_id=c-1&sort=name'),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('https://www.aecintegrations.com/products?sort=name');
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(res.headers.get('cache-tag')).toBeNull();
+    expect(ssrRenderer).not.toHaveBeenCalled();
+  });
+
+  it('renders normally when the URL has no id params', async () => {
+    const { binding, calls } = recordingApiBinding();
+    const app = createApp({
+      ssrRenderer: fixedRenderer(new Response('<html>x</html>', { status: 200 })),
+    });
+    const res = await app.fetch(
+      new Request('https://www.aecintegrations.com/products?category=bim'),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(200);
+    expect(calls.some((c) => new URL(c.url).pathname === '/api/taxonomy')).toBe(false);
   });
 });
 

@@ -56,8 +56,8 @@ describe('SkipLink', () => {
     });
 
     it('keeps the query string so the jump never reloads or drops filters', async () => {
-      expect(href(await render('/products?category_id=3&page=2'))).toBe(
-        '/products?category_id=3&page=2#main',
+      expect(href(await render('/products?category=3&page=2'))).toBe(
+        '/products?category=3&page=2#main',
       );
     });
 
