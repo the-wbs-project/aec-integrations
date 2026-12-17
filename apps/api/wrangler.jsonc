@@ -878,6 +878,13 @@
           "invocation_logs": false,
         },
         "traces": { "enabled": true, "head_sampling_rate": 1 },
+        // AECI-1172: a two-week trial of Cloudflare Workers Issues (built-in error
+        // grouping), on staging ONLY. Read-only in the dashboard: no automation, webhook
+        // or notification may be added, because PostHog stays the only alerting plane
+        // (ADR 0024). Demo and production must not carry this key until the trial ends
+        // and an ADR 0024 amendment says so. `workers-issues-trial.spec.ts` pins both.
+        // `docs/OBSERVABILITY.md` §"Not a pipe: Workers Issues trial on staging".
+        "issues": { "enabled": true },
       },
     },
     "demo": {
