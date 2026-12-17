@@ -274,30 +274,23 @@ This is the same technique as plan-check category 1, aimed at the legal folder.
 
 ## 6. Asking a legal question
 
-A legal agent runs in its own Conductor workspace and holds the counsel-facing context: the six
-documents, the open rulings, and what counsel has already said. When a verdict is unclear, when the
-trigger map has no row for the behaviour, or when a `decision` needs a first legal read before it
-reaches Chris, ask that agent instead of guessing:
+A legal agent holds the counsel-facing context: the six documents, the rulings, and what counsel
+has already said. Its role is `docs/LEGAL_AGENT_HANDOFF.md`. Its saved notes are
+`docs/LEGAL_AGENT_NOTES.md`. When a verdict is unclear, when the trigger map has no row for the
+behaviour, or when a `decision` needs a first legal read before it reaches Chris, ask that agent
+instead of guessing.
 
-```
-SendMessage({ to: "quebec-v1", message: "..." })
-```
+The agent ran in the `quebec-v1` Conductor workspace until 2026-12-17 and then moved to a cloud
+session. Check `ListAgents` for the name **"Legal Agent"** first. If it is not listed, ask Chris to
+pass the question on, say so in the verdict sentence, and continue with the trigger map alone.
 
 Write the question the way §2 wants the verdict: the behaviour in plain words, the document and
 section you think it touches, the sentence you quoted, and the verdict you are leaning to. One
 question per message. Record the answer on the Linear issue, and put it in the plan beside the
 verdict, because the plan check and the diff review both read the issue, not the message log.
 
-We will try to keep the agent you are looking for named **"Legal Agent"**, so check `ListAgents`
-for that name first; `quebec-v1` is the workspace it runs in today and may change. If neither is
-listed, say so in the verdict sentence and continue with the trigger map alone.
-
-When `ListAgents` shows no "Legal Agent" row, look up the session id under
-`~/.claude/projects/*/<id>.jsonl`. The path names the workspace. That is how the live session was
-found on 2026-11-13.
-
-The agent's answer is a legal read, not a ruling. A `decision` verdict still waits for Chris, and a
-text change still goes through counsel under §27.2.
+The agent's answer is a legal read, not a ruling. A `decision` verdict still waits for Chris. No
+counsel read is needed for a text change (ruling 95).
 
 ## 7. What is not a legal impact
 
@@ -314,7 +307,7 @@ To keep the signal clean, these are `none` and the verdict sentence may say so i
 ## 8. Maintaining this document
 
 - When a legal page gains a section, add its rows here in the same PR.
-- When the legal agent's workspace name changes, update §6; the "Legal Agent" name is the stable one.
+- When the legal agent's home changes, update §6 and `docs/LEGAL_AGENT_HANDOFF.md`; the "Legal Agent" name is the stable one.
 - When a trigger fires that this table did not predict, add the row with the issue id. That is the
   only kind of history this file keeps.
 - When counsel changes a position (arbitration, governing law, a retention period), the row's third
