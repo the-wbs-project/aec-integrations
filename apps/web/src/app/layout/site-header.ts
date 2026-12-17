@@ -68,6 +68,7 @@ import {
   HEADER_ITEM_WIDTH,
   HEADER_LINK,
   HEADER_LINK_ACTIVE,
+  HEADER_NAV_MIN_WIDTH,
   ON_FOREST_FOCUS_RING,
 } from './header-link-classes';
 import { NavMenu } from './nav-menu';
@@ -151,12 +152,12 @@ import { UserMenu } from './user-menu';
           the row's end, then moved left when the block landed: 112px at xl.
           The reserve is the block's 80px plus the row's gap (16px at lg, 32px
           at xl). It moves with HEADER_ITEM_WIDTH.signIn and the row's gaps.
+
+          AECI-2571: the nav also holds its own full width (HEADER_NAV_MIN_WIDTH).
+          It is end-aligned, so before this it painted with "Browse" alone and
+          grew left when the other links arrived.
         -->
-        <nav
-          class="hidden items-center gap-1 lg:ms-auto lg:me-24 lg:flex xl:me-28"
-          i18n-aria-label="@@app.nav.primary.aria"
-          aria-label="Primary"
-        >
+        <nav [class]="navClass" i18n-aria-label="@@app.nav.primary.aria" aria-label="Primary">
           <aec-browse-menu />
           <a
             routerLink="/docs/trust/how-ranking-works"
@@ -246,6 +247,7 @@ export class SiteHeader {
   protected readonly rowClass = `${BAND_WRAP_CLASS} flex items-center gap-3 py-2.5 md:gap-8 md:py-4 lg:gap-4 xl:gap-8`;
   /** The pill's input id, and its label's `for`. Only the input carries it. */
   protected readonly searchInputId = 'header-search';
+  protected readonly navClass = `hidden items-center gap-1 lg:ms-auto lg:me-24 lg:flex xl:me-28 ${HEADER_NAV_MIN_WIDTH}`;
   protected readonly howWeRankClass = `${HEADER_ITEM_WIDTH.howWeRank} ${HEADER_LINK}`;
   protected readonly forVendorsClass = `${HEADER_ITEM_WIDTH.forVendors} ${HEADER_LINK}`;
   protected readonly activeClass = HEADER_LINK_ACTIVE;

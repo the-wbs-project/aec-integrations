@@ -43,5 +43,14 @@ export const HEADER_ITEM_WIDTH = {
   signIn: 'w-[5rem]',
 } as const;
 
+/**
+ * The inline nav's full width from `lg`: the three items above plus the nav's two
+ * `gap-1` gaps (5 + 7.5 + 7.125 + 0.5 = 20.125rem, 322px). The nav is end-aligned,
+ * so on a slow connection it painted 80px wide with "Browse" alone, then grew left
+ * to 322px when the other links arrived (AECI-2571). Holding the width keeps every
+ * link in place from the first paint. It moves with the item widths and the gap.
+ */
+export const HEADER_NAV_MIN_WIDTH = 'lg:min-w-[20.125rem]';
+
 /** The active route is weight 600 plus `aria-current`, never colour alone. */
 export const HEADER_LINK_ACTIVE = 'font-semibold';
