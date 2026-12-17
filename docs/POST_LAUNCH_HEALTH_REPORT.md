@@ -67,7 +67,7 @@ nil-to-negligible. The value is a known zero to accrue against.
 From this deploy, production rows can carry `browser_evidence` (`ran` or `interacted`). Rows written
 before it are NULL in both columns, so the columns are not comparable across the seam.
 
-**Prod SHA / deploy:** `PENDING-DEPLOY-SHA` (replace with the SHA and its `deployedAt` from `GET /api/version`)
+**Prod SHA / deploy:** `fcaab679`, `deployedAt` 2026-12-17T05:56:18Z from `GET /api/version`. The switch itself merged as `2ca2bef7` (PR #1452) at 04:57 UTC.
 **Privacy Policy 1.2 in force from:** 2026-12-16, 12:00 UTC. The deploy came after it.
 
 **What turned on.** `BROWSER_EVIDENCE_ENABLED` is `"true"` in the production block of both Workers.
@@ -81,8 +81,8 @@ read the second morning.
 
 | Check | Result |
 |---|---|
-| An arrival row from a test visit gains `ran`, then `interacted` | Not yet read |
-| A GPC visit's row stays NULL in both columns | Not yet read |
+| An arrival row from a test visit gains `ran`, then `interacted` | Pass. A headless Chrome visit to `/` at 06:00 UTC posted `ran`, then `interacted` after a click, both `204`. Row 663553 stores `interacted`, stamped 06:00:19 UTC |
+| A GPC visit's row stays NULL in both columns | Pass. A visit with GPC on at 06:00 UTC posted no report, and no `page_views` row carries its ray |
 | First full-day `browser_evidence_coverage` reading (coverage, row count) | Not yet read |
 
 **Regressions / tickets filed:** not yet read. **Threshold tuning:** none yet. The floor of 0.8 and the
