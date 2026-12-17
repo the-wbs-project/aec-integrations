@@ -20,8 +20,10 @@
  *      2026-11-13). A row whose date was moved is in force nowhere
  *      (`legalPublishedRowMismatched`).
  * Because this needs code, {@link readerTermsMayBeInForce} knows WITHOUT a read when no
- * version can be in force. Today every entry is `null` and nothing is upcoming, so a
- * sign-in reads nothing and writes nothing. `reader-legal-acceptance.spec.ts` pins this.
+ * version can be in force. Since December 16, 2026 Terms 1.2 is dated in the build
+ * (AECI-2479), so from its moment a sign-in records it. With every version a draft and
+ * nothing upcoming, a sign-in reads nothing and writes nothing: `reader-legal-acceptance.spec.ts`
+ * pins that case on the pre-launch maps.
  *
  * ── `requires_acceptance`: THE TICK BOX (counsel Q63, ruling 53) ────────────────────
  * The flag says a published version reduces rights. It is set at publish time, never read

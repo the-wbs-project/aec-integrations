@@ -1,14 +1,12 @@
 ---
 title: Managed Plan Agreement
-version: 1.1
-effective_date:
-last_updated: December 9, 2026
+version: 1.2
+effective_date: December 16, 2026
+last_updated: December 11, 2026
 counsel_approved_by: not approved; final attorney read waived by Chris Walton and Bill (ruling 95)
 counsel_approved_on: not approved; waived December 9, 2026
 linear_issue: AECI-1360
 ---
-
-> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.
 
 This agreement covers Managed subscriptions on AEC Integrations (the "service"). The service is operated by The WBS Project, Inc. ("we", "us"). "You" means the company that holds the subscriptions. Seat and owner seat have the meaning given in the [Vendor Terms](/legal/vendor-terms). This agreement sits under our [Terms of Service](/legal/terms) and our [Vendor Terms](/legal/vendor-terms). Both still apply.
 
@@ -158,5 +156,6 @@ Written notices to us go to The WBS Project, Inc., 315 SE Saint Lucie Blvd, Stua
 
 ## Change history
 
-- **Version 1.1** (this version): draft, not yet in force.
+- **Version 1.2** (this version): effective December 16, 2026.
+- [Version 1.1](/legal/managed-plan-agreement/v1.1): draft, never in force. Superseded December 16, 2026.
 - [Version 1.0](/legal/managed-plan-agreement/v1.0): draft, never in force. Superseded October 28, 2026.

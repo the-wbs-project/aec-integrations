@@ -29,6 +29,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'apps/web/src/app/vendor/vendor-fixtures.ts': 'fixture rows for the portal previews',
   'apps/web/src/app/preview/admin-vendor-billing/admin-vendor-billing-preview.ts':
     'fixture rows for a preview page',
+  'apps/api/src/test/pre-launch-legal-maps.ts':
+    'a spec fixture: pins the pre-launch build maps for specs written before AECI-2479',
 };
 
 const NAMES =
