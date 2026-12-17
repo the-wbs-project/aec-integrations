@@ -870,6 +870,8 @@ export const AUDIT_ENTITY_HOLD_TIES: Readonly<Record<string, 'entity' | 'row-key
   retention: 'none',
   gsc_recrawl_queue: 'none',
   indexnow_queue: 'none',
+  // AECI-2574: an admin approving an MCP client's sign-in. About staff, never a company.
+  oauth_client: 'none',
 };
 
 /** True when an open vendor hold covers the `audit_log` row of the enclosing statement. */

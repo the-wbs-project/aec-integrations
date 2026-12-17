@@ -17,6 +17,7 @@ export * from './admin-seo';
 export * from './admin-reviewers';
 export * from './admin-vendor-suspension';
 export * from './admin-threads';
+export * from './admin-oauth';
 export * from './admin-users';
 export * from './admin-vendor-billing';
 export * from './admin-vendors';

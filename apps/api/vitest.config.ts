@@ -28,6 +28,9 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.spec.ts'],
+    // AECI-2574: the OAuth library imports `cloudflare:workers` itself. A dependency is
+    // externalized by default, so the alias above would never reach it. Inline it.
+    server: { deps: { inline: ['@cloudflare/workers-oauth-provider'] } },
     // The default `forks` pool: a worker thread cannot take a V8 flag. Vitest 4 reads
     // `execArgv` at the top level (it dropped `poolOptions`).
     pool: 'forks',

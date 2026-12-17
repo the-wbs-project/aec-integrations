@@ -512,6 +512,11 @@ export const ApiErrorCode = {
   // rule 2). `details.sources` names where. Allowed only with basis `contacted` and an
   // `opt_out_override_note`. Nothing is written.
   CLAIM_OFFER_OPTED_OUT: 'CLAIM_OFFER_OPTED_OUT',
+  // AECI-2574 the admin MCP server's consent page (`API_CONTRACTS.md` §4, §6.16a). 400:
+  // the consent handle expired, was used already, or belongs to another browser (the
+  // binding cookie is missing). `details.oauth_error` is the library's error code.
+  // Nothing is written. Start the sign-in again from the client.
+  OAUTH_CONSENT_INVALID: 'OAUTH_CONSENT_INVALID',
   // AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §3, `API_CONTRACTS.md` §4). 422: the
   // write would take the account past 200 items or 20 groups. `details.limit` is
   // `items` or `groups`, `details.max` the cap. Nothing is written.

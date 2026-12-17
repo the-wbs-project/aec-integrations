@@ -69,7 +69,7 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Account onboarding ("About you", `/welcome`, review pre-fill) | `docs/ACCOUNT_ONBOARDING_SPEC.md` |
 | Saved software list ("My stack"). Never query `stack_*` on a deployed tier (§4.9) | `docs/MY_STACK_SPEC.md` |
 | Stage 2 scope outline (kickoff draft, not a contract) | `docs/STAGE_2_SPEC.md` |
-| Site redesign record: rulings, mock-ups, issue map (built; result in `DESIGN.md`) | `docs/design/mockups/redesign-2026-11/PLAN.md`; `BUILD_PLAN.md` |
+| Site redesign record: rulings, mock-ups, issue map | `docs/design/mockups/redesign-2026-11/PLAN.md`; `BUILD_PLAN.md` |
 | Stage 2 Vendor Portal build spec (claims, vendor authz seam, portal, account status) | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` |
 | Stage 2 Paid Tiers & Entitlements (`licenses` since AECI-1355, capability registry, ranking firewall) | `docs/STAGE_2_PAID_TIERS_SPEC.md` |
 | Stage 2 Integration Attestations (authority, agreement, versions, §13.9 maintenance, §15 row threads) | `docs/STAGE_2_ATTESTATIONS_SPEC.md` |
@@ -113,7 +113,7 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Runbooks: every operator procedure, indexed by event | `docs/runbooks/README.md` |
 | Incident runbooks; post-launch monitoring and health log | `docs/runbooks/alerts.md`; `docs/POST_LAUNCH_MONITORING.md`; `docs/POST_LAUNCH_HEALTH_REPORT.md` |
 | Legal events with a deadline: data breach, accessibility barrier report and demand letter, subpoena, litigation hold | `docs/runbooks/legal.md` |
-| Admin panel / operator console | `docs/ADMIN_PANEL_SPEC.md` |
+| Admin panel / operator console | `docs/ADMIN_PANEL_SPEC.md`; admin MCP server: ADR 0064 |
 | SEO console `/admin/seo` (three panels; no SEO email) | `docs/ADMIN_PANEL_SPEC.md` §5.24 |
 | Launch / DNS cutover runbook | `docs/runbooks/launch-cutover.md` |
 | Phase completion checkpoints | `docs/PHASE_{2..8}_COMPLETION.md` |

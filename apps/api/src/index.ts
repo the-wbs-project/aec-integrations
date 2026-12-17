@@ -150,6 +150,12 @@ import {
   createEraseClaimInvitationDataHandler,
   createUpdateClaimOfferHandler,
 } from './routes/claim-offers';
+import { isAdminMcpPath } from './lib/admin-mcp/config';
+import {
+  createAdminOAuthConsentDecisionHandler,
+  createAdminOAuthConsentViewHandler,
+} from './lib/admin-mcp/consent-routes';
+import { handleAdminMcpRequest } from './lib/admin-mcp/dispatch';
 import {
   createAdminProductRequestsListHandler,
   createDecideProductRequestHandler,
@@ -1534,6 +1540,16 @@ authAdmin.patch(
   rateLimit('write'),
   createUpdateClaimOfferHandler(),
 );
+// AECI-2574: the admin MCP server's consent page. An admin approves or denies an MCP
+// client's sign-in (`lib/admin-mcp/consent-routes.ts`). The read takes no limit. The
+// decision writes an audit row on approval, so `rateLimit('write')` after the guard.
+authAdmin.get('/api/admin/oauth/consent', requireAdmin(), createAdminOAuthConsentViewHandler());
+authAdmin.post(
+  '/api/admin/oauth/consent',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminOAuthConsentDecisionHandler(),
+);
 // AECI-2428, Chris's outreach rule 2: record a reply opt-out (it cancels the live
 // offer it answers), and erase an address's claim offers and opt-out on request.
 authAdmin.post(
@@ -2704,6 +2720,11 @@ export default {
   fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
     const purger = apiCachePurgerFrom(ctx);
     const wrapped = withApiCachePurge(env, purger);
+    // AECI-2574: the admin MCP server and its OAuth endpoints (`lib/admin-mcp/`). Only
+    // these paths go through the OAuth provider. Off on a tier, they reach `app` and 404.
+    if (isAdminMcpPath(new URL(request.url).pathname)) {
+      return handleAdminMcpRequest(request, wrapped, ctx, (req, e, c) => app.fetch(req, e, c));
+    }
     const route = cacheableReadRoute(request);
     const cached = (ctx as { exports?: { CachedReads?: Fetcher } }).exports?.CachedReads;
     if (route && cached) {
