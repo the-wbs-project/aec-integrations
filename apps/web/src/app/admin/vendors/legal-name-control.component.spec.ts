@@ -3,11 +3,14 @@
  *
  * Pinned here:
  *  1. it shows the name, or Not set, with a Change button;
- *  2. a save sends the trimmed name for this vendor, emits the STORED value and
- *     returns focus to Change;
- *  3. an empty field sends `null`;
- *  4. a name over 200 characters is refused client-side, before any request;
- *  5. a refused write keeps the form open with copy that says what to do.
+ *  2. AECI-2549: Change opens the shared `AdminFormDialog` on its title, never a form
+ *     in the row;
+ *  3. a save sends the trimmed name for this vendor, closes the dialog, then emits the
+ *     STORED value, and focus returns to Change;
+ *  4. an empty field sends `null`;
+ *  5. a name over 200 characters is refused client-side, before any request;
+ *  6. a refused write keeps the dialog open with copy that says what to do;
+ *  7. Escape and Cancel close it, except while the save runs.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -22,6 +25,9 @@ const VENDOR_ID = '00000000-0000-4000-8000-000000000002';
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve));
 }
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="legal-name-dialog"]');
 
 describe('LegalNameControl', () => {
   let updateLegalName: ReturnType<typeof vi.fn>;
@@ -42,7 +48,10 @@ describe('LegalNameControl', () => {
     });
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
 
   function render(current: string | null): {
     fixture: ComponentFixture<LegalNameControl>;
@@ -58,22 +67,40 @@ describe('LegalNameControl', () => {
   }
 
   const el = (fixture: ComponentFixture<LegalNameControl>) => fixture.nativeElement as HTMLElement;
+  const change = (fixture: ComponentFixture<LegalNameControl>) =>
+    el(fixture).querySelector('button') as HTMLButtonElement;
+  const buttonIn = (root: HTMLElement, label: string) =>
+    Array.from(root.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === label,
+    ) as HTMLButtonElement;
 
-  function openForm(fixture: ComponentFixture<LegalNameControl>): HTMLInputElement {
-    (el(fixture).querySelector('button') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    return el(fixture).querySelector('input') as HTMLInputElement;
+  async function settle(fixture: ComponentFixture<LegalNameControl>): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await flush();
+    }
+  }
+
+  async function afterClose(fixture: ComponentFixture<LegalNameControl>): Promise<void> {
+    await closeDelay();
+    await settle(fixture);
+  }
+
+  /** Press Change (focused first, as a pointer does) and return the dialog's field. */
+  async function openForm(fixture: ComponentFixture<LegalNameControl>): Promise<HTMLInputElement> {
+    change(fixture).focus();
+    change(fixture).click();
+    await settle(fixture);
+    return dialog()!.querySelector('input') as HTMLInputElement;
   }
 
   async function submit(fixture: ComponentFixture<LegalNameControl>, value: string) {
-    const input = openForm(fixture);
+    const input = await openForm(fixture);
     input.value = value;
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    el(fixture).querySelector('form')!.dispatchEvent(new Event('submit'));
-    await flush();
-    fixture.detectChanges();
-    await fixture.whenStable();
+    dialog()!.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
   }
 
   it('shows the name, or Not set, with a Change button', () => {
@@ -84,6 +111,7 @@ describe('LegalNameControl', () => {
     expect(set.querySelector('button')?.getAttribute('aria-label')).toBe(
       'Change company legal name',
     );
+    expect(set.querySelector('button')?.getAttribute('aria-haspopup')).toBe('dialog');
 
     const unset = el(render(null).fixture);
     expect(unset.querySelector('[data-testid="legal-name-value"]')?.textContent?.trim()).toBe(
@@ -92,25 +120,37 @@ describe('LegalNameControl', () => {
     expect(unset.querySelector('form')).toBeNull();
   });
 
-  it('opens a novalidate form prefilled with the name, with the hint', () => {
+  it('opens a dialog on its title with a novalidate form prefilled, labelled, with the hint', async () => {
     const { fixture } = render('Acme, Inc.');
-    const input = openForm(fixture);
+    const input = await openForm(fixture);
+    const d = dialog()!;
+    const title = d.querySelector('h2')!;
+    expect(title.textContent?.trim()).toBe('Change company legal name');
+    expect(document.activeElement).toBe(title);
     expect(input.value).toBe('Acme, Inc.');
     expect(input.getAttribute('maxlength')).toBe('200');
-    expect(el(fixture).querySelector('form')!.hasAttribute('novalidate')).toBe(true);
-    expect(el(fixture).textContent).toContain('The name a checkout acceptance records.');
+    expect(d.querySelector('form')!.hasAttribute('novalidate')).toBe(true);
+    expect(d.querySelector(`label[for="${input.id}"]`)?.textContent?.trim()).toBe(
+      'Company legal name',
+    );
+    expect(d.textContent).toContain('The name a checkout acceptance records.');
+    // Never a form in the row.
+    expect(el(fixture).querySelector('form')).toBeNull();
   });
 
-  it('saves for this vendor, emits the stored name and returns focus to Change', async () => {
+  it('saves for this vendor, closes, then emits the stored name, and focus returns to Change', async () => {
     const { fixture, emitted } = render(null);
 
     await submit(fixture, '  Acme   Software, Inc. ');
 
     expect(updateLegalName).toHaveBeenCalledWith(VENDOR_ID, 'Acme   Software, Inc.');
+    // The host hears of it only once the dialog has closed (AECI-2126).
+    expect(emitted).toEqual([]);
+    expect(dialog()?.textContent).toContain('Company legal name saved.');
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(emitted).toEqual(['Acme Software, Inc.']);
-    expect(el(fixture).querySelector('form')).toBeNull();
-    const change = el(fixture).querySelector('button') as HTMLButtonElement;
-    expect(document.activeElement).toBe(change);
+    expect(document.activeElement).toBe(change(fixture));
   });
 
   it('clears the name when the field is left empty', async () => {
@@ -119,7 +159,25 @@ describe('LegalNameControl', () => {
     await submit(fixture, '   ');
 
     expect(updateLegalName).toHaveBeenCalledWith(VENDOR_ID, null);
+    expect(dialog()?.textContent).toContain('Company legal name removed.');
+    await afterClose(fixture);
     expect(emitted).toEqual([null]);
+  });
+
+  it('refuses a name over 200 characters with its own alert, before any request', async () => {
+    const { fixture, emitted } = render(null);
+
+    await submit(fixture, 'x'.repeat(201));
+
+    const d = dialog()!;
+    expect(d.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+      'Enter a name of 200 characters or fewer.',
+    );
+    const input = d.querySelector('input') as HTMLInputElement;
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(input);
+    expect(updateLegalName).not.toHaveBeenCalled();
+    expect(emitted).toEqual([]);
   });
 
   it.each([
@@ -127,71 +185,70 @@ describe('LegalNameControl', () => {
     [404, 'This vendor no longer exists. Reload the page.'],
     [429, 'Too many changes in a short time. Try again in a minute.'],
     [500, 'Could not save the company legal name. Try again.'],
-  ])('maps a %i to its copy and keeps the form open', async (status, copy) => {
+  ])('maps a %i to its copy and keeps the dialog open', async (status, copy) => {
     updateLegalName.mockRejectedValueOnce(new HttpErrorResponse({ status }));
     const { fixture, emitted } = render(null);
 
     await submit(fixture, 'Acme, Inc.');
+    await afterClose(fixture);
 
-    expect(el(fixture).querySelector('[role="alert"]')?.textContent?.trim()).toBe(copy);
-    expect(el(fixture).querySelector('form')).not.toBeNull();
+    const d = dialog()!;
+    expect(d).not.toBeNull();
+    expect(d.querySelector('[role="alert"]')?.textContent?.trim()).toBe(copy);
+    expect(d.querySelector('form')).not.toBeNull();
     expect(emitted).toEqual([]);
   });
 
-  it('cancel closes the form without a request', () => {
-    const { fixture } = render('Acme, Inc.');
-    openForm(fixture);
-    const cancel = Array.from(el(fixture).querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Cancel'),
-    ) as HTMLButtonElement;
-    cancel.click();
-    fixture.detectChanges();
-    expect(el(fixture).querySelector('form')).toBeNull();
+  it('Cancel closes the dialog without a request', async () => {
+    const { fixture, emitted } = render('Acme, Inc.');
+    await openForm(fixture);
+    buttonIn(dialog()!, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(updateLegalName).not.toHaveBeenCalled();
-  });
-  // ── AECI-2124: the console look and the inline form's keyboard rules ─────────
-
-  it('Change is a compact secondary button, Save a compact primary', () => {
-    const { fixture } = render('Acme, Inc.');
-    const change = el(fixture).querySelector('button') as HTMLButtonElement;
-    expect(change.className).toContain('aec-btn-secondary');
-    openForm(fixture);
-    const save = Array.from(el(fixture).querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Save',
-    ) as HTMLButtonElement;
-    expect(save.className).toContain('bg-(--accent-primary)');
+    expect(emitted).toEqual([]);
+    expect(document.activeElement).toBe(change(fixture));
   });
 
-  it('Escape closes the form and returns focus to Change', async () => {
+  // ── AECI-2124: the console look; AECI-2549: the dialog's keyboard rules ─────────
+
+  it('Change is a compact secondary button, Save a compact primary', async () => {
     const { fixture } = render('Acme, Inc.');
-    const input = openForm(fixture);
+    expect(change(fixture).className).toContain('aec-btn-secondary');
+    await openForm(fixture);
+    expect(buttonIn(dialog()!, 'Save').className).toContain('bg-(--accent-primary)');
+  });
+
+  it('Escape closes the dialog and returns focus to Change', async () => {
+    const { fixture } = render('Acme, Inc.');
+    const input = await openForm(fixture);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    fixture.detectChanges();
-    await flush();
-    expect(el(fixture).querySelector('form')).toBeNull();
-    expect(document.activeElement).toBe(el(fixture).querySelector('button'));
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(change(fixture));
     expect(updateLegalName).not.toHaveBeenCalled();
   });
 
-  it('Escape does nothing while the save runs', async () => {
+  it('Escape and Cancel do nothing while the save runs', async () => {
     let resolve!: (r: { legal_name: string }) => void;
     updateLegalName.mockImplementationOnce(
       () => new Promise<{ legal_name: string }>((done) => (resolve = done)),
     );
-    const { fixture } = render(null);
-    const input = openForm(fixture);
-    input.value = 'Acme, Inc.';
-    input.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    el(fixture).querySelector('form')!.dispatchEvent(new Event('submit'));
-    fixture.detectChanges();
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    fixture.detectChanges();
-    expect(el(fixture).querySelector('form')).not.toBeNull();
+    const { fixture, emitted } = render(null);
+    await submit(fixture, 'Acme, Inc.');
+    const d = dialog()!;
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    d.querySelector('input')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    buttonIn(d, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
     resolve({ legal_name: 'Acme, Inc.' });
-    await flush();
-    fixture.detectChanges();
-    expect(el(fixture).querySelector('form')).toBeNull();
+    await settle(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(emitted).toEqual(['Acme, Inc.']);
   });
 
   it('a refused save moves focus to its message', async () => {
@@ -200,5 +257,6 @@ describe('LegalNameControl', () => {
     await submit(fixture, 'Acme, Inc.');
     await flush();
     expect(document.activeElement?.getAttribute('role')).toBe('alert');
+    expect(dialog()?.contains(document.activeElement)).toBe(true);
   });
 });

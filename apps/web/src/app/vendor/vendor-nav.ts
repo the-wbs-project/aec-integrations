@@ -55,7 +55,7 @@ export interface VendorNavItem {
   readonly ownerOnly?: boolean;
   /**
    * Vendor row only: shown only while the tier's threads release switch is on
-   * (`me.threads_enabled`, AECI-1553). Conversations is the one user.
+   * (`me.threads_enabled`, AECI-1553). Discussions is the one user.
    */
   readonly threadsOnly?: boolean;
 }
@@ -81,9 +81,11 @@ export const VENDOR_NAV_ITEMS: readonly VendorNavItem[] = [
   { path: 'messages', label: $localize`:@@vendor.nav.messages:Messages` },
   // AECI-1551 (§15.11): every private row thread the company is on.
   // AECI-1553: dropped while the threads release switch is off (`threadsOnly`).
+  // AECI-1952 (ruled 2026-12-16): named "Discussions", so it no longer reads like
+  // Messages. The path stays `threads`.
   {
     path: 'threads',
-    label: $localize`:@@vendor.nav.threads:Conversations`,
+    label: $localize`:@@vendor.nav.threads:Discussions`,
     threadsOnly: true,
   },
   // AECI-1160 (§6.19): what changed on the listing, and who changed it.

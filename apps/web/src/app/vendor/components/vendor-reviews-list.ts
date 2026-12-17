@@ -11,7 +11,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import {
   REVIEW_RESPONSE_BODY_MAX,
@@ -659,7 +659,12 @@ export class VendorReviewsList {
   protected readonly canReply = computed(() => productCan(this.product(), 'review.reply'));
 
   protected readonly page = signal(1);
-  protected readonly filter = signal<ReviewReplyStatusFilter | null>(null);
+  /** AECI-1952: the Overview's "not published" row links here with `?reply=rejected`,
+   *  so the list opens on that filter. Any other value opens unfiltered. */
+  private readonly route = inject(ActivatedRoute, { optional: true });
+  protected readonly filter = signal<ReviewReplyStatusFilter | null>(
+    initialReplyFilter(this.route?.snapshot.queryParamMap.get('reply') ?? null),
+  );
   protected readonly response = signal<ListVendorReviewsResponse | null>(null);
   protected readonly state = signal<'loading' | 'loaded' | 'failed'>('loading');
   protected readonly refreshing = signal(false);
@@ -1021,6 +1026,8 @@ export class VendorReviewsList {
       this.focusAfterRender(this.replyId(item));
       this.stale.set(false);
       void this.load({ quiet: true });
+      // AECI-1952: a resubmitted reply is no longer "not published".
+      void this.store.refreshNeeds();
     } catch (err) {
       await this.failCompose(item, err);
     } finally {
@@ -1076,6 +1083,7 @@ export class VendorReviewsList {
       );
       this.focusAfterRender(this.replyId(item));
       void this.load({ quiet: true });
+      void this.store.refreshNeeds();
     } catch (err) {
       this.confirming.set(null);
       this.rowError.set({ id: item.review.id, message: reviewWriteErrorMessage(err) });
@@ -1176,4 +1184,11 @@ export class VendorReviewsList {
   protected readonly inputClass = `${FIELD_INPUT_CLASS} block leading-[1.6]`;
   protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly errorClass = FIELD_ERROR_CLASS;
+}
+
+/** The reply filter a link asked for (`?reply=`), or none. Only a known value counts. */
+function initialReplyFilter(raw: string | null): ReviewReplyStatusFilter | null {
+  return raw !== null && (REVIEW_FILTER_ORDER as readonly string[]).includes(raw)
+    ? (raw as ReviewReplyStatusFilter)
+    : null;
 }

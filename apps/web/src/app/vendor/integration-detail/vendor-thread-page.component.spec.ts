@@ -89,7 +89,7 @@ describe('VendorThreadPage (AECI-1548)', () => {
     const { fixture, getThreadById } = await mount(detached());
     expect(getThreadById).toHaveBeenCalledWith(THREAD_ID);
     expect(el(fixture).querySelector('[data-testid="thread-page-title"]')?.textContent).toContain(
-      'Conversation about RFIs',
+      'Discussion about RFIs',
     );
     expect(text(fixture)).toContain('Do your RFIs carry a due date?');
     expect(text(fixture)).toContain('closed when this row was removed from the directory');
@@ -105,7 +105,7 @@ describe('VendorThreadPage (AECI-1548)', () => {
     expect(getThreadById).not.toHaveBeenCalled();
     expect(el(fixture).querySelector('aec-integration-row-thread')).toBeNull();
     expect(el(fixture).querySelector('[data-testid="thread-page-title"]')?.textContent).toContain(
-      'Conversation not found',
+      'Discussion not found',
     );
     expect(el(fixture).querySelector('[data-testid="thread-missing"]')).not.toBeNull();
     expect(el(fixture).querySelector('nav a')).toBeNull();
@@ -113,13 +113,13 @@ describe('VendorThreadPage (AECI-1548)', () => {
 
   it('falls back to a plain title when the row has no name', async () => {
     const { fixture } = await mount(detached({ data_object: null }));
-    expect(text(fixture)).toContain('Conversation about a data row');
+    expect(text(fixture)).toContain('Discussion about a data row');
   });
 
-  it('links back to the Conversations list (AECI-1551)', async () => {
+  it('links back to the Discussions list (AECI-1551)', async () => {
     const { fixture } = await mount(detached());
     const back = el(fixture).querySelector('nav a');
-    expect(back?.textContent).toContain('Back to Conversations');
+    expect(back?.textContent).toContain('Back to Discussions');
     expect(back?.getAttribute('href')).toBe('/vendor/summit-bim/threads');
   });
 
@@ -136,13 +136,13 @@ describe('VendorThreadPage (AECI-1548)', () => {
     expect(text(fixture)).toContain('Ask AEC Integrations');
   });
 
-  it('says the conversation was not found on a 404, with no retry (AECI-1551)', async () => {
+  it('says the discussion was not found on a 404, with no retry (AECI-1551)', async () => {
     const { fixture } = await mount(apiError(404, 'NOT_FOUND'));
     expect(el(fixture).querySelector('[data-testid="thread-page-title"]')?.textContent).toContain(
-      'Conversation not found',
+      'Discussion not found',
     );
-    expect(text(fixture)).toContain('This conversation was not found.');
-    expect(text(fixture)).not.toContain('Could not load the conversation');
+    expect(text(fixture)).toContain('This discussion was not found.');
+    expect(text(fixture)).not.toContain('Could not load the discussion');
     expect(text(fixture)).not.toContain('Try again');
   });
 });

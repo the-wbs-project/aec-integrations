@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   afterNextRender,
   computed,
   effect,
@@ -39,6 +40,38 @@ export function fontsSettled(doc: Document, capMs: number): Promise<void> {
       },
     );
   });
+}
+
+/**
+ * AECI-1819 (WCAG 2.4.11): scrolls the window just far enough that `target` ends above
+ * the banner, with the same 0.5rem gap as the `scroll-margin-bottom` rule in
+ * `index.html`, and moves nothing when it is already clear. The CSS rule alone missed
+ * two cases. Chrome applies the margin only when focus makes it scroll, so a control
+ * already inside the viewport but under the banner stayed there. And a field could be
+ * pushed down after it took focus, when the field Tab just left showed its error above
+ * it. Only the window scrolls: `scrollIntoView` would also move a horizontal scroller,
+ * which jumped the portal tab row under the pointer (AECI-1809). It never scrolls the
+ * control's top above its own `scroll-margin-top`, the sticky bar's clearance, and leaves
+ * alone a region too tall to fit, such as `<main>` after the skip link. Skips the banner itself, a modal and the CDK overlay
+ * container, the same set the CSS rule leaves out: scrolling from inside the open mobile
+ * menu moved the locked page behind it (AECI-1818).
+ */
+export function keepClearOfBanner(target: EventTarget | null, doc: Document): void {
+  const view = doc.defaultView;
+  if (!view || !(target instanceof HTMLElement) || doc.activeElement !== target) return;
+  if (target.closest('aec-consent-banner, [aria-modal="true"], .cdk-overlay-container')) return;
+  const root = doc.documentElement;
+  const reserve = parseFloat(root.style.getPropertyValue('--aec-consent-reserve')) || 0;
+  if (reserve <= 0) return;
+  const gap = parseFloat(view.getComputedStyle(root).fontSize) / 2 || 8;
+  const clear = view.innerHeight - reserve - gap;
+  const box = target.getBoundingClientRect();
+  // A region taller than the clear space, such as <main> after the skip link, cannot fit.
+  if (box.bottom <= clear || box.bottom - box.top > clear) return;
+  // Keep the top below a sticky bar too: the element's own `scroll-margin-top` holds it.
+  const top = box.top - (parseFloat(view.getComputedStyle(target).scrollMarginTop) || 0);
+  const by = Math.min(box.bottom - clear, top);
+  if (by > 0) view.scrollBy({ top: by, behavior: 'instant' });
 }
 
 /**
@@ -139,6 +172,7 @@ export function bannerHeldOn(url: string): boolean {
 })
 export class ConsentBanner {
   private readonly consent = inject(ConsentService);
+  private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
 
@@ -199,6 +233,26 @@ export class ConsentBanner {
       observer = new ResizeObserver(() => this.reserve.set(el.offsetHeight));
       observer.observe(el);
       this.reserve.set(el.offsetHeight);
+    });
+
+    // AECI-1819: the margin above is not enough on its own. See `keepClearOfBanner`.
+    // Run once on focus, then again after the render the focus change set off, which is
+    // when a blurred field's error message appears and can push the new field down.
+    const onFocusIn = (event: FocusEvent): void => {
+      if (!this.visible()) return;
+      keepClearOfBanner(event.target, this.document);
+      const focusedAt = performance.now();
+      afterNextRender(
+        () => {
+          // A late render must not pull the page back to a field the visitor scrolled away from.
+          if (performance.now() - focusedAt < 1000) keepClearOfBanner(event.target, this.document);
+        },
+        { injector: this.injector },
+      );
+    };
+    afterNextRender(() => {
+      this.document.addEventListener('focusin', onFocusIn);
+      this.destroyRef.onDestroy(() => this.document.removeEventListener('focusin', onFocusIn));
     });
 
     const sub = this.router.events

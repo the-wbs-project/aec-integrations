@@ -39,9 +39,16 @@ const MAPS: LegalInForceMaps = {
   agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn: DAY } },
   policyCurrent: { listing_accuracy: '1.0', review_guidelines: '1.0' },
   policyUpcoming: { listing_accuracy: { version: '1.1', effectiveOn: DAY } },
-  // Fixed here, so the real upcoming reader entries (AECI-2479) never leak into these cases.
+  // Fixed here, so the real maps never leak into these cases: every version a draft.
+  agreementKnown: { vendor_terms: ['1.0', '1.1', '1.2', '1.3'], managed_plan: ['1.0', '1.1'] },
+  agreementEffectiveOn: {
+    vendor_terms: { '1.0': null, '1.1': null, '1.2': null, '1.3': null },
+    managed_plan: { '1.0': null, '1.1': null },
+  },
   readerCurrent: { terms: '1.1', privacy: '1.1' },
   readerUpcoming: {},
+  readerKnown: { terms: ['1.0', '1.1'], privacy: ['1.0', '1.1'] },
+  readerEffectiveOn: { terms: { '1.0': null, '1.1': null }, privacy: { '1.0': null, '1.1': null } },
 };
 
 const PUBLISHED = [{ document: 'vendor_terms', version: '1.4', effectiveAt: MOMENT }];
@@ -182,11 +189,17 @@ describe('a reader document switches only when published', () => {
   };
   const TERMS_ROW = [{ document: 'terms', version: '1.2', effectiveAt: MOMENT }];
 
-  it("today's data: with no row, every answer is the build version", () => {
+  it("today's data: with no upcoming version, every answer is the build version", () => {
     expect(LEGAL_IN_FORCE_MAPS.readerCurrent).toBe(LEGAL_READER_CURRENT_VERSIONS);
+    // A stray row for a version the build does not list as upcoming never switches.
+    const stray = [{ document: 'terms', version: '1.3', effectiveAt: MOMENT }];
     for (const now of [0, Date.parse('2099-01-01T00:00:00Z')]) {
-      expect(legalReaderVersionInForce('terms', TERMS_ROW, now)).toBe('1.1');
-      expect(legalReaderVersionInForce('privacy', [], now)).toBe('1.1');
+      expect(legalReaderVersionInForce('terms', stray, now)).toBe(
+        LEGAL_READER_CURRENT_VERSIONS.terms,
+      );
+      expect(legalReaderVersionInForce('privacy', [], now)).toBe(
+        LEGAL_READER_CURRENT_VERSIONS.privacy,
+      );
     }
   });
 
@@ -266,16 +279,11 @@ describe('isRecordableLegalAgreementVersion', () => {
 describe('legalNoticeIsFirstInForce', () => {
   const EARLIER = MOMENT - 365 * 86_400_000;
 
-  it("today's data: every publishable document's next version is its first", () => {
-    for (const document of [
-      'vendor_terms',
-      'managed_plan',
-      'terms',
-      'privacy',
-      'listing_accuracy',
-      'review_guidelines',
-    ] as const) {
-      expect(legalNoticeIsFirstInForce(document, '9.9', [], MOMENT - 1)).toBe(true);
+  // AECI-2479: the first in-force versions are current and dated in the build, so the
+  // next agreement or reader version is no longer a first one.
+  it("today's data: an agreement's or reader document's next version is not its first", () => {
+    for (const document of ['vendor_terms', 'managed_plan', 'terms', 'privacy'] as const) {
+      expect(legalNoticeIsFirstInForce(document, '9.9', [], MOMENT - 1)).toBe(false);
     }
   });
 
@@ -332,9 +340,16 @@ describe('legalPublishIsFirstVersion (AECI-2478)', () => {
     'review_guidelines',
   ] as const;
 
-  it("today's data: no row and every build version a draft, so each document's next publish is its first", () => {
+  // AECI-2479: the build dates the first in-force agreement and reader versions.
+  it("today's data: an agreement's or reader document's next publish is not its first", () => {
+    for (const document of ['vendor_terms', 'managed_plan', 'terms', 'privacy'] as const) {
+      expect(legalPublishIsFirstVersion(document, '9.9', [])).toBe(false);
+    }
+  });
+
+  it('with every committed version a draft and no row, each next publish is its first', () => {
     for (const document of ALL) {
-      expect(legalPublishIsFirstVersion(document, '9.9', [])).toBe(true);
+      expect(legalPublishIsFirstVersion(document, '9.9', [], MAPS)).toBe(true);
     }
   });
 

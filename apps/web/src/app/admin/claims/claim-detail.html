@@ -309,7 +309,8 @@
         ── Decision (AECI-1947) ─────────────────────────────────────────────────
         The queue's own decision component, right after the evidence it weighs: the
         owner and connector flags, the account-conflict box (AECI-1420), Grant and
-        Reject, the confirm step and the optional reject note. A decided claim shows
+        Reject, and Grant's confirm step. Reject opens the page's dialog with its
+        optional note (AECI-2549). A decided claim shows
         its outcome and no controls. The heading names the claim's target, so each
         button is described by it.
       -->
@@ -334,8 +335,8 @@
         [busy]="decisionPending()"
         [error]="decisionFailed()"
         (formOpened)="decisionFailed.set(null)"
-        (approve)="decide({ action: 'approve' })"
-        (reject)="decide($event ? { action: 'reject', reason: $event } : { action: 'reject' })"
+        (approve)="approve()"
+        (rejectOpened)="openReject()"
       />
     </section>
 
@@ -542,4 +543,28 @@
   </section>
 
   }
+
+  <!-- AECI-2549: the Reject dialog, outside the loading branches, so the reload after
+       a decision cannot destroy it. -->
+  <aec-admin-form-dialog
+    #rejectDlg
+    i18n-dialogTitle="@@admin.claims.reject.dialogTitle"
+    dialogTitle="Reject claim"
+    [subtitle]="claim() ? headingLabel() : null"
+    [busy]="decisionPending()"
+    testId="claim-reject-dialog"
+    (closed)="onRejectClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (claim(); as c) {
+      <aec-claim-reject-panel
+        [claimId]="c.id"
+        [busy]="decisionPending()"
+        [error]="rejectError()"
+        (cancelled)="rejectDlg.close()"
+        (confirmed)="confirmReject($event)"
+      />
+      }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>

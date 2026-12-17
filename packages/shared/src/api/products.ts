@@ -9,6 +9,7 @@ import {
   MaintenanceSchema,
   paginatedResponseSchema,
   PageQuerySchema,
+  termSlugList,
   uuidList,
   VendorLinkSchema,
 } from './common';
@@ -302,6 +303,12 @@ export type ProductDetail = z.infer<typeof ProductDetailSchema>;
  * an empty page, never a 404. Not a regex: the API only compares it for
  * equality, and a regex stricter than the seeded vocabulary would 400 a real
  * page.
+ *
+ * `category` / `audience` / `phase` / `trade` (AECI-2572) are the multi-select
+ * filters by **slug list**: OR within a dimension, AND across, like the id lists.
+ * The facet sidebar writes them, so the page URL holds slugs, not UUIDs. Each is
+ * its own clause, so it ANDs with an id list or a `{kind}_slug` lock on the same
+ * dimension. An unknown slug in the list matches nothing.
  */
 const termSlug = z.string().min(1).max(200);
 
@@ -316,6 +323,12 @@ export const ProductsListQuerySchema = PageQuerySchema.extend({
   audience_slug: termSlug.optional(),
   phase_slug: termSlug.optional(),
   trade_slug: termSlug.optional(),
+  // AECI-2572 — the filter sidebar's multi-select, by slug: OR within a dimension,
+  // AND across. These are the names the page URL carries (`?category=bim,mep`).
+  category: termSlugList.optional(),
+  audience: termSlugList.optional(),
+  phase: termSlugList.optional(),
+  trade: termSlugList.optional(),
   vendor_id: z.string().uuid().optional(),
   product_role: ProductRoleSchema.optional(),
   // AECI-1662 — the "Connector type" filter: a comma-separated list of kinds, OR

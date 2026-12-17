@@ -195,3 +195,30 @@ export const uuidList = z.string().transform((raw, ctx) => {
   }
   return ids;
 });
+
+/**
+ * A comma-separated list of taxonomy term slugs in a single query param, decoded
+ * to a `string[]` (AECI-2572). The directory filter sidebar writes these to the
+ * page URL (`?category=bim,mep`), so a shared link says what it filters by.
+ * Same shape and error reporting as `uuidList`: split on `,`, trim, drop empties,
+ * require at least one. Each slug is 1 to 200 characters, the bound `{kind}_slug`
+ * uses. Not a regex: the API only compares slugs for equality, so an unknown
+ * slug matches nothing rather than failing the request.
+ */
+export const termSlugList = z.string().transform((raw, ctx) => {
+  const slugs = raw
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  if (slugs.length === 0) {
+    ctx.addIssue({ code: 'custom', message: 'Expected at least one slug' });
+    return z.NEVER;
+  }
+  for (const slug of slugs) {
+    if (slug.length > 200) {
+      ctx.addIssue({ code: 'custom', message: 'Slug too long' });
+      return z.NEVER;
+    }
+  }
+  return slugs;
+});

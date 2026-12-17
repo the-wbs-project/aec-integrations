@@ -90,12 +90,11 @@ describe('ruling 70 in the Listing Accuracy Policy', () => {
   });
 
   it('claims no counsel approval: the read was waived (ruling 73, AECI-2315)', () => {
-    expect(POLICY).toContain(
-      '> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.',
-    );
+    expect(POLICY).not.toContain('> **Draft.**');
     expect(POLICY).not.toMatch(/approved by counsel|pending legal review/i);
     expect(POLICY).toContain('counsel_approved_by: not approved; final attorney read waived');
     expect(POLICY).not.toContain('pending sign-off');
-    expect(POLICY).toMatch(/^effective_date:\s*$/m);
+    // In force since AECI-2479.
+    expect(POLICY).toMatch(/^effective_date: December 16, 2026$/m);
   });
 });

@@ -11,11 +11,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 // AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
 // their own fixture versions, so the shared upcoming maps are emptied here.
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
 vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
-  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
-  LEGAL_POLICY_UPCOMING_VERSIONS: {},
-  LEGAL_READER_UPCOMING_VERSIONS: {},
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
 }));
 
 import {
@@ -46,7 +45,7 @@ const acc = (version: string, document = 'vendor_terms'): AcceptedVersionLite =>
 });
 
 describe('nothing in force: no prompt and no block (the invariant)', () => {
-  it('every version in code is a draft today, so neither agreement is in force', () => {
+  it('with every version in code a draft, neither agreement is in force', () => {
     for (const document of LEGAL_AGREEMENT_DOCUMENTS) {
       expect(Object.values(LEGAL_AGREEMENT_EFFECTIVE_ON[document]).every((d) => d === null)).toBe(
         true,

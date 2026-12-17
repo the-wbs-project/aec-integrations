@@ -140,19 +140,25 @@ test.describe('/admin/review-responses — approve and reject as an admin (AECI-
     await expect(queueStatus).toContainText('Reply approved');
     await expect(approveRecord).toHaveCount(0);
 
-    // Reject: the reason is required, then the row leaves.
+    // Reject (AECI-2549): opens the queue's dialog on its title. The reason is
+    // required, then the dialog closes and the row leaves.
     await rejectCard.getByRole('button', { name: 'Reject', exact: true }).click();
-    await rejectCard.getByRole('button', { name: 'Confirm rejection' }).click();
-    await expect(rejectCard.getByRole('alert')).toContainText('Write a reason');
-    await rejectCard
+    const dialog = page.getByTestId('reply-decision-dialog');
+    await expect(dialog.getByRole('heading', { name: 'Reject this reply' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Confirm rejection' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('Write a reason');
+    await dialog
       .getByRole('textbox')
       .fill('A reply may not be a sales pitch or carry contact details.');
-    // axe with the reason form open and its error shown.
-    const formAxe = await new AxeBuilder({ page }).include('main').analyze();
+    // axe with the reason form open in its dialog and its error shown.
+    const formAxe = await new AxeBuilder({ page })
+      .include('[data-testid="reply-decision-dialog"]')
+      .analyze();
     expect(
       formAxe.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious'),
     ).toEqual([]);
-    await rejectCard.getByRole('button', { name: 'Confirm rejection' }).click();
+    await dialog.getByRole('button', { name: 'Confirm rejection' }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(queueStatus).toContainText('Reply rejected');
     await expect(rejectRecord).toHaveCount(0);
 

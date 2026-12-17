@@ -95,6 +95,7 @@ export * from './field-hides';
 export * from './found-via';
 export * from './vendor-attestations';
 export * from './vendor-checklist';
+export * from './vendor-needs';
 export * from './vendor-connector-catalog';
 export * from './vendor-connectors';
 export * from './vendor-notifications';

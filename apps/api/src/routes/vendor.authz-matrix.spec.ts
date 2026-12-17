@@ -208,6 +208,7 @@ import {
   createVendorProductRequestHandler,
 } from './vendor-product-requests';
 import { createVendorUpdatesHandler } from './vendor-updates';
+import { createVendorNeedsHandler } from './vendor-needs';
 import { createVendorBillingHandler } from './vendor-billing';
 import {
   createAcceptVendorProposalHandler,
@@ -242,13 +243,11 @@ import {
   createWithdrawReviewResponseHandler,
 } from './vendor-review-responses';
 
-// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
-// their own fixture versions, so the shared upcoming maps are emptied here.
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`). Since bump
+// day the real maps put Vendor Terms 1.5 in force, so these seats would need an acceptance.
 vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
-  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
-  LEGAL_POLICY_UPCOMING_VERSIONS: {},
-  LEGAL_READER_UPCOMING_VERSIONS: {},
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
 }));
 
 const SUPABASE_URL = 'https://test-project.supabase.co';
@@ -661,6 +660,8 @@ function makeApp() {
   );
   // AECI-627 — guard only; no authority resolution, no verified gate.
   app.get('/api/vendor/updates', requireVendor(guard), createVendorUpdatesHandler(t.factory));
+  // AECI-1952 — guard only; the owner bit is read inside the handler.
+  app.get('/api/vendor/needs', requireVendor(guard), createVendorNeedsHandler(t.factory));
   // AECI-2039 — seat only; the owner flow gate is inside the handlers.
   app.post(
     '/api/vendor/owned-integrations/:id/flows',
@@ -1072,6 +1073,7 @@ const ROUTES: ReadonlyArray<{ path: string; method: string; body?: unknown; ok?:
   },
   { path: '/api/vendor/data-objects', method: 'GET' },
   { path: '/api/vendor/updates', method: 'GET' },
+  { path: '/api/vendor/needs', method: 'GET' },
   {
     path: `/api/vendor/integrations/${INTEGRATION_AB}`,
     method: 'PATCH',

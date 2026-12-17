@@ -35,6 +35,12 @@ import {
   type EnsureProfileDeps,
 } from './auth-profile';
 
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
+}));
+
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const USER = u(900);
 const VENDOR = u(901);

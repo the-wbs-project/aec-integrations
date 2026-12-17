@@ -25,6 +25,12 @@ export const PAIR_PAGE_CACHE_KEY_PARAMS: readonly string[] = [
  * `facet-sidebar.ts`.
  */
 export const MULTI_VALUE_CACHE_KEY_PARAMS: ReadonlySet<string> = new Set([
+  // AECI-2572 — the slug lists the sidebar writes.
+  'category',
+  'audience',
+  'phase',
+  'trade',
+  // The retired id lists, still keyed for their 301 (`legacy-filter-redirect.ts`).
   'category_id',
   'audience_id',
   'phase_id',
@@ -46,7 +52,8 @@ export const isAudiencesPath = (p: string): boolean =>
 export const isPhasesPath = (p: string): boolean => p === '/phases' || p.startsWith('/phases/');
 export const isTradesPath = (p: string): boolean => p === '/trades' || p.startsWith('/trades/');
 
-function isListingPath(p: string): boolean {
+/** `/products` and the taxonomy index and browse pages: the routes the facet sidebar filters. */
+export function isListingPath(p: string): boolean {
   return (
     isProductsIndexPath(p) ||
     isCategoriesPath(p) ||

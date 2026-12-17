@@ -518,7 +518,7 @@ describe('AECI-2509: the rebuilt browse parts', () => {
   });
 
   it('with a group chosen and other filters on, names the group', async () => {
-    const s = await mount({ url: '/products?category_id=cat-1' });
+    const s = await mount({ url: '/products?category=cat-1' });
     flushMatches(s);
     await turnOn(s, LIST);
     s.root
@@ -538,7 +538,7 @@ describe('AECI-2509: the rebuilt browse parts', () => {
   });
 
   it('with other filters on too, "Clear the other filters" clears them and keeps the stack filter', async () => {
-    const s = await mount({ url: '/products?category_id=cat-1&sort=name' });
+    const s = await mount({ url: '/products?category=cat-1&sort=name' });
     flushMatches(s);
     await turnOn(s, EMPTY);
 
@@ -551,7 +551,7 @@ describe('AECI-2509: the rebuilt browse parts', () => {
     // The category is gone from the URL, the sort is kept, the filter is still on.
     expect(TestBed.inject(Router).url).toBe('/products?sort=name');
     const list = s.http.expectOne((r) => r.url === '/api/account/stack/products');
-    expect(list.request.params.has('category_id')).toBe(false);
+    expect(list.request.params.has('category')).toBe(false);
     list.flush(LIST);
     drain(s.http, '/api/account/stack/products/facets', FACETS);
     await refresh(s);

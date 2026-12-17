@@ -1634,10 +1634,10 @@ function digestItem(f: AttestationDigestFinding): { title: string; ask: string }
   }
 }
 
-/** The §15.8 digest line, "{N} conversations have new messages". `null` at zero. */
+/** The §15.8 digest line, "{N} discussions have new messages" (AECI-1952 renamed it from conversations). `null` at zero. */
 export function unreadThreadsLine(n: number): string | null {
   if (n <= 0) return null;
-  return n === 1 ? '1 conversation has new messages' : `${n} conversations have new messages`;
+  return n === 1 ? '1 discussion has new messages' : `${n} discussions have new messages`;
 }
 
 /** The AECI-1942 digest line, "{N} change requests are waiting for your answer": open

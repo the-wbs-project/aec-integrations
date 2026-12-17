@@ -13,18 +13,15 @@ import {
 import { CLAIM_OWNER_REVIEW_DAYS, claimOwnerReviewDeadline, type AdminClaim } from '@aeci/shared';
 
 import { AecButton } from '../../shared/button/button';
-import { FIELD_HINT_CLASS, FIELD_INPUT_CLASS } from '../../shared/form-field/form-field-classes';
 import { AecFormSubmit } from '../../shared/form-field/form-submit';
-import { CONSOLE_CAPTION_CLASS, CONSOLE_LABEL_CLASS } from '../console/console-table';
+import { CONSOLE_CAPTION_CLASS } from '../console/console-table';
 import { CONSOLE_NEUTRAL_BOX_CLASS, CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 import { QUEUE_FAILED_CLASS, QUEUE_FORM_CLASS, QUEUE_HELP_CLASS } from '../reviews/queue-classes';
 import { ClaimAccountConflict, claimantSeatConflict } from './claim-account-conflict';
 
-type FormMode = 'approve' | 'reject';
-
 /**
  * AECI-1947 — the claim decision: the flags an operator weighs, then Grant and
- * Reject, their confirm step and the reject note. Lifted out of the `/admin/claims`
+ * Reject, and Grant's confirm step. Lifted out of the `/admin/claims`
  * queue row so `/admin/claims/:id` decides a claim the same way (DESIGN.md "The
  * Same-Behavior Rule"). The queue is the anchor: every string, id and focus move
  * is the queue's, unchanged.
@@ -70,26 +67,19 @@ export class ClaimDecision {
   readonly error = input<string | null>(null);
 
   readonly approve = output<void>();
-  /** The trimmed internal reason; empty when none was given. */
-  readonly reject = output<string>();
+  /** Reject was pressed: the parent opens its Reject dialog from this click. */
+  readonly rejectOpened = output<void>();
   readonly formOpened = output<void>();
 
-  protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
-  protected readonly inputClass = FIELD_INPUT_CLASS;
-  protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
   protected readonly neutralBoxClass = CONSOLE_NEUTRAL_BOX_CLASS;
   protected readonly helpClass = QUEUE_HELP_CLASS;
   protected readonly formClass = QUEUE_FORM_CLASS;
   protected readonly failedClass = QUEUE_FAILED_CLASS;
 
-  /** The open form, if any. */
-  protected readonly formMode = signal<FormMode | null>(null);
-  /** The reject form's free text: an INTERNAL decision note (recorded in the audit
-   *  log, never emailed — the claimant email is neutral, §9). The approve form has
-   *  no field since AECI-1367. */
-  protected readonly formText = signal('');
+  /** Grant's confirm is open. It has no field since AECI-1367. */
+  protected readonly approveOpen = signal(false);
 
   /** The owners' review window, in days, for the "did not decide" line (AECI-1368).
    *  Read from the shared constant so the copy cannot drift from the fallback cron. */
@@ -120,43 +110,26 @@ export class ClaimDecision {
   /** Open the approve confirmation. Grant disables itself, so focus moves to the
    *  form's one sentence: what a grant does is heard before the confirm button. */
   protected openApprove(): void {
-    this.open('approve', `claim-${this.claim().id}-approve-help`);
+    this.formOpened.emit();
+    this.approveOpen.set(true);
+    this.focusAfterRender(`claim-${this.claim().id}-approve-help`);
   }
 
-  /** Open the reject form (optional internal note). */
+  /** Reject asks the parent for its dialog. Runs in the click, so `open()` is safe. */
   protected openReject(): void {
-    this.open('reject', `claim-reason-${this.claim().id}`);
+    this.rejectOpened.emit();
   }
 
-  /** Cancel or Escape in an open form: close it and return focus to its opener. */
-  protected cancelForm(): void {
+  /** Cancel or Escape in Grant's confirm: close it and return focus to Grant. */
+  protected cancelApprove(): void {
     if (this.busy()) return;
-    const id = this.claim().id;
-    const mode = this.formMode();
-    this.formMode.set(null);
-    this.formText.set('');
-    this.focusAfterRender(mode === 'reject' ? `claim-${id}-reject` : `claim-${id}-grant`);
-  }
-
-  protected onFormInput(event: Event): void {
-    this.formText.set((event.target as HTMLTextAreaElement).value);
+    this.approveOpen.set(false);
+    this.focusAfterRender(`claim-${this.claim().id}-grant`);
   }
 
   protected confirmApprove(): void {
     if (this.busy()) return;
     this.approve.emit();
-  }
-
-  protected confirmReject(): void {
-    if (this.busy()) return;
-    this.reject.emit(this.formText().trim());
-  }
-
-  private open(mode: FormMode, focusId: string): void {
-    this.formOpened.emit();
-    this.formText.set('');
-    this.formMode.set(mode);
-    this.focusAfterRender(focusId);
   }
 
   private focusAfterRender(elementId: string): void {

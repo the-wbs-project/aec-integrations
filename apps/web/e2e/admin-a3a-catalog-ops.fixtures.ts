@@ -334,10 +334,10 @@ export const A3A_CATALOG_OPS_PAGES = [
 ] as const;
 
 /**
- * The buttons that open each inline form on these pages, by accessible name, so an
- * axe pass can check the page with its forms open. Every write behind them is
- * refused by the stub. The Done button opens the dialog; open one at a time and
- * close it (Escape) before the next.
+ * The buttons that open each form on these pages, by accessible name, so an axe
+ * pass can check the page with its forms open. Every write behind them is refused
+ * by the stub. Take the lane back opens inline. Edit mapping and Done open a dialog
+ * (AECI-2549 moved the mapping edit into one), so they come last on their page.
  */
 export const A3A_FORM_OPENERS = {
   [`/admin/connectors/${A3A_CONNECTOR_ID}`]: [/^Take the lane back$/, /^Edit mapping for Procore$/],

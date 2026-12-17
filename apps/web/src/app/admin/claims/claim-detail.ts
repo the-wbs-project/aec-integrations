@@ -8,6 +8,7 @@ import {
   effect,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
@@ -35,6 +36,13 @@ import { AuditTrail } from '../audit/audit-trail';
 import { AdminClaimsApi } from './admin-claims-api';
 import { ClaimDecision } from './claim-decision';
 import { claimModerationFailure } from './claim-moderation-error';
+import { ClaimRejectPanel } from './claim-reject-panel';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  injectRefocus,
+  type AdminFormDialogResult,
+} from '../console/admin-form-dialog';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { claimantAccountLabel } from './claimant-account-label';
 import { DomainMatchSignal } from './domain-match-signal';
@@ -100,8 +108,9 @@ const AUDIT_PAGE_SIZE = 25;
  *    and stays on `/admin/vendors/:id`.
  *
  * 7. **Decision** (AECI-1947) — Grant and Reject, through the queue's own
- *    `<aec-claim-decision>`: the same flags, confirm step and optional reject note,
- *    so the claim is decided beside its evidence and both places behave alike. A
+ *    `<aec-claim-decision>`: the same flags and confirm step, and the same Reject
+ *    dialog with its optional note (AECI-2549), so the claim is decided beside its
+ *    evidence and both places behave alike. A
  *    decided claim shows its outcome and no controls. A decision of an `open`
  *    claim ticks the shared nav badge down, as the queue does.
  *
@@ -112,11 +121,14 @@ const AUDIT_PAGE_SIZE = 25;
 @Component({
   selector: 'aec-claim-detail',
   imports: [
+    AdminDialogBody,
+    AdminFormDialog,
     AecButton,
     AecFormSubmit,
     AuditTrail,
     Chip,
     ClaimDecision,
+    ClaimRejectPanel,
     DatePipe,
     DomainMatchSignal,
     NewTabIcon,
@@ -134,6 +146,8 @@ export class ClaimDetail {
   private readonly summaryStore = inject(AdminSummaryStore);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly rejectDialog = viewChild.required(AdminFormDialog);
 
   // AECI-2111: the console's detail page (mock-up 14): flat panels, labelled facts.
   protected readonly panelClass = CONSOLE_PANEL_CLASS;
@@ -184,8 +198,12 @@ export class ClaimDetail {
 
   /** True while a Grant or Reject runs. */
   protected readonly decisionPending = signal(false);
-  /** A refused decision's message, shown under the decision form. */
+  /** A refused grant's message, shown under the decision. */
   protected readonly decisionFailed = signal<string | null>(null);
+  /** The Reject dialog's refusal (AECI-2549). */
+  protected readonly rejectError = signal<string | null>(null);
+  /** The rejected claim, shown once the dialog has closed. */
+  private rejectedOnClose: AdminClaimDetail | null = null;
 
   /** The page's ONE polite live region: a note save changes text already on
    *  screen, so without an announcement it is silent to a screen reader. */
@@ -317,43 +335,34 @@ export class ClaimDetail {
   // ── Decision (AECI-1947) ───────────────────────────────────────────────────
 
   /**
-   * Grant or reject, from `<aec-claim-decision>`. The same PATCH and the same
-   * refusal reading as the queue (`claimModerationFailure`). On success the page
-   * shows the decision at once from the response, then reloads the claim and its
-   * trail, so the signals reworded for the new status and the decision's audit row
-   * both appear. Focus moves to the outcome, because the controls it was on are gone.
+   * Grant, from `<aec-claim-decision>`. The same PATCH and the same refusal reading
+   * as the queue (`claimModerationFailure`). On success the page shows the decision
+   * at once from the response, then reloads the claim and its trail, so the signals
+   * reworded for the new status and the decision's audit row both appear. Focus
+   * moves to the outcome, because the controls it was on are gone.
    *
    * The nav badge counts `open` claims only, so an `in_review` decision leaves it
    * alone, and an "already decided" refusal never decrements: whoever won already did.
    */
-  protected async decide(input: ModerateClaimInput): Promise<void> {
+  protected async approve(): Promise<void> {
     const claim = this.claim();
     if (!claim || this.decisionPending()) return;
     const wasOpen = claim.status === 'open';
     this.decisionFailed.set(null);
     this.decisionPending.set(true);
     try {
-      const res = await this.api.moderate(claim.id, input);
-      this.claim.set({
-        ...claim,
-        status: res.request.status,
-        resolved_at: res.request.resolved_at,
-        granted: input.action === 'approve',
-      });
+      const res = await this.api.moderate(claim.id, { action: 'approve' });
+      this.claim.set(this.decided(claim, res.request, true));
       if (wasOpen) this.summaryStore.decrement('claims');
       this.liveMessage.set(
-        input.action === 'approve'
-          ? $localize`:@@admin.claims.announce.approvedFree:Claim approved on the Free plan: vendor access was activated.`
-          : $localize`:@@admin.claims.announce.rejected:Claim rejected.`,
+        $localize`:@@admin.claims.announce.approvedFree:Claim approved on the Free plan: vendor access was activated.`,
       );
       this.focusAfterRender('admin-claim-outcome');
       await this.refreshAfterDecision();
     } catch (err) {
       const failure = claimModerationFailure(err);
       if (failure.kind === 'alreadyDecided') {
-        this.liveMessage.set(
-          $localize`:@@admin.claims.detail.decision.announce.alreadyDecided:This claim was already decided. The page now shows that decision.`,
-        );
+        this.liveMessage.set(this.alreadyDecidedMessage());
         await this.refreshAfterDecision();
         this.focusAfterRender('admin-claim-outcome');
       } else {
@@ -363,6 +372,75 @@ export class ClaimDetail {
     } finally {
       this.decisionPending.set(false);
     }
+  }
+
+  /** AECI-2549: Reject opens the page's dialog. Runs in the opener's click. */
+  protected openReject(): void {
+    this.decisionFailed.set(null);
+    this.rejectError.set(null);
+    this.rejectedOnClose = null;
+    this.rejectDialog().open();
+  }
+
+  /**
+   * The Reject dialog's confirm: the queue's PATCH and refusal reading, with the
+   * optional internal note. On success, or when the claim was already decided, the
+   * dialog closes and `onRejectClosed` shows the outcome. Any other refusal keeps
+   * the dialog open with the message inside it.
+   */
+  protected async confirmReject(reason: string): Promise<void> {
+    const claim = this.claim();
+    if (!claim || this.decisionPending()) return;
+    const wasOpen = claim.status === 'open';
+    const input: ModerateClaimInput = { action: 'reject', ...(reason ? { reason } : {}) };
+    this.rejectError.set(null);
+    this.decisionPending.set(true);
+    try {
+      const res = await this.api.moderate(claim.id, input);
+      this.decisionPending.set(false);
+      if (wasOpen) this.summaryStore.decrement('claims');
+      this.rejectedOnClose = this.decided(claim, res.request, false);
+      this.rejectDialog().finish($localize`:@@admin.claims.announce.rejected:Claim rejected.`);
+    } catch (err) {
+      this.decisionPending.set(false);
+      const failure = claimModerationFailure(err);
+      if (failure.kind === 'alreadyDecided') {
+        this.rejectDialog().finish(this.alreadyDecidedMessage(), { reload: true });
+      } else {
+        this.rejectError.set(failure.message);
+      }
+    }
+  }
+
+  /** The dialog has closed, so the page is visible again (AECI-2126). The rejected
+   *  claim shows, the region announces, then the claim and its trail reload. Focus
+   *  goes to the outcome, since Reject is gone. Cancel leaves focus on Reject. */
+  protected async onRejectClosed(result: AdminFormDialogResult): Promise<void> {
+    const rejected = this.rejectedOnClose;
+    this.rejectedOnClose = null;
+    this.rejectError.set(null);
+    if (rejected) {
+      this.claim.set(rejected);
+      this.refocus(['admin-claim-outcome']);
+    }
+    if (result.message) this.liveMessage.set(result.message);
+    if (!rejected && !result.reload) return;
+    await this.refreshAfterDecision();
+    // After a lost race the outcome appears only once the claim has reloaded.
+    if (!rejected) this.refocus(['admin-claim-outcome']);
+  }
+
+  /** The claim as the PATCH left it, before the reload. */
+  private decided(
+    claim: AdminClaimDetail,
+    request: { status: AdminClaimDetail['status']; resolved_at: string | null },
+    granted: boolean,
+  ): AdminClaimDetail {
+    return { ...claim, status: request.status, resolved_at: request.resolved_at, granted };
+  }
+
+  private alreadyDecidedMessage(): string {
+    return $localize`:@@admin.claims.detail.decision.announce.alreadyDecided:This claim was already decided. The page now shows that decision.`;
   }
 
   /** Reload the claim and its trail after a decision. A failed reload keeps what is

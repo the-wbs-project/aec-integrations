@@ -513,6 +513,36 @@ describe('GET /api/products', () => {
     it('rejects an empty slug with a 400', async () => {
       expect((await get(listApp(), '/api/products?phase_slug=')).status).toBe(400);
     });
+
+    // AECI-2572 — the sidebar's multi-select by slug list, the names the page URL
+    // carries. Same rows as the id list; OR within a dimension.
+    it.each(DIMENSIONS.map((d, i) => [d.kind, i] as const))(
+      'a %s slug list returns the same rows, order and total as its id list',
+      async (kind, i) => {
+        const bySlugs = await list(`/api/products?${kind}=term-${kind}&sort=name`);
+        const byId = await list(`/api/products?${kind}_id=${u(90 + i)}&sort=name`);
+        expect(bySlugs.data.map((p) => p.slug)).toEqual(['a-tool', 'b-tool']);
+        expect(bySlugs).toEqual(byId);
+      },
+    );
+
+    it('ORs the slugs within a dimension and skips an unknown one', async () => {
+      await t.db.insert(taxonomyCategories).values({
+        id: u(98),
+        slug: 'only-other',
+        name: 'Only Other',
+        description: 'Fixture term.',
+        displayOrder: 20,
+      });
+      await t.db.insert(productCategories).values({ productId: u(3), categoryId: u(98) });
+      const both = await list('/api/products?category=only-other,term-category,no-such&sort=name');
+      expect(both.data.map((p) => p.slug)).toEqual(['a-tool', 'b-tool', 'other']);
+      expect((await list('/api/products?category=no-such')).total).toBe(0);
+    });
+
+    it('rejects an empty slug list with a 400', async () => {
+      expect((await get(listApp(), '/api/products?trade=,')).status).toBe(400);
+    });
   });
 });
 

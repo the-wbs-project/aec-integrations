@@ -1,5 +1,5 @@
 <!-- AECI-1947: the queue row's decision, shared with /admin/claims/:id. Every string,
-     id and focus move is the queue's. -->
+     id and focus move is the queue's. The reject note is the page's dialog (AECI-2549). -->
 @let c = claim();
 
 <!-- AECI-1368: the company already has an owner seat, so its owners decide
@@ -48,7 +48,8 @@
 }
 
 <!-- Actions (open / in-review only). Both are openers, so both are
-     secondary (DESIGN.md "Buttons"). The confirm they open is the primary. -->
+     secondary (DESIGN.md "Buttons"). The confirm they open is the primary.
+     AECI-2549: Reject opens the page's Reject dialog. -->
 @if (isActionable(c.status)) {
 <div class="flex flex-wrap items-center gap-3">
   <button
@@ -56,7 +57,7 @@
     variant="secondary"
     [id]="'claim-' + c.id + '-grant'"
     (click)="openApprove()"
-    [disabled]="busy() || formMode() !== null || hasConflict(c)"
+    [disabled]="busy() || approveOpen() || hasConflict(c)"
     [attr.aria-disabled]="hasConflict(c) ? 'true' : null"
     [attr.aria-describedby]="describedBy() + (hasConflict(c) ? ' ' + conflictBoxId(c.id) : '')"
     data-testid="claim-grant"
@@ -69,7 +70,7 @@
     variant="secondary"
     [id]="'claim-' + c.id + '-reject'"
     (click)="openReject()"
-    [disabled]="busy() || formMode() !== null"
+    [disabled]="busy() || approveOpen()"
     [attr.aria-describedby]="describedBy()"
     data-testid="claim-reject"
     i18n="@@admin.claims.reject"
@@ -79,13 +80,14 @@
 </div>
 
 <!-- Approve confirmation. Every approval lands on Free (AECI-1367), so there is
-     no plan to pick and no arrangement to record. -->
-@if (formMode() === 'approve') {
+     no plan to pick and no arrangement to record. It asks for no entry, so it stays
+     inline beside Grant (DESIGN.md "The Detached-Form Rule"). -->
+@if (approveOpen()) {
 <form
   method="dialog"
   novalidate
   (aecSubmit)="confirmApprove()"
-  (keydown.escape)="cancelForm()"
+  (keydown.escape)="cancelApprove()"
   [class]="formClass"
 >
   <p
@@ -114,65 +116,9 @@
     <button
       aecButton
       variant="ghost"
-      (click)="cancelForm()"
+      (click)="cancelApprove()"
       [disabled]="busy()"
       i18n="@@admin.claims.form.cancel"
-    >
-      Cancel
-    </button>
-  </div>
-</form>
-}
-
-<!-- Reject form: internal decision note (audit-only; the claimant email is neutral) -->
-@if (formMode() === 'reject') {
-<form
-  method="dialog"
-  novalidate
-  (aecSubmit)="confirmReject()"
-  (keydown.escape)="cancelForm()"
-  [class]="formClass"
->
-  <label
-    [attr.for]="'claim-reason-' + c.id"
-    [class]="labelClass"
-    i18n="@@admin.claims.reject.label"
-  >
-    Internal reason (optional)
-  </label>
-  <p [id]="'claim-reason-' + c.id + '-help'" [class]="hintClass" i18n="@@admin.claims.reject.help">
-    Recorded in the audit log, not shared with the claimant. The rejection email is neutral.
-  </p>
-  <textarea
-    [id]="'claim-reason-' + c.id"
-    rows="3"
-    [attr.aria-describedby]="'claim-reason-' + c.id + '-help'"
-    [value]="formText()"
-    (input)="onFormInput($event)"
-    [class]="inputClass"
-    class="min-h-24 resize-y py-3"
-  ></textarea>
-  <div class="mt-2 flex flex-wrap gap-3">
-    <button
-      aecButton
-      variant="danger"
-      compact
-      type="submit"
-      [disabled]="busy()"
-      [attr.aria-describedby]="describedBy()"
-    >
-      @if (busy()) {
-      <span i18n="@@admin.claims.rejecting">Rejecting…</span>
-      } @else {
-      <span i18n="@@admin.claims.reject.confirm">Confirm rejection</span>
-      }
-    </button>
-    <button
-      aecButton
-      variant="ghost"
-      (click)="cancelForm()"
-      [disabled]="busy()"
-      i18n="@@admin.claims.form.cancel2"
     >
       Cancel
     </button>
