@@ -102,6 +102,7 @@ import {
   sendClaimDecisionEmail,
   sendClaimReceivedEmail,
   sendClaimSubmittedNotification,
+  type ClaimOfferAlert,
   type ClaimRejectionReason,
 } from '../lib/email';
 import {
@@ -411,6 +412,15 @@ export interface CreateRequestOptions {
    * sweep opens the Linear issue. The operator alert still goes.
    */
   approveOnSubmit?: boolean;
+  /** The claim offer's label, for the operator alert's "Claim offer" row. */
+  claimOfferLabel?: string | null;
+  /**
+   * Settles with whether the approval on submit worked. Never rejects. The operator
+   * alert waits for it, so it says the claim is already approved, or that the
+   * approval failed and the claim needs review. Without it, an `approveOnSubmit`
+   * claim's alert reads as a failed approval, which still sends the operator to look.
+   */
+  offerApproval?: Promise<boolean>;
 }
 
 /** The `201` message of a claim that went in. */
@@ -694,8 +704,22 @@ async function createRequest(
         insert.targetType,
         insert.targetId,
       );
+      // AECI-2428: a claim offer approves on submit AFTER this commit, so the alert
+      // waits for that outcome. Otherwise it would ask the operator to review a claim
+      // that is already approved.
+      const claimOffer: ClaimOfferAlert | null = opts.claimOfferId
+        ? {
+            label: opts.claimOfferLabel ?? null,
+            outcome: !opts.approveOnSubmit
+              ? 'queued'
+              : (await (opts.offerApproval ?? Promise.resolve(false)))
+                ? 'approved'
+                : 'approval_failed',
+          }
+        : null;
       return sendClaimSubmittedNotification(c, {
         connectorVendor,
+        claimOffer,
         dedupeKey: `claim-submitted-alert:${requestId}`,
         entity: { type: 'vendor_request', id: requestId },
         requestId,
@@ -939,6 +963,7 @@ export async function submitClaimNow(
       requestId,
       claimOfferId: offer.id,
       approveOnSubmit,
+      claimOfferLabel: offer.label,
       extra: {
         stmts: [...(opts.extra?.stmts ?? []), ...claimed.stmts],
         auditEntries: [...(opts.extra?.auditEntries ?? []), claimed.auditEntry],
@@ -1021,25 +1046,38 @@ export function createClaimSubmitHandler(
       const offer = offerToken
         ? await usableClaimOffer(db, offerToken, target.id, session)
         : undefined;
-      const submitted = await submitClaimNow(c, db, payload, target, resolveIdentity, {
-        confirmation: 'session',
-        offer,
-      }).catch((error: unknown) => {
-        // A second submit, or a cancel or expiry that committed first, trips the
-        // offer's sentinel and rolls the claim back. The page shows the offer is gone.
-        if (offer && isClaimOfferGuardAbort(error)) {
-          throw new ApiError(
-            409,
-            ApiErrorCode.INVALID_STATE_TRANSITION,
-            'This invitation was already used or has ended. Nothing was sent.',
-          );
-        }
-        throw error;
+      // AECI-2428: the operator alert waits on this, so it can say the claim is
+      // already approved. Settled in `finally`, so a throw never leaves it hanging.
+      let settleApproval: (approved: boolean) => void = () => undefined;
+      const offerApproval = new Promise<boolean>((resolve) => {
+        settleApproval = resolve;
       });
-      const approved =
-        offer && submitted.approveOnSubmit
-          ? await approveOfferClaim(c, db, resolveIdentity, approval, offer, submitted.requestId)
-          : false;
+      let approved = false;
+      let submitted: SubmittedClaim;
+      try {
+        submitted = await submitClaimNow(c, db, payload, target, resolveIdentity, {
+          confirmation: 'session',
+          offer,
+          offerApproval,
+        }).catch((error: unknown) => {
+          // A second submit, or a cancel or expiry that committed first, trips the
+          // offer's sentinel and rolls the claim back. The page shows the offer is gone.
+          if (offer && isClaimOfferGuardAbort(error)) {
+            throw new ApiError(
+              409,
+              ApiErrorCode.INVALID_STATE_TRANSITION,
+              'This invitation was already used or has ended. Nothing was sent.',
+            );
+          }
+          throw error;
+        });
+        approved =
+          offer && submitted.approveOnSubmit
+            ? await approveOfferClaim(c, db, resolveIdentity, approval, offer, submitted.requestId)
+            : false;
+      } finally {
+        settleApproval(approved);
+      }
       const body: RequestSubmitResponse = {
         request_id: submitted.requestId,
         message: approved ? CLAIM_APPROVED_MESSAGE : CLAIM_RECEIVED_MESSAGE,

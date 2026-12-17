@@ -33,8 +33,8 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
  * Phase 2.12 (AECI-58) product index. Composes two features:
  *
  * - AECI-143 — `BrowseLayout` with the API-backed `aec-facet-sidebar` in the
- *   `filters` slot. Taxonomy cross-filters (`category_id` / `audience_id` /
- *   `phase_id`) ride the URL via `passthroughParams`, so the grid re-fetches the
+ *   `filters` slot. Taxonomy cross-filters (`category` / `audience` / `phase` /
+ *   `trade`, term slug lists since AECI-2572) ride the URL via `passthroughParams`, so the grid re-fetches the
  *   filtered list when the sidebar navigates; each filter combination is a
  *   distinct query string, so the native Workers Cache keys each under its own
  *   edge entry.

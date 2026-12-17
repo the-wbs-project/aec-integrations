@@ -3,7 +3,7 @@ title: Notifications and messages
 description: The Messages tab in your vendor portal, which notices reach you by email and which only in the portal, and how to turn off the daily reminder email.
 section: vendors
 order: 6
-last_updated: December 7, 2026
+last_updated: December 16, 2026
 ---
 
 We keep you up to date in two places: the **Messages** tab in your vendor portal, and email to the address of each seat. Most updates appear only in the portal. A few that carry a decision or a deadline also come by email.
@@ -46,15 +46,15 @@ Everything we noted for your company in the last 90 days. It includes:
 - our reminders about data flows waiting on you,
 - updates on change requests,
 - changes another company made to an integration with one of your products,
-- a new message from another company in a private conversation about a data row. It reads "(Company) sent a message about (data)" and never quotes the message,
-- a conversation that closed. It reads "Your conversation with (Company) about (data) closed" and says why,
+- a new message from another company in a private discussion about a data row. It reads "(Company) sent a message about (data)" and never quotes the message,
+- a discussion that closed. It reads "Your discussion with (Company) about (data) closed" and says why,
 - new reviews of your products, updates their reviewers published, reviews their reviewers withdrew, and our decisions on your replies,
 - our answer when you ask us to add a product,
 - requests to move an integration to another product. When another company asks about an integration your company owns, it reads "(Company) asked AEC Integrations to move an integration you own from (product) to (product)". Our answer to your own request reads "AEC Integrations moved the integration you asked about from (product) to (product)", or "AEC Integrations did not move the integration you asked about from (product) to (product)" with our reason,
 - on a Sync Service integration your company owns, a data flow we removed or corrected, and a correction we lifted,
 - changes AEC Integrations made to what your company holds, with our reason. That includes a corrected or locked field, a replaced logo, a removed seat, a subscription we ended, a listing we hid from the public site or put back ([If AEC Integrations hides your listing](/docs/vendors/requesting-changes-and-appeals#if-aec-integrations-hides-your-listing)), and one detail we hid while we check it, then put back or corrected ([If AEC Integrations hides one detail](/docs/vendors/requesting-changes-and-appeals#if-aec-integrations-hides-one-detail)). It also holds our answer when you ask us to take a subscription off a product early.
 
-The two conversation notices start once conversations open in the portal. Only the newest message notice for each conversation is listed. Both conversation notices link to the conversation's own page with **Read the conversation**. Both companies get the close notice, including the one whose action closed it. [Talk it over with the other company](/docs/vendors/confirming-integration-data#talk-it-over-with-the-other-company) covers conversations.
+The two discussion notices start once discussions open in the portal. Only the newest message notice for each discussion is listed. Both discussion notices link to the discussion's own page with **Read the discussion**. Both companies get the close notice, including the one whose action closed it. [Talk it over with the other company](/docs/vendors/confirming-integration-data#talk-it-over-with-the-other-company) covers discussions.
 
 The list is collapsed under **Recent notifications** with a count. When new notifications arrive while you have the portal open, the count says how many are new. Each note shows the state at the time it was recorded, so a later change may have overtaken it. There is no "mark as read".
 
@@ -90,13 +90,13 @@ The list is collapsed under **Recent notifications** with a count. When new noti
 | Your company's account is suspended | Every owner, and the billing email | When we suspend it, with the rule, the evidence and how long you have to respond |
 | The suspension is lifted | Every owner, and the billing email | When we lift it |
 | Your company's account is terminated | Every seat, and the billing email | When we terminate it, with a statement of the subscriptions ended and any refund |
-| Daily reminder | Each seat that has not turned it off | Once a day, when data flows need an answer, conversations have new messages, or change requests or data flow reports wait for your answer |
+| Daily reminder | Each seat that has not turned it off | Once a day, when data flows need an answer, discussions have new messages, or change requests or data flow reports wait for your answer |
 
-Everything else appears only in **Messages** or on the page it concerns. No message in a conversation is emailed on its own. When a Managed plan reaches its end date, the "Managed ended" email above goes out, and the portal shows a banner. See [Your dashboard](/docs/vendors/your-dashboard).
+Everything else appears only in **Messages** or on the page it concerns. No message in a discussion is emailed on its own. When a Managed plan reaches its end date, the "Managed ended" email above goes out, and the portal shows a banner. See [Your dashboard](/docs/vendors/your-dashboard).
 
 ## Turning off the daily reminder
 
-The daily reminder lists the integration records that need an answer from your company. It also counts your conversations with new messages, in one line such as "2 conversations have new messages". It never quotes a message. A conversation counts when it is open and has a message from the other company that arrived after you last opened the conversation. It also counts the change requests on integrations your company owns that are still waiting for your answer, in one line such as "2 change requests are waiting for your answer". If you deliver integrations as a Sync Service, it counts the data flow reports still waiting for your answer in a line of their own, such as "2 data flow reports are waiting for your answer". The email goes out on a day with any of this news.
+The daily reminder lists the integration records that need an answer from your company. It also counts your discussions with new messages, in one line such as "2 discussions have new messages". It never quotes a message. A discussion counts when it is open and has a message from the other company that arrived after you last opened the discussion. It also counts the change requests on integrations your company owns that are still waiting for your answer, in one line such as "2 change requests are waiting for your answer". If you deliver integrations as a Sync Service, it counts the data flow reports still waiting for your answer in a line of their own, such as "2 data flow reports are waiting for your answer". The email goes out on a day with any of this news.
 
 It is the only email you can turn off.
 

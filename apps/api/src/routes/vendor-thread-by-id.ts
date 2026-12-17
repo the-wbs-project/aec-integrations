@@ -68,6 +68,7 @@ import {
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { hasThreadAcknowledgment, threadParticipantWhere } from '../lib/claim-threads';
+import { threadUnreadWhere } from '../lib/thread-unread';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { isLiveIntegration } from '../lib/live-integration';
 import { logToPosthog } from '../posthog';
@@ -176,27 +177,34 @@ export function createGetVendorThreadByIdHandler(
 
 // ─── GET /api/vendor/threads ─────────────────────────────────────────────────
 
-function statusWhere(status: VendorThreadListStatus): SQL | undefined {
+function statusWhere(status: VendorThreadListStatus, unread: SQL): SQL | undefined {
   if (status === 'open') return isNull(claimThreads.closedAt);
   if (status === 'closed') return isNotNull(claimThreads.closedAt);
+  if (status === 'unread') return unread;
   return undefined;
 }
 
 /**
- * The company's Conversations list (AECI-1551, §15.11): every thread its company is
+ * The company's Discussions list (AECI-1551, §15.11): every thread its company is
  * stamped on, open and closed, newest activity first. No message text and no read
  * marker (rule 4). A seat is the whole gate, like every thread read (§15.3).
+ *
+ * AECI-1952: each row says whether it is `unread` for the caller's seat, and
+ * `status=unread` lists only those. One predicate (`lib/thread-unread.ts`) serves the
+ * column, the filter and the count in `GET /api/vendor/needs`.
  */
 export function createListVendorThreadsHandler(
   dbFor: DbFactory = getDb,
 ): (c: VendorContext) => Promise<Response> {
   return async (c) => {
     const vendorId = sessionVendorId(c);
+    const profileId = c.get('auth').userId;
     const query = VendorThreadListQuerySchema.parse(
       Object.fromEntries(new URL(c.req.url).searchParams),
     );
     const { db } = dbFor(c.env);
-    const where = and(threadParticipantWhere(vendorId), statusWhere(query.status));
+    const unread = threadUnreadWhere(vendorId, profileId);
+    const where = and(threadParticipantWhere(vendorId), statusWhere(query.status, unread));
 
     // Rule 5. SQLite's many-argument `max()` is NULL when any argument is, so each
     // optional time is coalesced to '' (every real timestamp sorts above it).
@@ -217,6 +225,7 @@ export function createListVendorThreadsHandler(
           dataObjectName: taxonomyDataObjects.name,
           messageCount: count(claimThreadMessages.id),
           lastActivityAt: lastActivity,
+          unread: sql<number>`CASE WHEN ${unread} THEN 1 ELSE 0 END`,
         })
         .from(claimThreads)
         .leftJoin(claims, eq(claims.id, claimThreads.claimId))
@@ -259,6 +268,7 @@ export function createListVendorThreadsHandler(
           closed_reason: (r.closedReason as ThreadClosedReason | null) ?? null,
           closed_cause: threadCloseCauseOf(r.anchorSnapshot),
           help_requested_at: r.helpRequestedAt,
+          unread: Number(r.unread) === 1,
         };
       }),
       page: query.page,

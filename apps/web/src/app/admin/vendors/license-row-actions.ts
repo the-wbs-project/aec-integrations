@@ -1,4 +1,3 @@
-import { DOCUMENT } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
@@ -36,6 +35,12 @@ import {
 import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
 import { VENDOR_ACTIONS_CLASS, VENDOR_FIELD_CLASS } from './vendor-console-classes';
 import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 
 /** Which edits a license offers. Mirrors the API's refusals, so no button leads to one. */
 export interface LicenseRowActionSet {
@@ -88,29 +93,36 @@ type Mode = 'extend' | 'reference' | 'revoke';
  *    the audit trail. The confirm copy says all of this before the operator presses.
  *
  * Ended licenses offer nothing (no un-end). Stripe licenses offer only Revoke: Stripe
- * owns their term and invoice. One form open at a time.
+ * owns their term and invoice.
  *
- * ── FOCUS (AECI-1994) ───────────────────────────────────────────────────────
- * Opening a form focuses its first field, and Cancel or Escape returns focus to the
- * button that opened it. Escape does nothing while the request runs (AECI-2124). A refusal focuses its message, because the confirm button was disabled
- * while the request ran and a disabled button drops focus. An extend or a reference
- * change returns focus to its button (AECI-2001), unless the operator moved focus out of
- * the cell while the request ran. A revoke leaves the row no action, so
- * the host moves focus to the Subscriptions heading, if it was lost.
+ * ── THE DIALOG (AECI-2549) ──────────────────────────────────────────────────
+ * The row keeps only its openers. Each opens the shared `AdminFormDialog`
+ * (`DESIGN.md` "The Detached-Form Rule"), which opens on its title and names the
+ * product. The dialog sits at this component's root, outside the openers' `@if`, so a
+ * revoke that leaves the row no action cannot destroy it. The row template is the vendor
+ * page's, and the table tracks rows by license id, so this component, and its dialog,
+ * outlive the billing refetch a write starts. Escape and Close do nothing while the
+ * request runs. A refusal keeps the dialog open and focuses its message, because the
+ * confirm button was disabled while the request ran. A success closes the dialog, then
+ * emits {@link changed} and {@link announce} once the page is visible again (AECI-2126).
+ * The CDK returns focus to the opener. A revoke's refetch removes it, so the host moves
+ * focus to the Subscriptions heading, if it was lost (AECI-2001).
  *
  * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
- * No heading and no live region, like `GrantLicensesControl`: `VendorDetail` owns
- * the page's `role="status"` region. Announcements leave through {@link announce};
+ * No heading and no live region on the page, like `GrantLicensesControl`: `VendorDetail`
+ * owns the page's `role="status"` region. Announcements leave through {@link announce};
  * the host refetches the billing and the audit trail on {@link changed}.
  */
 @Component({
   selector: 'aec-license-row-actions',
-  imports: [AecButton, AecFormSubmit],
+  imports: [AecButton, AecFormSubmit, AdminDialogBody, AdminFormDialog],
   templateUrl: './license-row-actions.html',
 })
 export class LicenseRowActions {
   private readonly api = inject(AdminLicensesApi);
   private readonly locale = inject(LOCALE_ID);
+  private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
 
   readonly row = input.required<BillingLicenseRow>();
   /** Prefix for the form controls' `id`/`for` pairs. Unique per row. */
@@ -142,6 +154,7 @@ export class LicenseRowActions {
   protected readonly openEnded = computed(() => this.license().ends_at === null);
   protected readonly productName = computed(() => this.license().assigned_product?.name ?? null);
 
+  /** The action the dialog shows. Kept until the dialog has closed. */
   protected readonly mode = signal<Mode | null>(null);
   protected readonly endsAt = signal('');
   protected readonly reference = signal('');
@@ -151,13 +164,35 @@ export class LicenseRowActions {
   protected readonly pending = signal(false);
   protected readonly failedMessage = signal('');
 
-  private readonly injector = inject(Injector);
-  private readonly document = inject(DOCUMENT);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly dialog = viewChild.required(AdminFormDialog);
   private readonly reasonInput = viewChild<ElementRef<HTMLTextAreaElement>>('reasonInput');
-  private readonly firstField = viewChild<ElementRef<HTMLElement>>('firstField');
-  private readonly triggers = viewChild<ElementRef<HTMLElement>>('triggers');
   private readonly failedAlert = viewChild<ElementRef<HTMLElement>>('failedAlert');
+  /** The committed write, handed to the host once the dialog has closed. */
+  private committed: UpdateLicenseResponse | null = null;
+
+  /** The dialog's title says what the action does. */
+  protected readonly dialogTitle = computed(() => {
+    switch (this.mode()) {
+      case 'extend':
+        return this.openEnded()
+          ? $localize`:@@admin.vendors.licenseActions.dialog.setEnd:Set an end date on this subscription`
+          : $localize`:@@admin.vendors.licenseActions.dialog.extend:Extend this subscription`;
+      case 'reference':
+        return $localize`:@@admin.vendors.licenseActions.dialog.reference:Change this subscription's reference`;
+      case 'revoke':
+        return $localize`:@@admin.vendors.licenseActions.dialog.revoke:Revoke this subscription`;
+      default:
+        return '';
+    }
+  });
+  /** The subscription's product, as its row heading reads. */
+  protected readonly dialogSubtitle = computed(
+    () => this.productName() ?? $localize`:@@admin.vendors.billing.licenses.unassigned:Unassigned`,
+  );
+  /** The row's source and reference, as its Source cell reads. */
+  protected readonly dialogDetail = computed(() =>
+    [this.row().sourceLabel, this.license().reference].filter(Boolean).join(' · '),
+  );
 
   /** The earliest day the date input should offer: the day after the current end. */
   protected readonly minEnd = computed(() => licenseMinEndDay(this.license()));
@@ -176,6 +211,12 @@ export class LicenseRowActions {
     );
   });
 
+  /** The opener's `id`, for the focus fallback once the dialog has closed. */
+  protected openerId(mode: Mode): string {
+    return `${this.idPrefix()}-license-open-${mode}`;
+  }
+
+  /** Runs in the opener's click, never an effect (NG0602). The dialog opens on its title. */
   protected open(mode: Mode): void {
     this.failedMessage.set('');
     this.reasonError.set(false);
@@ -183,41 +224,35 @@ export class LicenseRowActions {
     this.reference.set(this.license().reference ?? '');
     this.reason.set('');
     this.internalNote.set('');
+    this.committed = null;
     this.mode.set(mode);
-    // The button the operator pressed is gone: put focus on the form's first field.
-    afterNextRender(() => this.firstField()?.nativeElement.focus(), { injector: this.injector });
+    this.dialog().open();
   }
 
+  /** Cancel. The dialog ignores it while the request runs. */
   protected close(): void {
+    this.dialog().close();
+  }
+
+  /**
+   * The dialog has closed, so the page is visible again. A committed write reaches the
+   * host now: it refetches, and its region announces. The CDK has returned focus to the
+   * opener. When a refetch removes it, another opener on the row takes focus, else the
+   * host's heading does.
+   */
+  protected onDialogClosed(result: AdminFormDialogResult): void {
     const mode = this.mode();
+    const committed = this.committed;
+    this.committed = null;
     this.mode.set(null);
     this.failedMessage.set('');
-    // Back to the button that opened the form.
-    if (mode) this.focusTriggerAfterRender(mode, false);
-  }
-
-  /** `onlyIfHeld`: a request's answer arrives late, so the operator may have moved on.
-   *  Then focus moves only if it was lost to the page body or is still in this cell. */
-  private focusTriggerAfterRender(mode: Mode, onlyIfHeld: boolean): void {
-    afterNextRender(
-      () => {
-        if (onlyIfHeld) {
-          const active = this.document.activeElement;
-          const lost = !active || active === this.document.body;
-          if (!lost && !this.host.nativeElement.contains(active)) return;
-        }
-        this.triggers()
-          ?.nativeElement.querySelector<HTMLButtonElement>(`[data-mode="${mode}"]`)
-          ?.focus();
-      },
-      { injector: this.injector },
-    );
-  }
-
-  /** Escape is Cancel, except while the request runs: its answer needs the form. */
-  protected onEscape(event: Event): void {
-    event.stopPropagation();
-    if (!this.pending()) this.close();
+    this.reasonError.set(false);
+    if (committed) this.changed.emit(committed);
+    if (result.message) this.announce.emit(result.message);
+    if (mode) {
+      const order: Mode[] = [mode, 'extend', 'reference', 'revoke'];
+      this.refocus(order.map((m) => this.openerId(m)));
+    }
   }
 
   protected onEndInput(event: Event): void {
@@ -264,23 +299,16 @@ export class LicenseRowActions {
     this.pending.set(true);
     try {
       const result = await this.api.updateLicense(this.license().id, input);
-      const mode = this.mode();
-      this.mode.set(null);
-      // AECI-2001: an extend or a reference change leaves its button, so focus goes back
-      // to it, unless the operator moved elsewhere while the request ran. Registered
-      // before `changed`, so the host's heading fallback finds focus held. A revoke
-      // leaves the row no action: the host moves focus to the heading.
-      if (mode && mode !== 'revoke') this.focusTriggerAfterRender(mode, true);
-      this.changed.emit(result);
-      this.announce.emit(this.announcementFor(result));
+      this.committed = result;
+      this.pending.set(false);
+      this.dialog().finish(this.announcementFor(result));
     } catch (err) {
+      this.pending.set(false);
       this.failedMessage.set(licenseErrorMessage(err));
       // The confirm button was disabled while the request ran, which drops focus.
       afterNextRender(() => this.failedAlert()?.nativeElement.focus(), {
         injector: this.injector,
       });
-    } finally {
-      this.pending.set(false);
     }
   }
 

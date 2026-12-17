@@ -2047,6 +2047,42 @@ describe('sendClaimSubmittedNotification', () => {
     expect(String(body.html)).not.toContain('vendor-program');
   });
 
+  // AECI-2428: an offer-approved claim must never read as one waiting for review.
+  it('says loudly that a claim offer already approved the claim', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendClaimSubmittedNotification(
+      fakeContext({
+        SUPPORT_EMAIL: 'support@aecintegrations.com',
+        PUBLIC_SITE_URL: 'https://www.aecintegrations.com',
+      }),
+      { ...CLAIM, claimOffer: { label: 'BuildTech intro', outcome: 'approved' } },
+    );
+    const body = lastBody(fetchSpy);
+    expect(body.subject).toBe('[AECi] Vendor claim already approved (claim offer): Globex Inc');
+    const text = String(body.text);
+    expect(text).toContain('Claim already approved for Globex Inc');
+    expect(text).toContain('ALREADY APPROVED. A claim offer approved this claim on submit.');
+    expect(text).toContain('Status: Already approved by a claim offer');
+    expect(text).toContain('Claim offer: BuildTech intro');
+    expect(text).toContain('Linear issue: none. A claim a claim offer approved');
+    expect(text).toContain('View the approved claim');
+    expect(text).not.toContain('Review the claim');
+    expect(String(body.html)).toContain('<strong>ALREADY APPROVED.');
+  });
+
+  it('says a failed claim offer approval needs review', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendClaimSubmittedNotification(
+      fakeContext({ SUPPORT_EMAIL: 'support@aecintegrations.com' }),
+      { ...CLAIM, claimOffer: { label: null, outcome: 'approval_failed' } },
+    );
+    const body = lastBody(fetchSpy);
+    expect(body.subject).toBe('[AECi] New vendor claim: Globex Inc');
+    const text = String(body.text);
+    expect(text).toContain('NEEDS REVIEW. A claim offer should have approved this claim');
+    expect(text).toContain('Claim offer: no label');
+  });
+
   it('says the LinkedIn profile was not supplied rather than omitting the row', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
     await sendClaimSubmittedNotification(

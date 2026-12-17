@@ -40,12 +40,12 @@ import vendorTermsV1_1Md from '../../content/legal/versions/vendor-terms/v1.1.md
 import vendorTermsV1_2Md from '../../content/legal/versions/vendor-terms/v1.2.md';
 import vendorTermsV1_3Md from '../../content/legal/versions/vendor-terms/v1.3.md';
 import termsV1_0Md from '../../content/legal/versions/terms/v1.0.md';
-import listingAccuracyV1_2Md from '../../content/legal/versions/listing-accuracy/v1.2.md';
-import managedPlanAgreementV1_2Md from '../../content/legal/versions/managed-plan-agreement/v1.2.md';
-import privacyV1_2Md from '../../content/legal/versions/privacy/v1.2.md';
-import reviewGuidelinesV1_2Md from '../../content/legal/versions/review-guidelines/v1.2.md';
-import termsV1_2Md from '../../content/legal/versions/terms/v1.2.md';
-import vendorTermsV1_5Md from '../../content/legal/versions/vendor-terms/v1.5.md';
+import listingAccuracyV1_1Md from '../../content/legal/versions/listing-accuracy/v1.1.md';
+import managedPlanAgreementV1_1Md from '../../content/legal/versions/managed-plan-agreement/v1.1.md';
+import privacyV1_1Md from '../../content/legal/versions/privacy/v1.1.md';
+import reviewGuidelinesV1_1Md from '../../content/legal/versions/review-guidelines/v1.1.md';
+import termsV1_1Md from '../../content/legal/versions/terms/v1.1.md';
+import vendorTermsV1_4Md from '../../content/legal/versions/vendor-terms/v1.4.md';
 import {
   LEGAL_ARCHIVES,
   LEGAL_CURRENT_VERSIONS,
@@ -82,13 +82,13 @@ const ARCHIVE_SOURCES: Record<string, string> = {
   'versions/listing-accuracy/v1.0.md': listingAccuracyV1_0Md,
   'versions/vendor-terms/v1.3.md': vendorTermsV1_3Md,
   'versions/review-guidelines/v1.0.md': reviewGuidelinesV1_0Md,
-  // Upcoming: the first in-force versions (AECI-2479).
-  'versions/terms/v1.2.md': termsV1_2Md,
-  'versions/privacy/v1.2.md': privacyV1_2Md,
-  'versions/review-guidelines/v1.2.md': reviewGuidelinesV1_2Md,
-  'versions/listing-accuracy/v1.2.md': listingAccuracyV1_2Md,
-  'versions/vendor-terms/v1.5.md': vendorTermsV1_5Md,
-  'versions/managed-plan-agreement/v1.2.md': managedPlanAgreementV1_2Md,
+  // The last drafts, superseded by the first in-force versions (AECI-2479).
+  'versions/terms/v1.1.md': termsV1_1Md,
+  'versions/privacy/v1.1.md': privacyV1_1Md,
+  'versions/review-guidelines/v1.1.md': reviewGuidelinesV1_1Md,
+  'versions/listing-accuracy/v1.1.md': listingAccuracyV1_1Md,
+  'versions/vendor-terms/v1.4.md': vendorTermsV1_4Md,
+  'versions/managed-plan-agreement/v1.1.md': managedPlanAgreementV1_1Md,
 };
 
 const VERSIONS = buildLegalVersions({

@@ -2,7 +2,8 @@
  * AECI-1947 — `<aec-claim-decision>`, the claim decision shared by `/admin/claims`
  * and `/admin/claims/:id`. The queue and detail specs cover each page's PATCH and
  * what follows it; this one covers the piece itself: which controls show at which
- * status, the conflict block, the two forms, the outputs, `busy`, `error`, and focus.
+ * status, the conflict block, Grant's confirm, the outputs, `busy`, `error`, and focus.
+ * Since AECI-2549 Reject only asks the page for its dialog (`claim-reject-panel`).
  */
 import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -71,7 +72,7 @@ function makeClaim(over: Partial<AdminClaim> = {}): AdminClaim {
       [error]="error()"
       (formOpened)="opened = opened + 1"
       (approve)="approvals = approvals + 1"
-      (reject)="rejections.push($event)"
+      (rejectOpened)="rejectOpens = rejectOpens + 1"
     />`,
 })
 class Host {
@@ -80,7 +81,7 @@ class Host {
   readonly error = signal<string | null>(null);
   opened = 0;
   approvals = 0;
-  rejections: string[] = [];
+  rejectOpens = 0;
 }
 
 function settle(): Promise<void> {
@@ -168,31 +169,23 @@ describe('ClaimDecision', () => {
     expect(host.approvals).toBe(1);
   });
 
-  it('emits the trimmed reject reason, or an empty one', async () => {
+  it('Reject asks the page for its dialog and renders no form of its own', async () => {
     const { el, fixture, host } = await setup();
     button(el, 'Reject')!.click();
     await render(fixture);
-    const field = el.querySelector<HTMLTextAreaElement>(`#claim-reason-${ID}`)!;
-    expect(document.activeElement).toBe(field);
-    field.value = '  Not them.  ';
-    field.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    button(el, 'Confirm rejection')!.click();
-    field.value = '';
-    field.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    button(el, 'Confirm rejection')!.click();
-    expect(host.rejections).toEqual(['Not them.', '']);
+    expect(host.rejectOpens).toBe(1);
+    expect(el.querySelector('form')).toBeNull();
+    expect(el.querySelector('textarea')).toBeNull();
   });
 
-  it('closes on Escape and returns focus to the opener', async () => {
+  it("closes Grant's confirm on Escape and returns focus to Grant", async () => {
     const { el, fixture } = await setup();
-    button(el, 'Reject')!.click();
+    button(el, 'Grant vendor account')!.click();
     await render(fixture);
     el.querySelector('form')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await render(fixture);
     expect(el.querySelector('form')).toBeNull();
-    expect(document.activeElement?.id).toBe(`claim-${ID}-reject`);
+    expect(document.activeElement?.id).toBe(`claim-${ID}-grant`);
   });
 
   it('while busy: shows the busy label, and neither confirms nor cancels', async () => {

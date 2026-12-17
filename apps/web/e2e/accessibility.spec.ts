@@ -161,6 +161,67 @@ test.describe('redesign accessibility gate (AECI-1818)', () => {
 });
 
 // Skipped until AECI-1687 publishes the page.
+// AECI-1819: the three moderate findings of accessibility gate 2
+// (`docs/ACCESSIBILITY_AUDIT.md` §14.3, G1 to G3), guarded on the rendered page.
+test.describe('accessibility gate 2 (AECI-1819)', () => {
+  // G1, WCAG 2.4.11. Leaving an empty required field shows its error above the next
+  // field after Tab has already scrolled that field clear, so the banner card covered
+  // its bottom edge by up to 50px. Only stops inside the form are checked.
+  for (const vp of [
+    { width: 390, height: 844 },
+    { width: 320, height: 640 },
+  ]) {
+    test(`list-your-product: no form field is even partly under the consent banner at ${vp.width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(vp);
+      await page.goto('/vendor-program/list-your-product');
+      await expect(page.getByRole('region', { name: 'Analytics consent' })).toBeVisible();
+      await waitForHydrationSettle(page);
+
+      const covered: string[] = [];
+      for (let i = 0; i < 30; i++) {
+        await page.keyboard.press('Tab');
+        // Give the blurred field's error message time to render and the re-scroll to run.
+        await page.waitForTimeout(250);
+        const hit = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          const card = document.querySelector('[aria-label="Analytics consent"] .aec-popover');
+          if (!el || !card || !el.closest('[data-testid="claim-dialog-body"]')) return null;
+          const r = el.getBoundingClientRect();
+          const b = card.getBoundingClientRect();
+          return r.bottom > b.top + 1 && r.top < b.bottom
+            ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} bottom ${Math.round(r.bottom)} > ${Math.round(b.top)}`
+            : null;
+        });
+        if (hit) covered.push(hit);
+      }
+      expect(covered, 'form fields partly under the consent banner').toEqual([]);
+    });
+  }
+
+  // G2 and G3, WCAG 1.4.10 and 1.4.12. With the text-spacing override at 320px, the
+  // contact address and a long link address in the privacy policy pushed the page sideways.
+  const SPACING = `* { line-height: 1.5 !important; letter-spacing: 0.12em !important;
+    word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }`;
+  for (const path of ['/contact', '/legal/privacy']) {
+    test(`${path} does not scroll sideways at 320px with text spacing on`, async ({ page }) => {
+      await presetConsent(page);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto(path);
+      await waitForHydrationSettle(page);
+      await page.addStyleTag({ content: SPACING });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+        )
+        .toBeLessThanOrEqual(0);
+    });
+  }
+});
+
 test.describe.skip('/accessibility — AECI-1673', () => {
   test('GET /accessibility returns 200 with the static-page cache headers + route:index tag', async ({
     request,

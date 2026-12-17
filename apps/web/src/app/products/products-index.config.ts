@@ -32,5 +32,6 @@ export const PRODUCTS_INDEX_REQUEST: PaginatedIndexRequestConfig = {
   // `LISTING_CACHE_KEY_PARAMS` in `core/listing-cache-key-params.ts`. AECI-1662
   // adds the sidebar's "Connector type" list (`CONNECTOR_KIND_PARAM`). Every one is
   // part of the request line, so the SSR TransferState key carries it too.
-  passthroughParams: ['category_id', 'audience_id', 'phase_id', 'trade_id', 'connector_kind'],
+  // AECI-2572: the four dimensions ride as term slug lists, the API's same names.
+  passthroughParams: ['category', 'audience', 'phase', 'trade', 'connector_kind'],
 };

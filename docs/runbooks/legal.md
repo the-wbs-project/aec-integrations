@@ -1078,7 +1078,7 @@ gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.
 5. **Check one owner seat sees the acceptance screen,** and that a new claim records the in-force versions.
 6. **Turn card checkout on** (`STRIPE_CHECKOUT_ENABLED`). It stays off until the moment has passed, so every checkout stamps an in-force agreement.
 7. **Rebase and merge PR #1452 last** (AECI-1715, the capture switch). That PR and its issue say "Privacy Policy 1.1". The version in force is 1.2. The PR is not edited for this.
-8. **The same day, land the bump-day cleanup change** (legal `README.md` "Announcing a new version before it takes effect" step 5), with the in-force band entry in `notices.json` (step 7). The band cannot go in earlier: `notices.json` accepts an in-force entry only for a version that is current.
+8. **The same day, land the bump-day cleanup change** (legal `README.md` "Announcing a new version before it takes effect" step 5), with the in-force band entry in `notices.json` (step 7). The band cannot go in earlier: `notices.json` accepts an in-force entry only for a version that is current. On December 16, 2026 the band broke E2E, so the cleanup shipped without it and AECI-2571 adds it afterwards.
 
 ## The day the first versions take effect (AECI-1870)
 

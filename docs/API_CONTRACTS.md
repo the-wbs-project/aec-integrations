@@ -891,6 +891,8 @@ The **four** taxonomy dimensions (`category_id` / `audience_id` / `phase_id` / `
 
 **Slug filters (AECI-1508).** `category_slug` / `audience_slug` / `phase_slug` / `trade_slug` filter one dimension by a single term **slug** (`z.string().min(1).max(200)`, no list). They exist for the taxonomy browse grid's lock: the slug is in the page URL, so the SSR resolver fetches the grid in parallel with `GET /api/{kind}s/:slug` instead of waiting for the term's id. A slug is its own clause, so it ANDs with a `{kind}_id` list on the same dimension. An unknown slug returns an empty page (`total: 0`), never a 404. Sort, `textAsc` collation and the `id ASC` tiebreak are the same as for the id filters. The facet sidebar still locks by `{kind}_id`.
 
+**Slug-list filters (AECI-2572).** `category` / `audience` / `phase` / `trade` are the multi-select filters by **comma-separated term slug list**, parsed by `termSlugList` in `packages/shared/src/api/common.ts`: trimmed, empties dropped, at least one, each at most 200 characters. **OR within a dimension, AND across dimensions**, the same rows and order as the id list naming the same terms. Each is its own clause, so it ANDs with a `{kind}_id` list or a `{kind}_slug` lock on the same dimension. An unknown slug matches nothing and is not an error. An empty list is `400 VALIDATION_FAILED` at the param key. These are the names the page URL carries: the facet sidebar writes `?category=bim,mep` and the listing passes it through unchanged, so a shared link names its filters. `GET /api/products/facets` takes them too, disjunctively like the ids.
+
 ```typescript
 export const ProductsListQuerySchema = PageQuerySchema.extend({
   sort: ProductSortSchema,                         // default 'created'
@@ -903,6 +905,10 @@ export const ProductsListQuerySchema = PageQuerySchema.extend({
   audience_slug: termSlug.optional(),
   phase_slug: termSlug.optional(),
   trade_slug: termSlug.optional(),
+  category: termSlugList.optional(),             // AECI-2572 (sidebar, by slug)
+  audience: termSlugList.optional(),
+  phase: termSlugList.optional(),
+  trade: termSlugList.optional(),
   vendor_id: z.string().uuid().optional(),
   product_role: ProductRoleSchema.optional(),
   connector_kind: connectorKindList.optional(),    // AECI-1662 ("Connector type")
@@ -2627,7 +2633,7 @@ export const TurnstileVerdictPostSchema = z.object({
 
 The browser's report about one page load (AECI-1713, epic AECI-1711): `ran` (our page script ran) or `interacted` (a person then touched the page, or clicked or pressed the key that opened an in-app page, AECI-1987, or opened this page in a new tab from another of our tabs, AECI-1988). It sets `page_views.browser_evidence` on the row the page load wrote (`DATABASE_SCHEMA.md` §9.1). Anonymous. Reached through the SSR `/api/*` passthrough with no `withForwardedCfContext` rebuild, because the ray is the body's claim. A landing view reads its ray from the document's `Server-Timing: cfray` entry. An in-app view reads it from the same entry on its own `POST /api/page-views` response, which the gateway stamps on the non-GET branch too (`CACHE_STRATEGY.md` §4a.1). A `browser-spa` row outside the held regions is already written with `ran`, so an in-app view posts only `interacted`.
 
-**Switch:** `BROWSER_EVIDENCE_ENABLED` on the API Worker. Only `"true"` turns either writer on: the `ran` on a `browser-spa` insert and this endpoint's UPDATE. Any other value, or none, leaves both columns NULL on every row. Production holds it at `"false"` until Privacy Policy 1.1 is in force (the AECI-1712 entry in `apps/web/src/content/legal/README.md`, `LEGAL_COUNSEL_RECORD.md` Q37 and Q43). Off, a well-formed post gets the same `204`, writes nothing and counts `result:disabled`.
+**Switch:** `BROWSER_EVIDENCE_ENABLED` on the API Worker. Only `"true"` turns either writer on: the `ran` on a `browser-spa` insert and this endpoint's UPDATE. Any other value, or none, leaves both columns NULL on every row. Production held it at `"false"` until Privacy Policy 1.2 was in force (the AECI-1712 entry in `apps/web/src/content/legal/README.md`, `LEGAL_COUNSEL_RECORD.md` Q37 and Q43). AECI-1715 turned it on after that, so every tier is `"true"`. Off, a well-formed post gets the same `204`, writes nothing and counts `result:disabled`.
 
 **Guard:** `rateLimit('token', { by: 'ip', tag: 'page-views' })` (`docs/waf-rate-limits.md` §6.1 and §6.2). The `page-views` sub-budget is shared with the Turnstile verdict and kept off the `token` counter that seat-invite accept and unsubscribe spend. A 429 costs one report, never a page view.
 
@@ -11980,9 +11986,9 @@ export const VendorThreadByIdSchema = VendorThreadSchema.extend({
   can_write: z.boolean(), // AECI-1551: the claim write routes would accept a post here
 });
 export const GetVendorThreadByIdResponseSchema = z.object({ thread: VendorThreadByIdSchema });
-// AECI-1551: GET /api/vendor/threads?page=&perPage=&status=all|open|closed
+// AECI-1551: GET /api/vendor/threads?page=&perPage=&status=all|open|closed|unread (unread: AECI-1952)
 export const VendorThreadListQuerySchema = PageQuerySchema.extend({
-  status: z.enum(['all', 'open', 'closed']).default('all'),
+  status: z.enum(['all', 'open', 'closed', 'unread']).default('all'),
 });
 export const VendorThreadListItemSchema = z.object({
   id: z.string().uuid(),
@@ -11994,6 +12000,7 @@ export const VendorThreadListItemSchema = z.object({
   closed_at: z.string().nullable(),
   closed_reason: ThreadClosedReasonSchema.nullable(),
   help_requested_at: z.string().nullable(),
+  unread: z.boolean().default(false),                 // AECI-1952: this seat's unread rule (thread-unread.ts)
 });
 export const ListVendorThreadsResponseSchema = paginatedResponseSchema(VendorThreadListItemSchema);
 ```
@@ -12002,8 +12009,33 @@ export const ListVendorThreadsResponseSchema = paginatedResponseSchema(VendorThr
 - **Access is the stamped pair (ruled 2026-10-29, §15.3).** A thread is read by a seat of either company stamped on it (`vendor_a_id`, `vendor_b_id`), even after that company stopped owning its product. A write also needs a current endpoint of the claim, so a stamped company that sold its product gets the `404` on every write. The filter is `threadParticipantWhere` / `isThreadParticipant` in `apps/api/src/lib/claim-threads.ts`. `help_requested_at` is visible to both companies.
 - **`GET`** is not gated on §15.2, so a row that stopped being attestable still shows its thread. **`counterparty` is the real recipient (AECI-1545, §15.6).** With a thread, it is whichever of the two stamped companies is not the caller's, even after a product changed hands. Before the first message, it is the vendor the first post would stamp, from `threadParties`, the function the post uses. On a co-owned endpoint that is the first vendor on the other side who is not the caller. It is `null` only when no thread exists and the row fails §15.2. The portal names this company in the heading, the warning (AECI-1616) and the composer label, never the page's endpoint list. It upserts the caller's `claim_thread_reads` marker. That is a derived write, exempt from audit (ADR 0022, 2026-10-29). A failed marker logs a warning and never fails the read. Not cached, no `Cache-Tag`.
 - **`GET /api/vendor/integrations/:id/threads` (AECI-1546)** is the integration page's one thread read, in place of one claim `GET` per row. `resolveAttestationSlots` runs first: a caller with no endpoint on the integration and an id that names no `integrations` row get the same `404`, `details.resource = 'integration'`. It lists only threads on the integration's claims whose stamped pair includes the caller (`threadParticipantWhere`). A co-owner that is not on a thread sees no entry for it. `counterparty` is the vendor a first post on any of the integration's rows would stamp, from `threadParties`. It is `null` when the rows fail §15.2. **It carries no message text and writes no read marker.** A marker is written only by the claim `GET`, which the portal calls when the seat opens a row's thread. No audit row, not cached, no `Cache-Tag`.
+
+### `GET /api/vendor/needs` (AECI-1952)
+
+The counts behind the Overview's "What needs you" and the portal's tab counts (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.26). Handler `apps/api/src/routes/vendor-needs.ts`. `requireVendor()`, any seat, no capability, no `rateLimit()` (a read). One `Promise.all` wave. `Cache-Control: private, no-store`. Writes nothing, no audit row.
+
+```ts
+// packages/shared/src/api/vendor-needs.ts
+export const VendorNeedsProductCountSchema = z.object({
+  product: z.object({ id: z.string().uuid(), slug: z.string(), name: z.string() }),
+  count: z.number().int().positive(),
+});
+export const VendorNeedsResponseSchema = z.object({
+  unread_threads: z.number().int().nonnegative(),     // 0 while THREADS_ENABLED is off
+  reports_to_answer: z.number().int().nonnegative(),  // open owner-routed pair contests owned by the vendor
+  removals_to_object: z.number().int().nonnegative(), // vetoes in force on the vendor's pairs, no open objection
+  seat_claims: z.number().int().nonnegative(),        // owner seats only, else 0
+  license_grants: z.number().int().nonnegative(),     // owner seats only, else 0; pending and not expired
+  proposals: z.number().int().nonnegative(),          // owner seats only, else 0
+  replies_not_published: z.array(VendorNeedsProductCountSchema), // rejected replies per owned product, textAsc(name), id
+});
+```
+
+- Each count reuses the predicate of the list it links to (`threadUnreadWhere`, `vetoesOwnedByWhere`, `routedClaimsOf`, `openProposalsFor`, `vendorReviewsWhere`), so a count and its list cannot disagree.
+- The owner bit is re-read from the seat's `profiles` row on every call, so a demoted owner stops seeing owner-only counts on the next read.
+- Outside the `GET /api/vendor/updates` cursor. The portal refetches it on any moved scope and on visibility regain (`STAGE_2_REALTIME_SPEC.md` §2.3).
 - **`GET /api/vendor/threads/:threadId` (AECI-1548, ruled 2026-10-30).** A vendor keeps read access to a thread whose row was deleted. This read finds the thread by its own id, so it works after a `claim_removed` close nulled `claim_id`. Handler in `apps/api/src/routes/vendor-thread-by-id.ts`. One query, filtered by `threadParticipantWhere`, decides access: a thread of two other companies and a missing id get the same `404`, `details.resource = 'claim_thread'`. There is no endpoint check, because the caller may no longer own either product. `is_own` goes through the same `isOwnMessage` test as the claim `GET`. `data_object` is the live claim's data object, else the one in `anchor_snapshot`, the admin read's key. It upserts the caller's `claim_thread_reads` marker, best effort, as the claim `GET` does. There is no write by thread id. **`can_write` (AECI-1551)** is true when the claim write routes would accept a post by this caller: the thread is open, its claim exists, `requireAttestableRow` passes (the endpoint check, then §15.2), and the integration is live. A refusal of any check is `false`, never an error, so the read still answers. The portal page `/vendor/:vendorSlug/threads/:threadId` renders it, the thread's one permanent page. Both thread notifications link there. When `can_write` is true the page writes through the claim routes with `claim_id`. Not cached.
-- **`GET /api/vendor/threads` (AECI-1551).** The company's Conversations list. Same handler file. It lists every thread whose stamped pair includes the caller (`threadParticipantWhere`), open and closed, its claim deleted or not. `status=open|closed` filters on `closed_at`. Any other value is `400 VALIDATION_FAILED`. Paging is `page` / `perPage` (`PageQuerySchema`, default 24, max 100), as on `GET /api/vendor/history`. Order is `last_activity_at DESC, id ASC`. `last_activity_at` is the newest of the thread's `created_at`, its newest message's `created_at`, `help_requested_at` and `closed_at`. Timestamps and ids order `BINARY` (§3.2). `data_object` is named as on the by-id read. **It carries no message text and writes no read marker.** No audit row, no rate limit, not cached.
+- **`GET /api/vendor/threads` (AECI-1551).** The company's Discussions list (named Conversations until AECI-1952). Same handler file. It lists every thread whose stamped pair includes the caller (`threadParticipantWhere`), open and closed, its claim deleted or not. `status=open|closed` filters on `closed_at`. `status=unread` (AECI-1952) keeps the threads `unread` is true on. Any other value is `400 VALIDATION_FAILED`. **`unread` (AECI-1952)** is per seat, from `threadUnreadWhere` (`apps/api/src/lib/thread-unread.ts`), the §15.8 digest rule: open, claim not null, and a non-deleted message from the other company newer than the seat's `claim_thread_reads.read_at`, or any such message with no marker. The schema defaults it to `false` so a portal ahead of its API reads every row as read. Paging is `page` / `perPage` (`PageQuerySchema`, default 24, max 100), as on `GET /api/vendor/history`. Order is `last_activity_at DESC, id ASC`. `last_activity_at` is the newest of the thread's `created_at`, its newest message's `created_at`, `help_requested_at` and `closed_at`. Timestamps and ids order `BINARY` (§3.2). `data_object` is named as on the by-id read. **It carries no message text and writes no read marker.** No audit row, no rate limit, not cached.
 - **The first-use acknowledgment (AECI-1616, §15.17).** The post body takes an optional `acknowledgment_version`, `THREAD_ACK_TEXT_VERSION` (today `"1"`); any other value is `400 VALIDATION_FAILED`. The server looks up `claim_thread_acknowledgments` for the caller's company, the integration and the recipient. A row counts only when its `text_version` is at or after `THREAD_ACK_MATERIAL_SINCE` (AECI-1641). With no counting row and no version, it answers `409 THREAD_ACK_REQUIRED`, after the thread-state check. With the version, a new row and one `thread.acknowledged` audit row (`{ vendorId, integrationId, otherVendorId, textVersion }`, plus `supersedesVersion` when an older row exists) land in the post's batch. An older row stays. With a counting row, the version is ignored. Two seats racing an acknowledgment meet `claim_thread_acknowledgments_key`, and the post's second attempt posts without a new row. The claim `GET` and the by-id `GET` answer `acknowledged: boolean` for the caller's company and the counterparty, `false` when there is none.
 - **`POST …/messages`** creates the thread in the same batch as its first message and stamps `vendor_a_id` and `vendor_b_id`. The caller fills its own side. The other side is a vendor of the other endpoint that is not the caller. Two racing first posts meet the `claim_threads_claim_key` unique index. The loser re-reads and posts into the winner's thread.
 - **`DELETE …/messages/:messageId`** soft-deletes. A message not on this claim's thread is `404`, `details.resource = 'claim_thread_message'`. Then `403 MESSAGE_NOT_AUTHOR` for anyone but the author. The author test needs the profile AND the company stamped on the message (`author_vendor_id`), so a person re-seated at another company cannot delete their old company's messages, and `is_own` reads false for them (AECI-1545). Then `409 THREAD_CLOSED`. Deleting an already deleted message is a no-op `200` with no audit row. The body leaves every vendor read and stays in `claim_thread_messages` for AECi.

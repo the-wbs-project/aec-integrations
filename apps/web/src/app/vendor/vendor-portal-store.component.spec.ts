@@ -21,7 +21,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { VendorMeResponse } from '@aeci/shared';
+import { NO_VENDOR_NEEDS, type VendorMeResponse } from '@aeci/shared';
 
 import { VendorApi } from './vendor-api';
 import {
@@ -50,6 +50,7 @@ let api: {
   getContests: ReturnType<typeof vi.fn>;
   getBilling: ReturnType<typeof vi.fn>;
   getAcceptances: ReturnType<typeof vi.fn>;
+  getNeeds: ReturnType<typeof vi.fn>;
 };
 
 function makeStore(): VendorPortalStore {
@@ -78,6 +79,7 @@ beforeEach(() => {
     getContests: vi.fn().mockResolvedValue(VENDOR_CONTESTS_FIXTURE),
     getBilling: vi.fn().mockResolvedValue(VENDOR_BILLING_FIXTURE),
     getAcceptances: vi.fn().mockResolvedValue({ acceptances: VENDOR_ACCEPTANCES_FIXTURE }),
+    getNeeds: vi.fn().mockResolvedValue({ ...NO_VENDOR_NEEDS, unread_threads: 2 }),
   };
 });
 afterEach(() => vi.restoreAllMocks());
@@ -513,5 +515,75 @@ describe('VendorPortalStore — optimistic mutation', () => {
 
     expect(store.integrations()).toEqual([]);
     expect(api.getIntegrations).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('VendorPortalStore — the needs counts (AECI-1952)', () => {
+  it('reads nothing until a surface asks, then reads once', async () => {
+    const store = makeStore();
+    store.seed(VENDOR_ME_FIXTURE);
+
+    await store.refreshNeeds();
+    expect(api.getNeeds).not.toHaveBeenCalled();
+
+    await Promise.all([store.ensureNeeds(), store.ensureNeeds()]);
+    await store.ensureNeeds();
+    expect(api.getNeeds).toHaveBeenCalledTimes(1);
+    expect(store.needs()?.unread_threads).toBe(2);
+  });
+
+  it('defaults a field an older API leaves out', async () => {
+    api.getNeeds.mockResolvedValue({ unread_threads: 1 });
+    const store = makeStore();
+    await store.ensureNeeds();
+
+    expect(store.needs()).toEqual({ ...NO_VENDOR_NEEDS, unread_threads: 1 });
+  });
+
+  it('refetches on any moved scope, and on none when nothing moved', async () => {
+    const store = makeStore();
+    store.seed(VENDOR_ME_FIXTURE);
+    await store.ensureNeeds();
+
+    await store.revalidate([]);
+    expect(api.getNeeds).toHaveBeenCalledTimes(1);
+
+    api.getNeeds.mockResolvedValue({ ...NO_VENDOR_NEEDS, unread_threads: 5 });
+    await store.revalidate(['threads']);
+    await flush();
+    expect(api.getNeeds).toHaveBeenCalledTimes(2);
+    expect(store.needs()?.unread_threads).toBe(5);
+  });
+
+  it('chains a refresh asked for while a read is in flight', async () => {
+    const store = makeStore();
+    await store.ensureNeeds();
+    let release!: () => void;
+    api.getNeeds.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ...NO_VENDOR_NEEDS, unread_threads: 9 });
+        }),
+    );
+    api.getNeeds.mockResolvedValue({ ...NO_VENDOR_NEEDS, unread_threads: 0 });
+
+    const first = store.refreshNeeds();
+    // A write lands now: its refresh must not be answered by the read already out.
+    const second = store.refreshNeeds();
+    release();
+    await Promise.all([first, second]);
+
+    expect(api.getNeeds).toHaveBeenCalledTimes(3);
+    expect(store.needs()?.unread_threads).toBe(0);
+  });
+
+  it('keeps the last good counts when a refetch fails', async () => {
+    const store = makeStore();
+    await store.ensureNeeds();
+    api.getNeeds.mockRejectedValue(new Error('offline'));
+
+    await store.refreshNeeds();
+    expect(store.needsStatus()).toBe('failed');
+    expect(store.needs()?.unread_threads).toBe(2);
   });
 });

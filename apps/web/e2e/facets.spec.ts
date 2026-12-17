@@ -25,7 +25,7 @@ import { untilHydrated } from './hydration';
 //   - AC3 — facet toggle semantics. SUPERSEDED by AECI-223: the dimensions are
 //     now MULTI-select, so a sibling click APPENDS (both stay selected) rather
 //     than replacing, and re-clicking a term removes just that one. The ids are
-//     emitted as one sorted CSV `{kind}_id` param (cache-stable).
+//     emitted as one sorted CSV `{kind}` slug param (cache-stable, AECI-2572).
 //   - AC4 — "Clear filters" is absent on an unfiltered load, and Clear restores
 //     the unfiltered total.
 //   - AC5 — a browse page's locked dimension rides the API requests, never the
@@ -43,7 +43,8 @@ import { untilHydrated } from './hydration';
 // number, the rail unmounts), so post-click DOM checks use only retrying
 // assertions; element snapshots (counts, text) are taken before clicks.
 
-const FACET_PARAM = /[?&](category_id|audience_id|trade_id|phase_id)=/;
+// AECI-2572: the sidebar writes term slugs under `{kind}`, not UUIDs under `{kind}_id`.
+const FACET_PARAM = /[?&](category|audience|trade|phase)=/;
 // Infinite-scroll listings (#328) set `[resetsPage]="false"` on the /products
 // and browse sidebars: a filter change no longer writes a `page` param (the list
 // appends client-side; `?page=N` is only the load-more deep-link). These tests
@@ -56,9 +57,10 @@ const FOOTER_TOTAL = /Showing \d+ of \d+/;
 const footerTotal = (n: number | string) => new RegExp(`Showing \\d+ of ${n}\\b`);
 const FACET_CHECKBOX = 'aec-facet-sidebar aec-search-refinement-list input[type="checkbox"]';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CROSS_PARAMS = ['audience_id', 'trade_id', 'phase_id'] as const;
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const CROSS_PARAMS = ['audience', 'trade', 'phase'] as const;
 
-type FacetParam = 'category_id' | 'audience_id' | 'trade_id' | 'phase_id';
+type FacetParam = 'category' | 'audience' | 'trade' | 'phase';
 
 /**
  * `<legend>` text → URL/API param. The first fieldset is the first *non-empty*
@@ -66,18 +68,18 @@ type FacetParam = 'category_id' | 'audience_id' | 'trade_id' | 'phase_id';
  * dimension under test is derived from its legend, never assumed.
  */
 const LEGEND_PARAM: Record<string, FacetParam> = {
-  Categories: 'category_id',
-  Audiences: 'audience_id',
-  Trades: 'trade_id',
-  Phases: 'phase_id',
+  Categories: 'category',
+  Audiences: 'audience',
+  Trades: 'trade',
+  Phases: 'phase',
 };
 
 /** Facet param → its own dimension's key in the `/api/products/facets` body. */
 const PARAM_RESPONSE_KEY: Record<FacetParam, 'categories' | 'audiences' | 'trades' | 'phases'> = {
-  category_id: 'categories',
-  audience_id: 'audiences',
-  trade_id: 'trades',
-  phase_id: 'phases',
+  category: 'categories',
+  audience: 'audiences',
+  trade: 'trades',
+  phase: 'phases',
 };
 
 type Term = { id: string; slug: string; name: string; product_count: number };
@@ -252,10 +254,10 @@ test.describe('/products — facet sidebar interaction (AECI-143 / AECI-145 / AE
       // AC2 (disjunctive rescope): the clicked term's own count is computed
       // WITHOUT its own filter (still N), while every other dimension's counts
       // scope to the N filtered products.
-      const termId = new URL(gridResp.url()).searchParams.get(param)!;
+      const termSlug = new URL(gridResp.url()).searchParams.get(param)!;
       const facetsBody = (await (await page.request.get(facetsResp.url())).json()) as FacetsBody;
       const ownKey = PARAM_RESPONSE_KEY[param];
-      const clicked = facetsBody[ownKey].find((t) => t.id === termId);
+      const clicked = facetsBody[ownKey].find((t) => t.slug === termSlug);
       expect(clicked?.product_count, 'own-dimension count must ignore its own filter').toBe(n);
       for (const [key, terms] of Object.entries(facetsBody)) {
         if (key === ownKey) continue;
@@ -310,13 +312,13 @@ test.describe('/products — facet sidebar interaction (AECI-143 / AECI-145 / AE
   test('distinct facet URLs are independently cacheable with an identical Cache-Tag', async ({
     request,
   }) => {
-    // Synthetic, well-formed UUIDs — no seeding needed: the index page returns
+    // Synthetic slugs — no seeding needed: the index page returns
     // 200 (empty result set) and the Cache-Tag is derived from the PATH, not the
     // query, so the assertion is deterministic regardless of DB contents.
     const urls = [
       '/products',
-      '/products?category_id=00000000-0000-4000-8000-0000000000a1',
-      '/products?category_id=00000000-0000-4000-8000-0000000000b2',
+      '/products?category=no-such-term-a',
+      '/products?category=no-such-term-b',
     ];
 
     const tags: string[] = [];
@@ -362,7 +364,8 @@ test.describe('/products — facet sidebar interaction (AECI-143 / AECI-145 / AE
     await checkboxes.first().click();
     expect((await facetsWait).status()).toBe(200);
     const v1 = qp(page).get(param)!;
-    expect(v1, 'facet param must be the term UUID').toMatch(UUID_RE);
+    expect(v1, 'facet param must be the term slug, not a UUID (AECI-2572)').toMatch(SLUG_RE);
+    expect(v1).not.toMatch(UUID_RE);
     // Infinite scroll (#328): a refine never adds a `page` param.
     expect(qp(page).get('page')).toBeNull();
     await expect(checkboxes.first()).toBeChecked(); // render barrier: rail is back
@@ -433,7 +436,7 @@ test.describe('/categories/:slug — locked-kind facet sidebar (AECI-143 / AECI-
     await firstFacet.click();
     // A non-locked dimension is refined; the page stays on the browse route.
     await expect(page).toHaveURL(/\/categories\/project-management\?/);
-    await expect(page).toHaveURL(/[?&](audience_id|phase_id)=/);
+    await expect(page).toHaveURL(/[?&](audience|trade|phase)=/);
     // Infinite scroll (#328): the refine must not reintroduce a `page` param.
     await expect(page).not.toHaveURL(PAGE_PARAM);
   });
@@ -490,7 +493,8 @@ test.describe('/categories/:slug — locked-kind facet sidebar (AECI-143 / AECI-
     }
 
     // The lock NEVER reaches the URL — only the cross-filter does.
-    await expect(page).toHaveURL(/[?&](audience_id|phase_id)=/);
+    await expect(page).toHaveURL(/[?&](audience|trade|phase)=/);
+    expect(qp(page).get('category'), 'the locked dimension must stay out of the URL').toBeNull();
     expect(qp(page).get('category_id'), 'the locked dimension must stay out of the URL').toBeNull();
   });
 
@@ -501,10 +505,10 @@ test.describe('/categories/:slug — locked-kind facet sidebar (AECI-143 / AECI-
     test.skip(term === null, 'no category terms seeded in this environment');
 
     // The browse route needs a REAL slug (unknown slugs are hard 404s), but the
-    // filter value only has to parse — synthetic well-formed UUID.
+    // filter value only has to parse — a synthetic slug.
     const urls = [
       `/categories/${term!.slug}`,
-      `/categories/${term!.slug}?audience_id=00000000-0000-4000-8000-0000000000c3&page=1`,
+      `/categories/${term!.slug}?audience=no-such-audience&page=1`,
     ];
 
     const tags: string[] = [];

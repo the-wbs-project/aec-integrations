@@ -9,7 +9,9 @@
  *     moves as invoice amounts are typed, with the cost never above the refund;
  *  4. a 409 on the refund re-reads the state and says to check the numbers;
  *  5. history shows the statement and each refund's status, and offers Retry only when a
- *     refund is unsettled.
+ *     refund is unsettled;
+ *  6. "Add a cost entry" and an entry's Void open in the console's form dialog
+ *     (AECI-2549), which renders into the CDK overlay on `document.body`.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
@@ -118,6 +120,30 @@ class TestHost {
 }
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve));
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+const squash = (node: Element | null) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+/** The void dialog renders into the CDK overlay on `document.body` (AECI-2549). */
+const voidDialog = () => document.querySelector<HTMLElement>('[data-testid="cost-void-dialog"]');
+const addDialog = () => document.querySelector<HTMLElement>('[data-testid="cost-add-dialog"]');
+const addButton = (text: string) =>
+  [...addDialog()!.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === text,
+  ) as HTMLButtonElement;
+const dialogButton = (text: string) =>
+  [...voidDialog()!.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === text,
+  ) as HTMLButtonElement;
+const typeIn = (root: Element, id: string, value: string) => {
+  const field = root.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[id="${id}"]`)!;
+  field.value = value;
+  field.dispatchEvent(new Event('input'));
+};
+const escapeKey = (target: Element) =>
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+  );
 
 type ApiStub = Record<keyof AdminVendorSuspensionApi, ReturnType<typeof vi.fn>>;
 
@@ -172,7 +198,10 @@ async function setup(state: VendorSuspensionStateResponse, overrides: Partial<Ap
 }
 
 describe('VendorSuspensionSection', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
 
   describe('no open suspension', () => {
     it('offers Suspend, and the form says what it does and who reads what', async () => {
@@ -387,16 +416,23 @@ describe('VendorSuspensionSection', () => {
       expect(second).toContain('Logged twice');
     });
 
-    it('adds staff time as minutes and a third-party cost as cents', async () => {
-      const { el, api, button, type, refresh } = await setup(withEntries([]));
-      button('Add a cost entry')!.click();
+    it('adds staff time as minutes and a third-party cost as cents, in a dialog (AECI-2549)', async () => {
+      const { el, api, host, button, refresh } = await setup(withEntries([]));
+      const opener = button('Add a cost entry')!;
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+      opener.focus();
+      opener.click();
       await refresh();
-      type('host-cost-date', '2026-11-02');
-      type('host-cost-description', 'Reviewed the page');
-      type('host-cost-quantity', '30');
+      const d = addDialog()!;
+      expect(squash(d.querySelector('h2'))).toBe('Add a cost entry');
+      expect(document.activeElement).toBe(d.querySelector('h2'));
+      expect(el.querySelector('[id="host-cost-description"]')).toBeNull();
+      typeIn(d, 'host-cost-date', '2026-11-02');
+      typeIn(d, 'host-cost-description', 'Reviewed the page');
+      typeIn(d, 'host-cost-quantity', '30');
       await refresh();
-      expect(el.textContent).toContain('Counts for $75.00.');
-      button('Log this cost')!.click();
+      expect(d.textContent).toContain('Counts for $75.00.');
+      addButton('Log this cost').click();
       await refresh();
       expect(api.addCostEntry).toHaveBeenCalledWith(VENDOR_ID, {
         kind: 'staff',
@@ -404,15 +440,21 @@ describe('VendorSuspensionSection', () => {
         description: 'Reviewed the page',
         minutes: 30,
       });
+      expect(host.announced()).toBe('');
+      await closeDelay();
+      await refresh();
+      expect(addDialog()).toBeNull();
+      expect(host.announced()).toBe('Cost entry logged.');
+      expect(document.activeElement).toBe(button('Add a cost entry'));
 
       button('Add a cost entry')!.click();
       await refresh();
-      el.querySelector<HTMLInputElement>('#host-cost-kind-third_party')!.click();
+      addDialog()!.querySelector<HTMLInputElement>('#host-cost-kind-third_party')!.click();
       await refresh();
-      type('host-cost-date', '2026-11-02');
-      type('host-cost-description', 'Counsel');
-      type('host-cost-quantity', '1,200.50');
-      button('Log this cost')!.click();
+      typeIn(addDialog()!, 'host-cost-date', '2026-11-02');
+      typeIn(addDialog()!, 'host-cost-description', 'Counsel');
+      typeIn(addDialog()!, 'host-cost-quantity', '1,200.50');
+      addButton('Log this cost').click();
       await refresh();
       expect(api.addCostEntry).toHaveBeenLastCalledWith(VENDOR_ID, {
         kind: 'third_party',
@@ -423,33 +465,75 @@ describe('VendorSuspensionSection', () => {
     });
 
     it('refuses a future date and a bad amount before it calls the API', async () => {
-      const { el, api, button, type, refresh } = await setup(withEntries([]));
+      const { api, button, refresh } = await setup(withEntries([]));
       button('Add a cost entry')!.click();
       await refresh();
-      type('host-cost-date', '2999-01-01');
-      type('host-cost-description', 'x');
-      type('host-cost-quantity', '1.5');
+      const d = addDialog()!;
+      typeIn(d, 'host-cost-date', '2999-01-01');
+      typeIn(d, 'host-cost-description', 'x');
+      typeIn(d, 'host-cost-quantity', '1.5');
       await refresh();
-      button('Log this cost')!.click();
+      addButton('Log this cost').click();
       await refresh();
       expect(api.addCostEntry).not.toHaveBeenCalled();
-      expect(el.textContent).toContain('Enter a date no later than today (UTC).');
-      expect(el.textContent).toContain('Enter a whole number of minutes');
+      expect(d.textContent).toContain('Enter a date no later than today (UTC).');
+      expect(d.textContent).toContain('Enter a whole number of minutes');
+      // The first bad field takes focus, inside the dialog.
+      expect(document.activeElement).toBe(d.querySelector('[id="host-cost-date"]'));
     });
 
-    it('voids with a required reason', async () => {
-      const { el, api, button, type, refresh } = await setup(withEntries([ENTRY]));
-      button('Void')!.click();
+    it('voids with a required reason, in a dialog that announces once closed (AECI-2549)', async () => {
+      const { el, api, host, button, refresh } = await setup(withEntries([ENTRY]));
+      const opener = button('Void')!;
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+      opener.focus();
+      opener.click();
       await refresh();
-      button('Void this entry')!.click();
+      const d = voidDialog()!;
+      expect(squash(d.querySelector('h2'))).toBe('Void this entry');
+      expect(document.activeElement).toBe(d.querySelector('h2'));
+      expect(d.textContent).toContain('Reviewed the false listing');
+      // No form under the row.
+      expect(el.querySelector('[id="host-void-reason-e1"]')).toBeNull();
+
+      dialogButton('Void this entry').click();
       await refresh();
       expect(api.voidCostEntry).not.toHaveBeenCalled();
-      expect(el.textContent).toContain('Write a reason before voiding the entry.');
+      expect(d.textContent).toContain('Write a reason before voiding the entry.');
 
-      type('host-void-reason-e1', 'Logged twice');
-      button('Void this entry')!.click();
+      typeIn(d, 'host-void-reason-e1', 'Logged twice');
+      dialogButton('Void this entry').click();
       await refresh();
       expect(api.voidCostEntry).toHaveBeenCalledWith(VENDOR_ID, 'e1', 'Logged twice');
+      expect(host.announced()).toBe('');
+      await closeDelay();
+      await refresh();
+      expect(voidDialog()).toBeNull();
+      expect(host.announced()).toBe('Cost entry voided. It no longer counts.');
+    });
+
+    it('a void cannot be dismissed while it runs, and a refusal stays in the dialog', async () => {
+      let reject!: (e: unknown) => void;
+      const { api, button, refresh } = await setup(withEntries([ENTRY]), {
+        voidCostEntry: vi.fn(() => new Promise((_, r) => (reject = r))),
+      });
+      button('Void')!.click();
+      await refresh();
+      const d = voidDialog()!;
+      typeIn(d, 'host-void-reason-e1', 'Logged twice');
+      dialogButton('Void this entry').click();
+      await refresh();
+      expect(api.voidCostEntry).toHaveBeenCalled();
+      expect(d.getAttribute('aria-busy')).toBe('true');
+      escapeKey(d.querySelector('textarea')!);
+      await closeDelay();
+      await refresh();
+      expect(voidDialog()).not.toBeNull();
+      reject(new HttpErrorResponse({ status: 500 }));
+      await refresh();
+      await closeDelay();
+      expect(voidDialog()).not.toBeNull();
+      expect(document.activeElement?.getAttribute('role')).toBe('alert');
     });
   });
 
@@ -724,7 +808,10 @@ describe('the suspension model', () => {
 });
 
 describe('VendorSuspensionSection on the console recipe (AECI-2124)', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
   const escape = (target: Element) =>
     target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   const active = () => document.activeElement as HTMLElement | null;
@@ -821,7 +908,10 @@ describe('VendorSuspensionSection on the console recipe (AECI-2124)', () => {
 });
 
 describe('the suspension parts on the console recipe (AECI-2124 review)', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
   const escape = (target: Element) =>
     target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   const active = () => document.activeElement as HTMLElement | null;
@@ -882,21 +972,59 @@ describe('the suspension parts on the console recipe (AECI-2124 review)', () => 
       'CAPTION',
     );
     expect(button('Add a cost entry')!.className).toContain('aec-btn-secondary');
+    button('Add a cost entry')!.focus();
     button('Add a cost entry')!.click();
     await refresh();
-    expect(active()).toBe(el.querySelector('[id="host-cost-kind-staff"]'));
-    expect(button('Log this cost')!.className).toContain('bg-(--accent-primary)');
-    escape(el.querySelector('[id="host-cost-description"]')!);
+    expect(active()).toBe(addDialog()!.querySelector('h2'));
+    expect(addButton('Log this cost').className).toContain('bg-(--accent-primary)');
+    escape(addDialog()!.querySelector('[id="host-cost-description"]')!);
+    await closeDelay();
     await refresh();
-    expect(el.querySelector('[id="host-cost-description"]')).toBeNull();
+    expect(addDialog()).toBeNull();
     expect(active()).toBe(button('Add a cost entry'));
 
+    button('Void')!.focus();
     button('Void')!.click();
     await refresh();
-    expect(active()).toBe(el.querySelector('[id="host-void-reason-e1"]'));
-    escape(el.querySelector('[id="host-void-reason-e1"]')!);
+    const d = voidDialog()!;
+    expect(active()).toBe(d.querySelector('h2'));
+    escape(d.querySelector('[id="host-void-reason-e1"]')!);
+    await closeDelay();
     await refresh();
-    expect(el.querySelector('[id="host-void-reason-e1"]')).toBeNull();
+    expect(voidDialog()).toBeNull();
     expect(active()).toBe(button('Void'));
+  });
+
+  it('after a void, its button is gone, so focus falls back to "Add a cost entry" (AECI-2549)', async () => {
+    let voided = false;
+    const state = (): VendorSuspensionStateResponse =>
+      stateOf(
+        suspension({
+          cost_log: [
+            voided
+              ? { ...ENTRY, voided_at: '2026-11-03T00:00:00.000Z', void_reason: 'Logged twice' }
+              : ENTRY,
+          ],
+        }),
+      );
+    const { button, refresh } = await setup(state(), {
+      getState: vi.fn(async () => state()),
+      voidCostEntry: vi.fn(async () => {
+        voided = true;
+        return { suspension: suspension() };
+      }),
+    });
+    button('Void')!.focus();
+    button('Void')!.click();
+    await refresh();
+    typeIn(voidDialog()!, 'host-void-reason-e1', 'Logged twice');
+    dialogButton('Void this entry').click();
+    await refresh();
+    await closeDelay();
+    await refresh();
+    await refresh();
+    expect(voidDialog()).toBeNull();
+    expect(button('Void')).toBeUndefined();
+    expect(active()).toBe(button('Add a cost entry'));
   });
 });

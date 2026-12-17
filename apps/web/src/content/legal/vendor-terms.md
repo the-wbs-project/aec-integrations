@@ -1,14 +1,12 @@
 ---
 title: Vendor Terms
-version: 1.4
-effective_date:
+version: 1.5
+effective_date: December 16, 2026
 last_updated: December 11, 2026
 counsel_approved_by: not approved; final attorney read waived by Chris Walton and Bill (ruling 95)
 counsel_approved_on: not approved; waived December 9, 2026
 linear_issue: AECI-1359
 ---
-
-> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.
 
 These vendor terms apply when you claim a company on AEC Integrations (the "service") and when you use the vendor portal for it. The service is operated by The WBS Project, Inc., a Delaware corporation with its notice address at 315 SE Saint Lucie Blvd, Stuart, FL 34996, USA ("we", "us"). These terms sit under our [Terms of Service](/legal/terms). Everything in the Terms of Service still applies to you. Where these terms say more about vendors, these terms apply. The [Managed Plan Agreement](/legal/managed-plan-agreement) covers buying and using Managed subscriptions.
 
@@ -25,6 +23,8 @@ The claim form has a required box that reads: "I have read and accept the Vendor
 When you claim, you do not have a seat yet. So we record your acceptance against you as the claimant: your name, your title, the company's legal name, your email address and your claim request. We also record the time, the version of these terms and of the two policies, and your IP address and browser. Once we approve the claim, the same acceptance is recorded against your seat.
 
 We keep the acceptance record for as long as the company has a vendor account, and after that for as long as we need it as evidence. Your name, your title, the company's legal name, your email address, the time and the version are kept even if you later ask us to delete your account. The IP address and browser are deleted 90 days after acceptance. Owner seats can see their company's acceptance records, without the IP address and browser.
+
+This version replaces every earlier draft of these terms. Those drafts were never in force. It applies to your company's listing and to the content you submitted before it took effect, as it does to anything you submit later. If your company has not accepted this version, the portal shows only the screen where an owner seat accepts it. Your listing stays claimed while you wait, and no deadline ends your claim.
 
 ## Who may claim
 
@@ -144,7 +144,8 @@ Written notices to us go to The WBS Project, Inc., 315 SE Saint Lucie Blvd, Stua
 
 ## Change history
 
-- **Version 1.4** (this version): draft, not yet in force.
+- **Version 1.5** (this version): effective December 16, 2026.
+- [Version 1.4](/legal/vendor-terms/v1.4): draft, never in force. Superseded December 16, 2026.
 - [Version 1.3](/legal/vendor-terms/v1.3): draft, never in force. Superseded December 1, 2026.
 - [Version 1.2](/legal/vendor-terms/v1.2): draft, never in force. Superseded November 12, 2026.
 - [Version 1.1](/legal/vendor-terms/v1.1): draft, never in force. Superseded November 7, 2026.

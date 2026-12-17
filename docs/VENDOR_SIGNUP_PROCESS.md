@@ -88,9 +88,9 @@ Ruled 2026-10-28 (Chris, the E9 plan check):
   binds the version in force at its period start, held back on a monthly charge for a version that
   needs an acceptance nobody gave (decision 9, AECI-1690). So every agreement bump appends the old
   version to `LEGAL_AGREEMENT_KNOWN_VERSIONS`.
-- **R2, production gating.** The per-env var `STRIPE_CHECKOUT_ENABLED` is `"false"` on production
-  until the switch-on, and on demo while demo mirrors production (2026-10-31). It is `"true"` on
-  local and staging. When it is off, or `STRIPE_SECRET_KEY` is unset, the
+- **R2, production gating.** The per-env var `STRIPE_CHECKOUT_ENABLED` was `"false"` on production
+  until the switch-on on December 17, 2026, after the Managed Plan Agreement took effect. It is
+  `"true"` on local, staging, demo and production. When it is off, or `STRIPE_SECRET_KEY` is unset, the
   checkout, add and portal routes answer `503 STRIPE_UNAVAILABLE` and the Billing tab hides the
   panel. The webhook does not read the flag. Stripe secrets are recommended, never required, on
   every tier.

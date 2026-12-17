@@ -3,7 +3,7 @@
  *
  * A factory rather than a constant because the request is scoped to the page's
  * term: the page locks its own dimension (`{kind}_slug=<slug>`) and drops that
- * dimension's `{kind}_id` from the cross-filter passthroughs. Both callers build it
+ * dimension's `{kind}` slug list from the cross-filter passthroughs. Both callers build it
  * from here so the SSR prefetch and the client request are the same string:
  *
  *   - `taxonomy-browse.resolver.ts` calls it with the route's slug, BEFORE the term
@@ -29,13 +29,7 @@ import type { PaginatedIndexRequestConfig } from '../shared/paginated-index/pagi
  * `connector_kind` (AECI-1662) is the sidebar's "Connector type" group, which a
  * browse page shows too, because it renders the same `aec-facet-sidebar`.
  */
-const CROSS_FILTERS = [
-  'category_id',
-  'audience_id',
-  'phase_id',
-  'trade_id',
-  'connector_kind',
-] as const;
+const CROSS_FILTERS = ['category', 'audience', 'phase', 'trade', 'connector_kind'] as const;
 
 export function taxonomyBrowseIndexRequest(
   kind: () => TaxonomyKind,
@@ -56,6 +50,6 @@ export function taxonomyBrowseIndexRequest(
     // component builds its controller once per route activation. Do not make this
     // a getter — the object is spread at the call site, which would freeze it at
     // spread time anyway and read `kind()` before the term resolves.
-    passthroughParams: CROSS_FILTERS.filter((param) => param !== `${kind()}_id`),
+    passthroughParams: CROSS_FILTERS.filter((param) => param !== kind()),
   };
 }

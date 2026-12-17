@@ -127,9 +127,9 @@ describe('LegalPage', () => {
     expect(link?.classList).toContain('hover:text-(--accent-primary-hover)');
   });
 
-  it('hides the effective-date chip while the draft frontmatter leaves it blank', () => {
+  it('shows the effective-date chip on the in-force version (AECI-2479)', () => {
     const { host } = render('terms');
-    expect(host.textContent).not.toContain('Effective');
+    expect(host.textContent).toContain('Effective December 16, 2026');
     // Last-updated is always present.
     expect(host.textContent).toContain('Last updated');
   });
@@ -141,9 +141,8 @@ describe('LegalPage', () => {
     // marked produced block structure the global .aec-prose styles target.
     expect(article!.querySelector('h2')).not.toBeNull();
     expect(article!.querySelector('ul')).not.toBeNull();
-    expect(article!.querySelector('blockquote')?.textContent).toContain(
-      'This document is a draft and is not yet in force.',
-    );
+    // In force since December 16, 2026 (AECI-2479): no draft notice.
+    expect(article!.textContent).not.toContain('This document is a draft and is not yet in force.');
     // The sanitizer keeps anchor hrefs, so internal cross-links survive.
     expect(article!.querySelector('a[href="/legal/review-guidelines"]')).not.toBeNull();
   });
@@ -366,14 +365,14 @@ describe('LegalPage', () => {
   describe.each(['vendor-terms', 'managed-plan-agreement'] as const)(
     '%s (AECI-1359/1360)',
     (slug) => {
-      it('renders as an unapproved draft: one h1, version 1.0, last updated, no effective date', () => {
+      it('renders in force: one h1, its version, last updated, the effective date, no draft notice', () => {
         const { host } = render(slug);
         expect(host.querySelectorAll('h1')).toHaveLength(1);
-        expect(host.textContent).toContain('Version 1.0');
+        expect(host.textContent).toContain(`Version ${LEGAL_CURRENT_VERSIONS[slug]}`);
         expect(host.textContent).toContain('Last updated');
-        expect(host.textContent).not.toContain('Effective');
+        expect(host.textContent).toContain('Effective December 16, 2026');
         const article = host.querySelector('article.aec-prose')!;
-        expect(article.querySelector('blockquote')?.textContent).toContain(
+        expect(article.textContent).not.toContain(
           'This document is a draft and is not yet in force.',
         );
       });
@@ -693,9 +692,20 @@ describe('LegalPage', () => {
       expect(host.querySelector('article.aec-prose')?.textContent).toContain('New text.');
     });
 
+    // A current text that is a draft (a blank `effective_date`), as before AECI-2479.
+    const draftLookup: LegalDocLookup = {
+      ...lookup,
+      current: (slug) => {
+        const doc = getLegalDoc(slug);
+        return doc && slug === 'vendor-terms'
+          ? { ...doc, frontmatter: { ...doc.frontmatter, effectiveDate: '' } }
+          : doc;
+      },
+    };
+
     // AECI-2234: the current text is a draft, so no current version applies.
     it('a first version over a draft says it is the first and links no current version', () => {
-      const { host } = render('vendor-terms', '9.0', lookup);
+      const { host } = render('vendor-terms', '9.0', draftLookup);
       const opener = host.querySelector('[data-testid="legal-upcoming"]');
       expect(opener?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
         'This version takes effect on March 31, 2027. It is the first version of the Vendor Terms to take effect.',
@@ -1034,10 +1044,10 @@ describe('LegalPage', () => {
     });
 
     it('currentLegalVersion reads the frontmatter', () => {
-      expect(currentLegalVersion('terms')).toBe('1.1');
-      expect(currentLegalVersion('vendor-terms')).toBe('1.4');
-      expect(currentLegalVersion('review-guidelines')).toBe('1.1');
-      expect(currentLegalVersion('managed-plan-agreement')).toBe('1.1');
+      expect(currentLegalVersion('terms')).toBe('1.2');
+      expect(currentLegalVersion('vendor-terms')).toBe('1.5');
+      expect(currentLegalVersion('review-guidelines')).toBe('1.2');
+      expect(currentLegalVersion('managed-plan-agreement')).toBe('1.2');
     });
   });
 });

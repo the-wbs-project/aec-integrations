@@ -35,6 +35,7 @@ import {
 import { formatTermDate } from '../../shared/term-date/format-term-date';
 import { readVendorApiError } from '../vendor-api-error';
 import { VendorApi } from '../vendor-api';
+import { VendorPortalStore } from '../vendor-portal-store';
 import { BILLING_LINK_CLASS } from './vendor-billing-styles';
 
 /** Which decision the inline confirmation is for. */
@@ -416,6 +417,8 @@ export function proposalDecisionIsStale(err: unknown): boolean {
 })
 export class VendorProposalCard {
   private readonly api = inject(VendorApi);
+  /** AECI-1952: a decision takes the proposal off "What needs you" and the tab count. */
+  private readonly store = inject(VendorPortalStore, { optional: true });
   private readonly locale = inject(LOCALE_ID);
   private readonly injector = inject(Injector);
 
@@ -509,10 +512,12 @@ export class VendorProposalCard {
         const result = await this.api.acceptProposal(id);
         this.busy.set(false);
         this.accepted.emit(result);
+        void this.store?.refreshNeeds();
       } else {
         await this.api.declineProposal(id);
         this.busy.set(false);
         this.declined.emit(id);
+        void this.store?.refreshNeeds();
       }
     } catch (err) {
       this.busy.set(false);

@@ -1589,7 +1589,7 @@ seat) is history. See the as-built note at the end of §7.3.
   copy. The send's dedupe key is `attestation-digest:{vendorId}:{profileId}:{YYYY-MM-DD}` (UTC),
   so a queue retry cannot send a second digest to a seat the same day.
 - **Unread threads (AECI-1537, §15.8).** The digest also carries one line per seat, "{N}
-  conversations have new messages". It counts the open threads on the seat's company that still have their claim (AECI-1542) and hold a
+  discussions have new messages" (worded "conversations" until AECI-1952). It counts the open threads on the seat's company that still have their claim (AECI-1542) and hold a
   non-deleted message from the other company newer than the seat's `claim_thread_reads.read_at`, or
   any such message when the seat has no marker. Closed threads do not count: they take no reply,
   and a closed thread is reached from its own close notice (§15.8, AECI-1548). The line alone is enough to
@@ -3790,7 +3790,7 @@ regenerated from it in the same PR.
 | Entry | Channel | To | Rule |
 |---|---|---|---|
 | `portal-thread-message` | portal | Every seat of the other company | One row per message, written in the post's batch, like `portal-contest-submitted`. It links the thread's page by id (AECI-1551). The Messages list shows only the newest row per thread, so a busy thread cannot push other notices past the 50-row cap. The ledger keeps every row |
-| `attestation-digest` (extended) | email + portal | Every seat with an unread thread | One line, "{N} conversations have new messages", in the existing once-per-seat-per-day digest (§7.1). Same `envRule`, same `nudge-mute` opt-out |
+| `attestation-digest` (extended) | email + portal | Every seat with an unread thread | One line, "{N} discussions have new messages", in the existing once-per-seat-per-day digest (§7.1). Same `envRule`, same `nudge-mute` opt-out |
 | `thread-help-requested` | email | The support inbox | One per thread, on the ask |
 | `portal-thread-closed` | portal | Every seat of both companies | One row per company per close, written in the close's batch, for every close reason. It links the thread's page by id (AECI-1548) |
 

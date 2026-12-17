@@ -104,7 +104,7 @@ import {
   SITEMAP_FRAGMENT_HEADERS,
 } from '@aeci/shared';
 import { isHeldRegionCountry } from '@aeci/shared/api/held-region';
-import type { IntegrationDetailResponse, PageViewPayload } from '@aeci/shared';
+import type { IntegrationDetailResponse, PageViewPayload, TaxonomyResponse } from '@aeci/shared';
 import { isPublicSite } from '@aeci/shared/deploy-env';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 import { Hono } from 'hono';
@@ -117,6 +117,7 @@ import {
   isAdminPath,
   isAudiencesPath,
   isCategoriesPath,
+  isListingPath,
   isNeverCacheablePath,
   isPairPagePath,
   isPhasesPath,
@@ -130,6 +131,11 @@ import { LEGAL_NOTICES, nextLegalNoticeBoundaryMs } from './app/legal/legal-noti
 import type { WebEnv } from './env';
 import { logToPosthog, submitCount, submitDistribution } from './server-posthog';
 import { createServerApiClient, isServerApiError } from './server-api-client';
+import {
+  NO_TERMS,
+  hasLegacyFilterParams,
+  legacyFilterLocation,
+} from './server/legacy-filter-redirect';
 import {
   cacheTagInputsForPath,
   composeCacheTags,
@@ -729,7 +735,7 @@ export function buildCacheControl(ttl: CacheTtl): string {
  * query-independent pages share one entry, keeps only the content-affecting
  * params declared per route in `ROUTE_CACHE_PATTERNS`, and canonicalizes order —
  * `URLSearchParams.sort()` on names (`?sort=name&page=2` == `?page=2&sort=name`)
- * plus a value sort on multi-select facet CSVs (`category_id=a,b` == `b,a`). A
+ * plus a value sort on multi-select facet CSVs (`category=a,b` == `b,a`). A
  * path with no matching pattern (or no cache-key params) yields the bare
  * `pathname` — the safe "strip everything" default. The pathname (incl. any
  * locale prefix) is preserved verbatim; locale variance is segmented by URL
@@ -2206,6 +2212,43 @@ export function createApp(options: {
     });
   };
   app.get('/integrations/:id', pairRedirect);
+
+  // AECI-2572 — an old directory filter link (`/products?category_id=<uuid>`) 301s to
+  // the slug form (`?category=bim`). The sidebar has written slugs since AECI-2572;
+  // the id params are still cache-key params so this redirect is edge-cached per
+  // id set. One `/api/taxonomy` read maps every id. The 301 carries the `taxonomy`
+  // tag, so a purge of the term vocabulary also clears a redirect whose target
+  // names a slug that has since changed.
+  //
+  // A failed read answers an uncached 302 to the same URL without the id params,
+  // never the SSR page: that page would render unfiltered and be edge-cached
+  // under the old link's key until it expired, even after the API recovered.
+  app.get('*', async (c, next) => {
+    const url = new URL(c.req.url);
+    const { path } = stripLocalePrefix(url.pathname);
+    if (!isListingPath(path) || !hasLegacyFilterParams(url.searchParams)) return next();
+    let terms: TaxonomyResponse;
+    try {
+      terms = await createServerApiClient(c.env).request<TaxonomyResponse>('/api/taxonomy');
+    } catch (err) {
+      console.warn('legacy filter redirect: taxonomy read failed', err);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: `${url.origin}${legacyFilterLocation(url, NO_TERMS)}`,
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    }
+    return new Response(null, {
+      status: 301,
+      headers: {
+        Location: `${url.origin}${legacyFilterLocation(url, terms)}`,
+        'Cache-Control': buildCacheControl({ edge: 86_400, browser: 3_600 }),
+        'Cache-Tag': 'taxonomy',
+      },
+    });
+  });
 
   // Everything else: cache-aware SSR pipeline.
   app.all('*', async (c) => {

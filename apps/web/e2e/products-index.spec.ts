@@ -66,7 +66,7 @@ test.describe('/products — product index (AECI-58)', () => {
 
     // Facets stay stripped: their controls emit no `href`, so those URLs are not
     // crawlable and must not become canonical targets.
-    const faceted = await request.get('/products?category_id=00000000-0000-4000-8000-000000030001');
+    const faceted = await request.get('/products?category=no-such-term');
     expect(faceted.status()).toBe(200);
     const facetedOrigin = new URL(faceted.url()).origin;
     const facetedHtml = await faceted.text();

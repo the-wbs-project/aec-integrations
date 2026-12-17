@@ -29,8 +29,6 @@ const PAGES = [
     heading: 'Terms of Service',
     footerLink: 'Terms',
     bodyMarker: 'How listings are sourced',
-    // Ruling 95 (AECI-2461): no attorney sign-off, so the notice claims no legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/privacy',
@@ -45,9 +43,6 @@ const PAGES = [
     heading: 'Review Guidelines',
     footerLink: 'Review guidelines',
     bodyMarker: 'Moderation process',
-    // Ruling 78 (AECI-2330): the final attorney read is waived for these guidelines too, so
-    // their notice also says only that the document is a draft and not yet in force.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/listing-accuracy',
@@ -55,9 +50,6 @@ const PAGES = [
     heading: 'Listing Accuracy Policy',
     footerLink: 'Listing accuracy',
     bodyMarker: 'Requesting a correction',
-    // Ruling 73 (AECI-2315): the final attorney read is waived for this policy only, so
-    // its notice says it is a draft and claims no pending or completed legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/vendor-terms',
@@ -65,8 +57,6 @@ const PAGES = [
     heading: 'Vendor Terms',
     footerLink: 'Vendor terms',
     bodyMarker: 'Who may claim',
-    // Ruling 95 (AECI-2461): no attorney sign-off, so the notice claims no legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/managed-plan-agreement',
@@ -74,8 +64,6 @@ const PAGES = [
     heading: 'Managed Plan Agreement',
     footerLink: 'Managed plan agreement',
     bodyMarker: 'Renewal notice',
-    // Ruling 95 (AECI-2461): no attorney sign-off, so the notice claims no legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
 ] as const;
 
@@ -110,10 +98,9 @@ for (const pageDef of PAGES) {
       // The page title (h1) and a section marker both appear in the raw SSR HTML.
       expect(html).toContain(pageDef.heading);
       expect(html).toContain(pageDef.bodyMarker);
-      // The pre-launch draft notice ships visibly until the first effective date. The
-      // Privacy Policy has none (ruling 95, AECI-2461): Google's OAuth brand review read
-      // "not yet in force" as no policy. No page claims a legal review.
-      if ('draftNotice' in pageDef) expect(html.toLowerCase()).toContain(pageDef.draftNotice);
+      // Since December 16, 2026 every current version is in force (AECI-2479), so no page
+      // carries the draft notice. No page claims a legal review (ruling 95, AECI-2461).
+      expect(html.toLowerCase()).not.toContain('not yet in force');
       expect(html.toLowerCase()).not.toContain('legal review');
     });
 

@@ -469,6 +469,7 @@ import {
   createSeatInvitePreviewHandler,
 } from './routes/seat-invites';
 import { createVendorUpdatesHandler } from './routes/vendor-updates';
+import { createVendorNeedsHandler } from './routes/vendor-needs';
 import {
   createListVendorHistoryHandler,
   createVendorHistoryCsvHandler,
@@ -2236,6 +2237,10 @@ authVendor.get(
 authVendor.get('/api/vendor/data-objects', requireVendor(), createListDataObjectsHandler());
 // AECI-627. No path overlap with anything above, so ordering is free.
 authVendor.get('/api/vendor/updates', requireVendor(), createVendorUpdatesHandler());
+// AECI-1952: one count per kind of pending work no other portal read carries, for the
+// Overview's list and the tab counts. A seat is the gate. Owner-only kinds are 0 for a
+// member. A read: no limiter.
+authVendor.get('/api/vendor/needs', requireVendor(), createVendorNeedsHandler());
 // AECI-1194: the vendor's change history. A SEAT IS THE WHOLE GATE: no
 // `requireCapability` (reads are never gated, PAID_TIERS §4.3), no `rateLimit`
 // (reads are never rate-limited), and no audit row.

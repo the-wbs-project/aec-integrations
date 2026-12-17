@@ -109,8 +109,8 @@ failed deliveries.
 Each tier talks to its own Stripe account, so both Stripe secrets are suffixed per tier.
 The API Worker reads them as `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Both are
 **recommended, warn-and-skip, on every tier, production included**, by the 2026-10-28
-ruling. Production is gated by the committed var `STRIPE_CHECKOUT_ENABLED="false"`
-instead, until the epic's switch-on. `apps/api/src/stripe-secrets-ci.spec.ts` keeps the
+ruling. A tier is gated by the committed var `STRIPE_CHECKOUT_ENABLED` instead. Production
+turned it on December 17, 2026, after the Managed Plan Agreement took effect. `apps/api/src/stripe-secrets-ci.spec.ts` keeps the
 three workflows and the four wrangler var blocks in step.
 
 | Tier | Stripe account | GH secrets | `STRIPE_CHECKOUT_ENABLED` |
@@ -285,10 +285,11 @@ value writes nothing and reports the check *Skipped*. It is a plain var: no secr
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
 | **Demo** | `"true"` |
-| **Production** | `"false"` |
+| **Production** | `"true"` |
 
-Production stays `"false"` until Privacy Policy 1.1 is in force. Flip it in the same change as
-the web var. `apps/api/src/wrangler-browser-evidence.spec.ts` pins the four API blocks, and fails
+Production was `"false"` until Privacy Policy 1.2 was in force. AECI-1715 turned it on after 1.2
+took effect on 2026-12-16, deployed at `fcaab679` on 2026-12-17, 05:56 UTC. Change it only in the
+same change as the web var. `apps/api/src/wrangler-browser-evidence.spec.ts` pins the four API blocks, and fails
 any block where the web Worker declares the var with a different value.
 
 ### Ownership receiver per tier (AECI-1418, AECI-1427)
@@ -2029,12 +2030,13 @@ too ("Browser report check per tier" above). Flip both in the same change.
 | **Local** | `"true"`, the top-level `vars` block |
 | **Staging** | `"true"`, `env.staging.vars` |
 | **Demo** | `"true"`, `env.demo.vars` |
-| **Production** | `"false"`, `env.production.vars` |
+| **Production** | `"true"`, `env.production.vars` |
 
-**Production stays `"false"` until Privacy Policy 1.1 is in force.** The 1.1 sentence that describes
-the report (AECI-1712) is a promise only from its effective date. AECI-1715 flips the var in the same
-PR that changes the pin. `apps/web/src/browser-evidence-enabled.spec.ts` pins all four values, so a
-flip without that PR fails CI.
+**Production turned on only after Privacy Policy 1.2 was in force.** The sentence that describes
+the report (AECI-1712) is a promise only from its effective date, 2026-12-16. AECI-1715
+flipped the var in the same PR that changed the pin, deployed at `fcaab679` on 2026-12-17, 05:56 UTC.
+`apps/web/src/browser-evidence-enabled.spec.ts` pins all four values, so a flip without a matching
+spec change fails CI.
 
 The flag is per tier, not per visitor. A visitor with DNT or GPC, or one the gateway stamps with
 `Server-Timing: geo;desc="eu"`, sends nothing on any tier. The script is stored with the cached page,
