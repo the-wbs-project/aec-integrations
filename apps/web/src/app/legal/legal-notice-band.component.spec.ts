@@ -243,6 +243,8 @@ describe('LegalNoticeBand', () => {
       expect(region?.textContent).toContain(
         'Our legal documents are now in force from January 15, 2027.',
       );
+      // AECI-2571: the space between the lead and the link survives whitespace removal.
+      expect(region?.textContent?.replace(/\s+/g, ' ')).toContain('2027. Read them');
       const link = el.querySelector('a');
       expect(link?.textContent?.trim()).toBe('Read them');
       expect(link?.getAttribute('href')).toBe('/legal');

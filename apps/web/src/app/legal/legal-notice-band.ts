@@ -99,12 +99,16 @@ function writeDismissed(ids: readonly string[]): void {
         >
           <p class="min-w-0 text-t-14 leading-6 text-(--text-primary)">
             @if (notice.kind === 'in-force') {
+              <!-- AECI-2571: the date and the link each stay on one line, so the
+                   band keeps its line count when the web font replaces the
+                   fallback (320px went from 3 to 4 lines). &ngsp; keeps the space
+                   that whitespace removal would drop before the link. -->
               <span class="font-semibold" i18n="@@legal.notice.inForceLead"
-                >Our legal documents are now in force from {{ notice.effectiveDateLabel }}.</span
-              >
-              <a
+                >Our legal documents are now in force from
+                <span class="whitespace-nowrap">{{ notice.effectiveDateLabel }}.</span></span
+              >&ngsp;<a
                 [routerLink]="href(notice)"
-                class="text-(--accent-primary) underline underline-offset-2
+                class="whitespace-nowrap text-(--accent-primary) underline underline-offset-2
                   hover:text-(--accent-primary-hover)"
                 i18n="@@legal.notice.readThem"
                 >Read them</a
