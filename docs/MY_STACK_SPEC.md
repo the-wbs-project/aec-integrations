@@ -35,8 +35,9 @@ in or out:
   Worker writes `window.__AECI_MY_STACK__` into the page only when the switch is on. The browser
   still treats an API `404` as off, for the moment a deploy leaves the two Workers apart.
 
-It is `"true"` on local dev and staging and `"false"` on demo and production until the step A text is
-live on that tier (`docs/environments.md` "My stack per tier"). Turning it on changes both
+It is `"true"` on local dev, staging and demo, and `"false"` on production until the step A text is
+live there and Chris has tested the feature. Demo went on 2026-12-16 by Chris's ruling (AECI-2464),
+the day its step A text took effect (`docs/environments.md` "My stack per tier"). Turning it on changes both
 `wrangler.jsonc` files in one PR. `apps/web/src/my-stack-enabled.spec.ts` fails when they differ.
 Steps C and D add their own gates when they are built.
 
