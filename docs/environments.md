@@ -288,7 +288,7 @@ value writes nothing and reports the check *Skipped*. It is a plain var: no secr
 | **Production** | `"true"` |
 
 Production was `"false"` until Privacy Policy 1.2 was in force. AECI-1715 turned it on after 1.2
-took effect on 2026-12-16, deployed at `PENDING-DEPLOY-SHA`. Change it only in the
+took effect on 2026-12-16, deployed at `fcaab679` on 2026-12-17, 05:56 UTC. Change it only in the
 same change as the web var. `apps/api/src/wrangler-browser-evidence.spec.ts` pins the four API blocks, and fails
 any block where the web Worker declares the var with a different value.
 
@@ -2034,7 +2034,7 @@ too ("Browser report check per tier" above). Flip both in the same change.
 
 **Production turned on only after Privacy Policy 1.2 was in force.** The sentence that describes
 the report (AECI-1712) is a promise only from its effective date, 2026-12-16. AECI-1715
-flipped the var in the same PR that changed the pin, deployed at `PENDING-DEPLOY-SHA`.
+flipped the var in the same PR that changed the pin, deployed at `fcaab679` on 2026-12-17, 05:56 UTC.
 `apps/web/src/browser-evidence-enabled.spec.ts` pins all four values, so a flip without a matching
 spec change fails CI.
 
