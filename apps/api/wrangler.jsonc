@@ -116,7 +116,7 @@
   //                 under this one name. Recommended + warn-and-skip on EVERY tier,
   //                 production included: absent → `stripeCheckoutAvailable` is false
   //                 and the buy, add and portal routes answer 503, which is the same
-  //                 state STRIPE_CHECKOUT_ENABLED="false" gives production today.
+  //                 state STRIPE_CHECKOUT_ENABLED="false" gives a tier.
   //                 Locally, a staging-sandbox `sk_test_…` in .dev.vars.
   //   STRIPE_WEBHOOK_SECRET — signing secret (`whsec_…`) of the tier's Stripe webhook
   //                 endpoint, for `POST /api/webhooks/stripe`. Fail-CLOSED: absent →
@@ -1299,7 +1299,9 @@
         // AECI-1499: Stripe, the live account (see the base-config note).
         "STRIPE_PORTAL_CONFIG_ANNUAL": "bpc_1UV5f6QjYyilC49gRYsZF57S",
         "STRIPE_PORTAL_CONFIG_MONTHLY": "bpc_1UV5fMQjYyilC49gtxqN3ggH",
-        "STRIPE_CHECKOUT_ENABLED": "false",
+        // AECI-1339 step 8: card checkout ON since the Managed Plan Agreement took effect
+        // (December 16, 2026). Before that a checkout would have accepted a draft.
+        "STRIPE_CHECKOUT_ENABLED": "true",
         // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
         // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
         "STRIPE_DASHBOARD_ACCOUNT_ID": "",
