@@ -67,6 +67,9 @@
   },
   "dependencies": {
     "@aeci/shared": "workspace:*",
+    "@cfworker/json-schema": "^4.1.1",
+    "@cloudflare/workers-oauth-provider": "1.4.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "drizzle-orm": "^0.45.2",
     "hono": "^5.0.2",
     "jose": "^6.2.3",

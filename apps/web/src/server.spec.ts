@@ -28,6 +28,7 @@ import {
   LEGAL_UNCERTAIN_TTL,
   legalPageTtl,
   createApp,
+  isOAuthWellKnownPath,
   neverEdgeCachedApi,
   hasSessionCookie,
   isAdminPath,
@@ -1548,6 +1549,64 @@ describe('createApp /preview/* public-tier gate', () => {
 
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('<html>preview screen</html>');
+  });
+});
+
+describe('OAuth discovery passthrough for the admin MCP server (AECI-2574)', () => {
+  it.each([
+    '/.well-known/oauth-authorization-server',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/api/mcp/admin',
+  ])('forwards %s to the API Worker, never edge-cached', async (path) => {
+    const { binding, calls } = recordingApiBinding(
+      new Response('{}', {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+      }),
+    );
+    const app = createApp({ ssrRenderer: fixedRenderer(new Response('SSR shouldn’t run')) });
+    const res = await app.fetch(
+      new Request(`https://www.aecintegrations.com${path}`),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0]!.url).pathname).toBe(path);
+  });
+
+  it('stamps no-store on a discovery answer that carries no Cache-Control', async () => {
+    const { binding } = recordingApiBinding(
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+    const app = createApp({ ssrRenderer: fixedRenderer(new Response('SSR shouldn’t run')) });
+    const res = await app.fetch(
+      new Request('https://www.aecintegrations.com/.well-known/oauth-authorization-server'),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  it('leaves every other /.well-known/ path to the SSR app', async () => {
+    const { binding, calls } = recordingApiBinding();
+    const app = createApp({ ssrRenderer: fixedRenderer(new Response('ssr', { status: 404 })) });
+    await app.fetch(
+      new Request('https://www.aecintegrations.com/.well-known/security.txt'),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(calls.filter((r) => new URL(r.url).pathname.startsWith('/.well-known/'))).toHaveLength(
+      0,
+    );
+  });
+
+  it('matches only the two OAuth discovery families', () => {
+    expect(isOAuthWellKnownPath('/.well-known/oauth-authorization-server')).toBe(true);
+    expect(isOAuthWellKnownPath('/.well-known/oauth-protected-resource/api/mcp/admin')).toBe(true);
+    expect(isOAuthWellKnownPath('/.well-known/openid-configuration')).toBe(false);
+    expect(isOAuthWellKnownPath('/.well-known/security.txt')).toBe(false);
   });
 });
 

@@ -396,6 +396,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `CLAIM_OFFER_EXISTS` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the address already has a live offer at that vendor. Cancel it first. Nothing was written |
 | `CLAIM_OFFER_OPTED_OUT` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428, 2026-12-07) when the address is in an opt-out store. `details.sources` is a subset of `opt_out_list`, `mailing_list`, `marketing_muted`, `complaint`. Overridable only with basis `contacted` and an `opt_out_override_note`. Nothing was written |
 | `CLAIM_OFFER_PARENT_UNACKNOWLEDGED` | 422 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the vendor records a parent company or is a subsidiary and the body has no `parent_ack: true`. `details.field` is `parent_ack`. Nothing was written |
+| `OAUTH_CONSENT_INVALID` | 400 | `GET` or `POST /api/admin/oauth/consent` (AECI-2574, §6.16a) when the consent handle is unknown, expired, already used, or was opened in another browser. `details.oauth_error` is the OAuth library's code. Nothing was written. Start the sign-in again from the MCP client |
 | `STACK_LIMIT` | 422 | A My stack write that would take the account past 200 items or 20 groups (AECI-2216, `MY_STACK_SPEC.md` §3): `POST /api/account/stack/items` and `POST /api/account/stack/groups` (§6.8a). `details` is `{ limit: 'items' \| 'groups', max }`. A batch sentinel holds the cap against two racing writes. Nothing was written |
 | `STACK_GROUP_DUPLICATE` | 409 | `POST /api/account/stack/groups` or `PATCH /api/account/stack/groups/:groupId` names a label another of the caller's groups already has, compared trimmed and ignoring case (AECI-2501, `MY_STACK_SPEC.md` §6). `error.field` is `label`. The response carries no label. Checked before the cap. A batch sentinel holds it against two racing writes. Nothing was written |
 | `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again. Also `POST /api/admin/vendors/:id/suspension/terminate` when the vendor has more than 100 pending review replies (AECI-2231). `details` is `{ review_responses, max }`. Nothing was written. Reject some from Review replies, then terminate again |
@@ -12934,6 +12935,36 @@ export const ClaimOfferPeekResponseSchema = z.object({
 - **The claim itself** goes through `POST /api/requests/claim` with `offer_token` (§6.7).
 
 Errors: `MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400, a blank token), `RATE_LIMITED` (429).
+
+### 6.16a The admin MCP server (AECI-2574)
+
+MCP is the Model Context Protocol, the standard that lets an AI agent call our tools. The admin MCP server lets an AECi admin call operator tools from Claude. ADR 0064 holds the decision. The code is `apps/api/src/lib/admin-mcp/`. It answers only where `ADMIN_MCP_ENABLED` is `"true"`, and every path below is `404 NOT_FOUND` elsewhere.
+
+| Path | What |
+|---|---|
+| `POST /api/mcp/admin` | The MCP endpoint (Streamable HTTP, stateless, JSON answers). Bearer token required. `GET` and `DELETE` are `405` |
+| `GET /api/oauth/authorize` | Starts a sign-in. Redirects to `/admin/oauth/consent/:handle` and sets the binding cookie. The handle is in the path because the sign-in bounce keeps only the path |
+| `POST /api/oauth/token`, `POST /api/oauth/register` | The library's token and dynamic client registration endpoints. Registration spends the per-IP `token` rate-limit budget and answers `429` past it |
+| `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource[/api/mcp/admin]` | Discovery. The SSR Worker forwards them, never edge-cached |
+| `GET /api/admin/oauth/consent?handle=…` | `200 AdminOAuthConsentView`: `client_name`, `client_uri`, `redirect_host`, `redirect_is_loopback` |
+| `POST /api/admin/oauth/consent` | Body `{ handle, decision: 'approve' \| 'deny' }`. `200 { redirect_to }` |
+
+The schemas are `packages/shared/src/api/admin-oauth.ts`. A consent handle that is unknown, expired, used, or opened in another browser is `400 OAUTH_CONSENT_INVALID`.
+
+**Who may connect.** Registration accepts only redirect URIs on claude.ai, claude.com, api.conductor.build or a loopback address, else `400`. Only an admin can answer the consent API (`requireAdmin()`). Every `POST /api/mcp/admin` re-reads the caller's profile and answers `403` when they are no longer an admin or are banned. A missing token is `401` with the `WWW-Authenticate` challenge.
+
+**Never cached.** Every answer on these paths is per client or per sign-in. `handleAdminMcpRequest` stamps `Cache-Control: no-store` on any answer the OAuth library leaves without the header, and the authorize error redirect sets it itself. The SSR Worker forces `private, no-store` on the two discovery paths it forwards. An edge-cached authorize redirect would hand one client's `state` to every sign-in, because the SSR cache key drops the query.
+
+**Tools.** One today.
+
+`create_claim_offer` makes a claim offer through `createClaimOffer` (`lib/claim-offer-create.ts`), the function the admin route calls (§6.16). Its input is the route's body plus `vendor`, a vendor slug or id:
+
+```typescript
+{ vendor: string; email: string; mode: 'approve' | 'queue'; basis: 'us' | 'group_b' | 'contacted';
+  label?: string; parent_ack?: boolean; opt_out_override_note?: string }
+```
+
+The body is re-parsed with `CreateClaimOfferSchema`. The result is `CreateClaimOfferResponse` plus `vendor: { id, slug, name }`, as `structuredContent` and as JSON text. Every refusal in §6.16 comes back as `isError: true` with `{ code, message, details }`, and nothing is written. Any other failure comes back as `INTERNAL_ERROR` with no detail, and is logged. An unknown vendor is `NOT_FOUND`. An invalid input is `VALIDATION_FAILED`. The call spends the caller's `write` rate-limit budget first, so a `RATE_LIMITED` error also writes nothing. The audit row is `claim_offer.created` with `metadata.source` `admin-mcp`.
 
 ## 7. Validation rules
 

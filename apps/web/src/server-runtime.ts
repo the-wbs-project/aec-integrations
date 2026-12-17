@@ -1146,6 +1146,14 @@ function applyCacheHeaders(
   });
 }
 
+/** The OAuth discovery paths the SSR Worker forwards to the API Worker (AECI-2574). */
+export function isOAuthWellKnownPath(path: string): boolean {
+  return (
+    path.startsWith('/.well-known/oauth-authorization-server') ||
+    path.startsWith('/.well-known/oauth-protected-resource')
+  );
+}
+
 /**
  * AECI-2259: an `/api/*` passthrough response is never stored by THIS Worker's cache.
  * The API marks two reads `public` with a `Cache-Tag` so its own cached entrypoint can
@@ -1934,6 +1942,17 @@ export function createApp(options: {
       }
     }
     return neverEdgeCachedApi(await c.env.API.fetch(withoutTrustedForwardHeaders(req)));
+  });
+
+  // AECI-2574: OAuth discovery for the admin MCP server. Clients look for
+  // `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`
+  // at the host root, so these two families forward to the API Worker like `/api/*`
+  // (`apps/api/src/lib/admin-mcp/`). Any other `/.well-known/` path falls through.
+  // Never edge-cached, whatever the API sets: the API answers 404 on a tier where the
+  // server is off, and a header-less answer would fall to Cloudflare's default heuristics.
+  app.all('/.well-known/*', async (c, next) => {
+    if (!isOAuthWellKnownPath(c.req.path)) return next();
+    return forceNoStore(await c.env.API.fetch(withoutTrustedForwardHeaders(c.req.raw)));
   });
 
   // POST /admin/purge: manual cache invalidation (AECI-56, WC-6). Non-cacheable; the handler

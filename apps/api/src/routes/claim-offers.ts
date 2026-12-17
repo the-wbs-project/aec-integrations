@@ -49,31 +49,28 @@ import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
 import { getDb } from '../db/client';
-import { claimOffers, emailOptOuts, vendorRequests, vendors } from '../db/schema';
+import { claimOffers, emailOptOuts, vendorRequests } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { type BatchTuple } from '../lib/audit';
 import type { AuthzVariables } from '../lib/authz';
+import { createClaimOffer, loadClaimOfferVendor, vendorHasParent } from '../lib/claim-offer-create';
 import {
   CLAIM_OFFER_ADMIN_SOURCE,
   cancelClaimOfferStatements,
-  claimOfferLink,
-  createClaimOfferStatements,
   findClaimOfferByToken,
   isClaimOfferGuardAbort,
-  newClaimOfferToken,
   offerIsLive,
   offerStamps,
   stampClaimOffer,
   toAdminClaimOffer,
 } from '../lib/claim-offers';
-import { checkClaimAccount, resolveClaimantIdentity } from '../lib/claimant-identity';
+import { resolveClaimantIdentity } from '../lib/claimant-identity';
 import {
   EMAIL_OPT_OUT_SOURCE,
   createEmailOptOutStatements,
   eraseClaimInvitationDataStatements,
-  findEmailOptOuts,
 } from '../lib/email-opt-outs';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
@@ -154,20 +151,6 @@ async function listOffers(
   return { offers, byLabel };
 }
 
-async function loadVendor(db: ReturnType<DbFactory>['db'], vendorId: string) {
-  const vendor = await db.query.vendors.findFirst({
-    columns: { id: true, companyName: true, parentCompany: true, ownershipType: true },
-    where: eq(vendors.id, vendorId),
-  });
-  if (!vendor) throw notFoundError('vendor', { id: vendorId });
-  return vendor;
-}
-
-/** True when the vendor records a parent: the free-text parent, or `subsidiary`. */
-function hasParent(vendor: { parentCompany: string | null; ownershipType: string | null }) {
-  return !!vendor.parentCompany?.trim() || vendor.ownershipType === 'subsidiary';
-}
-
 // ─── Admin ───────────────────────────────────────────────────────────────────
 
 /** `GET /api/admin/vendors/:id/claim-offers`. */
@@ -177,7 +160,7 @@ export function createAdminClaimOffersListHandler(
   return async (c) => {
     const vendorId = c.req.param('id') ?? '';
     const { db } = dbFor(c.env);
-    const vendor = await loadVendor(db, vendorId);
+    const vendor = await loadClaimOfferVendor(db, vendorId);
     const now = new Date();
     const [{ offers, byLabel }, hasOwner] = await Promise.all([
       listOffers(db, vendorId, now),
@@ -186,7 +169,7 @@ export function createAdminClaimOffersListHandler(
     const body: AdminClaimOffersResponse = {
       offers,
       by_label: byLabel,
-      parent_company: hasParent(vendor)
+      parent_company: vendorHasParent(vendor)
         ? vendor.parentCompany?.trim() || vendor.ownershipType
         : null,
       has_owner: hasOwner,
@@ -197,11 +180,8 @@ export function createAdminClaimOffersListHandler(
 }
 
 /**
- * `POST /api/admin/vendors/:id/claim-offers`. Refuses, writing nothing:
- *  - an address that already holds a seat on another vendor, or a staff account
- *    (`409 GRANT_CONFLICT`, the AECI-1420 check the claim would fail anyway);
- *  - a vendor with a parent company, unless `parent_ack` (`422`);
- *  - a second live offer for the address at this vendor (`409 CLAIM_OFFER_EXISTS`).
+ * `POST /api/admin/vendors/:id/claim-offers`. Parses the body and calls the shared
+ * `createClaimOffer` (`lib/claim-offer-create.ts`), which holds every refusal.
  */
 export function createCreateClaimOfferHandler(
   dbFor: DbFactory = getDb,
@@ -211,82 +191,14 @@ export function createCreateClaimOfferHandler(
     const vendorId = c.req.param('id') ?? '';
     const payload = await parseJsonBody(c, CreateClaimOfferSchema);
     const { db } = writeDb(c, dbFor);
-    const vendor = await loadVendor(db, vendorId);
-
-    if (hasParent(vendor) && payload.parent_ack !== true) {
-      throw new ApiError(
-        422,
-        ApiErrorCode.CLAIM_OFFER_PARENT_UNACKNOWLEDGED,
-        'This company has a parent company. Confirm you checked who should claim it.',
-        { field: 'parent_ack' },
-      );
-    }
-
-    const account = await checkClaimAccount(
-      db,
-      c.env,
-      { email: payload.email, vendorId },
-      resolveIdentity,
-    );
-    // Chris's outreach rule 2: an address that opted out gets no offer, unless the
-    // person wrote to us asking to claim, said here in a note.
-    const optedOut = await findEmailOptOuts(
-      db,
-      payload.email,
-      account.outcome === 'clear' ? (account.userId ?? null) : null,
-    );
-    const overrideNote = payload.opt_out_override_note?.trim() || null;
-    if (optedOut.length > 0 && (overrideNote === null || payload.basis !== 'contacted')) {
-      throw optedOutError(optedOut);
-    }
-
-    if (account.outcome === 'conflict') {
-      throw new ApiError(
-        409,
-        ApiErrorCode.GRANT_CONFLICT,
-        account.conflict === 'already_admin'
-          ? 'This address is a staff account. It cannot claim a company.'
-          : 'This address already holds a seat on another company.',
-        { details: { reason: account.conflict } },
-      );
-    }
-
-    const now = new Date();
-    const { token, tokenHash } = await newClaimOfferToken();
-    const built = createClaimOfferStatements(db, {
-      id: crypto.randomUUID(),
+    const body: CreateClaimOfferResponse = await createClaimOffer(db, c.env, payload, {
       vendorId,
-      email: payload.email,
-      mode: payload.mode,
-      label: payload.label ? payload.label : null,
-      basis: payload.basis,
-      // Kept only when it was needed.
-      optOutOverrideNote: optedOut.length > 0 ? overrideNote : null,
-      tokenHash,
-      createdBy: c.get('auth').userId,
-      now,
+      actorId: c.get('auth').userId,
+      source: CLAIM_OFFER_ADMIN_SOURCE,
+      siteOrigin: siteOrigin(c),
+      forward: c,
+      resolveIdentity,
     });
-    try {
-      await db.batch(built.stmts as BatchTuple);
-    } catch (error) {
-      if (isClaimOfferGuardAbort(error)) {
-        // Two sentinels share the abort. An opt-out recorded since the check is one.
-        const late = await findEmailOptOuts(db, payload.email, null);
-        if (late.length > 0 && optedOut.length === 0) throw optedOutError(late);
-        throw new ApiError(
-          409,
-          ApiErrorCode.CLAIM_OFFER_EXISTS,
-          'This address already has a live offer for this company. Cancel it first.',
-        );
-      }
-      throw error;
-    }
-    forwardAuditBatch(c, [built.auditEntry], [], CLAIM_OFFER_ADMIN_SOURCE);
-
-    const body: CreateClaimOfferResponse = {
-      offer: toAdminClaimOffer(built.row, null, now),
-      link: claimOfferLink(siteOrigin(c), token),
-    };
     validateResponseInDev(c.env, () => CreateClaimOfferResponseSchema.parse(body));
     return json(body, { status: 201 });
   };
@@ -327,15 +239,6 @@ export function createUpdateClaimOfferHandler(
     validateResponseInDev(c.env, () => UpdateClaimOfferResponseSchema.parse(body));
     return json(body);
   };
-}
-
-function optedOutError(sources: readonly string[]): ApiError {
-  return new ApiError(
-    409,
-    ApiErrorCode.CLAIM_OFFER_OPTED_OUT,
-    'This address opted out of our email. Make an offer only if they asked to claim, with basis "They contacted us first" and a note.',
-    { details: { sources } },
-  );
 }
 
 /**
