@@ -4,7 +4,7 @@
  *
  * `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` are recommended and warn-and-skip on
  * staging, demo AND production, by the 2026-10-28 ruling. Production is gated by the
- * `STRIPE_CHECKOUT_ENABLED` var instead, which ships `"false"` there until the switch-on.
+ * `STRIPE_CHECKOUT_ENABLED` var instead, `"true"` there since the switch-on (December 2026).
  * An absent key leaves checkout answering 503, and an absent webhook secret leaves the
  * webhook failing closed, so neither is a reason to stop a promote.
  *
@@ -128,7 +128,7 @@ const VAR_BLOCKS = [
     label: 'production',
     vars: config.env.production?.vars,
     portal: { annual: 'bpc_1UV5f6QjYyilC49gRYsZF57S', monthly: 'bpc_1UV5fMQjYyilC49gtxqN3ggH' },
-    enabled: 'false',
+    enabled: 'true',
   },
 ];
 

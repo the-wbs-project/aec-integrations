@@ -109,8 +109,8 @@ failed deliveries.
 Each tier talks to its own Stripe account, so both Stripe secrets are suffixed per tier.
 The API Worker reads them as `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Both are
 **recommended, warn-and-skip, on every tier, production included**, by the 2026-10-28
-ruling. Production is gated by the committed var `STRIPE_CHECKOUT_ENABLED="false"`
-instead, until the epic's switch-on. `apps/api/src/stripe-secrets-ci.spec.ts` keeps the
+ruling. A tier is gated by the committed var `STRIPE_CHECKOUT_ENABLED` instead. Production
+turned it on December 17, 2026, after the Managed Plan Agreement took effect. `apps/api/src/stripe-secrets-ci.spec.ts` keeps the
 three workflows and the four wrangler var blocks in step.
 
 | Tier | Stripe account | GH secrets | `STRIPE_CHECKOUT_ENABLED` |
