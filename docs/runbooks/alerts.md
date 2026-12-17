@@ -1399,7 +1399,7 @@ to fit it.
 **Not applicable.** On a tier whose API var `BROWSER_EVIDENCE_ENABLED` is not `"true"`, the check
 reports *Skipped*. Every tier captures since AECI-1715, so *Skipped* on any tier now means its var
 was lost or changed (`docs/environments.md` "Browser report check per tier"). Production read
-*Skipped* until capture turned on there on 2026-12-16. The first 04:00 run after that
+*Skipped* until capture turned on there on 2026-12-17. The first 04:00 run after that
 deploy reads the deploy day itself. Rows from before the deploy are all NULL, so that reading can
 fire with nothing broken. Ignore it. The first full day is read at 04:00 UTC the second morning after
 the deploy.

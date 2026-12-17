@@ -61,7 +61,7 @@ nil-to-negligible. The value is a known zero to accrue against.
 
 ## Entries
 
-## 2026-12-16 — AECI-1715: production browser-evidence capture on
+## 2026-12-17 — AECI-1715: production browser-evidence capture on
 
 **Capture change, not a snapshot.** This entry dates a seam in the production `page_views` series.
 From this deploy, production rows can carry `browser_evidence` (`ran` or `interacted`). Rows written
