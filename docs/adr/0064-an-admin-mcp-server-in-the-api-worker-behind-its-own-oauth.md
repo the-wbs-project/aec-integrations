@@ -1,6 +1,6 @@
 # ADR 0064: An admin MCP server in the API Worker, behind its own OAuth
 
-- Status: **Accepted.** Built. Off on every deployed tier until production's `OAUTH_KV` namespace is bound.
+- Status: **Accepted.** Built. On in production since 2026-12-18 (`aeci-admin-mcp-oauth` bound as `OAUTH_KV`). Off on staging and demo.
 - Date: 2026-12-17
 - Issue: AECI-2574
 - Rulings: Chris, 2026-12-17: host it in the API Worker with OAuth sign-in on an admin consent page; production only; any admin; legal impact `none`
@@ -23,7 +23,7 @@ This is not the vendor epic AECI-2337. That one is for vendors, is parked until 
 7. **Stateless.** A fresh `McpServer` and transport per request, no session id, JSON answers, no event stream. `GET` and `DELETE` answer `405`. No Durable Object and no Agents SDK (ADR 0023). JSON Schema validation uses the Workers-safe `@cfworker/json-schema` validator, not Ajv.
 8. **A write tool is rate-limited like its route.** `enforceRateLimit('write', …)` (`rate-limit-middleware.ts`), keyed by the admin. `tools/list` and other reads are not limited.
 9. **Every refusal is a tool error.** An `ApiError` becomes `isError: true` with its code, message and details, and nothing is written. The agent can read the code and act on it.
-10. **One switch per tier.** `ADMIN_MCP_ENABLED` is `"true"` locally. Staging and demo are `"false"` and bind no store. Production is `"false"` until its `aeci-admin-mcp-oauth` namespace exists and is bound, then `"true"`. Off, every MCP and OAuth path reaches Hono and answers `404`. On with no store bound, it answers `503`.
+10. **One switch per tier.** `ADMIN_MCP_ENABLED` is `"true"` locally. Staging and demo are `"false"` and bind no store. Production is `"true"` and binds its `aeci-admin-mcp-oauth` namespace (2026-12-18). Off, every MCP and OAuth path reaches Hono and answers `404`. On with no store bound, it answers `503`.
 
 ## Consequences
 

@@ -81,16 +81,12 @@ admin.
 acme, basis us." The vendor is its slug, the last part of `/vendors/acme`, or its id. A refusal
 comes back with the same code as the form's message, in the table above.
 
-**Turn it on in production (once).** The server is off on every deployed tier until its sign-in
-store exists. Create the KV namespace with the command below, then put its id in
-`apps/api/wrangler.jsonc` under `env.production.kv_namespaces` as `OAUTH_KV`, set
-`ADMIN_MCP_ENABLED` to `"true"` in the same block, and update `src/wrangler-admin-mcp.spec.ts`.
+**Where it is on.** The server is on in production only, at
+`https://www.aecintegrations.com/api/mcp/admin`. Its sign-in store is the `aeci-admin-mcp-oauth`
+KV namespace, bound as `OAUTH_KV` in `apps/api/wrangler.jsonc` (2026-12-18). Staging and demo
+answer `404`.
 
-```bash
-pnpm --filter @aeci/api exec wrangler kv namespace create aeci-admin-mcp-oauth
-```
-
-After the deploy, connect once from claude.ai. If the connection fails with a `403` from
+After the first production deploy, connect once from claude.ai. If the connection fails with a `403` from
 Cloudflare rather than from us, AI Crawl Control or the AI bot policy is blocking Anthropic's
 servers on `/api/mcp/admin` (`docs/waf-rate-limits.md`, the AECI-800 example).
 
