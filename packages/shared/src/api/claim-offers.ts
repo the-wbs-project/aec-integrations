@@ -160,10 +160,19 @@ export const ClaimOfferLabelCountsSchema = z.object({
 });
 export type ClaimOfferLabelCounts = z.infer<typeof ClaimOfferLabelCountsSchema>;
 
+/** How many labels `known_labels` carries at most. */
+export const CLAIM_OFFER_KNOWN_LABELS_MAX = 50;
+
 /** `GET /api/admin/vendors/:id/claim-offers`. */
 export const AdminClaimOffersResponseSchema = z.object({
   offers: z.array(AdminClaimOfferSchema),
   by_label: z.array(ClaimOfferLabelCountsSchema),
+  /**
+   * Labels already used on any vendor's offers, most recently used first, at most
+   * `CLAIM_OFFER_KNOWN_LABELS_MAX` (AECI-2581). The create form suggests them, so one
+   * batch keeps one label across vendors. A new label is still free text.
+   */
+  known_labels: z.array(z.string()),
   /** The vendor's free-text parent company, or null. The create form warns on it. */
   parent_company: z.string().nullable(),
   /** The vendor has an unbanned owner seat: an offer becomes a request to the owners. */

@@ -24,6 +24,7 @@
 import {
   AdminClaimOffersResponseSchema,
   ApiErrorCode,
+  CLAIM_OFFER_KNOWN_LABELS_MAX,
   ClaimOfferPeekResponseSchema,
   ClaimOfferTokenSchema,
   CreateClaimOfferResponseSchema,
@@ -44,7 +45,7 @@ import {
   type UpdateClaimOfferResponse,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq, inArray, isNotNull, max } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
@@ -151,6 +152,24 @@ async function listOffers(
   return { offers, byLabel };
 }
 
+/**
+ * Labels already used on any vendor's offers, most recently used first (AECI-2581).
+ * The create form suggests them. Labels are batch names compared across vendors, so
+ * this is not scoped to the vendor. Labels last used at the same instant sort by the
+ * label, binary: the order is only a suggestion order.
+ */
+async function knownLabels(db: ReturnType<DbFactory>['db']): Promise<string[]> {
+  const lastUsed = max(claimOffers.createdAt);
+  const rows = await db
+    .select({ label: claimOffers.label, lastUsed })
+    .from(claimOffers)
+    .where(isNotNull(claimOffers.label))
+    .groupBy(claimOffers.label)
+    .orderBy(desc(lastUsed), claimOffers.label)
+    .limit(CLAIM_OFFER_KNOWN_LABELS_MAX);
+  return rows.map((r) => r.label).filter((label): label is string => !!label);
+}
+
 // ─── Admin ───────────────────────────────────────────────────────────────────
 
 /** `GET /api/admin/vendors/:id/claim-offers`. */
@@ -162,13 +181,15 @@ export function createAdminClaimOffersListHandler(
     const { db } = dbFor(c.env);
     const vendor = await loadClaimOfferVendor(db, vendorId);
     const now = new Date();
-    const [{ offers, byLabel }, hasOwner] = await Promise.all([
+    const [{ offers, byLabel }, hasOwner, known] = await Promise.all([
       listOffers(db, vendorId, now),
       vendorHasOwnerSeat(db, vendorId),
+      knownLabels(db),
     ]);
     const body: AdminClaimOffersResponse = {
       offers,
       by_label: byLabel,
+      known_labels: known,
       parent_company: vendorHasParent(vendor)
         ? vendor.parentCompany?.trim() || vendor.ownershipType
         : null,

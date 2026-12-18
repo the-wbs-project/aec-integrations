@@ -56,6 +56,7 @@ function listOf(over: Partial<AdminClaimOffersResponse> = {}): AdminClaimOffersR
   return {
     offers: [offer()],
     by_label: [{ label: 'wording-a', offers: 1, started: 1, signed_in: 0, claimed: 0 }],
+    known_labels: ['listing-request', 'wording-a'],
     parent_company: null,
     has_owner: false,
     ...over,
@@ -201,6 +202,14 @@ describe('ClaimOffersPanel', () => {
     expect(dialogText()).toContain('Enter an email address');
 
     type(fixture, '#detail-offer-email', ' b@acme.com ');
+    // Labels already in use are suggested; a new one is still typed (AECI-2581).
+    const labelBox = openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-label')!;
+    const list = openDialogEl()!.querySelector(`#${labelBox.getAttribute('list')}`);
+    expect(list?.tagName).toBe('DATALIST');
+    expect([...list!.querySelectorAll('option')].map((o) => o.value)).toEqual([
+      'listing-request',
+      'wording-a',
+    ]);
     type(fixture, '#detail-offer-label', 'wording-b');
     openDialogEl()!.querySelector<HTMLInputElement>('#detail-offer-mode-queue')!.click();
     await submitForm(fixture);
