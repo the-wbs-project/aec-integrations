@@ -271,6 +271,33 @@ describe('admin: create, list, cancel', () => {
     expect(res.body).toMatchObject({ parent_company: null, has_owner: false });
   });
 
+  it('suggests labels used on any vendor, most recently used first (AECI-2581)', async () => {
+    const row = (id: string, label: string | null, createdAt: string) => ({
+      id,
+      vendorId: 'rec-other-vendor',
+      email: `${id}@other.example`,
+      tokenHash: `hash-${id}`,
+      mode: 'approve',
+      label,
+      basis: 'us',
+      createdAt,
+      expiresAt: '2027-01-30T00:00:00.000Z',
+    });
+    await t.db
+      .insert(claimOffers)
+      .values([
+        row('00000000-0000-4000-8000-000000000001', 'listing-request', '2026-12-01T00:00:00.000Z'),
+        row('00000000-0000-4000-8000-000000000002', 'wave-1', '2026-12-10T00:00:00.000Z'),
+        row('00000000-0000-4000-8000-000000000003', 'listing-request', '2026-12-12T00:00:00.000Z'),
+        row('00000000-0000-4000-8000-000000000004', null, '2026-12-14T00:00:00.000Z'),
+      ]);
+    const res = await call(adminApp(), 'GET', `/api/admin/vendors/${VENDOR_ID}/claim-offers`);
+    expect(res.status).toBe(200);
+    // This vendor has no offers, so the labels come from the other vendor's.
+    expect(res.body.offers).toHaveLength(0);
+    expect(res.body.known_labels).toEqual(['listing-request', 'wave-1']);
+  });
+
   it('cancels a live offer once, and the link is dead after', async () => {
     const { token } = await createOffer();
     const id = (await offerRow()).id;

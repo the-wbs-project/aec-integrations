@@ -427,17 +427,25 @@
           [attr.id]="idPrefix() + '-offer-label-hint'"
           i18n="@@admin.claimOffers.field.labelHint"
         >
-          Name the invitation wording or batch, so claims can be counted per label.
+          Name the invitation wording or batch, so claims can be counted per label. Pick a label
+          already in use, or type a new one.
         </p>
         <input
           type="text"
+          autocomplete="off"
           [class]="inputClass"
           [attr.id]="idPrefix() + '-offer-label'"
+          [attr.list]="idPrefix() + '-offer-label-options'"
           [attr.maxlength]="labelMax"
           [attr.aria-describedby]="idPrefix() + '-offer-label-hint'"
           [value]="label()"
           (input)="onInput('label', $event)"
         />
+        <datalist [attr.id]="idPrefix() + '-offer-label-options'">
+          @for (known of d.known_labels; track known) {
+          <option [value]="known"></option>
+          }
+        </datalist>
       </div>
 
       @if (d.parent_company; as parent) {

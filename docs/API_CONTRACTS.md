@@ -12887,7 +12887,7 @@ All five sit behind `requireAdmin()`. The four writes then take `rateLimit('writ
 
 | Route | Answer |
 |---|---|
-| `GET /api/admin/vendors/:id/claim-offers` | `200 AdminClaimOffersResponse`: `offers` (newest first), `by_label`, `parent_company` and `has_owner` |
+| `GET /api/admin/vendors/:id/claim-offers` | `200 AdminClaimOffersResponse`: `offers` (newest first), `by_label`, `known_labels`, `parent_company` and `has_owner` |
 | `POST /api/admin/vendors/:id/claim-offers` | `201 CreateClaimOfferResponse`: `{ offer, link }`. The link exists only in this answer |
 | `PATCH /api/admin/claim-offers/:id` | `200 UpdateClaimOfferResponse`: `{ offer }` |
 | `POST /api/admin/email-opt-outs` | `201 { created: true, offer_cancelled }`, or `200 { created: false, offer_cancelled }` when the address is already listed |
@@ -12918,6 +12918,8 @@ export const ClaimOfferStateSchema = z.enum([
 //   created_at, expires_at, opened_at, started_at, signed_in_at, claimed_at, cancelled_at
 //   (each string | null), claim_request_id | null, claim_status | null (the claim's status now).
 // by_label[]: { label | null, offers, started, signed_in, claimed }.
+// known_labels[]: labels used on any vendor's offers, most recently used first, at most 50
+//   (AECI-2581). The create form suggests them through a <datalist>.
 // parent_company: the vendor's free-text parent, or 'subsidiary', or null.
 // has_owner: the vendor has an unbanned owner seat.
 ```
