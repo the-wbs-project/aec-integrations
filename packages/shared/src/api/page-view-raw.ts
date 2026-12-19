@@ -37,6 +37,8 @@ export interface RawPageViewDerived {
   user_agent_hash: string | null;
   is_bot: boolean | null;
   bot_name: string | null;
+  /** `bot_name`'s purpose (AECI-762). Envelopes written before it lack the key. */
+  bot_purpose: string | null;
   referrer_source: string | null;
   referrer_host: string | null;
   client_signals: Record<string, unknown> | null;
@@ -89,6 +91,7 @@ export function emptyRawPageViewDerived(): RawPageViewDerived {
     user_agent_hash: null,
     is_bot: null,
     bot_name: null,
+    bot_purpose: null,
     referrer_source: null,
     referrer_host: null,
     client_signals: null,

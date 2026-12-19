@@ -21,7 +21,9 @@
  * `GET /api/admin/vendors/:id/billing`, by AECI-1373 with
  * `GET /api/admin/license-release-requests`, by AECI-653 with
  * `GET /api/admin/audit`, by AECI-1638 with `GET /api/admin/litigation-holds`, and by
- * AECI-818 with the two `/api/admin/seo` reads.
+ * AECI-818 with the two `/api/admin/seo` reads, and by AECI-940 with the five
+ * `/api/admin/vendors/:id/performance` reads (the summary, two table pages, the CSV
+ * export and the operator-only composition).
  * Every read endpoint the epic adds belongs in {@link ROUTES} — that is the point
  * of the file.
  *
@@ -84,6 +86,13 @@ import {
 } from './admin-users';
 import { createAdminVendorAcceptancesHandler } from './admin-vendor-acceptances';
 import { createAdminVendorBillingHandler } from './admin-vendors-billing';
+import {
+  createAdminVendorPerformanceCompositionHandler,
+  createAdminVendorPerformanceExportHandler,
+  createAdminVendorPerformanceHandler,
+  createAdminVendorPerformancePairsHandler,
+  createAdminVendorPerformanceProductsHandler,
+} from './admin-vendor-performance';
 import { createAdminLicenseReleaseRequestsListHandler } from './admin-license-release-requests';
 import { createAdminMoveRequestsListHandler } from './admin-integration-move';
 import { createAdminLitigationHoldsHandler } from './admin-litigation-holds';
@@ -164,6 +173,27 @@ const ROUTES = [
   {
     name: 'GET /api/admin/vendors/:id/billing',
     url: `/api/admin/vendors/${VENDOR}/billing`,
+  },
+  // AECI-940 — the Insights tab's Performance report and its two table pages.
+  {
+    name: 'GET /api/admin/vendors/:id/performance',
+    url: `/api/admin/vendors/${VENDOR}/performance`,
+  },
+  {
+    name: 'GET /api/admin/vendors/:id/performance/products',
+    url: `/api/admin/vendors/${VENDOR}/performance/products`,
+  },
+  {
+    name: 'GET /api/admin/vendors/:id/performance/pairs',
+    url: `/api/admin/vendors/${VENDOR}/performance/pairs`,
+  },
+  {
+    name: 'GET /api/admin/vendors/:id/performance/export',
+    url: `/api/admin/vendors/${VENDOR}/performance/export`,
+  },
+  {
+    name: 'GET /api/admin/vendors/:id/performance/composition',
+    url: `/api/admin/vendors/${VENDOR}/performance/composition`,
   },
   // AECI-1373 — the early-unassign queue on /admin/requests.
   {
@@ -351,6 +381,31 @@ function makeApp() {
     '/api/admin/vendors/:id/billing',
     requireAdmin(guard),
     createAdminVendorBillingHandler(t.factory, noEmails),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance',
+    requireAdmin(guard),
+    createAdminVendorPerformanceHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance/products',
+    requireAdmin(guard),
+    createAdminVendorPerformanceProductsHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance/pairs',
+    requireAdmin(guard),
+    createAdminVendorPerformancePairsHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance/export',
+    requireAdmin(guard),
+    createAdminVendorPerformanceExportHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance/composition',
+    requireAdmin(guard),
+    createAdminVendorPerformanceCompositionHandler(t.factory, clock),
   );
   app.get(
     '/api/admin/license-release-requests',

@@ -89,6 +89,9 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 |---|---|---|
 | `[AECi] Scheduled job failed: <job>` email | The Worker, after the last retry of any cron | [A scheduled job failed](#a-scheduled-job-failed), then the job's own runbook |
 | A cron's heartbeat is missing or stale | The CI liveness sweep, every 3 h, fails red in GitHub Actions | [Cron runs missing or stuck in flight on `/admin/system`](#cron-runs-missing-or-stuck-in-flight-on-adminsystem) |
+| `[AECi] Scheduled job failed: search-console-pages` email | The Worker, the same day, on any run short of clean | [Search console pages partial or failed](#search-console-pages-partial-or-failed), then [Re-pull Search Console days or windows](#re-pull-search-console-days-or-windows) |
+| `search_console_pull_missed`, `search_console_stale` or `search_console_gaps` in the ERROR data-quality alert | The 04:00 UTC data-quality run | [Search console pull missed](#search-console-pull-missed), [Search console stale](#search-console-stale), [Search console gaps](#search-console-gaps) |
+| The outbound click export is red, its heartbeat is missing, or `outbound_clicks_stale` or `outbound_clicks_gaps` is listed in the data-quality email (AECI-940) | GitHub Actions run, the CI liveness sweep, and the daily data-quality alert | [Outbound click export failed or stale](#outbound-click-export-failed-or-stale) |
 | "Logpush job disabled" email | Cloudflare | [Logpush job disabled](#logpush-job-disabled) |
 | Promote strand audit fails red | GitHub Actions, daily | `docs/runbooks/catalog.md` "Promote strand audit is red" |
 | Stripe reconcile changed subscriptions email | The Worker, daily | `docs/runbooks/subscriptions.md` "Stripe reconcile changed subscriptions" |
@@ -1211,10 +1214,10 @@ read-only integrity checks (orphan products/vendors, the AECI-592 `promotion_sta
 the AECI-962 `taxonomy_missing_description` guard, anonymized reviews missing `anonymized_at`, stale
 `stats_cache`, duplicate vendor/product candidates, the AECI-1056 SEO metadata pair
 (`duplicate_page_titles` and `default_meta_description`), a Brandfetch logo-404 sample, the reused AECI-140
-Algolia drift, the AECI-1867 `algolia_unclaimed_logo` check on stale search logos, the AECI-1908 `maintained_by_without_owner` check on the maintenance marker, the AECI-1914 `acceptance_without_retention_date` check on undatable acceptance records, the AECI-1354 `license_mirror_drift` guard on the `verified` mirror, and the three
+Algolia drift, the AECI-1867 `algolia_unclaimed_logo` check on stale search logos, the AECI-1908 `maintained_by_without_owner` check on the maintenance marker, the AECI-1914 `acceptance_without_retention_date` check on undatable acceptance records, the AECI-1354 `license_mirror_drift` guard on the `verified` mirror, and the four
 telemetry tripwires —
-AECI-868's `arrival_cf_coverage`, AECI-876's `landing_cf_coverage` and AECI-1715's
-`browser_evidence_coverage`). *(The count is deliberately not
+AECI-868's `arrival_cf_coverage`, AECI-876's `landing_cf_coverage`, AECI-1715's
+`browser_evidence_coverage` and AECI-762's `ai_crawler_rows_absent`). *(The count is deliberately not
 stated here; `ADMIN_PANEL_SPEC.md` §14.1 is the only place that states it. This line read "eleven" for
 two roster additions before AECI-876 corrected it.)* The job **does not auto-repair** — humans
 triage. The email digest to the support inbox (`support@aecintegrations.com`) carries the offending rows.
@@ -1335,6 +1338,12 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > **`browser_evidence_coverage` means the browser report path is broken.** It has its own entry
 > below: [Browser evidence coverage](#browser-evidence-coverage).
 
+> **`ai_crawler_rows_absent` means AI crawlers stopped reaching the site.** It has its own entry
+> below: [AI crawler rows absent](#ai-crawler-rows-absent).
+
+> **`search_console_pull_missed`, `search_console_stale` and `search_console_gaps` watch the Google
+> per-page pull.** Each has its own entry below. Each line prints the re-pull command.
+
 **First checks**
 
 1. **Which check?** The ERROR alert is split `by {check}`. WARN findings are on the dashboard tile
@@ -1438,6 +1447,87 @@ Something on the report path is broken. Look at these first, in this order:
 
 **Repair.** Nothing repairs the lost rows: a report that never arrived cannot be rebuilt. Fix the
 path, then say in the health report that the day's human floor is low by the gap.
+
+### AI crawler rows absent
+
+**Check:** `ai_crawler_rows_absent`, severity `warn` (AECI-762). It never pages. Read it on
+`/admin/system` or in the digest.
+
+**What it measures.** Whether any `page_views` row with `is_bot = 1` and a label in
+`AI_CRAWLER_LABELS` (`apps/api/src/lib/bot-classification.ts`) was written in the last three closed
+UTC days. It fires only on a tier that has such a row from before. A tier that never had one, such
+as staging behind Cloudflare Access, passes with "nothing to measure".
+
+**What a firing means.** AI crawlers stopped reaching the site, and the vendor Performance crawl
+counts went quiet with no error (`VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 4). Look at these first:
+
+1. **The zone's bot settings.** Read `docs/waf-rate-limits.md` §3b and compare the dashboard with
+   it. A preset that flipped to block AI crawlers is the likeliest cause. Cloudflare Security
+   Analytics shows the blocked requests by verified-bot category.
+2. **`robots.txt`.** A `Disallow` for these agents (`apps/web/src/server/robots.ts`) makes the
+   well-behaved ones stop fetching. It also changes what the Terms of Service permit
+   (`docs/LEGAL_IMPACT_REVIEW.md`, Terms "Acceptable use").
+3. **A label change.** A release that renamed an AI crawler's `bot_name` without adding the new
+   label to `AI_CRAWLER_LABELS` makes the rows invisible to this check. The spec in
+   `bot-classification.spec.ts` only checks that each listed label exists.
+4. **A datatool copy into this tier.** As for the browser evidence check above, a copy empties
+   `page_views`. It cannot fire this check alone, because the history read finds no row either.
+
+**Repair.** Nothing restores the missing crawls. Fix the cause, then note the gap in the health
+report.
+
+### Search console pull missed
+
+**Check:** `search_console_pull_missed`, severity `error` (AECI-936). It pages through the
+`data-quality-error` alert and is in the daily digest.
+
+**What it measures.** Whether `job_runs` has a `search-console-pages` row that started after the
+newest Sunday 22:00 UTC tick at least two hours old. Any run counts, an operator re-pull included.
+A tier where the job never ran passes with "nothing to measure". It sees one missed Sunday on the
+Monday 04:00 UTC run. The CI liveness sweep watches the same job, but only after 14.25 days.
+All three Search Console checks are skipped on a tier that cannot run the pull: no
+`GSC_SA_KEY_JSON`, `INDEXNOW_KEY` or `PUBLIC_SITE_URL`. So staging, demo and local never raise
+them.
+
+**What a firing means.** The Sunday tick did not enqueue the job, or the queue never ran it. Look at
+the `search-ingest` row on `/admin/system` for the same Sunday. If it ran, the enqueue of
+`search_console_pages` failed. If neither ran, the cron did not fire: follow "Cron runs missing or
+stuck in flight on `/admin/system`" below.
+
+**Repair.** Run the weekly range the finding prints. Steps: "Re-pull Search Console days or
+windows" above.
+
+### Search console stale
+
+**Check:** `search_console_stale`, severity `error` (AECI-936). It pages through the
+`data-quality-error` alert and is in the daily digest.
+
+**What it measures.** Whether the newest `search_console_pulls.fetched_at` for Google is older than
+`SEARCH_CONSOLE_STALE_DAYS` (8 days, ruled 2026-12-16). A tier that never pulled passes with "nothing to measure". The vendor
+Performance page shows the same staleness note to vendors (`VENDOR_PERFORMANCE_SPEC.md` §4.4).
+
+**What a firing means.** No run wrote a day for that long. Either the job stopped, which
+`search_console_pull_missed` also says, or every run since failed, which the failure emails say.
+Read the newest `search-console-pages` rows on `/admin/system`.
+
+**Repair.** Fix the cause, then run the weekly range the finding prints.
+
+### Search console gaps
+
+**Check:** `search_console_gaps`, severity `error` (AECI-936). It pages through the
+`data-quality-error` alert and is in the daily digest.
+
+**What it measures.** Every day from the floor to the newest pulled day with no
+`search_console_pulls` row, and every 28-day query window that ends there with no
+`search_console_window_pulls` row. Days after the newest pulled day are the not-yet-final edge, so
+they do not count. A tier that never pulled passes with "nothing to measure".
+
+**What a firing means.** A run deleted a day and crashed before its ledger row, a call failed and
+nothing pulled the day since, or the backfill has not reached it. Each line names a range and its
+re-pull command.
+
+**Repair.** Run each printed command, or `--all`. Steps: "Re-pull Search Console days or windows"
+above.
 
 ## Cron runs missing or stuck in flight on `/admin/system`
 
@@ -2631,6 +2721,116 @@ the Google figures. The Bing clicks and impressions include every vertical, Chat
 `network_error`, never the runtime's text. If you ever see `apikey=` in either, or in a Cloudflare
 trace, treat the key as leaked: delete it in BWT and rotate it (`docs/environments.md`).
 
+## Search console pages partial or failed
+
+**Signal:** the `cron-job-failed-alert` email for `search-console-pages`, the same day. Also
+`aeci.search_console_pages.run{outcome:partial}` or `{outcome:failed}` (AECI-936). The job has no
+trigger of its own. The Sunday 22:00 UTC `search-ingest` tick enqueues it beside that job, in one
+`sendBatch`. Each point is tagged `phase:weekly`, `phase:backfill` or `phase:repull`.
+
+**Chris ruled on 2026-12-16 that no failure of this job is silent.** A run that did not finish clean
+records `job_runs.outcome = failed`, so `withJobRun` sends the email. That covers a failed Google
+call, a day or window Google answered empty though it holds rows, a weekly day the budget left
+behind, a refused key, a refused enqueue and a capped chain. The heartbeat keeps the chunk's own
+`partial`. The email's reason has three parts:
+
+```
+search-console-pages did not finish clean: <causes>. Not written: day 2026-12-08, window 2026-12-12. Re-pull: pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-08 --through 2026-12-08 --window-from 2026-12-12 --window-through 2026-12-12 --apply --allow-production See docs/runbooks/alerts.md "Re-pull Search Console days or windows".
+```
+
+**What to do.** Read the causes, fix the cause if it is ours, then run the printed command. Its steps
+are in "Re-pull Search Console days or windows" below. A day or window that was not written keeps its
+old rows, or has no ledger row and reads as a gap. Either way the next day's `search_console_gaps`
+check names any hole still open.
+
+**What the job does.** It reads Google's Search Analytics per page, one call per day, with the same
+service account as `search-ingest`. It writes `search_console_daily`, the ledger
+`search_console_pulls`, `search_console_query_windows` and its ledger `search_console_window_pulls`
+(`DATABASE_SCHEMA.md` §9.20 to §9.24). A pull replaces the day or window it writes.
+The weekly message re-pulls the newest 14 complete days. If any older day since 2026-07-05 has no
+ledger row, it chains backfill messages on the reconcile queue, 28 days each. Every message writes
+its own `job_runs` row. A run's rows share `detail.runId`, and `detail.chunk` counts the messages.
+
+**The causes,** from `detail.results[].failures` and `detail.reason`:
+
+| Cause | What it means | What to do |
+|---|---|---|
+| `quota` | Google answered 429. The message stopped starting calls and the chain ended | Wait a day, then run the printed command |
+| `transient` | A 5xx, a dropped connection or a timeout, after the retries | Run the printed command. If it fails again, wait a day |
+| `rejected` | Another 4xx. The request shape is wrong | File an issue with the `job_runs` row. Google may have changed the API |
+| `token=transient` (`token_transient`) | Google's token endpoint failed after the retries. Nothing was written | Run the printed command, which names the weekly range |
+| `final_days=…` | The call that tells which weekly days are final failed. Empty weekly days were not written | Run the printed command |
+| `emptied` | Google answered empty for a final day or window that holds rows. The old rows were kept | Compare with the Search Console UI for that day. Re-pull once Google shows data again. If Google really shows nothing, file an issue: the guard keeps the old rows until a person decides |
+| `deferred` | The weekly message ran out of its row or time budget before the day. The weekly range does not chain | Run the printed command |
+| `chain_capped` | A run sent 30 messages and stopped. Sixteen months of history is 18 messages, so the chain is not converging | Read the run's `job_runs` rows for a day that fails in every chunk. Re-pull the rest |
+| `chain_enqueue_failed` | The next message could not be sent | Check the reconcile queue in the Cloudflare dashboard, then run the printed command |
+| `token_http_4xx` or `google_refused_credential` | Google refused the key. `search-ingest` and `gsc-inspect` fail the same way | Follow steps 1 to 3 of "gsc-inspect halted on quota or failed" above, then run `--all` |
+
+**A D1 error** (`aeci.search_console_pages.crashed`). The queue retries the message, and the last
+attempt sends the email. A pull deletes the day or window, then writes its rows, then the ledger
+row last. A crash between those leaves a day with no ledger row. `search_console_gaps` names it the
+next morning.
+
+**Deferred days in the backfill and a re-pull are normal.** A message stops starting new days at
+200,000 Google rows (`SCP_ROW_BUDGET`) or after 5 minutes (`SCP_TIME_BUDGET_MS`). It passes the rest
+to the next chained message. `detail.results[].days.deferred` and `.windows.deferred` count them.
+
+**`outcome:skipped` is the correct state outside production.** It needs `GSC_SA_KEY_JSON`,
+`INDEXNOW_KEY` and `PUBLIC_SITE_URL`, the same signal as `search-ingest`.
+
+## Re-pull Search Console days or windows
+
+Not an alert on its own. Every Search Console alert above and below points here. Chris accepted
+delete-and-replace on 2026-12-16 on the condition that a hole can be fixed with one action. This is
+that action (ADR 0022, AECI-936 amendment).
+
+**How it works.** `ops:search-console-repull` sends one `search_console_pages` message with a
+`repull` range onto `aeci-reconcile-{env}`. The Worker runs it through the cron's own code with
+`phase: repull`. Every day and window in the range is pulled again, ledgered or not, and replaced
+whole. The ledger row is written last. The message chains the rest of the range, 28 days a message,
+up to 30 messages. Each message writes a `job_runs` row with the printed `runId` and
+`trigger: manual`.
+
+**It is safe to run twice, and safe beside the Sunday run.** A re-pull replaces whole days, so a
+second run leaves what the first did. The reconcile queue runs one message at a time
+(`max_concurrency: 1`), so a re-pull and the Sunday run never interleave. A day either holds one
+run's rows and its ledger row, or no ledger row.
+
+**1. Find what to pull.** Use the command the alert printed. Or read the gaps. Sign in to the site
+as an admin, then open this URL in the same browser. `gaps` lists each hole with its
+`repull_command`. `days` and `windows` give every day and window since the floor with its ledger
+state. `runs` gives the newest ten runs.
+
+```
+https://www.aecintegrations.com/api/admin/seo/search-console-pulls
+```
+
+**2. Dry run.** Run it from the repo root. It prints the message it would send and sends nothing.
+These forms are for a day range, one window, a window range, and everything since the floor.
+
+```bash
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-01 --through 2026-12-07
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --window 2026-11-28
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --window-from 2026-08-01 --window-through 2026-12-12
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --all
+```
+
+**3. Apply.** The shell needs `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Queues
+Edit. The script finds the queue id by name. Add `--apply --allow-production` to the same command.
+
+```bash
+pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-01 --through 2026-12-07 --apply --allow-production
+```
+
+**4. Watch it.** Open `/admin/system` and read the `search-console-pages` row, or the `runs` list
+from step 1. A clean run reads `outcome: ok` on every message of the `runId`. A run that fails sends
+the same email with what is still missing. When it ends, read step 1 again. `gaps` should be empty.
+
+**Limits.** A range is clamped to the floor and to the newest complete day. A day or window inside
+the newest 14 days is asked with the final-days call first. A window that ends after Google's
+newest final day is skipped. An empty answer for a day that holds rows keeps the old rows and
+reports `emptied`.
+
 ## Backfill traffic classifications
 
 Not an alert. Use this to classify past `page_views` days at the current classifier version
@@ -2793,6 +2993,223 @@ cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SE
 9. A new cron trigger takes about 15 minutes to propagate after a deploy.
 
 To prove one acceptance, use `legal.md` "Prove an acceptance was not edited".
+
+## Outbound click export failed or stale
+
+Use this when the `outbound-clicks-export` run in GitHub Actions is red, the liveness sweep reports
+`outbound-clicks-export` MISSING or STALE, or the daily data-quality email lists `outbound_clicks_stale`
+or `outbound_clicks_gaps`. Both checks are `error`, so they page through the daily `data-quality-error`
+alert.
+
+What the job does: `.github/workflows/outbound-clicks-export.yml` runs at 02:20 UTC. It asks PostHog
+for daily totals of the `external_link_clicked` event, grouped inside PostHog, and posts each of the
+last 7 complete UTC days to `POST /api/internal/outbound-clicks/day`. The Worker replaces the day and
+writes its ledger row last (`DATABASE_SCHEMA.md` §9.25 and §9.26, `VENDOR_PERFORMANCE_SPEC.md` §3.8).
+The Performance report shows a click figure only for stored days. A day not stored reads as
+unavailable, never as zero, so a stopped export hides click figures day by day. It never shows a wrong
+number. Nothing is lost while the export is down, because PostHog keeps the events and a later run
+posts the days again.
+
+Three signals belong to this job:
+
+- **The run is red.** The script exits 1 when PostHog or our API failed, a day was not stored, or the
+  guard tripped. It exits 2 on a missing secret.
+- **The liveness sweep reports `outbound-clicks-export` MISSING or STALE.** Its heartbeat,
+  `aeci.outbound_clicks.ingest`, is emitted for every stored day. A 401 emits nothing, so a missing
+  token reads as MISSING. The sweep's message names the workflow, not a Cloudflare cron.
+- **`outbound_clicks_stale`** is the newest stored day more than 2 days before today (UTC). An empty
+  ledger does not raise it. On a fresh install the check returns only the note "No day stored yet", and the
+  liveness sweep's `activeFrom` covers a job that never ran. **`outbound_clicks_gaps`** is a day between the
+  oldest and the newest stored day with no ledger row. Both are skipped on a tier with no
+  `OUTBOUND_CLICKS_INGEST_TOKEN`, so only production raises them.
+
+Read the red run's log first. Then match it here.
+
+| What the log shows | Means | Do |
+|---|---|---|
+| `OUTBOUND_CLICKS_INGEST_TOKEN is empty` or `POSTHOG_OUTBOUND_CLICKS_API_KEY is empty` (exit 2) | A GitHub secret is not set | Set it. "Outbound click export: first-time setup" below has the steps |
+| `… was not stored (401)` | The Worker has no `OUTBOUND_CLICKS_INGEST_TOKEN`, or it differs from the GitHub secret `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION` | Set both from the same value. Only `promote-to-prod` pushes the Worker secret from the GitHub one, so setting or rotating the GitHub secret does nothing until the next promote. Push it the same day: re-run `promote-to-prod` on the current prod SHA, or run `wrangler secret put OUTBOUND_CLICKS_INGEST_TOKEN --env production` from `apps/api`. Then dispatch the workflow and confirm a green run |
+| `PostHog query returned HTTP 401` or `403` | The personal API key was revoked, expired, or has the wrong scope or project | Create a new key with the scope "query read" only, on the production project only, and replace the GitHub secret `POSTHOG_OUTBOUND_CLICKS_API_KEY`. No push to the Worker is needed |
+| `PostHog query returned HTTP 429` or a 5xx | PostHog is rate-limiting or down | Re-dispatch once, later. Do not loop it |
+| `PostHog holds N external_link_clicked events … and the filtered query kept none` | The guard tripped. A filter stopped matching: the `$virt_traffic_type` bot verdict, the internal-user filter or the host. Nothing was posted for that chunk | Do not widen the filters to make it green. Find what changed in PostHog (a renamed property, a changed bot verdict) and fix `clickTotalsQuery` in `apps/api/src/lib/outbound-clicks-export.ts`. Then re-dispatch for the days the run named |
+| `… was not stored (400)` | Our API refused the body. The `day` is outside the window or not a real date, a row is outside the schema, or the day holds more than 5,000 rows | Read the response text in the log. A `day` must be a real, complete UTC day on or after 2026-10-10. A schema error or a day over the row cap is a runner defect, because the runner cuts a day at 5,000 rows first: file it |
+| `… was not stored (413)` | The body is over 2,000,000 bytes. A day within the 5,000 row cap does not reach it | File it. This is the only 413 |
+| A `::warning::` that a day "was cut at the row cap" | The day was truncated. It was posted, and the run is green | See "A truncated day" below |
+| `… was not stored (500)` | A D1 error. PostHog Logs under `source:outbound-clicks-ingest` carries the trace id | Re-dispatch once. A repeat is a D1 problem: see "A scheduled job failed" |
+
+**A truncated day.** The job log prints a `::warning::` and the day's line ends `TRUNCATED`. The day was
+posted. The runner kept its 5,000 largest rows and counted the rest as unattributed. The Performance report
+adds the note "On N days of this period we kept only the largest click groups", and click figures on those
+days are a floor. The cause is almost always forged events: the PostHog project key is public, so anyone can
+send `external_link_clicked` with made-up ids. Check in PostHog for the truncated day. Count the events by
+`source_entity_id` and by `$host`, and look for thousands of distinct ids that are not in the catalog.
+A real busy day holds a few hundred rows, so a cut day is not traffic. Nothing needs re-running. A day
+stays truncated until the day is posted again and fits. Do not raise the cap to make the warning go away.
+If it repeats daily, file an issue for an upstream filter.
+
+**A high `unresolved` count.** The Worker drops a row whose source page or owner id is not in the catalog and
+adds its clicks to the ledger's `unresolved`. A few clicks after a product was retracted are normal. A count
+that is a large share of the day's `clicks` means forged or stale ids. Read it with the ledger query under
+"Confirming it is fixed", which lists `unresolved` and `truncated`. Nothing is stored for those rows, so
+there is nothing to clean up. A count that stays high for days is the same forged-event problem as a
+truncated day: look in PostHog.
+
+**A gap.** `outbound_clicks_gaps` names each day. The usual cause is a post that stopped between
+batches, or a day the runs missed while the export was down. Re-dispatch the workflow for just that
+day, with `from` and `to` set to it. A day older than 7 days is not re-pulled by the daily run, so a
+gap there stays until you do this.
+
+```bash
+gh workflow run outbound-clicks-export.yml -f from=2026-12-10 -f to=2026-12-10
+```
+
+Replace the two dates with the day the check named. Re-posting a day is safe: it replaces the day whole. Never post a day by hand with `curl` while the job
+runs. Two posts of one day at once can leave a mix of rows, and the workflow's concurrency group only
+protects workflow runs.
+
+**Stale after a long stop.** Dispatch with `from` set to the day after the newest stored day and `to`
+set to yesterday. The run posts them oldest first. One run holds up to 31 days to a PostHog query and
+all of them are fine in one dispatch.
+
+If the heartbeat is missing and there is no red run, the schedule did not fire. GitHub disables a
+scheduled workflow after 60 days without repository activity, and can delay or drop a scheduled run
+under load. List the recent runs to tell which.
+
+```bash
+gh run list --workflow outbound-clicks-export.yml --limit 5
+```
+
+Check the secrets exist by name. Neither store returns the value.
+
+```bash
+gh secret list
+```
+
+```bash
+pnpm --dir apps/api exec wrangler secret list --env production
+```
+
+**Confirming it is fixed.** A green run, then `outbound_click_pulls` holds a row for yesterday and for
+every day the check named. This read changes nothing.
+
+```bash
+pnpm --dir apps/api exec wrangler d1 execute aeci-app-production --env production --remote --command "select day, rows, clicks, unattributed, unresolved, truncated, source, pulled_at from outbound_click_pulls order by day desc limit 10"
+```
+
+The next 04:00 UTC data-quality run then lists neither check.
+
+## Outbound click export: first-time setup
+
+Do this once, before the first production run of `outbound-clicks-export`, and again to rotate either
+secret. It needs a PostHog admin, the GitHub repository settings and the Cloudflare deploy path. Until
+the token reaches the Worker, every post answers 401. An empty ledger does not raise
+`outbound_clicks_stale`, so nothing pages while you set up. The liveness entry does. Its `activeFrom` is
+2026-12-23T00:00:00Z. The ingest token must be on the production Worker, and the first dispatch must have
+stored a day, before that time. Otherwise the liveness sweep reports `outbound-clicks-export` MISSING. The
+steps need not happen in one sitting, but they must finish before that date. The Performance report shows
+no click figure until a day is stored.
+
+0. **Check the WAF and prove one day posts.** This is the "not checked yet" item of
+   `docs/waf-rate-limits.md` §6.2. The first production run must not be the first time the zone sees this
+   path and its JSON body. First run the corpus check of `docs/waf-rate-limits.md` §2a. It needs the
+   production slug list, built by two read-only queries described in
+   `scripts/ops/2026-09-waf-secret-file-block/README.md` §1. With `/tmp/aeci-slugs.txt` written, run it
+   from the repository root.
+
+```bash
+node scripts/ops/2026-09-waf-secret-file-block/check-corpus.mjs /tmp/aeci-slugs.txt
+```
+
+   It must end with `failures=0` and exit 0. Then, after steps 1 to 4 below, dispatch a one-day export for
+   yesterday and confirm it is not challenged or blocked. Step 5 is that dispatch. Do not start the backfill
+   until it is green.
+
+1. **Create the PostHog key.** In PostHog, open the production project (`aec-integrations`, 354071),
+   then personal API keys in your account settings. Create a key named `aeci-outbound-clicks-export`.
+   Give it the scope "query read" and nothing else. Limit it to the production project only. PostHog
+   shows the value once. The key never goes in a Worker or in the repository (ADR 0024).
+
+2. **Set the GitHub secret for the key.** The command prompts for the value.
+
+```bash
+gh secret set POSTHOG_OUTBOUND_CLICKS_API_KEY
+```
+
+3. **Generate the ingest token and set its GitHub secret.** This command generates a random value
+   and sends it straight to GitHub, so you never see it.
+
+```bash
+openssl rand -hex 32 | gh secret set OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION
+```
+
+4. **Push the token to the Worker.** Setting the GitHub secret does not reach the Worker by itself.
+   Run `promote-to-prod` on the current production SHA. It pushes `OUTBOUND_CLICKS_INGEST_TOKEN`
+   to `aeci-api-production`. This is the normal path.
+
+   If you cannot promote now, set the Worker secret by hand instead. You must hold the value for
+   that, so do not use the pipe in step 3. Print a value, copy it, set the GitHub secret from it,
+   then set the Worker secret from the same value. Each command below prompts for the value.
+
+```bash
+openssl rand -hex 32
+```
+
+```bash
+gh secret set OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION
+```
+
+```bash
+pnpm --dir apps/api exec wrangler secret put OUTBOUND_CLICKS_INGEST_TOKEN --env production
+```
+
+5. **Dispatch one day.** Set `from` and `to` to yesterday's date in UTC. The example is for a run on
+   2026-12-16. It must be green and store the day before you go on. A 401 means step 4 has not
+   reached the Worker. A challenge or a block page in the log means the zone rules need a look (step 0).
+
+```bash
+gh workflow run outbound-clicks-export.yml -f from=2026-12-15 -f to=2026-12-15
+```
+
+```bash
+gh run watch
+```
+
+6. **Run the backfill.** One dispatch covers the whole history, from 2026-10-10, the day clicks first
+   carried their owner (AECI-933), to yesterday. Set `to` to yesterday's date in UTC. The example is for
+   a run on 2026-12-16.
+
+```bash
+gh workflow run outbound-clicks-export.yml -f from=2026-10-10 -f to=2026-12-15
+```
+
+```bash
+gh run watch
+```
+
+   The run posts one day at a time, oldest first, and prints each day's totals. A `::warning::` that a
+   day was cut at the row cap means forged events. See "A truncated day" in "Outbound click export
+   failed or stale".
+
+7. **Verify.** All three must hold.
+   - The run is green.
+   - The ledger holds a row for every day from 2026-10-10 to yesterday. This read changes nothing.
+
+```bash
+pnpm --dir apps/api exec wrangler d1 execute aeci-app-production --env production --remote --command "select count(*) as days, min(day) as first_day, max(day) as last_day, sum(unresolved) as unresolved, sum(truncated) as truncated_days from outbound_click_pulls"
+```
+
+   - The admin Insights tab for a vendor with outbound clicks shows the clicks card, and its facts
+     list says "Clicks collected from 2026-10-10".
+
+8. **Move `activeFrom`.** The liveness entry `outbound-clicks-export` in
+   `observability/posthog/project-config.json` carries `activeFrom` 2026-12-23T00:00:00Z. Before it
+   passes, the sweep prints PENDING instead of MISSING. The first production heartbeat must land before
+   then. Once it is in, delete the `activeFrom` line in a PR, so a later outage reads MISSING (the
+   AECI-1568 lesson). If the first run will slip past 2026-12-23, move `activeFrom` to the day after the
+   first production run in a PR before that date.
+
+To rotate the token later, repeat steps 3 and 4 and dispatch the workflow once. To rotate the PostHog
+key, repeat steps 1 and 2.
 
 ## Runbooks kept in other files
 

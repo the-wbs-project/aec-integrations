@@ -5,7 +5,10 @@
  * "Search console". Contracts: `packages/shared/src/api/admin-seo.ts`.
  * Derivations: `lib/seo-queue.ts` and `lib/seo-funnel.ts`.
  *
- * All three are reads behind `requireAdmin()`. No `audit_log` row (ADR 0022), no
+ * `GET /api/admin/seo/search-console-pulls` (AECI-936): the Google per-page pull's
+ * ledger, every day and window with its state, the gaps and their re-pull commands.
+ *
+ * All four are reads behind `requireAdmin()`. No `audit_log` row (ADR 0022), no
  * `rateLimit()` (ADR 0026, reads are never limited), no `Cache-Tag`: `/admin/*`
  * is uncacheable. Every URL is absolute, built on `publicSiteBase(env)`, so it
  * pastes straight into URL Inspection.
@@ -15,12 +18,15 @@
  * the counts, which is what `/trend` reads for lane depth.
  */
 import {
+  SearchConsolePullsResponseSchema,
   SeoFunnelResponseSchema,
   SeoQueueQuerySchema,
   SeoQueueResponseSchema,
   SeoTrendQuerySchema,
   SeoTrendResponseSchema,
   type AdminSnapshotMetricKey,
+  type SearchConsoleGap,
+  type SearchConsolePullsResponse,
   type SeoEngine,
   type SeoFunnelResponse,
   type SeoQueueItem,
@@ -44,6 +50,13 @@ import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { publicSiteBase } from '../lib/public-urls';
 import { reindexAgeOnDay, type StampedReading } from '../lib/metrics-snapshot';
 import { readSeoFunnel } from '../lib/seo-funnel';
+import {
+  readSearchConsoleLedger,
+  readSearchConsoleRuns,
+  searchConsoleGaps,
+  searchConsoleRepullCommand,
+} from '../lib/search-console-health';
+import { readSearchConsoleFreshness } from '../lib/search-console-pages';
 import {
   EDGE_VERIFIED_SINCE,
   SEO_CRAWL_COHORT_DAYS,
@@ -335,6 +348,87 @@ export function createAdminSeoFunnelHandler(
     const body: SeoFunnelResponse = await readSeoFunnel(db, clock());
     validateResponseInDev(c.env, () => {
       SeoFunnelResponseSchema.parse(body);
+    });
+    return json(body);
+  };
+}
+
+/**
+ * `GET /api/admin/seo/search-console-pulls` (AECI-936): every Pacific day since the
+ * floor and every query window, pulled or not, with the ledger row; the holes below
+ * the newest pulled day as ranges, each with the paste-ready re-pull command; and the
+ * newest ten `job_runs` rows, which is where a re-pull's chain shows its progress.
+ * A read: it writes nothing and starts nothing (`ADMIN_PANEL_SPEC.md` §13 D8). The
+ * re-pull itself is `ops:search-console-repull`.
+ */
+export function createAdminSeoSearchConsolePullsHandler(
+  dbFor: DbFactory = getDb,
+  clock: () => Date = () => new Date(),
+): (c: AdminContext) => Promise<Response> {
+  return async (c) => {
+    const now = clock();
+    const { db } = dbFor(c.env);
+    const [state, freshness, runs] = await Promise.all([
+      readSearchConsoleLedger(db, now),
+      readSearchConsoleFreshness(db, 'google', now),
+      readSearchConsoleRuns(db),
+    ]);
+    const gaps = searchConsoleGaps(state);
+    const gapRows: SearchConsoleGap[] = [
+      ...gaps.days.map((r) => ({
+        kind: 'days' as const,
+        from: r.from,
+        through: r.through,
+        repull_command: searchConsoleRepullCommand({ days: r }),
+      })),
+      ...gaps.windows.map((r) => ({
+        kind: 'windows' as const,
+        from: r.from,
+        through: r.through,
+        repull_command: searchConsoleRepullCommand({ windows: r }),
+      })),
+    ];
+    const body: SearchConsolePullsResponse = {
+      generated_at: now.toISOString(),
+      floor: state.floor,
+      weekly: state.weekly,
+      newest_pulled_day: state.newestPulledDay,
+      freshness: { fetched_at: freshness.fetchedAt, note: freshness.note },
+      gaps: gapRows,
+      repull_all_command: searchConsoleRepullCommand({ all: true }),
+      days: state.days.map((d) => ({
+        day: d.day,
+        pulled: d.pulled,
+        rows: d.rows,
+        truncated: d.truncated,
+        fetched_at: d.fetchedAt,
+        source: d.source,
+      })),
+      windows: state.windows.map((w) => ({
+        window_end: w.windowEnd,
+        window_start: w.windowStart,
+        pulled: w.pulled,
+        rows: w.rows,
+        truncated: w.truncated,
+        fetched_at: w.fetchedAt,
+        source: w.source,
+      })),
+      runs: runs.map((r) => {
+        const d = (r.detail ?? {}) as Record<string, unknown>;
+        const str = (v: unknown) => (typeof v === 'string' ? v : null);
+        return {
+          started_at: r.startedAt,
+          finished_at: r.finishedAt,
+          outcome: r.outcome,
+          run_id: str(d.runId),
+          chunk: typeof d.chunk === 'number' ? d.chunk : null,
+          trigger: str(d.trigger),
+          reason: str(d.reason),
+        };
+      }),
+    };
+    validateResponseInDev(c.env, () => {
+      SearchConsolePullsResponseSchema.parse(body);
     });
     return json(body);
   };

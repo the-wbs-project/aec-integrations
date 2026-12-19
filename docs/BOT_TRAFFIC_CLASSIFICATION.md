@@ -1,6 +1,6 @@
 # Bot traffic classification
 
-**Status: the record of truth for how AECi classifies traffic. It describes classifier `tc-2026.11.3`, checked against the code on 2026-11-26 on top of commit `023bb8dcc`, with the `Google-InspectionTool` label from AECI-2061.**
+**Status: the record of truth for how AECi classifies traffic. It describes classifier `tc-2026.12.1`, checked against the code on 2026-12-10 on top of commit `da63e6c1`, with the purpose split and `bot_purpose` from AECI-762.**
 
 This is the one place that states how page views are sorted into bots, people and everything in between. Part 1 explains every check for a reader who knows the product but not the code. Part 2 is the technical specification.
 
@@ -51,7 +51,7 @@ We can only read some details at this moment, because we do not keep them afterw
 | # | Check | The question it asks | What it can get wrong |
 |---|---|---|---|
 | 1 | **Cloudflare's confirmed list** | Has Cloudflare confirmed this is a known crawler, such as Googlebot? | Very little. This is the strongest evidence we have. |
-| 2 | **The visitor's name tag** | Does the browser's description of itself name a known bot, or use a word like "bot", "crawler" or "spider"? We keep a list of 23 named crawlers. | A bot can leave the word out. A faker can also claim to be Googlebot. Either way it is still not a person. |
+| 2 | **The visitor's name tag** | Does the browser's description of itself name a known bot, or use a word like "bot", "crawler" or "spider"? We keep a list of 30 named crawlers. | A bot can leave the word out. A faker can also claim to be Googlebot. Either way it is still not a person. |
 | 3 | **Who owns the network** | Does the request come from a data center or cloud company on our list of 109 networks? | A real person on a VPN or a cloud desktop looks the same. This is why it never decides alone. |
 | 4 | **What kind of network it is** | Does a public directory list this network as a content or infrastructure company rather than an internet provider? | Many networks are not in the directory, and those tell us nothing. This counts as the same kind of clue as check 3, not a second one. |
 | 5 | **Does the request look like a browser** | A real browser sends a recognizable set of details with each request. Are they all there, and do they agree with what the visitor claims to be? | Cheap tools fail this. A real browser driven by a robot passes, because it really is a browser. |
@@ -135,7 +135,7 @@ We ran each of these through the real classifier code.
 | **Daily email only** | The ten largest Unresolved clients, by browser identity and network, with a warning above 5%. Then the five largest browser identities added up across every network they used, with the same warning. Then the three largest groups of browser identities that share a main network, with the same warning. |
 | **Admin activity page** | The group for each individual view, with a filter |
 | **Top products and top sources** | Views with known or suspected bots removed, and views from the listed data center networks |
-| **Vendor performance report, not built yet (AECI-940)** | The spec calls for the same removal, plus the vendor's own visits. Vendors will never see the groups. |
+| **Vendor performance report, admin Insights read (AECI-940)** | Views with known or suspected bots removed on each day's latest classifier version, plus the operator's and the vendor's own visits. Built for the operator first; vendors will never see the groups. |
 | **Public "trending" card on the home page** | The older, simpler filter. It does not use the four groups yet. See question 2. |
 | **Public "Most viewed" row on the home page** | Views in Browser with human evidence or Unresolved. Known and suspected bots are out. |
 
@@ -186,7 +186,7 @@ The cron runs at 00:45 because SPA follow-up evidence reads 30 minutes past the 
 
 | Order | Test | Result |
 |---|---|---|
-| 1 | `NAMED_BOTS`: 23 regexes | `bot_name` = crawler label |
+| 1 | `NAMED_BOTS`: 30 regexes | `bot_name` = crawler label, and `bot_purpose` = its purpose |
 | 2 | `GENERIC_BOT_RE`: `bot`, `crawl`, `spider`, `scraper`, `slurp`, `headless`, `phantom`, `python-requests`, `python-urllib`, `go-http-client`, `node-fetch`, `okhttp`, `libwww`, `httpclient`, `scanner`, `facebookexternalhit`, `curl/`, `wget/` | `Other bot` |
 | 3 | `DATACENTER_ASNS`: 109 entries | Network label, such as `Datacenter (AWS)` |
 | 4 | None | `is_bot = 0` |
@@ -197,6 +197,10 @@ Rules that must hold:
 - A new `DATACENTER_ASNS` entry needs a verified hosting holder and a human decision. Classifier evidence never adds one.
 - AS714 Apple, AS22616 Zscaler, AS208323 Tor exits, mixed consumer networks and tier-1 transit are excluded on purpose.
 - `scripts/ops/backfill-page-view-bots.sql` must mirror the map. A spec fails CI on drift.
+- One label, one purpose (AECI-762). `bot_purpose` is `botPurposeOf(bot_name)`, stored at ingest: `index`, `training`, `assistant_fetch`, `preview` or `other`, and NULL when `is_bot = 0`. Datacenter labels read `other`, except the LinkedIn and Telegram link previewers, which read `preview`. A new `NAMED_BOTS` label needs a purpose, and a spec fails CI without one. The classifier does not read `bot_purpose`.
+- `AhrefsBot` and `SemrushBot` read `bot_purpose = 'other'` (Chris, 2026-12-15). They crawl for SEO-tool customers, so a vendor must not see them counted as search indexing. The classifier's own map still gives them `purpose_indexing` (see **Purpose** below). The two differ on purpose: that map is a rule input, and moving it would change reason codes and need a new version. `MJ12bot`, `DotBot` and `DataForSeoBot` read `bot_purpose = 'other'` too (Chris, 2026-12-16), and the bot-purpose backfill writes the same. The classifier map still gives all five `purpose_indexing`, for the same reason.
+- From `tc-2026.12.1`, `OAI-SearchBot (OpenAI)` and `ChatGPT-User (OpenAI)` replace `OpenAI`. `Perplexity-User` leaves `PerplexityBot`. `DuckAssistBot` leaves `DuckDuckBot`. `Meta-ExternalAgent (Meta)` and `Facebook (link preview)` replace `Meta`. `Claude-SearchBot (Anthropic)`, `MistralAI-User` and `CCBot (Common Crawl)` are new. Before, Claude-SearchBot and CCBot read `Other bot`, and MistralAI-User read as a person, because its user agent has no "bot" token.
+- `RETIRED_NAMED_BOT_LABELS` keeps `OpenAI` and `Meta` known to the classifier, so stored rows with them stay `ua_self_declared`. Six labels mixed purposes on stored rows (`LEGACY_MERGED_LABELS`): `OpenAI`, `Meta`, `PerplexityBot`, `ClaudeBot (Anthropic)`, `DuckDuckBot` and `Googlebot`. The one-time backfill in `scripts/ops/2026-12-page-view-bot-purpose-backfill/` leaves their `bot_purpose` NULL.
 
 ### 2.3 Ingest verdict: `client_verdict`
 
@@ -296,7 +300,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | Why unresolved | `no_corroboration`, `conflicting_signals`, `bot_label_unmapped`, `single_signal_network`, `single_signal_request_shape`, `single_signal_swarm`, `single_signal_rotator`, `single_signal_crawl_shape`, `single_signal_burst` |
 | Missing evidence, on any class | `evidence_no_asn`, `evidence_no_tls`, `evidence_pre_provenance`, `evidence_privacy_signal` |
 
-**Purpose.** A Cloudflare category is preferred over the stored label, because it is a check rather than a claim. Labels that merge purposes, such as `OpenAI`, `Meta` and `PerplexityBot`, get `purpose_unknown` (AECI-762). `Claude-User (Anthropic)` is an on-demand fetcher with its own label, so it reads `purpose_assistant_retrieval` (AECI-1626). Its rule sits above the `claudebot` rule because one of its forms carries `claudebot@anthropic.com` as a contact address. A row stored before AECI-1626 keeps its old label or `is_bot = 0`, because the classifier reads the stored label and not the user agent. The label is a claim: an unverified row that borrows the name reads the same, without `verified_edge`. `Google-InspectionTool` gets its own label from classifier `tc-2026.11.3` (AECI-2061), mapped to `purpose_monitoring`, because Search Console's URL Inspection and the Rich Results Test send it on demand. It is a test, not an index crawl. Its rule sits above the `Googlebot` rule. `Storebot-Google`, `Google-Extended` and `APIs-Google` stay under `Googlebot`. A row stored before AECI-2061 keeps `Googlebot`, so the search console's crawl predicate (`ADMIN_PANEL_SPEC.md` §5.24.4) still counts those rows as crawls.
+**Purpose.** A Cloudflare category is preferred over the stored label, because it is a check rather than a claim. Labels that merge purposes, such as `OpenAI`, `Meta` and `PerplexityBot`, get `purpose_unknown`. From `tc-2026.12.1` (AECI-762) ingest splits those agents into their own labels, and each new label maps to its purpose: `ChatGPT-User (OpenAI)`, `Perplexity-User`, `MistralAI-User` and `DuckAssistBot` read `purpose_assistant_retrieval`, `OAI-SearchBot (OpenAI)` and `Claude-SearchBot (Anthropic)` read `purpose_indexing`, `CCBot (Common Crawl)` and `Meta-ExternalAgent (Meta)` read `purpose_ai_training`, and `Facebook (link preview)` reads `purpose_preview`. The old labels keep `purpose_unknown`, because this map reads every stored row and their history stays mixed. A new `PerplexityBot` row is pure, but the map cannot tell it from an old one. The ingest column `bot_purpose` is the precise answer for a new row. The SEO-tool crawlers (`AhrefsBot`, `SemrushBot`, `MJ12bot`, `DotBot`, `DataForSeoBot`) read `purpose_indexing` here, as does the Cloudflare category `Search Engine Optimization`. `bot_purpose` gives `AhrefsBot` and `SemrushBot` `other` instead (§2.2). `Claude-User (Anthropic)` is an on-demand fetcher with its own label, so it reads `purpose_assistant_retrieval` (AECI-1626). Its rule sits above the `claudebot` rule because one of its forms carries `claudebot@anthropic.com` as a contact address. A row stored before AECI-1626 keeps its old label or `is_bot = 0`, because the classifier reads the stored label and not the user agent. The label is a claim: an unverified row that borrows the name reads the same, without `verified_edge`. `Google-InspectionTool` gets its own label from classifier `tc-2026.11.3` (AECI-2061), mapped to `purpose_monitoring`, because Search Console's URL Inspection and the Rich Results Test send it on demand. It is a test, not an index crawl. Its rule sits above the `Googlebot` rule. `Storebot-Google`, `Google-Extended` and `APIs-Google` stay under `Googlebot`. A row stored before AECI-2061 keeps `Googlebot`, so the search console's crawl predicate (`ADMIN_PANEL_SPEC.md` §5.24.4) still counts those rows as crawls.
 
 **Privacy rows.** `Sec-GPC: 1` or `DNT: 1` nulls the UA hash, ASN and holder, colo, Ray ID, referrer host, link token, request-shape facts, dedupe key and Turnstile verdict. `created_at` is cut to the hour, and no raw R2 envelope is written. `is_bot`, `bot_name`, `client_verdict` and `referrer_source` are still computed in memory and stored. A privacy row's human evidence reads as `no_corroboration`, not `conflicting_signals`, because nothing contradicts it. Its evidence gap is the one code `evidence_privacy_signal`, in place of `evidence_no_asn` and `evidence_no_tls`. A label the ASN rule can also write, such as `Censys (scanner)`, is never read as `ua_self_declared` on a privacy row, because the row has no ASN to tell which rule wrote it.
 
@@ -311,6 +315,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 - It is append-only: `ON CONFLICT (page_view_id, classifier_version) DO NOTHING`.
 - `TRAFFIC_CLASSIFIER_VERSION` and a SHA-256 fingerprint of `classifierRuleInputs()` are pinned by `traffic-classifier.spec.ts`, so an unversioned rule edit fails CI.
 - Each day reads its latest version, meaning the one evaluated last. Version strings are never compared.
+- Since AECI-940 the readers find each day's versions in the classification-day ledger, `page_view_classification_days` (`docs/DATABASE_SCHEMA.md` §9.7a), which the writer fills in the same batch as the rows. A classified day the ledger does not hold yet is read from the classification rows, so it is never treated as unclassified. No rule changed.
 - A chart or delta that spans a version is flagged and never blended (`classification_version_seam`, `POST_LAUNCH_MONITORING.md` §3c step 5).
 - The writes are derived and log-class under ADR 0022, so they emit no `audit_log` row.
 - The backfill cap is 370 days (`BACKFILL_MAX_AGE_DAYS`), which keeps its lookbacks clear of the 400-day `page_views` retention.
@@ -325,7 +330,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | Digest top Unresolved clients (`readTopUnresolvedClients`, AECI-1579) | `unresolved` rows at the day's latest version, `NOT_INTERNAL`, grouped by `(user_agent_hash, cf_asn)`. A NULL hash with a non-NULL ASN and no privacy signal is kept, as one no-user-agent client per network. Privacy rows and rows with neither are dropped. No `HUMAN` filter, because a row with `is_bot = 1` from the ASN rule alone is `unresolved`. | Yes. Report-only. |
 | Digest top Unresolved browser identities (`readTopUnresolvedIdentities`, AECI-1644) | The same population, grouped by `user_agent_hash` alone, with `countDistinct(cf_asn)` as the network count. A NULL hash never joins, so no-user-agent rows and privacy rows are dropped. A NULL ASN adds views but no network. | Yes. Report-only. |
 | Digest groups of Unresolved browser identities by main network (`readTopUnresolvedNetworkGroups`, AECI-1647) | The same population. Each identity's main network is its busiest non-NULL `cf_asn`, ties to the lower ASN. Identities that share one are grouped, and a group's views are its members' views on every network, NULL included. A group needs `NETWORK_GROUP_MIN_IDENTITIES` members. The main-network rule is `mainNetworkByIdentity` in `lib/coordinated-identities.ts`, shared with the AECI-1659 candidate so the two cannot disagree. An identity seen only with no network joins none. | Yes. Report-only. |
-| Vendor performance, not built (AECI-940, `docs/VENDOR_PERFORMANCE_SPEC.md` §2.2) | Specified as `HUMAN`, `NOT_INTERNAL`, `NOT_OWNER_VISIT`, minus automation classes | Filter only, as specified. No class counts or codes are shown to vendors. |
+| Vendor performance, not built (AECI-940, `docs/VENDOR_PERFORMANCE_SPEC.md` §2.2) | Specified as `HUMAN`, `NOT_INTERNAL`, `NOT_OWNER_VISIT`, minus automation classes on each view's own day's latest version. The class filter is built: `automationClassFilterForWindow`, of which `automationClassFilterForDay` is the one-day form. The reader is not. Its crawl groups are a read-time allow-list on `bot_name`, described below the alarms. | Filter only, as specified. No class counts or codes are shown to vendors. |
 | Public home trending (`lib/home-stats.ts`) | `HUMAN`, `NOT_INTERNAL` | **No** |
 | Public home "Most viewed" row, `home.popular_products` (`lib/home-stats.ts`, AECI-1586) | `NOT_INTERNAL`, with a row at the current `TRAFFIC_CLASSIFIER_VERSION` in `browser_with_human_evidence` or `unresolved` | Filter only. A version bump empties it until the window is backfilled (`docs/runbooks/alerts.md`, "Backfill traffic classifications"). Closed days are read from `page_view_product_daily`, whose stored class is this filter at the build's version (AECI-2262, `DATABASE_SCHEMA.md` §9.18). |
 | `traffic.page_views_human` in `metrics_daily` | `HUMAN`, `NOT_INTERNAL` | No, raw by design |
@@ -338,6 +343,31 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | `arrival_telemetry_unavailable` | Under 95% of arrivals carry `cf_asn` (`ARRIVAL_CF_COVERAGE_MIN`) |
 | `tables_unclassified` | The day has no classification rows, or the filter read failed. Tables show unfiltered. |
 | `collection_method_seam` | A `POST_LAUNCH_MONITORING.md` §3d row falls inside the 30-day chart window |
+| `ai_crawler_rows_absent` (data-quality, `warn`, AECI-762) | No `is_bot = 1` row with a label in `AI_CRAWLER_LABELS` in the last 3 closed UTC days, on a tier that has recorded one before. The edge has most likely started blocking AI crawlers (`waf-rate-limits.md` §3b) |
+| `days_unclassified` (`info`, AECI-940, not yet emitted) | The vendor Performance window form of `tables_unclassified`. Some of the window's days with counted views have no classification rows, so their views are not filtered by class. `params.days` is the count, and `params.days_with_views` the days with counted views it is a share of (AECI-941) |
+
+**The vendor Performance note codes (AECI-940).** The contract adds six `AdminNote` codes, with their severities in `SEVERITY` in `lib/admin-analytics.ts`. Only `days_unclassified` concerns classification. The other five are listed so the severity table and this doc agree. No reader emits any of them yet.
+
+| Code | Severity | Meaning (`VENDOR_PERFORMANCE_SPEC.md` §4.4) |
+|---|---|---|
+| `days_unclassified` | `info` | Some window days have no stored classes. Their views count unfiltered |
+| `search_console_not_connected` | `info` | Per-URL search data for an engine is not flowing |
+| `search_console_stale` | `warn` | An engine's last per-URL pull is older than `SEARCH_CONSOLE_STALE_DAYS` (8 days, ruled 2026-12-16) |
+| `pair_attribution_starts_at` | `info` | The window starts before integration-page views were attributed to both products (AECI-929) |
+| `small_group_suppressed` | `info` | A referrer-source or country cell is below the floor of 5 |
+| `partial_failure` | `warn` | One section's source failed. The rest of the report stands |
+
+**Crawl display groups are a read-time allow-list (AECI-940).** What a vendor sees per crawl group is decided by `CRAWL_DISPLAY_ALLOW_LIST` in `lib/crawl-display-groups.ts`. It is keyed on the stored `page_views.bot_name` label. A label it does not name, and a NULL label, counts as `other`. It is a third purpose mapping, separate from the stored `bot_purpose` (§2.2) and from the classifier's own purpose map (§2.7 **Purpose**). It is read at report time, so editing it changes no stored row, no reason code and no classifier version. A crawler leaves Other only by a ruling. The groups, in page order:
+
+| Group | Named `bot_name` labels | Status |
+|---|---|---|
+| `search_indexing` | `Googlebot`, `Bingbot` | Ruled 2026-12-15 |
+| `ai_search_indexing` | `OAI-SearchBot (OpenAI)`, `Claude-SearchBot (Anthropic)`, `PerplexityBot` | Ruled 2026-12-16: a fourth named group |
+| `ai_training` | `GPTBot (OpenAI)`, `ClaudeBot (Anthropic)` | Ruled 2026-12-16 |
+| `assistant_fetch` | `ChatGPT-User (OpenAI)`, `Claude-User (Anthropic)`, `Perplexity-User` | Ruled 2026-12-16 |
+| `other` | Every other label, and NULL | Always last |
+
+The list names fewer crawlers than either purpose map, on purpose. A stored `index` row from `Applebot` counts as Other. `AhrefsBot`, `SemrushBot`, `MJ12bot`, `DotBot` and `DataForSeoBot` count as Other too. The retired merged labels `OpenAI` and `Meta` are not named, so their rows count as Other (ruled 2026-12-16). There is no preview or social group (ruled 2026-12-16). `crawl-display-groups.spec.ts` fails when a listed label is not one `bot-classification.ts` writes, so a label rename cannot silently drop a crawler into Other.
 
 **As-built 2026-12-03 (AECI-2364).** The 05:00 digest no longer prints the class lines, the top
 products and sources tables or the three Unresolved lists, so the "Digest" rows above describe the
@@ -421,7 +451,9 @@ The full procedure is `docs/POST_LAUNCH_MONITORING.md` §3c. A rule input is any
 | 2026-11-22 | `interacted` outweighs a network signal as well as the hash-level families (AECI-1716). A row with `interacted` whose only family is network reads human evidence in shadow. It does not outweigh a known bot. The ASN rule marks every `DATACENTER_ASNS` row `is_bot`, so those rows stay where they are. Request shape stays standing. Applied in the shadow runner only until the cut-over (AECI-1717). | Chris |
 | 2026-11-23 | `burst` is not outweighed by `interacted` (AECI-1716). A reader does not load one page 20 times in 60 seconds. Duplicate-view merging leaves a burst only to a known bot or a blank browser description, so a report on such a row is more likely forged than real. An `interacted` row with a burst and no other standing family reads `unresolved`. With a second standing family it reads Suspected. It stays visible in the forgery check. Applied in the shadow runner only until the cut-over (AECI-1717). | Chris |
 | 2026-11-23 | Deferred: whether `interacted` may outweigh a bot label set only by the `DATACENTER_ASNS` list (AECI-2013). It is read at day 14 of production capture. Until then the override never reads a stored `is_bot`, so those rows stay where they are. | Chris |
+| 2026-12-10 | Collect crawler purpose before the vendor Performance page is built, because purpose cannot be recovered for rows whose label merged the assistant fetchers (AECI-762, `tc-2026.12.1`). It applies from the deploy forward. | Chris |
 | 2026-12-14 | The Chrome 158 Mac residential-proxy crawler (hash `29474569`, AECI-2533) is challenged at the edge, not reclassified. Its HTTP/2, blank-referrer page requests get a Managed Challenge (`waf-rate-limits.md` §2d). Its rows that still arrive stay Unresolved, so the 2026-11-07 ruling and the classifier are unchanged. Approved straight to Managed Challenge, with no Log week. | Chris |
+| 2026-12-16 | In-app navigation counts toward product and profile views (AECI-940). Ingest now names the product or vendor on a `browser-spa` row from the slug in its path, as it does for an arrival. No class, signal or classifier input reads those columns, so nothing is reclassified and the version does not change. The readers that filter on the classes count those rows from the deploy forward, and the vendor Performance report dates the change with `in_app_navigation_counted_from`, which replaced the operator-only note. | Chris |
 
 ### 2.14 Source index
 

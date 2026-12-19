@@ -131,6 +131,16 @@ export type AdminWindow = z.infer<typeof AdminWindowSchema>;
  * | `indexed_is_impression_lower_bound` | AECI-823. An `info`, gated on the Google `impressed` stage being present: it counts catalog pages with an impression in 28 days, a lower bound on indexed pages and not Google's index count |
  * | `search_ingest_absent` | AECI-823. An `info`, gated: one engine has no ingested stage in the funnel, whatever the reason, so only its two D1 stages show (`params.engine`) |
  * | `search_window_incomplete` | AECI-823. A `warn`, gated: an engine's 28-date click window holds both daily clicks and impressions rows for fewer dates than it spans, so its click and impression totals cover fewer days (`params.engine`, `days_recorded`, `days`, `from`, `to`) |
+ * | `days_unclassified` | AECI-940. An `info`, **gated**: the window form of `tables_unclassified`, for the vendor Performance report (`VENDOR_PERFORMANCE_SPEC.md` §4.4). `params.days` of the window's days with counted views have no stored classes, so their views are not filtered for automation |
+ * | `search_console_not_connected` | AECI-940. An `info`, **gated**: per-URL search data for this vendor's pages is not flowing for an engine, so the report's search block shows its "not connected" state. `params.engine` names it (§5.3) |
+ * | `search_console_stale` | AECI-940. A `warn`, **gated**: an engine's last per-URL pull is older than `SEARCH_CONSOLE_STALE_DAYS` (8) days. `params.engine`, `params.last_pulled_at` (§5.3) |
+ * | `pair_attribution_starts_at` | AECI-940. An `info`, **gated**: the window starts before integration-page views were attributed to their two products (the AECI-929 boundary, `ADMIN_PANEL_SPEC.md` §7.3), so integration-page figures before `params.since` are missing, not zero |
+ * | `small_group_suppressed` | AECI-940. An `info`, **gated**: a referrer-source or country table hides a cell from a vendor: a cell below the §2.4 floor of 5, or one hidden beside it (`planSuppression`). The vendor view shows a hidden cell as its key alone. The operator view shows the exact count and marks it |
+ * | `partial_failure` | AECI-940. A `warn`, **gated**: one section's source failed and the rest of the report stands. `params.section` names it (`crawls`, `sources`, `countries`, `search`, `suggestions`) |
+ * | `window_partly_measured` | AECI-940. A `warn`, **gated**: the window starts before the oldest day `page_views` holds (`params.measured_from`), so its totals cover `params.measured_days` of `params.days` days. The previous period is not compared unless all of it is measured |
+ * | `in_app_navigation_counted_from` | AECI-940. An `info`, **gated**: the Performance window or its previous period starts before ingest named the product or vendor on an in-app (SPA) navigation (`SPA_ENTITY_ATTRIBUTION_STARTS_AT`, ruled 2026-12-16). Product and profile views before `params.since` count only visits that opened the page directly. Integration-page views always counted both. Shown to the operator and the vendor. It replaced the operator-only `views_exclude_in_app_navigation` |
+ * | `outbound_clicks_truncated` | AECI-940. A `warn`, **gated**: on `params.days` stored days of the window the export cut the day at its row cap or PostHog's row limit and folded the rest into the unattributed count. A flood of forged `external_link_clicked` events is the likely cause. Click totals on those days are a floor |
+ * | `outbound_clicks_partial` | AECI-940. A `warn`, **gated**: outbound clicks are collected, but the daily PostHog export has not stored every day of the window, so the click totals cover `params.days_collected` of `params.days` days. `params.since` is the oldest stored day. A previous click figure is compared only when every previous day is stored |
  * | `stub_actions_never_fetched` | `params.never_fetched` of `params.total` stubs on this page carry `actions IS NULL`, which means the per-listing inventory has never been fetched — **not** that the listing has no actions. The inventory is ~73k actions across MindCloud alone and is fetched lazily, so most stubs carry null indefinitely (§9a.3) |
  */
 export const AdminNoteCodeSchema = z.enum([
@@ -198,6 +208,24 @@ export const AdminNoteCodeSchema = z.enum([
   'indexed_is_impression_lower_bound',
   'search_ingest_absent',
   'search_window_incomplete',
+  // AECI-940 — the vendor Performance report (`VENDOR_PERFORMANCE_SPEC.md` §4.4). The
+  // six codes that spec marks "new". Added here so `VendorNoteCodeSchema` stays a subset
+  // of this enum and both surfaces describe a bias in the same words.
+  'days_unclassified',
+  'search_console_not_connected',
+  'search_console_stale',
+  'pair_attribution_starts_at',
+  'small_group_suppressed',
+  'partial_failure',
+  // AECI-940 review — a window reaching before the data, and the day in-app (SPA)
+  // navigation began to count toward product and profile views (ruled 2026-12-16).
+  'window_partly_measured',
+  'in_app_navigation_counted_from',
+  // AECI-940 — outbound clicks from the daily PostHog export: some window days are not
+  // stored, so the click totals cover fewer days than the window.
+  'outbound_clicks_partial',
+  // AECI-940 — a stored day was cut at the row cap (most likely forged events).
+  'outbound_clicks_truncated',
 ]);
 export type AdminNoteCode = z.infer<typeof AdminNoteCodeSchema>;
 
@@ -1633,6 +1661,11 @@ export type AdminTrafficBreakdownResponse = z.infer<typeof AdminTrafficBreakdown
  * document's first in-force version took effect in the last 7 days, and stamps
  * `legal_versions.first_effective_notice_enqueued_at`. It is queue-less and inline, and
  * the legal notice queue's consumer sends.
+ *
+ * `search-console-pages` is the thirty-fourth (AECI-936) and adds no trigger: the
+ * Sunday 22:00 `search-ingest` tick enqueues it beside that job. It pulls Google's
+ * per-page Search Analytics into the `search_console_*` tables and backfills their
+ * history in chained messages on the reconcile queue.
  */
 export const AdminCronJobSchema = z.enum([
   'metrics-snapshot', // 15 0 * * *
@@ -1668,6 +1701,7 @@ export const AdminCronJobSchema = z.enum([
   'legal-retention-prune', // 0 3 * * *  (enqueued by the retention-prune tick)
   'search-ingest', // 0 22 * * 1  (weekly; CF day-of-week is 1=Sunday, so Sundays)
   'legal-first-effective-notice', // 0 12 * * *  (run by the protest-reply-reminder tick)
+  'search-console-pages', // 0 22 * * 1  (enqueued by the search-ingest tick)
 ]);
 export type AdminCronJob = z.infer<typeof AdminCronJobSchema>;
 

@@ -154,4 +154,44 @@ describe('StackedBarChart', () => {
       'Change before this day',
     ]);
   });
+
+  describe('comparison (AECI-941)', () => {
+    const points: StackedBarPoint[] = [
+      { label: 'd1', segments: [2] },
+      { label: 'd2', segments: [4] },
+      { label: 'd3', segments: [1] },
+    ];
+
+    it('draws nothing extra for a caller that passes no comparison', () => {
+      const el = render(points, { seriesLabels: ['Views'] });
+      expect(el.querySelectorAll('[data-comparison]')).toHaveLength(0);
+      expect(headers(el)).toEqual(['Day', 'Views']);
+      expect(el.querySelector('svg')!.getAttribute('class')).toContain('h-32');
+    });
+
+    it('draws one tick per compared day, skips a gap, and adds a table column', () => {
+      const el = render(points, {
+        seriesLabels: ['Views'],
+        comparison: [3, null, 8],
+        comparisonLabel: 'Previous period',
+        notMeasuredLabel: 'Not measured',
+        heightClass: 'h-60',
+      });
+      expect(el.querySelectorAll('[data-comparison]')).toHaveLength(2);
+      expect(headers(el)).toEqual(['Day', 'Views', 'Previous period']);
+      const cells = [...el.querySelectorAll('.sr-only table tbody tr')].map((tr) =>
+        tr.lastElementChild?.textContent?.trim(),
+      );
+      expect(cells).toEqual(['3', 'Not measured', '8']);
+      expect(el.querySelector('svg')!.getAttribute('class')).toContain('h-60');
+    });
+
+    it('fits the axis to a comparison taller than every bar', () => {
+      const el = render(points, { seriesLabels: ['Views'], comparison: [3, null, 8] });
+      const ys = [...el.querySelectorAll('[data-comparison]')].map((l) =>
+        Number(l.getAttribute('y1')),
+      );
+      expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    });
+  });
 });

@@ -8,7 +8,9 @@
  * (AECI-1222), `user_activity_daily` days older than 400
  * (AECI-1208), `ownership_sync_deliveries` older than 400 (AECI-1418), the
  * `page_view_classifications` of every `page_views` row it deletes (AECI-1345), and
- * the `page_view_product_daily` rollup days before `page_views`' cutoff (AECI-2262). It is the **first scheduled
+ * the `page_view_product_daily` rollup days before `page_views`' cutoff (AECI-2262), and
+ * the `page_view_classification_days` ledger row of every `(day, version)` whose last
+ * classification row it deletes (AECI-940). It is the **first scheduled
  * `DELETE` in the system's history**, which is why so much of this file is about
  * refusing to delete rather than deleting.
  *
@@ -28,7 +30,10 @@
  *   1. **Chunked deletes.** D1 bills rows *written*, and a delete is a write; a
  *      single unbounded `DELETE` over the first cut window is the wrong first
  *      run. Every statement this module emits provably touches at most
- *      {@link PRUNE_CHUNK_ROWS} rows.
+ *      {@link PRUNE_CHUNK_ROWS} rows. The one exception is the classification-day
+ *      ledger (AECI-940): its two statements touch one row per `(day, version)`
+ *      before the cutoff day, a few rows on a normal night, and each row they
+ *      delete lost its last classification row to this run's own chunks.
  *   2. **Never prune a day the snapshot has not captured** — see
  *      {@link findSnapshotGap}. A gap aborts the WHOLE run (every table), not
  *      just the `page_views` part: a gap means the §7.1 pipeline is unhealthy,
@@ -146,6 +151,7 @@ import {
   notificationDeliveryEvents,
   notificationSends,
   ownershipSyncDeliveries,
+  pageViewClassificationDays,
   pageViewClassifications,
   pageViewProductDaily,
   pageViews,
@@ -204,10 +210,17 @@ export const RETENTION_RACE_TOKEN = 'retention-changed';
  * its own either. It is derived from `page_views` and inherits its cutoff day, so a
  * rollup day goes in the same run as the raw rows it was built from. Its build ledger
  * (`page_view_product_daily_builds`) is never pruned.
+ *
+ * `page_view_classification_days` (AECI-940, `DATABASE_SCHEMA.md` §9.7a) is the
+ * classification-day ledger. It has no window of its own. After the `page_views`
+ * chunks, the same batch deletes each ledger row whose `(day, version)` has no
+ * classification row left, so a ledger row goes with the last row it describes. It is
+ * listed after `page_views` because it is deleted after them.
  */
 export const PRUNABLE = [
   'page_view_classifications',
   'page_views',
+  'page_view_classification_days',
   'page_view_product_daily',
   'job_runs',
   'notification_sends',
@@ -235,7 +248,7 @@ export const NEVER_PRUNED: readonly string[] = [];
  *  parent's window and cutoff. */
 export type WindowedTable = Exclude<
   PrunableTable,
-  'page_view_classifications' | 'page_view_product_daily'
+  'page_view_classifications' | 'page_view_classification_days' | 'page_view_product_daily'
 >;
 
 /**
@@ -558,6 +571,11 @@ interface ChunkPlan {
   /** `page_views` only: the `page_view_classifications` rows its chunks delete
    *  first. Zero for every other table. */
   childRowsDeleted: number;
+  /** The last key the chunks cover (`id`, or `rowid` for a day table). 0 when none. */
+  cursor: number;
+  /** `page_views` only: the UTC days of the rows the chunks delete, in no order. Read from
+   *  the chunk reads' own rows, so it costs no extra row (AECI-940). Empty otherwise. */
+  touchedDays: string[];
 }
 
 /**
@@ -580,6 +598,7 @@ async function planChunks(db: Db, table: WindowedTable, cutoffIso: string): Prom
   let rowsDeleted = 0;
   let childRowsDeleted = 0;
   let cursor = 0;
+  const touched = new Set<string>();
 
   const src = SOURCES[table];
   if (src.kind === 'day') return planDayChunks(db, src, cutoffIso);
@@ -612,20 +631,23 @@ async function planChunks(db: Db, table: WindowedTable, cutoffIso: string): Prom
         sentinels.push(abortWhen(db, sql`(${children}) <> ${childRowsDeleted}`));
       }
     }
-    return { sentinels, statements, rowsDeleted, truncated, childRowsDeleted };
+    const touchedDays = [...touched];
+    return { sentinels, statements, rowsDeleted, truncated, childRowsDeleted, cursor, touchedDays };
   };
 
   for (let chunk = 0; chunk < MAX_CHUNKS_PER_TABLE; chunk += 1) {
-    const ids = (
-      await db
-        .select({ id: src.id })
-        .from(src.table)
-        .where(and(lt(src.age, cutoffIso), gt(src.id, cursor)))
-        .orderBy(asc(src.id))
-        .limit(PRUNE_CHUNK_ROWS)
-    ).map((r) => r.id as number);
+    const rows = await db
+      .select({ id: src.id, age: src.age })
+      .from(src.table)
+      .where(and(lt(src.age, cutoffIso), gt(src.id, cursor)))
+      .orderBy(asc(src.id))
+      .limit(PRUNE_CHUNK_ROWS);
+    const ids = rows.map((r) => r.id as number);
 
     if (ids.length === 0) return finish(false);
+    // `view_day` is `substr(created_at, 1, 10)` (§9.7), so these are the ledger days
+    // whose classification rows this chunk deletes.
+    if (table === 'page_views') for (const r of rows) touched.add(String(r.age).slice(0, 10));
 
     const lastId = ids[ids.length - 1] as number;
     // The date predicate is repeated on purpose: the id range is pagination, the
@@ -695,6 +717,8 @@ async function planDayChunks(
     rowsDeleted,
     truncated,
     childRowsDeleted: 0,
+    cursor,
+    touchedDays: [],
   });
 
   for (let chunk = 0; chunk < MAX_CHUNKS_PER_TABLE; chunk += 1) {
@@ -720,6 +744,92 @@ async function planDayChunks(
   }
 
   return finish(true);
+}
+
+/** `(day, version)` of the ledger row in a correlated subquery. Spelled out, because
+ *  Drizzle may render a column bare and `pvc` has columns of the same names. */
+const LEDGER_DAY_VERSION = sql.raw(
+  `pvc.view_day = "page_view_classification_days"."view_day"
+     and pvc.classifier_version = "page_view_classification_days"."classifier_version"`,
+);
+
+/**
+ * The classification-day ledger's part of a run (AECI-940, `DATABASE_SCHEMA.md`
+ * §9.7a), planned after the `page_views` chunks and run after them in the batch.
+ *
+ * Every pruned classification row has `view_day < cutoffDay`, because the cutoff is a
+ * midnight. So only ledger rows before that day can lose rows. A row goes when its
+ * `(day, version)` has no classification row left. The count is read from the plan:
+ * untruncated, every classification row before the cutoff day goes, so every ledger
+ * row before it does. Truncated, a row goes when no classification row of its
+ * `(day, version)` lies past the chunks' `page_views` cursor.
+ *
+ * **The truncated count is exact, not an upper bound.** The chunks delete every
+ * `page_views` row with `0 < id <= cursor` and `created_at` before the cutoff. A
+ * ledger row before `cutoffDay` describes only views whose `view_day`, the first ten
+ * characters of `created_at`, is before `cutoffDay`. Such a `created_at` sorts before
+ * the cutoff's midnight, so every one of its views at or below the cursor is deleted.
+ * A view at or below the cursor with `created_at` on or after the cutoff belongs to a
+ * ledger row on or after `cutoffDay`, which this count never reads.
+ *
+ * A truncated run can leave part of a day. Its surviving ledger rows are then
+ * re-derived from the rows left, so `last_evaluated_at` stays the scan's value. Only
+ * the days the chunks touched are re-derived: a day the chunks never reached lost no
+ * row, so its ledger row is already right. A touched day that lost every row has had
+ * its ledger row deleted by then, so the update never writes a NULL. An untruncated
+ * run leaves no such day and emits no update.
+ */
+async function planLedgerPrune(
+  db: Db,
+  cutoffDay: string,
+  pageViewsPlan: { truncated: boolean; cursor: number; touchedDays: readonly string[] },
+): Promise<{ statements: BatchStmt[]; rowsDeleted: number }> {
+  const before = lt(pageViewClassificationDays.viewDay, cutoffDay);
+  const [counted] = await db
+    .select({ n: count() })
+    .from(pageViewClassificationDays)
+    .where(
+      pageViewsPlan.truncated
+        ? and(
+            before,
+            sql`not exists (select 1 from ${pageViewClassifications} as pvc
+               where ${LEDGER_DAY_VERSION} and pvc.page_view_id > ${pageViewsPlan.cursor})`,
+          )
+        : before,
+    );
+  const rowsDeleted = counted?.n ?? 0;
+  const statements: BatchStmt[] = [];
+  if (rowsDeleted > 0) {
+    statements.push(
+      db
+        .delete(pageViewClassificationDays)
+        .where(
+          and(
+            before,
+            sql`not exists (select 1 from ${pageViewClassifications} as pvc where ${LEDGER_DAY_VERSION})`,
+          ),
+        ),
+    );
+  }
+  // After the delete: it removes every row this update would set to NULL.
+  if (pageViewsPlan.truncated && pageViewsPlan.touchedDays.length > 0) {
+    statements.push(
+      db
+        .update(pageViewClassificationDays)
+        .set({
+          lastEvaluatedAt: sql`(select max(pvc.evaluated_at) from ${pageViewClassifications} as pvc where ${LEDGER_DAY_VERSION})`,
+        })
+        .where(
+          and(
+            before,
+            sql`${pageViewClassificationDays.viewDay} in (select value from json_each(${JSON.stringify(
+              pageViewsPlan.touchedDays,
+            )}))`,
+          ),
+        ),
+    );
+  }
+  return { statements, rowsDeleted };
 }
 
 /** A sentinel that aborts the batch when `condition` is true at commit time. */
@@ -770,6 +880,8 @@ export async function runRetentionPrune(
     // A child inherits its parent's cutoff (§9.7: aligned, not independent).
     page_view_classifications: pageViewsCutoff,
     page_views: pageViewsCutoff,
+    // AECI-940: the ledger row goes with the last classification row it describes.
+    page_view_classification_days: pageViewsCutoff,
     // AECI-2262: derived from `page_views`, so cut with it.
     page_view_product_daily: pageViewsCutoff,
     job_runs: cutoffFor(now, windows.job_runs),
@@ -824,7 +936,9 @@ export async function runRetentionPrune(
 
   for (const table of PRUNABLE) {
     // Planned inside the `page_views` chunks below, never on its own.
-    if (table === 'page_view_classifications') continue;
+    if (table === 'page_view_classifications' || table === 'page_view_classification_days') {
+      continue;
+    }
     if (table === 'page_view_product_daily') {
       // AECI-2262: the rollup's days go with the raw rows, at `page_views`' cutoff day.
       const cutoff = cutoffs[table];
@@ -861,6 +975,14 @@ export async function runRetentionPrune(
         });
       }
       tables.push({ table, cutoff: cutoff.iso, rowsDeleted: 0, truncated: false });
+      if (table === 'page_views') {
+        tables.push({
+          table: 'page_view_classification_days',
+          cutoff: cutoff.iso,
+          rowsDeleted: 0,
+          truncated: false,
+        });
+      }
       continue;
     }
     const plan = await planChunks(db, table, limit);
@@ -883,6 +1005,17 @@ export async function runRetentionPrune(
       rowsDeleted: plan.rowsDeleted,
       truncated: plan.truncated,
     });
+    if (table === 'page_views') {
+      // AECI-940: after the chunks, so its statements see the rows they left.
+      const ledger = await planLedgerPrune(db, cutoff.day, plan);
+      statements.push(...ledger.statements);
+      tables.push({
+        table: 'page_view_classification_days',
+        cutoff: cutoff.iso,
+        rowsDeleted: ledger.rowsDeleted,
+        truncated: plan.truncated,
+      });
+    }
   }
 
   const rowsDeleted = tables.reduce((sum, t) => sum + t.rowsDeleted, 0);
@@ -948,7 +1081,9 @@ export async function runRetentionPruneWithReplan(
       tables: PRUNABLE.map((table) => ({
         table,
         cutoff:
-          table === 'page_view_classifications' || table === 'page_view_product_daily'
+          table === 'page_view_classifications' ||
+          table === 'page_view_classification_days' ||
+          table === 'page_view_product_daily'
             ? pageViewsCutoff
             : cutoffFor(now, windows[table]).iso,
         rowsDeleted: 0,

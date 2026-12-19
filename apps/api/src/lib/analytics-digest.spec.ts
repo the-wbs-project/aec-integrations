@@ -712,7 +712,13 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
     const q = new SQLiteSyncDialect().sqlToQuery(f.predicate!);
     expect(q.sql).toMatch(/^not exists \(/);
     expect(q.sql).not.toMatch(/union/i);
-    expect(q.params).toEqual(['tc-2026.10.2', 'identified_automation', 'suspected_automation']);
+    // AECI-940: the day's version travels in a one-day `{ day: version }` map, the
+    // window filter's shape, still three parameters.
+    expect(q.params).toEqual([
+      JSON.stringify({ [DAY]: 'tc-2026.10.2' }),
+      'identified_automation',
+      'suspected_automation',
+    ]);
     // It correlates on the unaliased outer table.
     expect(q.sql).toContain('"page_views"."id"');
   });

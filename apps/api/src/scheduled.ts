@@ -171,6 +171,19 @@ import {
 } from './lib/search-ingest';
 import { bingHeartbeatOutcome, runBingSearchIngest } from './lib/search-ingest-bing';
 import {
+  runSearchConsolePagesChunk,
+  SCP_INLINE_MAX_CHUNKS,
+  SCP_MAX_CHAIN,
+  SEARCH_CONSOLE_PAGES_ROWS_METRIC,
+  SEARCH_CONSOLE_PAGES_RUN_METRIC,
+  type SearchConsolePagesChunkResult,
+  type SearchConsolePagesRequest,
+} from './lib/search-console-pages';
+import {
+  searchConsolePagesAlertReason,
+  searchConsolePullEnabled,
+} from './lib/search-console-health';
+import {
   runLicenseUnassignedReminderSweep,
   type UnassignedReminderResult,
 } from './lib/license-unassigned-reminder';
@@ -2178,6 +2191,8 @@ async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRu
         enqueueOwnershipSync({ env, ctx, request: req }, vendorIds, 'backfill'),
       ),
       browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+      searchConsolePullEnabled: searchConsolePullEnabled(env),
+      outboundClicksEnabled: Boolean(env.OUTBOUND_CLICKS_INGEST_TOKEN),
       // AECI-2259: the API-cache drift sample, through the `CachedReads` loopback.
       ...(cachedReadsLoopback(ctx)
         ? { apiCacheDrift: apiCacheDriftDepsFrom(cachedReadsLoopback(ctx)!) }
@@ -3953,6 +3968,11 @@ function queueForJob(
       // consumer dispatches on `message.job`, so nothing new is provisioned. A retry
       // re-pulls and re-upserts, which is safe.
       return env.RECONCILE_QUEUE;
+    case 'search_console_pages':
+      // AECI-936: rides the reconcile queue beside `search_ingest`, and chains its
+      // backfill chunks on it the way `gsc_inspect` chains on its own queue. A retry
+      // re-pulls and re-upserts, and a day's ledger row commits last, so it is safe.
+      return env.RECONCILE_QUEUE;
     case 'd1_insights':
       // AECI-2402: rides the reconcile queue, the `sitemap_rebuild` precedent, so an
       // operator can run the report by hand. Pushing `{"job":"d1_insights"}` onto
@@ -4106,6 +4126,232 @@ async function runSearchIngestJob(
       ...(failedLanes.length > 0 ? { reason: failedLanes.join('; ') } : {}),
       google,
       bing,
+    },
+  };
+}
+
+const SEARCH_CONSOLE_PAGES_SOURCE = 'search-console-pages-cron';
+
+/**
+ * The Sunday 22:00 tick (AECI-820, AECI-936). It starts two jobs on the reconcile
+ * queue with ONE `sendBatch`: the site-level `search_ingest` and the per-page
+ * `search_console_pages`. If the send fails, both log their enqueue failure and run
+ * inline, in order. With no binding, each takes `enqueueOrRun`'s inline path. Each
+ * inline run sits in its own `try`, so one job's fault never drops the other's run.
+ */
+async function enqueueSearchIngestTick(env: Env, ctx: ExecutionContext): Promise<void> {
+  const jobs = ['search_ingest', 'search_console_pages'] as const;
+  const queue = env.RECONCILE_QUEUE;
+  if (queue) {
+    const enqueuedAt = new Date().toISOString();
+    try {
+      await queue.sendBatch(
+        jobs.map((job) => ({ body: { job, trigger: 'cron' as const, enqueuedAt } })),
+      );
+      return;
+    } catch (error) {
+      for (const job of jobs) {
+        const log = enqueueFailureLog(job);
+        logToPosthog(ctx, env, cronRequest(log.path), {
+          level: 'error',
+          message: log.message,
+          source: log.source,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+      try {
+        await runScheduledJob(env, ctx, 'search_ingest');
+      } finally {
+        await runScheduledJob(env, ctx, 'search_console_pages');
+      }
+      return;
+    }
+  }
+  try {
+    await enqueueOrRun(env, ctx, 'search_ingest');
+  } finally {
+    await enqueueOrRun(env, ctx, 'search_console_pages');
+  }
+}
+
+/**
+ * The per-page Search Analytics pull and its backfill (AECI-936,
+ * `VENDOR_PERFORMANCE_SPEC.md` §6.1). `lib/search-console-pages.ts` does the work;
+ * this wrapper owns the chain and the metrics, the `runGscInspectJob` pattern.
+ *
+ * A message with no `searchConsolePages` (the cron's, or an operator's force-run)
+ * runs the weekly phase. If older days or windows are missing, it sends the first
+ * backfill message, and each backfill message sends the next until the ledger has
+ * nothing left, a chunk halts on a 429 or a refused key, or {@link SCP_MAX_CHAIN}
+ * messages have run. With no queue bound (local) the chunks run inline, at most
+ * {@link SCP_INLINE_MAX_CHUNKS}, and the rest waits for the next run.
+ *
+ * A message with `searchConsolePages.repull` is an operator re-pull
+ * (`ops:search-console-repull`): phase `repull`, chained like the backfill, every
+ * chained message carrying the same ranges.
+ *
+ * Heartbeat `aeci.search_console_pages.run`, one point per chunk, tagged `trigger`,
+ * `engine:google`, `phase` and `outcome`: `ok`, `partial` (a call failed, Google
+ * emptied a day that holds rows, or the weekly budget left a day behind),
+ * `skipped` (no key, or not a public env) or `failed` (the key was refused, the
+ * next chunk could not be enqueued, or D1 threw). A D1 error rethrows, so the queue
+ * retries the message. The `job_runs` row is stricter than the heartbeat: anything
+ * short of clean records `failed` and sends `cron-job-failed-alert` (AECI-936).
+ */
+async function runSearchConsolePagesJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/search-console-pages');
+  const trigger = message?.trigger ?? 'cron';
+  const state = message?.searchConsolePages;
+  const runId = state?.runId ?? crypto.randomUUID();
+  const firstChunk = state?.chunk ?? 0;
+  const queue = env.RECONCILE_QUEUE;
+  const deps = {
+    db: cronDb(env).db,
+    serviceAccountJson: env.GSC_SA_KEY_JSON,
+    indexNowKey: env.INDEXNOW_KEY,
+    publicSiteUrl: env.PUBLIC_SITE_URL,
+  };
+  const { sink, flush } = batchedMetricSink(ctx, env, req);
+  const heartbeat = (phase: string, outcome: string) =>
+    sink.count(SEARCH_CONSOLE_PAGES_RUN_METRIC, 1, [
+      `trigger:${trigger}`,
+      'engine:google',
+      `phase:${phase}`,
+      `outcome:${outcome}`,
+    ]);
+
+  // A message with `repull` is an operator re-pull (`ops:search-console-repull`):
+  // its first message and every chained one carry the ranges.
+  const repull = state?.repull;
+  let request: SearchConsolePagesRequest = state
+    ? {
+        phase: repull ? 'repull' : 'backfill',
+        cursor: { daysAfter: state.daysAfter, windowsAfter: state.windowsAfter },
+        ...(repull ? { repull } : {}),
+      }
+    : { phase: 'weekly' };
+  let chunk = firstChunk;
+  const results: SearchConsolePagesChunkResult[] = [];
+  for (;;) {
+    let result: SearchConsolePagesChunkResult;
+    try {
+      result = await runSearchConsolePagesChunk(deps, request);
+    } catch (error) {
+      // A D1 failure. The heartbeat still fires, so the liveness sweep sees the run.
+      heartbeat(request.phase, 'failed');
+      flush();
+      logToPosthog(ctx, env, req, {
+        level: 'error',
+        message: 'aeci.search_console_pages.crashed',
+        source: SEARCH_CONSOLE_PAGES_SOURCE,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+    results.push(result);
+    if (result.next === null || queue || chunk >= SCP_MAX_CHAIN) break;
+    if (results.length >= SCP_INLINE_MAX_CHUNKS) break;
+    chunk++;
+    request = repull
+      ? { phase: 'repull', cursor: result.next, repull }
+      : { phase: 'backfill', cursor: result.next };
+  }
+  const last = results[results.length - 1]!;
+
+  let enqueueFailed = false;
+  let chainCapped = false;
+  let next = last.next;
+  if (next !== null && chunk >= SCP_MAX_CHAIN) {
+    chainCapped = true;
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: 'aeci.search_console_pages.chain_capped',
+      source: SEARCH_CONSOLE_PAGES_SOURCE,
+      reason: `run ${runId} stopped after ${chunk} chained messages`,
+    });
+    next = null;
+  } else if (next !== null && queue) {
+    try {
+      await queue.send({
+        job: 'search_console_pages',
+        trigger,
+        enqueuedAt: new Date().toISOString(),
+        searchConsolePages: { runId, chunk: chunk + 1, ...next, ...(repull ? { repull } : {}) },
+      });
+    } catch (error) {
+      enqueueFailed = true;
+      next = null;
+      logToPosthog(ctx, env, req, {
+        level: 'error',
+        message: 'aeci.search_console_pages.chain_enqueue_failed',
+        source: SEARCH_CONSOLE_PAGES_SOURCE,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  } else if (next !== null) {
+    // Local: the inline cap was reached. The ledger keeps the place for next time.
+    next = null;
+  }
+
+  for (const [i, r] of results.entries()) {
+    const isLast = i === results.length - 1;
+    heartbeat(r.phase, isLast && enqueueFailed ? 'failed' : r.outcome);
+    for (const [table, value] of [
+      ['search_console_daily', r.rows.daily],
+      ['search_console_pulls', r.rows.pulls],
+      ['search_console_query_windows', r.rows.queryWindows],
+      ['search_console_window_pulls', r.rows.windowPulls],
+    ] as const) {
+      if (value > 0) sink.count(SEARCH_CONSOLE_PAGES_ROWS_METRIC, value, [`table:${table}`]);
+    }
+    if (r.outcome !== 'ok') {
+      logToPosthog(ctx, env, req, {
+        level: r.outcome === 'failed' ? 'error' : 'warn',
+        message: `aeci.search_console_pages.${r.outcome}`,
+        source: SEARCH_CONSOLE_PAGES_SOURCE,
+        reason: [
+          r.reason,
+          ...r.failures.map((f) => `${f.kind}${f.key ? `:${f.key}` : ''}=${f.outcome}`),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      });
+    }
+  }
+  flush();
+
+  // Chris, 2026-12-16: a failure is never silent. A partial chunk (a call failed,
+  // or Google emptied a day that holds rows), a capped chain and a refused enqueue
+  // all record `failed`, so `withJobRun` sends `cron-job-failed-alert` the same day.
+  // The reason names the days and windows and the command that pulls them again.
+  const alertReason = searchConsolePagesAlertReason(results, {
+    chainCapped,
+    chainEnqueueFailed: enqueueFailed,
+  });
+  const outcome =
+    alertReason !== null
+      ? 'failed'
+      : results.every((r) => r.outcome === 'skipped')
+        ? 'skipped'
+        : 'ok';
+  const reason = alertReason ?? (outcome === 'skipped' ? last.reason : undefined);
+  return {
+    outcome,
+    detail: {
+      job: 'search-console-pages',
+      runId,
+      chunk: firstChunk,
+      trigger,
+      ...(repull ? { repull } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      results,
+      next,
+      ...(enqueueFailed ? { chainEnqueueFailed: true } : {}),
+      ...(chainCapped ? { chainCapped: true } : {}),
     },
   };
 }
@@ -4287,6 +4533,13 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
       path: '/cron/search-ingest',
       message: 'aeci.search_ingest.enqueue_failed',
       source: 'search-ingest-cron',
+    };
+  }
+  if (job === 'search_console_pages') {
+    return {
+      path: '/cron/search-console-pages',
+      message: 'aeci.search_console_pages.enqueue_failed',
+      source: SEARCH_CONSOLE_PAGES_SOURCE,
     };
   }
   if (job === 'sitemap_rebuild') {
@@ -4487,6 +4740,8 @@ async function dispatchScheduledJob(
       return runGscInspectJob(env, ctx, message);
     case 'search_ingest':
       return runSearchIngestJob(env, ctx, message);
+    case 'search_console_pages':
+      return runSearchConsolePagesJob(env, ctx, message);
     case 'sitemap_rebuild':
       return runSitemapRebuildJob(env, ctx);
     case 'plan_snapshot':
@@ -4648,7 +4903,8 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       await enqueueOrRun(env, ctx, 'gsc_inspect');
       return;
     case SEARCH_INGEST_CRON:
-      await enqueueOrRun(env, ctx, 'search_ingest');
+      // AECI-936: the same tick starts the per-page pull (`lib/cron-schedules.ts`).
+      await enqueueSearchIngestTick(env, ctx);
       return;
     case CLAIM_OWNER_FALLBACK_CRON:
       await enqueueOrRun(env, ctx, 'claim_owner_fallback');
@@ -4702,6 +4958,9 @@ export function normalizeJobMessage(
     // Only a traffic_classify backfill message carries it (AECI-1444); dropping it
     // here would turn the backfill into a re-run of yesterday.
     ...(body.trafficClassify ? { trafficClassify: body.trafficClassify } : {}),
+    // Only a chained search_console_pages backfill message carries it (AECI-936);
+    // dropping it here would turn each backfill chunk into a weekly re-run.
+    ...(body.searchConsolePages ? { searchConsolePages: body.searchConsolePages } : {}),
   };
 }
 

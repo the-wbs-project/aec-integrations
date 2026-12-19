@@ -14,9 +14,14 @@
  *    ~34 writers across the life of the schema, in a table nothing prunes — so a
  *    scalar, an added key and a removed key all have to render rather than throw.
  */
-import { HttpErrorResponse } from '@angular/common/http';
-import { provideZonelessChangeDetection } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import {
+  type EnvironmentProviders,
+  type Provider,
+  provideZonelessChangeDetection,
+} from '@angular/core';
+import { DeferBlockState, TestBed } from '@angular/core/testing';
 import {
   ActivatedRoute,
   convertToParamMap,
@@ -231,10 +236,13 @@ async function setup(
   tab: AdminVendorTab = 'vendor',
   /** AECI-2131: emit on this to move the reused instance to another vendor. */
   paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: VENDOR_ID })),
+  /** AECI-941: extra providers, e.g. HttpClient for the Insights tab's own reads. */
+  extra: (Provider | EnvironmentProviders)[] = [],
 ) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     providers: [
+      ...extra,
       provideZonelessChangeDetection(),
       provideRouter([]),
       { provide: AdminVendorsApi, useValue: api },
@@ -597,7 +605,7 @@ describe('VendorDetail', () => {
     // its label (mock-up 14), so a tab's name is its visible span, not its textContent.
     const tabName = (a: Element) => a.querySelector('span:not([aria-hidden])')?.textContent?.trim();
 
-    it('offers the five sections as links, with the open one marked current', async () => {
+    it('offers the six sections as links, with the open one marked current', async () => {
       // Links, not buttons: the tab is `?tab=` state, so it has to be
       // bookmarkable and reachable with Back.
       const { el } = await setup(makeApiMock(makeVendor()));
@@ -607,6 +615,7 @@ describe('VendorDetail', () => {
         'Billing',
         'Products',
         'Integrations',
+        'Insights',
         'Audit trail',
       ]);
       const current = links.filter((a) => a.getAttribute('aria-current') === 'page');
@@ -643,6 +652,34 @@ describe('VendorDetail', () => {
       expect(current.map(tabName)).toEqual(['Billing']);
       expect(api.getBilling).toHaveBeenCalledWith(VENDOR_ID);
       expect(el.textContent).not.toContain('Basics');
+    });
+
+    it('mounts the Performance page only when ?tab=insights (AECI-941)', async () => {
+      const closed = await setup(makeApiMock(makeVendor()));
+      expect(closed.el.querySelector('aec-admin-vendor-insights')).toBeNull();
+      expect(closed.el.querySelector('aec-performance-page')).toBeNull();
+
+      const { el, fixture } = await setup(
+        makeApiMock(makeVendor()),
+        { provisionSeat: vi.fn() },
+        'insights',
+        undefined,
+        // The Insights tab reads its report over HttpClient. Nothing answers here.
+        [provideHttpClient(), provideHttpClientTesting()],
+      );
+      // The tab is a `@defer` block: its code loads on first open.
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+      const current = [...el.querySelectorAll('nav[aria-label="Vendor sections"] a')].filter(
+        (a) => a.getAttribute('aria-current') === 'page',
+      );
+      expect(current.map(tabName)).toEqual(['Insights']);
+      expect(el.querySelector('aec-admin-vendor-insights')).not.toBeNull();
+      expect(el.querySelector('[data-performance-page][data-mode="operator"]')).not.toBeNull();
+      // The vendor page keeps its one live region: the report does not add another.
+      expect(el.querySelectorAll('[role="status"]')).toHaveLength(1);
     });
 
     it('falls back to the Vendor tab on an unrecognised ?tab=', async () => {

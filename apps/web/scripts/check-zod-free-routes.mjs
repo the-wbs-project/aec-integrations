@@ -44,6 +44,9 @@ export const ZOD_FREE_ROUTES = [
   'docs/docs-archive-page.ts',
   'legal/legal-page.ts',
   'legal/legal-in-force.resolver.ts',
+  // AECI-941: not public, but it mounts the whole shared Performance page, which the
+  // vendor portal will lazy-load. It imports contract types only, so it must stay zod-free.
+  'preview/performance/performance-preview.ts',
 ];
 
 /** A metafile input that is part of the zod package, under any subpath. */

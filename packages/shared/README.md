@@ -77,6 +77,7 @@ So the pure parts that public pages need live in their own files:
 | `api/legal-moment.ts` | `LEGAL_DOCUMENT_SLUGS`, `legalEffectiveAtMs` | `api/legal-versions.ts` |
 | `api/taxonomy-count.ts` | `taxonomyIntegrationCount` | `api/taxonomy.ts` |
 | `api/trade-publish.ts` | `isPublishedTrade`, `TRADE_PUBLISH_MIN_PRODUCTS` | `api/taxonomy.ts` |
+| `api/vendor-performance-rules.ts` | the Performance report's floor, table, window and crawl-group constants (AECI-940) | `api/vendor-performance.ts` |
 
 Three rules keep them that way:
 

@@ -233,6 +233,42 @@ describe('the consumer', () => {
     expect(writeTags()).toEqual(['outcome:ok', 'outcome:ok', 'outcome:ok']);
   });
 
+  it('resolves SPA rows by slug with one memoised read per distinct path (AECI-940)', async () => {
+    const q = fakeQueue();
+    const spa = (route: string, i: number) =>
+      postView(q, {
+        now: 2_000_000 + i * 30_000,
+        body: { route, navigation: 'spa' },
+        headers: {
+          [PAGE_VIEW_WRITER_HEADER]: PAGE_VIEW_WRITERS.browserSpa,
+          [PAGE_VIEW_CF_HEADERS.ray]: `9f00aa11bb22cc3${i}-IAD`,
+        },
+      });
+    await spa('/products/revit', 0);
+    await spa('/products/revit', 1);
+    await spa('/products/revit', 2);
+    await spa('/products/ghost', 3);
+    // An arrival of the same page reads on its own key, as before.
+    await postView(q, { now: 2_200_000 });
+
+    const prepare = vi.spyOn(t.raw, 'prepare');
+    await consume(q.sent.map((b) => msg(b)));
+    const slugReads = prepare.mock.calls
+      .map(([sql]) => String(sql))
+      .filter((sql) => /from "products".*"slug" = \?/i.test(sql));
+    // `/products/revit` in-app, `/products/ghost` in-app, `/products/revit` arrival.
+    expect(slugReads).toHaveLength(3);
+
+    const rows = await t.db.select().from(pageViews).orderBy(pageViews.createdAt);
+    expect(rows.map((r) => [r.navigation, r.concretePath, r.productId])).toEqual([
+      ['spa', '/products/revit', u(1)],
+      ['spa', '/products/revit', u(1)],
+      ['spa', '/products/revit', u(1)],
+      ['spa', '/products/ghost', null],
+      ['arrival', '/products/revit', u(1)],
+    ]);
+  });
+
   it('dedupes within the batch as well as against D1', async () => {
     const q = fakeQueue();
     await postView(q, { now: 1_000_000 });

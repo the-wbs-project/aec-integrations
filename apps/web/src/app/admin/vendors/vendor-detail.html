@@ -868,6 +868,8 @@
     <aec-vendor-integrations-panel [vendorId]="v.id" (announce)="liveMessage.set($event)" />
   </section>
 
+  } @else if (tab() === 'insights') {
+  <!-- Rendered after the tab chain, so it stays alive once opened (below). -->
   } @else {
 
   <!-- ── Audit trail ──────────────────────────────────────────────────────── -->
@@ -930,5 +932,31 @@
     />
   </section>
 
+  }
+
+  <!-- ── Insights (AECI-941) ───────────────────────────────────────────────────
+       The vendor's Performance page in operator mode. Its h3 "Performance" is the
+       section heading. Deferred, so its code loads on first open, and kept mounted
+       (hidden) after that, so the report is fetched once, like Products and Billing. -->
+  @if (insightsOpened()) {
+  <section
+    [class]="panelClass"
+    class="mt-6"
+    [hidden]="tab() !== 'insights'"
+    data-admin-vendor-insights
+  >
+    @defer {
+    <aec-admin-vendor-insights
+      [vendorId]="v.id"
+      [vendorName]="v.company_name"
+      [active]="tab() === 'insights'"
+      (announce)="liveMessage.set($event)"
+    />
+    } @placeholder {
+    <p [class]="statusLineClass" i18n="@@admin.vendors.detail.insights.loading">
+      Loading the report…
+    </p>
+    }
+  </section>
   } }
 </section>

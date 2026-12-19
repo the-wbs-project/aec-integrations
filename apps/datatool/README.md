@@ -48,8 +48,9 @@ that tier's own SSR Worker consumes.
   (`vendor_requests.duplicate_of_request_id`) is nulled then restored. Ordering — not
   deferred FKs — is the correctness contract.
 - **Log tables are cleared but not reloaded, by default** (AECI-2408). `LOG_TABLES` in
-  `copy.ts` lists `page_views`, `page_view_classifications`, `audit_log` and
-  `job_runs`. The request field `skipLogTables` defaults to `true`, and the UI
+  `copy.ts` lists `page_views`, `page_view_classifications`, its ledger
+  `page_view_classification_days`, `audit_log`, `job_runs` and the five `search_console_*` tables
+  (AECI-936: per-URL Google and Bing figures, production only, never pruned). The request field `skipLogTables` defaults to `true`, and the UI
   checkbox "Skip traffic and audit logs" is ticked. The destination's copies are
   still emptied, because their rows reference parents the copy replaces
   (`audit_log.actor_id` → `profiles`). No other table references a log table, so the

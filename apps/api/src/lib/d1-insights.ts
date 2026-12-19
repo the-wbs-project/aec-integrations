@@ -43,7 +43,8 @@ export const D1_BUDGET_ALLOWLIST: ReadonlyArray<{ match: string; reason: string 
   {
     match: '"page_views"',
     reason:
-      'Analytics table. Read by the cron rollups, the admin traffic panels, home-stats and ' +
+      'Analytics table. Read by the cron rollups, the admin traffic panels, the admin ' +
+      'Insights Performance reads (lib/vendor-performance*.ts, AECI-940), home-stats and ' +
       'account erasure, never by a public read handler. The home-stats view rankings run ' +
       'on the 07:00 cron only since AECI-2379: 7 runs a week, not 113. Since AECI-2262 they ' +
       'read closed days from page_view_product_daily, and the 00:45 traffic-classify run ' +

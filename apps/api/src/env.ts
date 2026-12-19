@@ -45,6 +45,7 @@ export type ScheduledJob =
   | 'acceptance_chain'
   | 'legal_retention'
   | 'search_ingest'
+  | 'search_console_pages'
   | 'd1_insights'
   | 'link_check';
 
@@ -85,6 +86,26 @@ export type ScheduledJobMessage = {
     day: string;
     /** `YYYY-MM-DD`, the last day of the range, inclusive. */
     through: string;
+  };
+  /** Present only on a CHAINED `search_console_pages` backfill message (AECI-936).
+   *  The cron's weekly message has none. Each backfill message pulls one chunk and
+   *  re-sends the next with this cursor. The cursor only skips days and windows
+   *  this run already tried: the `search_console_pulls` and
+   *  `search_console_window_pulls` ledgers decide what is missing, so a message
+   *  with no cursor starts at the oldest missing day. */
+  searchConsolePages?: {
+    runId: string;
+    /** Chained messages so far in this run, 1 for the first backfill message. */
+    chunk: number;
+    daysAfter: string | null;
+    windowsAfter: string | null;
+    /** Present only on an operator re-pull (`ops:search-console-repull`): the
+     *  ranges to pull again, ledgered or not. Every chained message carries it.
+     *  A null bound is the floor, or the newest weekly day. */
+    repull?: {
+      days: { from: string | null; through: string | null } | null;
+      windows: { from: string | null; through: string | null } | null;
+    };
   };
 };
 
@@ -519,6 +540,18 @@ export type Env = {
    */
   INDEXNOW_RUNNER_TOKEN?: string;
   /**
+   * Bearer token gating `POST /api/internal/outbound-clicks/day` (AECI-940), the route
+   * the daily outbound-click export posts PostHog's click totals to
+   * (`.github/workflows/outbound-clicks-export.yml`). Compared constant-time in
+   * `lib/review-auth.ts`. **Production only**: the export reads the production PostHog
+   * project, and staging and demo sit behind Cloudflare Access. `promote-to-prod.yml`
+   * pushes it from the `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION` GitHub secret,
+   * recommended rather than required. Absent → the route answers 401 (fail-closed),
+   * the export goes red, and the `outbound_clicks_stale` data-quality check fires.
+   * Never a PostHog key: ADR 0024 keeps those out of every Worker.
+   */
+  OUTBOUND_CLICKS_INGEST_TOKEN?: string;
+  /**
    * Canonical public site origin (no trailing slash, e.g. `https://www.aecintegrations.com`),
    * SHARED by two features: the absolute URLs submitted to IndexNow on promote
    * (AECI-236) AND the absolute links built in transactional emails (the product
@@ -832,7 +865,8 @@ export type Env = {
   /**
    * The site exactly as Bing Webmaster Tools registered it, e.g.
    * `https://www.aecintegrations.com/` (AECI-821). A plain per-env var, not a secret.
-   * Unset on every tier until the operator reads it from BWT. Unset, or naming any
+   * Set on production only (AECI-936, read from BWT by Chris on 2026-12-16), where the
+   * `BWT_API_KEY` secret is. Staging, demo and local leave it unset. Unset, or naming any
    * host but `www.aecintegrations.com`, the Bing lane is `skipped` (`no_site_url`,
    * `site_url_not_www`), because every `search.bing.www.*` key names the `www.` host.
    * The key travels in the query string. AECI-2075 showed `redact_query_string` keeps

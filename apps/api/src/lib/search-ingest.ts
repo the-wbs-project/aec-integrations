@@ -78,6 +78,7 @@ import type { SearchIngestGoogleMetricKey, SearchIngestMetricKey } from '@aeci/s
 import type { Db } from '../db/client';
 import { metricsDaily } from '../db/schema';
 import { shiftDay } from './admin-analytics';
+import { listCatalogUrls } from './catalog-urls';
 import {
   getGoogleAccessToken,
   GOOGLE_TOKEN_ENDPOINT,
@@ -97,7 +98,6 @@ import {
   type SearchConsoleErrorKind,
   type SitemapEntry,
 } from './search-console-api';
-import { buildCatalogSitemap } from './sitemap-build';
 
 /** The host every `www_page` and `www_sitemap` key is filtered to. */
 export const SEARCH_INGEST_WWW_ORIGIN = 'https://www.aecintegrations.com';
@@ -208,28 +208,16 @@ export function pacificDay(now: Date): string {
   }).format(now);
 }
 
-const XML_ENTITIES: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&apos;': "'",
-};
-
 /**
- * The catalog sitemap's `<loc>` URLs, built on {@link SEARCH_INGEST_WWW_ORIGIN}.
+ * The catalog sitemap's URLs, built on {@link SEARCH_INGEST_WWW_ORIGIN}.
  *
- * Read from `buildCatalogSitemap`'s output rather than restating its visibility,
- * retired-slug and trade rules (§5.24.5). AECI-818 extracts the URL list into a
- * function both callers share. When it lands, this reads that list instead.
+ * Reads `listCatalogUrls`, the one list the sitemap renders (AECI-818), so the
+ * visibility, retired-slug and trade rules (§5.24.5) are not restated here. The
+ * sitemap's `<loc>` is `origin + path`, XML-escaped, so this is the same set the
+ * sitemap advertises.
  */
 export async function catalogUrlSet(db: Db): Promise<ReadonlySet<string>> {
-  const { xml } = await buildCatalogSitemap(db, SEARCH_INGEST_WWW_ORIGIN);
-  const urls = new Set<string>();
-  for (const m of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
-    urls.add(m[1]!.replace(/&(?:amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e]!));
-  }
-  return urls;
+  return new Set((await listCatalogUrls(db)).map((u) => `${SEARCH_INGEST_WWW_ORIGIN}${u.path}`));
 }
 
 const WWW_FILTER: NonNullable<SearchAnalyticsQuery['dimensionFilterGroups']> = [

@@ -55,6 +55,8 @@ The next plan rung above Managed. It is vendor-facing performance reporting: `an
 
 **Ruled 2026-10-13: Insights is a rung above Managed, not part of it.** The public pages stopped promising performance reporting to Managed in #960. Insights is built as a rung that contains Managed. The `vendors.verified` mirror keys off `status`, so an Insights row that lacked Managed's capabilities would still open Managed's side effects. The subscription model allows one live subscription per product (`licenses_live_product_idx`). An Insights add-on beside Managed on the same product therefore needs its own design on the subscription model. AECI-1294 is closed or re-scoped under E10.
 
+**Ruled 2026-12-10: operator first.** The Performance page is built first as an Insights tab on `/admin/vendors/:id`, so Chris can check the data before any vendor sees it. It is one shared component, and the vendor route mounts it later, at the handoff. The handoff ships the vendor endpoint, nav entry and overview tile, the AECI-942 disclosures, the plan rung's price and agreement text, the plans rows and the help page together. The operator tab stays in Insights, because it is the same page (confirmed 2026-12-15). AECI-2499 holds the handoff. Contract: `VENDOR_PERFORMANCE_SPEC.md` §1.1 (2026-12-10 amendment) and §1.2.
+
 **Admission test.** Data or surfaces a vendor pays to see about their own listings. Operator-side observability is Platform.
 
 **Exit criterion.** Milestone 1.0 is the Performance page shipping behind a new rung that contains Managed.
@@ -181,9 +183,11 @@ This spec is not retired. It is the Insights build contract. Its open sections, 
 | §3.1 | The vendor-total dedupe rule for pair pages | Insights |
 | §3.4 | AECI-935 consented pair-page view event | Insights |
 | §3.5 | AECI-762 crawler purpose split, under AECI-788 | SEO |
+| §2.3, §3.5 | AECI-2544 the unbuilt half of AECI-762: AI-referred visits and the operator view of AI crawler trends | SEO |
 | §6 | Epic AECI-931: Search Console and Bing, AECI-936 to AECI-938 and AECI-949 | Insights |
-| §4, §5 | Epic AECI-932: endpoint, CSV and page, AECI-939 to AECI-941 | Insights |
-| §7 | AECI-942 privacy sentence, shipped in the same release as the page | Insights |
+| §4, §5 | Epic AECI-932: endpoint, CSV and page, AECI-939 to AECI-941. Built first as the admin Insights tab (ruled 2026-12-10); the vendor mount waits for the handoff | Insights |
+| §1.2 | AECI-2499 the handoff: vendor endpoint, route, nav, overview tile and plan text | Insights |
+| §7 | AECI-942 privacy sentence, shipped in the release that first shows the page to a vendor (the handoff, AECI-2499) | Insights |
 
 ---
 

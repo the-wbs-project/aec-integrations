@@ -9,6 +9,7 @@
  * Order matters: later files reference rows from earlier ones, and
  * `taxonomy-counts.sql` must run last because it counts what the others wrote.
  * `version-diff-fixtures.sql` is deliberately absent (STAGE_2_ATTESTATIONS_SPEC.md).
+ * `outbound-clicks-fixtures.sql` is opt-in too (AECI-940): its days move with today.
  * `src/seed-local-ci.spec.ts` fails when a `db:seed:<name>:local` script in
  * `package.json` names a file that is neither here nor on its exclusion list.
  */
@@ -30,11 +31,12 @@ export const LOCAL_SEED_FILES = [
   'long-list-fixtures.sql',
   'product-relations-fixtures.sql',
   'connector-lists-fixtures.sql',
+  'search-console-fixtures.sql',
   'taxonomy-counts.sql',
 ];
 
 /** Seed files with their own `db:seed:<name>:local` script that `db:seed:local` skips. */
-export const OPT_IN_SEED_FILES = ['version-diff-fixtures.sql'];
+export const OPT_IN_SEED_FILES = ['version-diff-fixtures.sql', 'outbound-clicks-fixtures.sql'];
 
 /**
  * Joins the seed files into one SQL text. Every file must end with `;` so its

@@ -44,6 +44,7 @@ import type { FirstEffectiveMomentReport } from './legal-first-effective-notice'
 import type { HomeStatKeyOutcome } from './home-stats';
 import type { MetricsRecheckSummary, MetricsSnapshotResult } from './metrics-snapshot';
 import type { ContestReconcileResult, ReconcileResult } from './reconciliation-sweep';
+import type { SearchConsolePagesChunkResult, SearchConsoleRepull } from './search-console-pages';
 import type { GoogleSearchIngestResult } from './search-ingest';
 import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
@@ -515,6 +516,30 @@ export type JobRunDetail =
       reason?: string;
       google: GoogleSearchIngestResult;
       bing: BingSearchIngestResult;
+    }
+  /** The AECI-936 per-page pull. One row per MESSAGE, all of a run sharing `runId`:
+   *  the weekly message, then each chained backfill message (`chunk` counts them).
+   *  `results` holds each chunk's own report, one per chunk this invocation ran:
+   *  one on a deployed tier, up to `SCP_INLINE_MAX_CHUNKS` inline on local dev. A
+   *  report gives days and windows asked, ledgered and failed, rows per table, and
+   *  the first failures. `next` is the cursor passed on, null when the chain ended
+   *  here. `chainEnqueueFailed` marks a chain the queue refused, `chainCapped` one
+   *  stopped at `SCP_MAX_CHAIN`. Since Chris's 2026-12-16 ruling any of those, or a
+   *  partial chunk, records `failed`, and `reason` names the days and windows not
+   *  written and the `ops:search-console-repull` command that pulls them again. */
+  | {
+      job: 'search-console-pages';
+      runId: string;
+      chunk: number;
+      /** `cron`, or `manual` for an operator re-pull or force-run. */
+      trigger?: string;
+      /** An operator re-pull's ranges (`ops:search-console-repull`). */
+      repull?: SearchConsoleRepull;
+      reason?: string;
+      results: SearchConsolePagesChunkResult[];
+      next: SearchConsolePagesChunkResult['next'];
+      chainEnqueueFailed?: boolean;
+      chainCapped?: boolean;
     }
   | {
       job: 'claim-stale-check';
