@@ -1165,6 +1165,14 @@ generic "D1_ERROR" with no diagnosable detail (`apps/api/src/errors.ts` → `cau
 `cause` is written to the Cloudflare Workers-Observability `console.error`, so `wrangler tail
 aeci-api-production` surfaces it live before either telemetry console is consulted.
 
+A transient platform error is logged at `error` too, under the prefix `Transient platform error:`
+instead of `Unhandled error:`, and the caller gets `503 DEPENDENCY_FAILURE` (AECI-2472). The matched
+errors are D1 overloaded, a lost connection, a reset storage object, and `D1_ERROR: internal error`
+(`apps/api/src/lib/transient-error.ts`). A lost connection can come from KV, a Workflow or service
+binding, or `fetch`, so read the `cause` and stack to see which binding failed. It reaches the log only after `withD1QueryLog` has retried a
+read-only call once. Each retry writes a `Retrying D1 read after a transient error` warning to
+Workers Logs. Search for both prefixes when you count D1 errors.
+
 ## Troubleshooting: the key is set but nothing arrives
 
 The transport swallows its own failures by design, so "the key is set and nothing

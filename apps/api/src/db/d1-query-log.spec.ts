@@ -106,4 +106,90 @@ describe('withD1QueryLog', () => {
     });
     expect(snapshotOpenD1Calls(1_000_000 + 5 * 60_000 + 1)).toEqual({ count: 0, oldest: null });
   });
+
+  describe('retry on a transient D1 error (AECI-2472)', () => {
+    const overloaded = () =>
+      new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+
+    beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.useFakeTimers();
+    });
+
+    it('retries a read-only batch once and returns the second result', async () => {
+      const statement = nativeStatement(null);
+      const raw = sessionFor(statement);
+      const second = [{ results: [] }] as unknown as D1Result[];
+      vi.mocked(raw.batch).mockRejectedValueOnce(overloaded()).mockResolvedValueOnce(second);
+      const session = withD1QueryLog(raw);
+
+      const pending = session.batch([session.prepare('select a'), session.prepare('SELECT b')]);
+      await vi.runAllTimersAsync();
+
+      await expect(pending).resolves.toBe(second);
+      expect(raw.batch).toHaveBeenCalledTimes(2);
+      expect(console.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ op: 'batch', sql: 'select a' }),
+      );
+    });
+
+    it('retries a read-only statement found one link down the cause chain', async () => {
+      const statement = nativeStatement({ results: [] });
+      statement.all.mockRejectedValueOnce(
+        new Error('D1_ERROR', { cause: new Error('Network connection lost.') }),
+      );
+      const session = withD1QueryLog(sessionFor(statement));
+
+      const pending = session.prepare('select 1').all();
+      await vi.runAllTimersAsync();
+
+      await expect(pending).resolves.toEqual({ results: [] });
+      expect(statement.all).toHaveBeenCalledTimes(2);
+    });
+
+    it('never retries a batch that holds a write', async () => {
+      const raw = sessionFor(nativeStatement(null));
+      vi.mocked(raw.batch).mockRejectedValue(overloaded());
+      const session = withD1QueryLog(raw);
+
+      await expect(
+        session.batch([session.prepare('select a'), session.prepare('insert into b')]),
+      ).rejects.toThrow('overloaded');
+      expect(raw.batch).toHaveBeenCalledTimes(1);
+    });
+
+    it('never retries run()', async () => {
+      const statement = nativeStatement(null);
+      statement.run.mockRejectedValue(overloaded());
+      const session = withD1QueryLog(sessionFor(statement));
+
+      await expect(session.prepare('select 1').run()).rejects.toThrow('overloaded');
+      expect(statement.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('never retries an error that is not transient', async () => {
+      const statement = nativeStatement(null);
+      statement.all.mockRejectedValue(new Error('D1_ERROR: no such table: products'));
+      const session = withD1QueryLog(sessionFor(statement));
+
+      await expect(session.prepare('select 1').all()).rejects.toThrow('no such table');
+      expect(statement.all).toHaveBeenCalledTimes(1);
+    });
+
+    it('rethrows when the retry fails too', async () => {
+      const statement = nativeStatement(null);
+      statement.first
+        .mockRejectedValueOnce(overloaded())
+        .mockRejectedValueOnce(new Error('D1_ERROR: internal error; reference = x'));
+      const session = withD1QueryLog(sessionFor(statement));
+
+      const pending = session.prepare('select 1').first();
+      const settled = expect(pending).rejects.toThrow('internal error');
+      await vi.runAllTimersAsync();
+
+      await settled;
+      expect(statement.first).toHaveBeenCalledTimes(2);
+      expect(snapshotOpenD1Calls().count).toBe(0);
+    });
+  });
 });

@@ -21,6 +21,7 @@ import { ApiErrorCode } from '@aeci/shared';
 import type { Context, ErrorHandler } from 'hono';
 import { ZodError } from 'zod';
 
+import { isTransientPlatformError } from './lib/transient-error';
 import { logToPosthog } from './posthog';
 import type { Env } from './env';
 import { json } from './http';
@@ -269,7 +270,8 @@ export type ErrorHandlerOptions = {
  *      `VALIDATION_FAILED`, field from the first issue path, details list the
  *      full issues array so the SSR client can render multi-field validation
  *      feedback later.
- *   3. Everything else → status 500, code `INTERNAL_ERROR`, log full stack to
+ *   3. Everything else → status 500, code `INTERNAL_ERROR` (503
+ *      `DEPENDENCY_FAILURE` for a transient platform error, AECI-2472), log full stack to
  *      the observability plane (best-effort; each vendor leg no-ops without
  *      its own key). The
  *      message returned to the caller is deliberately generic — never leak
@@ -335,10 +337,18 @@ export function errorHandler<E extends { Bindings: Env }>(
     // (the promote `_sendOrThrow` case). Flatten the cause chain into both the CF
     // console line and the Datadog log so the actual failure is visible.
     const cause = causeChain(unknownError);
-    console.error(`Unhandled error in ${c.req.path}:`, unknownError, cause ? { cause } : '');
+    // AECI-2472: a transient platform failure (D1 overloaded, a lost connection, an
+    // internal error) is the platform's fault, not ours, and the same call usually
+    // works a moment later. Read-only D1 calls were already retried once in
+    // `withD1QueryLog`. The wording stays neutral: a lost connection can come from KV,
+    // a Workflow or service binding, or `fetch`, not only D1. Answer 503 so the caller
+    // knows to try again, and keep the log at `error` under its own prefix.
+    const transient = isTransientPlatformError(unknownError);
+    const prefix = transient ? 'Transient platform error' : 'Unhandled error';
+    console.error(`${prefix} in ${c.req.path}:`, unknownError, cause ? { cause } : '');
     logToPosthog(c.executionCtx, c.env, c.req.raw, {
       level: 'error',
-      message: `Unhandled error: ${message}`,
+      message: `${prefix}: ${message}`,
       ...(source ? { source } : {}),
       path: c.req.path,
       method: c.req.method,
@@ -347,7 +357,9 @@ export function errorHandler<E extends { Bindings: Env }>(
       ...(cause ? { cause } : {}),
     });
 
-    const internalError = new ApiError(500, ApiErrorCode.INTERNAL_ERROR, 'Internal server error');
+    const internalError = transient
+      ? new ApiError(503, ApiErrorCode.DEPENDENCY_FAILURE, 'Service temporarily unavailable')
+      : new ApiError(500, ApiErrorCode.INTERNAL_ERROR, 'Internal server error');
     return renderApiError(c, internalError, traceId);
   };
 }

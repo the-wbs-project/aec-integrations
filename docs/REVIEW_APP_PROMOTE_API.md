@@ -2493,6 +2493,7 @@ Synchronous rejections use the standard AECi envelope:
 | 401 | `UNAUTHENTICATED` | Missing or wrong bearer token | Check `REVIEW_APP_TOKEN`. |
 | 413 | `PAYLOAD_TOO_LARGE` | Body over 8 MiB | Almost certainly a serialization bug — a real bundle is kilobytes. |
 | 503 | `DEPENDENCY_FAILURE` | The AECi promote pipeline isn't configured on that environment | Not caller-fixable; report to the AECi team. |
+| 503 | `DEPENDENCY_FAILURE` | A transient platform error, such as a lost connection (AECI-2472). This route never touches D1, so the lost call was to KV or the Workflow binding. `error.message` is `Service temporarily unavailable` | Retry with the **same `jobId`** after a short wait. The job may already have started, and the replay attaches to it. The same answer can come from `GET /api/promote/jobs/{jobId}`, where a retry is always safe. |
 | 500 | `INTERNAL_ERROR` | Unexpected server fault starting the job | Safe to retry with the **same `jobId`**. Nothing was committed. Report `trace_id` if it persists. |
 
 ### 6.2 Job errors (`GET /api/promote/jobs/{jobId}`)

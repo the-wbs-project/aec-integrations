@@ -11,10 +11,20 @@
 // with no handle on the request's `DbContext`. It holds no request data beyond the
 // statement text. A cancelled request can leave a call that never settles, so a
 // snapshot drops entries older than STALE_CALL_MS and `begin` caps the set.
+//
+// AECI-2472: a read-only call that fails with a transient error (`lib/transient-error.ts`)
+// is retried once after a short jittered wait. Read-only means every statement's text
+// starts with `select`. A write, or a batch holding one, is never retried: a lost
+// connection may already have committed it. Each attempt logs its own start and
+// finish line.
+
+import { isTransientPlatformError } from '../lib/transient-error';
 
 const MAX_SQL_CHARS = 160;
 const MAX_OPEN_CALLS = 256;
 const STALE_CALL_MS = 5 * 60_000;
+const RETRY_BASE_MS = 100;
+const RETRY_JITTER_MS = 150;
 
 type D1Operation = 'first' | 'run' | 'all' | 'raw' | 'batch';
 
@@ -110,15 +120,46 @@ async function timed<T>(call: OpenCall, run: () => Promise<T>): Promise<T> {
   }
 }
 
+function isReadOnly(sql: string): boolean {
+  return /^\s*select\b/i.test(sql);
+}
+
+/** Run a D1 call, and once more after a short wait if a read-only call failed transiently. */
+async function withReadRetry<T>(
+  op: D1Operation,
+  sql: string,
+  readOnly: boolean,
+  attempt: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!readOnly || !isTransientPlatformError(error)) throw error;
+    console.warn({
+      message: 'Retrying D1 read after a transient error',
+      op,
+      sql: sql.slice(0, MAX_SQL_CHARS),
+      error: error instanceof Error ? error.message : String(error),
+    });
+    await new Promise((resolve) =>
+      setTimeout(resolve, RETRY_BASE_MS + Math.random() * RETRY_JITTER_MS),
+    );
+    return attempt();
+  }
+}
+
 function wrapStatement(statement: D1PreparedStatement, sql: string): D1PreparedStatement {
+  const readOnly = isReadOnly(sql);
+  const call = <T>(op: D1Operation, run: () => Promise<T>) =>
+    withReadRetry(op, sql, readOnly, () => timed(begin(op, sql), run));
   const wrapped = {
     bind: (...values: unknown[]) => wrapStatement(statement.bind(...values), sql),
-    first: (...args: [string?]) =>
-      timed(begin('first', sql), () => statement.first(...(args as [string]))),
+    first: (...args: [string?]) => call('first', () => statement.first(...(args as [string]))),
+    // `run` is the write path. It is never retried, whatever its text.
     run: () => timed(begin('run', sql), () => statement.run()),
-    all: () => timed(begin('all', sql), () => statement.all()),
+    all: () => call('all', () => statement.all()),
     raw: (...args: [{ columnNames: true }?]) =>
-      timed(begin('raw', sql), () => statement.raw(...(args as [{ columnNames: true }]))),
+      call('raw', () => statement.raw(...(args as [{ columnNames: true }]))),
   } as unknown as D1PreparedStatement;
   wrappedStatements.set(wrapped, { native: statement, sql });
   return wrapped;
@@ -131,9 +172,13 @@ export function withD1QueryLog(
   return {
     prepare: (sql) => wrapStatement(session.prepare(sql), sql),
     batch: <T = unknown>(statements: D1PreparedStatement[]) => {
-      const firstSql = statements[0] ? (wrappedStatements.get(statements[0])?.sql ?? '') : '';
-      return timed(begin('batch', firstSql, statements.length), () =>
-        session.batch<T>(statements.map((s) => wrappedStatements.get(s)?.native ?? s)),
+      const known = statements.map((s) => wrappedStatements.get(s));
+      const firstSql = known[0]?.sql ?? '';
+      // An unwrapped statement has no known text, so it counts as a write.
+      const readOnly = known.length > 0 && known.every((k) => k !== undefined && isReadOnly(k.sql));
+      const natives = statements.map((s, i) => known[i]?.native ?? s);
+      return withReadRetry('batch', firstSql, readOnly, () =>
+        timed(begin('batch', firstSql, statements.length), () => session.batch<T>(natives)),
       );
     },
   };
