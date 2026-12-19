@@ -170,10 +170,17 @@ describe('POST /api/mcp/admin', () => {
     expect((await call(rpc('tools/list'))).status).toBe(403);
   });
 
-  it('lists the one tool', async () => {
+  it('lists every tool', async () => {
     const res = await call(rpc('tools/list'));
     const body = (await res.json()) as { result: { tools: { name: string }[] } };
-    expect(body.result.tools.map((x) => x.name)).toEqual(['create_claim_offer']);
+    expect(body.result.tools.map((x) => x.name)).toEqual([
+      'create_claim_offer',
+      'reindex_status',
+      'reindex_next',
+      'reindex_submissions',
+      'reindex_mark_done',
+      'reindex_record_quota_stop',
+    ]);
   });
 });
 

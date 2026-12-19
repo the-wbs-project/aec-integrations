@@ -281,7 +281,14 @@ describe('admin MCP sign-in', () => {
     const tools = await listTools(fetcher, access_token);
     expect(tools.status).toBe(200);
     const body = (await tools.json()) as { result: { tools: { name: string }[] } };
-    expect(body.result.tools.map((x) => x.name)).toEqual(['create_claim_offer']);
+    expect(body.result.tools.map((x) => x.name)).toEqual([
+      'create_claim_offer',
+      'reindex_status',
+      'reindex_next',
+      'reindex_submissions',
+      'reindex_mark_done',
+      'reindex_record_quota_stop',
+    ]);
   });
 
   it('refuses an answer from a browser without the binding cookie', async () => {

@@ -1,32 +1,49 @@
 # GSC Re-index Queue Playbook
 
-Runbook for draining the `/admin/reindex` queue against Google Search Console. It has two parts:
+Runbook for draining the Google re-crawl queue against Google Search Console (GSC). It has two parts:
 
 1. **Step 0, the automated inspection.** A daily cron (`gsc-inspect`, 13:00 UTC, AECI-1236) asks the Search Console URL Inspection API about every queued URL. It removes the rows Google has already re-crawled since the page last changed, and tags the rest with what Google said. `scripts/gsc-reindex-triage.mjs` is the manual fallback when the cron did not run.
 2. **The manual loop.** Google accepts no re-index request by API, so every row left is requested by hand via URL Inspection.
 
+The queue side of the loop runs through the admin MCP tools (AECI-2585): `reindex_status`, then `reindex_next`, then the Search Console steps, then `reindex_mark_done`, and `reindex_record_quota_stop` at a quota stop. The `/admin/reindex` page is the fallback when the tools are not connected ("Fallback: the admin page" below). No tool requests indexing. That step stays in the browser.
+
 Tag this file into a prompt (e.g. "follow @docs/runbooks/gsc-reindex.md") and go — no further instructions needed.
 
-## Pages involved
+## Pages and tools involved
 
-- Admin queue: `https://www.aecintegrations.com/admin/reindex`
+- Admin MCP server `aeci-admin`: `https://www.aecintegrations.com/api/mcp/admin` (ADR 0064, `docs/API_CONTRACTS.md` §6.16a).
 - Google Search Console: `https://search.google.com/search-console?resource_id=sc-domain%3Aaecintegrations.com`
+- Admin queue, fallback only: `https://www.aecintegrations.com/admin/reindex`
+
+| Tool | What it does |
+|---|---|
+| `reindex_status` | Queue size per tier, the last `gsc-inspect` run, manual requests in the last 24 hours, the last quota stop |
+| `reindex_next` | The top row (or up to 20), in the admin page's order, with the absolute `url` to paste into GSC and its `id` |
+| `reindex_mark_done` | Clears one row by `id` with `outcome` `requested` or `not_requested` and an optional `note`. Returns `cleared` or `already_cleared`, and the `next` row |
+| `reindex_record_quota_stop` | Records a "Quota Exceeded" stop: the refused `url`, the time, and how many were accepted this run |
+| `reindex_submissions` | The submission history, with the admin page's filters |
 
 ## Setup
 
-1. Open the admin queue page in one tab.
-2. Open GSC (resource `sc-domain:aecintegrations.com`) in a second tab.
+1. Connect the `aeci-admin` MCP server, as `docs/runbooks/claim-offers.md` "Connect once a day" describes. In Claude Code, run the command below. Sign in as an admin and approve. Access lasts 24 hours.
+
+```bash
+claude mcp add --transport http aeci-admin https://www.aecintegrations.com/api/mcp/admin
+```
+
+2. Open GSC (resource `sc-domain:aecintegrations.com`) in a browser tab.
 3. Confirm GSC is already signed into the account with access to this property (it should be — no login step needed in practice).
-4. **Browser-agent runs (claude-in-chrome): the agent's tab group must sit in its own Chrome window**, not share a window with the operator's other tabs. When the group shares a window, the window loses the foreground within 3–30 minutes: both tabs report `document.visibilityState === 'hidden'`, screenshots time out, and clicks and typing are silently dropped. Moving the group to its own window fixed this for a full run (2026-09-28).
+4. **Browser-agent runs (claude-in-chrome): the agent's tab group must sit in its own Chrome window**, not share a window with the operator's other tabs. When the group shares a window, the window loses the foreground within 3–30 minutes: the tab reports `document.visibilityState === 'hidden'`, screenshots time out, and clicks and typing are silently dropped. Moving the group to its own window fixed this for a full run (2026-09-28).
 
-## Step 0 — check that today's inspection ran
+## Step 0 — check that today's inspection ran, and the quota
 
-The `gsc-inspect` cron runs daily at 13:00 UTC. Check it before starting the loop:
+Call `reindex_status` before starting the loop.
 
-- Open `/admin/system`. The `gsc-inspect` row should show a run today. A run is several rows, one per chunk of 100 URLs.
-- On `/admin/reindex`, the **Google says** column should be filled for most rows. "Not checked yet" on most rows means the run did not happen.
+- `last_inspect_run.started_at` should be today, after 13:00 UTC. `cleared` is how many rows the run removed. `halted: "quota"` means Google's inspection quota stopped it early.
+- `manual_requests_24h` is how many requests were recorded in the last 24 hours, and when the oldest was. Search Console's quotas behave like a rolling 24-hour window, so wait until the oldest is 24 hours old if the count is high.
+- `last_quota_stop` is the last "Quota Exceeded". Wait a full 24 hours after it before a new run ("Reliability notes").
 
-If it ran, go straight to the loop. If it did not, run the triage script below, then the loop.
+If the run happened, go straight to the loop. If it did not, run the triage script below, then the loop.
 
 **What the inspection removes.** A row is removed only when Google reports the page indexed AND its last crawl is after the page's last change (`last_changed_at`). A page Google could not fetch (404 and the like) is tagged, never removed. Removed rows are listed in one `reindex.auto_cleared` audit row per batch.
 
@@ -84,58 +101,57 @@ Google decides the site name shown above every result (today `aecintegrations.co
 
 The site-name change of 2026-10-15 is the first use of this. Before it shipped, the home page was last crawled on 2026-10-13 with `WebSite.name` already present, so a recrawl alone had not been enough. The home request was made on 2026-10-16 as the first click of that day's window. Check the shown name about 2026-10-23 and again about 2026-11-06.
 
-## Loop — for each row in the admin queue, top to bottom
+## Loop — one row at a time
 
-The queue is sorted for this loop: inside each priority, rows Google says need a request come first, and among those, pages Google has never crawled ("Not known to Google", "Discovered, not indexed") come before indexed pages with a stale crawl. Working top-down spends the request quota where it gains most.
+The queue is sorted for this loop: inside each priority, rows Google says need a request come first, and among those, pages Google has never crawled ("Not known to Google", "Discovered, not indexed") come before indexed pages with a stale crawl. Working top-down spends the request quota where it gains most. `reindex_next` returns rows in exactly that order.
 
-After step 0, read the **Google says** column first. Every row with a reason other than "Could not fetch the page" needs a request, so go straight to step 6 for it after confirming the URL in Search Console. "Not checked yet" means the row is new or its page changed since the last inspection: request it.
+Each row's `inspect_reason` and `coverage_state` are what the last inspection found. Every row whose `inspect_reason` is not `page_fetch_failed` needs a request, so go straight to step 6 for it after confirming the URL in Search Console. A null `inspect_reason` means the row is new or its page changed since the last inspection: request it.
 
-1. Read the URL from the top row of the admin queue table.
+1. Call `reindex_next`. Note the row's `id` and `url`. The `url` is absolute and paste-ready.
 2. Switch to the GSC tab. If a dialog from the previous row is still on screen, dismiss it first (see step 6). Click the search bar at the top, select all (Cmd+A), type the full URL, press Enter.
 3. Wait **~15–18s** for the "URL Inspection" result to load. It is rarely ready in 3–4s, and a click made while "Retrieving data from Google Index" is still showing does nothing. Confirm the URL printed at the top of the result matches the row before deciding.
 4. If the "Page indexing" panel is collapsed, click it to expand and reveal "Last crawl".
 5. Decide based on status.
-   - **"Google says: Could not fetch the page"** → open **View live test** first. If the live page is a 404, the page was removed. Mark the row Done and list it in the report. If the live page loads, request indexing (step 6).
-   - **"URL is on Google" with a recent last crawl** → only possible on a row the inspection has not seen. Request it anyway, because the screen does not show when the page last changed. Go to step 6.
+   - **`inspect_reason` is `page_fetch_failed`** → open **View live test** first. If the live page is a 404, the page was removed. Mark the row done with `not_requested` and a note, and list it in the report. If the live page loads, request indexing (step 6).
+   - **"URL is on Google" with a recent last crawl** → only possible on a row the inspection has not seen. Request it anyway, because nothing shows when the page last changed. Go to step 6.
    - **Anything else** (crawled before the change, not on Google, discovered but not indexed) → reindex needed. Go to step 6.
 6. Click **REQUEST INDEXING** (or **REQUEST AGAIN** if already requested once this session).
    - "Testing if live URL can be indexed" takes **20–60s**, not 8s. Do not click anywhere while it is showing: a click on the backdrop cancels the test.
    - The "Indexing requested" dialog then fades in slowly. Once it is fully visible, dismiss it by clicking an empty area of the page backdrop (bottom-right corner). **Escape does not close it.** Avoid clicking where the dialog *was* after it has gone, because the "Referring page" links sit underneath.
    - Success is confirmed by the inline "✓ Indexing requested" label beside **REQUEST AGAIN**. That label persists after the dialog closes, so use it rather than the dialog.
-   - If instead you see **"Quota exceeded"** — stop the whole run immediately (see "Stopping" below). A quota error on a *second* click does not undo the first; if the inline "Indexing requested" label is showing, the row was requested and can be marked Done.
-   - If instead you see **"Indexing request rejected"**, click **View live test**. If the live page returns **Not found (404)**, the page was removed and a request cannot help. Mark the row Done and list it in the report. This is expected for vendors or products that were retracted (e.g. `/vendors/nemetschek-group`, 2026-09-25). Any other rejection reason: leave the row, and report it. On 2026-10-15 `/products/box/integrations/microsoft-sharepoint` was rejected because the live page carries a `noindex` tag. It still carried `noindex,nofollow` on 2026-10-16. That row stays at the top of the queue, so work down from the next row for the rest of the run. The Done guard then checks the second row, not the first.
-7. Switch to the admin queue tab and click **Done** on that row. A dialog asks "Did you request indexing?" (AECI-1185, `docs/ADMIN_PANEL_SPEC.md`).
-   - Choose **Requested indexing in Search Console** when the inline "✓ Indexing requested" label showed. Only this answer writes a `recrawl_submissions` row.
-   - Choose **Cleared without a request** for a removed page (live test 404). Either answer removes the row. **Cancel** leaves it queued.
-   - Check that the URL printed in the dialog matches the row you requested before you answer.
-   - If the row shows "Something went wrong. Please try again." after clicking Done, reload the admin queue page (`https://www.aecintegrations.com/admin/reindex`) and click Done again on the same row — this is a transient error, not a real failure.
-   - If the reload shows a 404 page and a **Sign in** button, the admin session ended. On 2026-10-15 that was the cause of the error. Stop, have the operator sign in again, then mark the row Done.
-   - The table can take a few seconds to re-render. Before inspecting the next row, re-read the top row; if it has not changed, check again before clicking Done a second time.
-8. Return to step 1 for the next row.
+   - If instead you see **"Quota Exceeded"**, stop the whole run. Call `reindex_record_quota_stop` with the refused `url`, the time, and how many requests were accepted this run. Do **not** mark that row done: it stays queued, so the next run starts there. A quota error on a *second* click does not undo the first; if the inline "Indexing requested" label is showing, the row was requested and can be marked done.
+   - If instead you see **"Indexing request rejected"**, click **View live test**. If the live page returns **Not found (404)**, the page was removed and a request cannot help. Mark the row done with `not_requested` and a note such as "404", and list it in the report. This is expected for vendors or products that were retracted (e.g. `/vendors/nemetschek-group`, 2026-09-25). Any other rejection reason: leave the row, and report it. On 2026-10-15 `/products/box/integrations/microsoft-sharepoint` was rejected because the live page carries a `noindex` tag. Such a row stays at the top of the queue, so call `reindex_next` with a `limit` above 1 and work the next row for the rest of the run.
+7. Call `reindex_mark_done` with the row's `id`:
+   - `outcome: "requested"` when the inline "✓ Indexing requested" label showed. Only this outcome writes a `recrawl_submissions` row.
+   - `outcome: "not_requested"` for a removed page (live test 404) or another clear without a request. Add a short `note` saying why, e.g. "404 noindex".
+   - `status: "already_cleared"` is not an error. The daily inspection can remove a row mid-run.
+   - The response's `next` is the next row. Use it as step 1 of the next row instead of calling `reindex_next` again. `next: null` means the queue is empty.
+8. Return to step 2 with the next row.
+
+A tool error comes back with a code. `RATE_LIMITED` means more than 30 writes in 60 seconds: wait a minute and repeat the call. A `401` or `403` from the server means the 24-hour access ended or the account is no longer an admin: reconnect (Setup step 1).
 
 ## Browser-agent mechanics (claude-in-chrome)
 
-These apply when an agent drives the loop rather than a person.
+These apply when an agent drives the GSC tab. The items marked **(fallback)** apply only when the admin page stands in for the tools.
 
 - **Activate a tab before clicking in it.** Taking a screenshot of a tab brings it to the front. Wait ~1s after that before clicking; a click sent immediately after switching tabs is dropped.
-- **Click by screen coordinates.** Clicking Done through a `find`/`read_page` element reference did nothing, and clicking it via page JavaScript is blocked by the agent's permission layer. Reading the page with JavaScript is fine and is the reliable way to get the top row's URL and GSC's status text.
+- **Click by screen coordinates. (fallback)** Clicking Done through a `find`/`read_page` element reference did nothing, and clicking it via page JavaScript is blocked by the agent's permission layer. Reading the page with JavaScript is fine and is the reliable way to get the top row's URL and GSC's status text.
 - **Re-measure coordinates whenever the window size changes.** The screenshot frame changed several times mid-run (1244×952, 1380×868, 1438×840, 1450×840, 1310×924), and the two tabs can report different frames at the same moment. Take a screenshot of each tab at the start of a run and after any size change. On 2026-10-17 the window also narrowed to 1016 CSS px, which pushed the admin Done column off-screen; stop and restore the width rather than scrolling sideways. The frame can also flip to 1:1 CSS pixels for a single screenshot (1256×734); a click then fails as "outside the coordinate frame", which is safe, so re-screenshot and repeat it.
 - **Screenshot coordinates are not CSS pixels.** On 2026-10-12 the screenshot frame was 1309×924 while the page's `innerWidth` was 1535. To find a button, read its `getBoundingClientRect()` with JavaScript and multiply by `frame width / innerWidth`. The admin tab's viewport switched between 1535×1084 and 1535×1140 several times in that run, which moves the Done and dialog buttons. Check `innerWidth` and `innerHeight` before every click and stop the batch if they changed.
 - **Prefer JavaScript `.click()` over coordinate clicks.** On 2026-10-21 the GSC tab reported a 1400×846 frame while a coordinate click still landed 1:1 in CSS pixels, so neither scaling rule could be trusted. Clicking the button element with JavaScript, after checking its text and the row's URL, works for Request indexing, Dismiss, Done and the confirm dialog. Type the URL only after `focus()` on `input[aria-label^="Inspect any URL"]` succeeds. A background tab also paints only when it is screenshotted, so read dialog state from the DOM, not from the image.
-- **Read the next row from the queue table only.** The page has two tables. When the loaded queue page empties, the first `tbody tr` on the page is the Submission history's newest row. On 2026-10-21 that sent one already-requested URL to GSC a second time.
-- **The Done dialog's confirm button moves.** "Requested indexing in Search Console" sat at 553 px on one row and 545 px on the next, because the dialog height follows the URL length. Guard on a range, and click near its middle.
-- **A reload moves the Done buttons.** On 2026-10-15 the top row's Done sat at 435 px before a reload and 536–539 px after. Re-measure after every reload.
-- **Guard every Done click.** Once, after a Done, the queue page scrolled itself 211 px down, and the next Done click at the usual spot opened the dialog for the fourth row. Before clicking, check with JavaScript that the top row's URL is the one you requested and that its Done button sits where you will click. Reloading the page resets the scroll.
+- **Read the next row from the queue table only. (fallback)** The page has two tables. When the loaded queue page empties, the first `tbody tr` on the page is the Submission history's newest row. On 2026-10-21 that sent one already-requested URL to GSC a second time.
+- **The Done dialog's confirm button moves. (fallback)** "Requested indexing in Search Console" sat at 553 px on one row and 545 px on the next, because the dialog height follows the URL length. Guard on a range, and click near its middle.
+- **A reload moves the Done buttons. (fallback)** On 2026-10-15 the top row's Done sat at 435 px before a reload and 536–539 px after. Re-measure after every reload.
+- **Guard every Done click. (fallback)** Once, after a Done, the queue page scrolled itself 211 px down, and the next Done click at the usual spot opened the dialog for the fourth row. Before clicking, check with JavaScript that the top row's URL is the one you requested and that its Done button sits where you will click. Reloading the page resets the scroll.
 - **Tool time limits.** A single JavaScript call fails after 45 s, and a `browser_batch` reports "did not respond in time" after roughly 90 s. A batch that times out keeps running in the background. Re-read both tabs before acting, or you will repeat or skip a step. Keep each batch to one row's worth of steps. The split that fits is below.
 - **Poll with JavaScript, not fixed waits.** Read `document.body.innerText` for the result: "URL was added to a priority crawl queue" (requested), "Quota Exceeded", or "Indexing request rejected". Match the quota text case-insensitively. The dialog title is "Quota Exceeded" with a capital E, so a check for "Quota exceeded" misses it. Make the call throw on anything else so the batch stops before Done.
 - **Do not hold a JavaScript call open during the live test.** On 2026-10-16 a JavaScript loop that polled for 38 s while "Testing if live URL can be indexed" showed failed at the 45 s limit with "renderer may be frozen". Instead, alternate `wait` 8 s and a screenshot of the GSC tab three times, then read the page once with a call that returns at once. The screenshots also keep the test moving: the page reported `visibilityState === 'hidden'` for the whole run, yet each test finished in 20 to 40 s.
 - **One batch per row fits.** On 2026-10-16 this batch stayed under the tool limit: wait for the previous row's result, dismiss, guarded Done, then inspect and request the next row. The next batch starts by waiting for that request's result.
-- **The queue page loads 25 rows.** When the rendered rows run out, reload the page to fetch the next 25.
-- **Read the queue length from the Re-index entry's own badge in the Operations panel.** The closed Operations badge leaves this queue out. The number can rise during a run as new rows are enqueued.
+- **The queue page loads 25 rows. (fallback)** When the rendered rows run out, reload the page to fetch the next 25.
+- **Read the queue length from the Re-index entry's own badge in the Operations panel. (fallback)** The closed Operations badge leaves this queue out. The number can rise during a run as new rows are enqueued.
 
 ## Reliability notes
 
-- **Empty-looking queue table**: occasionally the admin queue page renders with zero rows even though the counter badge (e.g. "1147") shows remaining items. This is a stale render, not actually empty. Reload the page to fix it before concluding the queue is done.
 - **GSC hangs mid-inspection**: if a screenshot/action times out repeatedly waiting on the URL Inspection panel, don't keep retrying indefinitely — close and reopen the GSC tab (or navigate it back to the base GSC URL) and resume. If *both* tabs time out, the window is hidden rather than GSC being slow; see Setup step 4.
 - **"Something went wrong. If the issue persists, try again in a few hours"**: GSC showed this once on an inspection (2026-10-12). Dismissing it and inspecting the same URL again worked at once. Stop only if it repeats.
 - **Live test that never ends**: when both tabs report `document.visibilityState === 'hidden'`, Chrome throttles the page. On 2026-10-12, "Testing if live URL can be indexed" ran for more than 4 minutes and JavaScript timers ran slow. Stop and report, leaving that row queued. This is the Setup step 4 problem: the window needs to be in front.
@@ -143,18 +159,35 @@ These apply when an agent drives the loop rather than a person.
 
 ## Stopping / reporting
 
-When you stop (quota exceeded, window hidden, told to stop, or queue empty), report:
-- Step 0: whether today's `gsc-inspect` run happened, or the triage script's summary (rows inspected, cleared, left for requests, errors) if you ran it.
-- How many rows were marked **Done** total this run.
-- How many of those were actual **reindex requests** (vs. skipped because already recently crawled).
+When you stop (quota exceeded, window hidden, told to stop, or queue empty), call `reindex_status` once more and report:
+- Step 0: the `gsc-inspect` run from `reindex_status`, or the triage script's summary (rows inspected, cleared, left for requests, errors) if you ran it.
+- How many rows were marked done this run.
+- How many of those were actual **reindex requests** (`requested`) and how many were cleared without one.
 - Any rows **rejected** by Google, with the live-test reason.
-- The next row still in the queue, and any row that was requested but not yet marked Done.
-- How many rows remain in the queue (from the Re-index entry's badge in the Operations panel).
+- The next row still in the queue, and any row that was requested but not yet marked done.
+- How many rows remain in the queue (`queue.total`).
+- On a quota stop: that `reindex_record_quota_stop` was called, with the count accepted.
+
+## Fallback: the admin page
+
+When the `aeci-admin` tools are not connected, work the queue side on `https://www.aecintegrations.com/admin/reindex` instead:
+
+- Step 0: open `/admin/system`. The `gsc-inspect` row should show a run today. A run is several rows, one per chunk of 100 URLs. On `/admin/reindex`, the **Google says** column should be filled for most rows.
+- Loop step 1: read the URL from the top row of the queue table.
+- Loop step 7: click **Done** on that row. The dialog asks "Did you request indexing?" (AECI-1185). Choose **Requested indexing in Search Console** when the inline "✓ Indexing requested" label showed, or **Cleared without a request** for a removed page. **Cancel** leaves it queued. Check that the URL printed in the dialog matches the row before you answer.
+  - If the row shows "Something went wrong. Please try again." after Done, reload the page and click Done again on the same row. It is a transient error.
+  - If the reload shows a 404 page and a **Sign in** button, the admin session ended. Stop, have the operator sign in again, then mark the row done.
+  - The table can take a few seconds to re-render. Before inspecting the next row, re-read the top row.
+- A quota stop: add a dated line to "Quota log" below, since nothing records it otherwise.
+- **Empty-looking queue table**: occasionally the page renders with zero rows while the count shows remaining items. Reload before concluding the queue is done.
 
 ## Quota log
 
-Dated observations of the Search Console quotas, oldest first. They support the rule in
-"Reliability notes" above. Add a new run's result here, not to the procedure.
+Dated observations of the Search Console quotas, oldest first, to 2026-11-26. They support the
+rule in "Reliability notes" above. Since AECI-2585 a quota stop is recorded with
+`reindex_record_quota_stop`, as a `reindex.quota_stopped` audit row, and `reindex_status` reads the
+last one back. Add a line here only for a run worked from the admin page fallback, or for a
+finding the tool does not capture.
 
 - Observed runs got 11, then 1, then 22, then about 33 accepted requests on consecutive days (2026-09-25 to 2026-09-28).
 - On 2026-10-12, 49 requests were accepted before the 50th hit the cap.

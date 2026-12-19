@@ -6098,7 +6098,7 @@ page.
    `recrawl_submission_causes` rows (§9.6b).
 3. The queue delete.
 4. `sweepOrphanCauses(db, 'gsc')`: the cleared URL's transient causes go.
-5. The `reindex.cleared` audit row, `metadata` `{ source, outcome, batchId }`.
+5. The `reindex.cleared` audit row, `metadata` `{ source, outcome, batchId }`. The batch is `buildClearReindexBatch` in `apps/api/src/lib/reindex-worklist.ts`, which the admin MCP tool `reindex_mark_done` runs too (§6.16a). A tool clear may add `metadata.note`.
 
 For `not_requested`: steps 3, 4 and 5 only, and `metadata` has no `batchId`. No
 submission row is written, so the log holds only URLs someone asked Google about.
@@ -12987,7 +12987,7 @@ The schemas are `packages/shared/src/api/admin-oauth.ts`. A consent handle that 
 
 **Never cached.** Every answer on these paths is per client or per sign-in. `handleAdminMcpRequest` stamps `Cache-Control: no-store` on any answer the OAuth library leaves without the header, and the authorize error redirect sets it itself. The SSR Worker forces `private, no-store` on the two discovery paths it forwards. An edge-cached authorize redirect would hand one client's `state` to every sign-in, because the SSR cache key drops the query.
 
-**Tools.** One today.
+**Tools.** Six today: `create_claim_offer`, and the five re-crawl worklist tools below (AECI-2585).
 
 `create_claim_offer` makes a claim offer through `createClaimOffer` (`lib/claim-offer-create.ts`), the function the admin route calls (§6.16). Its input is the route's body plus `vendor`, a vendor slug or id:
 
@@ -12997,6 +12997,18 @@ The schemas are `packages/shared/src/api/admin-oauth.ts`. A consent handle that 
 ```
 
 The body is re-parsed with `CreateClaimOfferSchema`. The result is `CreateClaimOfferResponse` plus `vendor: { id, slug, name }`, as `structuredContent` and as JSON text. Every refusal in §6.16 comes back as `isError: true` with `{ code, message, details }`, and nothing is written. Any other failure comes back as `INTERNAL_ERROR` with no detail, and is logged. An unknown vendor is `NOT_FOUND`. An invalid input is `VALIDATION_FAILED`. The call spends the caller's `write` rate-limit budget first, so a `RATE_LIMITED` error also writes nothing. The audit row is `claim_offer.created` with `metadata.source` `admin-mcp`.
+
+**The re-crawl worklist tools (AECI-2585).** They call the functions `/admin/reindex` calls (§6.10), in `apps/api/src/lib/reindex-worklist.ts`, and never the routes over HTTP. Code: `lib/admin-mcp/reindex-tools.ts`. None of them requests indexing from Google: no API accepts our page types, so that step stays in Search Console.
+
+| Tool | Kind | Input | Result |
+|---|---|---|---|
+| `reindex_status` | read | none | `queue { total, by_priority[] }`, `last_inspect_run` (the newest `gsc-inspect` run with its chunks summed: `started_at`, `finished_at`, `duration_ms`, `cleared`, `inspected`, `tagged`, `errors`, `halted`) or null, `manual_requests_24h { count, oldest_at }` (`gsc_manual` + `requested` rows), `last_quota_stop` or null, `as_of` |
+| `reindex_next` | read | `limit?` 1–20, default 1; `priority?` 1–4 | `{ rows }` in the §6.10 worklist order. Each row is the `GET /api/admin/reindex` row plus `coverage_state` |
+| `reindex_mark_done` | write | `id`; `outcome` `requested` \| `not_requested`; `note?` up to 500 characters | `{ status: 'cleared' \| 'already_cleared', id, outcome, url, next }`. `next` is the new top row or null |
+| `reindex_record_quota_stop` | write | `url`; `at?` ISO 8601, default now; `accepted_this_run` integer ≥ 0; `note?` | `{ recorded: true, audit_log_id, at }` |
+| `reindex_submissions` | read | The `GET /api/admin/reindex/submissions` query, re-parsed with `ListReindexSubmissionsQuerySchema` | `ListReindexSubmissionsResponse` |
+
+`reindex_mark_done` runs the Done button's batch, built by `buildClearReindexBatch`, in the same order. A row that is gone is `already_cleared` and writes nothing. The route answers that case `404`, but the tool does not, because the `gsc-inspect` cron can close a row mid-run. The `reindex.cleared` audit row carries `metadata.source` `admin-mcp` and, when given, `metadata.note`. `reindex_record_quota_stop` writes one `reindex.quota_stopped` audit row with `metadata` `{ source, url, at, accepted_this_run, note? }`, and the URL stays queued. Both writes spend the caller's `write` budget first. The three reads spend nothing. An invalid input is `VALIDATION_FAILED`.
 
 ## 7. Validation rules
 

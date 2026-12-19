@@ -6355,6 +6355,11 @@ ordinary per-write rule reaches it directly and the summary-row allowance never 
 Since AECI-1185 the audit row's `metadata` carries `outcome` (`requested` or `not_requested`),
 and a `requested` clear also writes a `gsc_manual` row to `recrawl_submissions` (§9.6a) in the
 same batch.
+Since AECI-2585 the admin MCP tool `reindex_mark_done` runs the same batch, with
+`metadata.source` `admin-mcp` and an optional `metadata.note`. A Search Console quota stop is
+one `reindex.quota_stopped` audit row, actor the admin, `entity_type='gsc_recrawl_queue'`,
+`entity_id` null, `metadata` `{ source, url, at, accepted_this_run, note? }`. It writes no
+queue row and deletes none, so it needs no table of its own (Chris, 2026-12-19).
 
 The inspection run's DELETE **is** scheduled, so it follows the exception. Each batch of up to
 100 rows is one `db.batch` carrying the guarded `DELETE`s, the tag `UPDATE`s and one summary row,
