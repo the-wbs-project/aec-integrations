@@ -11,7 +11,7 @@
  * use AECI-2379's day-driven form, so the oracle checks that form too.
  */
 import { and, asc, count, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   pageViewClassifications,
@@ -29,6 +29,7 @@ import {
   planWindow,
   rankProductViews,
   rebuildRecentProductDaily,
+  ROLLUP_DAY_PAUSE_MS,
   ROLLUP_REBUILD_DAYS,
   type ProductViewPopulation,
 } from './page-view-product-daily';
@@ -40,6 +41,8 @@ const NOW = new Date('2026-06-10T15:20:00.000Z');
 const TODAY = '2026-06-10';
 const YESTERDAY = '2026-06-09';
 const DAY_MS = 86_400_000;
+/** The nightly rebuild's pause, skipped so a spec does not wait a second per day. */
+const NO_PAUSE = { sleep: async () => {} };
 
 const HUMAN_POP: ProductViewPopulation = { kind: 'human' };
 const POPULAR_POP: ProductViewPopulation = {
@@ -255,14 +258,14 @@ describe('parity with the raw read (AECI-2262)', () => {
 
   it('with every closed day built, the read is identical', async () => {
     await seedTraffic();
-    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45);
+    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45, NO_PAUSE);
     expect(await t.db.select().from(pageViewProductDaily)).not.toHaveLength(0);
     await expectParity();
   });
 
   it('with gaps in the ledger, the missing days are read raw and the total is identical', async () => {
     await seedTraffic(11);
-    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45);
+    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45, NO_PAUSE);
     for (const day of ['2026-05-14', '2026-05-15', '2026-06-05', YESTERDAY]) {
       await t.db.delete(pageViewProductDaily).where(eq(pageViewProductDaily.day, day));
       await t.db.delete(pageViewProductDailyBuilds).where(eq(pageViewProductDailyBuilds.day, day));
@@ -272,7 +275,7 @@ describe('parity with the raw read (AECI-2262)', () => {
 
   it('a day built at another classifier version serves the human read, never the class read', async () => {
     await seedTraffic(23);
-    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45);
+    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45, NO_PAUSE);
     // Simulate a version bump: these days were built before it, so their stored
     // classes are stale. Poison the class cells of their non-human rows: the human
     // read never sees them, and the class read must not either.
@@ -304,7 +307,7 @@ describe('parity with the raw read (AECI-2262)', () => {
 
   it('a retraction detaches the raw rows and cascades the rollup, and parity holds', async () => {
     await seedTraffic(5);
-    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45);
+    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45, NO_PAUSE);
     await t.db.update(pageViews).set({ productId: null }).where(eq(pageViews.productId, 'p-b'));
     await t.db
       .update(pageViews)
@@ -326,7 +329,7 @@ describe('parity with the raw read (AECI-2262)', () => {
 
   it('a late row or a new operator anchor reaches the rollup at the next rebuild', async () => {
     await seedTraffic(3);
-    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45);
+    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 45, NO_PAUSE);
     // A late row lands for a closed day, and an operator row turns earlier visitor
     // rows on (ua-1, 100) internal.
     await t.db.insert(pageViews).values([
@@ -343,7 +346,7 @@ describe('parity with the raw read (AECI-2262)', () => {
     const stale = await countProductViewsSince(t.db, sinceDays(30), NOW, HUMAN_POP);
     expect(stale).not.toEqual(await rawCounts(sinceDays(30), HUMAN_POP));
 
-    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW);
+    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, ROLLUP_REBUILD_DAYS, NO_PAUSE);
     await expectParity();
   });
 });
@@ -410,7 +413,13 @@ describe('buildProductDailyDay', () => {
   });
 
   it('the nightly rebuild covers ROLLUP_REBUILD_DAYS days ending the given day', async () => {
-    const result = await rebuildRecentProductDaily(t.db, YESTERDAY, NOW);
+    const result = await rebuildRecentProductDaily(
+      t.db,
+      YESTERDAY,
+      NOW,
+      ROLLUP_REBUILD_DAYS,
+      NO_PAUSE,
+    );
     expect(result).toEqual({
       from: addDays(YESTERDAY, -(ROLLUP_REBUILD_DAYS - 1)),
       through: YESTERDAY,
@@ -420,6 +429,23 @@ describe('buildProductDailyDay', () => {
       .select({ day: pageViewProductDailyBuilds.day })
       .from(pageViewProductDailyBuilds);
     expect(builds).toHaveLength(ROLLUP_REBUILD_DAYS);
+  });
+
+  it('pauses before every day of the nightly rebuild, the first included (AECI-2582)', async () => {
+    const events: string[] = [];
+    const sleep = vi.fn(async (ms: number) => {
+      const built = await t.db
+        .select({ day: pageViewProductDailyBuilds.day })
+        .from(pageViewProductDailyBuilds);
+      events.push(`sleep ${ms} after ${built.length}`);
+    });
+    await rebuildRecentProductDaily(t.db, YESTERDAY, NOW, 3, { sleep });
+    expect(events).toEqual([
+      `sleep ${ROLLUP_DAY_PAUSE_MS} after 0`,
+      `sleep ${ROLLUP_DAY_PAUSE_MS} after 1`,
+      `sleep ${ROLLUP_DAY_PAUSE_MS} after 2`,
+    ]);
+    expect(ROLLUP_DAY_PAUSE_MS).toBe(1_000);
   });
 });
 

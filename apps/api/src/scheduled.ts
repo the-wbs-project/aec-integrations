@@ -402,6 +402,17 @@ function jobRunSink(ctx: ExecutionContext, env: Env): JobRunSink {
         job: event.job,
         phase: event.phase,
         reason: event.reason,
+        ...(event.retried ? { retried: true } : {}),
+      });
+    } else if (event.retried) {
+      // AECI-2582: the finish write failed once and its one retry landed.
+      logToPosthog(ctx, env, req, {
+        level: 'warn',
+        message: 'aeci.job_runs.write_retried',
+        source: 'job-runs',
+        job: event.job,
+        phase: event.phase,
+        reason: event.reason,
       });
     }
   };
@@ -1260,7 +1271,9 @@ async function runVendorClaimNudgeJob(env: Env, ctx: ExecutionContext): Promise<
  * After classifying, the run rebuilds the per-product daily rollup
  * (`page_view_product_daily`, AECI-2262, `DATABASE_SCHEMA.md` §9.18): the 32 days
  * ending the classified day on the nightly run, the one day on a backfill. Each day
- * is its own idempotent batch, so a retry rebuilds the same days again.
+ * is its own idempotent batch, so a retry rebuilds the same days again. The nightly
+ * rebuild waits a second before each day (AECI-2582): back to back, the 32 batches
+ * spent D1's 10-second budget on a heavy day and the run died `D1 DB is overloaded`.
  */
 async function runTrafficClassifyJob(
   env: Env,

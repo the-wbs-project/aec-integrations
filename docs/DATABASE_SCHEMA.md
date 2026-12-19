@@ -7118,7 +7118,10 @@ day only when `classifier_version` is the current `TRAFFIC_CLASSIFIER_VERSION`.
 **Who writes it.** The `traffic-classify` job, right after it classifies yesterday. The nightly run
 rebuilds the 32 closed days ending yesterday. A classification backfill rebuilds each day it classifies.
 One day is one `db.batch`: delete the day's rows, insert them again from `page_views`, upsert the ledger
-row. A build refuses today or a later day.
+row. A build refuses today or a later day. The nightly rebuild waits one second before each day
+(`ROLLUP_DAY_PAUSE_MS`, AECI-2582). Back to back, the 32 batches spent D1's 10-second per-database budget
+on a heavy day and the run died with `D1 DB is overloaded` (2026-12-17 and 2026-12-18). The pause adds
+about 32 seconds to the run.
 
 **Why 32 days.** `NOT_INTERNAL`'s operator-pair rule looks 30 days either way
 (`OPERATOR_PAIR_LOOKBACK_DAYS`). An operator row that lands today can make a visitor row from 29 days ago

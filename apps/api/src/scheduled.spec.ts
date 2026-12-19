@@ -119,6 +119,18 @@ vi.mock('./lib/claim-owner-reminder', async (importActual) => {
     runClaimOwnerReviewReminderSweep: vi.fn(actual.runClaimOwnerReviewReminderSweep),
   };
 });
+// Partial: the real rollup rebuild runs, without its one-second pause per day
+// (AECI-2582), so a nightly traffic-classify spec does not wait 32 real seconds.
+vi.mock('./lib/page-view-product-daily', async (importActual) => {
+  const actual = await importActual<typeof import('./lib/page-view-product-daily')>();
+  return {
+    ...actual,
+    rebuildRecentProductDaily: vi.fn(
+      (...[db, throughDay, now, days]: Parameters<typeof actual.rebuildRecentProductDaily>) =>
+        actual.rebuildRecentProductDaily(db, throughDay, now, days, { sleep: async () => {} }),
+    ),
+  };
+});
 vi.mock('./lib/reconciliation-sweep', () => ({ runReconciliationSweep: vi.fn() }));
 // The §7 detector sweep (AECI-302) sends email and writes `audit_log`; mock it so
 // these tests assert orchestration only (its own suite covers the behaviour).

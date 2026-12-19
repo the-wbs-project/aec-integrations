@@ -103,9 +103,23 @@ export type JobRunSink = (event: {
   phase: 'start' | 'finish';
   job: JobRunJob;
   outcome: 'ok' | 'failed';
-  /** Present only on `outcome: 'failed'`. */
+  /** The write's failure. On `outcome: 'failed'` always; on an `ok` only when
+   *  `retried`, where it is the first attempt's failure. */
   reason?: string;
+  /** Finish only: present when the first write failed and the one retry ran
+   *  (AECI-2582). `reason` on an `ok` is the first attempt's failure. */
+  retried?: true;
 }) => void;
+
+/**
+ * How long {@link finishJobRun} waits before its one retry (AECI-2582). The finish
+ * write runs right after the job, so when the job died of `D1 DB is overloaded` the
+ * write lands in the same spent 10-second window. Half that window lets most of it
+ * pass. It is waited only after a failed write.
+ */
+export const JOB_RUN_FINISH_RETRY_BACKOFF_MS = 5_000;
+
+const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A run that really failed, as {@link withJobRun} hands it to `onFailure`. */
 export interface JobRunFailure {
@@ -866,6 +880,11 @@ export async function startJobRun(
 /**
  * Complete the row. No-ops on a `null` handle. Never throws.
  *
+ * A failed write is retried once after {@link JOB_RUN_FINISH_RETRY_BACKOFF_MS}
+ * (AECI-2582), as `enqueueOrRun` retries a refused `queue.send` (AECI-2457). The sink
+ * hears one event, the final one, marked `retried` when the retry ran. The update is
+ * idempotent, so a first write that landed but reported failure is harmless.
+ *
  * The caller AWAITS this — never `ctx.waitUntil`. On the queue path
  * `message.ack()` fires the instant the job returns and the isolate becomes
  * eligible for reclamation, so a deferred finish write races the ack and can be
@@ -876,11 +895,12 @@ export async function finishJobRun(
   handle: JobRunHandle,
   finish: { outcome: JobRunOutcome; detail?: JobRunDetail; finishedAt: Date },
   sink?: JobRunSink,
+  sleep: (ms: number) => Promise<void> = realSleep,
 ): Promise<void> {
   if (!handle) return;
   const { db, id, job } = handle;
-  try {
-    await db
+  const write = () =>
+    db
       .update(jobRuns)
       .set({
         finishedAt: finish.finishedAt.toISOString(),
@@ -888,9 +908,18 @@ export async function finishJobRun(
         detail: capDetail(finish.detail, job),
       })
       .where(eq(jobRuns.id, id));
+  try {
+    await write();
     sink?.({ phase: 'finish', job, outcome: 'ok' });
-  } catch (error) {
-    sink?.({ phase: 'finish', job, outcome: 'failed', reason: reasonOf(error) });
+    return;
+  } catch (firstError) {
+    try {
+      await sleep(JOB_RUN_FINISH_RETRY_BACKOFF_MS);
+      await write();
+      sink?.({ phase: 'finish', job, outcome: 'ok', reason: reasonOf(firstError), retried: true });
+    } catch (error) {
+      sink?.({ phase: 'finish', job, outcome: 'failed', reason: reasonOf(error), retried: true });
+    }
   }
 }
 
@@ -986,6 +1015,8 @@ export async function withJobRun(
     sink?: JobRunSink;
     willRetry?: boolean;
     onFailure?: (failure: JobRunFailure) => void;
+    /** The finish write's retry back-off, injected by specs. */
+    sleep?: (ms: number) => Promise<void>;
   },
   run: () => Promise<JobRunReport>,
 ): Promise<void> {
@@ -1011,6 +1042,7 @@ export async function withJobRun(
         finishedAt: clock(),
       },
       deps.sink,
+      deps.sleep,
     );
     if (!deps.willRetry) notifyFailure({ reason: reasonOf(error) });
     throw error;
@@ -1020,6 +1052,7 @@ export async function withJobRun(
     handle,
     { outcome: report.outcome, detail: report.detail, finishedAt: clock() },
     deps.sink,
+    deps.sleep,
   );
   if (report.outcome === 'failed') {
     notifyFailure({ reason: reportedReason(report.detail), detail: report.detail });
