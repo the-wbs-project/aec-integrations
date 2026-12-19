@@ -1521,10 +1521,18 @@ Four IA notes, in §5.10's voice:
   row is gone immediately afterwards and the trail is the only surviving copy. Since
   AECI-1185 `metadata` carries `outcome`, and a `requested` clear adds `batchId`,
   which is the `recrawl_submissions.batch_id` of the row it wrote.
-- **The DELETE carries no `rateLimit()`**, matching every other `requireAdmin()`
-  write here (`waf-rate-limits.md` §6.2). Clearing thirty rows in one sitting is
-  exactly the workload this screen exists for, so a write-shaped ceiling would 429
-  the operator partway through the intended use.
+- **The DELETE carries `rateLimit('write')`** since AECI-1950, after `requireAdmin()`
+  (`waf-rate-limits.md` §6.2). The bucket is 30 per 60 s per admin, well above one
+  operator clearing rows.
+- **An agent can work the queue without this screen (AECI-2585).** The admin MCP server
+  (`API_CONTRACTS.md` §6.16a, ADR 0064) has five tools: `reindex_status`, `reindex_next`,
+  `reindex_mark_done`, `reindex_record_quota_stop` and `reindex_submissions`. They call the
+  functions this screen calls, in `apps/api/src/lib/reindex-worklist.ts`: the same order,
+  the same clear batch, the same history read. A tool clear writes the same
+  `reindex.cleared` row with `metadata.source` `admin-mcp`, and may add `metadata.note`.
+  A quota stop writes one `reindex.quota_stopped` audit row, actor the admin, with
+  `metadata` `{ source, url, at, accepted_this_run, note? }`. The URL stays queued. The
+  Request Indexing step stays a browser action in Search Console.
 
 **What this screen deliberately cannot do:**
 
