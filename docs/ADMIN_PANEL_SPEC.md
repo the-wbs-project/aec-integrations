@@ -3216,7 +3216,7 @@ marked.
 | AECI-821 | Bing Webmaster Tools ingest into `metrics_daily` | AECI-818 for the URL set |
 | AECI-822 | `/admin/seo` Panel 1 and Panel 2. `GET /api/admin/seo/trend` shipped with AECI-818 | AECI-818 |
 | AECI-823 | Panel 3, `GET /api/admin/seo/funnel` | AECI-820, AECI-821 |
-| AECI-824 | The analysis: is manual Request Indexing worth the time | eight weeks of AECI-822 data |
+| AECI-824 | The analysis: is manual Request Indexing worth the time | eight weeks of AECI-822 data, counted from 2026-12-16 (§5.24.4) |
 
 #### 5.24.1 What the screen is for
 
@@ -3319,8 +3319,11 @@ Two limits of this predicate, stated rather than hidden:
   recorded the production date as `INSPECTION_TOOL_SPLIT_SINCE` in `lib/seo-queue.ts`. Its value,
   `2026-11-30T00:35:56.000Z`, is the `DEPLOYED_AT` of the first prod promote that carried
   AECI-2061 (`POST_LAUNCH_MONITORING.md` §3, "Search console tunables"). A window that reaches
-  before it carries the `crawler_label_includes_inspection_tool` note. AECI-824's clean data
-  starts at that date. `storebot-google`, `google-extended` and `apis-google` stay under
+  before it carries the `crawler_label_includes_inspection_tool` note. AECI-824's crawl data is
+  clean from that date. Its eight-week window starts later, on 2026-12-16, by Chris's ruling of
+  2026-12-19. On that day Google began requiring sign-in to open results page 4 or later, so
+  Search Console impressions and average position are not comparable across it. The earliest
+  analysis date is 2027-02-10. `storebot-google`, `google-extended` and `apis-google` stay under
   `Googlebot`. Whether they should leave it is not verified.
 - **Verification has a start date.** `cf_verified_bot_category` is populated only on rows written
   after AECI-1301 reached production. A window that reaches before that date uses the UA label
