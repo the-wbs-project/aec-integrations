@@ -26,7 +26,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type {
   AdminAuditRow,
@@ -757,23 +757,57 @@ describe('ClaimDetail', () => {
       ctx: Awaited<ReturnType<typeof setup>>,
       opener: string,
       confirm: string,
-      reason?: string,
     ): Promise<void> {
       buttonByText(ctx.el, opener).click();
       ctx.fixture.detectChanges();
       await settle();
-      if (reason !== undefined) {
-        const field = ctx.el.querySelector<HTMLTextAreaElement>(`#claim-reason-${CLAIM_ID}`)!;
-        field.value = reason;
-        field.dispatchEvent(new Event('input'));
-        ctx.fixture.detectChanges();
-      }
       buttonByText(ctx.el, confirm).click();
       await settle();
       ctx.fixture.detectChanges();
       await settle();
       ctx.fixture.detectChanges();
     }
+
+    // AECI-2549: Reject opens the page's dialog, rendered into the CDK overlay.
+    const rejectDialog = () =>
+      document.querySelector<HTMLElement>('[data-testid="claim-reject-dialog"]');
+
+    async function render(ctx: Awaited<ReturnType<typeof setup>>): Promise<void> {
+      for (let i = 0; i < 3; i++) {
+        ctx.fixture.detectChanges();
+        await settle();
+      }
+    }
+
+    /** BrnDialog closes after its 100ms close delay. */
+    async function afterClose(ctx: Awaited<ReturnType<typeof setup>>): Promise<void> {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await render(ctx);
+    }
+
+    async function openReject(ctx: Awaited<ReturnType<typeof setup>>): Promise<HTMLElement> {
+      const reject = buttonByText(ctx.el, 'Reject');
+      reject.focus();
+      reject.click();
+      await render(ctx);
+      return rejectDialog()!;
+    }
+
+    /** Open the dialog, type the optional note, confirm, and wait for the close. */
+    async function reject(ctx: Awaited<ReturnType<typeof setup>>, reason = ''): Promise<void> {
+      const dialog = await openReject(ctx);
+      const field = dialog.querySelector<HTMLTextAreaElement>(`#claim-reason-${CLAIM_ID}`)!;
+      field.value = reason;
+      field.dispatchEvent(new Event('input'));
+      ctx.fixture.detectChanges();
+      buttonByText(dialog, 'Confirm rejection').click();
+      await render(ctx);
+      await afterClose(ctx);
+    }
+
+    afterEach(() => {
+      document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+    });
 
     it('offers the queue controls on an open claim, described by the heading', async () => {
       const { el } = await setup(makeApiMock(makeDetail()));
@@ -811,24 +845,37 @@ describe('ClaimDetail', () => {
       expect(api.listAudit).toHaveBeenCalledTimes(2);
     });
 
-    it('rejects with the optional internal reason', async () => {
+    it('rejects in a dialog with the optional internal reason, then shows the outcome', async () => {
       const api = makeApiMock(makeDetail());
       const ctx = await setup(api);
+      ctx.store.seed({ claims: 3 });
       api.getClaim.mockResolvedValueOnce(makeDetail({ status: 'rejected' }));
-      await decide(ctx, 'Reject', 'Confirm rejection', '  Not the vendor.  ');
+      const dialog = await openReject(ctx);
+      expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Reject claim');
+      expect(document.activeElement).toBe(dialog.querySelector('h2'));
+      buttonByText(dialog, 'Cancel').click();
+      await afterClose(ctx);
+      expect(document.activeElement?.id).toBe(`claim-${CLAIM_ID}-reject`);
+
+      await reject(ctx, '  Not the vendor.  ');
       expect(api.moderate).toHaveBeenCalledWith(CLAIM_ID, {
         action: 'reject',
         reason: 'Not the vendor.',
       });
-      expect(ctx.el.querySelector('[data-testid="claim-detail-outcome"]')?.textContent).toContain(
-        'Rejected.',
-      );
+      expect(rejectDialog()).toBeNull();
+      const outcome = ctx.el.querySelector<HTMLElement>('[data-testid="claim-detail-outcome"]');
+      expect(outcome?.textContent).toContain('Rejected.');
+      expect(document.activeElement).toBe(outcome);
+      // The page speaks once the dialog has closed (AECI-2126).
+      expect(ctx.el.querySelector('[role="status"]')?.textContent).toContain('Claim rejected.');
+      expect(ctx.store.pendingClaims()).toBe(2);
+      expect(api.getClaim).toHaveBeenCalledTimes(2);
     });
 
     it('sends no reason when the field is left empty', async () => {
       const api = makeApiMock(makeDetail());
       const ctx = await setup(api);
-      await decide(ctx, 'Reject', 'Confirm rejection');
+      await reject(ctx);
       expect(api.moderate).toHaveBeenCalledWith(CLAIM_ID, { action: 'reject' });
     });
 
@@ -836,8 +883,46 @@ describe('ClaimDetail', () => {
       const api = makeApiMock(makeDetail({ status: 'in_review' }));
       const ctx = await setup(api);
       ctx.store.seed({ claims: 3 });
-      await decide(ctx, 'Reject', 'Confirm rejection');
+      await reject(ctx);
       expect(api.moderate).toHaveBeenCalled();
+      expect(ctx.store.pendingClaims()).toBe(3);
+    });
+
+    it('keeps the Reject dialog open while the PATCH runs, and on a refusal', async () => {
+      const api = makeApiMock(makeDetail());
+      let fail!: (err: unknown) => void;
+      api.moderate.mockImplementationOnce(() => new Promise((_resolve, r) => (fail = r)));
+      const ctx = await setup(api);
+      const dialog = await openReject(ctx);
+      buttonByText(dialog, 'Confirm rejection').click();
+      await render(ctx);
+      expect(dialog.getAttribute('aria-busy')).toBe('true');
+      expect(buttonByText(dialog, 'Cancel').disabled).toBe(true);
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await afterClose(ctx);
+      expect(rejectDialog()).not.toBeNull();
+
+      fail(new HttpErrorResponse({ status: 500 }));
+      await afterClose(ctx);
+      expect(rejectDialog()).not.toBeNull();
+      expect(rejectDialog()!.querySelector('[role="alert"]')?.id).toBe(
+        `claim-${CLAIM_ID}-reject-failed`,
+      );
+      expect(ctx.el.querySelector('[data-testid="claim-detail-outcome"]')).toBeNull();
+    });
+
+    it('closes the Reject dialog and shows the winner when the claim was already decided', async () => {
+      const api = makeApiMock(makeDetail());
+      api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 422 }));
+      const ctx = await setup(api);
+      ctx.store.seed({ claims: 3 });
+      api.getClaim.mockResolvedValueOnce(makeDetail({ status: 'resolved', granted: true }));
+      await reject(ctx);
+      expect(rejectDialog()).toBeNull();
+      const outcome = ctx.el.querySelector<HTMLElement>('[data-testid="claim-detail-outcome"]');
+      expect(outcome?.textContent).toContain('Approved.');
+      expect(document.activeElement).toBe(outcome);
+      expect(ctx.el.querySelector('[role="status"]')?.textContent).toContain('already decided');
       expect(ctx.store.pendingClaims()).toBe(3);
     });
 

@@ -476,6 +476,7 @@ import {
         aria-labelledby="integrations-filters-title"
         [class]="panelClass"
         data-testid="integrations-filter-panel"
+        data-md-skip
       >
         <span id="integrations-filters-title" class="sr-only" i18n="@@listing.filters.title"
           >Filters</span

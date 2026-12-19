@@ -158,6 +158,12 @@ import {
   createEraseClaimInvitationDataHandler,
   createUpdateClaimOfferHandler,
 } from './routes/claim-offers';
+import { isAdminMcpPath } from './lib/admin-mcp/config';
+import {
+  createAdminOAuthConsentDecisionHandler,
+  createAdminOAuthConsentViewHandler,
+} from './lib/admin-mcp/consent-routes';
+import { handleAdminMcpRequest } from './lib/admin-mcp/dispatch';
 import {
   createAdminProductRequestsListHandler,
   createDecideProductRequestHandler,
@@ -478,6 +484,7 @@ import {
   createSeatInvitePreviewHandler,
 } from './routes/seat-invites';
 import { createVendorUpdatesHandler } from './routes/vendor-updates';
+import { createVendorNeedsHandler } from './routes/vendor-needs';
 import {
   createListVendorHistoryHandler,
   createVendorHistoryCsvHandler,
@@ -1581,6 +1588,16 @@ authAdmin.patch(
   rateLimit('write'),
   createUpdateClaimOfferHandler(),
 );
+// AECI-2574: the admin MCP server's consent page. An admin approves or denies an MCP
+// client's sign-in (`lib/admin-mcp/consent-routes.ts`). The read takes no limit. The
+// decision writes an audit row on approval, so `rateLimit('write')` after the guard.
+authAdmin.get('/api/admin/oauth/consent', requireAdmin(), createAdminOAuthConsentViewHandler());
+authAdmin.post(
+  '/api/admin/oauth/consent',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminOAuthConsentDecisionHandler(),
+);
 // AECI-2428, Chris's outreach rule 2: record a reply opt-out (it cancels the live
 // offer it answers), and erase an address's claim offers and opt-out on request.
 authAdmin.post(
@@ -2289,6 +2306,10 @@ authVendor.get(
 authVendor.get('/api/vendor/data-objects', requireVendor(), createListDataObjectsHandler());
 // AECI-627. No path overlap with anything above, so ordering is free.
 authVendor.get('/api/vendor/updates', requireVendor(), createVendorUpdatesHandler());
+// AECI-1952: one count per kind of pending work no other portal read carries, for the
+// Overview's list and the tab counts. A seat is the gate. Owner-only kinds are 0 for a
+// member. A read: no limiter.
+authVendor.get('/api/vendor/needs', requireVendor(), createVendorNeedsHandler());
 // AECI-1194: the vendor's change history. A SEAT IS THE WHOLE GATE: no
 // `requireCapability` (reads are never gated, PAID_TIERS §4.3), no `rateLimit`
 // (reads are never rate-limited), and no audit row.
@@ -2752,6 +2773,11 @@ export default {
   fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
     const purger = apiCachePurgerFrom(ctx);
     const wrapped = withApiCachePurge(env, purger);
+    // AECI-2574: the admin MCP server and its OAuth endpoints (`lib/admin-mcp/`). Only
+    // these paths go through the OAuth provider. Off on a tier, they reach `app` and 404.
+    if (isAdminMcpPath(new URL(request.url).pathname)) {
+      return handleAdminMcpRequest(request, wrapped, ctx, (req, e, c) => app.fetch(req, e, c));
+    }
     const route = cacheableReadRoute(request);
     const cached = (ctx as { exports?: { CachedReads?: Fetcher } }).exports?.CachedReads;
     if (route && cached) {

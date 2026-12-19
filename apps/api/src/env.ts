@@ -356,6 +356,13 @@ export type Env = {
    */
   LEGAL_PUBLISH_ENABLED?: string;
   /**
+   * `"true"` turns on the admin MCP server and its OAuth sign-in (AECI-2574,
+   * `lib/admin-mcp/`). Anything else, or absent, is off: every MCP, OAuth and
+   * `/.well-known/oauth-*` path answers `404 NOT_FOUND`. `"true"` on local and
+   * production only (Chris, 2026-12-17). Read only through `adminMcpEnabled`.
+   */
+  ADMIN_MCP_ENABLED?: string;
+  /**
    * `"true"` lets the daily vendor claim nudge send (AECI-1305, ruling 2026-10-31).
    * Anything else, or unset, makes the job return `skipped` (`disabled`) before it reads
    * anything. `"false"` on production until Chris turns it on. Every gate in
@@ -370,9 +377,9 @@ export type Env = {
    * UPDATE, AECI-1713), and tells the `browser_evidence_coverage` data-quality check to
    * run (AECI-1715). The browser's half is the SSR Worker's var of the same name
    * (`apps/web/wrangler.jsonc`, AECI-1714), which the API cannot read. Anything else, or
-   * unset, writes nothing and reports the check skipped. `"true"` on local, staging and
-   * demo, `"false"` on production until Privacy Policy 1.1 is in force. Flip it in the
-   * same change as the web var. Read by `browserEvidenceEnabled` (`routes/page-views.ts`)
+   * unset, writes nothing and reports the check skipped. `"true"` on all four tiers.
+   * Production turned on once Privacy Policy 1.2 was in force (AECI-1715). Change it
+   * only in the same change as the web var. Read by `browserEvidenceEnabled` (`routes/page-views.ts`)
    * and `browserEvidenceCaptureEnabled` (`lib/data-quality.ts`).
    * `wrangler-browser-evidence.spec.ts` pins the four blocks.
    */
@@ -418,6 +425,13 @@ export type Env = {
    * this key (`routes/taxonomy.ts`).
    */
   TAXONOMY_KV?: KVNamespace;
+  /**
+   * The admin MCP server's OAuth store (AECI-2574): registered clients, grants, tokens
+   * and consent handles, all written by `@cloudflare/workers-oauth-provider`. Bound
+   * only where `ADMIN_MCP_ENABLED` is `"true"`. With the flag on and this unbound,
+   * every admin MCP path answers `503`.
+   */
+  OAUTH_KV?: KVNamespace;
   /**
    * Cloudflare native Workers Rate Limiting bindings (ADR 0026). The in-Worker
    * layer BENEATH the zone's two WAF rate-limit rules (`docs/waf-rate-limits.md`

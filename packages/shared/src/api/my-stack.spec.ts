@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { StackProductSchema, sameStackGroupLabel } from './my-stack';
+import {
+  StackGroupLabelSchema,
+  StackProductSchema,
+  sameStackGroupLabel,
+  stackGroupLabelLength,
+  stackGroupLabelProblem,
+} from './my-stack';
 
 describe('sameStackGroupLabel (AECI-2501)', () => {
   it('treats labels that differ only in case or outer spaces as the same name', () => {
@@ -24,5 +30,39 @@ describe('StackProductSchema vendor_name (AECI-2501)', () => {
     );
     expect(StackProductSchema.parse({ ...base, vendor_name: null }).vendor_name).toBeNull();
     expect(StackProductSchema.parse(base).vendor_name).toBeUndefined();
+  });
+});
+
+describe('StackGroupLabelSchema (AECI-2551)', () => {
+  it('trims and stores the label in NFC', () => {
+    const decomposed = '  Résumé ';
+    expect(StackGroupLabelSchema.parse(decomposed)).toBe('Résumé');
+  });
+
+  it.each([
+    ['', 'empty'],
+    ['   ', 'empty'],
+    ['​', 'invisible'],
+    ['​‍﻿', 'invisible'],
+    ['⁠­', 'invisible'],
+    ['ㅤ', 'invisible'],
+    ['́', 'invisible'],
+    ['Field\ttools', 'control'],
+    ['x'.repeat(41), 'too_long'],
+  ])('refuses %j as %s', (raw, problem) => {
+    expect(stackGroupLabelProblem(raw)).toBe(problem);
+    expect(StackGroupLabelSchema.safeParse(raw).success).toBe(false);
+  });
+
+  it('accepts a visible name with an invisible character inside it', () => {
+    expect(StackGroupLabelSchema.parse('Field​tools')).toBe('Field​tools');
+  });
+
+  it('counts code points, so 40 emoji fit and 41 do not', () => {
+    const forty = '\u{1F3D7}'.repeat(40);
+    expect(forty.length).toBe(80);
+    expect(stackGroupLabelLength(forty)).toBe(40);
+    expect(StackGroupLabelSchema.safeParse(forty).success).toBe(true);
+    expect(stackGroupLabelProblem(`${forty}\u{1F3D7}`)).toBe('too_long');
   });
 });

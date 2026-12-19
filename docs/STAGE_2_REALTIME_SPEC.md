@@ -313,6 +313,17 @@ Four of the seven scopes collapse onto `me` because that is what the payload alr
 
 > **Reads that sit outside the cursor, on purpose.** Not every `/api/vendor/*` read has a scope. Two do not. The vendor performance read (`VENDOR_PERFORMANCE_SPEC.md`) is one. The other is **`GET /api/vendor/products/:id/connectors` (AECI-1013, `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.13)**, the read-only Connectors section on a product's Integrations tab. Only an operator's connector-catalogue sync, a promote, or a mapping edit on a vendor-managed catalogue (AECI-724) moves that data. Nothing the reading vendor does moves it: the mapping edit belongs to the connector's seat, a different vendor. A scope for it would poll every 20 s for a value that changes a few times a month. Adding one would also mean a seventh predicate in this handler, and these predicates **are** the authorization (§2.2). So the client fetches it once per product, when the tab mounts, and a stale list lasts until the next visit. The test for adding a future read here is the same: does anything the vendor does in the portal move it? If not, it stays outside. **AECI-2345 adds a third by the same test:** `GET /api/vendor/products/:id/shared-integrations` (`STAGE_1_5_SPEC.md` §14.7b). Its rows are filed on the platform and its siblings, which other vendors and promote move. The vendor's own list save re-reads it. **AECI-1083 applied the test the other way:** the connector seat's own catalogue (`GET /api/vendor/products/:id/connector-catalog`) moves when the seat's own colleagues edit it, so it has a scope, `catalogue`, in §2.2.
 
+> **The needs counts (AECI-1952, `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.26) add no scope.**
+> `GET /api/vendor/needs` counts seven kinds that sit on reads with and without a cursor: unread
+> threads, received reports, removals to object to, seat claims, license grants, proposals and
+> replies not published. Seat claims and proposals have no scope at all. So the store does not map
+> the read to a scope. `VendorPortalStore.revalidate` refetches it when **any** scope moved, once it
+> has loaded, and `VendorLiveSync` refetches it when the tab is visible again. A write in the portal
+> that changes a kind refreshes it directly. That covers the cursor-less kinds whenever the caller
+> acts, and on the next move or return otherwise. It is the same never-from-cold rule as the
+> checklists, and like them it sits outside the resource map, so a failed read holds back no cursor.
+> No sockets and no new poll (ADR 0023).
+
 ### 2.4 Tests the endpoint must carry
 
 - **Per-scope movement** — a write in each of the seven domains moves that scope and **only** that scope. (Six at 2026-08-19; the `contests` case is in `vendor-contests.spec.ts`, which asserts the cursor equals the newest `updated_at` the list returns for each of three vendors.)

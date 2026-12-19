@@ -1634,10 +1634,10 @@ function digestItem(f: AttestationDigestFinding): { title: string; ask: string }
   }
 }
 
-/** The §15.8 digest line, "{N} conversations have new messages". `null` at zero. */
+/** The §15.8 digest line, "{N} discussions have new messages" (AECI-1952 renamed it from conversations). `null` at zero. */
 export function unreadThreadsLine(n: number): string | null {
   if (n <= 0) return null;
-  return n === 1 ? '1 conversation has new messages' : `${n} conversations have new messages`;
+  return n === 1 ? '1 discussion has new messages' : `${n} discussions have new messages`;
 }
 
 /** The AECI-1942 digest line, "{N} change requests are waiting for your answer": open
@@ -3847,6 +3847,29 @@ export const CONNECTOR_VENDOR_FLAG =
   'Connector vendor: contact them directly. Every product this vendor lists is a connector.';
 
 /**
+ * AECI-2428: a claim that used a claim offer, for the operator alert. `approved`: the
+ * offer approved it on submit, so there is nothing to review. `approval_failed`: an
+ * `approve` offer's approval threw, so the claim is open in the queue. `queued`: the
+ * offer does not approve on submit (a `queue` offer, or the company has owners).
+ */
+export interface ClaimOfferAlert {
+  label: string | null;
+  outcome: 'approved' | 'approval_failed' | 'queued';
+}
+
+/** The alert's claim-offer line, the first thing the body says after the intro. */
+export function claimOfferAlertLine(offer: ClaimOfferAlert): string {
+  switch (offer.outcome) {
+    case 'approved':
+      return 'ALREADY APPROVED. A claim offer approved this claim on submit. There is nothing to review.';
+    case 'approval_failed':
+      return 'NEEDS REVIEW. A claim offer should have approved this claim on submit, but the approval failed. The claim is open in the queue.';
+    case 'queued':
+      return 'The claimant used a claim offer that does not approve on submit. Review the claim as usual.';
+  }
+}
+
+/**
  * Operator alert: someone submitted a vendor claim (`POST /api/requests/claim`).
  *
  * Fired fire-and-forget via `ctx.waitUntil` AFTER the atomic commit, so a mail
@@ -3917,12 +3940,28 @@ export function sendClaimSubmittedNotification(
      *  another company, or is a staff account, so the claim was stored rejected. Adds
      *  the "Rejected automatically" line. Null or absent adds nothing. */
     autoRejected?: ClaimRejectionReason | null;
+    /** AECI-2428: the claim used a claim offer, and what the offer did. An approved
+     *  claim changes the subject, heading, button and Linear row, so the operator never
+     *  goes looking for a claim to review. Null or absent changes nothing. */
+    claimOffer?: ClaimOfferAlert | null;
   } & SendDedupe,
 ): Promise<EmailOutcome> {
   const base = siteUrl(c.env);
   const host = environmentHost(c.env);
   const adminUrl = adminRequestUrl(c.env, 'claim', opts.requestId);
+  const offerApproved = opts.claimOffer?.outcome === 'approved';
+  const offerStatus: Record<ClaimOfferAlert['outcome'], string> = {
+    approved: 'Already approved by a claim offer',
+    approval_failed: 'Open. The claim offer approval failed',
+    queued: 'Open. The claim offer does not approve on submit',
+  };
   const rows: Array<[string, string]> = [
+    ...(opts.claimOffer
+      ? ([
+          ['Status', offerStatus[opts.claimOffer.outcome]],
+          ['Claim offer', opts.claimOffer.label ?? 'no label'],
+        ] as Array<[string, string]>)
+      : []),
     ['Claimed', `${opts.targetName} (${opts.targetType})`],
     ...(opts.contextProduct
       ? ([['Came from', `${opts.contextProduct.name} (product)`]] as Array<[string, string]>)
@@ -3945,9 +3984,11 @@ export function sendClaimSubmittedNotification(
     opts.linearIssueUrl ??
       (opts.autoRejected
         ? 'none. A claim rejected at submit needs no operator work, so no issue is created.'
-        : linearUnconfigured
-          ? 'not created, Linear is not configured on this tier'
-          : 'not created yet. The reconciliation sweep retries it, and the link appears on the request in the admin console. No second email is sent.'),
+        : offerApproved
+          ? 'none. A claim a claim offer approved needs no operator work, so no issue is created.'
+          : linearUnconfigured
+            ? 'not created, Linear is not configured on this tier'
+            : 'not created yet. The reconciliation sweep retries it, and the link appears on the request in the admin console. No second email is sent.'),
   ]);
   // The `LinkedIn` row is the claimant's own URL, off our origin, so it is not tagged.
   const linkRows = (link: LinkTagger): Array<[string, string]> => {
@@ -3966,11 +4007,21 @@ export function sendClaimSubmittedNotification(
 
   const intro = `${opts.submitterEmail} submitted a claim for ${opts.targetName}.`;
   const introHtml = `${escapeHtml(opts.submitterEmail)} submitted a claim for <strong>${escapeHtml(opts.targetName)}</strong>.`;
+  const blocks = [intro];
+  const htmlBlocks = [introHtml];
+  // AECI-2428: what the claim offer did goes straight under the intro, in bold, so an
+  // approved claim is never mistaken for one waiting in the queue.
+  if (opts.claimOffer) {
+    const line = claimOfferAlertLine(opts.claimOffer);
+    blocks.push(line);
+    htmlBlocks.push(`<strong>${escapeHtml(line)}</strong>`);
+  }
   // AECI-1367: the same neutral flag the queue row shows.
   // It does not say to hold the claim. It says to talk to them.
-  const blocks = opts.connectorVendor === true ? [intro, CONNECTOR_VENDOR_FLAG] : [intro];
-  const htmlBlocks =
-    opts.connectorVendor === true ? [introHtml, escapeHtml(CONNECTOR_VENDOR_FLAG)] : [introHtml];
+  if (opts.connectorVendor === true) {
+    blocks.push(CONNECTOR_VENDOR_FLAG);
+    htmlBlocks.push(escapeHtml(CONNECTOR_VENDOR_FLAG));
+  }
   // AECI-1366: a claim routed to the company's owners (AECI-1368) waits for them first.
   if (opts.routedToOwnersAt) {
     const routed = claimRoutedAlertLine(opts.targetName, opts.routedToOwnersAt);
@@ -3985,16 +4036,29 @@ export function sendClaimSubmittedNotification(
     htmlBlocks.push(escapeHtml(rejected));
   }
   const shared = (link: LinkTagger) => ({
-    preheader: intro,
-    heading: `New claim for ${opts.targetName}`,
+    preheader: offerApproved
+      ? `Already approved by a claim offer. ${opts.submitterEmail} claimed ${opts.targetName}.`
+      : intro,
+    heading: offerApproved
+      ? `Claim already approved for ${opts.targetName}`
+      : `New claim for ${opts.targetName}`,
     table: [...rows, ...linkRows(link)],
-    ...(adminUrl ? { cta: { label: 'Review the claim', url: link(adminUrl) } } : {}),
+    ...(adminUrl
+      ? {
+          cta: {
+            label: offerApproved ? 'View the approved claim' : 'Review the claim',
+            url: link(adminUrl),
+          },
+        }
+      : {}),
   });
 
   return sendTransactionalEmail(c, {
     to: c.env.SUPPORT_EMAIL ?? '',
     template: 'claim-submitted-alert',
-    subject: `[AECi] New vendor claim: ${opts.targetName}`,
+    subject: offerApproved
+      ? `[AECi] Vendor claim already approved (claim offer): ${opts.targetName}`
+      : `[AECi] New vendor claim: ${opts.targetName}`,
     render: (link) => houseBody(shared(link), blocks, htmlBlocks),
     dedupeKey: opts.dedupeKey,
     entity: opts.entity,
@@ -6474,14 +6538,15 @@ function seatInviteUrl(env: Env, token: string): string | null {
 }
 
 /**
- * The canonical product-pair page for two endpoint slugs
+ * The product-pair page for two endpoint slugs, in its default orientation
  * (`/products/{context}/integrations/{other}`, Stage 1.5 §7.1 / AECI-297), or
  * `null` when `PUBLIC_SITE_URL` is unset.
  *
  * `orderedPairSlugs` is the shared alphabetical primitive the pair route, the
  * `pair:{min}__{max}` cache tag and the IndexNow submitter all resolve through —
- * so a notification link lands on the same URL those already canonicalised to,
- * rather than on the orientation that happens to be stored on the row.
+ * so a notification link lands on one stable URL, rather than on the
+ * orientation that happens to be stored on the row. Both orientations are
+ * indexable since AECI-340; the default one is the link target.
  */
 function pairUrl(env: Env, slugA: string, slugB: string): string | null {
   const base = siteUrl(env);

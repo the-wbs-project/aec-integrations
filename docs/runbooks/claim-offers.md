@@ -53,6 +53,43 @@ The form refuses, and writes nothing, in these cases:
 | The address has opted out of our email | `CLAIM_OFFER_OPTED_OUT`. The form says where the opt-out is stored | Do not invite them. Read "An address has opted out" below |
 | The address already has a live offer for this company | `CLAIM_OFFER_EXISTS` | Cancel the old offer first, or send the old link again if you still have it |
 
+## Make an offer from Claude
+
+Since AECI-2574 you can make an offer from Claude through the admin MCP server (ADR 0064). MCP is
+the Model Context Protocol, the standard that lets an AI agent call our tools. The tool is
+`create_claim_offer`. It makes the same offer as the form, with the same refusals, and returns the
+link once. The audit row names you and says `source: admin-mcp`.
+
+The checks in "Who may be sent an offer" are still yours to make before you ask Claude for an
+offer. The tool cannot make them for you.
+
+**Connect once a day.** The server address is `https://www.aecintegrations.com/api/mcp/admin`. Add it in
+claude.ai under Settings, Connectors, as a custom connector. In Claude Code, run the command below
+from any directory.
+
+```bash
+claude mcp add --transport http aeci-admin https://www.aecintegrations.com/api/mcp/admin
+```
+
+Claude opens a sign-in page. Sign in to AEC Integrations as yourself. The page "Sign an app in to
+the admin tools" shows the app's name and where the sign-in goes. Approve only if you started the
+sign-in yourself and the host is claude.ai, claude.com, Conductor, or `localhost` for Claude Code.
+Access lasts 24 hours, then Claude asks you to sign in again. It ends at once if you stop being an
+admin.
+
+**Ask in plain words.** For example: "Make a queue claim offer for pat@acme.com at the vendor
+acme, basis us." The vendor is its slug, the last part of `/vendors/acme`, or its id. A refusal
+comes back with the same code as the form's message, in the table above.
+
+**Where it is on.** The server is on in production only, at
+`https://www.aecintegrations.com/api/mcp/admin`. Its sign-in store is the `aeci-admin-mcp-oauth`
+KV namespace, bound as `OAUTH_KV` in `apps/api/wrangler.jsonc` (2026-12-18). Staging and demo
+answer `404`.
+
+After the first production deploy, connect once from claude.ai. If the connection fails with a `403` from
+Cloudflare rather than from us, AI Crawl Control or the AI bot policy is blocking Anthropic's
+servers on `/api/mcp/admin` (`docs/waf-rate-limits.md`, the AECI-800 example).
+
 ## Who may be sent an offer
 
 Source: the legal agent's ruling of 2026-12-07 and Chris's three rules the same day

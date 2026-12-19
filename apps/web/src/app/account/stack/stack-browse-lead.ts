@@ -40,7 +40,7 @@ export function focusStackFilterControl(doc: Document): void {
   selector: 'aec-stack-browse-lead',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink, AecIcon],
-  host: { class: 'block empty:hidden md:hidden' },
+  host: { class: 'ph-no-capture block empty:hidden md:hidden' },
   template: `
     @if (filter.active()) {
       <span

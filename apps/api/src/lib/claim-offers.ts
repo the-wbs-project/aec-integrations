@@ -40,6 +40,8 @@ export const CLAIM_OFFER_PRUNED_ACTION = 'claim_offer.pruned';
 
 /** `metadata.source` on the admin routes' forwards. */
 export const CLAIM_OFFER_ADMIN_SOURCE = 'admin-claim-offers';
+/** The audit source of an offer made through the admin MCP server (AECI-2574). */
+export const CLAIM_OFFER_MCP_SOURCE = 'admin-mcp';
 /** `metadata.source` on the prune's audit row. */
 export const CLAIM_OFFER_PRUNE_SOURCE = 'claim-offer-prune';
 
@@ -209,6 +211,8 @@ export interface CreateClaimOfferParams {
   tokenHash: string;
   createdBy: string;
   now: Date;
+  /** The channel, written to the audit row's metadata. Defaults to the admin form. */
+  source?: string;
 }
 
 /**
@@ -250,7 +254,7 @@ export function createClaimOfferStatements(
     vendorId: p.vendorId,
     afterState: { mode: p.mode, label: p.label, basis: p.basis, expires_at: row.expiresAt },
     metadata: {
-      source: CLAIM_OFFER_ADMIN_SOURCE,
+      source: p.source ?? CLAIM_OFFER_ADMIN_SOURCE,
       mode: p.mode,
       label: p.label,
       basis: p.basis,

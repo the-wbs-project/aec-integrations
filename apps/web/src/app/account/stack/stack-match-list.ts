@@ -58,7 +58,7 @@ const SHOWN = 2;
   selector: 'aec-stack-match-list',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AgreementBadge],
-  host: { class: 'block empty:hidden' },
+  host: { class: 'ph-no-capture block empty:hidden' },
   template: `
     @let count = matches().length;
     @if (count > 0) {
@@ -68,7 +68,17 @@ const SHOWN = 2;
         [class.gap-2]="expanded()"
         data-testid="stack-match-list"
       >
-        @if (scope() === 'group') {
+        @if (scope() === 'groups') {
+          <p
+            class="text-t-13 font-semibold text-(--text-primary)"
+            i18n="@@myStack.matches.countGroups"
+          >
+            {count, plural,
+              =1 {Works with 1 product in these groups}
+              other {Works with {{ count }} products in these groups}
+            }
+          </p>
+        } @else if (scope() === 'group') {
           <p
             class="text-t-13 font-semibold text-(--text-primary)"
             i18n="@@myStack.matches.countGroup"

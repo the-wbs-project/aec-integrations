@@ -79,7 +79,7 @@ import {
   type ListingHideMode,
   type ListingRecord,
 } from '../lib/listing-hide';
-import { pairUrl, productUrl, publicSiteBase, vendorUrl } from '../lib/public-urls';
+import { pairUrls, productUrl, publicSiteBase, vendorUrl } from '../lib/public-urls';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { logToPosthog } from '../posthog';
 import { pairCacheTag } from './promote-pair';
@@ -452,7 +452,8 @@ function listingRecrawl(
   if (!base || !recrawlEnabled(c.env)) return undefined;
   const vendorPages = root.entityType === 'vendor' ? [vendorUrl(base, root.record.slug)] : [];
   const productPages = changedProducts.map((p) => productUrl(base, p.slug));
-  const pairPages = footprint.pairSlugs.map(([a, b]) => pairUrl(base, a, b));
+  // Both orientations: each is an indexed page with its own canonical (AECI-340).
+  const pairPages = footprint.pairSlugs.flatMap(([a, b]) => pairUrls(base, a, b));
   return {
     indexNow: [...new Set([...vendorPages, ...productPages, ...pairPages])],
     gsc: [

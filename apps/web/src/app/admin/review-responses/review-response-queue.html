@@ -259,8 +259,8 @@
                 <!-- Decisions, from the shared state machine -->
                 <div class="grid min-w-0 content-start gap-4">
                   @if (decisionsFor(r).length > 0) {
-                  <!-- AECI-2104: Reject and Remove are the shared danger form. Each opens
-                       under its opener. The help line describes Approve or Remove. -->
+                  <!-- AECI-2549: Reject and Remove open the queue's one dialog below.
+                       The help line describes Approve or Remove. -->
                   <p [id]="'reply-' + r.id + '-help'" [class]="helpClass">
                     @if (canApprove(r)) {
                     <span i18n="@@admin.replies.approve.help"
@@ -287,62 +287,37 @@
                       [disabled]="pendingActionId() === r.id"
                       [attr.aria-describedby]="'reply-' + r.id + '-help' + (wontRender(r) ? ' reply-' + r.id + '-warning' : '')"
                     >
-                      @if (pendingActionId() === r.id && formOpenId() !== r.id) {
+                      @if (busyWith(r.id, 'approve')) {
                       <span i18n="@@admin.replies.approving">Approving…</span>
                       } @else {
                       <span i18n="@@admin.replies.approve">Approve</span>
                       }
                     </button>
                     } @if (canReject(r)) {
-                    <aec-admin-danger-action
-                      class="min-w-0 flex-1"
-                      [openerLabel]="copy.reject"
-                      [confirmLabel]="copy.rejectConfirm"
-                      [busyLabel]="copy.saving"
-                      [reasonLabel]="copy.rejectLabel"
-                      [reasonHelp]="copy.reasonHelp"
-                      [reasonRequired]="copy.missing"
-                      [maxLength]="reasonMax"
-                      [cancelLabel]="copy.cancel"
-                      [openerDisabled]="pendingActionId() === r.id && formOpenId() !== r.id"
-                      [busy]="busyWith(r.id, 'reject')"
-                      [open]="formOpenId() === r.id && formMode() === 'reject'"
-                      (openChange)="onFormOpen(r.id, 'reject', $event)"
-                      (confirmed)="decide(r.id, 'reject', $event)"
-                    />
+                    <button
+                      aecButton
+                      variant="secondary"
+                      compact
+                      type="button"
+                      [id]="'reply-' + r.id + '-reject'"
+                      [disabled]="pendingActionId() === r.id"
+                      (click)="openForm(r.id, 'reject')"
+                    >
+                      {{ copy.reject }}
+                    </button>
                     } @if (canRemove(r)) {
-                    <!-- Ruling 2026-10-02: removal stays final, so it takes a second,
-                         deliberate step. The body names the vendor, so it is a template. -->
-                    <ng-template #removeBody>
-                      <p i18n="@@admin.replies.removeConfirm.body">
-                        Removal is final. The reply comes off the product page, and {{ r.vendor.name
-                        }} can never reply to this review again. Nobody can undo it from this
-                        screen.
-                      </p>
-                    </ng-template>
-                    <aec-admin-danger-action
-                      class="min-w-0 flex-1"
-                      [openerLabel]="copy.remove"
-                      [confirmLabel]="copy.removeConfirm"
-                      [busyLabel]="copy.removing"
-                      [reasonLabel]="copy.removeLabel"
-                      [reasonHelp]="copy.reasonHelp"
-                      [reasonRequired]="copy.missing"
-                      [maxLength]="reasonMax"
-                      [confirmStep]="{
-                        continueLabel: copy.removeContinue,
-                        title: copy.removeTitle,
-                        body: removeBody,
-                        editLabel: copy.removeEdit
-                      }"
-                      [cancelLabel]="copy.cancel"
-                      [openerDescribedBy]="'reply-' + r.id + '-help'"
-                      [openerDisabled]="pendingActionId() === r.id && formOpenId() !== r.id"
-                      [busy]="busyWith(r.id, 'remove')"
-                      [open]="formOpenId() === r.id && formMode() === 'remove'"
-                      (openChange)="onFormOpen(r.id, 'remove', $event)"
-                      (confirmed)="decide(r.id, 'remove', $event)"
-                    />
+                    <button
+                      aecButton
+                      variant="secondary"
+                      compact
+                      type="button"
+                      [id]="'reply-' + r.id + '-remove'"
+                      [attr.aria-describedby]="'reply-' + r.id + '-help'"
+                      [disabled]="pendingActionId() === r.id"
+                      (click)="openForm(r.id, 'remove')"
+                    >
+                      {{ copy.remove }}
+                    </button>
                     }
                   </div>
                   } @if (failedActionId() === r.id) {
@@ -365,4 +340,67 @@
     </table>
   </div>
   }
+
+  <!-- AECI-2549: the queue's one decision dialog, outside the rows, so the decided
+       row's removal or a reload cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogTitle()"
+    [subtitle]="dialogRow() ? rowLabel(dialogRow()!) : null"
+    [busy]="dialogBusy()"
+    testId="reply-decision-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (dialogRow(); as r) { @if (dialogMode() === 'reject') {
+      <aec-admin-danger-action
+        embedded
+        [open]="true"
+        [openerLabel]="copy.reject"
+        [confirmLabel]="copy.rejectConfirm"
+        [busyLabel]="copy.saving"
+        [reasonLabel]="copy.rejectLabel"
+        [reasonHelp]="copy.reasonHelp"
+        [reasonRequired]="copy.missing"
+        [maxLength]="reasonMax"
+        [cancelLabel]="copy.cancel"
+        [error]="formError()"
+        [busy]="busyWith(r.id, 'reject')"
+        (confirmed)="decide('reject', $event)"
+        (cancelled)="dlg.close()"
+      />
+      } @else if (dialogMode() === 'remove') {
+      <!-- Ruling 2026-10-02: removal stays final, so it takes a second, deliberate
+           step. The body names the vendor, so it is a template. -->
+      <ng-template #removeBody>
+        <p i18n="@@admin.replies.removeConfirm.body">
+          Removal is final. The reply comes off the product page, and {{ r.vendor.name }} can never
+          reply to this review again. Nobody can undo it from this screen.
+        </p>
+      </ng-template>
+      <aec-admin-danger-action
+        embedded
+        [open]="true"
+        [openerLabel]="copy.remove"
+        [confirmLabel]="copy.removeConfirm"
+        [busyLabel]="copy.removing"
+        [reasonLabel]="copy.removeLabel"
+        [reasonHelp]="copy.reasonHelp"
+        [reasonRequired]="copy.missing"
+        [maxLength]="reasonMax"
+        [confirmStep]="{
+          continueLabel: copy.removeContinue,
+          title: copy.removeTitle,
+          body: removeBody,
+          editLabel: copy.removeEdit
+        }"
+        [cancelLabel]="copy.cancel"
+        [error]="formError()"
+        [busy]="busyWith(r.id, 'remove')"
+        (confirmed)="decide('remove', $event)"
+        (cancelled)="dlg.close()"
+      />
+      } }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>

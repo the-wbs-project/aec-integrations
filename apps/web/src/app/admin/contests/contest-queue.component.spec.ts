@@ -7,6 +7,9 @@
  * pessimistic accept and decline calls with their badge decrement, and the two
  * 409s. Harness mirrors `claim-queue.component.spec.ts`: a macrotask `settle()`
  * drains `afterNextRender`'s async load.
+ *
+ * AECI-2549: every decision opens the section's one dialog, which renders into the
+ * CDK overlay on `document.body`, so its form is queried on the document.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -126,6 +129,32 @@ function buttonByText(root: HTMLElement, text: string): HTMLButtonElement {
   return btn as HTMLButtonElement;
 }
 
+/** The section's decision dialog, in the CDK overlay. */
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="contest-decision-dialog"]');
+
+/** BrnDialog closes after its 100ms close delay; `(closed)` runs after it. */
+async function afterClose(fixture: { detectChanges(): void; whenStable(): Promise<unknown> }) {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await flush(fixture);
+  await flush(fixture);
+}
+
+/** Click a row's opener (focused first, as a pointer does) and return the dialog. */
+async function openDecision(
+  fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+  root: HTMLElement,
+  label: string,
+): Promise<HTMLElement> {
+  const opener = buttonByText(root, label);
+  opener.focus();
+  opener.click();
+  await flush(fixture);
+  await flush(fixture);
+  const d = dialog();
+  if (!d) throw new Error(`No dialog after "${label}"`);
+  return d;
+}
+
 function typeNote(fixture: { detectChanges(): void }, root: HTMLElement, note: string): void {
   const textarea = root.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
   textarea.value = note;
@@ -141,7 +170,10 @@ function submitForm(root: HTMLElement): void {
 
 describe('ContestQueue', () => {
   beforeEach(() => TestBed.resetTestingModule());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
 
   it('loads the open AECi-routed queue by default and renders a row in full', async () => {
     const { el, api } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
@@ -329,21 +361,30 @@ describe('ContestQueue', () => {
     expect(help?.textContent).toContain('AECI-1025');
   });
 
-  it('accepts with a note, drops the row, decrements the badge and announces', async () => {
+  it('accepts with a note in the dialog, then drops the row, decrements and announces', async () => {
     const { fixture, el, api, store } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
     store.seed({ contests: 3 });
-    buttonByText(el, 'Accept').click();
-    fixture.detectChanges();
-    typeNote(fixture, el, 'Confirmed on their docs site.');
-    submitForm(el);
+    const d = await openDecision(fixture, el, 'Accept');
+    // AECI-2549: the dialog opens on its title and names the record; no form under the row.
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Accept the change request');
+    expect(d.textContent).toContain('Procore and Summit');
+    expect(d.textContent).toContain('Documentation link');
+    expect(el.querySelector('form')).toBeNull();
+    typeNote(fixture, d, 'Confirmed on their docs site.');
+    submitForm(d);
     await flush(fixture);
 
     expect(api.decide).toHaveBeenCalledWith('k1', {
       decision: 'accept',
       note: 'Confirmed on their docs site.',
     });
-    expect(el.querySelector('[data-testid="contest-record"]')).toBeNull();
     expect(store.pendingContests()).toBe(2);
+    // The page speaks, and the row goes, once the dialog has closed (AECI-2126).
+    expect(el.querySelector('[role="status"]')?.textContent?.trim()).toBe('');
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(el.querySelector('[data-testid="contest-record"]')).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Contest accepted');
     // No longer claims the listing is unchanged: on a claimed row it is (AECI-1005).
     expect(el.querySelector('[role="status"]')?.textContent).not.toContain(
@@ -351,19 +392,52 @@ describe('ContestQueue', () => {
     );
   });
 
-  it('declines without a note (the note is optional) and sends no note key', async () => {
+  it('keeps the dialog open and busy while the decision runs', async () => {
+    const api = makeApiMock([makeContest({ id: 'k1' })]);
+    let release!: () => void;
+    api.decide.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(makeContest({ id: 'k1', status: 'accepted' }));
+        }),
+    );
+    const { fixture, el } = await setup(api);
+    const d = await openDecision(fixture, el, 'Accept');
+    submitForm(d);
+    await flush(fixture);
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    expect(d.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.disabled).toBe(true);
+    expect(d.textContent).toContain('Accepting…');
+    release();
+    await flush(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+  });
+
+  it('declines in the shared danger form, without a note, and sends no note key', async () => {
     const { fixture, el, api, store } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
     store.seed({ contests: 1 });
-    buttonByText(el, 'Decline').click();
-    fixture.detectChanges();
-    expect(el.textContent).toContain('Shown to the vendor that filed the contest');
-    submitForm(el);
+    const d = await openDecision(fixture, el, 'Decline');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Decline the change request');
+    expect(d.textContent).toContain('Shown to the vendor that filed the contest');
+    submitForm(d);
     await flush(fixture);
 
     expect(api.decide).toHaveBeenCalledWith('k1', { decision: 'decline' });
-    expect(el.querySelector('[data-testid="contest-record"]')).toBeNull();
     expect(store.pendingContests()).toBe(0);
+    await afterClose(fixture);
+    expect(el.querySelector('[data-testid="contest-record"]')).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Contest declined');
+  });
+
+  it('Cancel closes the dialog, sends nothing and returns focus to the opener', async () => {
+    const { fixture, el, api } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
+    const d = await openDecision(fixture, el, 'Accept');
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(api.decide).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(buttonByText(el, 'Accept'));
   });
 
   it('on 409 CONTEST_NOT_OPEN says "Already decided" and reloads, without decrementing', async () => {
@@ -373,29 +447,32 @@ describe('ContestQueue', () => {
     api.decide.mockRejectedValueOnce(apiError(409, 'CONTEST_NOT_OPEN'));
     api.listContests.mockResolvedValueOnce({ data: [], page: 1, perPage: 100, total: 0 });
 
-    buttonByText(el, 'Decline').click();
-    fixture.detectChanges();
-    submitForm(el);
+    const d = await openDecision(fixture, el, 'Decline');
+    submitForm(d);
     await flush(fixture);
+    await afterClose(fixture);
 
+    expect(dialog()).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Already decided');
     expect(api.listContests).toHaveBeenCalledTimes(2);
     expect(el.querySelector('[data-testid="contest-record"]')).toBeNull();
     expect(store.pendingContests()).toBe(4);
   });
 
-  it('on 409 CONTEST_ROUTED_TO_OWNER keeps the row and says the owner decides', async () => {
+  it('on 409 CONTEST_ROUTED_TO_OWNER keeps the dialog open and says the owner decides', async () => {
     const api = makeApiMock([makeContest({ id: 'k1' })]);
     const { fixture, el } = await setup(api);
     api.decide.mockRejectedValueOnce(apiError(409, 'CONTEST_ROUTED_TO_OWNER'));
 
-    buttonByText(el, 'Accept').click();
-    fixture.detectChanges();
-    submitForm(el);
+    const d = await openDecision(fixture, el, 'Accept');
+    submitForm(d);
     await flush(fixture);
 
-    const alert = el.querySelector('[data-testid="contest-record"] [role="alert"]');
+    const alert = d.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("The integration's owner decides this contest");
+    expect(document.activeElement).toBe(alert);
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
     expect(el.querySelector('[data-testid="contest-record"]')).not.toBeNull();
   });
 
@@ -428,14 +505,15 @@ describe('ContestQueue', () => {
     expect(buttonByText(el, 'Decline').disabled).toBe(false);
   });
 
-  it('on 409 CONTEST_VALUE_STALE says why and reloads (AECI-1006)', async () => {
+  it('on 409 CONTEST_VALUE_STALE closes the dialog, says why and reloads (AECI-1006)', async () => {
     const api = makeApiMock([makeContest({ id: 'k1' })]);
     const { fixture, el } = await setup(api);
     api.decide.mockRejectedValueOnce(apiError(409, 'CONTEST_VALUE_STALE'));
-    buttonByText(el, 'Accept').click();
-    fixture.detectChanges();
-    submitForm(el);
+    const d = await openDecision(fixture, el, 'Accept');
+    submitForm(d);
     await flush(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Not accepted');
     expect(api.listContests).toHaveBeenCalledTimes(2);
   });
@@ -443,12 +521,11 @@ describe('ContestQueue', () => {
   describe('the note on a vendor-held overwrite (AECI-1191)', () => {
     it('keeps the accept note optional on an unclaimed row', async () => {
       const { fixture, el, api } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      const area = el.querySelector('#contest-note-k1') as HTMLTextAreaElement;
-      expect(el.querySelector('label[for="contest-note-k1"]')?.textContent).toContain('(optional)');
+      const d = await openDecision(fixture, el, 'Accept');
+      const area = d.querySelector('#contest-note-k1') as HTMLTextAreaElement;
+      expect(d.querySelector('label[for="contest-note-k1"]')?.textContent).toContain('(optional)');
       expect(area.required).toBe(false);
-      submitForm(el);
+      submitForm(d);
       await flush(fixture);
       expect(api.decide).toHaveBeenCalledWith('k1', { decision: 'accept' });
     });
@@ -457,19 +534,18 @@ describe('ContestQueue', () => {
       const { fixture, el, api } = await setup(
         makeApiMock([makeContest({ id: 'k1', accept_note_required: true })]),
       );
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      const area = el.querySelector('#contest-note-k1') as HTMLTextAreaElement;
-      expect(el.querySelector('label[for="contest-note-k1"]')?.textContent).toContain('(required)');
+      const d = await openDecision(fixture, el, 'Accept');
+      const area = d.querySelector('#contest-note-k1') as HTMLTextAreaElement;
+      expect(d.querySelector('label[for="contest-note-k1"]')?.textContent).toContain('(required)');
       expect(area.required).toBe(true);
 
-      typeNote(fixture, el, '   ');
-      submitForm(el);
+      typeNote(fixture, d, '   ');
+      submitForm(d);
       await flush(fixture);
 
       expect(api.decide).not.toHaveBeenCalled();
       expect(area.getAttribute('aria-invalid')).toBe('true');
-      expect(el.querySelector('#contest-note-k1-error')?.textContent).toContain(
+      expect(d.querySelector('#contest-note-k1-error')?.textContent).toContain(
         'Write a reason for the vendor',
       );
       expect(area.getAttribute('aria-describedby')).toContain('contest-note-k1-error');
@@ -480,10 +556,9 @@ describe('ContestQueue', () => {
       const { fixture, el, api } = await setup(
         makeApiMock([makeContest({ id: 'k1', accept_note_required: true })]),
       );
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      typeNote(fixture, el, 'Their docs show the new link.');
-      submitForm(el);
+      const d = await openDecision(fixture, el, 'Accept');
+      typeNote(fixture, d, 'Their docs show the new link.');
+      submitForm(d);
       await flush(fixture);
       expect(api.decide).toHaveBeenCalledWith('k1', {
         decision: 'accept',
@@ -495,21 +570,20 @@ describe('ContestQueue', () => {
       const { fixture, el, api } = await setup(
         makeApiMock([makeContest({ id: 'k1', accept_note_required: true })]),
       );
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      expect(el.querySelector('label[for="contest-note-k1"]')?.textContent).toContain(
+      const d = await openDecision(fixture, el, 'Accept');
+      expect(d.querySelector('label[for="contest-note-k1"]')?.textContent).toContain(
         'Reason shown to the vendor (required)',
       );
-      const note = el.querySelector('#contest-internal-note-k1') as HTMLTextAreaElement;
-      expect(el.querySelector('label[for="contest-internal-note-k1"]')?.textContent).toContain(
+      const note = d.querySelector('#contest-internal-note-k1') as HTMLTextAreaElement;
+      expect(d.querySelector('label[for="contest-internal-note-k1"]')?.textContent).toContain(
         'Internal note (optional, never shown to the vendor)',
       );
       expect(note.required).toBe(false);
-      typeNote(fixture, el, 'Their docs show the new link.');
+      typeNote(fixture, d, 'Their docs show the new link.');
       note.value = '  Checked by phone.  ';
       note.dispatchEvent(new Event('input'));
       fixture.detectChanges();
-      submitForm(el);
+      submitForm(d);
       await flush(fixture);
       expect(api.decide).toHaveBeenCalledWith('k1', {
         decision: 'accept',
@@ -522,15 +596,15 @@ describe('ContestQueue', () => {
       const api = makeApiMock([makeContest({ id: 'k1' })]);
       const { fixture, el } = await setup(api);
       api.decide.mockRejectedValueOnce(apiError(400, 'VALIDATION_FAILED', 'note'));
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      submitForm(el);
+      const d = await openDecision(fixture, el, 'Accept');
+      submitForm(d);
       await flush(fixture);
 
-      expect(el.querySelector('#contest-note-k1-error')?.textContent).toContain(
+      expect(d.querySelector('#contest-note-k1-error')?.textContent).toContain(
         'Write a reason for the vendor',
       );
-      expect(el.querySelector('label[for="contest-note-k1"]')?.textContent).toContain('(required)');
+      expect(d.querySelector('label[for="contest-note-k1"]')?.textContent).toContain('(required)');
+      expect(dialog()).not.toBeNull();
       expect(el.querySelector('[data-testid="contest-record"]')).not.toBeNull();
     });
   });
@@ -538,8 +612,8 @@ describe('ContestQueue', () => {
   // AECI-1628: an accept that writes the owner's value here is shown publicly as AECi's
   // correction, so it names its source.
   describe('the source link on an applied-here accept (AECI-1628)', () => {
-    const typeSource = (fixture: { detectChanges(): void }, el: HTMLElement, value: string) => {
-      const input = el.querySelector('#contest-source-k1') as HTMLInputElement;
+    const typeSource = (fixture: { detectChanges(): void }, d: HTMLElement, value: string) => {
+      const input = d.querySelector('#contest-source-k1') as HTMLInputElement;
       input.value = value;
       input.dispatchEvent(new Event('input'));
       fixture.detectChanges();
@@ -551,26 +625,24 @@ describe('ContestQueue', () => {
 
     it('shows no source field on an accept that records nothing', async () => {
       const { fixture, el } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      expect(el.querySelector('#contest-source-k1')).toBeNull();
+      const d = await openDecision(fixture, el, 'Accept');
+      expect(d.querySelector('#contest-source-k1')).toBeNull();
     });
 
     it('labels the source required and refuses an accept without one', async () => {
       const { fixture, el, api } = await setup(required());
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      expect(el.querySelector('label[for="contest-source-k1"]')?.textContent).toContain(
+      const d = await openDecision(fixture, el, 'Accept');
+      expect(d.querySelector('label[for="contest-source-k1"]')?.textContent).toContain(
         'Source link (required)',
       );
-      typeNote(fixture, el, 'Their docs show the new link.');
-      submitForm(el);
+      typeNote(fixture, d, 'Their docs show the new link.');
+      submitForm(d);
       await flush(fixture);
       expect(api.decide).not.toHaveBeenCalled();
-      const input = el.querySelector('#contest-source-k1') as HTMLInputElement;
+      const input = d.querySelector('#contest-source-k1') as HTMLInputElement;
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect(input.getAttribute('aria-describedby')).toContain('contest-source-k1-error');
-      expect(el.querySelector('#contest-source-k1-error')?.textContent).toContain(
+      expect(d.querySelector('#contest-source-k1-error')?.textContent).toContain(
         'Add the link where you read this value',
       );
       expect(document.activeElement).toBe(input);
@@ -578,23 +650,21 @@ describe('ContestQueue', () => {
 
     it('refuses a link that is not https', async () => {
       const { fixture, el, api } = await setup(required());
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      typeNote(fixture, el, 'Their docs show the new link.');
-      typeSource(fixture, el, 'http://docs.example.com');
-      submitForm(el);
+      const d = await openDecision(fixture, el, 'Accept');
+      typeNote(fixture, d, 'Their docs show the new link.');
+      typeSource(fixture, d, 'http://docs.example.com');
+      submitForm(d);
       await flush(fixture);
       expect(api.decide).not.toHaveBeenCalled();
-      expect(el.querySelector('#contest-source-k1-error')?.textContent).toContain('https://');
+      expect(d.querySelector('#contest-source-k1-error')?.textContent).toContain('https://');
     });
 
     it('sends the source once it is given', async () => {
       const { fixture, el, api } = await setup(required());
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      typeNote(fixture, el, 'Their docs show the new link.');
-      typeSource(fixture, el, ' https://docs.example.com/new ');
-      submitForm(el);
+      const d = await openDecision(fixture, el, 'Accept');
+      typeNote(fixture, d, 'Their docs show the new link.');
+      typeSource(fixture, d, ' https://docs.example.com/new ');
+      submitForm(d);
       await flush(fixture);
       expect(api.decide).toHaveBeenCalledWith('k1', {
         decision: 'accept',
@@ -607,12 +677,11 @@ describe('ContestQueue', () => {
       const api = makeApiMock([makeContest({ id: 'k1' })]);
       const { fixture, el } = await setup(api);
       api.decide.mockRejectedValueOnce(apiError(400, 'VALIDATION_FAILED', 'sourceUrl'));
-      buttonByText(el, 'Accept').click();
-      fixture.detectChanges();
-      submitForm(el);
+      const d = await openDecision(fixture, el, 'Accept');
+      submitForm(d);
       await flush(fixture);
-      expect(el.querySelector('#contest-source-k1')).not.toBeNull();
-      expect(el.querySelector('#contest-source-k1-error')?.textContent).toContain(
+      expect(d.querySelector('#contest-source-k1')).not.toBeNull();
+      expect(d.querySelector('#contest-source-k1-error')?.textContent).toContain(
         'Add the link where you read this value',
       );
     });
@@ -622,27 +691,25 @@ describe('ContestQueue', () => {
     const api = makeApiMock([makeContest({ id: 'k1' })]);
     const { fixture, el } = await setup(api);
     api.decide.mockRejectedValueOnce(apiError(400, 'VALIDATION_FAILED', 'decision'));
-    buttonByText(el, 'Accept').click();
-    fixture.detectChanges();
-    submitForm(el);
+    const d = await openDecision(fixture, el, 'Accept');
+    submitForm(d);
     await flush(fixture);
-    expect(el.querySelector('#contest-note-k1-error')).toBeNull();
-    expect(
-      el.querySelector('[data-testid="contest-record"] [role="alert"]')?.textContent,
-    ).toContain('try again');
+    expect(d.querySelector('#contest-note-k1-error')).toBeNull();
+    expect(d.querySelector('#contest-k1-failed')?.textContent).toContain('try again');
   });
 
-  it('shows a generic retryable error on any other failure', async () => {
+  it('shows a generic retryable error in the decline dialog on any other failure', async () => {
     const api = makeApiMock([makeContest({ id: 'k1' })]);
     const { fixture, el } = await setup(api);
     api.decide.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
-    buttonByText(el, 'Decline').click();
-    fixture.detectChanges();
-    submitForm(el);
+    const d = await openDecision(fixture, el, 'Decline');
+    submitForm(d);
     await flush(fixture);
-    expect(
-      el.querySelector('[data-testid="contest-record"] [role="alert"]')?.textContent,
-    ).toContain('try again');
+    await flush(fixture);
+    const alert = d.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('try again');
+    expect(document.activeElement).toBe(alert);
+    expect(dialog()).not.toBeNull();
   });
 
   it('links the Linear issue on an accepted row, or says it is pending', async () => {
@@ -869,25 +936,24 @@ describe('ContestQueue', () => {
     const decrement = vi.spyOn(store, 'decrement');
     buttonByText(el, 'Appeals').click();
     await flush(fixture);
-    buttonByText(el, 'Agree with the owner').click();
-    await flush(fixture);
-    submitForm(el.querySelector('[data-testid="contest-record"]') as HTMLElement);
+    const d = await openDecision(fixture, el, 'Agree with the owner');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Agree with the owner');
+    submitForm(d);
     await flush(fixture);
     expect(api.decideProtest).not.toHaveBeenCalled();
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain('Write a note');
+    expect(d.querySelector('[role="alert"]')?.textContent).toContain('Write a note');
 
-    typeNote(
-      fixture,
-      el.querySelector('[data-testid="contest-record"]') as HTMLElement,
-      'Procore says its half is beta.',
-    );
-    submitForm(el.querySelector('[data-testid="contest-record"]') as HTMLElement);
+    typeNote(fixture, d, 'Procore says its half is beta.');
+    submitForm(d);
     await flush(fixture);
     expect(api.decideProtest).toHaveBeenCalledWith('p1', {
       decision: 'reject',
       note: 'Procore says its half is beta.',
     });
     expect(decrement).toHaveBeenCalledWith('contests');
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(el.querySelector('[data-testid="contest-record"]')).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain(
       'AEC Integrations agrees with the owner',
     );
@@ -902,15 +968,16 @@ describe('ContestQueue', () => {
     const decrement = vi.spyOn(store, 'decrement');
     buttonByText(el, 'Appeals').click();
     await flush(fixture);
-    buttonByText(el, 'Agree with the submitter').click();
+    const d = await openDecision(fixture, el, 'Agree with the submitter');
+    typeNote(fixture, d, 'ok');
+    submitForm(d);
     await flush(fixture);
-    typeNote(fixture, el.querySelector('[data-testid="contest-record"]') as HTMLElement, 'ok');
-    submitForm(el.querySelector('[data-testid="contest-record"]') as HTMLElement);
-    await flush(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(decrement).not.toHaveBeenCalled();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Already decided');
   });
-  describe('AECI-2102 focus after a decision, and Escape in the forms', () => {
+  describe('AECI-2102 focus after a decision, and the dialog (AECI-2549)', () => {
     const disclosure = (el: HTMLElement, id: string) =>
       el.querySelector(`button[aria-controls="contest-${id}-detail"]`) as HTMLButtonElement;
     const detail = (el: HTMLElement, id: string) =>
@@ -920,32 +987,34 @@ describe('ContestQueue', () => {
       const { fixture, el } = await setup(
         makeApiMock([makeContest({ id: 'k1' }), makeContest({ id: 'k2' })]),
       );
-      buttonByText(detail(el, 'k1'), 'Decline').click();
+      let d = await openDecision(fixture, detail(el, 'k1'), 'Decline');
+      submitForm(d);
       await flush(fixture);
-      submitForm(detail(el, 'k1'));
-      await flush(fixture);
+      await afterClose(fixture);
       expect(document.activeElement).toBe(disclosure(el, 'k2'));
-      buttonByText(detail(el, 'k2'), 'Decline').click();
+      d = await openDecision(fixture, detail(el, 'k2'), 'Decline');
+      submitForm(d);
       await flush(fixture);
-      submitForm(detail(el, 'k2'));
-      await flush(fixture);
+      await afterClose(fixture);
       expect(document.activeElement?.id).toBe('admin-contests-heading');
     });
 
-    it('moves focus to the alert after a failed decision', async () => {
+    it('moves focus to the alert in the dialog after a failed accept', async () => {
       const api = makeApiMock([makeContest({ id: 'k1' })]);
       api.decide.mockRejectedValueOnce(apiError(500, 'INTERNAL'));
       const { fixture, el } = await setup(api);
-      buttonByText(detail(el, 'k1'), 'Decline').click();
-      await flush(fixture);
-      submitForm(detail(el, 'k1'));
+      const d = await openDecision(fixture, detail(el, 'k1'), 'Accept');
+      submitForm(d);
       await flush(fixture);
       const alert = document.getElementById('contest-k1-failed');
+      expect(d.contains(alert)).toBe(true);
       expect(alert?.getAttribute('role')).toBe('alert');
       expect(document.activeElement).toBe(alert);
+      // Nothing under the row.
+      expect(detail(el, 'k1').querySelector('[role="alert"]')).toBeNull();
     });
 
-    it('moves focus to the appeal alert after a failed answer', async () => {
+    it('moves focus to the appeal alert in the dialog after a failed answer', async () => {
       const api = makeApiMock([
         makeContest({ id: 'p1', status: 'declined', routed_to: 'owner', protest: OPEN_PROTEST }),
       ]);
@@ -953,53 +1022,52 @@ describe('ContestQueue', () => {
       const { fixture, el } = await setup(api);
       buttonByText(el, 'Appeals').click();
       await flush(fixture);
-      buttonByText(detail(el, 'p1'), 'Agree with the owner').click();
-      await flush(fixture);
-      typeNote(fixture, detail(el, 'p1'), 'Procore says its half is beta.');
-      submitForm(detail(el, 'p1'));
+      const d = await openDecision(fixture, detail(el, 'p1'), 'Agree with the owner');
+      typeNote(fixture, d, 'Procore says its half is beta.');
+      submitForm(d);
       await flush(fixture);
       const alert = document.getElementById('contest-p1-protest-failed');
-      expect(alert?.getAttribute('role')).toBe('alert');
+      expect(d.contains(alert)).toBe(true);
       expect(document.activeElement).toBe(alert);
     });
 
-    // Decline is the shared danger form (AECI-2104): its field has the piece's own id.
-    for (const [opener, field] of [
-      ['Accept', () => document.getElementById('contest-note-k1')],
-      [
-        'Decline',
-        (el: HTMLElement) => detail(el, 'k1').querySelector('form:not([hidden]) textarea'),
-      ],
-    ] as const) {
-      it(`opening ${opener} focuses its field, and Escape returns focus to ${opener}`, async () => {
+    for (const opener of ['Accept', 'Decline'] as const) {
+      it(`${opener} opens the dialog on its title; no form opens under the row`, async () => {
         const { fixture, el, api } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
-        buttonByText(detail(el, 'k1'), opener).click();
-        await flush(fixture);
-        const input = field(el) as HTMLElement;
-        expect(input).toBeTruthy();
-        expect(document.activeElement).toBe(input);
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        await flush(fixture);
-        expect(detail(el, 'k1').querySelector('form:not([hidden])')).toBeNull();
-        expect(document.activeElement).toBe(buttonByText(detail(el, 'k1'), opener));
+        const button = buttonByText(detail(el, 'k1'), opener);
+        expect(button.hasAttribute('aria-expanded')).toBe(false);
+        const d = await openDecision(fixture, detail(el, 'k1'), opener);
+        expect(document.activeElement).toBe(d.querySelector('h2'));
+        expect(detail(el, 'k1').querySelector('form')).toBeNull();
         expect(api.decide).not.toHaveBeenCalled();
       });
     }
 
-    it('opening an appeal answer focuses the note, and Escape returns focus to its opener', async () => {
+    it('Escape in the decline form closes the dialog and focus returns to Decline', async () => {
+      const { fixture, el, api } = await setup(makeApiMock([makeContest({ id: 'k1' })]));
+      const d = await openDecision(fixture, detail(el, 'k1'), 'Decline');
+      d.querySelector('textarea')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
+      expect(document.activeElement).toBe(buttonByText(detail(el, 'k1'), 'Decline'));
+      expect(api.decide).not.toHaveBeenCalled();
+    });
+
+    it('an appeal answer opens the dialog, and Cancel returns focus to its opener', async () => {
       const api = makeApiMock([
         makeContest({ id: 'p1', status: 'declined', routed_to: 'owner', protest: OPEN_PROTEST }),
       ]);
       const { fixture, el } = await setup(api);
       buttonByText(el, 'Appeals').click();
       await flush(fixture);
-      buttonByText(detail(el, 'p1'), 'Agree with the submitter').click();
-      await flush(fixture);
-      const note = document.getElementById('protest-note-p1') as HTMLElement;
-      expect(document.activeElement).toBe(note);
-      note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await flush(fixture);
-      expect(detail(el, 'p1').querySelector('form:not([hidden])')).toBeNull();
+      const d = await openDecision(fixture, detail(el, 'p1'), 'Agree with the submitter');
+      expect(document.activeElement).toBe(d.querySelector('h2'));
+      expect(d.querySelector('#protest-note-p1')).not.toBeNull();
+      buttonByText(d, 'Cancel').click();
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
       expect(document.activeElement).toBe(
         buttonByText(detail(el, 'p1'), 'Agree with the submitter'),
       );

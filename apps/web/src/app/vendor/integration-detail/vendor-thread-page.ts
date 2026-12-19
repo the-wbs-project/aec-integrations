@@ -14,7 +14,7 @@ import { IntegrationRowThread } from './integration-row-thread';
  * `…/threads/:threadId` (AECI-1548, AECI-1551, `STAGE_2_ATTESTATIONS_SPEC.md`
  * §15.10, §15.11): one private row thread by its id, the thread's one permanent
  * page. Ruled 2026-10-30: every thread has this page. Both thread notifications and
- * the Conversations list link here, and a thread whose row was deleted has no other
+ * the Discussions list link here, and a thread whose row was deleted has no other
  * page to sit on.
  *
  * The page names the row from the thread's `data_object` (the live claim's, else
@@ -28,11 +28,11 @@ import { IntegrationRowThread } from './integration-row-thread';
   imports: [AecCard, IntegrationRowThread, RouterLink],
   styles: [ID_STYLES],
   template: `
-    <!-- AECI-1553: no Conversations list while the switch is off, so no link to it. -->
+    <!-- AECI-1553: no Discussions list while the switch is off, so no link to it. -->
     @if (enabled()) {
       <nav class="-mt-2" i18n-aria-label="@@vendor.thread.page.breadcrumb" aria-label="Breadcrumb">
         <a routerLink=".." [class]="backLinkClass" i18n="@@vendor.thread.page.back"
-          >Back to Conversations</a
+          >Back to Discussions</a
         >
       </nav>
     }
@@ -41,8 +41,8 @@ import { IntegrationRowThread } from './integration-row-thread';
     </h2>
     @if (!missing()) {
       <p class="mt-2 text-sm text-(--text-secondary)" i18n="@@vendor.thread.page.intro">
-        A private conversation between your company and the other company on this data row. Only
-        your two companies and AEC Integrations see it.
+        A private discussion between your company and the other company on this data row. Only your
+        two companies and AEC Integrations see it.
       </p>
     }
     @if (!enabled()) {
@@ -52,7 +52,7 @@ import { IntegrationRowThread } from './integration-row-thread';
         data-testid="thread-missing"
         i18n="@@vendor.thread.page.off"
       >
-        This conversation was not found. It may have been deleted, or your company is not one of the
+        This discussion was not found. It may have been deleted, or your company is not one of the
         two companies on it.
       </p>
     } @else if (threadId(); as id) {
@@ -82,12 +82,12 @@ export class VendorThreadPage {
 
   protected readonly title = computed(() => {
     if (this.missing()) {
-      return $localize`:@@vendor.thread.page.titleMissing:Conversation not found`;
+      return $localize`:@@vendor.thread.page.titleMissing:Discussion not found`;
     }
     const name = this.thread()?.data_object?.name;
     return name
-      ? $localize`:@@vendor.thread.page.title:Conversation about ${name}:data:`
-      : $localize`:@@vendor.thread.page.titleUnnamed:Conversation about a data row`;
+      ? $localize`:@@vendor.thread.page.title:Discussion about ${name}:data:`
+      : $localize`:@@vendor.thread.page.titleUnnamed:Discussion about a data row`;
   });
 
   protected readonly backLinkClass =

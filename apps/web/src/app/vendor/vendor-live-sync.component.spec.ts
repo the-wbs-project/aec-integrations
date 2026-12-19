@@ -129,6 +129,7 @@ let store: {
   revalidate: ReturnType<typeof vi.fn>;
   suspended: ReturnType<typeof vi.fn>;
   markSuspended: ReturnType<typeof vi.fn>;
+  refreshNeeds: ReturnType<typeof vi.fn>;
 };
 /** Per-resource `failed` state the stub store reports back. */
 let failed: Record<VendorPortalResource, boolean>;
@@ -205,6 +206,7 @@ beforeEach(() => {
     revalidate: vi.fn().mockResolvedValue(undefined),
     suspended: vi.fn().mockReturnValue(null),
     markSuspended: vi.fn(),
+    refreshNeeds: vi.fn().mockResolvedValue(undefined),
     meFailed: () => failed.me,
     integrationsFailed: () => failed.integrations,
     notificationsFailed: () => failed.notifications,
@@ -592,6 +594,20 @@ describe('VendorLiveSync — cadence', () => {
     // One round trip makes the resumed tab correct, which is why hidden can be
     // paused outright rather than merely slowed.
     expect(api.getUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  // AECI-1952: the "What needs you" counts have no scope, so a returning tab re-reads
+  // them whatever the cursor says. Hiding does not.
+  it('re-reads the needs counts when the tab becomes visible again, and only then', async () => {
+    await started();
+    expect(store.refreshNeeds).not.toHaveBeenCalled();
+    doc.visibilityState = 'hidden';
+    doc.fire('visibilitychange');
+    expect(store.refreshNeeds).not.toHaveBeenCalled();
+    doc.visibilityState = 'visible';
+    doc.fire('visibilitychange');
+    await advance();
+    expect(store.refreshNeeds).toHaveBeenCalledTimes(1);
   });
 
   it('polls immediately when connectivity returns', async () => {

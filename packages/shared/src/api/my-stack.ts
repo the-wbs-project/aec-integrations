@@ -35,17 +35,69 @@ export type StackLimitKind = z.infer<typeof StackLimitKindSchema>;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /**
- * A group label: trimmed, then 1 to {@link STACK_GROUP_LABEL_MAX} characters, no control
- * characters. Length counts code points, so an emoji is one character.
+ * A character a reader can see (AECI-2551): not a space or separator (`\p{Z}`), not a
+ * control, format, surrogate, private-use or unassigned code point (`\p{C}`, which
+ * holds the zero-width space U+200B, the joiners and the byte-order mark), not a
+ * combining mark on its own (`\p{M}`), and not one of the Hangul fillers, which are
+ * letters that draw nothing.
  */
-export const StackGroupLabelSchema = z
-  .string()
-  .trim()
-  .refine((s) => s.length > 0, { message: 'Label is required' })
-  .refine((s) => [...s].length <= STACK_GROUP_LABEL_MAX, {
-    message: `Label is at most ${STACK_GROUP_LABEL_MAX} characters`,
-  })
-  .refine((s) => !CONTROL_CHARS.test(s), { message: 'Label has a control character' });
+const VISIBLE_CHAR = /[^\p{Z}\p{C}\p{M}ᅟᅠㅤﾠ]/u;
+
+/** The label as the API stores it: trimmed, then in Unicode NFC. */
+export function normalizeStackGroupLabel(raw: string): string {
+  return raw.trim().normalize('NFC');
+}
+
+/**
+ * The label's length as the API counts it: code points after
+ * {@link normalizeStackGroupLabel}, so an emoji is one character. The page counts the
+ * same way, never in UTF-16 units (`maxlength`).
+ */
+export function stackGroupLabelLength(raw: string): number {
+  return [...normalizeStackGroupLabel(raw)].length;
+}
+
+/**
+ * What is wrong with a label, or `null` when it is valid (AECI-2551). The page shows a
+ * message for each, and the API refuses each as `400 VALIDATION_FAILED`.
+ *
+ *  - `empty`: nothing left after trimming.
+ *  - `invisible`: no character a reader can see, such as only a zero-width space.
+ *  - `too_long`: more than {@link STACK_GROUP_LABEL_MAX} code points.
+ *  - `control`: a control character such as a tab.
+ */
+export type StackGroupLabelProblem = 'empty' | 'invisible' | 'too_long' | 'control';
+
+export function stackGroupLabelProblem(raw: string): StackGroupLabelProblem | null {
+  const label = normalizeStackGroupLabel(raw);
+  if (label.length === 0) return 'empty';
+  if (CONTROL_CHARS.test(label)) return 'control';
+  if (!VISIBLE_CHAR.test(label)) return 'invisible';
+  if ([...label].length > STACK_GROUP_LABEL_MAX) return 'too_long';
+  return null;
+}
+
+const LABEL_PROBLEM_MESSAGES: Record<StackGroupLabelProblem, string> = {
+  empty: 'Label is required',
+  invisible: 'Label needs at least one visible character',
+  too_long: `Label is at most ${STACK_GROUP_LABEL_MAX} characters`,
+  control: 'Label has a control character',
+};
+
+/**
+ * A group label: trimmed, then NFC, then 1 to {@link STACK_GROUP_LABEL_MAX} code points
+ * with at least one visible character and no control character
+ * ({@link stackGroupLabelProblem}). The parsed value is the normalised label, which is
+ * what the API stores. Labels stored before AECI-2551 are read as they are.
+ */
+export const StackGroupLabelSchema = z.string().transform((raw, ctx) => {
+  const problem = stackGroupLabelProblem(raw);
+  if (problem !== null) {
+    ctx.addIssue({ code: 'custom', message: LABEL_PROBLEM_MESSAGES[problem] });
+    return z.NEVER;
+  }
+  return normalizeStackGroupLabel(raw);
+});
 
 /** A catalog product id as the request names it. Existence is checked by the API. */
 const ProductIdSchema = z.string().min(1).max(100);
@@ -66,13 +118,13 @@ export const MoveStackItemSchema = z.strictObject({
 export type MoveStackItemInput = z.infer<typeof MoveStackItemSchema>;
 
 /**
- * True when two group labels are the same name: trimmed, and ignoring case (AECI-2501).
+ * True when two group labels are the same name: trimmed, NFC, and ignoring case (AECI-2501).
  * The API refuses a create or rename that would give the account two such groups
  * (`409 STACK_GROUP_DUPLICATE`), and the page checks first with the same rule.
  * `compareText` is the repo's case-blind comparison, so accents still count.
  */
 export function sameStackGroupLabel(a: string, b: string): boolean {
-  return compareText(a.trim(), b.trim()) === 0;
+  return compareText(normalizeStackGroupLabel(a), normalizeStackGroupLabel(b)) === 0;
 }
 
 /** `POST /api/account/stack/groups` and `PATCH /api/account/stack/groups/:groupId`. */
@@ -110,9 +162,9 @@ export type StackExportFormat = z.infer<typeof StackExportFormatSchema>;
  * it as "No longer listed", gives it no link (`slug` and `logo_url` are `null`), and it
  * counts toward no match or total (§3).
  *
- * `logo_url` (AECI-2510) is set only while the product is claimed and listed, as on every
- * public row read (ADR 0059 floor 3). An unclaimed product gets `null`, so the page
- * draws its initial tile.
+ * `logo_url` (AECI-2510) follows the public list card's rule: the stored logo only while
+ * the product is claimed and listed, as on every public row read (ADR 0059 floor 3), else
+ * `null`, so the page draws its initial tile. The page may show it as sent.
  *
  * `vendor_name` (AECI-2501) is the company name of the product's primary vendor, picked
  * as the product list card picks it (`is_primary` first). `null` for an unlisted
@@ -269,25 +321,83 @@ export const StackMatchesResponseSchema = z.object({
 export type StackMatchesResponse = z.infer<typeof StackMatchesResponseSchema>;
 
 /**
- * `GET /api/account/stack/products`: every `GET /api/products` param, plus an optional
- * `group_id` that scopes the filter to one of the caller's groups. The group is named by
- * id, never by label (§5). Non-strict like the products query, so a stray param is
- * ignored and never read. The response is `ProductsListResponse`.
+ * How several ticked groups combine (AECI-2564, `MY_STACK_SPEC.md` §13). `any`: a
+ * product that works with at least one stack product in any ticked group. `all`: one
+ * that works with at least one stack product in EACH ticked group that holds a listed
+ * product. With fewer than two groups the two are the same.
+ */
+export const STACK_GROUP_MATCHES = ['any', 'all'] as const;
+export const StackGroupMatchSchema = z.enum(STACK_GROUP_MATCHES);
+export type StackGroupMatch = z.infer<typeof StackGroupMatchSchema>;
+
+/**
+ * The reader's own "Most matches with my stack" order (AECI-2564, ruled 2026-12-16).
+ * Only the stack list endpoint takes it, in its own `stack_sort` param, so the public
+ * `sort` vocabulary never learns it and a page URL can never carry it.
+ */
+export const STACK_SORTS = ['matches'] as const;
+export const StackSortSchema = z.enum(STACK_SORTS);
+export type StackSort = z.infer<typeof StackSortSchema>;
+
+/**
+ * `group_ids=a,b,c`: the caller's groups to scope to, comma-separated, 1 to
+ * {@link STACK_MAX_GROUPS} after trimming and de-duplication, each at most 100
+ * characters. The order is kept. Named by id, never by label (§5).
+ */
+export const StackGroupIdsSchema = z.string().transform((raw, ctx) => {
+  const ids = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0),
+    ),
+  ];
+  if (ids.length === 0) {
+    ctx.addIssue({ code: 'custom', message: 'Expected at least one group id' });
+    return z.NEVER;
+  }
+  if (ids.length > STACK_MAX_GROUPS) {
+    ctx.addIssue({ code: 'custom', message: `At most ${STACK_MAX_GROUPS} group ids` });
+    return z.NEVER;
+  }
+  if (ids.some((id) => id.length > 100)) {
+    ctx.addIssue({ code: 'custom', message: 'A group id is too long' });
+    return z.NEVER;
+  }
+  return ids;
+});
+
+/** The scope params both stack browse reads take (AECI-2564). */
+const stackScopeParams = {
+  /** Absent: the whole stack. */
+  group_ids: StackGroupIdsSchema.optional(),
+  /** `any` when absent. Read only with two or more `group_ids`. */
+  group_match: StackGroupMatchSchema.default('any'),
+};
+
+/**
+ * `GET /api/account/stack/products`: every `GET /api/products` param, plus the scope:
+ * `group_ids` (the caller's groups, by id) and `group_match` (`any` or `all`), and the
+ * reader's own `stack_sort=matches`, which replaces `sort` when present. Non-strict like
+ * the products query, so a stray param is ignored and never read. The single `group_id`
+ * of AECI-2217 was replaced by `group_ids` (AECI-2564): nothing public read it. The
+ * response is `ProductsListResponse`.
  */
 export const StackProductsQuerySchema = ProductsListQuerySchema.extend({
-  group_id: z.string().min(1).max(100).optional(),
+  ...stackScopeParams,
+  stack_sort: StackSortSchema.optional(),
 });
 export type StackProductsQuery = z.infer<typeof StackProductsQuerySchema>;
 
 /**
  * `GET /api/account/stack/products/facets` (AECI-2219): every `GET /api/products/facets`
- * param, plus the same optional `group_id` as {@link StackProductsQuerySchema}. The
- * sidebar's counts while "Works with my stack" is on, narrowed by the same stack
- * condition as the list. The response is `ProductFacetsResponse`.
+ * param, plus the same scope as {@link StackProductsQuerySchema}. The sidebar's counts
+ * while "Works with my stack" is on, narrowed by the same stack condition as the list.
+ * It takes no `stack_sort`: an order never changes a count. The response is
+ * `ProductFacetsResponse`.
  */
-export const StackProductFacetsQuerySchema = ProductFacetsQuerySchema.extend({
-  group_id: z.string().min(1).max(100).optional(),
-});
+export const StackProductFacetsQuerySchema = ProductFacetsQuerySchema.extend(stackScopeParams);
 export type StackProductFacetsQuery = z.infer<typeof StackProductFacetsQuerySchema>;
 
 // ─── Audit actions (§4.3) ──────────────────────────────────────────────────────

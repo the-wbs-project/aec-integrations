@@ -161,6 +161,7 @@ describe('TaxonomyBrowsePage — listing toolbar (AECI-657)', () => {
     // AECI-1508 — by slug, so the SSR resolver can prefetch it without the term id.
     expect(req.request.params.get('category_slug')).toBe(TERM.slug);
     expect(req.request.params.has('category_id')).toBe(false);
+    expect(req.request.params.has('category')).toBe(false);
     req.flush(fixtureResponse);
     await settle();
 
@@ -213,11 +214,11 @@ describe('TaxonomyBrowsePage — listing toolbar (AECI-657)', () => {
   });
 
   it('keeps ?view= and the facet filters on the URL together', async () => {
-    const fixture = await render(`/categories/project-management?audience_id=${TERM.id}`);
+    const fixture = await render(`/categories/project-management?audience=${TERM.id}`);
     viewButtons(fixture)[1]!.click();
     await settle();
     expect(router.url).toContain('view=table');
-    expect(router.url).toContain('audience_id=');
+    expect(router.url).toContain('audience=');
     drainFacets(httpMock);
   });
 

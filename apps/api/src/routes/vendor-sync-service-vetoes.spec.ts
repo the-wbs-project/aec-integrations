@@ -544,6 +544,24 @@ describe('withdraw and lift', () => {
     expect(again.body.error.code).toBe('VETO_NOT_IN_FORCE');
   });
 
+  it('forwards the admin lift audit row when no row is left on the pair (AECI-2559)', async () => {
+    const filed = await veto(PAIR);
+    await t.db.delete(connectorEvidencedPairs).where(eq(connectorEvidencedPairs.id, PAIR));
+    vi.mocked(logBatchToPosthog).mockClear();
+    const res = await call(AUTH_ADMIN, `/api/admin/vetoes/${filed.body.veto.id}/lift`, 'POST', {
+      end_reason: 'unauthorised_account',
+      note: 'The seat that filed it was granted in error.',
+    });
+    expect(res.status).toBe(200);
+    expect(forwarded('integration.veto_lifted')).toEqual([
+      expect.objectContaining({
+        entity_id: filed.body.veto.id,
+        vendor_id: PROCORE,
+        source: 'admin-moderation',
+      }),
+    ]);
+  });
+
   it('lists the vetoes a vendor filed and the vetoes on pairs it owns', async () => {
     await veto(PAIR);
     const filed = await call(AUTH_PROCORE, '/api/vendor/vetoes', 'GET');

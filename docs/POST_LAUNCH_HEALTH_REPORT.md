@@ -61,6 +61,35 @@ nil-to-negligible. The value is a known zero to accrue against.
 
 ## Entries
 
+## 2026-12-17 — AECI-1715: production browser-evidence capture on
+
+**Capture change, not a snapshot.** This entry dates a seam in the production `page_views` series.
+From this deploy, production rows can carry `browser_evidence` (`ran` or `interacted`). Rows written
+before it are NULL in both columns, so the columns are not comparable across the seam.
+
+**Prod SHA / deploy:** `fcaab679`, `deployedAt` 2026-12-17T05:56:18Z from `GET /api/version`. The switch itself merged as `2ca2bef7` (PR #1452) at 04:57 UTC.
+**Privacy Policy 1.2 in force from:** 2026-12-16, 12:00 UTC. The deploy came after it.
+
+**What turned on.** `BROWSER_EVIDENCE_ENABLED` is `"true"` in the production block of both Workers.
+The SSR Worker injects `window.__AECI_BROWSER_EVIDENCE__`, the page tracker posts `ran` and
+`interacted`, and the API stores them. A DNT, GPC or held-region row still gets nothing. The
+`browser_evidence_coverage` data-quality check now measures production. Its first run reads the deploy
+day, part of it from before the deploy, so a failure that morning is expected. The first full day is
+read the second morning.
+
+**Verified on production:**
+
+| Check | Result |
+|---|---|
+| An arrival row from a test visit gains `ran`, then `interacted` | Pass. A headless Chrome visit to `/` at 06:00 UTC posted `ran`, then `interacted` after a click, both `204`. Row 663553 stores `interacted`, stamped 06:00:19 UTC |
+| A GPC visit's row stays NULL in both columns | Pass. A visit with GPC on at 06:00 UTC posted no report, and no `page_views` row carries its ray |
+| First full-day `browser_evidence_coverage` reading (coverage, row count) | Not yet read |
+
+**Regressions / tickets filed:** not yet read. **Threshold tuning:** none yet. The floor of 0.8 and the
+20-row minimum are starting values. AECI-1715 records the first reading.
+**Actions / follow-ups:** day-7 blocker-loss read on AECI-1715. Day-14 shadow run (AECI-1716,
+AECI-2013).
+
 ## 2026-12-10 — AECI-762: classifier `tc-2026.12.1`, one label per crawler purpose
 
 **Version change, not a snapshot.** `NAMED_BOTS` splits the labels that mixed purposes. `OpenAI`
@@ -269,6 +298,8 @@ work" as a valid outcome.
 **Actions / follow-ups:** re-run this measurement when `app_started` sustains **200+ page loads a
 day** for a week, or immediately after the first paid or outbound marketing campaign lands. That is
 the named re-open trigger; the scale, not the mechanism, is what would make the proxy worth it.
+(2026-12-17: AECI-2568 retired `app_started`, so the page-load half of this trigger needs restating.
+See `ANALYTICS_BASELINE.md`.)
 
 ## 2026-09-09 — AECI-827: the long memory now corrects itself
 

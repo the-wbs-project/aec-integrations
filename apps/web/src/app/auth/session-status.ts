@@ -88,6 +88,19 @@ export class SessionStatus {
     afterNextRender(() => void this.reconcile());
   }
 
+  /**
+   * The API refused the session and the browser could not repair it
+   * (`hasLiveSession()` said no, AECI-2551). The header then shows "Sign in", so it
+   * never says signed in beside a message that says the session ended. Browser only:
+   * it is called after a failed request, never during SSR.
+   */
+  markSignedOut(): void {
+    this._signedIn.set(false);
+    this._email.set(null);
+    this._avatarUrl.set(null);
+    this._fullName.set(null);
+  }
+
   private async reconcile(): Promise<void> {
     if (!this.auth.isConfigured()) return; // unconfigured env → stay neutral
 

@@ -1,8 +1,8 @@
 /**
  * AECI-2479: every cacheable page's TTL ends at the next legal effective moment
  * (`capTtlAtLegalEffectiveMoment`, AECI-1689) and at the next legal notice boundary
- * (`capTtlAtLegalNoticeBoundary`, AECI-1592), `docs/CACHE_STRATEGY.md` §4. While the
- * first in-force versions are upcoming, a run inside the TTL before a moment sees a
+ * (`capTtlAtLegalNoticeBoundary`, AECI-1592), `docs/CACHE_STRATEGY.md` §4. While a
+ * version is upcoming or a notice band is open, a run inside the TTL before a boundary sees a
  * shorter `s-maxage` and `max-age`. This helper expects the route's TTL, or the capped
  * value when a moment or boundary falls inside it, so the suite does not fail on a date.
  */

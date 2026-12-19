@@ -27,6 +27,7 @@ import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
 import { isStackLimitAbort, stackGroupDuplicateSentinel } from '../lib/my-stack';
+import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import {
@@ -42,6 +43,7 @@ import {
   createRenameStackGroupHandler,
   createReorderStackGroupsHandler,
   createUpdateStackSettingsHandler,
+  STACK_UNFORWARDED_ACTIONS,
 } from './my-stack';
 
 vi.mock('../posthog', async (importOriginal) => ({
@@ -267,6 +269,78 @@ describe('GET /api/account/stack', () => {
     ]);
   });
 
+  it('shows a logo only where the public card would (AECI-2510)', async () => {
+    const CLAIMED = u(80);
+    const ENDED = u(81);
+    const P_REMOVED = u(4);
+    const P_CLAIMED_GONE = u(5);
+    await t.db.insert(products).values([
+      { id: P_REMOVED, slug: 'removed', name: 'Removed Logo', promotionStatus: 'promoted' },
+      {
+        id: P_CLAIMED_GONE,
+        slug: 'claimed-gone',
+        name: 'Zed Gone',
+        promotionStatus: 'promoted',
+        hiddenAt: '2026-12-01T00:00:00.000Z',
+        logoUrl: 'https://logo.example/gone.png',
+      },
+    ]);
+    // P1 is claimed. P2's claim ended, and the vendor's upload is still in the column
+    // because the removal job has not run yet.
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://logo.example/claimed.png' })
+      .where(eq(products.id, P1));
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://logo.example/upload.png', logoSource: 'vendor' })
+      .where(eq(products.id, P2));
+    await t.db.insert(vendors).values([
+      { id: CLAIMED, slug: 'claimed', companyName: 'Claimed', ownedAt: '2026-11-01T00:00:00.000Z' },
+      {
+        id: ENDED,
+        slug: 'ended',
+        companyName: 'Ended',
+        ownedAt: '2026-11-01T00:00:00.000Z',
+        claimEndedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ]);
+    await t.db.insert(productVendors).values([
+      { productId: P1, vendorId: CLAIMED, isPrimary: true },
+      { productId: P2, vendorId: ENDED, isPrimary: true },
+      // A claimed product whose logo was removed: the column is empty.
+      { productId: P_REMOVED, vendorId: CLAIMED, isPrimary: true },
+      // A claimed product that left the catalog: no link, so no logo either.
+      { productId: P_CLAIMED_GONE, vendorId: CLAIMED, isPrimary: true },
+    ]);
+    await addItem(P1);
+    await addItem(P2);
+    await addItem(P_REMOVED);
+    await t.db.insert(stackItems).values({ id: u(52), profileId: ME, productId: P_CLAIMED_GONE });
+
+    const stack = await stackOf(await call('GET', '/api/account/stack'));
+    expect(stack.items.map((i) => [i.product.name, i.product.logo_url])).toEqual([
+      ['AutoCAD', null],
+      ['bluebeam Revu', 'https://logo.example/claimed.png'],
+      ['Removed Logo', null],
+      ['Zed Gone', null],
+    ]);
+  });
+
+  it('hides the stored logo of a product no vendor ever claimed (AECI-2510)', async () => {
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://logo.example/sourced.png' })
+      .where(eq(products.id, P1));
+    await t.db.insert(vendors).values({ id: u(83), slug: 'seeded', companyName: 'Seeded' });
+    await t.db.insert(productVendors).values({ productId: P1, vendorId: u(83), isPrimary: true });
+    await addItem(P1);
+    const res = await call('GET', '/api/account/stack');
+    const text = await res.text();
+    expect(text).not.toContain('sourced.png');
+    expect((JSON.parse(text) as MyStackResponse).items[0]!.product.logo_url).toBeNull();
+  });
+
   it("never shows another account's list", async () => {
     const theirs = await addGroup('Theirs', OTHER);
     await addItem(P1, theirs, OTHER);
@@ -300,11 +374,51 @@ describe('items', () => {
     expect(await t.db.select().from(stackItems)).toEqual([]);
   });
 
-  it("refuses a group that is another account's", async () => {
+  it("answers 404 for a group that is another account's, or deleted (AECI-2551)", async () => {
     const theirs = await addGroup('Theirs', OTHER);
     const res = await addItem(P1, theirs);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: { code: string; field?: string } };
+    expect(body.error).toMatchObject({ code: 'NOT_FOUND', field: 'group_id' });
     expect(await t.db.select().from(stackItems).where(eq(stackItems.profileId, ME))).toEqual([]);
+
+    // A group another tab deleted gives the same answer as one never ours.
+    const mine = await addGroup('Mine');
+    expect((await call('DELETE', `/api/account/stack/groups/${mine}`)).status).toBe(200);
+    expect((await addItem(P1, mine)).status).toBe(404);
+  });
+
+  it('answers 404 NOT_FOUND for a move into a group another tab deleted (AECI-2551)', async () => {
+    const a = await addGroup('A');
+    const b = await addGroup('B');
+    const inA = (await stackOf(await addItem(P1, a))).items[0]!.id;
+    expect((await call('DELETE', `/api/account/stack/groups/${b}`)).status).toBe(200);
+    const auditBefore = (await t.db.select().from(auditLog)).length;
+    const res = await call('PATCH', `/api/account/stack/items/${inA}`, { group_id: b });
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: { code: string; field?: string } };
+    expect(body.error).toMatchObject({ code: 'NOT_FOUND', field: 'group_id' });
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    // Nothing moved, nothing audited.
+    expect((await t.db.select().from(stackItems)).map((i) => i.groupId)).toEqual([a]);
+    expect(await t.db.select().from(auditLog)).toHaveLength(auditBefore);
+  });
+
+  it('treats a product that is not promoted but still on its public page as listed (AECI-2551)', async () => {
+    // The public product page shows any row that is not hidden. Promote resets
+    // `promotion_status`, so the stack follows the page, not that column.
+    const RETRACTED = u(4);
+    await t.db
+      .insert(products)
+      .values({ id: RETRACTED, slug: 'odd', name: 'Odd Tool', promotionStatus: 'retracted' });
+    expect((await addItem(RETRACTED)).status).toBe(201);
+    const stack = await stackOf(await call('GET', '/api/account/stack'));
+    const item = stack.items.find((i) => i.product.id === RETRACTED)!;
+    expect(item.product).toMatchObject({ listed: true, slug: 'odd' });
+    // A hidden product is still "No longer listed".
+    await t.db.insert(stackItems).values({ id: u(52), profileId: ME, productId: HIDDEN });
+    const again = await stackOf(await call('GET', '/api/account/stack'));
+    expect(again.items.find((i) => i.product.id === HIDDEN)!.product.listed).toBe(false);
   });
 
   it('holds one product in several groups and once in no group', async () => {
@@ -381,6 +495,26 @@ describe('items', () => {
 });
 
 describe('groups', () => {
+  it('refuses a label with no visible character, on create and rename (AECI-2551)', async () => {
+    const a = await addGroup('A');
+    for (const label of ['\u200b', ' \u200b\u200d ', '\ufeff', '\u2060\u00ad', '\u3164']) {
+      const created = await call('POST', '/api/account/stack/groups', { label });
+      expect(created.status).toBe(400);
+      const body = (await created.json()) as { error: { code: string } };
+      expect(body.error.code).toBe('VALIDATION_FAILED');
+      expect((await call('PATCH', `/api/account/stack/groups/${a}`, { label })).status).toBe(400);
+    }
+    expect((await t.db.select().from(stackGroups)).map((g) => g.label)).toEqual(['A']);
+  });
+
+  it('stores a label in NFC, so the decomposed spelling is the same name (AECI-2551)', async () => {
+    const res = await call('POST', '/api/account/stack/groups', { label: 'Re\u0301sume\u0301' });
+    expect(res.status).toBe(201);
+    expect((await stackOf(res)).groups.map((g) => g.label)).toEqual(['R\u00e9sum\u00e9']);
+    const dup = await call('POST', '/api/account/stack/groups', { label: 'R\u00e9sum\u00e9' });
+    expect(dup.status).toBe(409);
+  });
+
   it('trims a label and refuses an empty, long or control-character one', async () => {
     const res = await call('POST', '/api/account/stack/groups', { label: '  Field tools  ' });
     expect(res.status).toBe(201);
@@ -591,9 +725,24 @@ describe('Download my stack (§4.7)', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toBe('text/csv; charset=utf-8');
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
-    const [header, row] = (await res.text()).split('\r\n');
+    // A UTF-8 byte-order mark first (AECI-2551), so Excel on Windows reads it as UTF-8.
+    // `Response.text()` strips a leading BOM, so read the bytes.
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+    expect(text.startsWith('\uFEFFproduct_name,')).toBe(true);
+    const [header, row] = text.slice(1).split('\r\n');
     expect(header).toBe('product_name,product_slug,listed,group,added_at');
     expect(row).toContain(`bluebeam Revu,bluebeam,true,"'=HYPERLINK(""x"")"`);
+  });
+
+  it('keeps a non-Latin name intact in the CSV (AECI-2551)', async () => {
+    const g = await addGroup('現場ツール');
+    await addItem(P1, g);
+    const res = await call('GET', '/api/account/stack/export?format=csv');
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await res.arrayBuffer());
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    expect(text).toContain('現場ツール');
   });
 
   it('refuses an unknown format', async () => {
@@ -681,6 +830,60 @@ describe('§16 A: no audit row holds a product id, a group id or a label', () =>
       expect(row.entityType).toBe('profile');
       expect(row.entityId).toBe(ME);
       expect(row.actorId).toBe(ME);
+    }
+  });
+});
+
+// AECI-2550 (`MY_STACK_SPEC.md` §4.4): an item write can come from the product hero, and
+// the same reader's page view of that product sits beside it in PostHog. So no item
+// write and no notice stamp is forwarded to PostHog Logs. The D1 row is still written
+// (the §16 A test above). Every forwarded record still holds no product, group or label.
+describe('AECI-2550: the PostHog Logs forward of a stack write', () => {
+  const forwarded = () =>
+    vi
+      .mocked(logBatchToPosthog)
+      .mock.calls.flatMap((call) => call[3] as { action?: string }[])
+      .map((event) => event as Record<string, unknown>);
+
+  beforeEach(() => vi.mocked(logBatchToPosthog).mockClear());
+
+  it('forwards no item write and no notice stamp, and the rest hold no contents', async () => {
+    const g = await addGroup(LABEL);
+    const g2 = await addGroup('Second label');
+    const added = await stackOf(await addItem(P1, g));
+    const itemId = added.items[0]!.id;
+    await call('PATCH', `/api/account/stack/items/${itemId}`, { group_id: g2 });
+    await call('PATCH', `/api/account/stack/groups/${g}`, { label: 'Renamed label' });
+    await call('PUT', '/api/account/stack/groups/order', { group_ids: [g2, g] });
+    await call('POST', '/api/account/stack/notice-seen');
+    await call('PATCH', '/api/account/stack/settings', { excluded_from_totals: true });
+    await addItem(P2, null);
+    await call('DELETE', `/api/account/stack/items/${itemId}`);
+    await call('DELETE', `/api/account/stack/groups/${g}`);
+    await call('DELETE', '/api/account/stack');
+
+    const actions = forwarded().map((event) => event['action']);
+    expect([...actions].sort()).toEqual(
+      [
+        'stack.deleted',
+        'stack.group_created',
+        'stack.group_created',
+        'stack.group_deleted',
+        'stack.group_renamed',
+        'stack.groups_reordered',
+        'stack.totals_switch_changed',
+      ].sort(),
+    );
+    for (const action of STACK_UNFORWARDED_ACTIONS) expect(actions).not.toContain(action);
+
+    const text = JSON.stringify(vi.mocked(logBatchToPosthog).mock.calls.map((c) => c[3]));
+    for (const secret of [P1, P2, g, g2, itemId, LABEL, 'Second label', 'Renamed label']) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The D1 audit row is still complete for the writes that are not forwarded.
+    const rows = await t.db.select().from(auditLog);
+    for (const action of STACK_UNFORWARDED_ACTIONS) {
+      expect(rows.map((r) => r.action)).toContain(action);
     }
   });
 });

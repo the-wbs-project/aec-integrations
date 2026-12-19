@@ -126,7 +126,7 @@ describe('ProductsIndex paginated canonical', () => {
   });
 
   it('canonicalises a facet-filtered listing to /products', async () => {
-    expect(await canonicalFor('/products?category_id=abc')).toMatch(/\/products$/);
+    expect(await canonicalFor('/products?category=abc')).toMatch(/\/products$/);
   });
 });
 

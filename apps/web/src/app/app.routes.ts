@@ -460,6 +460,13 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./admin/legal/legal-versions').then((m) => m.AdminLegalVersions),
       },
+      // AECI-2574 — the admin MCP server's sign-in consent (ADR 0064). The OAuth
+      // authorize step redirects here with the handle in the path. Lazy, no resolver: the parent's
+      // `adminSummaryResolver` is the gate, and the API checks `requireAdmin()` again.
+      {
+        path: 'oauth/consent/:handle',
+        loadComponent: () => import('./admin/oauth/oauth-consent').then((m) => m.AdminOAuthConsent),
+      },
       // AECI-1665 — the copyright notice log (`ADMIN_PANEL_SPEC.md` §5.23): every DMCA
       // notice and counter-notice, with the restore clock. Lazy, one flat child, no
       // resolver; the parent's `adminSummaryResolver` is the gate. `?account=` and

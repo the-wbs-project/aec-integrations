@@ -1406,8 +1406,12 @@ to fit it.
 | `BROWSER_EVIDENCE_COVERAGE_MIN_ROWS` | `20` | Below this many rows, "nothing to measure" and a pass |
 
 **Not applicable.** On a tier whose API var `BROWSER_EVIDENCE_ENABLED` is not `"true"`, the check
-reports *Skipped*. Production reads *Skipped* until Privacy Policy 1.1 is in force and capture is
-switched on (`docs/environments.md` "Browser report check per tier").
+reports *Skipped*. Every tier captures since AECI-1715, so *Skipped* on any tier now means its var
+was lost or changed (`docs/environments.md` "Browser report check per tier"). Production read
+*Skipped* until capture turned on there on 2026-12-17. The first 04:00 run after that
+deploy reads the deploy day itself. Rows from before the deploy are all NULL, so that reading can
+fire with nothing broken. Ignore it. The first full day is read at 04:00 UTC the second morning after
+the deploy.
 
 **What a firing means.** Pages loaded and Turnstile passed, but the report did not land on the row.
 Something on the report path is broken. Look at these first, in this order:
@@ -1552,7 +1556,9 @@ telling apart, and the screen distinguishes them on purpose:
    the only thing that can distinguish "the cron never fired" from "the cron fired and the
    bookkeeping write failed". That means the CI liveness sweep's last run (and the same
    series on the PostHog "Scheduled jobs and data cleanup" dashboard). If the heartbeat is present, look for `aeci.job_runs.write{outcome:failed}` and the
-   `source:job-runs` error log `aeci.job_runs.write_failed`.
+   `source:job-runs` error log `aeci.job_runs.write_failed`. The finish write retries once after
+   5 seconds (AECI-2582), so `write_failed` with `retried: true` means both attempts failed. A
+   `write_retried` warn means the retry landed and the row is complete.
 2. **In flight, and the stamp is older than the job's cadence?** (Quarter-hourly reconcile: >30 min.
    A daily job: >6h.) The run was interrupted. Confirm against the job's own `*.crashed` log and the
    Cloudflare invocation log. **Nothing self-heals a stale open row** — the next run simply writes a

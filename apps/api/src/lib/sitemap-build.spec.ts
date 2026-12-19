@@ -61,9 +61,9 @@ describe('buildCatalogSitemap', () => {
     expect(xml).not.toContain('urlset');
   });
 
-  it('emits one pair URL per unordered pair, context first, newest updated_at as lastmod', async () => {
+  it('emits both orientations per unordered pair, A to Z first, newest updated_at as lastmod', async () => {
     await t.db.insert(integrations).values([
-      // Both orientations of revit/procore: one URL, context = procore (BINARY min).
+      // Both stored directions of revit/procore: one pair, so two URLs (AECI-340).
       { id: 'i1', sourceProductId: 'p1', targetProductId: 'p2', updatedAt: OLD },
       { id: 'i2', sourceProductId: 'p2', targetProductId: 'p1', updatedAt: NEW },
     ]);
@@ -77,10 +77,15 @@ describe('buildCatalogSitemap', () => {
     const pairs = locsOf(xml).filter((l) => l.includes('/integrations/'));
     expect(pairs).toEqual([
       `${BASE}/products/bluebeam/integrations/revit`,
+      `${BASE}/products/revit/integrations/bluebeam`,
       `${BASE}/products/procore/integrations/revit`,
+      `${BASE}/products/revit/integrations/procore`,
     ]);
     expect(xml).toContain(
       `<loc>${BASE}/products/procore/integrations/revit</loc>\n    <lastmod>${NEW}</lastmod>`,
+    );
+    expect(xml).toContain(
+      `<loc>${BASE}/products/revit/integrations/procore</loc>\n    <lastmod>${NEW}</lastmod>`,
     );
     expect(xml).toContain(
       `<loc>${BASE}/products/procore/integrations/revit</loc>\n    <lastmod>${NEW}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.6</priority>`,

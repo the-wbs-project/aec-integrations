@@ -65,6 +65,18 @@ describe('ProductCard', () => {
     expect(link?.textContent).toContain('Procore Technologies');
   });
 
+  it('lets the stacked vendor link truncate inside a phone-width name cell (AECI-2517)', () => {
+    const fixture = setupFixture(baseProduct);
+    const links = (fixture.nativeElement as HTMLElement).querySelectorAll(
+      'a[href="/vendors/procore"]',
+    );
+    // The stacked one (md:hidden) is the one that must not outgrow its cell.
+    const stacked = Array.from(links).find((a) => a.className.includes('md:hidden'))!;
+    expect(stacked.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['truncate', 'max-w-full']),
+    );
+  });
+
   it('renders four cells and no category link', () => {
     const fixture = setupFixture();
     const el = fixture.nativeElement as HTMLElement;

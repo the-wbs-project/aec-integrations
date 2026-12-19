@@ -2,6 +2,10 @@
  * "Pending brand-asset removals" (AECI-1618). What has to hold: every date comes from the
  * API; a hold and a lift each need a reason; a stale list says so; the empty and failed
  * reads read like the rest of the console.
+ *
+ * AECI-2549: Hold and Lift hold open in the console's form dialog, never under the row.
+ * The overlay renders into the CDK container on `document.body`. It opens on its title,
+ * cannot be dismissed while a write is in flight, and announces only once closed.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -52,9 +56,56 @@ function row(over: Partial<BrandAssetRemoval> = {}): BrandAssetRemoval {
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve));
 }
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+
+/** The dialog renders into the CDK overlay on `document.body`. */
+function dialog(): HTMLElement | null {
+  return document.querySelector('[data-testid="brand-asset-hold-dialog"]');
+}
+
+function form(): HTMLFormElement | null {
+  return document.querySelector<HTMLFormElement>('[data-testid="brand-asset-hold-form"]');
+}
+
+function typeReason(value: string): void {
+  const box = form()!.querySelector('textarea')!;
+  box.value = value;
+  box.dispatchEvent(new Event('input'));
+}
+
+type Fixture = { detectChanges(): void; whenStable(): Promise<unknown> };
+
+async function render(fixture: Fixture): Promise<void> {
+  fixture.detectChanges();
+  await settle();
+  await fixture.whenStable();
+  fixture.detectChanges();
+}
+
+async function submit(fixture: Fixture): Promise<void> {
+  form()!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await render(fixture);
+}
+
+async function closed(fixture: Fixture): Promise<void> {
+  await closeDelay();
+  await render(fixture);
+  await render(fixture);
+}
+
+const escape = (target: EventTarget) =>
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+  );
+
+function cleanUp(): void {
+  TestBed.resetTestingModule();
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+}
 
 describe('BrandAssetRemovals', () => {
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(cleanUp);
 
   async function mount(rows: BrandAssetRemoval[] | Error) {
     const api = {
@@ -75,26 +126,19 @@ describe('BrandAssetRemovals', () => {
     const fixture = TestBed.createComponent(BrandAssetRemovals);
     const announced: string[] = [];
     fixture.componentInstance.announce.subscribe((m) => announced.push(m));
+    document.body.appendChild(fixture.nativeElement);
     fixture.detectChanges();
     await settle();
     await fixture.whenStable();
     return { fixture, api, announced, el: fixture.nativeElement as HTMLElement };
   }
 
-  async function submitForm(fixture: { whenStable(): Promise<unknown> }, el: HTMLElement) {
-    el.querySelector<HTMLFormElement>('[data-testid="brand-asset-hold-form"]')!.dispatchEvent(
-      new Event('submit', { cancelable: true }),
-    );
-    await settle();
-    await fixture.whenStable();
-  }
-
-  function type(el: HTMLElement, value: string): void {
-    const box = el.querySelector<HTMLTextAreaElement>(
-      '[data-testid="brand-asset-hold-form"] textarea',
-    )!;
-    box.value = value;
-    box.dispatchEvent(new Event('input'));
+  async function openFirst(fixture: Fixture, el: HTMLElement): Promise<HTMLButtonElement> {
+    const opener = el.querySelector<HTMLButtonElement>(`#brand-asset-trigger-${VENDOR}`)!;
+    opener.focus();
+    opener.click();
+    await render(fixture);
+    return opener;
   }
 
   it('lists claim end, cause, rows, next run and the limit from the API', async () => {
@@ -114,45 +158,60 @@ describe('BrandAssetRemovals', () => {
   it('shows an empty line, and a failed read with a retry', async () => {
     const empty = await mount([]);
     expect(empty.el.textContent).toContain('No removals are pending.');
-    TestBed.resetTestingModule();
+    cleanUp();
     const failed = await mount(new Error('boom'));
     expect(failed.el.querySelector('[role="alert"]')?.textContent).toContain(
       "We couldn't load the pending removals.",
     );
   });
 
-  it('refuses a hold with no reason and sends nothing', async () => {
-    const { fixture, el, api } = await mount([row()]);
-    el.querySelector<HTMLButtonElement>('tbody td:last-child button')!.click();
-    await fixture.whenStable();
-    await submitForm(fixture, el);
-    expect(api.holdBrandAssets).not.toHaveBeenCalled();
-    expect(el.textContent).toContain('Write a reason first.');
+  it('Hold opens a dialog on its title naming the company, with no form under the row (AECI-2549)', async () => {
+    const { fixture, el } = await mount([row()]);
+    const opener = el.querySelector<HTMLButtonElement>(`#brand-asset-trigger-${VENDOR}`)!;
+    expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(opener.hasAttribute('aria-expanded')).toBe(false);
+    await openFirst(fixture, el);
+    const d = dialog()!;
+    expect(d.querySelector('h2')!.textContent!.trim()).toBe('Hold the removal');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.textContent).toContain('Agave');
+    expect(form()).not.toBeNull();
+    expect(el.querySelector('form')).toBeNull();
   });
 
-  it('holds with a reason, announces, and reloads the list', async () => {
+  it('refuses a hold with no reason and sends nothing', async () => {
+    const { fixture, el, api } = await mount([row()]);
+    await openFirst(fixture, el);
+    await submit(fixture);
+    expect(api.holdBrandAssets).not.toHaveBeenCalled();
+    expect(dialog()!.textContent).toContain('Write a reason first.');
+  });
+
+  it('holds with a reason, closes, then announces and reloads the list', async () => {
     const { fixture, el, api, announced } = await mount([row()]);
-    el.querySelector<HTMLButtonElement>('tbody td:last-child button')!.click();
-    await fixture.whenStable();
-    type(el, 'Counsel asked us to wait.');
-    await submitForm(fixture, el);
+    await openFirst(fixture, el);
+    typeReason('Counsel asked us to wait.');
+    await submit(fixture);
     expect(api.holdBrandAssets).toHaveBeenCalledWith(VENDOR, 'Counsel asked us to wait.', '');
+    // The page's region speaks once the dialog has closed, not before.
+    expect(announced).toEqual([]);
+    await closed(fixture);
+    expect(dialog()).toBeNull();
     expect(api.listBrandAssetRemovals).toHaveBeenCalledTimes(2);
     expect(announced).toEqual(['Removal held.']);
-    expect(el.querySelector('[data-testid="brand-asset-hold-form"]')).toBeNull();
   });
 
   it('a held row offers a lift, which also takes a reason', async () => {
     const { fixture, el, api } = await mount([row({ hold_at: '2026-11-01T12:00:00.000Z' })]);
     expect(el.querySelector('tbody')!.textContent).toContain('Held since Nov 1, 2026');
-    el.querySelector<HTMLButtonElement>('tbody td:last-child button')!.click();
-    await fixture.whenStable();
-    type(el, 'Counsel cleared it.');
-    await submitForm(fixture, el);
+    await openFirst(fixture, el);
+    expect(dialog()!.querySelector('h2')!.textContent!.trim()).toBe('Lift the hold');
+    typeReason('Counsel cleared it.');
+    await submit(fixture);
     expect(api.liftBrandAssetHold).toHaveBeenCalledWith(VENDOR, 'Counsel cleared it.', '');
   });
 
-  it('a 409 keeps the form open with its reason', async () => {
+  it('a 409 keeps the dialog open with its reason', async () => {
     const { fixture, el, api } = await mount([row()]);
     api.holdBrandAssets.mockRejectedValueOnce(
       new HttpErrorResponse({
@@ -160,21 +219,18 @@ describe('BrandAssetRemovals', () => {
         error: { error: { code: 'BRAND_ASSETS_NOT_PENDING' } },
       }),
     );
-    el.querySelector<HTMLButtonElement>('tbody td:last-child button')!.click();
-    await fixture.whenStable();
-    type(el, 'Counsel asked us to wait.');
-    await submitForm(fixture, el);
-    expect(
-      el.querySelector('[data-testid="brand-asset-hold-form"] [role="alert"]')?.textContent,
-    ).toContain('no removal pending');
+    await openFirst(fixture, el);
+    typeReason('Counsel asked us to wait.');
+    await submit(fixture);
+    await closeDelay();
+    expect(dialog()).not.toBeNull();
+    expect(form()!.querySelector('[role="alert"]')?.textContent).toContain('no removal pending');
+    expect(form()!.querySelector('textarea')!.value).toBe('Counsel asked us to wait.');
   });
 });
 
-describe('BrandAssetRemovals focus (AECI-2112)', () => {
-  afterEach(() => TestBed.resetTestingModule());
-
-  const escape = (target: EventTarget) =>
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+describe('BrandAssetRemovals focus (AECI-2112, AECI-2549)', () => {
+  afterEach(cleanUp);
 
   async function mountWith(api: Record<string, ReturnType<typeof vi.fn>>) {
     TestBed.configureTestingModule({
@@ -185,63 +241,75 @@ describe('BrandAssetRemovals focus (AECI-2112)', () => {
       ],
     });
     const fixture = TestBed.createComponent(BrandAssetRemovals);
+    document.body.appendChild(fixture.nativeElement);
     fixture.detectChanges();
     await settle();
     await fixture.whenStable();
     return { fixture, el: fixture.nativeElement as HTMLElement };
   }
 
-  async function render(fixture: { detectChanges(): void; whenStable(): Promise<unknown> }) {
-    fixture.detectChanges();
-    await settle();
-    await fixture.whenStable();
-    fixture.detectChanges();
+  async function open(fixture: Fixture, el: HTMLElement): Promise<void> {
+    const opener = el.querySelector<HTMLButtonElement>(`#brand-asset-trigger-${VENDOR}`)!;
+    opener.focus();
+    opener.click();
+    await render(fixture);
   }
 
-  function form(el: HTMLElement): HTMLFormElement | null {
-    return el.querySelector<HTMLFormElement>('[data-testid="brand-asset-hold-form"]');
-  }
-
-  function typeReason(el: HTMLElement, value: string): void {
-    const box = form(el)!.querySelector('textarea')!;
-    box.value = value;
-    box.dispatchEvent(new Event('input'));
-  }
-
-  it('Escape closes the hold form and returns focus to Hold', async () => {
+  it('Escape closes the dialog and returns focus to Hold', async () => {
     const { fixture, el } = await mountWith({
       listBrandAssetRemovals: vi.fn(async () => ({ data: [row()] })),
       holdBrandAssets: vi.fn(),
       liftBrandAssetHold: vi.fn(),
     });
-    el.querySelector<HTMLButtonElement>(`#brand-asset-trigger-${VENDOR}`)!.click();
-    await render(fixture);
-    escape(form(el)!.querySelector('textarea')!);
-    await render(fixture);
-    expect(form(el)).toBeNull();
+    await open(fixture, el);
+    escape(form()!.querySelector('textarea')!);
+    await closed(fixture);
+    expect(dialog()).toBeNull();
     expect(document.activeElement?.id).toBe(`brand-asset-trigger-${VENDOR}`);
   });
 
-  it('Escape does nothing while the hold is in flight', async () => {
+  it('cannot be dismissed while the hold is in flight', async () => {
     let resolve!: (v: unknown) => void;
     const { fixture, el } = await mountWith({
       listBrandAssetRemovals: vi.fn(async () => ({ data: [row()] })),
       holdBrandAssets: vi.fn(() => new Promise((r) => (resolve = r))),
       liftBrandAssetHold: vi.fn(),
     });
-    el.querySelector<HTMLButtonElement>(`#brand-asset-trigger-${VENDOR}`)!.click();
-    await render(fixture);
-    typeReason(el, 'Counsel asked us to wait.');
-    form(el)!.dispatchEvent(new Event('submit', { cancelable: true }));
-    await render(fixture);
-    escape(form(el)!.querySelector('textarea')!);
-    await render(fixture);
-    expect(form(el)).not.toBeNull();
+    await open(fixture, el);
+    typeReason('Counsel asked us to wait.');
+    await submit(fixture);
+    expect(dialog()!.getAttribute('aria-busy')).toBe('true');
+    escape(form()!.querySelector('textarea')!);
+    await closed(fixture);
+    expect(dialog()).not.toBeNull();
     resolve({ vendor_id: VENDOR, hold_at: '2026-11-02T00:00:00Z' });
     await render(fixture);
+    await closed(fixture);
+    expect(dialog()).toBeNull();
   });
 
-  it('a refused hold moves focus to its message', async () => {
+  it('after a hold, focus returns to the row button, now Lift hold', async () => {
+    let held = false;
+    const { fixture, el } = await mountWith({
+      listBrandAssetRemovals: vi.fn(async () => ({
+        data: [row(held ? { hold_at: '2026-11-02T00:00:00.000Z' } : {})],
+      })),
+      holdBrandAssets: vi.fn(async () => {
+        held = true;
+        return { vendor_id: VENDOR, hold_at: '2026-11-02T00:00:00Z' };
+      }),
+      liftBrandAssetHold: vi.fn(),
+    });
+    await open(fixture, el);
+    typeReason('Counsel asked us to wait.');
+    await submit(fixture);
+    await closed(fixture);
+    const trigger = el.querySelector<HTMLButtonElement>(`#brand-asset-trigger-${VENDOR}`)!;
+    expect(trigger.textContent!.trim()).toBe('Lift hold');
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('a refused hold keeps the dialog open and moves focus to its message', async () => {
     const { fixture, el } = await mountWith({
       listBrandAssetRemovals: vi.fn(async () => ({ data: [row()] })),
       holdBrandAssets: vi.fn(async () => {
@@ -249,11 +317,11 @@ describe('BrandAssetRemovals focus (AECI-2112)', () => {
       }),
       liftBrandAssetHold: vi.fn(),
     });
-    el.querySelector<HTMLButtonElement>(`#brand-asset-trigger-${VENDOR}`)!.click();
+    await open(fixture, el);
+    typeReason('Counsel asked us to wait.');
+    await submit(fixture);
     await render(fixture);
-    typeReason(el, 'Counsel asked us to wait.');
-    form(el)!.dispatchEvent(new Event('submit', { cancelable: true }));
-    await render(fixture);
+    expect(dialog()).not.toBeNull();
     expect(document.activeElement?.id).toBe(`brand-asset-failed-${VENDOR}`);
   });
 });

@@ -28,6 +28,9 @@
   <p class="mt-8 text-sm text-(--text-secondary)" aria-hidden="true" i18n="@@myStack.loading">
     Loading your stack…
   </p>
+  } @else if (store.availability() === 'failed' && store.sessionEnded()) {
+  <!-- The read found the session over (AECI-2551): sign in, not "Try again". -->
+  <aec-stack-session-ended class="mt-8" />
   } @else if (store.availability() === 'failed') {
   <div class="mt-8 space-y-3">
     <p class="text-sm font-semibold text-(--text-primary)" role="alert" i18n="@@myStack.loadFailed">
@@ -37,7 +40,11 @@
       Try again
     </button>
   </div>
-  } @else {
+  } @else { @if (store.sessionEnded()) {
+  <!-- A write found the session over (AECI-2551). One step for the whole page, above
+       the add box, in place of each control's "Try again". -->
+  <aec-stack-session-ended class="mt-8" />
+  }
   <!-- ── Add a product ───────────────────────────────────────────────────── -->
   <div aecCard phoneFlush class="mt-8 p-6 md:p-8" data-testid="stack-add">
     <h2 i18n="@@myStack.add.heading">Add a product</h2>
@@ -81,8 +88,16 @@
       />
       }
     </div>
-    <p id="stack-add-hint" class="mt-2 text-t-13 text-(--text-secondary)">
-      @if (groupCount() > 0) {
+    <p
+      id="stack-add-hint"
+      class="mt-2 text-t-13"
+      [class]="full() ? 'text-(--text-primary)' : 'text-(--text-secondary)'"
+      data-testid="stack-add-hint"
+    >
+      @if (full()) {
+      <!-- At 200 products the box is disabled. This says why, and it is the box's
+           description (AECI-2551). "Keep typing" would be wrong here. -->
+      {{ fullText }} } @else if (groupCount() > 0) {
       <ng-container i18n="@@myStack.add.hintGroups"
         >Choosing a product adds it to the group shown. Keep typing to add the next one. Your stack
         holds up to {{ maxItems }} products.</ng-container
@@ -156,6 +171,8 @@
               {{ itemCount() }} of {{ maxItems }} products
             </p>
           </div>
+          <!-- At 20 groups the button stays focusable and says why (AECI-2551):
+               \`aria-disabled\`, with the sentence below as its description. -->
           <button
             aecButton
             variant="secondary"
@@ -163,7 +180,8 @@
             type="button"
             id="stack-new-group-button"
             [attr.aria-expanded]="newGroupOpen()"
-            [disabled]="groupsFull()"
+            [attr.aria-disabled]="groupsFull() && !newGroupOpen() ? 'true' : null"
+            [attr.aria-describedby]="groupsFull() ? 'stack-groups-full' : null"
             (click)="toggleNewGroup()"
             data-testid="stack-new-group"
           >
@@ -171,8 +189,15 @@
             <span i18n="@@myStack.group.new">New group</span>
           </button>
         </div>
-
-        @if (matches.total(); as total) {
+        @if (groupsFull()) {
+        <p
+          id="stack-groups-full"
+          class="mt-2 text-t-13 text-(--text-primary)"
+          data-testid="stack-groups-full"
+        >
+          {{ groupsFullText }}
+        </p>
+        } @if (matches.total(); as total) {
         <p
           class="mt-3 text-t-14 leading-relaxed text-(--text-secondary)"
           data-testid="stack-payoff-total"
@@ -363,7 +388,7 @@
           Only you see your stack.
         </p>
         <div class="mt-4 border-t border-(--border-default) pt-4">
-          <aec-stack-totals-control />
+          <aec-stack-totals-control [showSessionStep]="false" />
         </div>
         <p class="mt-2">
           <a
@@ -396,34 +421,50 @@
           Once your list has a product, you can download it here.
         </p>
         }
+        <!-- Fetched in script, not plain links (AECI-2551): a session that ended shows
+             "Sign in again" at the top of the page, and any other failure a line here,
+             instead of a file that holds an error. -->
         <div class="mt-4 flex flex-wrap gap-3">
-          <a
+          <button
             aecButton
             variant="secondary"
             compact
-            [attr.role]="itemCount() > 0 ? null : 'link'"
-            [attr.href]="itemCount() > 0 ? csvUrl : null"
-            [attr.download]="itemCount() > 0 ? '' : null"
-            [attr.aria-disabled]="itemCount() > 0 ? null : 'true'"
+            type="button"
+            [attr.aria-disabled]="itemCount() > 0 && downloading() === null ? null : 'true'"
+            [attr.aria-busy]="downloading() === 'csv' ? 'true' : null"
+            [attr.aria-describedby]="downloadError() ? 'stack-download-error' : null"
             (click)="onDownload('csv')"
             data-testid="stack-download-csv"
             i18n="@@myStack.download.csv"
-            >Download CSV</a
           >
-          <a
+            Download CSV
+          </button>
+          <button
             aecButton
             variant="secondary"
             compact
-            [attr.role]="itemCount() > 0 ? null : 'link'"
-            [attr.href]="itemCount() > 0 ? jsonUrl : null"
-            [attr.download]="itemCount() > 0 ? '' : null"
-            [attr.aria-disabled]="itemCount() > 0 ? null : 'true'"
+            type="button"
+            [attr.aria-disabled]="itemCount() > 0 && downloading() === null ? null : 'true'"
+            [attr.aria-busy]="downloading() === 'json' ? 'true' : null"
+            [attr.aria-describedby]="downloadError() ? 'stack-download-error' : null"
             (click)="onDownload('json')"
             data-testid="stack-download-json"
             i18n="@@myStack.download.json"
-            >Download JSON</a
           >
+            Download JSON
+          </button>
         </div>
+        @if (downloadError()) {
+        <p
+          id="stack-download-error"
+          [class]="errorClass"
+          class="mt-3"
+          role="alert"
+          data-testid="stack-download-error"
+        >
+          {{ downloadError() }}
+        </p>
+        }
       </div>
     </div>
   </div>
@@ -470,13 +511,15 @@
           This deletes all {{ itemCount() }} products and {{ groupCount() }} groups on your list.
           Your account stays. This can't be undone.
         </p>
-        @if (deleteFailed()) {
+        @if (deleteFailure() === 'session') {
+        <aec-stack-session-ended class="mt-4" />
+        } @else if (deleteFailure(); as kind) {
         <p
           class="mt-4 text-sm font-semibold text-(--text-primary)"
           role="alert"
-          i18n="@@myStack.delete.failed"
+          data-testid="stack-delete-error"
         >
-          Something went wrong. Please try again.
+          {{ dialogFailureText(kind) }}
         </p>
         }
         <div class="mt-6 flex flex-wrap justify-end gap-3">
@@ -539,13 +582,15 @@
           >
           }
         </p>
-        @if (groupDeleteFailed()) {
+        @if (groupDeleteFailure() === 'session') {
+        <aec-stack-session-ended class="mt-4" />
+        } @else if (groupDeleteFailure(); as kind) {
         <p
           class="mt-4 text-sm font-semibold text-(--text-primary)"
           role="alert"
-          i18n="@@myStack.groupDelete.failed"
+          data-testid="stack-group-delete-error"
         >
-          Something went wrong. Please try again.
+          {{ dialogFailureText(kind) }}
         </p>
         }
         <div class="mt-6 flex flex-wrap justify-end gap-3">

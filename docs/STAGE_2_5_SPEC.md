@@ -94,7 +94,9 @@ The surfaces that describe AECi to a careful reader, a search quality rater, or 
 |---|---|---|
 | **AECI-804** | `/methodology` — the editorial methodology page. **Shipped.** See the contract below. | Medium |
 | **AECI-784** | The site-wide `@id`-linked JSON-LD entity graph. Owns every structured-data decision; `/methodology` deliberately emits none. Blocked by **AECI-805** (social profiles), or `sameAs` ships empty. | High |
-| **AECI-785 / AECI-787** | `llms.txt` and an RSS/Atom feed. Both new SSR routes, both needing a cache-tag decision. 785 is downgraded to Low on the epic (no provider commits to reading it); ship a static route or decline it, but do not build a generator. | Low |
+| **AECI-785** | `llms.txt`. **Built with AECI-1433 (ruled 2026-12-16).** Still a static route with no generator: §7.3. | Low |
+| **AECI-1433** | A Markdown copy of every public page, at `/x.md` and by `Accept: text/markdown`. Contract: §7.3. | Medium |
+| **AECI-787** | An RSS/Atom feed. A new SSR route needing a cache-tag decision. | Low |
 | **AECI-802** | Entity titles and meta descriptions carrying search intent. **Shipped 2026-09-09**, after AECI-799 landed the dated Search Console baseline the epic's measurement-before-change rule required. Contract: `STAGE_1_PHASE_2_SPEC.md` §9.1 (title templates + the four-rung description ladder). Its trust line is constrained by §7.1 below: the snippet must not claim verification while no vendor holds a seat, and it becomes revisable on the day the first one does. | High |
 | **AECI-803** | Paginated listings self-canonicalise instead of every page claiming to be page 1. Five routes, `page` the only allowlisted canonical param. Contract: `STAGE_1_PHASE_2_SPEC.md` §9.1a. Not blocked by AECI-799 — it fixes a documented anti-pattern rather than tuning copy, so the measurement-before-change rule does not bite. | Low |
 
@@ -126,6 +128,40 @@ Three planned surfaces overlap, and without a rule they duplicate:
 - **`/methodology` is the single-page, citable editorial statement.** Top-level URL, indexable, in the sitemap. It answers "how does this directory work and why should I trust it" in one read. It is the canonical short answer.
 - **The ranking-method page (§2 step 3)** carries the plain-language ranking parameters and their relative importance. It lives at `/docs/trust/how-ranking-works` (AECI-1249), so it is one of the `/docs/trust/*` pages below. `/methodology` states only the rule and links down here (AECI-1252).
 - **AECI-634's `/docs/trust/*`** (`STAGE_2_PRODUCT_DOCS_SPEC.md` §5: `how-ranking-works`, `agreement-states`; `the-account-label` was deleted by AECI-1264) carries task-level depth for vendors and readers. It links up to `/methodology` and does not absorb it. `/methodology` links down to the matching page wherever it states the rule, one short pointer each with no restated content (AECI-1252: classification, agreement states, ranking; the account-label pointer went with the label, AECI-1264). Rule of thumb: `/methodology` is what we assert, `/docs/trust/*` is how to act on it.
+
+### 7.3 Markdown copies and `llms.txt` (AECI-1433, AECI-785)
+
+Chris ruled on 2026-12-16: build both URL forms for the Markdown copies, and ship `llms.txt` in the same change. ADR 0063 records the mechanism.
+
+**Which pages have a copy.** Every indexable public page type: home, `/about`, `/methodology`, `/accessibility`, `/vendor-program`, `/legal/*`, `/docs` and `/docs/**`, `/products`, product, pair and vendor pages, and the four taxonomy indexes and term pages. The one rule is `apps/web/src/app/core/markdown-twin.ts`. A `.md` path for any other page falls through to the ordinary 404.
+
+**Two ways in, one copy.**
+
+- `/x.md` is the copy of `/x`. The home page's copy is `/index.md`. The query string carries over, so `/products.md?page=2` is the copy of `/products?page=2`.
+- `/x` requested with an `Accept` header that ranks `text/markdown` above `text/html` gets the same copy. A wildcard never selects it, so browsers are unaffected.
+
+**Made from the HTML, never from the API JSON.** The SSR gateway (`cacheGateway`) fetches the HTML page from the cached `Renderer` under the HTML page's own cache key, then converts its `<main>` (`apps/web/src/server/html-to-markdown.ts`). So:
+
+- The copy matches the page on the same deploy, and it can never show something the page hides. Every plan gate, publication floor and caption has already been applied.
+- There is no Markdown cache entry and no Markdown `Cache-Tag`. Purging the HTML page purges its copy.
+- A 404 stays a 404 (plain text). A redirect points at the target's copy. A 5xx is `private, no-store`.
+- Interactive chrome is left out: buttons, forms, filters, sort controls, in-page jump links, the integrations wheel, the mailing-list band. A template marks anything else with `data-md-skip`. Of a responsive pair (`hidden lg:block` / `block lg:hidden`) the copy keeps the wide-screen half.
+
+**Headers on a copy.** `Content-Type: text/markdown; charset=utf-8`. `Link: <HTML canonical>; rel="canonical"`, so a search engine does not index the copy as a duplicate. The HTML page's `X-Robots-Tag`, or `noindex` when the page's robots meta says so. The suffix form takes the HTML page's `Cache-Control`. The `Accept` form shares its URL with the HTML page, and AGENTS.md allows only `Vary: Accept-Language`, so it is `private, max-age=0` with a `Content-Location` naming the `.md` URL.
+
+**Advertised** by `<link rel="alternate" type="text/markdown">` in the head (`MetaService`) and a matching `Link` header on the 200 HTML response. Copies are not in `sitemap.xml`.
+
+**Not a page view.** The gateway writes no `page_views` arrival for a copy. It counts `aeci.markdown.served` instead (`docs/OBSERVABILITY.md`).
+
+**The copy has front matter, not a date of its own.** It opens with the page's title, canonical URL and description. Dates are the ones the page itself shows ("Last checked", "updated"), which the conversion carries over.
+
+**`GET /llms.txt`.** A static file, build-inlined from `apps/web/src/content/llms.md`, links made absolute on the request origin (`apps/web/src/server/llms.ts`). It says what AECi is, states the trust position in `/methodology`'s own sentences, explains the copies, and links the pages that explain the catalog and the four taxonomy indexes, all in their `.md` form. `text/plain`, the `robots.txt` TTL, no `Cache-Tag`: it changes only on deploy. Served in every tier; off production the egress stamp adds `noindex`. `robots.txt` names it in a comment line, because no crawler directive exists for it. The §7 row's rule still holds: no catalog generator. Decided and recorded here, per AECI-785's acceptance criteria:
+
+- **No `llms-full.txt`.** A flattened corpus is the bulk copy the Terms of Service ask readers not to make, and no provider commits to reading one.
+- **No AI-usage policy block.** It has no enforcement weight, and it would be a second statement beside the Terms' acceptable-use section.
+- **No "vendor-verified" claim**, the same rule as §7.1 point 6. `server-markdown-copy.spec.ts` asserts it.
+
+**Owed edit.** `llms.md` repeats `/methodology` sentences. When the methodology page changes a sentence it repeats, change both.
 
 ## 8. Exit criteria
 

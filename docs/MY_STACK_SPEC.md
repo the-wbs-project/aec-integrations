@@ -35,8 +35,9 @@ in or out:
   Worker writes `window.__AECI_MY_STACK__` into the page only when the switch is on. The browser
   still treats an API `404` as off, for the moment a deploy leaves the two Workers apart.
 
-It is `"true"` on local dev and staging and `"false"` on demo and production until the step A text is
-live on that tier (`docs/environments.md` "My stack per tier"). Turning it on changes both
+It is `"true"` on local dev, staging and demo, and `"false"` on production until the step A text is
+live there and Chris has tested the feature. Demo went on 2026-12-16 by Chris's ruling (AECI-2464),
+the day its step A text took effect (`docs/environments.md` "My stack per tier"). Turning it on changes both
 `wrangler.jsonc` files in one PR. `apps/web/src/my-stack-enabled.spec.ts` fails when they differ.
 Steps C and D add their own gates when they are built.
 
@@ -72,7 +73,7 @@ migration that recreates a table here.
 
 | Table | Step | Columns |
 |---|---|---|
-| `stack_groups` | A | `id`, `profile_id`, `label` (text, 1 to 40 characters, trimmed), `position`, `created_at`, `updated_at` |
+| `stack_groups` | A | `id`, `profile_id`, `label` (text, trimmed, then NFC, 1 to 40 characters counted in code points, at least one visible character, AECI-2551), `position`, `created_at`, `updated_at` |
 | `stack_items` | A | `id`, `profile_id`, `product_id`, `group_id` (null means "no group"), `added_at`. Unique on (`profile_id`, `product_id`, `group_id`). A plain index on (`profile_id`, `group_id`) serves every read by account (AECI-2468) |
 | `profiles.stack_excluded_from_totals` | A | Integer boolean, default `0`. `1` leaves the list out of every vendor total (§10) |
 | `profiles.stack_notice_seen_at` | A | When the first-save notice was shown (§6). Null until then |
@@ -84,6 +85,11 @@ A product the reader saved can later leave the catalog, in one of two ways (corr
 - **Hidden.** AECi hides the product and the product row stays. The item row stays too. The list shows it
   as "No longer listed", and it counts toward no match and no total (`stackListedOn`). It reads as listed
   again if the product is unhidden.
+
+"Listed" is the public product page's own rule: `hidden_at IS NULL` (`visibleProductOn`, ADR 0052). It
+does not read `promotion_status` (AECI-2551). No public read does, because promote resets that column. A
+D1 row whose status is not `promoted` still has a public page, so the stack lists it too, and the page's
+"In my stack" and the list never disagree.
 - **Retracted.** A retraction deletes the product row (`apps/api/src/lib/retract-product.ts`). The item
   rows cascade away with it, through `stack_items.product_id`. The reader's list simply no longer holds
   the product. Nothing shows as "No longer listed", and nothing records that the item was there.
@@ -92,7 +98,8 @@ Only a hidden product ever shows as "No longer listed". The retraction plan neve
 item rows it removes, because no ops path may read list rows (§4 rule 2).
 
 Caps: 200 items and 20 groups per account. They stop abuse and bound the match query. A write over a cap
-returns `422 STACK_LIMIT`.
+returns `422 STACK_LIMIT`. The page takes both numbers from `STACK_MAX_ITEMS` and `STACK_MAX_GROUPS` in
+`@aeci/shared`.
 
 ## 4. Access controls (Q59, plan finding 5.9)
 
@@ -118,6 +125,15 @@ These rules are the "real access controls".
    keeps the AECI-1869 gap out of the stack (plan finding 5.7).
 4. **Analytics gets counts only.** PostHog events may carry item and group counts and outcomes. They never
    carry a product id from a list, a group label, or the match set. `docs/ANALYTICS.md` §2.
+   **Nor the page they were sent from (AECI-2550).** posthog-js adds the page address to every event, so a
+   save on `/products/<slug>` named the product. A My stack event is therefore sent only from a page that
+   shows no single product (`/account/stack`, `/account`, `/products`, a taxonomy browse page), with its
+   address reduced to a route template. A save, removal, move or undo in the product hero sends no event.
+   No heatmap point, dead click, rage click or autocapture event from a product page or `/account/stack` is sent (other pages keep heatmaps), every stack control and the stack page carry `ph-no-capture`,
+   and a web-vitals target inside one is dropped. On the server, item writes and the notice stamp are not
+   forwarded to PostHog Logs. Their D1 audit rows are unchanged. A product page view by a signed-in reader
+   still reaches PostHog, as browsing. `docs/ANALYTICS.md` §4 "My stack events and the page address" is the
+   mechanism, and names the navigation sequences left open for a ruling.
 5. **Nothing public reads it.** The stack never reaches Algolia, the sitemap, an SSR render or a cached
    response. Browse pages fetch it after hydration and render visitor-state-neutral HTML
    (`docs/CACHE_STRATEGY.md` §6.1). Every stack response is `Cache-Control: private, no-store`.
@@ -154,9 +170,10 @@ Rate limits follow `docs/waf-rate-limits.md` §6: writes only, after the guard. 
   location or a deal. Use neutral examples such as "Preconstruction" or "Field tools".
 - A label never leaves the account. It appears in no total, report, email, notification, analytics event,
   audit row or log line. "Download my stack" is the one place it leaves the page, to its own owner.
-- The filter and the match count can apply to the whole stack or to one group. The group is chosen by its
-  id, never by its label. The filter's API call may carry the group id (`group_id`, §13). A label never
-  goes in a URL, an API call or a response other than the owner's own read and download.
+- The filter and the match count can apply to the whole stack, to one group or to several (AECI-2564).
+  A group is chosen by its id, never by its label. The filter's API call may carry the group ids
+  (`group_ids`, §13). A label never goes in a URL, an API call or a response other than the owner's own
+  read and download.
 
 ## 6. Step A: the first-save notice and the totals control (Q55, rulings 37 and 57)
 
@@ -233,7 +250,7 @@ It is not a switch: a switch that was off but meant "counted" read as opt-in.
   - **The cached page (AECI-2508).** While the switch is on, the server renders one neutral control for
     every visitor, as `ReviewCta` does: "Add to my stack", a link to `/auth/login?return=/products/<slug>`.
     It reads nothing about the visitor, so the HTML is the same signed in or out. After hydration it
-    becomes the toggle for a signed-in reader, stays the link for a signed-out one, and goes for a
+    becomes the signed-in button (below) for a signed-in reader, stays the link for a signed-out one, and goes for a
     signed-in reader whose list is off or failed. For a signed-out reader a press opens the sign-in
     dialog (AECI-2477), titled "Sign in to save your stack", with the same return path. A modified click
     still follows the link to `/auth/login`.
@@ -253,22 +270,61 @@ It is not a switch: a switch that was off but meant "counted" read as opt-in.
     similar technologies", `docs/LEGAL_IMPACT_REVIEW.md` §3). These two keys join the step A text gate
     in §12.
 
-**The product page (mock-ups 1c to 1e).** One toggle button. "Add to my stack" becomes "In my stack" with
-a check mark, and pressing it again removes the product. The row keeps a fixed height. One status line
-sits under it: "Saved to your stack. View my stack". When the reader has groups, the status line adds an
-"Add to a group" select.
+**The product page (Chris's ruling of 2026-12-16, AECI-2565).** This supersedes mock-ups 1c and 1d. A
+press on "In my stack" removed the product at once, so a stray click lost it, and a group could only be
+picked after the save. The mock-up folder is unchanged and still draws the old toggle. One status line
+sits under the button: "Saved to your stack. View my stack". It holds no group control.
 
-- Built by AECI-2508 (`account/stack/stack-save-button.ts`, `stack-save-status.ts`, `stack-save-state.ts`).
-  The toggle carries `aria-pressed`. For a signed-in reader the status row reserves one 44px line from
-  the moment the list loads, so saving and removing move nothing under it. On a phone, when the "Add to a
-  group" select shows, the row may grow to two lines, as mock-up 1d draws it (AECI-2476).
-- Pressing "In my stack" removes the product from every group it is in. The line reads "Removed from
-  your stack. Undo", and Undo saves it again in each group it was in.
-- "Add to a group" moves the item this visit saved, and the line reads "Saved to Field tools.". Focus
-  stays on the select. Undo goes away as it acts, so focus moves to the toggle (AECI-2476).
+- Built by AECI-2508 and rebuilt by AECI-2565 (`account/stack/stack-save-button.ts`,
+  `stack-save-menu.ts`, `stack-save-status.ts`, `stack-save-state.ts`). `DESIGN.md` "My stack split
+  button" is the pattern. For a signed-in reader the status row reserves one 44px line from the moment
+  the list loads, so saving and removing move nothing under it.
+- **Not saved: "Add to my stack".** A press saves at once, in no group, with or without groups. A reader
+  with groups also gets an attached arrow button, "Choose a group" (`aria-haspopup="menu"`). It opens a
+  list: "Add to Field tools" for each group, in the reader's order, then "Ungrouped". Choosing one saves
+  the product there, and the line reads "Saved to Field tools.".
+  - The arrow opens the list by click, tap, Enter, Space or the down arrow, and moves focus to its first
+    item. The up arrow opens it on the last item.
+  - With a mouse (`(hover: hover) and (pointer: fine)`), resting on the button or the arrow for 200ms
+    opens the same list without moving focus. It stays while the pointer is over the button or the list,
+    and closes 260ms after the pointer leaves both. Focus alone never opens it. Escape anywhere closes it
+    and leaves focus where it is (WCAG 1.4.13). The list opens below the button, or above it when there
+    is no room, never over it, so a quick click still saves in no group.
+  - The arrow is not in the server HTML, so the cached page stays the same for every visitor
+    (`CACHE_STRATEGY.md` §6.1). It appears once the list has loaded and shows at least one group, and it
+    moves nothing beside or under the row. Below `md` the button fills its share of the row, so the arrow
+    takes its 44px from the main button, whose label then never wraps. From `md` to `lg` it extends the
+    button into the empty end of the row. From `lg` it sits out of flow just past the button, in the
+    column gap, because 44px more could wrap the row there. `e2e/my-stack.spec.ts` checks the hero lays
+    out the same with and without groups at eight widths from 320 to 1440. Signed-out visitors and readers
+    without groups never see it.
+- **Saved: "In my stack".** A menu button with a check mark and a down chevron (`aria-haspopup="menu"`,
+  `aria-expanded`). A press opens the menu and never removes. The menu holds, in order:
+  1. when the reader has groups, a "Group" set: each group, then "Ungrouped", one choice each
+     (`menuitemradio`), the product's current place ticked. Choosing another moves the product, and the
+     line reads "Moved to Field tools." or "Moved to Ungrouped.";
+  2. "Remove from my stack". It removes the product from every group it is in. The line reads "Removed
+     from your stack. Undo", and Undo saves it again in each group it was in;
+  3. "View my stack", a link to `/account/stack`.
+
+  With no groups the menu is "Remove from my stack" and "View my stack" only.
+- **A product in more than one group.** `stack_items` is unique on (account, product, group), so a
+  product can sit in two groups, or in a group and in no group. The stack page's add box can do this. The
+  menu then ticks no choice, and the set is named "In 2 groups" in place of "Group". Choosing one leaves
+  the product in that group only: one placement moves there, or stays when it is already there, and the
+  others are removed. The line reads "Moved to Field tools.". The page reads the placements from the
+  list, so the menu is right after a change in another tab.
+- **The menu keys** are the WAI-ARIA menu button pattern's. The down and up arrows move and wrap, Home
+  and End jump, Enter and Space choose. Escape closes the menu and returns focus to the button that
+  opened it. Tab closes it and moves on from that button. A choice closes the menu and puts focus on the
+  main button, which stays the same element as it changes between "Add to my stack" and "In my stack".
+- **Save after sign-in** lands in no group. The reader chose no group before signing in.
 - The line's sentence is a polite live region. It also says "Saving…", that the stack is full, or that a
-  save, removal or move failed. Undo, "View my stack" and the select sit beside the region, not in it,
-  so their labels are not read as part of the line.
+  save, removal or move failed. Undo and "View my stack" sit beside the region, not in it, so their labels
+  are not read as part of the line. Undo goes away as it acts, so focus moves to the main button
+  (AECI-2476).
+- Every part carries `ph-no-capture`, the menus too. The overlay draws them at the end of the page,
+  outside the button's host, so the menu carries the class itself (§4 rule 4).
 
 **The stack page (mock-ups 3a to 3i, 4).**
 
@@ -284,6 +340,8 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
   the box. Once the reader has groups, the box keeps a group picker.
 - A row: the logo or initial tile, the name, the vendor name, and one actions menu (`RowActionsMenu`)
   with "Move to" each group, then "Remove". An unclaimed product shows its initial tile, never a logo.
+  The stack read applies the public card's claimed test before it sends `logo_url`, so the row shows
+  what the read sends (AECI-2510, `API_CONTRACTS.md`).
 - A group header: the label, a product count and one actions menu: "Rename", "Move up", "Move down",
   "Delete group" (mock-up 3d). "New group" sits in the list header and opens the input in place, with the placeholder
   "Preconstruction" (§5).
@@ -300,6 +358,49 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
   shows nothing. A "Filter your list" box shows once the list holds 15 or more products. While it
   filters, each group header reads "2 of 4 products". When the list drops below 15 the box hides and its
   text clears, so it never filters out of sight (AECI-2476).
+
+**At a cap (AECI-2551).** Each disabled control says why, in a visible sentence that is its
+`aria-describedby`.
+
+- At 200 products the add box is disabled, and its hint reads "Your stack is full. Remove a product to add
+  another." in place of "Keep typing to add the next one.".
+- At 20 groups "New group" stays focusable with `aria-disabled`, and a line under the list header reads
+  "You can have up to 20 groups.".
+
+**Group names (AECI-2551).** The page checks a name by the API's rule (`stackGroupLabelProblem` in
+`@aeci/shared`): trimmed, then NFC, 1 to 40 characters counted in code points, at least one visible
+character, no control character. The input sets no `maxlength`, because that counts UTF-16 units and cut
+an emoji name mid-character. A name over 40 says so as the reader types: "Group names can be up to 40
+characters. This one has 41.". It is never cut. A name with nothing visible reads "Enter a group name with
+at least one letter, number or symbol.". A name another tab took reads "You already have a group called
+Field tools.", with the stored spelling from a fresh read. When that read does not find it, the sentence
+names no group: "You already have a group with that name.".
+
+**When a save fails (AECI-2551).** One sentence per kind of failure, the same on the stack page, its two
+dialogs, the product page and the totals control (`account/stack/stack-failure.ts`).
+
+| Failure | What the reader sees |
+|---|---|
+| The page was out of date: `404` (an item or group another tab removed), `409`, `422` | The store reads the list again first, so counts, groups and the add box show the server's list. A `404` then reads "Your stack changed in another tab. This page now shows the latest version." |
+| `422 STACK_LIMIT` | "Your stack is full. Remove a product to add another." or "You can have up to 20 groups." |
+| `429` | "Too many changes in a short time. Wait a minute, then try again." The `write` bucket sends no `Retry-After` (`docs/waf-rate-limits.md` §6.1) |
+| `401`, and the browser cannot repair the session | "Your session has ended. Sign in again", a link to `/auth/login?return=<this page>`. It is the page, not the sign-in dialog, because every expired-session prompt goes to the page (`AUTH_AND_RLS.md` §3.1d). The header turns to "Sign in", which opens the dialog. Either way the reader comes back to this page. The stack page shows it once, at the top. On the product page a failed save or Undo is kept as the save intent, so the save completes after sign-in, as the signed-out flow does. Cancelling a dialog the header opened leaves that intent alone: only the dialog "Add to my stack" opened clears its own |
+| Anything else | "Could not save that change. Try again." The totals control adds "Your setting has not changed." (above) |
+
+A `401` follows the rule of the authenticated reads (`auth/session-recovery.ts`, AECI-954). The browser
+first tries to repair its session. When one survives, the write runs once more. A `401` comes from the
+session guard before any write, so the retry cannot write twice. A retry that still answers `401` is a
+plain failure, because signing in again would not fix it.
+
+Some failures are not failures. Removing a product another tab already removed (`404`, and the fresh read
+no longer holds it) reads as removed. Undo of a product already saved is a `200` that writes nothing. On
+the product page a failed Undo keeps its Undo button, so the reader can try again. A failed move leaves the
+product where the API holds it, and the "In my stack" menu offers the move again (AECI-2565).
+
+**Download (AECI-2551).** "Download CSV" and "Download JSON" fetch the file in script, then hand it to
+the browser under the API's own file name. A plain link saved the API's error body as the file when the
+session had ended. A `401` shows the session step above, and any other failure "Could not download your
+stack. Try again." under the buttons. The API's `private, no-store` is unchanged.
 
 **Terms sentence.** The Terms gain a sentence in which the reader confirms they may share this
 information. Counsel called it weak protection (Q59). We keep it.
@@ -541,7 +642,8 @@ Text added after it is a material change and needs the notice and the `legal-acc
 ## 13. Browse behaviour (step A)
 
 - **Filter.** "Works with my stack" shows only products that integrate with at least one product in the
-  stack, or in the chosen group. It changes which products appear, never their order.
+  stack, or in the ticked groups. It changes which products appear, never their order. The one thing
+  that orders by the stack is the reader's own "Most matches with my stack" sort (ruling 14).
 - **Match count.** Each row shows how many stack products it integrates with and names them, each with its
   integration's verification state, so a reader can check the number (plan finding 5.2).
 - **Who sees the filter.** Only a signed-in reader with at least one saved product. A signed-out reader, or
@@ -564,29 +666,50 @@ Text added after it is a material change and needs the notice and the `legal-acc
   run in the browser alone (§4.5 keeps the stack out of Algolia).
   - `GET /api/account/stack/matches?product_ids=` takes up to 100 product ids from the loaded page. For
     each, it names the stack products it integrates with, each with its agreement state from
-    `computeAgreement`. It takes no group. The page scopes the count to a group from its own read.
+    `computeAgreement`. It takes no group. The page scopes the count to the ticked groups from its own
+    read.
   - `GET /api/account/stack/products` takes the same params and returns the same shape as
     `GET /api/products`, with the same paging, sort and facet filters, through the same query builder. It
-    keeps only the products that match the stack, or one group's products when `group_id` names one of the
-    reader's groups.
+    keeps only the products that match the stack. `group_ids` (1 to 20 of the reader's group ids,
+    comma-separated) narrows it to those groups. `group_match=any`, the default, keeps a product that
+    works with any of them. `group_match=all` keeps one that works with at least one product in each
+    ticked group that holds a listed product. A ticked group with no listed product is left out of
+    "all", so one empty group never empties the list. An id that is not the caller's answers
+    `404 NOT_FOUND` with `field: 'group_ids'`, the same as an id that does not exist (AECI-2564).
+  - `stack_sort=matches` on the same read orders by the number of distinct stack products in scope each
+    product works with, highest first, then by name (`textAsc`), then `id ASC`. It replaces `sort`. The
+    count runs once per page as two CTEs (common table expressions, named subqueries) over the live
+    edges, not per row (ruling 14).
   - A third read, `GET /api/account/stack/products/facets` (AECI-2219), gives the sidebar's counts
     while the filter is on. It runs the public facets builder with the same stack clause, so each
-    count is what the filtered list shows under that term.
+    count is what the filtered list shows under that term. It takes `group_ids` and `group_match`, not
+    `stack_sort`.
   - None of the responses carries a group label. `API_CONTRACTS.md` §6.8a has the shapes.
 - **Rulings (Chris, 2026-11-26).** The filter's on/off state is not in the page URL. `/search` is out of
   v1: the filter runs on the browse pages only.
 - **How the pages show it (AECI-2219).** `/products` and the four taxonomy term pages.
   - "Works with my stack" is the first group of the filter panel, a checkbox drawn like the other
-    filter rows. When the reader has groups, a radio list under it picks "My whole stack" or one
-    group, by the reader's own label. The choice also scopes the match count.
+    filter rows. When the reader has groups that hold a listed product, "Match against" lists them as
+    checkboxes, by the reader's own label, under the hint "Leave all unticked to match your whole
+    stack." Nothing ticked is the whole stack. One ticked is that group. With two or more ticked, two
+    radios appear: "Works with any of these" (the default) and "Works with all of these". They
+    disappear, and the choice goes back to "any", when fewer than two are ticked. There is no
+    "Ungrouped" box and no "My whole stack" box: the hint carries the whole-stack case. The choice
+    also scopes the match count (AECI-2564, ruling 14).
+  - While the filter is on, the sort menu gains "Most matches with my stack" (ruling 14). It is in
+    memory only, like the filter. It is never in the URL, and `?sort=stack_matches` in a URL is
+    ignored. A reload clears it. Turning the filter off drops it, and the list goes back to the
+    URL's sort. Choosing any other sort drops it too. Featured cards hide under it. It is not offered
+    while the filter is off, to a signed-out reader, or in the server HTML.
   - With the filter on, the list reads `GET /api/account/stack/products` through the same paged
     list as `GET /api/products`, with the same paging, sort and filters. The sidebar counts read
     the facets twin. "Clear filters" turns the filter off with the rest.
-  - The on/off state and the group live in the browser tab's memory (`StackBrowseFilter`). They
+  - The on/off state, the ticked groups, "any" or "all" and the stack sort live in the browser tab's
+    memory (`StackBrowseFilter`). They
     follow the reader between the browse pages and survive Back. A reload starts with the filter
     off. They are never in the URL, storage, a cookie or a server render.
-  - Each row shows "Works with N products in your stack", or "in this group", with the filter on or
-    off, and names each matched product with `aec-agreement-badge`. A match with no flow to agree
+  - Each row shows "Works with N products in your stack", "in this group" with one group ticked, or
+    "in these groups" with several, with the filter on or off, and names each matched product with `aec-agreement-badge`. A match with no flow to agree
     on (`agreement: null`) shows "Listed by AEC Integrations". A row with no match shows nothing.
   - Everything appears after hydration. The server HTML and the edge cache are the same for every
     reader (`CACHE_STRATEGY.md` §6.1).
@@ -597,7 +720,10 @@ Text added after it is a material change and needs the notice and the `legal-acc
   data. No new request, and nothing moves into the server render.
   - A count line above the list while the filter is on: "42 products work with your stack", or
     "1 product works with your stack". With a group chosen it names the group: "12 products work
-    with Field tools". The number is the total the filtered list already returns. It is a polite live
+    with Field tools". With several ticked it names them: "with Field tools or Office" under "any",
+    "with both Field tools and Office" under "all", and for three or more "with all of A, B, and C".
+    Past three it names the first three and "1 more group" or "N more groups". The number is the
+    total the filtered list already returns. It is a polite live
     region, so a change is announced once the list answers. It stays empty until the filtered list
     first answers, so the public total never shows under it. It hides at zero (AECI-2509).
   - Two zero-results messages. With only the stack filter on: "No listed product has a recorded
@@ -608,7 +734,11 @@ Text added after it is a material change and needs the notice and the `legal-acc
     clears every filter in the URL but the page's own term and keeps the stack filter. Sort and view
     are kept. Each button moves focus to the filter's checkbox, or on a phone to the "Filters" button.
     With a group chosen, each message names the group as the count line does: "No listed product has
-    a recorded integration with Field tools yet." (AECI-2476).
+    a recorded integration with Field tools yet." (AECI-2476). Several ticked groups are named the same
+    way as on the count line. When "all" empties the list, the stack-only message also offers "Match
+    any of these groups", which switches to "any" and moves focus to its radio (AECI-2564).
+  - A ticked group deleted in another tab answers `404`. The page reads the stack again, the group
+    drops out of the ticked set, and the list reads again with what is left (AECI-2564).
   - A change to the products in scope while the filter is on, on any page, reads the filtered list,
     its total and the sidebar counts again. That holds on a Back to the browse page too: a list kept
     for Back from before the change is never shown after it. A move between groups that leaves the
@@ -625,8 +755,31 @@ Text added after it is a material change and needs the notice and the `legal-acc
     panel from the `md` breakpoint up, and above the list below it. It never shows while the tier's
     switch is off.
   - On a phone, a "Works with my stack" chip above the list while the filter is on. Its close button
-    turns the filter off and moves focus to the "Filters" button (mock-up 5e).
+    turns the filter off and moves focus to the "Filters" button (mock-up 5e). The chip does not name
+    the ticked groups. The count line above the list already does.
   - The ordering rule does not change: the filter, the marks and the counts never move a product.
+    The reader's own "Most matches with my stack" sort is the one exception, and only for that reader
+    (ruling 14).
+- **Most matches is a reader's sort, not a ranking change (ruling 14).** It orders one signed-in
+  reader's filtered list by their own saved products. Nobody else sees it. It is not in the cached
+  HTML, Algolia, or any public list. It reads nothing a vendor can pay for, so "No pay-for-placement"
+  holds. It lives in `apps/api/src/lib/my-stack-matches.ts`, outside the ranking firewall's modules.
+- **D1 read cost (AECI-2564).** Measured `rows_read` on a local D1 sized like production (527 products,
+  2,233 integrations, 1,560 evidenced pairs). The whole-stack list is unchanged. The new reads:
+
+  | Read | 40 items, 5 groups | 200 items, 20 groups |
+  |---|---|---|
+  | List, whole stack (unchanged) | 7,705 | 34,705 |
+  | List, one group (unchanged) | 1,776 | 3,617 |
+  | List, two groups, any | 3,076 | 5,541 |
+  | List, two groups, all | 2,937 | 6,472 |
+  | List, every group, all | 5,883 | 18,880 |
+  | Most matches, whole stack | 7,724 | 35,231 |
+  | Most matches, two groups, all | 4,219 | 8,886 |
+  | Facets, two groups, all | 8,384 | 18,691 |
+
+  The most-matches page costs about what the plain list costs. Some statements on a dense stack were
+  already above the 5,000-row budget of AECI-2475 before this change.
 
 ## 14. Issue map
 
@@ -663,6 +816,12 @@ Chris ruled on 2026-12-10, when he signed off the UI mock-ups (`docs/design/mock
 | 11 | Which first-save notice | Option B: two sentences, the totals control, "Privacy details" and "Got it". It stays until closed (§6) |
 | 12 | Does a signed-out reader see "Add to my stack" | Yes. It opens the sign-in dialog, and the product is saved on return (§6) |
 | 13 | Two groups with the same label | Refused, ignoring case, by the page and the API (§6, `409 STACK_GROUP_DUPLICATE`) |
+
+Chris ruled on 2026-12-16, after his first staging test (AECI-2564):
+
+| # | Question | Ruling |
+|---|---|---|
+| 14 | Can a reader match several groups, and order by the stack | Yes. "Match against" becomes checkboxes, with "any" (the default) or "all" once two are ticked. While the filter is on, the sort gains "Most matches with my stack", ordered on the server, ties by name then id. It is in memory only, never in the URL, and gone after a reload. It is a reader's own sort, not a ranking change (§13) |
 
 Step A has no open question.
 

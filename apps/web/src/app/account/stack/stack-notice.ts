@@ -55,7 +55,7 @@ export const STACK_PRIVACY_FRAGMENT = 'what-we-collect';
   selector: 'aec-stack-notice',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AecButton, RouterLink, StackTotalsControl],
-  host: { class: 'block' },
+  host: { class: 'ph-no-capture block' },
   template: `
     @if (visible()) {
       <div [class]="panelClass()" data-testid="stack-notice">

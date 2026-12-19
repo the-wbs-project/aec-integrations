@@ -77,6 +77,8 @@ export function buildRobotsTxt(origin: string, allowIndexing = true): string {
     // One group per blocked crawler. A compliant bot reads only its own group,
     // so these need no copy of the shared `Disallow:` lines above.
     ...BLOCKED_SEO_CRAWLERS.flatMap((agent) => [`User-agent: ${agent}`, 'Disallow: /', '']),
+    // AECI-785: no crawler directive exists for llms.txt, so a comment points at it.
+    `# An index for AI assistants: ${base}/llms.txt`,
     `Sitemap: ${base}/sitemap.xml`,
     '',
   ].join('\n');

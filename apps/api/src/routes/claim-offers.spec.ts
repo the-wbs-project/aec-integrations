@@ -37,6 +37,19 @@ import {
   createUpdateClaimOfferHandler,
 } from './claim-offers';
 import { createClaimSubmitHandler } from './requests';
+import { sendClaimSubmittedNotification } from '../lib/email';
+
+vi.mock('../lib/email', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/email')>();
+  return {
+    ...actual,
+    sendClaimSubmittedNotification: vi.fn(actual.sendClaimSubmittedNotification),
+  };
+});
+
+/** The `claimOffer` the last operator alert carried. */
+const alertedOffer = () =>
+  vi.mocked(sendClaimSubmittedNotification).mock.calls.at(-1)?.[1].claimOffer;
 
 const VENDOR_ID = '11111111-1111-4111-8111-111111111111';
 const ADMIN_ID = '44444444-4444-4444-8444-444444444444';
@@ -258,6 +271,33 @@ describe('admin: create, list, cancel', () => {
     expect(res.body).toMatchObject({ parent_company: null, has_owner: false });
   });
 
+  it('suggests labels used on any vendor, most recently used first (AECI-2581)', async () => {
+    const row = (id: string, label: string | null, createdAt: string) => ({
+      id,
+      vendorId: 'rec-other-vendor',
+      email: `${id}@other.example`,
+      tokenHash: `hash-${id}`,
+      mode: 'approve',
+      label,
+      basis: 'us',
+      createdAt,
+      expiresAt: '2027-01-30T00:00:00.000Z',
+    });
+    await t.db
+      .insert(claimOffers)
+      .values([
+        row('00000000-0000-4000-8000-000000000001', 'listing-request', '2026-12-01T00:00:00.000Z'),
+        row('00000000-0000-4000-8000-000000000002', 'wave-1', '2026-12-10T00:00:00.000Z'),
+        row('00000000-0000-4000-8000-000000000003', 'listing-request', '2026-12-12T00:00:00.000Z'),
+        row('00000000-0000-4000-8000-000000000004', null, '2026-12-14T00:00:00.000Z'),
+      ]);
+    const res = await call(adminApp(), 'GET', `/api/admin/vendors/${VENDOR_ID}/claim-offers`);
+    expect(res.status).toBe(200);
+    // This vendor has no offers, so the labels come from the other vendor's.
+    expect(res.body.offers).toHaveLength(0);
+    expect(res.body.known_labels).toEqual(['listing-request', 'wave-1']);
+  });
+
   it('cancels a live offer once, and the link is dead after', async () => {
     const { token } = await createOffer();
     const id = (await offerRow()).id;
@@ -356,6 +396,8 @@ describe('claim submit with an offer', () => {
       .from(auditLog)
       .where(eq(auditLog.action, 'vendor_claim.granted'));
     expect(granted[0]).toMatchObject({ actorId: ADMIN_ID, actorType: 'system' });
+    // The operator alert waits for the approval, so it says the claim is done.
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'approved' });
   });
 
   it('queue: the claim goes in open and the offer is claimed', async () => {
@@ -369,6 +411,7 @@ describe('claim submit with an offer', () => {
     expect(res.body).toMatchObject({ approved: false, confirmation_required: false });
     expect((await t.db.select().from(vendorRequests))[0].status).toBe('open');
     expect((await offerRow()).claimedAt).not.toBeNull();
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'queued' });
   });
 
   it('a second submit with the same offer writes nothing', async () => {
@@ -428,6 +471,7 @@ describe('claim submit with an offer', () => {
     const claim = (await t.db.select().from(vendorRequests))[0];
     expect(claim.status).toBe('open');
     expect(claim.routedToOwnersAt).not.toBeNull();
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'queued' });
   });
 
   it('a failed approval leaves an ordinary open claim', async () => {
@@ -442,6 +486,7 @@ describe('claim submit with an offer', () => {
     expect(res.body.approved).toBe(false);
     expect((await t.db.select().from(vendorRequests))[0].status).toBe('open');
     expect((await offerRow()).claimedAt).not.toBeNull();
+    expect(alertedOffer()).toEqual({ label: 'A', outcome: 'approval_failed' });
   });
 });
 

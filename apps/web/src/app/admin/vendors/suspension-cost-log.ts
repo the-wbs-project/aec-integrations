@@ -1,14 +1,16 @@
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import {
   Component,
   ElementRef,
   Injector,
   afterNextRender,
   computed,
+  effect,
   inject,
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 
@@ -36,6 +38,12 @@ import {
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
 import { CONSOLE_CAPTION_CLASS, CONSOLE_TABLE } from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
 import {
   VENDOR_ACTIONS_CLASS,
@@ -61,21 +69,25 @@ const utcToday = (): string => new Date().toISOString().slice(0, 10);
  * No heading and no live region: the section owns the heading, `VendorDetail` the region.
  *
  * ── LOOK AND FOCUS (AECI-2124) ──────────────────────────────────────────────
- * A part of the Suspension panel: the console table, a void in the entry's detail row,
- * the add form in place of its secondary opener. Both confirms are primary: a logged
- * cost can be voided, and a void gives back what the entry would have deducted. Cancel
- * and Escape close a form and return focus to its opener. Escape does nothing while the
- * request runs. A refused write focuses its message.
+ * A part of the Suspension panel: the console table, with the add form and an entry's
+ * void in the log's one form dialog (AECI-2549, `DESIGN.md` "The Detached-Form Rule").
+ * Both confirms are primary: a logged cost can be voided, and a void gives back what the
+ * entry would have deducted. Cancel and Escape close the dialog and the CDK returns focus
+ * to its opener. Neither closes it while the request runs. A refused write stays in the
+ * dialog and focuses its message. A write announces once the dialog has closed. The
+ * voided entry's button is gone after the re-read, so focus then falls back to "Add a
+ * cost entry".
  */
 @Component({
   selector: 'aec-suspension-cost-log',
-  imports: [AecButton, AecFormSubmit, DatePipe],
+  imports: [AecButton, AecFormSubmit, AdminDialogBody, AdminFormDialog, DatePipe],
   templateUrl: './suspension-cost-log.html',
 })
 export class SuspensionCostLog {
   private readonly api = inject(AdminVendorSuspensionApi);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
 
   readonly vendorId = input.required<string>();
   readonly entries = input.required<readonly AbuseCostEntry[]>();
@@ -109,7 +121,8 @@ export class SuspensionCostLog {
   protected readonly hourlyRate = (ABUSE_STAFF_CENTS_PER_MINUTE * 60) / 100;
 
   // ── Add ────────────────────────────────────────────────────────────────────
-  protected readonly formOpen = signal(false);
+  /** The dialog shows the add form. Kept until `(closed)`. */
+  protected readonly adding = signal(false);
   protected readonly kindOptions: readonly CostKind[] = ['staff', 'third_party', 'recovery'];
   protected readonly kind = signal<CostKind>('staff');
   protected readonly workDate = signal('');
@@ -145,11 +158,41 @@ export class SuspensionCostLog {
   });
 
   // ── Void ───────────────────────────────────────────────────────────────────
-  protected readonly voidingId = signal<string | null>(null);
+  /** The entry the void dialog shows, as it was when opened. Kept until `(closed)`, so
+   *  the host's re-read cannot empty the dialog while it closes. */
+  protected readonly voiding = signal<AbuseCostEntry | null>(null);
+  protected readonly dialogTitle = computed(() =>
+    this.adding()
+      ? $localize`:@@admin.vendors.suspension.cost.open:Add a cost entry`
+      : $localize`:@@admin.vendors.suspension.cost.voidConfirm:Void this entry`,
+  );
+  protected readonly voidDetail = computed(() => {
+    const entry = this.voiding();
+    return entry
+      ? `${this.kindLabel(entry.kind)} · ${entry.work_date} · ${this.money(entry.cents)}`
+      : null;
+  });
+  private readonly dialog = viewChild(AdminFormDialog);
+  /** The entry just voided: once the re-read shows it voided, its Void button is gone. */
+  private voidedId: string | null = null;
   protected readonly voidReason = signal('');
   protected readonly voidReasonError = signal(false);
   protected readonly voidPending = signal(false);
   protected readonly voidFailedMessage = signal('');
+
+  constructor() {
+    // The voided entry's button turns into its "Voided" line on the host's re-read,
+    // which drops focus. Move it to "Add a cost entry", only if it was lost.
+    effect(() => {
+      const entries = this.entries();
+      untracked(() => {
+        const id = this.voidedId;
+        if (!id || !entries.some((e) => e.id === id && e.voided_at)) return;
+        this.voidedId = null;
+        this.refocus([`${this.idPrefix()}-cost-open`]);
+      });
+    });
+  }
 
   protected money(cents: number): string {
     return formatCents(cents, this.currency());
@@ -166,6 +209,8 @@ export class SuspensionCostLog {
     }
   }
 
+  /** "Add a cost entry". From the click, never an effect (NG0602). The dialog opens on
+   *  its title (the Title-First Dialog Rule). */
   protected openForm(): void {
     this.kind.set('staff');
     this.maxDate.set(utcToday());
@@ -174,32 +219,9 @@ export class SuspensionCostLog {
     this.quantity.set('');
     this.showErrors.set(false);
     this.failedMessage.set('');
-    this.formOpen.set(true);
-    // The opener is gone: focus the form's first field, not the page body.
-    this.focusSelector(`[id="${this.idPrefix()}-cost-kind-staff"]`);
-  }
-
-  protected closeForm(): void {
-    this.formOpen.set(false);
-    this.focusSelector(`[id="${this.idPrefix()}-cost-open"]`);
-  }
-
-  /** Escape is Cancel, except while the entry is being logged. */
-  protected onEscape(event: Event): void {
-    event.stopPropagation();
-    if (!this.pending()) this.closeForm();
-  }
-
-  /** Escape is the void's Cancel, except while the void runs. */
-  protected onVoidEscape(event: Event): void {
-    event.stopPropagation();
-    if (!this.voidPending()) this.cancelVoid();
-  }
-
-  private focusSelector(selector: string): void {
-    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(), {
-      injector: this.injector,
-    });
+    this.voiding.set(null);
+    this.adding.set(true);
+    this.dialog()?.open();
   }
 
   private focusAfterRender(target: () => ElementRef<HTMLElement> | undefined): void {
@@ -221,8 +243,12 @@ export class SuspensionCostLog {
     const body = this.buildEntry();
     if (!body) {
       this.showErrors.set(true);
+      // The dialog renders in the CDK overlay, outside this host.
       afterNextRender(
-        () => this.host.nativeElement.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+        () =>
+          this.document
+            .querySelector<HTMLElement>('[data-testid="cost-add-dialog"] [aria-invalid="true"]')
+            ?.focus(),
         { injector: this.injector },
       );
       return;
@@ -231,17 +257,16 @@ export class SuspensionCostLog {
     this.failedMessage.set('');
     try {
       await this.api.addCostEntry(this.vendorId(), body);
-      this.formOpen.set(false);
+      this.pending.set(false);
       this.changed.emit();
-      this.announce.emit(
+      this.dialog()?.finish(
         $localize`:@@admin.vendors.suspension.cost.announce.added:Cost entry logged.`,
       );
     } catch (err) {
+      this.pending.set(false);
       this.failedMessage.set(suspensionErrorMessage(err));
       this.focusAfterRender(() => this.failedAlert());
       if (isStaleError(err)) this.stale.emit();
-    } finally {
-      this.pending.set(false);
     }
   }
 
@@ -257,24 +282,35 @@ export class SuspensionCostLog {
     return amount_cents === null ? null : { kind, ...common, amount_cents };
   }
 
-  protected askVoid(entryId: string): void {
+  /** An entry's Void. From the click, never an effect (NG0602). The dialog opens on its
+   *  title (the Title-First Dialog Rule). */
+  protected askVoid(entry: AbuseCostEntry): void {
     this.voidReason.set('');
     this.voidReasonError.set(false);
     this.voidFailedMessage.set('');
-    this.voidingId.set(entryId);
-    afterNextRender(
-      () =>
-        this.host.nativeElement
-          .querySelector<HTMLElement>(`[id="${this.idPrefix()}-void-reason-${entryId}"]`)
-          ?.focus(),
-      { injector: this.injector },
-    );
+    this.adding.set(false);
+    this.voiding.set(entry);
+    this.dialog()?.open();
   }
 
-  protected cancelVoid(): void {
-    const id = this.voidingId();
-    this.voidingId.set(null);
-    if (id) this.focusSelector(`[id="${this.idPrefix()}-void-open-${id}"]`);
+  /**
+   * The dialog has closed and the page is visible again: announce. The CDK returns focus
+   * to the opener. After a void, when the re-read already replaced its button, focus
+   * falls back to "Add a cost entry"; when it has not, the effect in the constructor
+   * does that once it lands.
+   */
+  protected onDialogClosed(result: AdminFormDialogResult): void {
+    const entry = this.voiding();
+    this.adding.set(false);
+    this.voiding.set(null);
+    this.failedMessage.set('');
+    this.voidFailedMessage.set('');
+    if (!result.message) return;
+    this.announce.emit(result.message);
+    this.refocus([
+      entry ? `${this.idPrefix()}-void-open-${entry.id}` : null,
+      `${this.idPrefix()}-cost-open`,
+    ]);
   }
 
   protected onVoidReasonInput(event: Event): void {
@@ -293,17 +329,17 @@ export class SuspensionCostLog {
     this.voidFailedMessage.set('');
     try {
       await this.api.voidCostEntry(this.vendorId(), entryId, reason);
-      this.voidingId.set(null);
+      this.voidPending.set(false);
+      this.voidedId = entryId;
       this.changed.emit();
-      this.announce.emit(
+      this.dialog()?.finish(
         $localize`:@@admin.vendors.suspension.cost.announce.voided:Cost entry voided. It no longer counts.`,
       );
     } catch (err) {
+      this.voidPending.set(false);
       this.voidFailedMessage.set(suspensionErrorMessage(err));
       this.focusAfterRender(() => this.voidFailedAlert());
       if (isStaleError(err)) this.stale.emit();
-    } finally {
-      this.voidPending.set(false);
     }
   }
 }

@@ -358,7 +358,7 @@ describe('categoryBrowseResolver — server path', () => {
       ctx,
       responseInit: { status: 200 },
       request: new Request(
-        'https://aecintegrations.com/categories/project-management?page=2&audience_id=abc',
+        'https://aecintegrations.com/categories/project-management?page=2&audience=abc',
       ),
       queryParams: { page: '2', audience_id: 'abc' },
       meta: { setEntityMeta } as Partial<MetaService>,

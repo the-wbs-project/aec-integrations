@@ -104,10 +104,10 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
   it('on Back, renders the counts it had in the first render, with no request', async () => {
     const env = await setup();
-    await visitThenLeave(env, '/list?category_id=c1', 'A');
+    await visitThenLeave(env, '/list?category=c1', 'A');
 
     await back(env);
-    expect(env.location.path()).toBe('/list?category_id=c1');
+    expect(env.location.path()).toBe('/list?category=c1');
     expect(env.text()).toContain('Cat A');
     env.httpMock.expectNone((r) => r.url === FACETS_URL);
     env.httpMock.verify();
@@ -115,7 +115,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
   it('on Forward, restores the counts too', async () => {
     const env = await setup();
-    await visitThenLeave(env, '/list?category_id=c1', 'A');
+    await visitThenLeave(env, '/list?category=c1', 'A');
     await back(env);
     env.location.forward();
     await settle();
@@ -129,14 +129,14 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
   it('a filter change after a restore fetches the new counts', async () => {
     const env = await setup();
-    await visitThenLeave(env, '/list?category_id=c1', 'A');
+    await visitThenLeave(env, '/list?category=c1', 'A');
     await back(env);
 
-    await env.harness.navigateByUrl('/list?category_id=c1&audience_id=a1');
+    await env.harness.navigateByUrl('/list?category=c1&audience=a1');
     env.harness.detectChanges();
     await settle();
     env.httpMock
-      .expectOne((r) => r.url === FACETS_URL && r.params.get('audience_id') === 'a1')
+      .expectOne((r) => r.url === FACETS_URL && r.params.get('audience') === 'a1')
       .flush(counts('B'));
     await settle();
     env.harness.detectChanges();
@@ -146,9 +146,9 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
   it('does not use the store on a fresh navigation to the same URL: it fetches', async () => {
     const env = await setup();
-    await visitThenLeave(env, '/list?category_id=c1', 'A');
+    await visitThenLeave(env, '/list?category=c1', 'A');
 
-    await env.harness.navigateByUrl('/list?category_id=c1');
+    await env.harness.navigateByUrl('/list?category=c1');
     env.harness.detectChanges();
     await settle();
     env.httpMock.expectOne((r) => r.url === FACETS_URL).flush(counts('Fresh'));
@@ -161,18 +161,18 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
   it('never shares an entry between two counts requests', async () => {
     const env = await setup();
     // Same route, two filter sets; and a term page whose lock is part of the request.
-    await visitThenLeave(env, '/list?category_id=c1', 'One');
-    await visitThenLeave(env, '/list?category_id=c1,c2', 'Two');
-    await visitThenLeave(env, '/term?category_id=c1', 'Term');
+    await visitThenLeave(env, '/list?category=c1', 'One');
+    await visitThenLeave(env, '/list?category=c1,c2', 'Two');
+    await visitThenLeave(env, '/term?category=c1', 'Term');
 
-    await back(env); // to /term?category_id=c1
+    await back(env); // to /term?category=c1
     expect(env.text()).toContain('Cat Term');
     await back(env); // /detail
-    await back(env); // to /list?category_id=c1,c2
-    expect(env.location.path()).toBe('/list?category_id=c1,c2');
+    await back(env); // to /list?category=c1,c2
+    expect(env.location.path()).toBe('/list?category=c1,c2');
     expect(env.text()).toContain('Cat Two');
     await back(env); // /detail
-    await back(env); // to /list?category_id=c1
+    await back(env); // to /list?category=c1
     expect(env.text()).toContain('Cat One');
     env.httpMock.expectNone((r) => r.url === FACETS_URL);
     env.httpMock.verify();
@@ -181,7 +181,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
   it('fetches on Back when the stored counts are older than five minutes', async () => {
     const env = await setup();
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
-    await visitThenLeave(env, '/list?category_id=c1', 'A');
+    await visitThenLeave(env, '/list?category=c1', 'A');
     now.mockReturnValue(1_000_000 + LISTING_HISTORY_MAX_AGE_MS + 1);
 
     await back(env);
@@ -195,7 +195,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
   it('Back and Forward between two filter states on one page restore the counts without a request', async () => {
     const env = await setup();
-    await env.harness.navigateByUrl('/list?category_id=c1');
+    await env.harness.navigateByUrl('/list?category=c1');
     env.harness.detectChanges();
     await settle();
     env.httpMock.expectOne((r) => r.url === FACETS_URL).flush(counts('One'));
@@ -203,7 +203,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
     env.harness.detectChanges();
 
     // A filter click: same panel, new history entry, fresh counts.
-    await env.harness.navigateByUrl('/list?category_id=c1,c2');
+    await env.harness.navigateByUrl('/list?category=c1,c2');
     env.harness.detectChanges();
     await settle();
     env.httpMock.expectOne((r) => r.url === FACETS_URL).flush(counts('Two'));
@@ -212,7 +212,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
     expect(env.text()).toContain('Cat Two');
 
     await back(env);
-    expect(env.location.path()).toBe('/list?category_id=c1');
+    expect(env.location.path()).toBe('/list?category=c1');
     expect(env.text()).toContain('Cat One');
     env.httpMock.expectNone((r) => r.url === FACETS_URL);
 
@@ -228,7 +228,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
   it('never stores the previous counts under a filter state whose counts had not arrived', async () => {
     const env = await setup();
-    await env.harness.navigateByUrl('/list?category_id=c1');
+    await env.harness.navigateByUrl('/list?category=c1');
     env.harness.detectChanges();
     await settle();
     env.httpMock.expectOne((r) => r.url === FACETS_URL).flush(counts('One'));
@@ -237,17 +237,17 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
     // A filter click, then the reader leaves before its counts arrive. The panel
     // still shows "One" while it waits, but those are not the counts for c1,c2.
-    await env.harness.navigateByUrl('/list?category_id=c1,c2');
+    await env.harness.navigateByUrl('/list?category=c1,c2');
     env.harness.detectChanges();
     await settle();
     expect(env.text()).toContain('Cat One');
-    env.httpMock.expectOne((r) => r.url === FACETS_URL && r.params.get('category_id') === 'c1,c2');
+    env.httpMock.expectOne((r) => r.url === FACETS_URL && r.params.get('category') === 'c1,c2');
     await env.harness.navigateByUrl('/detail');
 
     await back(env);
-    expect(env.location.path()).toBe('/list?category_id=c1,c2');
+    expect(env.location.path()).toBe('/list?category=c1,c2');
     env.httpMock
-      .expectOne((r) => r.url === FACETS_URL && r.params.get('category_id') === 'c1,c2')
+      .expectOne((r) => r.url === FACETS_URL && r.params.get('category') === 'c1,c2')
       .flush(counts('Two'));
     await settle();
     env.harness.detectChanges();
@@ -258,7 +258,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
 
   it('keeps restored counts while a later navigation runs, and asks for none on the way out', async () => {
     const env = await setup();
-    await visitThenLeave(env, '/list?category_id=c1', 'A');
+    await visitThenLeave(env, '/list?category=c1', 'A');
     await back(env);
     const requested: string[] = [];
     const router = TestBed.inject(Router);
@@ -282,7 +282,7 @@ describe('FacetSidebar history restore (AECI-1900)', () => {
     const read = vi.spyOn(FacetHistoryStore.prototype, 'read');
     const write = vi.spyOn(FacetHistoryStore.prototype, 'write');
     const env = await setup('server');
-    await env.harness.navigateByUrl('/list?category_id=c1');
+    await env.harness.navigateByUrl('/list?category=c1');
     env.harness.detectChanges();
     await settle();
     for (const req of env.httpMock.match((r) => r.url === FACETS_URL)) req.flush(counts('S'));
@@ -306,6 +306,7 @@ describe('FacetSidebar with the stack filter on (AECI-2476)', () => {
       listPath: '/api/account/stack/products',
       facetsPath: STACK_FACETS_URL,
       params: {},
+      listParams: {},
       revision: revision(),
     })),
   };

@@ -52,7 +52,9 @@ export type ProductRow = Pick<
  * "Filters" disclosure (`facet-sidebar.ts`). So the columns and the sidebar
  * appear/vanish together: at `md+` the sidebar sits beside a 4-column table;
  * below `md` the table is full-width with two columns (product, integrations)
- * and the vendor surfaces as a muted link under the product name. (A container
+ * and the vendor surfaces as a muted link under the product name. Below `md`
+ * the name wraps anywhere and the count stacks its noun, so the row fits a
+ * 320px phone (AECI-2517, `product-table.ts`). (A container
  * query against the *table's* width is wrong here — below `md` the full-width
  * table is wide enough that the vendor column would reappear, out of step with
  * the collapsed sidebar.)
@@ -80,7 +82,7 @@ export type ProductRow = Pick<
       'border-b text-(--text-primary) transition-colors hover:bg-(--surface-muted) focus-within:bg-(--surface-muted)',
   },
   template: `
-    <td class="px-4 py-3 align-middle font-semibold">
+    <td class="px-4 py-3 align-middle font-semibold max-md:px-3">
       <span class="flex min-w-0 items-center gap-3">
         <aec-logo-or-initial
           [claimStatus]="'server-filtered'"
@@ -91,7 +93,7 @@ export type ProductRow = Pick<
         <span class="flex min-w-0 flex-col">
           <a
             [routerLink]="['/products', product().slug]"
-            class="inline-block min-h-6 rounded-mark leading-6 text-(--text-primary) transition-colors hover:text-(--accent-primary) hover:underline hover:underline-offset-3 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+            class="inline-block min-h-6 rounded-mark leading-6 [overflow-wrap:anywhere] text-(--text-primary) transition-colors hover:text-(--accent-primary) hover:underline hover:underline-offset-3 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
             >{{ product().name }}</a
           >
           <!-- Below the md breakpoint the Vendor <td> is hidden (md:hidden here,
@@ -104,10 +106,11 @@ export type ProductRow = Pick<
             <!-- Text secondary at 13px (mock-up 10), which holds AA on the white
                  row and on the muted hover fill alike. A 24px line box, like the
                  name link above it, so the two stacked targets each meet the
-                 24px minimum (WCAG 2.5.8). -->
+                 24px minimum (WCAG 2.5.8). \`max-w-full\` lets \`truncate\` cut a long
+                 vendor name at the cell edge (AECI-2517). -->
             <a
               [routerLink]="['/vendors', v.slug]"
-              class="min-h-6 w-fit truncate rounded-mark text-t-13 leading-6 font-normal text-(--text-secondary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) md:hidden"
+              class="min-h-6 w-fit max-w-full truncate rounded-mark text-t-13 leading-6 font-normal text-(--text-secondary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) md:hidden"
               >{{ v.name }}</a
             >
           }
@@ -118,10 +121,12 @@ export type ProductRow = Pick<
           }
         </span>
       </span>
-      <!-- AECI-2219: the reader's My stack matches, under the name. Post-hydration only. -->
+      <!-- AECI-2219: the reader's My stack matches, under the name. Post-hydration only.
+           AECI-2517: below md the list drops its indent, so an agreement chip fits the
+           name column at 320px. -->
       @if (stackMatches(); as matches) {
         <aec-stack-match-list
-          class="mt-2 ps-11 font-normal"
+          class="mt-2 ps-11 font-normal max-md:ps-0"
           [matches]="matches"
           [scope]="stackScope()"
         />
@@ -150,8 +155,12 @@ export type ProductRow = Pick<
         [reviewCount]="product().review_count"
       />
     </td>
-    <td class="px-4 py-3 text-end align-middle">
-      <aec-integration-stat [count]="product().integration_count" variant="inline" />
+    <td class="px-4 py-3 text-end align-middle max-md:px-3">
+      <aec-integration-stat
+        [count]="product().integration_count"
+        variant="inline"
+        [stackBelowMd]="true"
+      />
     </td>
   `,
 })

@@ -4302,6 +4302,11 @@ export type ProductFilterParams = {
   audience_slug?: string;
   phase_slug?: string;
   trade_slug?: string;
+  /** AECI-2572 — slug lists, OR within the dimension. */
+  category?: string[];
+  audience?: string[];
+  phase?: string[];
+  trade?: string[];
   vendor_id?: string;
   product_role?: string;
   /** AECI-1662 — OR within the list; validated by `connectorKindList`. */
@@ -4329,6 +4334,9 @@ export function connectorKindWhere(kinds: readonly ConnectorKind[]): SQL {
  * `{kind}_slug` (AECI-1508) is the same filter keyed by one term slug, joined
  * through the vocabulary table. It is its own clause, so it ANDs with an id list
  * on the same dimension, and `excludeDimension` drops it alongside the ids.
+ *
+ * `{kind}` (AECI-2572) is the multi-select by slug list the facet sidebar writes:
+ * the id-list match, joined through the vocabulary table. Its own clause too.
  */
 export function buildProductsWhere(
   db: Db,
@@ -4361,6 +4369,18 @@ export function buildProductsWhere(
       ),
     );
   }
+  if (query.category?.length && excludeDimension !== 'category') {
+    clauses.push(
+      inArray(
+        products.id,
+        db
+          .select({ id: productCategories.productId })
+          .from(productCategories)
+          .innerJoin(taxonomyCategories, eq(taxonomyCategories.id, productCategories.categoryId))
+          .where(inArray(taxonomyCategories.slug, query.category)),
+      ),
+    );
+  }
   if (query.audience_id?.length && excludeDimension !== 'audience') {
     clauses.push(
       inArray(
@@ -4381,6 +4401,18 @@ export function buildProductsWhere(
           .from(productAudiences)
           .innerJoin(taxonomyAudiences, eq(taxonomyAudiences.id, productAudiences.audienceId))
           .where(eq(taxonomyAudiences.slug, query.audience_slug)),
+      ),
+    );
+  }
+  if (query.audience?.length && excludeDimension !== 'audience') {
+    clauses.push(
+      inArray(
+        products.id,
+        db
+          .select({ id: productAudiences.productId })
+          .from(productAudiences)
+          .innerJoin(taxonomyAudiences, eq(taxonomyAudiences.id, productAudiences.audienceId))
+          .where(inArray(taxonomyAudiences.slug, query.audience)),
       ),
     );
   }
@@ -4407,6 +4439,18 @@ export function buildProductsWhere(
       ),
     );
   }
+  if (query.phase?.length && excludeDimension !== 'phase') {
+    clauses.push(
+      inArray(
+        products.id,
+        db
+          .select({ id: productPhases.productId })
+          .from(productPhases)
+          .innerJoin(taxonomyPhases, eq(taxonomyPhases.id, productPhases.phaseId))
+          .where(inArray(taxonomyPhases.slug, query.phase)),
+      ),
+    );
+  }
   if (query.trade_id?.length && excludeDimension !== 'trade') {
     clauses.push(
       inArray(
@@ -4427,6 +4471,18 @@ export function buildProductsWhere(
           .from(productTrades)
           .innerJoin(taxonomyTrades, eq(taxonomyTrades.id, productTrades.tradeId))
           .where(eq(taxonomyTrades.slug, query.trade_slug)),
+      ),
+    );
+  }
+  if (query.trade?.length && excludeDimension !== 'trade') {
+    clauses.push(
+      inArray(
+        products.id,
+        db
+          .select({ id: productTrades.productId })
+          .from(productTrades)
+          .innerJoin(taxonomyTrades, eq(taxonomyTrades.id, productTrades.tradeId))
+          .where(inArray(taxonomyTrades.slug, query.trade)),
       ),
     );
   }

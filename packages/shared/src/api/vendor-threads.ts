@@ -271,8 +271,9 @@ export type GetVendorIntegrationThreadsResponse = z.infer<
 
 // ─── The company's conversations (AECI-1551) ─────────────────────────────────
 
-/** The status filter on `GET /api/vendor/threads`. `all` is the default. */
-export const VENDOR_THREAD_LIST_STATUSES = ['all', 'open', 'closed'] as const;
+/** The status filter on `GET /api/vendor/threads`. `all` is the default. `unread`
+ *  (AECI-1952) is the threads whose `unread` is true, which are all open. */
+export const VENDOR_THREAD_LIST_STATUSES = ['all', 'open', 'closed', 'unread'] as const;
 export const VendorThreadListStatusSchema = z.enum(VENDOR_THREAD_LIST_STATUSES);
 export type VendorThreadListStatus = z.infer<typeof VendorThreadListStatusSchema>;
 
@@ -303,6 +304,13 @@ export const VendorThreadListItemSchema = z.object({
   /** AECI-2452: as on the by-id read. Defaulted for deploy skew. */
   closed_cause: ThreadCloseCauseSchema.nullable().default(null),
   help_requested_at: z.string().nullable(),
+  /**
+   * AECI-1952: the thread is open, still on a row, and holds a message from the other
+   * company newer than the caller's read marker, or the caller has no marker. The
+   * digest's rule (§15.8). Opening the thread writes the marker, which clears it.
+   * Defaulted for deploy skew, as `closed_cause` is.
+   */
+  unread: z.boolean().default(false),
 });
 export type VendorThreadListItem = z.infer<typeof VendorThreadListItemSchema>;
 

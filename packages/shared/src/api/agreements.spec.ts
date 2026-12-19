@@ -137,10 +137,13 @@ describe('reader documents (AECI-1637)', () => {
     }
   });
 
-  it('every known version is a draft, and the only upcoming ones are the first in-force versions', () => {
+  it('keeps the drafts undated for good, and dates the first in-force version (AECI-2479)', () => {
     for (const d of LEGAL_READER_DOCUMENTS) {
-      for (const day of Object.values(LEGAL_READER_EFFECTIVE_ON[d])) expect(day).toBeNull();
-      // AECI-2479: the upcoming version is never one of the pinned drafts.
+      const map = LEGAL_READER_EFFECTIVE_ON[d] as Record<string, string | null>;
+      expect(map['1.0']).toBeNull();
+      expect(map['1.1']).toBeNull();
+      expect(map['1.2']).toBe('2026-12-16');
+      // The upcoming version, when there is one, is never one of the pinned drafts.
       const upcoming = LEGAL_READER_UPCOMING_VERSIONS[d];
       if (upcoming) {
         expect(LEGAL_READER_KNOWN_VERSIONS[d] as readonly string[]).not.toContain(upcoming.version);
@@ -181,14 +184,14 @@ describe('compareLegalVersions (AECI-1677)', () => {
 // list, so a claim made then must be able to record it.
 describe('isKnownLegalPolicyVersion', () => {
   it('accepts a known version and the upcoming one, and nothing else', () => {
-    const upcoming = { listing_accuracy: { version: '1.2', effectiveOn: '2027-03-31' } };
+    const upcoming = { listing_accuracy: { version: '1.3', effectiveOn: '2027-03-31' } };
     expect(isKnownLegalPolicyVersion('listing_accuracy', '1.0', upcoming)).toBe(true);
-    // AECI-2312 made 1.1 current, so a claim may record it with or without an upcoming one.
-    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1')).toBe(true);
-    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.2', upcoming)).toBe(true);
-    expect(isKnownLegalPolicyVersion('review_guidelines', '1.2', upcoming)).toBe(false);
-    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.3', upcoming)).toBe(false);
-    // The default map's upcoming entry (AECI-2479) counts, a version past it does not.
+    // AECI-2479 made 1.2 current, so a claim may record it with or without an upcoming one.
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.2')).toBe(true);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.3', upcoming)).toBe(true);
+    expect(isKnownLegalPolicyVersion('review_guidelines', '1.3', upcoming)).toBe(false);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.4', upcoming)).toBe(false);
+    // With the default, empty upcoming map, a version past the current one is refused.
     expect(isKnownLegalPolicyVersion('listing_accuracy', '1.3')).toBe(false);
   });
 });

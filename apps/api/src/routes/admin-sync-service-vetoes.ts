@@ -24,7 +24,9 @@
  *
  * `requireAdmin()` → `rateLimit('write')` on both writes. One batch, the same as the
  * vendor withdraw's (`commitVetoChange`), with the admin as actor and the vendor that
- * filed it in `vendor_id`.
+ * filed it in `vendor_id`. `commitVetoChange` forwards the audit rows to PostHog after
+ * commit. A lift with no row left on the pair, and a decline, skip it and forward their
+ * own rows (AECI-2559).
  */
 
 import {
@@ -58,6 +60,7 @@ import { auditActorType } from '../lib/authz';
 import { businessWindowEnd } from '../lib/business-days';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { ONE_ROW } from '../lib/integration-claims';
+import { forwardAuditBatch } from '../lib/moderation-forward';
 import {
   closeOpenObjectionStmt,
   isVetoRaceError,
@@ -230,6 +233,9 @@ async function endVetoAsAdmin(
       if (isVetoRaceError(error) === 'changed') throw args.changedError();
       throw error;
     }
+    // §26.5: `commitVetoChange` forwards on the other branch. This one forwards its own
+    // rows (AECI-2559). It changes no public page, so there is nothing to purge.
+    forwardAuditBatch(c, [audit, ...(args.extraAudit ?? [])], [], ADMIN_VETO_AUDIT_SOURCE);
     return;
   }
   await commitVetoChange(c, db, {
@@ -400,6 +406,8 @@ export function createAdminDecideVetoObjectionHandler(
         if (isVetoRaceError(error) === 'changed') throw objectionNotOpenError();
         throw error;
       }
+      // §26.5: the forward copy of the decision row and the notice (AECI-2559).
+      forwardAuditBatch(c, [decisionAudit, ...notice], [], ADMIN_VETO_AUDIT_SOURCE);
     }
     const row = await db.query.syncServiceVetoObjections.findFirst({
       where: eq(syncServiceVetoObjections.id, objectionId),

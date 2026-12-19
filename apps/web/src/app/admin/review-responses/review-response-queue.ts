@@ -10,6 +10,7 @@ import {
   inject,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -26,6 +27,12 @@ import {
 } from '@aeci/shared';
 
 import { AdminSummaryStore } from '../admin-summary.store';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  injectRefocus,
+  type AdminFormDialogResult,
+} from '../console/admin-form-dialog';
 import { CONSOLE_FILTER } from '../console/console-filter';
 import { CONSOLE_LABEL_CLASS, CONSOLE_PANEL_CLASS, CONSOLE_TABLE } from '../console/console-table';
 import { AdminDangerAction } from '../console/danger-action';
@@ -52,16 +59,11 @@ const QUEUE_PAGE_SIZE = 100;
 /** The two decisions that need a reason, and so open a form. */
 type ReasonedDecision = Exclude<ReviewResponseDecision, 'approve'>;
 
-/** A decision as the buttons build it. `submit` adds the card's version. */
-type DecisionWithoutVersion =
-  | { decision: 'approve' }
-  | { decision: ReasonedDecision; reason: string };
-
 /**
  * AECI-1177 / `ADMIN_PANEL_SPEC.md` §5.13 — the admin queue for vendor replies to
  * reviews, rendered in the `AdminShell` outlet at `/admin/review-responses`. A
  * sibling of `/admin/contests`: the same SSR-shell plus client-fetch shape and the
- * same pessimistic inline decision forms.
+ * same pessimistic decisions.
  *
  * A reply is a vendor's public answer to one approved review of its product.
  * Nothing shows on the product page until AECi approves it (pre-moderation,
@@ -83,9 +85,10 @@ type DecisionWithoutVersion =
  * confirm group that says what removal does, with "Remove permanently", "Edit the
  * reason" and "Cancel". Only "Remove permanently" sends the `PATCH`. Focus moves
  * to the group, which is labelled and described by its own text, so a screen
- * reader hears the warning before any button. This is the inline two-step confirm
- * the seat revoke on `/admin/vendors/:id` uses, not a dialog. Both reason forms
- * are the shared danger form (`admin/console/danger-action.ts`, AECI-2104).
+ * reader hears the warning before any button. Both reason forms are the shared
+ * danger form (`admin/console/danger-action.ts`, AECI-2104), embedded in the
+ * queue's one `AdminFormDialog` since AECI-2549 (the Detached-Form Rule). The row
+ * keeps only the openers. A refused write stays in the dialog with its alert.
  *
  * ── THE BADGE ───────────────────────────────────────────────────────────────
  * `pending_review_responses` counts `status = 'pending'`. A successful approve or
@@ -99,13 +102,15 @@ type DecisionWithoutVersion =
  * status. The review, the reply and the decision sit in the row's expanded
  * detail. After a decision removes a row, focus moves to the disclosure of the
  * row that took its place, or to the queue heading when none is left. A failed
- * decision moves focus to the row's alert.
+ * Approve moves focus to the row's alert.
  */
 @Component({
   selector: 'aec-review-response-queue',
   imports: [
     AdminDangerAction,
+    AdminDialogBody,
     AdminDisclosureButton,
+    AdminFormDialog,
     AecButton,
     AecIcon,
     Chip,
@@ -120,11 +125,13 @@ export class ReviewResponseQueue {
   private readonly summaryStore = inject(AdminSummaryStore);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
 
   protected readonly reasonMax = REVIEW_RESPONSE_REASON_MAX;
 
   /** The reason forms' words. The reason is natively capped at `reasonMax`. The
-   *  remove step's body names the vendor, so it is a template in the row. */
+   *  remove step's body names the vendor, so it is a template in the dialog. */
   protected readonly copy = {
     reject: $localize`:@@admin.replies.reject:Reject`,
     remove: $localize`:@@admin.replies.remove:Remove from the page`,
@@ -140,6 +147,8 @@ export class ReviewResponseQueue {
     removeConfirm: $localize`:@@admin.replies.removeConfirm.confirm:Remove permanently`,
     removing: $localize`:@@admin.replies.removing:Removing…`,
     cancel: $localize`:@@admin.replies.cancel:Cancel`,
+    dialogRejectTitle: $localize`:@@admin.replies.dialog.reject.title:Reject this reply`,
+    dialogRemoveTitle: $localize`:@@admin.replies.dialog.remove.title:Remove this reply from the page`,
   } as const;
 
   protected readonly t = CONSOLE_TABLE;
@@ -176,9 +185,26 @@ export class ReviewResponseQueue {
   protected busyWith(id: string, action: ReviewResponseDecision): boolean {
     return this.pendingActionId() === id && this.pendingDecision() === action;
   }
-  /** The reply and decision whose reason form is open, one at a time. */
-  protected readonly formOpenId = signal<string | null>(null);
-  protected readonly formMode = signal<ReasonedDecision | null>(null);
+  /** The reply and decision the dialog shows. Kept until `(closed)`, so the
+   *  dialog's content does not vanish while it closes (AECI-2549). */
+  protected readonly dialogId = signal<string | null>(null);
+  protected readonly dialogMode = signal<ReasonedDecision | null>(null);
+  protected readonly dialogRow = computed(
+    () => this.replies().find((r) => r.id === this.dialogId()) ?? null,
+  );
+  protected readonly dialogTitle = computed(() =>
+    this.dialogMode() === 'remove' ? this.copy.dialogRemoveTitle : this.copy.dialogRejectTitle,
+  );
+  /** The dialog's decision is running: nothing closes it. */
+  protected readonly dialogBusy = computed(() => {
+    const id = this.dialogId();
+    const mode = this.dialogMode();
+    return id !== null && mode !== null && this.busyWith(id, mode);
+  });
+  /** The dialog's refusal, shown in its danger form. */
+  protected readonly formError = signal<string | null>(null);
+  /** The decided row, dropped once the dialog has closed. */
+  private decidedOnClose: string | null = null;
   /** Id and message of the reply whose last decision failed (inline alert). */
   protected readonly failedActionId = signal<string | null>(null);
   protected readonly failedActionMessage = signal('');
@@ -255,7 +281,7 @@ export class ReviewResponseQueue {
   protected setStatus(status: ReviewResponseStatus): void {
     if (this.statusFilter() === status) return;
     this.statusFilter.set(status);
-    this.closeForm();
+    this.failedActionId.set(null);
     void this.load();
   }
 
@@ -351,31 +377,104 @@ export class ReviewResponseQueue {
 
   // ── Decisions ────────────────────────────────────────────────────────────
 
-  /** A reason form opened or closed (its opener, Cancel or Escape). One form is
-   *  open at a time. The danger form starts each open clean, focuses its own field
-   *  and ignores a close while the row's request runs. */
-  protected onFormOpen(id: string, mode: ReasonedDecision, open: boolean): void {
-    if (open) {
-      this.failedActionId.set(null);
-      this.formMode.set(mode);
-      this.formOpenId.set(id);
-    } else if (this.formOpenId() === id && this.formMode() === mode) {
-      this.closeForm();
+  /** A row's Reject or Remove: open the dialog. Runs in the opener's click, never
+   *  an effect (NG0602). */
+  protected openForm(id: string, mode: ReasonedDecision): void {
+    this.failedActionId.set(null);
+    this.formError.set(null);
+    this.decidedOnClose = null;
+    this.dialogId.set(id);
+    this.dialogMode.set(mode);
+    this.dialog().open();
+  }
+
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). A decided row
+   * leaves now and the region announces. After a lost race or a vendor edit the
+   * list reloads first. Cancel leaves focus on the opener, which the dialog restores.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const id = this.dialogId();
+    const mode = this.dialogMode();
+    const decided = this.decidedOnClose;
+    this.decidedOnClose = null;
+    this.dialogId.set(null);
+    this.dialogMode.set(null);
+    this.formError.set(null);
+    if (result.message) this.liveMessage.set(result.message);
+    if (decided) {
+      this.removeRow(decided);
+      return;
+    }
+    if (result.reload) await this.load();
+    if (id && mode) this.refocus([`reply-${id}-${mode}`, 'admin-replies-heading']);
+  }
+
+  /** Approve, the one decision without a form. */
+  protected async approve(id: string): Promise<void> {
+    if (this.pendingActionId()) return;
+    const row = this.replies().find((r) => r.id === id);
+    if (!row) return;
+    const counted = row.status === 'pending';
+    this.failedActionId.set(null);
+    this.pendingActionId.set(id);
+    this.pendingDecision.set('approve');
+    try {
+      await this.api.decide(id, { decision: 'approve', expected_updated_at: row.updated_at });
+      this.removeRow(id);
+      if (counted) this.summaryStore.decrement('reviewResponses');
+      this.liveMessage.set(announcement('approve'));
+    } catch (err) {
+      const stale = staleMessage(err);
+      if (stale) {
+        this.liveMessage.set(stale);
+        void this.load();
+      } else {
+        this.failedActionId.set(id);
+        this.failedActionMessage.set(failedMessage());
+        this.focusAfterRender(`reply-${id}-failed`);
+      }
+    } finally {
+      this.clearPending();
     }
   }
 
-  protected closeForm(): void {
-    this.formOpenId.set(null);
-    this.formMode.set(null);
+  /** The danger form checked the reason. For Remove, this is step two's press.
+   *  Parent contract (§5.0d): the error clears and busy sets, both synchronously. */
+  protected async decide(decision: ReasonedDecision, reason: string): Promise<void> {
+    const row = this.dialogRow();
+    if (!row || this.pendingActionId()) return;
+    // Read before the row is dropped: only a pending reply is in the count.
+    const counted =
+      row.status === 'pending' && REVIEW_RESPONSE_DECISIONS[decision].from === 'pending';
+    const input: DecideReviewResponseInput = {
+      decision,
+      reason,
+      expected_updated_at: row.updated_at,
+    };
+    this.formError.set(null);
+    this.pendingActionId.set(row.id);
+    this.pendingDecision.set(decision);
+    try {
+      await this.api.decide(row.id, input);
+      this.clearPending();
+      if (counted) this.summaryStore.decrement('reviewResponses');
+      this.decidedOnClose = row.id;
+      this.dialog().finish(announcement(decision));
+    } catch (err) {
+      this.clearPending();
+      const stale = staleMessage(err);
+      if (stale) {
+        this.dialog().finish(stale, { reload: true });
+        return;
+      }
+      this.formError.set(failedMessage());
+    }
   }
 
-  protected approve(id: string): Promise<void> {
-    return this.submit(id, { decision: 'approve' });
-  }
-
-  /** The danger form checked the reason. For Remove, this is step two's press. */
-  protected decide(id: string, decision: ReasonedDecision, reason: string): Promise<void> {
-    return this.submit(id, { decision, reason });
+  private clearPending(): void {
+    this.pendingActionId.set(null);
+    this.pendingDecision.set(null);
   }
 
   /** Focus an element of this queue once the next render lands: by id, or by a
@@ -386,66 +485,6 @@ export class ReviewResponseQueue {
       { write: () => this.host.nativeElement.querySelector<HTMLElement>(query)?.focus() },
       { injector: this.injector },
     );
-  }
-
-  private async submit(id: string, decision: DecisionWithoutVersion): Promise<void> {
-    if (this.pendingActionId()) return;
-    // Read before the row is dropped: only a pending reply is in the count.
-    const row = this.replies().find((r) => r.id === id);
-    if (!row) return;
-    const wasCounted = row.status === 'pending';
-    // The version on screen is the version decided on (§11c.7). A vendor edit since
-    // the load answers `409 REVIEW_RESPONSE_CHANGED` instead of approving unseen text.
-    const input: DecideReviewResponseInput = { ...decision, expected_updated_at: row.updated_at };
-    this.failedActionId.set(null);
-    this.pendingActionId.set(id);
-    this.pendingDecision.set(decision.decision);
-    try {
-      await this.api.decide(id, input);
-      this.closeForm();
-      this.removeRow(id);
-      if (wasCounted && REVIEW_RESPONSE_DECISIONS[input.decision].from === 'pending') {
-        this.summaryStore.decrement('reviewResponses');
-      }
-      this.liveMessage.set(announcement(input.decision));
-    } catch (err) {
-      this.handleDecisionError(id, err);
-    } finally {
-      this.pendingActionId.set(null);
-      this.pendingDecision.set(null);
-    }
-  }
-
-  /**
-   * `409 REVIEW_RESPONSE_WRONG_STATE`: someone else moved the reply first. Say so
-   * and reload, so the list shows the state that won.
-   * `409 REVIEW_RESPONSE_CHANGED`: the vendor edited or resubmitted the reply after
-   * the load. Say so and reload, so the card shows the new text before anyone
-   * decides on it. Anything else is a retryable failure, shown on the card.
-   */
-  private handleDecisionError(id: string, err: unknown): void {
-    const code = apiErrorCode(err);
-    if (code === 'REVIEW_RESPONSE_CHANGED') {
-      this.closeForm();
-      this.liveMessage.set(
-        $localize`:@@admin.replies.announce.vendorChanged:The vendor changed this reply. Read the new version before deciding.`,
-      );
-      void this.load();
-      return;
-    }
-    if (code === 'REVIEW_RESPONSE_WRONG_STATE') {
-      this.closeForm();
-      this.liveMessage.set(
-        $localize`:@@admin.replies.announce.alreadyChanged:Already changed. That reply was decided, edited or withdrawn before your decision reached it, so the list has been reloaded.`,
-      );
-      void this.load();
-      return;
-    }
-    this.failedActionId.set(id);
-    this.failedActionMessage.set(
-      $localize`:@@admin.replies.action.failed:Something went wrong. Nothing was changed. Please try again.`,
-    );
-    this.focusAfterRender(`reply-${id}-failed`);
   }
 
   /** Drop a decided row, then move focus by the queues' one rule
@@ -473,6 +512,28 @@ function announcement(decision: ReviewResponseDecision): string {
     case 'remove':
       return $localize`:@@admin.replies.announce.removed:Reply removed from the product page. The vendor can see your reason and cannot reply to that review again.`;
   }
+}
+
+/**
+ * A `409` that means the card is out of date, as the announcement to make, or null.
+ * `REVIEW_RESPONSE_CHANGED`: the vendor edited or resubmitted the reply after the
+ * load, so the list reloads and shows the new text before anyone decides on it.
+ * `REVIEW_RESPONSE_WRONG_STATE`: someone else moved the reply first, so the list
+ * reloads and shows the state that won. Anything else is a retryable failure.
+ */
+function staleMessage(err: unknown): string | null {
+  switch (apiErrorCode(err)) {
+    case 'REVIEW_RESPONSE_CHANGED':
+      return $localize`:@@admin.replies.announce.vendorChanged:The vendor changed this reply. Read the new version before deciding.`;
+    case 'REVIEW_RESPONSE_WRONG_STATE':
+      return $localize`:@@admin.replies.announce.alreadyChanged:Already changed. That reply was decided, edited or withdrawn before your decision reached it, so the list has been reloaded.`;
+    default:
+      return null;
+  }
+}
+
+function failedMessage(): string {
+  return $localize`:@@admin.replies.action.failed:Something went wrong. Nothing was changed. Please try again.`;
 }
 
 /** The `code` from the API's `{ error: { code } }` envelope, or `null`. */

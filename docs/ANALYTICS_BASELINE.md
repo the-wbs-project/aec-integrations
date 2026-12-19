@@ -822,7 +822,9 @@ time with `curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|
 > its own AC named as a valid outcome.
 >
 > **Re-open trigger, named so this is a decision and not a drift:** re-run this measurement when
-> `app_started` sustains **200+ page loads a day** for a week, or immediately after the first paid or
+> `app_started` sustains **200+ page loads a day** for a week,
+> *(2026-12-17, AECI-2568: `app_started` is retired, so this half of the trigger can no longer be read.
+> It needs restating on another signal. That is Chris's call and is open.)* or immediately after the first paid or
 > outbound marketing campaign lands. The scale, not the mechanism, is what makes the proxy worth it.
 > Watching that no longer needs a manual pull: since **AECI-870** the digest and the `/admin/overview`
 > lead tile print a browser-start line from the same `app_started` beacon (§13 **D21**), so the

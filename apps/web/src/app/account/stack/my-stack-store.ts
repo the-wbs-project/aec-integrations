@@ -1,12 +1,16 @@
 import { isPlatformBrowser } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import { Injectable, Injector, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 
 import { ApiErrorCode, type MyStackResponse, type StackItem } from '@aeci/shared';
 
 import { Analytics, type StackCounts, type StackSurface } from '../../analytics/analytics';
+import { AuthService } from '../../auth/auth.service';
+import { hasLiveSession } from '../../auth/session-recovery';
+import { SessionStatus } from '../../auth/session-status';
 import { AccountApi } from '../account-api';
 import { MY_STACK_ON } from './my-stack-flag';
+import { stackFailureOf, type StackFailure } from './stack-failure';
 
 /**
  * Whether My stack can be used in this browser session.
@@ -21,8 +25,13 @@ import { MY_STACK_ON } from './my-stack-flag';
  */
 export type StackAvailability = 'unknown' | 'loading' | 'off' | 'ready' | 'failed';
 
-/** How a save ended. `limit` is the 200-product cap (`422 STACK_LIMIT`). */
-export type StackSaveOutcome = 'added' | 'limit' | 'off' | 'error';
+/**
+ * How a save ended. `added`, or `off` (the switch went off and every surface hides), or
+ * one of the {@link StackFailure} kinds: `limit` is the 200-product cap
+ * (`422 STACK_LIMIT`), `stale` a group another tab deleted, `session` a session that
+ * ended, `rate` the write limiter.
+ */
+export type StackSaveOutcome = 'added' | 'off' | StackFailure;
 
 /**
  * `MyStackStore`: the reader's own My stack, held once per browser session
@@ -47,6 +56,20 @@ export type StackSaveOutcome = 'added' | 'limit' | 'off' | 'error';
  * A `404` on a write can also mean the item or group went away, so a write's `404`
  * re-reads the list to tell the two apart.
  *
+ * ── A FAILED WRITE (AECI-2551) ─────────────────────────────────────────────
+ * A failure that says this page's copy is out of date re-reads the list before it
+ * throws, so counts, groups and the add box show what the server holds: `404` (an item
+ * or group another tab removed), `409` (a group name another tab took) and `422` (a cap
+ * another tab filled). Each surface then shows one plain sentence (`stack-failure.ts`).
+ *
+ * A `401` follows the authenticated reads' rule (`auth/session-recovery.ts`, AECI-954):
+ * ask the browser to repair its session, and retry once when one survives. A `401`
+ * comes from `requireAuth()`, before any write, so the retry cannot write twice. When
+ * no session survives, {@link sessionEnded} turns on, the header shows "Sign in"
+ * (`SessionStatus.markSignedOut`), and every surface shows `aec-stack-session-ended`
+ * in place of "Try again". A retry that still answers `401` is a plain failure: signing
+ * in again would not fix it (the loop the AECI-954 header names).
+ *
  * ── THE FIRST-SAVE NOTICE (§6) ─────────────────────────────────────────────
  * A save while `settings.notice_seen_at` is null opens the notice ({@link noticeOpen})
  * and records the surface that saved ({@link noticeSurface}). `aec-stack-notice`
@@ -64,6 +87,7 @@ export type StackSaveOutcome = 'added' | 'limit' | 'off' | 'error';
 @Injectable({ providedIn: 'root' })
 export class MyStackStore {
   private readonly api = inject(AccountApi);
+  private readonly injector = inject(Injector);
   private readonly analytics = inject(Analytics);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
   /** The tier's switch, read from the page (`MY_STACK_ON`), never from the API. */
@@ -108,6 +132,13 @@ export class MyStackStore {
     group_count: this.groups().length,
   }));
 
+  /**
+   * True once a request found the session over and the browser could not repair it
+   * (AECI-2551). Every surface then shows `aec-stack-session-ended`. A full page load
+   * after sign-in starts a new store, so nothing resets it.
+   */
+  readonly sessionEnded = signal(false);
+
   /** Where the first-save notice was opened, or `null`. */
   readonly noticeSurface = signal<StackSurface | null>(null);
 
@@ -137,7 +168,7 @@ export class MyStackStore {
     if (this.pending) return this.pending;
     if (this.stack() === null) this.availability.set('loading');
     this.pending = Promise.resolve()
-      .then(() => this.api.getStack())
+      .then(() => this.withSession(() => this.api.getStack()))
       .then((res) => this.apply(res))
       .catch((err: unknown) => {
         if (isStatus(err, 404)) {
@@ -167,8 +198,7 @@ export class MyStackStore {
       res = await this.write(() => this.api.addStackItem(productId, groupId));
     } catch (err) {
       if (this.availability() === 'off') return 'off';
-      if (isStackLimit(err)) return 'limit';
-      return 'error';
+      return this.failureOf(err);
     }
     const firstSave = res.settings.notice_seen_at === null && !this.noticeMarked;
     if (firstSave) {
@@ -181,17 +211,44 @@ export class MyStackStore {
 
   /**
    * Run a write and keep its answer, which is always the whole list. Throws on
-   * failure. A `404` re-reads first, so a switched-off feature lands in `off`.
+   * failure. A `401` goes through {@link withSession}. A `404`, `409` or `422` re-reads
+   * the list first (AECI-2551): a switched-off feature lands in `off`, and otherwise
+   * the page shows what the server holds.
    */
   async write(call: () => Promise<MyStackResponse>): Promise<MyStackResponse> {
     try {
-      const res = await call();
+      const res = await this.withSession(call);
       this.apply(res);
       return res;
     } catch (err) {
-      if (isStatus(err, 404)) await this.load(true);
+      if (isStatus(err, 404) || isStatus(err, 409) || isStatus(err, 422)) {
+        await this.load(true);
+      }
       throw err;
     }
+  }
+
+  /**
+   * Run a request under the session rule (AECI-954, AECI-2551). A `401` asks the
+   * browser to repair its session. When one survives, the request runs once more and
+   * its answer or error stands. When none does, {@link sessionEnded} turns on, the
+   * header shows "Sign in", and the `401` is thrown. Reads and the download use it too.
+   */
+  async withSession<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (err) {
+      if (!isStatus(err, 401) || !this.isBrowser) throw err;
+      if (await hasLiveSession(this.injector.get(AuthService))) return call();
+      this.sessionEnded.set(true);
+      this.injector.get(SessionStatus).markSignedOut();
+      throw err;
+    }
+  }
+
+  /** The kind of a failed write, for the shared wording (`stack-failure.ts`). */
+  failureOf(err: unknown): StackFailure {
+    return stackFailureOf(err, this.sessionEnded());
   }
 
   /**
@@ -231,12 +288,29 @@ export class MyStackStore {
   async removeProduct(productId: string): Promise<StackItem[]> {
     const items = this.items().filter((i) => i.product.id === productId);
     for (const item of items) {
-      await this.write(() => this.api.removeStackItem(item.id));
+      await this.removeItem(item.id);
     }
     if (items.length > 0) {
       this.analytics.stackEdited({ change: 'item_removed', ...this.counts() });
     }
     return items;
+  }
+
+  /**
+   * Remove one saved item. A `404` whose re-read shows the item gone is a removal
+   * another tab already made (AECI-2551): the reader asked for it gone, and it is, so
+   * it resolves. Any other failure throws.
+   */
+  async removeItem(itemId: string): Promise<void> {
+    try {
+      await this.write(() => this.api.removeStackItem(itemId));
+    } catch (err) {
+      const gone =
+        isStatus(err, 404) &&
+        this.availability() === 'ready' &&
+        !this.items().some((i) => i.id === itemId);
+      if (!gone) throw err;
+    }
   }
 
   /** Move one saved item to a group, or to "no group" with `null` (AECI-2508). */

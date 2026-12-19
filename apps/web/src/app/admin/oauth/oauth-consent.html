@@ -1,0 +1,102 @@
+<!-- AECI-2574: the admin MCP sign-in consent. The console recipe: heading, caption,
+     one panel, primary and secondary actions (the reindex queue's panel and buttons). -->
+<section aria-labelledby="admin-oauth-consent-heading" class="max-w-prose">
+  <h2
+    id="admin-oauth-consent-heading"
+    class="text-(--text-primary)"
+    i18n="@@admin.oauthConsent.heading"
+  >
+    Sign an app in to the admin tools
+  </h2>
+  <p [class]="captionClass" class="mt-2" i18n="@@admin.oauthConsent.intro">
+    An app is asking to use the AECi admin tools as you. It will be able to make claim offers in
+    your name. Access ends after 24 hours, or at once if you stop being an admin.
+  </p>
+
+  <p class="sr-only" role="status" aria-live="polite">{{ liveMessage() }}</p>
+
+  @switch (state()) { @case ('loading') {
+  <p class="mt-6 text-t-16 text-(--text-secondary)" i18n="@@admin.oauthConsent.loading">
+    Loading the sign-in request…
+  </p>
+  } @case ('invalid') {
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.oauthConsent.invalid">
+      This sign-in request has expired, was already answered, or was opened in another browser.
+    </p>
+    <p [class]="captionClass" class="mt-2" i18n="@@admin.oauthConsent.invalidHelp">
+      Start the sign-in again from the app.
+    </p>
+  </div>
+  } @case ('failed') {
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.oauthConsent.loadFailed">
+      We could not load the sign-in request. Your session may have expired.
+    </p>
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.oauthConsent.retry"
+    >
+      Try again
+    </button>
+  </div>
+  } @case ('ready') { @if (view(); as v) {
+  <div [class]="panelClass" class="mt-6" data-testid="admin-oauth-consent-panel">
+    <dl class="grid gap-3">
+      <div>
+        <dt [class]="captionClass" i18n="@@admin.oauthConsent.clientName">The app calls itself</dt>
+        <dd class="text-t-16 font-semibold text-(--text-primary)">{{ v.client_name }}</dd>
+      </div>
+      <div>
+        <dt [class]="captionClass" i18n="@@admin.oauthConsent.redirectHost">Sign-in goes to</dt>
+        <dd class="text-t-16 font-semibold text-(--text-primary)">{{ v.redirect_host }}</dd>
+      </div>
+    </dl>
+    @if (v.redirect_is_loopback) {
+    <p class="mt-4 text-t-14 text-(--text-primary)" i18n="@@admin.oauthConsent.loopback">
+      This sign-in goes to a program on this computer. Approve only if you just started it yourself,
+      for example from Claude Code.
+    </p>
+    } @else {
+    <p [class]="captionClass" class="mt-4" i18n="@@admin.oauthConsent.nameWarning">
+      The app chooses its own name. Check where the sign-in goes, and approve only if you started
+      this sign-in yourself.
+    </p>
+    } @if (decideFailed()) {
+    <p
+      role="alert"
+      class="mt-4 text-t-14 text-(--text-primary)"
+      i18n="@@admin.oauthConsent.decideFailed"
+    >
+      That did not go through. Try again.
+    </p>
+    }
+    <div class="mt-6 flex flex-wrap gap-3">
+      <button
+        aecButton
+        type="button"
+        [disabled]="busy()"
+        (click)="decide('approve')"
+        data-testid="admin-oauth-consent-approve"
+        i18n="@@admin.oauthConsent.approve"
+      >
+        Approve
+      </button>
+      <button
+        aecButton
+        type="button"
+        variant="secondary"
+        [disabled]="busy()"
+        (click)="decide('deny')"
+        data-testid="admin-oauth-consent-deny"
+        i18n="@@admin.oauthConsent.deny"
+      >
+        Deny
+      </button>
+    </div>
+  </div>
+  } } }
+</section>
