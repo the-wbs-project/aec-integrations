@@ -2,7 +2,9 @@
 
 This document tells a new legal agent what its job is and how to do it. It was written on
 2026-12-17, the day after all six legal documents took effect, when the agent moved from a local
-Conductor workspace (`quebec-v1`) to a cloud session. Its companion, `docs/LEGAL_AGENT_NOTES.md`,
+Conductor workspace (`quebec-v1`) to a cloud session. On 2026-12-19 the role moved to a Conductor
+named Marlo in the Conductor app on Chris's Mac. `docs/LEGAL_IMPACT_REVIEW.md` §6 says how to reach
+it. Its companion, `docs/LEGAL_AGENT_NOTES.md`,
 holds what the previous agent knew that no other document records.
 
 Read this file first. Then read the notes. Then load only the record sections a question needs.

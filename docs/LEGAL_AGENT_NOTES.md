@@ -1,7 +1,8 @@
 # Legal agent: saved notes
 
 What the first legal agent knew on 2026-12-17 that no governing document records. It ran from
-2026-11-28 to 2026-12-17 in the `quebec-v1` Conductor workspace. Its role is described in
+2026-11-28 to 2026-12-17 in the `quebec-v1` Conductor workspace. The role moved to the Conductor
+Marlo on 2026-12-19. Its role is described in
 `docs/LEGAL_AGENT_HANDOFF.md`.
 
 A note here is a pointer or a lesson, not a rule. When a note and a governing doc disagree, the doc

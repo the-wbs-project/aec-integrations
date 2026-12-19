@@ -280,9 +280,19 @@ has already said. Its role is `docs/LEGAL_AGENT_HANDOFF.md`. Its saved notes are
 behaviour, or when a `decision` needs a first legal read before it reaches Chris, ask that agent
 instead of guessing.
 
-The agent ran in the `quebec-v1` Conductor workspace until 2026-12-17 and then moved to a cloud
-session. Check `ListAgents` for the name **"Legal Agent"** first. If it is not listed, ask Chris to
-pass the question on, say so in the verdict sentence, and continue with the trigger map alone.
+The agent ran in the `quebec-v1` Conductor workspace from 2026-11-28 to 2026-12-17, then in a cloud
+session. Since 2026-12-19 it is a Conductor named **Marlo** in the Conductor app on Chris's Mac.
+Marlo is a Conductor, an orchestrating chat in the Conductor sidebar. It is not a workspace. Reach
+it this way:
+
+- An agent that reports to a Conductor asks that Conductor to relay the question to Marlo.
+- An agent with the Conductor MCP tools sends the question with `SendSessionMessage` to session
+  `2c401ead-d8ea-40bd-86a6-2ead5096c047`.
+- Any other agent, such as a cloud session, cannot reach Marlo. It writes the question on the
+  Linear issue and asks Chris to pass it to Marlo.
+
+Chris opens Marlo with `conductor://conductor?id=3ab9ea67-0851-4321-a895-c71005a66b00`. If no answer
+comes, say so in the verdict sentence and continue with the trigger map alone.
 
 Write the question the way §2 wants the verdict: the behaviour in plain words, the document and
 section you think it touches, the sentence you quoted, and the verdict you are leaning to. One
@@ -307,7 +317,7 @@ To keep the signal clean, these are `none` and the verdict sentence may say so i
 ## 8. Maintaining this document
 
 - When a legal page gains a section, add its rows here in the same PR.
-- When the legal agent's home changes, update §6 and `docs/LEGAL_AGENT_HANDOFF.md`; the "Legal Agent" name is the stable one.
+- When the legal agent's home changes, update §6 and `docs/LEGAL_AGENT_HANDOFF.md`.
 - When a trigger fires that this table did not predict, add the row with the issue id. That is the
   only kind of history this file keeps.
 - When counsel changes a position (arbitration, governing law, a retention period), the row's third
