@@ -39,3 +39,7 @@ This is not the vendor epic AECI-2337. That one is for vendors, is parked until 
 - **The review app's shared bearer token.** One secret for every admin cannot tell callers apart, and the audit row must name the admin.
 - **Supabase as the OAuth server.** The site's own sign-in already proves an admin, and the library is proven in the review app. A second identity flow would be new risk for no gain.
 - **The Agents SDK's `McpAgent`.** It needs a Durable Object, which ADR 0023 declined. A stateless server needs neither.
+
+## Amendment 2026-12-19: the re-crawl worklist tools (AECI-2585)
+
+Five tools join `create_claim_offer`: `reindex_status`, `reindex_next`, `reindex_mark_done`, `reindex_record_quota_stop` and `reindex_submissions` (`lib/admin-mcp/reindex-tools.ts`, `API_CONTRACTS.md` §6.16a). The brief proposed a new scoped bearer token with a service actor. Chris ruled on 2026-12-19 to reuse this server instead, for the reason under "Alternatives rejected": the audit row must name the admin. No new secret. The clear runs the Done button's batch through `buildClearReindexBatch` (`lib/reindex-worklist.ts`). A quota stop is one `reindex.quota_stopped` audit row, not a new table.

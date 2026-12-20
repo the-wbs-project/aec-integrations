@@ -34,6 +34,27 @@ import {
   runCreateClaimOffer,
 } from './create-claim-offer-tool';
 import type { AdminMcpProps } from './provider';
+import {
+  REINDEX_MARK_DONE_DESCRIPTION,
+  REINDEX_MARK_DONE_TOOL,
+  REINDEX_NEXT_DESCRIPTION,
+  REINDEX_NEXT_TOOL,
+  REINDEX_RECORD_QUOTA_STOP_DESCRIPTION,
+  REINDEX_RECORD_QUOTA_STOP_TOOL,
+  REINDEX_STATUS_DESCRIPTION,
+  REINDEX_STATUS_TOOL,
+  REINDEX_SUBMISSIONS_DESCRIPTION,
+  REINDEX_SUBMISSIONS_TOOL,
+  reindexMarkDoneInputShape,
+  reindexNextInputShape,
+  reindexQuotaStopInputShape,
+  reindexSubmissionsInputShape,
+  runReindexMarkDone,
+  runReindexNext,
+  runReindexRecordQuotaStop,
+  runReindexStatus,
+  runReindexSubmissions,
+} from './reindex-tools';
 
 export const ADMIN_MCP_SERVER_NAME = 'aeci-admin';
 
@@ -72,6 +93,19 @@ export function toolError(error: unknown): CallToolResult {
     details: null,
   };
   return { isError: true, content: [{ type: 'text', text: JSON.stringify(body) }] };
+}
+
+/** A tool's result as `structuredContent` and as JSON text, or its failure as a tool error. */
+async function asToolResult(run: () => Promise<object>): Promise<CallToolResult> {
+  try {
+    const result = await run();
+    return {
+      content: [{ type: 'text', text: JSON.stringify(result) }],
+      structuredContent: result as Record<string, unknown>,
+    };
+  } catch (error) {
+    return toolError(error);
+  }
 }
 
 function siteOrigin(env: Env, request: Request): string {
@@ -132,6 +166,60 @@ export function buildAdminMcpServer(
         return toolError(error);
       }
     },
+  );
+
+  // The Google re-crawl worklist (AECI-2585). Reads first, then the two writes.
+  const reindexCaller = { userId: caller.userId, forward, path: MCP_PATH };
+  const read = { readOnlyHint: true, openWorldHint: false } as const;
+  server.registerTool(
+    REINDEX_STATUS_TOOL,
+    {
+      title: 'Re-crawl worklist status',
+      description: REINDEX_STATUS_DESCRIPTION,
+      inputSchema: {},
+      annotations: read,
+    },
+    () => asToolResult(() => runReindexStatus(db)),
+  );
+  server.registerTool(
+    REINDEX_NEXT_TOOL,
+    {
+      title: 'Next page to request in Search Console',
+      description: REINDEX_NEXT_DESCRIPTION,
+      inputSchema: reindexNextInputShape,
+      annotations: read,
+    },
+    (input) => asToolResult(() => runReindexNext(db, input)),
+  );
+  server.registerTool(
+    REINDEX_SUBMISSIONS_TOOL,
+    {
+      title: 'Search engine submission history',
+      description: REINDEX_SUBMISSIONS_DESCRIPTION,
+      inputSchema: reindexSubmissionsInputShape,
+      annotations: read,
+    },
+    (input) => asToolResult(() => runReindexSubmissions(db, input)),
+  );
+  server.registerTool(
+    REINDEX_MARK_DONE_TOOL,
+    {
+      title: 'Mark a worklist row done',
+      description: REINDEX_MARK_DONE_DESCRIPTION,
+      inputSchema: reindexMarkDoneInputShape,
+      annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    (input) => asToolResult(() => runReindexMarkDone(db, env, input, reindexCaller)),
+  );
+  server.registerTool(
+    REINDEX_RECORD_QUOTA_STOP_TOOL,
+    {
+      title: 'Record a Search Console quota stop',
+      description: REINDEX_RECORD_QUOTA_STOP_DESCRIPTION,
+      inputSchema: reindexQuotaStopInputShape,
+      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    (input) => asToolResult(() => runReindexRecordQuotaStop(db, env, input, reindexCaller)),
   );
   return server;
 }
