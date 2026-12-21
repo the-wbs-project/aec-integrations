@@ -1,0 +1,111 @@
+/**
+ * AECI-2601: the SQLite-only SQL ratchet in `scripts/check-sqlite-only-sql.mjs`.
+ * Exercises the real scanner, so a broken pattern fails here, not silently in lint.
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  BAN_DB_BATCH,
+  compareToAllowlist,
+  isScanned,
+  scanSource,
+  SQLITE_ONLY_TOKENS,
+} from '../scripts/check-sqlite-only-sql.mjs';
+
+describe('SQLite-only SQL ratchet', () => {
+  it('counts a banned token inside a sql template and a string', () => {
+    const src = [
+      "import { sql } from 'drizzle-orm';",
+      'const a = sql`SELECT value FROM json_each(${col})`;',
+      "const b = 'SELECT changes() AS n';",
+    ].join('\n');
+    expect(scanSource('src/lib/x.ts', src).tokens).toEqual({ json_each: 1, 'changes()': 1 });
+  });
+
+  it('ignores code and comments that name a token', () => {
+    const src = [
+      '// json_extract is banned outside the dialect module',
+      'const res = c.json(body);',
+      'const rowid = 1;',
+    ].join('\n');
+    expect(scanSource('src/lib/x.ts', src).tokens).toEqual({});
+  });
+
+  it('matches case-insensitively and across template spans', () => {
+    const src = 'const q = sql`SELECT GROUP_CONCAT(${a}) FROM t ORDER BY name COLLATE  NOCASE`;';
+    expect(scanSource('src/lib/x.ts', src).tokens).toEqual({
+      group_concat: 1,
+      'collate nocase': 1,
+    });
+  });
+
+  it('fails a new use in a file with no allowlist entry', () => {
+    expect(compareToAllowlist('src/lib/new.ts', { strftime: 1 }, undefined)).toHaveLength(1);
+  });
+
+  it('fails a file that grows past its entry, and one that shrank without the entry', () => {
+    expect(compareToAllowlist('src/lib/a.ts', { json_each: 3 }, { json_each: 2 })[0]).toMatch(
+      /dialect\.ts/,
+    );
+    expect(compareToAllowlist('src/lib/a.ts', { json_each: 1 }, { json_each: 2 })[0]).toMatch(
+      /Shrink/,
+    );
+  });
+
+  it('passes an allowlisted file that matches its entry', () => {
+    expect(compareToAllowlist('src/lib/a.ts', { json_each: 2 }, { json_each: 2 })).toEqual([]);
+  });
+
+  it('skips specs, the test harness, declarations and the dialect module', () => {
+    expect(isScanned('src/lib/a.ts')).toBe(true);
+    expect(isScanned('src/lib/a.spec.ts')).toBe(false);
+    expect(isScanned('src/test/harness.ts')).toBe(false);
+    expect(isScanned('src/db/dialect.ts')).toBe(false);
+    expect(isScanned('src/env.d.ts')).toBe(false);
+  });
+
+  it('finds db.batch calls for the switch that AECI-2603 turns on', () => {
+    const src = 'await db.batch([a]);\nawait this.db.batch([b]);\nsink.batch(points);';
+    expect(scanSource('src/lib/x.ts', src).batchLines).toEqual([1, 2]);
+    expect(BAN_DB_BATCH).toBe(false);
+  });
+
+  it('bans every token the issue lists', () => {
+    expect(SQLITE_ONLY_TOKENS.map((t) => t.id).sort()).toEqual(
+      [
+        'json_each',
+        'json_extract',
+        'json_valid',
+        'json_type',
+        'json_object',
+        'json_array',
+        'json(',
+        'group_concat',
+        'strftime',
+        'julianday',
+        'changes()',
+        'rowid',
+        'sqlite_master',
+        'ifnull',
+        'collate nocase',
+        'randomblob(',
+        'hex(',
+        'instr(',
+        'random()',
+      ].sort(),
+    );
+  });
+
+  it('keeps the allowlist sorted JSON with positive counts', () => {
+    const path = fileURLToPath(
+      new URL('../scripts/sqlite-only-sql-allowlist.json', import.meta.url),
+    );
+    const list = JSON.parse(readFileSync(path, 'utf8')) as Record<string, Record<string, number>>;
+    for (const counts of Object.values(list)) {
+      for (const n of Object.values(counts)) expect(n).toBeGreaterThan(0);
+    }
+  });
+});

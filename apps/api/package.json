@@ -66,7 +66,7 @@
     "test:integration": "dotenv -e .dev.vars -- vitest run --config vitest.integration.config.ts",
     "test:integration:ci": "vitest run --config vitest.integration.config.ts --reporter=default --reporter=json --outputFile=integration-results.json",
     "test:coverage": "vitest run --coverage",
-    "lint": "eslint .",
+    "lint": "node scripts/check-sqlite-only-sql.mjs && eslint .",
     "lint:fix": "eslint . --fix"
   },
   "dependencies": {

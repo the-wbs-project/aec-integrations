@@ -616,6 +616,14 @@ The guard is unit-tested as of AECI-597 (`apps/web/src/source-constraints.spec.t
 | `check-ai-attribution.mjs` | every tracked text file; with `--env`, the PR title and body. With `--commits`, the commit messages since the last successful push run | the AI tool footer phrase, any case, across line breaks, or in its Markdown link form. NUL-byte files are skipped | `AGENTS.md` bans AI attribution, and a squash merge copies the PR body onto `main` |
 | `docs:notifications:check` | `docs/NOTIFICATIONS.md` | a file that differs from the registry's output | The notification doc is generated (ADR 0038) |
 
+### API gate scripts (`apps/api/scripts/`)
+
+Run by `apps/api`'s own `lint` script before ESLint.
+
+| Gate | Scans | Fails on | Constraint |
+|---|---|---|---|
+| `check-sqlite-only-sql.mjs` | the text of every string and template literal in `apps/api/src/**/*.ts`, parsed with the TypeScript compiler. Skips `*.spec.ts`, `src/test/**` and `src/db/dialect.ts` | a SQLite-only token (`json_each`, `json_extract`, `json(`, `group_concat`, `strftime`, `changes()`, `rowid`, `sqlite_master`, `collate nocase` and the rest in `SQLITE_ONLY_TOKENS`) counted per file above its entry in `sqlite-only-sql-allowlist.json`, or below it. A shrunk file must shrink its entry in the same change. A `db.batch(` switch, off until AECI-2603, bans the call outside `src/db/batch.ts` | The move to Postgres (ADR 0065, AECI-2601): new SQLite-only SQL goes in the dialect module, so the port surface only shrinks |
+
 ### Spec-enforced guards from the redesign
 
 Lint cannot read these, so a spec holds them. `docs/TESTING_STRATEGY.md` §3.6 lists every one.
