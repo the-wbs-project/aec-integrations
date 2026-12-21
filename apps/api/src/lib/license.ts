@@ -124,6 +124,7 @@ import type { Db } from '../db/client';
 import { billingAccounts, licenses, products, productVendors, vendors } from '../db/schema';
 import { auditInsert, type BatchStmt } from './audit';
 import { planChangeMoves, planChangeSnapshotInserts } from './plan-change-ledger';
+import { abortIf } from '../db/batch';
 
 /** `audit_log.entity_type` for every row this module writes. `entity_id` is the
  *  BILLING ACCOUNT id, so an account's whole license trail shares one index key. */
@@ -337,11 +338,7 @@ function liveLicenseExists(vendorId: string) {
  * `vendors` statement.
  */
 export function noLiveLicenseSentinel(db: Db, vendorId: string): BatchStmt {
-  return db
-    .select({
-      guard: sql`CASE WHEN ${liveLicenseExists(vendorId)} THEN json('license-still-live') END`,
-    })
-    .from(sql`(SELECT 1)`);
+  return abortIf(db, sql`${liveLicenseExists(vendorId)}`, 'license-still-live', { inline: true });
 }
 
 /**
@@ -353,11 +350,7 @@ export function noLiveLicenseSentinel(db: Db, vendorId: string): BatchStmt {
  * pages would keep the old gate until TTL (AECI-1375, a mirror guard since AECI-1663).
  */
 export function liveLicenseRemainsSentinel(db: Db, vendorId: string): BatchStmt {
-  return db
-    .select({
-      guard: sql`CASE WHEN NOT ${liveLicenseExists(vendorId)} THEN json('no-live-license') END`,
-    })
-    .from(sql`(SELECT 1)`);
+  return abortIf(db, sql`NOT ${liveLicenseExists(vendorId)}`, 'no-live-license', { inline: true });
 }
 
 /**

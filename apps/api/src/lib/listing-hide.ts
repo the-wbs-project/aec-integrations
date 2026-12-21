@@ -47,9 +47,9 @@ import { ApiError } from '../errors';
 import { aeciOverrideNotificationAudit } from './aeci-override-notifications';
 import { auditInsert, type BatchStmt } from './audit';
 import type { VendorAuditStamp } from './audit-vendor';
-import { ONE_ROW } from './integration-claims';
 import { integrationCountRecomputeStmts } from './recompute-counts';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
+import { abortIf, abortIfNoChange } from '../db/batch';
 
 /** Ids per `IN (…)` read. D1 caps bound parameters per query at 100. */
 const ID_CHUNK = 80;
@@ -113,9 +113,7 @@ export function listingChangedError(): ApiError {
 
 /** A batch statement that aborts the batch when the UPDATE before it changed no row. */
 function raceSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${LISTING_HIDE_RACE_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, LISTING_HIDE_RACE_TOKEN);
 }
 
 /** True for the error {@link raceSentinel} raises, in D1 or SQLite. */
@@ -903,11 +901,11 @@ export function hiddenProductInsertPlan(
  * count joins `products` on `hidden_hide_id` exactly as `loadChildHides` does.
  */
 function childSetSentinel(db: Db, rootHideId: string, expected: number) {
-  return db
-    .select({
-      guard: sql`CASE WHEN (SELECT count(*) FROM listing_hides lh_c JOIN products lh_p ON lh_p.id = lh_c.entity_id AND lh_p.hidden_hide_id = lh_c.id WHERE lh_c.parent_id = ${rootHideId} AND lh_c.entity_type = 'product' AND lh_c.restored_at IS NULL) <> ${expected} THEN json(${LISTING_HIDE_RACE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`(SELECT count(*) FROM listing_hides lh_c JOIN products lh_p ON lh_p.id = lh_c.entity_id AND lh_p.hidden_hide_id = lh_c.id WHERE lh_c.parent_id = ${rootHideId} AND lh_c.entity_type = 'product' AND lh_c.restored_at IS NULL) <> ${expected}`,
+    LISTING_HIDE_RACE_TOKEN,
+  );
 }
 
 /**
@@ -917,21 +915,21 @@ function childSetSentinel(db: Db, rootHideId: string, expected: number) {
  * list, so it holds under D1's 100-parameter cap at any company size.
  */
 function sharedHiddenSentinel(db: Db, rootHideId: string, vendorId: string, expected: number) {
-  return db
-    .select({
-      guard: sql`CASE WHEN (SELECT count(DISTINCT lh_c.entity_id) FROM listing_hides lh_c JOIN products lh_p ON lh_p.id = lh_c.entity_id AND lh_p.hidden_hide_id = lh_c.id JOIN product_vendors lh_pv ON lh_pv.product_id = lh_c.entity_id JOIN vendors lh_v ON lh_v.id = lh_pv.vendor_id WHERE lh_c.parent_id = ${rootHideId} AND lh_c.entity_type = 'product' AND lh_c.restored_at IS NULL AND lh_v.id <> ${vendorId} AND lh_v.hidden_at IS NOT NULL AND lh_v.hidden_hide_id IS NOT NULL) <> ${expected} THEN json(${LISTING_HIDE_RACE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`(SELECT count(DISTINCT lh_c.entity_id) FROM listing_hides lh_c JOIN products lh_p ON lh_p.id = lh_c.entity_id AND lh_p.hidden_hide_id = lh_c.id JOIN product_vendors lh_pv ON lh_pv.product_id = lh_c.entity_id JOIN vendors lh_v ON lh_v.id = lh_pv.vendor_id WHERE lh_c.parent_id = ${rootHideId} AND lh_c.entity_type = 'product' AND lh_c.restored_at IS NULL AND lh_v.id <> ${vendorId} AND lh_v.hidden_at IS NOT NULL AND lh_v.hidden_hide_id IS NOT NULL) <> ${expected}`,
+    LISTING_HIDE_RACE_TOKEN,
+  );
 }
 
 /** Aborts the batch unless the company's `hidden_hide_id` is still `expected`
  *  (`IS`, so `null` compares as "still visible"). */
 export function vendorHideStateSentinel(db: Db, vendorId: string, expected: string | null) {
-  return db
-    .select({
-      guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendorId} AND ${vendors.hiddenHideId} IS ${expected}) THEN json(${LISTING_HIDE_RACE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`NOT EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendorId} AND ${vendors.hiddenHideId} IS ${expected})`,
+    LISTING_HIDE_RACE_TOKEN,
+  );
 }
 
 /** The `listing_hides` rows with these ids, by id. For the admin reads. */

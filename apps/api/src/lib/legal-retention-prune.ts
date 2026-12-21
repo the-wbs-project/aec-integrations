@@ -258,7 +258,7 @@ import {
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { TERMS_ACCEPTANCE_ENTITY_TYPE, TERMS_ACCEPTED_ACTION } from './reader-legal-acceptance';
 import { cutoffFor, MAX_CHUNKS_PER_TABLE, PRUNE_CHUNK_ROWS } from './retention-prune';
-import { runBatch } from '../db/batch';
+import { abortExpr, abortIf, runBatch } from '../db/batch';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -1290,9 +1290,7 @@ function inJsonList(column: SQL, ids: readonly string[]): SQL {
 
 /** A sentinel that aborts the batch when `condition` is true at commit time. */
 function abortWhen(db: Db, condition: SQL): BatchStmt {
-  return db
-    .select({ guard: sql`CASE WHEN ${condition} THEN json(${LEGAL_RETENTION_RACE_TOKEN}) END` })
-    .from(sql`(SELECT 1)`);
+  return abortIf(db, sql`${condition}`, LEGAL_RETENTION_RACE_TOKEN);
 }
 
 /** The tables a count sentinel reads. Fixed names, never input. */
@@ -1311,7 +1309,7 @@ function abortUnlessCount(db: Db, table: SentinelTable, where: SQL, expected: nu
   // `table` is one of the fixed names in LEGAL_PRUNABLE, so `sql.raw` binds nothing unsafe.
   const source = sql.raw(`"${table}"`);
   return db
-    .select({ guard: sql`json(${LEGAL_RETENTION_RACE_TOKEN})` })
+    .select({ guard: abortExpr(LEGAL_RETENTION_RACE_TOKEN) })
     .from(sql`(SELECT count(*) AS "n" FROM ${source} WHERE ${where}) AS "ac"`)
     .where(sql`"ac"."n" <> ${expected}`);
 }

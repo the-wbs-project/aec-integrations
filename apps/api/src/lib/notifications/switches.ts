@@ -33,6 +33,7 @@ import type { Db } from '../../db/client';
 import { notificationSettings } from '../../db/schema';
 import { auditInsert, type BatchStmt } from '../audit';
 import { NOTIFICATIONS, type NotificationEntry } from './registry';
+import { abortExpr } from '../../db/batch';
 
 /** The reserved key for the `EMAIL_BCC` blind copy and the separate operator `COPY:`. No
  *  registry id may equal it (`registry.spec.ts`). */
@@ -174,7 +175,7 @@ export function switchWriteStatements(
     .select({
       guard: sql`CASE WHEN COALESCE((SELECT ${notificationSettings.enabled} FROM ${notificationSettings}
         WHERE ${notificationSettings.key} = ${input.key}), 1) <> ${fromInt}
-        THEN json(${RACE_TOKEN}) END`,
+        THEN ${abortExpr(RACE_TOKEN)} END`,
     })
     .from(sql`(SELECT 1)`);
 

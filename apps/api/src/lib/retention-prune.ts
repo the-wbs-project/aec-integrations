@@ -160,7 +160,7 @@ import {
 } from '../db/schema';
 import { shiftDay } from './admin-analytics';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 // ---------------------------------------------------------------------------
 // Configuration (§7.4: "the window lives in a config constant, not a literal")
@@ -835,9 +835,7 @@ async function planLedgerPrune(
 
 /** A sentinel that aborts the batch when `condition` is true at commit time. */
 function abortWhen(db: Db, condition: SQL): BatchStmt {
-  return db
-    .select({ guard: sql`CASE WHEN ${condition} THEN json(${RETENTION_RACE_TOKEN}) END` })
-    .from(sql`(SELECT 1)`);
+  return abortIf(db, sql`${condition}`, RETENTION_RACE_TOKEN);
 }
 
 /** True when a batch failed because one of this module's sentinels fired. */

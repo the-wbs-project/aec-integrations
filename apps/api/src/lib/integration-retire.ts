@@ -19,13 +19,13 @@ import type { Db } from '../db/client';
 import { integrationFieldChallenges } from '../db/schema';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import type { PortalNotificationId } from './notifications/registry';
-import { ONE_ROW } from './integration-claims';
 import {
   anchorColumnSql,
   contestAnchorWhere,
   toContestAnchor,
   type ContestAnchor,
 } from './integration-contests';
+import { ONE_ROW, abortExpr, abortIfNoChange } from '../db/batch';
 
 /** `audit_log.entity_type` for every write to a `connector_evidenced_pairs` row
  *  (AECI-1091), as promote records a pair write (`routes/promote.ts`). */
@@ -54,9 +54,7 @@ export const RETIRE_CLOSED_CONTEST_REASON = 'integration retired';
  * it fires even when the guarded row is gone.
  */
 export function retireRaceSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('integration-retire-race') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'integration-retire-race', { inline: true });
 }
 
 /**
@@ -76,7 +74,7 @@ export function noOpenContestsSentinel(db: Db, anchor: ContestAnchor | string) {
         SELECT 1 FROM ${integrationFieldChallenges}
         WHERE ${anchorColumnSql(kind)} = ${id}
           AND ${integrationFieldChallenges.status} = 'open'
-      ) THEN json('integration-retire-race') END`,
+      ) THEN ${abortExpr('integration-retire-race', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

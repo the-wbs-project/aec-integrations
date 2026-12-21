@@ -44,8 +44,8 @@ import { ApiError } from '../errors';
 import { auditInsert, workflowTransitionInsert, type BatchStmt } from './audit';
 import type { GrantableAccount } from './authz';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
-import { ONE_ROW } from './integration-claims';
 import { ownerSeatExistsSql } from './owner-seat';
+import { ONE_ROW, abortExpr } from '../db/batch';
 
 /** The role a granted seat drops back to on revoke — the `profiles` default. */
 const REVIEWER_ROLE = 'reviewer';
@@ -466,7 +466,7 @@ export function claimUndecidedSentinel(
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${vendorRequests}
           WHERE ${vendorRequests.id} = ${requestId}
             AND ${vendorRequests.status} IN ('open', 'in_review')${routed})
-        THEN json(${CLAIM_DECIDED_TOKEN}) END`,
+        THEN ${abortExpr(CLAIM_DECIDED_TOKEN)} END`,
     })
     .from(ONE_ROW);
 }

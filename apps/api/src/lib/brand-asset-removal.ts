@@ -32,9 +32,8 @@ import { auditLog, productProposals, products, productVendors, vendors } from '.
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { vendorAuditStamp } from './audit-vendor';
 import { loadProductsClaimedByAnother } from './claimed-vendors';
-import { ONE_ROW } from './integration-claims';
 import { vendorUploadedLogoPaths } from './vendor-provenance';
-import { runBatch } from '../db/batch';
+import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
 
 export const BRAND_ASSET_REMOVAL_RUN_METRIC = 'aeci.brand_assets.removal.run';
 export const BRAND_ASSET_REMOVAL_SOURCE = 'brand-asset-removal';
@@ -283,9 +282,7 @@ async function vendorLogoHistory(
 
 function raceGuard(db: Db, vendorId: string, claimEndedAt: string): BatchStmt {
   const current = sql`EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendorId} AND ${vendors.claimEndedAt} = ${claimEndedAt} AND ${vendors.brandAssetsRemovedAt} IS NULL)`;
-  return db
-    .select({ guard: sql`CASE WHEN NOT ${current} THEN json(${RACED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`NOT ${current}`, RACED_TOKEN);
 }
 
 function isRaceAbort(error: unknown): boolean {
@@ -490,9 +487,7 @@ function clearRowStatements(
   claimEndedAt: string,
   now: string,
 ): BatchStmt[] {
-  const changed = db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${RACED_TOKEN}) END` })
-    .from(ONE_ROW);
+  const changed = abortIfNoChange(db, RACED_TOKEN);
   if (row.entityType === 'vendor') {
     return [
       db

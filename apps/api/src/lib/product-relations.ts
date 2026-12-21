@@ -39,8 +39,7 @@ import type { BatchStmt } from './audit';
 import { textAsc } from './collation';
 import { displayOrderAsc } from './display-order';
 import type { DataObjectResolver, DataObjectTerm } from './data-object-vocabulary';
-import { ONE_ROW } from './integration-claims';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 /** `product_extensions.kind` for the module relation. */
 export const MODULE_KIND = 'module' as const;
@@ -193,7 +192,7 @@ export function moduleNestingSentinel(db: Db, productId: string, platformId: str
         OR EXISTS (SELECT 1 FROM ${productExtensions}
           WHERE ${productExtensions.hostProductId} = ${productId}
             AND ${productExtensions.kind} = ${MODULE_KIND})
-        THEN json(${MODULE_NESTING_ABORT}) END`,
+        THEN ${abortExpr(MODULE_NESTING_ABORT)} END`,
     })
     .from(ONE_ROW);
 }

@@ -50,9 +50,8 @@ import { connectorCatalogs, connectorStubMappings, products } from '../db/schema
 import { ApiError, notFoundError } from '../errors';
 import { isPublishable } from './admin-connectors';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
-import { ONE_ROW } from './integration-claims';
 import type { VendorPlanSnapshot } from '@aeci/shared/entitlements';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 // ─── The row as the edit sees it ─────────────────────────────────────────────
 
@@ -184,7 +183,7 @@ function catalogStillVendorManagedSentinel(db: Db, catalogId: string) {
     .select({
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${connectorCatalogs}
         WHERE ${connectorCatalogs.id} = ${catalogId} AND ${connectorCatalogs.managedBy} = 'vendor')
-        THEN json('catalog-not-vendor-managed') END`,
+        THEN ${abortExpr('catalog-not-vendor-managed', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

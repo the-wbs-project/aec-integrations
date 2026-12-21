@@ -107,7 +107,7 @@ import {
 import { uuidv5 } from './uuidv5';
 import { vendorBanDead, vendorNotBanDeadSentinel } from './vendor-handback';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 /** The Stripe sync is the system's write: no admin and no vendor acts. */
 const STRIPE_ACTOR = { actorId: null, actorType: 'system' } as const;
@@ -509,9 +509,7 @@ export function isBanDeadSubscription(
  */
 export function bannedSubscriptionSentinel(db: Db, subscriptionId: string): BatchStmt {
   const banned = sql`EXISTS (SELECT 1 FROM ${licenses} WHERE ${licenses.stripeSubscriptionId} = ${subscriptionId} AND ${licenses.endReason} = 'banned')`;
-  return db
-    .select({ guard: sql`CASE WHEN ${banned} THEN json('stripe-subscription-banned') END` })
-    .from(sql`(SELECT 1)`);
+  return abortIf(db, sql`${banned}`, 'stripe-subscription-banned', { inline: true });
 }
 
 /** A grant that lost a race to an identical one: the minted ids already exist. */

@@ -34,7 +34,7 @@
 
 import { ApiErrorCode, orderedPairSlugs } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { connectorEvidencedPairs, integrations, productVendors, products } from '../db/schema';
@@ -42,8 +42,9 @@ import { ApiError, notFoundError } from '../errors';
 
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import type { PortalNotificationId } from './notifications/registry';
-import { isClaimed, ONE_ROW } from './integration-claims';
+import { isClaimed } from './integration-claims';
 import { assertIntegrationLive, notRetiredIntegrationWhere } from './live-integration';
+import { abortIfNoChange } from '../db/batch';
 
 type IntegrationRow = typeof integrations.$inferSelect;
 export type EvidencedPairRow = typeof connectorEvidencedPairs.$inferSelect;
@@ -222,9 +223,7 @@ export function ownerWriteSentinel(db: Db) {
   // if the row was deleted between the read and the batch, a
   // `FROM integrations WHERE id = ?` source returns nothing, the guard never runs,
   // and the audit and notification rows commit for a write that matched nothing.
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('integration-owner-write-lost') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'integration-owner-write-lost', { inline: true });
 }
 
 /** True for the error {@link ownerWriteSentinel} raises, in D1 or SQLite. Nothing

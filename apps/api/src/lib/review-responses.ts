@@ -27,25 +27,14 @@ import type {
   ReviewResponseStatus,
   VendorReviewResponse,
 } from '@aeci/shared';
-import {
-  and,
-  asc,
-  eq,
-  inArray,
-  isNotNull,
-  ne,
-  or,
-  sql,
-  type SQL,
-  type SQLWrapper,
-} from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, ne, or, type SQL, type SQLWrapper } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { isUniqueViolation } from '../db/errors';
 import { productVendors, reviewResponses, reviews, vendors } from '../db/schema';
 import { ownedProductIds } from '../routes/vendor-shared';
-import { ONE_ROW } from './integration-claims';
 import { chunked } from './promote-claims';
+import { abortIfNoChange } from '../db/batch';
 
 /** `audit_log.entity_type` on every reply transition (§11c.7). */
 export const REVIEW_RESPONSE_ENTITY_TYPE = 'review_response';
@@ -127,11 +116,7 @@ export function vendorRemovedReviewsWhere(db: Db, vendorId: string): SQL | undef
  * is gone.
  */
 export function reviewResponseChangedSentinel(db: Db) {
-  return db
-    .select({
-      guard: sql`CASE WHEN changes() = 0 THEN json(${REVIEW_RESPONSE_CHANGED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, REVIEW_RESPONSE_CHANGED_TOKEN);
 }
 
 /** Did a batch fail because {@link reviewResponseChangedSentinel} fired? SQLite

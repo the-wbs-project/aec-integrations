@@ -73,7 +73,6 @@ import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import { auditInsert, type BatchStmt } from './audit';
 import { planMovedThreadCloses } from './claim-thread-lifecycle';
 import { flipClaimDirection, reframeOpAudit, type ReframeOp } from './claim-frame';
-import { ONE_ROW } from './integration-claims';
 import {
   CONTEST_ENTITY_TYPE,
   contestNotificationAudit,
@@ -97,6 +96,7 @@ import {
 } from './sync-service-pair-contests';
 import { syncServicePairCreateSentinels } from './sync-service-pair-create';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
+import { abortIf } from '../db/batch';
 
 /** The action promote writes for an endpoint re-point. The move writes the same one. */
 export const INTEGRATION_ENDPOINT_MOVED_ACTION = 'integration.endpoint_moved';
@@ -223,7 +223,7 @@ function flip(value: string | null): string | null {
 
 /** Aborts the batch when `predicate` holds. Selects FROM `ONE_ROW`, so it runs once. */
 function abortWhen(db: Db, predicate: SQL, token: string): BatchStmt {
-  return db.select({ guard: sql`CASE WHEN ${predicate} THEN json(${token}) END` }).from(ONE_ROW);
+  return abortIf(db, sql`${predicate}`, token);
 }
 
 /** "These ids, and no others, match `where` in `table`." One bound JSON list. */

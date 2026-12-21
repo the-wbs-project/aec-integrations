@@ -74,7 +74,7 @@ import {
   syncServicePairVetoes,
   vendors,
 } from '../db/schema';
-import { ONE_ROW } from './integration-claims';
+import { ONE_ROW, abortExpr, abortIf } from '../db/batch';
 
 /** `skipped[].reason` for an insert promote refused because a vendor holds its twin.
  *  A constant, not a sentence, so the review app can branch on it. */
@@ -227,7 +227,7 @@ export function vendorOwnedTwinSentinel(db: Db, candidate: TwinCandidate) {
       guard: sql`CASE WHEN EXISTS (
         SELECT 1 FROM ${integrations}
         WHERE ${strongMatchWhere(candidate)} AND ${promoteFencedIntegrationWhere}
-      ) THEN json('vendor-owned-twin-during-promote') END`,
+      ) THEN ${abortExpr('vendor-owned-twin-during-promote', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -337,7 +337,7 @@ export function vendorOwnedEvidencedTwinSentinel(db: Db, candidate: EvidencedTwi
     .select({
       guard: sql`CASE WHEN EXISTS (
         SELECT 1 FROM ${connectorEvidencedPairs} WHERE ${evidencedTwinWhere(candidate)}
-      ) THEN json('vendor-owned-twin-during-promote') END`,
+      ) THEN ${abortExpr('vendor-owned-twin-during-promote', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -525,11 +525,12 @@ export function openVetoOnPairKeySentinel(
   db: Db,
   key: Parameters<typeof openVetoOnPairKeyWhere>[0],
 ) {
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${syncServicePairVetoes} WHERE ${openVetoOnPairKeyWhere(key)}) THEN json('vendor-owned-twin-during-promote') END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`EXISTS (SELECT 1 FROM ${syncServicePairVetoes} WHERE ${openVetoOnPairKeyWhere(key)})`,
+    'vendor-owned-twin-during-promote',
+    { inline: true },
+  );
 }
 
 /** The token {@link syncServicePairBlockSentinel} raises. */
@@ -542,9 +543,5 @@ export const SYNC_SERVICE_PAIR_BLOCKED_TOKEN = 'sync-service-pair-blocked';
  * precise refusal. Selects FROM `ONE_ROW`, so it runs once.
  */
 export function syncServicePairBlockSentinel(db: Db, candidate: SyncServicePairCandidate) {
-  return db
-    .select({
-      guard: sql`CASE WHEN ${syncServicePairBlockWhere(candidate)} THEN json(${SYNC_SERVICE_PAIR_BLOCKED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(db, sql`${syncServicePairBlockWhere(candidate)}`, SYNC_SERVICE_PAIR_BLOCKED_TOKEN);
 }

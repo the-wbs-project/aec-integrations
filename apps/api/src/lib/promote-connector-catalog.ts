@@ -99,9 +99,8 @@ import {
 } from './claim-thread-lifecycle';
 import { loadDataObjectResolver, type DataObjectResolver } from './data-object-vocabulary';
 import { liveAttestationsWhere } from './drizzle-helpers';
-import { ONE_ROW } from './integration-claims';
 import { chunked } from './promote-claims';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 /**
  * The one `attestations.source` promote may write, on either arm. Vendor slots belong to
@@ -216,7 +215,7 @@ export function catalogNotVendorManagedSentinel(db: Db, catalogId: string) {
     .select({
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${connectorCatalogs}
         WHERE ${connectorCatalogs.id} = ${catalogId} AND ${connectorCatalogs.managedBy} = 'vendor')
-        THEN json('catalog-vendor-managed-during-promote') END`,
+        THEN ${abortExpr('catalog-vendor-managed-during-promote', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -266,7 +265,7 @@ function replacedRowGoneSentinel(
   return db
     .select({
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${table} WHERE ${table.id} = ${id})
-        THEN json('connector-replaced-row-changed-during-promote') END`,
+        THEN ${abortExpr('connector-replaced-row-changed-during-promote', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

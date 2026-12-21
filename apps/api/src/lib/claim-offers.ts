@@ -29,9 +29,8 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'driz
 import type { Db } from '../db/client';
 import { claimOffers, emailOptOuts, vendors } from '../db/schema';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
-import { ONE_ROW } from './integration-claims';
 import { confirmationTokenHash, newConfirmationToken } from './request-confirmations';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 export const CLAIM_OFFER_ENTITY_TYPE = 'claim_offer';
 export const CLAIM_OFFER_CREATED_ACTION = 'claim_offer.created';
@@ -271,7 +270,7 @@ export function createClaimOfferStatements(
             AND ${claimOffers.cancelledAt} IS NULL
             AND ${claimOffers.claimedAt} IS NULL
             AND ${claimOffers.expiresAt} > ${nowIso})
-        THEN json(${CLAIM_OFFER_SENTINEL_TOKEN}) END`,
+        THEN ${abortExpr(CLAIM_OFFER_SENTINEL_TOKEN)} END`,
     })
     .from(ONE_ROW);
   // An opt-out recorded after the handler's check, before this batch, aborts it too.
@@ -282,7 +281,7 @@ export function createClaimOfferStatements(
           .select({
             guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${emailOptOuts}
                 WHERE ${emailOptOuts.email} = ${row.email})
-              THEN json(${CLAIM_OFFER_SENTINEL_TOKEN}) END`,
+              THEN ${abortExpr(CLAIM_OFFER_SENTINEL_TOKEN)} END`,
           })
           .from(ONE_ROW)
       : null;
@@ -340,7 +339,7 @@ export function cancelClaimOfferStatements(
             AND ${claimOffers.cancelledAt} IS NULL
             AND ${claimOffers.claimedAt} IS NULL
             AND ${claimOffers.expiresAt} > ${nowIso})
-        THEN json(${CLAIM_OFFER_SENTINEL_TOKEN}) END`,
+        THEN ${abortExpr(CLAIM_OFFER_SENTINEL_TOKEN)} END`,
     })
     .from(ONE_ROW);
   return {
@@ -392,7 +391,7 @@ export function claimOfferClaimedStatements(
             AND ${claimOffers.cancelledAt} IS NULL
             AND ${claimOffers.claimedAt} IS NULL
             AND ${claimOffers.expiresAt} > ${nowIso})
-        THEN json(${CLAIM_OFFER_SENTINEL_TOKEN}) END`,
+        THEN ${abortExpr(CLAIM_OFFER_SENTINEL_TOKEN)} END`,
     })
     .from(ONE_ROW);
   return {

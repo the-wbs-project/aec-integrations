@@ -17,7 +17,7 @@ import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../db/client';
 import { isUniqueViolation } from '../db/errors';
 import { licenseReleaseRequests, licenses, products, vendors } from '../db/schema';
-import { ONE_ROW } from './integration-claims';
+import { abortIfNoChange } from '../db/batch';
 
 /** `audit_log.action` for each step. The approve row is written by the license builder. */
 export const LICENSE_RELEASE_ACTION = {
@@ -56,9 +56,7 @@ export function isOpenReleaseRequestConflict(error: unknown): boolean {
  * FROM a one-row constant, so the guard is evaluated exactly once.
  */
 export function changedOneRowSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('license-release-race') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'license-release-race', { inline: true });
 }
 
 /** True for the error {@link changedOneRowSentinel} raises, in D1 or SQLite. */

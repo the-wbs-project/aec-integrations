@@ -46,10 +46,10 @@ import { closeBanStatements, BAN_ERASED_STATE } from '../routes/admin-user-erasu
 import { erasureStatements } from '../routes/account';
 import type { BatchStmt } from './audit';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
-import { ONE_ROW } from './integration-claims';
 import { ACCOUNT_DELETED_ACTION } from './legal-retention-prune';
 import type { Tier } from './stack-employer-deletion';
 import { seatLossOutcomeOf, seatRaceSentinels, type SeatLossOutcome } from './vendor-handback';
+import { abortIf } from '../db/batch';
 
 /** `metadata.source` on the replay's audit rows. */
 export const REPLAY_SOURCE = 'restore-replay';
@@ -411,9 +411,7 @@ function targetUnchangedGuard(db: Db, t: ReplayTarget): BatchStmt {
     AND ${profiles.role} = ${t.role}
     AND ${t.vendorId === null ? sql`${profiles.vendorId} IS NULL` : sql`${profiles.vendorId} = ${t.vendorId}`}
     AND ${t.bannedAt === null ? sql`${profiles.bannedAt} IS NULL` : sql`${profiles.bannedAt} IS NOT NULL`})`;
-  return db
-    .select({ guard: sql`CASE WHEN NOT ${same} THEN json(${REPLAY_TARGET_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`NOT ${same}`, REPLAY_TARGET_CHANGED_TOKEN);
 }
 
 /**

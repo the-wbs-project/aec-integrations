@@ -42,8 +42,7 @@ import { auditActorType, type AuthzVariables } from './authz';
 import { claimedProductExtra } from './claimed-vendors';
 import { toProductLink } from './drizzle-helpers';
 import { visibleProductOn } from './listing-visibility';
-import { ONE_ROW } from './integration-claims';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 // ─── The release switch ────────────────────────────────────────────────────────
 
@@ -263,11 +262,11 @@ export function stackLimitSentinel(db: Db, profileId: string, kind: StackLimitKi
     kind === 'items'
       ? ([stackItems, stackItems.profileId, STACK_MAX_ITEMS] as const)
       : ([stackGroups, stackGroups.profileId, STACK_MAX_GROUPS] as const);
-  return db
-    .select({
-      guard: sql`CASE WHEN (SELECT count(*) FROM ${table} WHERE ${column} = ${profileId}) > ${max} THEN json(${STACK_LIMIT_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`(SELECT count(*) FROM ${table} WHERE ${column} = ${profileId}) > ${max}`,
+    STACK_LIMIT_TOKEN,
+  );
 }
 
 /** True for the error {@link stackLimitSentinel} or
@@ -304,11 +303,11 @@ export function isStackLimitAbort(error: unknown): boolean {
  * two apart.
  */
 export function stackGroupDuplicateSentinel(db: Db, profileId: string, label: string): BatchStmt {
-  return db
-    .select({
-      guard: sql`CASE WHEN (SELECT count(*) FROM ${stackGroups} WHERE ${stackGroups.profileId} = ${profileId} AND ${stackGroups.label} = ${label} COLLATE NOCASE) > 1 THEN json(${STACK_GROUP_DUPLICATE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`(SELECT count(*) FROM ${stackGroups} WHERE ${stackGroups.profileId} = ${profileId} AND ${stackGroups.label} = ${label} COLLATE NOCASE) > 1`,
+    STACK_GROUP_DUPLICATE_TOKEN,
+  );
 }
 
 /** True when one of `groups`, other than `exceptId`, already has this label. */

@@ -37,19 +37,18 @@ import type { Db } from '../db/client';
 import { integrationFieldChallenges } from '../db/schema';
 import { ApiError } from '../errors';
 import type { BatchStmt, BatchTuple } from './audit';
-import { isClaimed, ONE_ROW } from './integration-claims';
+import { isClaimed } from './integration-claims';
 import {
   anchorColumnSql,
   contestAnchorOf,
   contestAnchorWhere,
-  isContestRaceError,
   storedFieldValue,
   toContestAnchor,
   type ContestAnchor,
   type ContestIntegrationContext,
   type ContestRow,
 } from './integration-contests';
-import { runBatch } from '../db/batch';
+import { abortExpr, isAbortError, ONE_ROW, runBatch } from '../db/batch';
 
 /** `audit_log.action` values a protest writes. `lapsed` is the contest's own
  *  `open → declined` on a silence basis, kept apart from `declined` so the log
@@ -274,7 +273,7 @@ export function noOtherOpenContestSentinel(db: Db, row: ContestRow) {
         WHERE ${anchorColumnSql(anchor.kind)} = ${anchor.id} AND "field" = ${row.field}
           AND "submitter_vendor_id" = ${row.submitterVendorId} AND "status" = 'open'
           AND "id" <> ${row.id})
-        THEN json('protest-contest-open') END`,
+        THEN ${abortExpr('protest-contest-open', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -348,7 +347,7 @@ export async function protestSubmitRefusal(
 /**
  * Run a protest batch whose guarded `UPDATE` is followed immediately by the
  * `changes() = 0` sentinel (`contestStillOpenSentinel`, generic despite its name),
- * then any integration-state sentinels. Any `json()` abort rolls the whole batch
+ * then any integration-state sentinels. Any guard abort (`isAbortError`) rolls the whole batch
  * back. `classify` re-reads and returns the error to answer; anything that is not
  * an abort rethrows. Returns the committed row.
  */
@@ -361,7 +360,7 @@ export async function runGuardedProtestBatch(
   try {
     await runBatch(db, stmts as BatchTuple);
   } catch (error) {
-    if (!isContestRaceError(error)) throw error;
+    if (!isAbortError(error)) throw error;
     throw await classify();
   }
   const row = await db.query.integrationFieldChallenges.findFirst({

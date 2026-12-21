@@ -37,9 +37,9 @@ import { ApiError, notFoundError } from '../errors';
 
 import type { BatchStmt } from './audit';
 import { isConnectorPoweredEdge } from './connector-powered';
-import { ONE_ROW } from './integration-claims';
 import { integrationRetiredError, integrationVetoedError } from './live-integration';
 import type { OwnerFlowTarget } from './owner-flows';
+import { abortIf, abortIfNoChange } from '../db/batch';
 
 /** The claim a correction addresses, with its row. */
 export interface AdminFlowClaim {
@@ -299,12 +299,7 @@ export function pairCorrectionSentinel(
               eq(connectorEvidencedPairs.connectorProductId, target.connectorProductId),
             ),
           );
-  return [
-    guard,
-    db
-      .select({ guard: sql`CASE WHEN changes() = 0 THEN json('flow-correction-row-changed') END` })
-      .from(ONE_ROW),
-  ];
+  return [guard, abortIfNoChange(db, 'flow-correction-row-changed', { inline: true })];
 }
 
 /**
@@ -313,11 +308,12 @@ export function pairCorrectionSentinel(
  * catches only a correction that landed between the read and the batch.
  */
 export function noLiveCorrectionSentinel(db: Db, claimIds: readonly string[]): BatchStmt {
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${claimAeciCorrections} WHERE ${claimAeciCorrections.claimId} IN (SELECT value FROM json_each(${JSON.stringify(claimIds)})) AND ${claimAeciCorrections.retractedAt} IS NULL) THEN json('flow-corrected-by-aeci') END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`EXISTS (SELECT 1 FROM ${claimAeciCorrections} WHERE ${claimAeciCorrections.claimId} IN (SELECT value FROM json_each(${JSON.stringify(claimIds)})) AND ${claimAeciCorrections.retractedAt} IS NULL)`,
+    'flow-corrected-by-aeci',
+    { inline: true },
+  );
 }
 
 /** True for the unique-index refusal a racing second correction trips. */

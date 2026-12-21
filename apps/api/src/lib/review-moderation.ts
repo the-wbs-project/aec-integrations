@@ -30,13 +30,12 @@ import {
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { reviewResponses, reviewUpdates, reviews, workflowInstances } from '../db/schema';
 import { auditInsert, workflowTransitionInsert, type BatchStmt } from './audit';
 import type { VendorAuditStamp } from './audit-vendor';
-import { ONE_ROW } from './integration-claims';
 import { reviewResponseDecisionNotification } from './review-notifications';
 import {
   REVIEW_RESPONSE_DECISION_ACTIONS,
@@ -48,6 +47,7 @@ import {
   REVIEW_UPDATE_ENTITY_TYPE,
   reviewUpdateChangedSentinel,
 } from './review-updates';
+import { abortIfNoChange } from '../db/batch';
 
 /** The statements of one moderation and the entries they insert, for the
  *  post-commit forward (`forwardAuditBatch`). */
@@ -377,9 +377,7 @@ export function reviewResponseDecisionStatements(
  * is evaluated exactly once.
  */
 export function reviewStillInStateSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('review-not-in-state') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'review-not-in-state', { inline: true });
 }
 
 /**

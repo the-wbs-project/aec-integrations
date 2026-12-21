@@ -36,10 +36,10 @@ import {
 } from '../db/schema';
 import { auditInsert, workflowTransitionInsert, type BatchStmt } from './audit';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
-import { ONE_ROW } from './integration-claims';
 import { pairPathFor } from './integration-contests';
 import type { PortalNotificationId } from './notifications/registry';
 import { moveRequestWorkflowStmts } from './workflow-restore';
+import { ONE_ROW, abortExpr, abortIf, abortIfNoChange } from '../db/batch';
 
 export type MoveRequestRow = typeof integrationMoveRequests.$inferSelect;
 
@@ -162,7 +162,7 @@ export function openMoveRequestsOn(db: Db, integrationId: string): Promise<MoveR
 /** ABORTS the batch when the guarded UPDATE right before it changed no row. Raises
  *  `json(token)` on a non-JSON string, so the whole batch rolls back. */
 export function moveRequestChangedSentinel(db: Db, token: string = MOVE_REQUEST_RACE_TOKEN) {
-  return db.select({ guard: sql`CASE WHEN changes() = 0 THEN json(${token}) END` }).from(ONE_ROW);
+  return abortIfNoChange(db, token);
 }
 
 /**
@@ -177,7 +177,7 @@ export function noOpenMoveRequestsSentinel(db: Db, integrationId: string, token:
         SELECT 1 FROM ${integrationMoveRequests}
         WHERE ${integrationMoveRequests.integrationId} = ${integrationId}
           AND ${integrationMoveRequests.status} = 'open'
-      ) THEN json(${token}) END`,
+      ) THEN ${abortExpr(token)} END`,
     })
     .from(ONE_ROW);
 }
@@ -200,11 +200,7 @@ export function moveRequestRowLiveSentinel(
           WHERE ${connectorEvidencedPairs.id} = ${integrationId}
           AND ${connectorEvidencedPairs.retiredAt} IS NULL
           AND ${connectorEvidencedPairs.vetoedAt} IS NULL`;
-  return db
-    .select({
-      guard: sql`CASE WHEN NOT EXISTS (${live}) THEN json(${MOVE_REQUEST_RACE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(db, sql`NOT EXISTS (${live})`, MOVE_REQUEST_RACE_TOKEN);
 }
 
 /** True for a request sentinel abort, or the open-request unique key. */

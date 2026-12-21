@@ -45,10 +45,11 @@ import {
 import { workflowTransitionInsert, type BatchStmt } from './audit';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import { isConnectorPoweredEdge } from './connector-powered';
-import { isClaimed, ONE_ROW } from './integration-claims';
+import { isClaimed } from './integration-claims';
 import { integrationLiveSentinel } from './live-integration';
 import type { ContestPortalNotificationId } from './notifications/registry';
 import { contestWorkflowStmts } from './workflow-restore';
+import { ONE_ROW, abortExpr, abortIfNoChange, abortCase } from '../db/batch';
 
 type IntegrationRow = typeof integrations.$inferSelect;
 
@@ -397,7 +398,11 @@ export function contestAnchorLiveSentinel(db: Db, anchor: ContestAnchor) {
   if (anchor.kind === 'integration') return integrationLiveSentinel(db, anchor.id);
   return db
     .select({
-      guard: sql`CASE WHEN ${connectorEvidencedPairs.retiredAt} IS NOT NULL THEN json('integration-retired') END`,
+      guard: abortCase(
+        sql`${connectorEvidencedPairs.retiredAt} IS NOT NULL`,
+        'integration-retired',
+        { inline: true },
+      ),
     })
     .from(connectorEvidencedPairs)
     .where(eq(connectorEvidencedPairs.id, anchor.id));
@@ -418,9 +423,7 @@ export function contestAnchorLiveSentinel(db: Db, anchor: ContestAnchor) {
  * reason.
  */
 export function contestRowChangedSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('contest-row-changed') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'contest-row-changed', { inline: true });
 }
 
 /** The audit action for clearing `owner_seat_lapsed_at` without a re-route: the
@@ -952,9 +955,7 @@ export function contestStillOpenSentinel(db: Db, _contestId: string) {
   // `FROM integration_field_challenges WHERE id = ?` returns zero rows, the CASE is
   // never evaluated, and the batch sails on writing audit rows about a contest that
   // no longer exists. A constant row always evaluates the guard exactly once.
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('contest-not-open') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'contest-not-open', { inline: true });
 }
 
 /**
@@ -984,7 +985,7 @@ export function contestIntegrationStateSentinel(
         OR EXISTS (SELECT 1 FROM ${table} WHERE "id" = ${anchor.id}
           AND (("claimed_at" IS NOT NULL) <> ${expected.claimed ? 1 : 0}
             OR ifnull("built_by_vendor_id", '') <> ${expected.ownerVendorId ?? ''}))
-        THEN json('contest-integration-changed') END`,
+        THEN ${abortExpr('contest-integration-changed', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -1013,7 +1014,7 @@ export function contestConnectorHolderSentinel(
     .select({
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${table} WHERE "id" = ${anchor.id} AND ${column} = ${connectorProductId})
         OR NOT EXISTS (SELECT 1 FROM ${products} INNER JOIN ${productVendors} ON ${productVendors.productId} = ${products.id} AND ${productVendors.vendorId} = ${vendorId} WHERE ${products.id} = ${connectorProductId} AND ${products.productRole} IN ('connector', 'hybrid') AND ${products.connectorKind} = 'sync_service')
-        THEN json('contest-integration-changed') END`,
+        THEN ${abortExpr('contest-integration-changed', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -1104,7 +1105,7 @@ export function contestValueUnchangedSentinel(
     .select({
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${anchorTableSql(anchor.kind)} WHERE "id" = ${anchor.id}
           AND ${column} IS NOT ${expected})
-        THEN json('contest-value-stale') END`,
+        THEN ${abortExpr('contest-value-stale', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

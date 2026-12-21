@@ -1,7 +1,4 @@
 {
-  "src/lib/account-erase-replay.ts": {
-    "json(": 1
-  },
   "src/lib/admin-classification.ts": {
     "json_each": 3,
     "json_extract": 1,
@@ -10,39 +7,16 @@
   "src/lib/api-cache-drift.ts": {
     "random()": 2
   },
-  "src/lib/author-ban-guard.ts": {
-    "json(": 1
-  },
-  "src/lib/ban-reject-pending.ts": {
-    "json(": 2
-  },
-  "src/lib/brand-asset-removal.ts": {
-    "json(": 2,
-    "changes()": 1
-  },
-  "src/lib/claim-offers.ts": {
-    "json(": 4
-  },
   "src/lib/claim-thread-lifecycle.ts": {
     "json_extract": 1,
     "json_object": 5,
-    "json(": 6,
+    "json(": 2,
     "randomblob(": 5,
     "hex(": 5,
-    "random()": 1,
-    "changes()": 2
-  },
-  "src/lib/claimed-vendors.ts": {
-    "json(": 2
+    "random()": 1
   },
   "src/lib/collation.ts": {
     "collate nocase": 1
-  },
-  "src/lib/connector-mapping-edit.ts": {
-    "json(": 1
-  },
-  "src/lib/contest-protests.ts": {
-    "json(": 1
   },
   "src/lib/d1-insights.ts": {
     "json_array": 1,
@@ -53,44 +27,17 @@
     "group_concat": 4,
     "ifnull": 4
   },
-  "src/lib/field-overrides.ts": {
-    "json(": 1
-  },
   "src/lib/flow-corrections.ts": {
-    "json_each": 2,
-    "json(": 2,
-    "changes()": 1
+    "json_each": 2
   },
   "src/lib/gsc-inspect-job.ts": {
     "json_each": 1
   },
-  "src/lib/integration-claims.ts": {
-    "json(": 3,
-    "changes()": 1
-  },
   "src/lib/integration-contests.ts": {
-    "json(": 6,
-    "changes()": 2,
     "ifnull": 1
   },
-  "src/lib/integration-move-requests.ts": {
-    "json(": 3,
-    "changes()": 1
-  },
   "src/lib/integration-move-write.ts": {
-    "json(": 1,
     "json_each": 1
-  },
-  "src/lib/integration-owner-writes.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
-  "src/lib/integration-retire.ts": {
-    "json(": 2,
-    "changes()": 1
-  },
-  "src/lib/integration-twins.ts": {
-    "json(": 4
   },
   "src/lib/job-runs.ts": {
     "json_extract": 2
@@ -99,25 +46,7 @@
     "json_extract": 5,
     "json_valid": 5,
     "json_each": 10,
-    "json(": 2,
     "json_type": 3
-  },
-  "src/lib/license-grants.ts": {
-    "json(": 1
-  },
-  "src/lib/license-release-requests.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
-  "src/lib/license.ts": {
-    "json(": 2
-  },
-  "src/lib/listing-hide.ts": {
-    "json(": 4,
-    "changes()": 1
-  },
-  "src/lib/live-integration.ts": {
-    "json(": 1
   },
   "src/lib/metrics-backfill.ts": {
     "strftime": 2
@@ -126,11 +55,7 @@
     "json_each": 1
   },
   "src/lib/my-stack.ts": {
-    "json(": 2,
     "collate nocase": 1
-  },
-  "src/lib/notifications/switches.ts": {
-    "json(": 1
   },
   "src/lib/outbound-clicks-export.ts": {
     "ifnull": 1
@@ -147,31 +72,15 @@
   "src/lib/pair-contest-retractions.ts": {
     "json_each": 1
   },
-  "src/lib/product-proposals.ts": {
-    "json(": 1
-  },
-  "src/lib/product-relations.ts": {
-    "json(": 1
-  },
-  "src/lib/product-requests.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
   "src/lib/profile-provisioning.ts": {
-    "json_extract": 2,
-    "json(": 1
-  },
-  "src/lib/promote-connector-catalog.ts": {
-    "json(": 2
+    "json_extract": 2
   },
   "src/lib/rename-slug.ts": {
-    "json(": 1,
     "instr(": 1
   },
   "src/lib/retention-prune.ts": {
     "rowid": 1,
-    "json_each": 1,
-    "json(": 1
+    "json_each": 1
   },
   "src/lib/retract-product.ts": {
     "sqlite_master": 14,
@@ -180,7 +89,7 @@
     "hex(": 5,
     "random()": 1,
     "json_object": 14,
-    "json(": 5,
+    "json(": 4,
     "julianday": 5,
     "json_extract": 1,
     "strftime": 2
@@ -188,54 +97,22 @@
   "src/lib/retract-vendor.ts": {
     "sqlite_master": 3
   },
-  "src/lib/review-moderation.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
-  "src/lib/review-responses.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
-  "src/lib/review-updates.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
   "src/lib/seo-queue.ts": {
     "strftime": 2
   },
-  "src/lib/stripe-licenses.ts": {
-    "json(": 1
-  },
-  "src/lib/subscribable-products.ts": {
-    "json(": 2
-  },
   "src/lib/sync-service-pair-contests.ts": {
-    "json(": 4,
-    "changes()": 1,
     "json_extract": 1,
     "ifnull": 1,
     "json_each": 2
   },
-  "src/lib/sync-service-pair-create.ts": {
-    "json(": 2
-  },
   "src/lib/sync-service-pair-rights.ts": {
     "json_each": 6,
     "json_array": 3,
-    "ifnull": 1,
-    "json(": 2,
-    "changes()": 1
+    "ifnull": 1
   },
   "src/lib/traffic-classification-writer.ts": {
     "json_extract": 3,
     "json_each": 2
-  },
-  "src/lib/vendor-grant.ts": {
-    "json(": 1
-  },
-  "src/lib/vendor-handback.ts": {
-    "json(": 8,
-    "changes()": 1
   },
   "src/lib/vendor-history.ts": {
     "json_valid": 3,
@@ -251,10 +128,6 @@
   },
   "src/lib/vendor-performance.ts": {
     "json_each": 5
-  },
-  "src/lib/vendor-seat-invites.ts": {
-    "json(": 1,
-    "changes()": 1
   },
   "src/routes/account.ts": {
     "json_valid": 5,

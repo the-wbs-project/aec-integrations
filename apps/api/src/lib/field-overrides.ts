@@ -50,9 +50,9 @@ import {
   vendors,
 } from '../db/schema';
 import { ApiError } from '../errors';
-import { ONE_ROW } from './integration-claims';
 import { EDIT_FIELD_COLUMNS } from './integration-contests';
 import { chunked } from './promote-claims';
+import { ONE_ROW, abortExpr } from '../db/batch';
 
 /** The token the sentinel raises. Its presence in the error is how a handler knows. */
 export const FIELD_LOCKED_TOKEN = 'field-locked-by-aeci';
@@ -304,7 +304,7 @@ export function fieldsUnlockedSentinel(
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM "field_overrides"
           WHERE "entity_type" = ${entityType} AND "entity_id" = ${entityId}
             AND "lifted_at" IS NULL AND "field" IN (${list}))
-        THEN json(${FIELD_LOCKED_TOKEN}) END`,
+        THEN ${abortExpr(FIELD_LOCKED_TOKEN)} END`,
     })
     .from(ONE_ROW);
 }

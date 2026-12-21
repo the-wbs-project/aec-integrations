@@ -28,15 +28,15 @@ import type {
   ReviewUpdateDecision,
   ReviewUpdateStatus,
 } from '@aeci/shared';
-import { and, asc, eq, inArray, isNotNull, sql, type SQLWrapper } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, type SQLWrapper } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { isUniqueViolation } from '../db/errors';
 import { reviewUpdates, reviews } from '../db/schema';
 import { toPublicReview, type RawPublicReviewRow } from './drizzle-helpers';
-import { ONE_ROW } from './integration-claims';
 import { chunked } from './promote-claims';
 import { loadPublishedVendorResponses } from './review-responses';
+import { abortIfNoChange } from '../db/batch';
 
 /** `audit_log.entity_type` on every update transition. */
 export const REVIEW_UPDATE_ENTITY_TYPE = 'review_update';
@@ -70,11 +70,7 @@ export type ReviewUpdateRow = typeof reviewUpdates.$inferSelect;
  * raises and rolls the batch back; FROM a one-row constant so it is evaluated once.
  */
 export function reviewUpdateChangedSentinel(db: Db) {
-  return db
-    .select({
-      guard: sql`CASE WHEN changes() = 0 THEN json(${REVIEW_UPDATE_CHANGED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, REVIEW_UPDATE_CHANGED_TOKEN);
 }
 
 /** Did a batch fail because {@link reviewUpdateChangedSentinel} fired? SQLite

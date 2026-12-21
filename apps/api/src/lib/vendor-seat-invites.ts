@@ -39,7 +39,7 @@ import { profiles, vendorSeatInvites } from '../db/schema';
 import { auditInsert, type BatchStmt } from './audit';
 import type { GrantableAccount } from './authz';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
-import { ONE_ROW } from './integration-claims';
+import { abortIfNoChange } from '../db/batch';
 
 /**
  * How long an invite stays redeemable. Long enough to survive a holiday, short
@@ -595,9 +595,7 @@ export function acceptInviteStatements(db: Db, p: AcceptInviteParams): SeatInvit
  * `isSeatsChangedError` recognises the error.
  */
 export function inviteSpentSentinel(db: Db): BatchStmt {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('seat-invite-spent') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'seat-invite-spent', { inline: true });
 }
 
 /**

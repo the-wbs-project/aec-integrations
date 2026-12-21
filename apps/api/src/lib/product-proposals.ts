@@ -13,7 +13,7 @@ import { and, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { productProposals, vendors } from '../db/schema';
 import type { BatchStmt } from './audit';
-import { ONE_ROW } from './integration-claims';
+import { abortIf } from '../db/batch';
 
 /**
  * The only product ref a proposal accepts (ruled 2026-10-19): the review app's
@@ -31,9 +31,7 @@ export function openProposalsFor(vendorId: string): SQL {
 }
 
 const raise = (db: Db, condition: SQL): BatchStmt =>
-  db
-    .select({ guard: sql`CASE WHEN ${condition} THEN json('product-proposal-race') END` })
-    .from(ONE_ROW);
+  abortIf(db, sql`${condition}`, 'product-proposal-race', { inline: true });
 
 /**
  * The commit-time half of a promote proposal (ruled 2026-10-19). The plan stores a

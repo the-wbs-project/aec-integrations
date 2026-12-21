@@ -165,6 +165,7 @@
 
 import { TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
 
+import { abortExprText } from '../db/batch';
 import { pairCacheTag } from '../routes/promote-pair';
 import type { PortalNotificationId } from './notifications/registry';
 
@@ -1572,7 +1573,7 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
   // execute is atomic or not, and the CLI reports the failure.
   const vendorHeldSentinel = heldChecks.length
     ? [
-        `SELECT CASE WHEN ${heldChecks.map((q) => `EXISTS (${q})`).join(' OR ')} THEN json('${RETRACT_VENDOR_HELD_TOKEN}') END;`,
+        `SELECT CASE WHEN ${heldChecks.map((q) => `EXISTS (${q})`).join(' OR ')} THEN ${abortExprText(RETRACT_VENDOR_HELD_TOKEN)} END;`,
       ]
     : [];
 

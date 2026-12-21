@@ -29,7 +29,6 @@ import type { Db } from '../db/client';
 import { products, productVendors } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import type { BatchStmt } from './audit';
-import { ONE_ROW } from './integration-claims';
 import {
   findSyncServicePairBlock,
   syncServicePairBlockSentinel,
@@ -37,6 +36,7 @@ import {
   type SyncServicePairCandidate,
 } from './integration-twins';
 import { visibleProductWhere } from './listing-visibility';
+import { abortIf } from '../db/batch';
 
 /** The token the connector and endpoint sentinels raise. */
 export const SYNC_SERVICE_PAIR_CHANGED_TOKEN = 'sync-service-pair-changed';
@@ -165,16 +165,16 @@ export function syncServicePairCreateSentinels(
 ): BatchStmt[] {
   const endpoints = [candidate.productAId, candidate.productBId];
   return [
-    db
-      .select({
-        guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${products} INNER JOIN ${productVendors} ON ${productVendors.productId} = ${products.id} AND ${productVendors.vendorId} = ${vendorId} WHERE ${products.id} = ${candidate.connectorProductId} AND ${inArray(products.productRole, [...SYNC_SERVICE_ROLES])} AND ${products.connectorKind} = 'sync_service' AND ${listedProductWhere}) THEN json(${SYNC_SERVICE_PAIR_CHANGED_TOKEN}) END`,
-      })
-      .from(ONE_ROW),
-    db
-      .select({
-        guard: sql`CASE WHEN (SELECT count(*) FROM ${products} WHERE ${inArray(products.id, endpoints)} AND ${listedProductWhere}) < 2 THEN json(${SYNC_SERVICE_PAIR_CHANGED_TOKEN}) END`,
-      })
-      .from(ONE_ROW),
+    abortIf(
+      db,
+      sql`NOT EXISTS (SELECT 1 FROM ${products} INNER JOIN ${productVendors} ON ${productVendors.productId} = ${products.id} AND ${productVendors.vendorId} = ${vendorId} WHERE ${products.id} = ${candidate.connectorProductId} AND ${inArray(products.productRole, [...SYNC_SERVICE_ROLES])} AND ${products.connectorKind} = 'sync_service' AND ${listedProductWhere})`,
+      SYNC_SERVICE_PAIR_CHANGED_TOKEN,
+    ),
+    abortIf(
+      db,
+      sql`(SELECT count(*) FROM ${products} WHERE ${inArray(products.id, endpoints)} AND ${listedProductWhere}) < 2`,
+      SYNC_SERVICE_PAIR_CHANGED_TOKEN,
+    ),
     syncServicePairBlockSentinel(db, candidate),
   ];
 }

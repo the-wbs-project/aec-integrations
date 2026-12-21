@@ -63,9 +63,9 @@ import {
 } from './agreement-acceptances';
 import { auditInsert, type BatchStmt } from './audit';
 import { grantLicensesStatements, toIsoTimestamp, type LicenseBefore } from './license';
-import { ONE_ROW } from './integration-claims';
 import { changedOneRowSentinel } from './license-release-requests';
 import { uuidv5 } from './uuidv5';
+import { abortIf } from '../db/batch';
 
 /** `audit_log.entity_type` of every row this module writes; `entity_id` is the grant id. */
 export const LICENSE_GRANT_ENTITY_TYPE = 'license_grant';
@@ -352,11 +352,9 @@ export function productsStillJoinedSentinel(
         inArray(productVendors.productId, [...productIds]),
       ),
     );
-  return db
-    .select({
-      guard: sql`CASE WHEN (${joined}) < ${productIds.length} THEN json('license-grant-product-left') END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(db, sql`(${joined}) < ${productIds.length}`, 'license-grant-product-left', {
+    inline: true,
+  });
 }
 
 /**

@@ -77,11 +77,11 @@ import { ApiError, notFoundError } from '../errors';
 import type { LocatedRetireRow } from './retire-target';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import type { BatchStmt } from './audit';
-import { ONE_ROW } from './integration-claims';
 import type { PortalNotificationId } from './notifications/registry';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
 import { integrationCountRecomputeStmt } from './recompute-counts';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
+import { ONE_ROW, abortExpr, abortIfNoChange } from '../db/batch';
 
 /** `audit_log.entity_type` of a veto row. */
 export const VETO_ENTITY_TYPE = 'sync_service_pair_veto';
@@ -568,7 +568,7 @@ export function pairRightTargetSentinel(
         OR NOT EXISTS (SELECT 1 FROM ${products} WHERE ${products.id} = ${target.connectorProductId} AND ${products.productRole} IN ('connector', 'hybrid') AND ${products.connectorKind} = 'sync_service')
         OR NOT EXISTS (SELECT 1 FROM ${productVendors} WHERE ${productVendors.vendorId} = ${vendorId} AND ${productVendors.productId} IN (${target.productAId}, ${target.productBId}))
         OR EXISTS (SELECT 1 FROM ${productVendors} WHERE ${productVendors.vendorId} = ${vendorId} AND ${productVendors.productId} = ${target.connectorProductId})
-        THEN json(${PAIR_RIGHT_CHANGED_TOKEN}) END`,
+        THEN ${abortExpr(PAIR_RIGHT_CHANGED_TOKEN)} END`,
     })
     .from(ONE_ROW);
 }
@@ -588,9 +588,7 @@ export const VETO_CHANGED_TOKEN = 'veto-changed';
 /** Placed right after a guarded veto UPDATE: aborts the batch when it matched no row
  *  (the veto ended meanwhile). Reads SQLite's `changes()`. */
 export function vetoRowChangedSentinel(db: Db): BatchStmt {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${VETO_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, VETO_CHANGED_TOKEN);
 }
 
 /** True for a sentinel abort ("malformed JSON") or the open-veto unique index. */

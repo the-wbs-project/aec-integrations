@@ -24,7 +24,6 @@ import { and, asc, count, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { products, reviewResponses, reviewUpdates, reviews, workflowInstances } from '../db/schema';
 import { vendorAuditStamp, type VendorAuditStamp } from './audit-vendor';
-import { ONE_ROW } from './integration-claims';
 import { chunked } from './promote-claims';
 import {
   reviewDecisionStatements,
@@ -32,7 +31,7 @@ import {
   reviewUpdateDecisionStatements,
   type ModerationBatch,
 } from './review-moderation';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 /** `audit_log.metadata.source` on every item a ban rejects. */
 export const BAN_REJECT_SOURCE = 'admin-ban';
@@ -358,7 +357,7 @@ export function noPendingReplyLeftSentinel(db: Db, vendorId: string) {
   return db
     .select({
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM review_responses AS rr WHERE rr.vendor_id = ${vendorId} AND rr.status = 'pending')
-        THEN json('vendor-pending-reply-remains') END`,
+        THEN ${abortExpr('vendor-pending-reply-remains', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -379,7 +378,7 @@ export function noPendingLeftSentinel(db: Db, profileId: string) {
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM reviews AS r WHERE r.reviewer_id = ${profileId} AND r.status = 'pending')
         OR EXISTS (SELECT 1 FROM review_updates AS u INNER JOIN reviews AS ur ON ur.id = u.review_id WHERE ur.reviewer_id = ${profileId} AND u.status = 'pending')
         OR EXISTS (SELECT 1 FROM review_responses AS rr WHERE rr.author_profile_id = ${profileId} AND rr.status = 'pending')
-        THEN json('ban-pending-remains') END`,
+        THEN ${abortExpr('ban-pending-remains', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

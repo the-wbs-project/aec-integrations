@@ -33,7 +33,7 @@ import type { Db } from '../db/client';
 import { licenses, products, productVendors } from '../db/schema';
 import { ApiError } from '../errors';
 import type { BatchStmt } from './audit';
-import { ONE_ROW } from './integration-claims';
+import { ONE_ROW, abortExpr } from '../db/batch';
 
 /** The rule as a `WHERE` fragment on `products`. Keep it in step with
  *  `productTakesSubscription`: `subscribable-products.spec.ts` checks the two agree. */
@@ -96,7 +96,7 @@ export function productStillSubscribableSentinel(db: Db, productId: string): Bat
     .select({
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${products}
         WHERE ${products.id} = ${productId} AND (${subscribableProductSql()}))
-        THEN json('product-not-subscribable') END`,
+        THEN ${abortExpr('product-not-subscribable', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
@@ -111,7 +111,7 @@ export function noLiveSubscriptionSentinel(db: Db, productId: string): BatchStmt
     .select({
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${licenses}
         WHERE ${licenses.assignedProductId} = ${productId} AND ${isNull(licenses.endedAt)})
-        THEN json('product-subscribed') END`,
+        THEN ${abortExpr('product-subscribed', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

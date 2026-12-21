@@ -28,16 +28,13 @@ import type { Db } from '../db/client';
 import { connectorEvidencedPairs, integrations } from '../db/schema';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import type { PortalNotificationId } from './notifications/registry';
+import { ONE_ROW, abortIfNoChange, abortCase } from '../db/batch';
 
 type IntegrationRow = typeof integrations.$inferSelect;
 
-/**
- * A one-row FROM source for the batch sentinels here and in
- * `lib/integration-contests.ts`. A sentinel must evaluate its CASE exactly once
- * whatever state the guarded row is in, including when that row is gone, which a
- * `FROM <table> WHERE id = ?` source cannot promise (AECI-1005 review).
- */
-export const ONE_ROW = sql`(SELECT 1)`;
+/** The one-row FROM source for batch guards. It lives in `db/batch.ts` with the abort
+ *  helpers since AECI-2604, and is re-exported here for the modules that import it. */
+export { ONE_ROW };
 
 /** `audit_log.action` for a claim, and for the owner-unknown approval that has
  *  the same effect. */
@@ -93,9 +90,7 @@ export function claimRaceSentinel(db: Db, _integrationId: string) {
   // was deleted between the read and the batch, `FROM integrations WHERE id = ?`
   // returns nothing, the guard never runs, and the audit and notification rows
   // commit for a claim that wrote nothing.
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('integration-already-claimed') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'integration-already-claimed', { inline: true });
 }
 
 /**
@@ -123,7 +118,11 @@ export function promoteClaimFenceSentinel(db: Db, integrationId: string) {
       // ever fires on the claim; it is here so the two halves read identically.
       // AECI-2042: a veto filed mid-promote fences the row too, as the plan-time
       // refusal does.
-      guard: sql`CASE WHEN ${integrations.claimedAt} IS NOT NULL OR ${integrations.origin} = 'vendor' OR ${integrations.vetoedAt} IS NOT NULL THEN json('integration-claimed-during-promote') END`,
+      guard: abortCase(
+        sql`${integrations.claimedAt} IS NOT NULL OR ${integrations.origin} = 'vendor' OR ${integrations.vetoedAt} IS NOT NULL`,
+        'integration-claimed-during-promote',
+        { inline: true },
+      ),
     })
     .from(integrations)
     .where(eq(integrations.id, integrationId));
@@ -144,7 +143,11 @@ export function promoteClaimFenceSentinel(db: Db, integrationId: string) {
 export function promoteEvidencedClaimFenceSentinel(db: Db, pairId: string) {
   return db
     .select({
-      guard: sql`CASE WHEN ${connectorEvidencedPairs.claimedAt} IS NOT NULL OR ${connectorEvidencedPairs.origin} = 'vendor' OR ${connectorEvidencedPairs.vetoedAt} IS NOT NULL THEN json('integration-claimed-during-promote') END`,
+      guard: abortCase(
+        sql`${connectorEvidencedPairs.claimedAt} IS NOT NULL OR ${connectorEvidencedPairs.origin} = 'vendor' OR ${connectorEvidencedPairs.vetoedAt} IS NOT NULL`,
+        'integration-claimed-during-promote',
+        { inline: true },
+      ),
     })
     .from(connectorEvidencedPairs)
     .where(eq(connectorEvidencedPairs.id, pairId));

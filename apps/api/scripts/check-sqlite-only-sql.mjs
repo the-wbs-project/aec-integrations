@@ -13,6 +13,9 @@
  *
  * What it bans: the tokens in `SQLITE_ONLY_TOKENS`, matched case-insensitively.
  *
+ * Two files are exempt: `db/dialect.ts`, the home of SQLite-only SQL, and `db/batch.ts`,
+ * whose abort helpers emit D1's `json()` abort and read `changes()` (AECI-2604).
+ *
  * The allowlist (`sqlite-only-sql-allowlist.json`) records, per file and per token, how many
  * uses existed when the gate landed. A file fails when it holds more uses than its entry.
  * A file also fails when it holds FEWER uses than its entry, so the entry must shrink in the
@@ -87,7 +90,8 @@ export function isScanned(rel) {
     !rel.endsWith('.d.ts') &&
     !rel.endsWith('.spec.ts') &&
     !rel.startsWith('src/test/') &&
-    rel !== DIALECT_FILE
+    rel !== DIALECT_FILE &&
+    rel !== BATCH_FILE
   );
 }
 

@@ -46,6 +46,7 @@ import type { Db } from '../db/client';
 import { connectorEvidencedPairs, integrations, products } from '../db/schema';
 import { ApiError } from '../errors';
 import { noHiddenEndpointOn } from './listing-visibility';
+import { abortCase } from '../db/batch';
 
 /**
  * **Liveness includes endpoint visibility (AECI-1238, ADR 0052).** A row touching a
@@ -294,7 +295,9 @@ export function integrationRetiredError(): ApiError {
 export function integrationLiveSentinel(db: Db, integrationId: string) {
   return db
     .select({
-      guard: sql`CASE WHEN ${integrations.retiredAt} IS NOT NULL THEN json('integration-retired') END`,
+      guard: abortCase(sql`${integrations.retiredAt} IS NOT NULL`, 'integration-retired', {
+        inline: true,
+      }),
     })
     .from(integrations)
     .where(eq(integrations.id, integrationId));

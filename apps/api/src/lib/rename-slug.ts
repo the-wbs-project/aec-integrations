@@ -31,6 +31,7 @@
  */
 import { slugify, SlugReservedError } from '@aeci/shared/slug';
 
+import { abortExprText } from '../db/batch';
 import {
   escapeSqlLiteral,
   PRODUCT_FRESHNESS_STAMP_SQL,
@@ -379,7 +380,7 @@ export function buildRenameStatements(i: RenamePlanInput): string[] {
   return [
     `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM "${t}" WHERE "id" = ${id} AND "slug" = ${oldSlug}) ` +
       `OR EXISTS (SELECT 1 FROM "${t}" WHERE "slug" = ${newSlug}) ` +
-      `THEN json('${RENAME_PRECONDITION_TOKEN}') END;`,
+      `THEN ${abortExprText(RENAME_PRECONDITION_TOKEN)} END;`,
     `UPDATE "${t}" SET "slug" = ${newSlug}, "updated_at" = ${stamp} WHERE "id" = ${id} AND "slug" = ${oldSlug};`,
     `DELETE FROM "slug_redirects" WHERE "entity" = ${lit(i.entity)} AND "from_slug" = ${newSlug};`,
     `INSERT INTO "slug_redirects" ("entity", "from_slug", "to_slug", "reason", "created_at") ` +

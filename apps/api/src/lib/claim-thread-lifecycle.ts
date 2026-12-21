@@ -37,11 +37,16 @@ import type { Db } from '../db/client';
 import { auditLog, claimThreads, claims, taxonomyDataObjects, vendors } from '../db/schema';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import { auditInsert, auditInsertWhere, type BatchStmt, type BatchTuple } from './audit';
-import { ONE_ROW } from './integration-claims';
 import type { PortalNotificationId } from './notifications/registry';
 import { chunked } from './promote-claims';
 import { THREAD_CLOSED_NOTIFICATION_KIND, THREAD_ENTITY_TYPE } from './thread-notification';
-import { runBatch } from '../db/batch';
+import {
+  abortExpr,
+  abortIfChangeCountIsNot,
+  abortIfNoChange,
+  ONE_ROW,
+  runBatch,
+} from '../db/batch';
 
 export { THREAD_ENTITY_TYPE };
 
@@ -245,7 +250,7 @@ export function planClaimRemovedThreadCloses(
     .select({
       guard: sql`CASE WHEN (SELECT count(*) FROM "claim_threads" t WHERE t."claim_id" = ${claimId}) <> ${threads.length}
         OR ${openNow} <> ${open.length} OR ${openPlanned} <> ${open.length}
-        THEN json(${THREAD_DETACH_RACE_TOKEN}) END`,
+        THEN ${abortExpr(THREAD_DETACH_RACE_TOKEN)} END`,
     })
     .from(ONE_ROW);
   const snapshot = JSON.stringify({
@@ -578,7 +583,7 @@ export async function openThreadOnClaim(db: Db, claimId: string): Promise<OpenTh
  * the batch back. FROM a one-row constant, so it evaluates even when the thread is gone.
  */
 function threadStillOpenSentinel(db: Db, token: string) {
-  return db.select({ guard: sql`CASE WHEN changes() = 0 THEN json(${token}) END` }).from(ONE_ROW);
+  return abortIfNoChange(db, token);
 }
 
 /**
@@ -594,7 +599,7 @@ export function noOpenThreadsOnAnchorSentinel(db: Db, anchorId: string, token: s
       guard: sql`CASE WHEN EXISTS (
         SELECT 1 FROM "claim_threads" t JOIN "claims" c ON c."id" = t."claim_id"
         WHERE c."anchor_id" = ${anchorId} AND t."closed_at" IS NULL
-      ) THEN json(${token}) END`,
+      ) THEN ${abortExpr(token)} END`,
     })
     .from(ONE_ROW);
 }
@@ -877,11 +882,7 @@ export async function runThreadRetentionSweep(
     };
     const stmts: BatchStmt[] = [
       db.delete(claimThreads).where(and(inArray(claimThreads.id, page), due)),
-      db
-        .select({
-          guard: sql`CASE WHEN changes() <> ${page.length} THEN json(${RETENTION_RACE_TOKEN}) END`,
-        })
-        .from(ONE_ROW),
+      abortIfChangeCountIsNot(db, page.length, RETENTION_RACE_TOKEN),
       auditInsert(db, entry),
     ];
     try {

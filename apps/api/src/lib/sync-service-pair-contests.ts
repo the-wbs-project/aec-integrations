@@ -59,7 +59,7 @@ import {
   vendors,
 } from '../db/schema';
 import { workflowTransitionInsert, type BatchStmt } from './audit';
-import { isVendorHeld, ONE_ROW } from './integration-claims';
+import { isVendorHeld } from './integration-claims';
 import {
   evidencedPairsOnPairKeyWhere,
   integrationsOnPairKeyWhere,
@@ -67,6 +67,7 @@ import {
   type PairKeyRow,
 } from './sync-service-pair-rights';
 import { pairContestWorkflowStmts } from './workflow-restore';
+import { abortIf, abortIfNoChange } from '../db/batch';
 
 export const PAIR_CONTEST_ENTITY_TYPE = 'sync_service_pair_contest';
 
@@ -77,9 +78,7 @@ export const PAIR_CONTEST_CHANGED_TOKEN = 'pair-contest-changed';
 
 /** After a guarded report UPDATE: aborts the batch when it matched no row. */
 export function pairContestChangedSentinel(db: Db): BatchStmt {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${PAIR_CONTEST_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, PAIR_CONTEST_CHANGED_TOKEN);
 }
 
 /**
@@ -142,11 +141,11 @@ export function pairKeyUnchangedSentinel(
   );
   const onKeyCount = sql`((SELECT count(*) FROM ${p} WHERE ${evidencedPairsOnPairKeyWhere(key)}) + (SELECT count(*) FROM ${i} WHERE ${integrationsOnPairKeyWhere(key)}))`;
   const matched = sql`(SELECT count(*) FROM json_each(${expected}) AS e WHERE (${field('t')} = 'p' AND ${pairMatch}) OR (${field('t')} = 'i' AND ${intMatch}))`;
-  return db
-    .select({
-      guard: sql`CASE WHEN ${onKeyCount} <> ${snapshot.length} OR ${matched} <> ${snapshot.length} THEN json(${PAIR_CONTEST_CHANGED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`${onKeyCount} <> ${snapshot.length} OR ${matched} <> ${snapshot.length}`,
+    PAIR_CONTEST_CHANGED_TOKEN,
+  );
 }
 
 /**
@@ -162,11 +161,11 @@ export function pairContestDuplicateSentinel(
   >,
 ): BatchStmt {
   const t = syncServicePairContests;
-  return db
-    .select({
-      guard: sql`CASE WHEN (SELECT count(*) FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = ${row.kind} AND ${t.status} = 'open' AND ${t.integrationId} IS ${row.integrationId} AND ${t.evidencedPairId} IS ${row.evidencedPairId} AND ${t.claimId} IS ${row.claimId}) > 1 THEN json(${PAIR_CONTEST_CHANGED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`(SELECT count(*) FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = ${row.kind} AND ${t.status} = 'open' AND ${t.integrationId} IS ${row.integrationId} AND ${t.evidencedPairId} IS ${row.evidencedPairId} AND ${t.claimId} IS ${row.claimId}) > 1`,
+    PAIR_CONTEST_CHANGED_TOKEN,
+  );
 }
 
 export function isPairContestRaceError(error: unknown): boolean {
@@ -517,11 +516,11 @@ export function noOtherOpenPairReportSentinel(
   row: Pick<PairContestRow, 'id' | 'submitterVendorId' | 'claimId'>,
 ): BatchStmt {
   const t = syncServicePairContests;
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = 'data_flow' AND ${t.claimId} IS ${row.claimId} AND ${t.status} = 'open' AND ${t.id} <> ${row.id}) THEN json(${PAIR_CONTEST_CHANGED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`EXISTS (SELECT 1 FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = 'data_flow' AND ${t.claimId} IS ${row.claimId} AND ${t.status} = 'open' AND ${t.id} <> ${row.id})`,
+    PAIR_CONTEST_CHANGED_TOKEN,
+  );
 }
 
 /** Wire rows. Four reads for the whole list, never one per row. `side: 'submitted'`

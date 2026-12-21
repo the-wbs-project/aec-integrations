@@ -60,11 +60,13 @@ describe('SQLite-only SQL ratchet', () => {
     expect(compareToAllowlist('src/lib/a.ts', { json_each: 2 }, { json_each: 2 })).toEqual([]);
   });
 
-  it('skips specs, the test harness, declarations and the dialect module', () => {
+  it('skips specs, the test harness, declarations, the dialect module and db/batch.ts', () => {
     expect(isScanned('src/lib/a.ts')).toBe(true);
     expect(isScanned('src/lib/a.spec.ts')).toBe(false);
     expect(isScanned('src/test/harness.ts')).toBe(false);
     expect(isScanned('src/db/dialect.ts')).toBe(false);
+    // AECI-2604: the abort helpers emit D1's `json()` abort and read `changes()`.
+    expect(isScanned('src/db/batch.ts')).toBe(false);
     expect(isScanned('src/env.d.ts')).toBe(false);
   });
 

@@ -37,6 +37,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql, type SQL } fro
 import type { Db } from '../db/client';
 import { products, productVendors, vendors } from '../db/schema';
 import type { BatchStmt } from './audit';
+import { abortIf } from '../db/batch';
 
 /** `profiles.role` value that marks a vendor-portal seat. */
 export const VENDOR_ADMIN_ROLE = 'vendor_admin';
@@ -252,11 +253,7 @@ export function promoteOwnershipSentinels(
 ): BatchStmt[] {
   const stmts: BatchStmt[] = [];
   const raise = (condition: SQL) =>
-    db
-      .select({
-        guard: sql`CASE WHEN ${condition} THEN json(${VENDOR_OWNED_DURING_PROMOTE_TOKEN}) END`,
-      })
-      .from(sql`(SELECT 1)`);
+    abortIf(db, sql`${condition}`, VENDOR_OWNED_DURING_PROMOTE_TOKEN);
   for (const ids of chunk(unique(vendorIds))) {
     stmts.push(
       raise(
@@ -324,10 +321,10 @@ export async function loadSyncServiceProductIds(
  */
 export function promoteSyncServiceSentinels(db: Db, connectorIds: readonly string[]): BatchStmt[] {
   return chunk(unique(connectorIds)).map((ids) =>
-    db
-      .select({
-        guard: sql`CASE WHEN (SELECT count(*) FROM ${products} WHERE ${inArray(products.id, ids)} AND ${products.productRole} IN ('connector', 'hybrid') AND ${products.connectorKind} = 'sync_service') < ${ids.length} THEN json(${VENDOR_OWNED_DURING_PROMOTE_TOKEN}) END`,
-      })
-      .from(sql`(SELECT 1)`),
+    abortIf(
+      db,
+      sql`(SELECT count(*) FROM ${products} WHERE ${inArray(products.id, ids)} AND ${products.productRole} IN ('connector', 'hybrid') AND ${products.connectorKind} = 'sync_service') < ${ids.length}`,
+      VENDOR_OWNED_DURING_PROMOTE_TOKEN,
+    ),
   );
 }

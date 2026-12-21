@@ -189,7 +189,7 @@ import {
   stampCauseProductPlan,
 } from './vendor-shared';
 import { contestWorkflowStmts } from '../lib/workflow-restore';
-import { runBatch } from '../db/batch';
+import { isAbortError, runBatch } from '../db/batch';
 
 /** `workflow_instances.workflow_type` for a contest. Reused, not added: the CHECK
  *  is closed and opening it is a table recreate (§11b). `entity_id` is the
@@ -382,7 +382,7 @@ export async function runGuardedContestBatch(
   try {
     await runBatch(db, stmts as BatchTuple);
   } catch (error) {
-    if (!isContestRaceError(error)) throw error;
+    if (!isAbortError(error)) throw error;
     const locked = lockRace ? await lockRace() : null;
     if (locked) throw locked;
     const current = await db.query.integrationFieldChallenges.findFirst({

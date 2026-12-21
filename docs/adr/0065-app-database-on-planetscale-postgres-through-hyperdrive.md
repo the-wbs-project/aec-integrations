@@ -90,7 +90,7 @@ Main moves fast. In 30 days the schema grew from 91 to 114 tables and `sql` line
 
 1. **`runBatch(db, stmts)` replaces `db.batch`.** It lives in `apps/api/src/db/batch.ts`. On D1 it passes straight through to `db.batch`. On Postgres it runs the statements in order inside one SERIALIZABLE transaction and returns the results by index.
 2. **SERIALIZABLE, with retry.** D1 runs one write at a time, so check-then-write guards such as the live-license check and the ADR 0035 twin guard were safe for free. On Postgres they are safe only under SERIALIZABLE. `runBatch` retries the whole unit up to 3 times on SQLSTATE 40001 or 40P01.
-3. **Abort sentinels become abort helpers.** Today a batch aborts by evaluating `json()` over an invalid token, and the caller matches the SQLite error text. The helpers in the dialect module raise a named abort on either engine, and one `isAbortError` detector reads it.
+3. **Abort sentinels become abort helpers.** Today a batch aborts by evaluating `json()` over an invalid token, and the caller matches the SQLite error text. The helpers in `apps/api/src/db/batch.ts` (`abortIf`, `abortIfNoChange` and their kin, AECI-2604) raise a named abort on either engine, and one `isAbortError` detector reads it.
 4. **One error classifier** replaces SQLite error-text matching. It maps a unique, foreign-key, check or not-null failure to one shape, from SQLite text on D1 and from SQLSTATE on Postgres.
 5. **Every domain write keeps its `audit_log` row in the same transaction.** ADR 0022 holds.
 6. **The `promote_jobs` ledger insert stays the first statement of the promote transaction.** A replay trips the primary key, and the recorded result is returned. ADR 0021 holds.

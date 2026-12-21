@@ -15,7 +15,7 @@ import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { profiles } from '../db/schema';
 import { ApiError } from '../errors';
-import { ONE_ROW } from './integration-claims';
+import { ONE_ROW, abortExpr } from '../db/batch';
 
 /** What the approve was for, as the operator's message names it. */
 export type BannedAuthorItem = 'review' | 'review update' | 'reply';
@@ -36,7 +36,7 @@ export function authorNotBannedSentinel(db: Db, profileId: string) {
   return db
     .select({
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM profiles AS p WHERE p.id = ${profileId} AND p.banned_at IS NOT NULL)
-        THEN json('author-banned') END`,
+        THEN ${abortExpr('author-banned', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

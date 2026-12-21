@@ -120,7 +120,6 @@ import { ATTESTATION_SLOTS } from './attestation-authority';
 import { auditInsert, workflowTransitionInsert, type BatchStmt } from './audit';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
 import { liveAttestationsWhere } from './drizzle-helpers';
-import { ONE_ROW } from './integration-claims';
 import { isConnectorPoweredEdge } from './connector-powered';
 import {
   anchorMetadata,
@@ -142,6 +141,7 @@ import {
 } from './sync-service-pair-contests';
 import { liveInvitesFor } from './vendor-seat-invites';
 import { contestWorkflowStmts } from './workflow-restore';
+import { abortIf, abortIfNoChange } from '../db/batch';
 
 /** Who is acting. The admin on the revoke and the ban. `null` on an account
  *  erasure (AECI-1106): the erased profile is deleted in the same batch, and
@@ -349,11 +349,11 @@ async function planClaimRestore(db: Db, batch: HandbackBatch, p: HandbackParams)
   if (!vendor) return;
   if (vendor.claimEndedAt === null) {
     batch.stmts.push(
-      db
-        .select({
-          guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendor.id} AND ${vendors.claimEndedAt} IS NOT NULL) THEN json(${SEATS_CHANGED_TOKEN}) END`,
-        })
-        .from(ONE_ROW),
+      abortIf(
+        db,
+        sql`EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendor.id} AND ${vendors.claimEndedAt} IS NOT NULL)`,
+        SEATS_CHANGED_TOKEN,
+      ),
     );
     // A first claim: the caller's ownership stamp makes the listing public as claimed.
     if (vendor.ownedAt === null) batch.purgeTags.push(...(await claimFlipTags(db, vendor)));
@@ -473,16 +473,9 @@ export function seatRaceSentinels(
       : planned === 'lapse'
         ? sql`(NOT ${any} OR ${active})`
         : sql`NOT ${active}`;
-  const matched = db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${SEATS_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  const matched = abortIfNoChange(db, SEATS_CHANGED_TOKEN);
   if (planned === null) return [matched];
-  return [
-    matched,
-    db
-      .select({ guard: sql`CASE WHEN ${mismatch} THEN json(${SEATS_CHANGED_TOKEN}) END` })
-      .from(ONE_ROW),
-  ];
+  return [matched, abortIf(db, sql`${mismatch}`, SEATS_CHANGED_TOKEN)];
 }
 
 /**
@@ -493,9 +486,7 @@ export function seatRaceSentinels(
  */
 export function pendingInviteRaceSentinel(db: Db, vendorId: string, now: string): BatchStmt {
   const left = sql`EXISTS (SELECT 1 FROM ${vendorSeatInvites} WHERE ${liveInvitesFor(vendorId, now)})`;
-  return db
-    .select({ guard: sql`CASE WHEN ${left} THEN json(${SEATS_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`${left}`, SEATS_CHANGED_TOKEN);
 }
 
 /**
@@ -527,11 +518,7 @@ export function vendorBannedFlagsRaceSentinel(
 ): BatchStmt {
   const seatActive = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.id} = ${seatUserId} AND ${profiles.vendorId} = ${vendorId} AND ${profiles.role} = ${VENDOR_ADMIN_ROLE} AND ${profiles.bannedAt} IS NULL)`;
   const flagLeft = sql`EXISTS (SELECT 1 FROM ${licenses} INNER JOIN ${billingAccounts} ON ${billingAccounts.id} = ${licenses.billingAccountId} WHERE ${billingAccounts.vendorId} = ${vendorId} AND ${licenses.endedAt} IS NULL AND ${licenses.cancelReason} = ${VENDOR_BANNED_CANCEL_REASON})`;
-  return db
-    .select({
-      guard: sql`CASE WHEN ${seatActive} AND ${flagLeft} THEN json(${SEATS_CHANGED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(db, sql`${seatActive} AND ${flagLeft}`, SEATS_CHANGED_TOKEN);
 }
 
 /**
@@ -553,9 +540,7 @@ export function unbannedSeatExistsSentinel(
   const active = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.vendorId} = ${vendorId} AND ${profiles.role} = ${VENDOR_ADMIN_ROLE} AND ${profiles.bannedAt} IS NULL)`;
   const anySeat = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.vendorId} = ${vendorId} AND ${profiles.role} = ${VENDOR_ADMIN_ROLE})`;
   const refuse = opts.allowNoSeats ? sql`${anySeat} AND NOT ${active}` : sql`NOT ${active}`;
-  return db
-    .select({ guard: sql`CASE WHEN ${refuse} THEN json(${SEATS_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`${refuse}`, SEATS_CHANGED_TOKEN);
 }
 
 /**
@@ -564,9 +549,7 @@ export function unbannedSeatExistsSentinel(
  */
 export function noUnbannedSeatLeftSentinel(db: Db, vendorId: string): BatchStmt {
   const active = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.vendorId} = ${vendorId} AND ${profiles.role} = ${VENDOR_ADMIN_ROLE} AND ${profiles.bannedAt} IS NULL)`;
-  return db
-    .select({ guard: sql`CASE WHEN ${active} THEN json(${SEATS_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`${active}`, SEATS_CHANGED_TOKEN);
 }
 
 /**
@@ -579,11 +562,11 @@ export function vendorNotBanDeadSentinel(db: Db, vendorId: string): BatchStmt {
   const active = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.vendorId} = ${vendorId} AND ${profiles.role} = ${VENDOR_ADMIN_ROLE} AND ${profiles.bannedAt} IS NULL)`;
   const terminated = sql`EXISTS (SELECT 1 FROM ${vendorSuspensions} WHERE ${vendorSuspensions.vendorId} = ${vendorId} AND ${vendorSuspensions.resolution} = 'terminated')`;
   const notReinstated = sql`EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendorId} AND ${vendors.ownedAt} IS NULL)`;
-  return db
-    .select({
-      guard: sql`CASE WHEN ${terminated} AND ${notReinstated} AND ${anySeat} AND NOT ${active} THEN json(${SEATS_CHANGED_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`${terminated} AND ${notReinstated} AND ${anySeat} AND NOT ${active}`,
+    SEATS_CHANGED_TOKEN,
+  );
 }
 
 /** `409 VENDOR_SEATS_CHANGED`: the seat write lost a race and wrote nothing. */

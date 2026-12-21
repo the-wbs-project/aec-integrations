@@ -23,9 +23,9 @@ import {
   type EmailContext,
   type ProductRequestDecision,
 } from './email';
-import { ONE_ROW } from './integration-claims';
 import type { PortalNotificationId } from './notifications/registry';
 import type { FetchSeatEmails } from './vendor-seat-recipients';
+import { abortIfNoChange } from '../db/batch';
 
 /** The registry id a decision's feed row records. */
 export type ProductRequestPortalNotificationId = Extract<
@@ -132,9 +132,7 @@ export function productRequestDecisionNotification(
  * request row is gone.
  */
 export function productRequestStillOpenSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('product-request-not-open') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'product-request-not-open', { inline: true });
 }
 
 /** True for the error {@link productRequestStillOpenSentinel} raises, in D1 or SQLite. */

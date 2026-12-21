@@ -42,8 +42,7 @@ import type { Env } from '../env';
 import { ApiError } from '../errors';
 import { logToPosthog, submitCount } from '../posthog';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
-import { ONE_ROW } from './integration-claims';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 /** The slice of a Hono context this module needs. Narrow on purpose, so every
  *  router's context (whatever its `Variables`) satisfies it. */
@@ -69,9 +68,7 @@ const OPERATOR_ERASED_TOKEN = 'profile-operator-erased';
  */
 export function operatorErasedFence(db: Db, userId: string): BatchStmt {
   const erased = sql`EXISTS (SELECT 1 FROM ${auditLog} WHERE ${auditLog.entityType} = 'profile' AND ${auditLog.entityId} = ${userId} AND ${auditLog.action} = 'account.deleted' AND json_extract(${auditLog.metadata}, '$.operator_run') = 1)`;
-  return db
-    .select({ guard: sql`CASE WHEN ${erased} THEN json(${OPERATOR_ERASED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`${erased}`, OPERATOR_ERASED_TOKEN);
 }
 
 /**
