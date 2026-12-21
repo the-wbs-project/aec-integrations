@@ -43,12 +43,10 @@ let recorded: string[] = [];
 
 beforeAll(async () => {
   t = await makeTestDb();
-  for (const file of SEED) t.raw.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
-  const original = t.raw.prepare.bind(t.raw);
-  (t.raw as unknown as { prepare: typeof t.raw.prepare }).prepare = ((source: string) => {
+  for (const file of SEED) await t.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
+  t.onStatement((source) => {
     recorded.push(source);
-    return original(source);
-  }) as typeof t.raw.prepare;
+  });
 });
 afterAll(() => t.dispose());
 
@@ -72,9 +70,11 @@ async function cheapCounts(): Promise<{ direct: number; evidenced: number }> {
 async function plansOf(fn: () => Promise<unknown>): Promise<string[][]> {
   recorded = [];
   await fn();
-  return [...new Set(recorded)].map((statement) =>
-    (t.raw.prepare(`EXPLAIN QUERY PLAN ${statement}`).all() as Array<{ detail: string }>).map((r) =>
-      r.detail.trim(),
+  return Promise.all(
+    [...new Set(recorded)].map(async (statement) =>
+      ((await t.all(`EXPLAIN QUERY PLAN ${statement}`)) as Array<{ detail: string }>).map((r) =>
+        r.detail.trim(),
+      ),
     ),
   );
 }
@@ -89,24 +89,27 @@ describe('AECI-2393: the cheap live counts', () => {
     // Hide endpoints on every arm: a source, a target, a connector and an evidenced
     // endpoint. One hidden product can sit on several rows, so the subtraction must
     // count each row once.
-    const pick = (sql: string) => (t.raw.prepare(sql).get() as { id: string }).id;
+    const pick = async (sql: string) => ((await t.get(sql)) as { id: string }).id;
     const hidden = [
-      pick(`SELECT source_product_id AS id FROM integrations ORDER BY id LIMIT 1`),
-      pick(`SELECT target_product_id AS id FROM integrations ORDER BY id DESC LIMIT 1`),
-      pick(`SELECT connector_product_id AS id FROM connector_evidenced_pairs ORDER BY id LIMIT 1`),
-      pick(`SELECT product_b_id AS id FROM connector_evidenced_pairs ORDER BY id DESC LIMIT 1`),
+      await pick(`SELECT source_product_id AS id FROM integrations ORDER BY id LIMIT 1`),
+      await pick(`SELECT target_product_id AS id FROM integrations ORDER BY id DESC LIMIT 1`),
+      await pick(
+        `SELECT connector_product_id AS id FROM connector_evidenced_pairs ORDER BY id LIMIT 1`,
+      ),
+      await pick(
+        `SELECT product_b_id AS id FROM connector_evidenced_pairs ORDER BY id DESC LIMIT 1`,
+      ),
     ];
-    t.raw
-      .prepare(
-        `UPDATE products SET hidden_at = '2026-12-01T00:00:00.000Z' WHERE id IN (${hidden.map(() => '?').join(', ')})`,
-      )
-      .run(...hidden);
+    await t.run(
+      `UPDATE products SET hidden_at = '2026-12-01T00:00:00.000Z' WHERE id IN (${hidden.map(() => '?').join(', ')})`,
+      ...hidden,
+    );
     // A retired row and a vetoed row that also touch a hidden product: subtracted
     // from neither side twice.
-    t.raw.exec(
+    await t.exec(
       `UPDATE integrations SET retired_at = '2026-12-01' WHERE id = (SELECT id FROM integrations WHERE source_product_id = '${hidden[0]}' ORDER BY id LIMIT 1)`,
     );
-    t.raw.exec(
+    await t.exec(
       `UPDATE connector_evidenced_pairs SET vetoed_at = '2026-12-01' WHERE id = (SELECT id FROM connector_evidenced_pairs ORDER BY id DESC LIMIT 1)`,
     );
 
@@ -115,9 +118,9 @@ describe('AECI-2393: the cheap live counts', () => {
     expect(after.evidenced).toBeLessThan(before.evidenced);
     expect(
       (
-        t.raw
-          .prepare(`SELECT count(*) AS n FROM integrations WHERE powered_by_product_id IS NULL`)
-          .get() as { n: number }
+        (await t.get(
+          `SELECT count(*) AS n FROM integrations WHERE powered_by_product_id IS NULL`,
+        )) as { n: number }
       ).n,
     ).toBeGreaterThan(0);
     expect(await cheapCounts()).toEqual(after);

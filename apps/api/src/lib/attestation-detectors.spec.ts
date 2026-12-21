@@ -319,9 +319,7 @@ describe('detectOpenConflict', () => {
       },
     ]);
     // ON DELETE SET NULL leaves the vote live with no identity to notify.
-    await t.raw
-      .prepare(`UPDATE attestations SET attested_by_vendor_id = NULL WHERE source = 'vendor_b'`)
-      .run();
+    await t.run(`UPDATE attestations SET attested_by_vendor_id = NULL WHERE source = 'vendor_b'`);
 
     const findings = detectOpenConflict(await load(), NOW);
     expect(findings.map((f) => f.vendorId)).toEqual([ACME, null]);

@@ -79,8 +79,8 @@ async function stored(day = DAY): Promise<Map<string, number>> {
 }
 
 /** Drop a table so exactly one producer's query throws. */
-function dropTable(name: string): void {
-  t.raw.prepare(`DROP TABLE ${name}`).run();
+async function dropTable(name: string): Promise<void> {
+  await t.run(`DROP TABLE ${name}`);
 }
 
 /** The catalog/audience/queue rows the stock metrics count. */
@@ -499,13 +499,9 @@ describe('runMetricsSnapshot — failure isolation', () => {
       source: 'promote',
       queuedAt: '2026-08-08T00:15:00.000Z',
     });
-    t.raw
-      .prepare(
-        `CREATE TRIGGER age_guard BEFORE INSERT ON metrics_daily
+    await t.run(`CREATE TRIGGER age_guard BEFORE INSERT ON metrics_daily
          WHEN NEW.metric = 'queue.reindex_oldest_tier12_age_days'
-         BEGIN SELECT RAISE(ABORT, 'age write failed'); END;`,
-      )
-      .run();
+         BEGIN SELECT RAISE(ABORT, 'age write failed'); END;`);
     const result = await runMetricsSnapshot(t.db, DAY, NOW);
     expect(result.metrics.find((m) => m.metric === ABSENT_ON_EMPTY_QUEUE)?.status).toBe('failed');
     const count = await storedRow(DAY, 'queue.reindex_tier12_pending');
@@ -519,7 +515,7 @@ describe('runMetricsSnapshot — failure isolation', () => {
   it('records a failing metric and still writes the rest', async () => {
     // §7.1 requires per-key isolation precisely so one broken producer cannot
     // cascade. Dropping `feedback` breaks exactly one metric.
-    dropTable('feedback');
+    await dropTable('feedback');
 
     const result = await runMetricsSnapshot(t.db, DAY, NOW);
 
@@ -530,7 +526,7 @@ describe('runMetricsSnapshot — failure isolation', () => {
   });
 
   it('never throws', async () => {
-    dropTable('page_views');
+    await dropTable('page_views');
     await expect(runMetricsSnapshot(t.db, DAY, NOW)).resolves.toBeTruthy();
   });
 });
@@ -564,7 +560,7 @@ describe('emitMetricsSnapshotMetrics', () => {
   });
 
   it('reports a partial run when some metrics failed but others wrote', async () => {
-    dropTable('feedback');
+    await dropTable('feedback');
     const result = await runMetricsSnapshot(t.db, DAY, NOW);
     const s = sink();
     emitMetricsSnapshotMetrics(s, result, 1);

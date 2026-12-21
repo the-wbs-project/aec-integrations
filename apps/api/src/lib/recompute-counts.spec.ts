@@ -119,14 +119,17 @@ describe('recomputeProductCounts (set-based UPDATE, AECI-1484)', () => {
 
   async function legacyExpected(productId: string): Promise<ExpectedProductCounts> {
     const integrationCount = (
-      t.raw
-        .prepare(
-          `SELECT
+      (await t.get(
+        `SELECT
              (SELECT COUNT(*) FROM integrations WHERE (source_product_id = ? OR target_product_id = ?) AND retired_at IS NULL)
            + (SELECT COUNT(*) FROM connector_evidenced_pairs
                 WHERE (product_a_id = ? OR product_b_id = ? OR connector_product_id = ?) AND retired_at IS NULL) AS n`,
-        )
-        .get(productId, productId, productId, productId, productId) as { n: number }
+        productId,
+        productId,
+        productId,
+        productId,
+        productId,
+      )) as { n: number }
     ).n;
     const [rev] = await t.db
       .select({
@@ -160,14 +163,15 @@ describe('recomputeProductCounts (set-based UPDATE, AECI-1484)', () => {
     return Object.fromEntries(rows.map(({ id, ...rest }) => [id, rest]));
   }
 
-  function seedReviews(productId: string, ratings: [number, number, string][]): void {
-    const stmt = t.raw.prepare(
-      `INSERT INTO reviews (id, product_id, rating_overall, rating_onboarding, title, body, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 't', 'b', ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')`,
-    );
-    ratings.forEach(([overall, onboarding, status], i) =>
-      stmt.run(`${productId}-r${i}`, productId, overall, onboarding, status),
-    );
+  async function seedReviews(
+    productId: string,
+    ratings: [number, number, string][],
+  ): Promise<void> {
+    const stmt = `INSERT INTO reviews (id, product_id, rating_overall, rating_onboarding, title, body, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 't', 'b', ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')`;
+    for (const [i, [overall, onboarding, status]] of ratings.entries()) {
+      await t.run(stmt, `${productId}-r${i}`, productId, overall, onboarding, status);
+    }
   }
 
   async function seedFixture(): Promise<void> {
@@ -202,14 +206,14 @@ describe('recomputeProductCounts (set-based UPDATE, AECI-1484)', () => {
     for (let i = 0; i < 40; i++) aReviews.push([i < 27 ? 3 : 2, i % 3 === 0 ? 3 : 2, 'approved']);
     // Not approved: excluded from every aggregate.
     aReviews.push([5, 5, 'pending'], [1, 1, 'rejected']);
-    seedReviews(A, aReviews);
-    seedReviews(B, [
+    await seedReviews(A, aReviews);
+    await seedReviews(B, [
       [5, 4, 'approved'],
       [4, 4, 'approved'],
       [4, 3, 'approved'],
     ]);
     // C has only pending reviews: count 0, both averages NULL.
-    seedReviews(C, [[5, 5, 'pending']]);
+    await seedReviews(C, [[5, 5, 'pending']]);
   }
 
   it('writes exactly what the per-product computation wrote', async () => {
@@ -340,10 +344,10 @@ describe('the latest-rating rule (AECI-1613)', () => {
     await recomputeProductCounts(t.db, [P]);
     const row = await storedRow();
     expect(await findProductCountDrift(t.db)).toEqual([]);
-    expect(evaluateDrift(t.raw.prepare(DRIFT_QUERY).all() as never)).toEqual([]);
-    t.raw.prepare(RECOMPUTE_PRODUCTS).run();
+    expect(evaluateDrift((await t.all(DRIFT_QUERY)) as never)).toEqual([]);
+    await t.run(RECOMPUTE_PRODUCTS);
     expect(await storedRow()).toEqual(row);
-    t.raw.prepare(RECOMPUTE_SQL.replace('__IDS__', `'${P}'`)).run();
+    await t.run(RECOMPUTE_SQL.replace('__IDS__', `'${P}'`));
     expect(await storedRow()).toEqual(row);
     return row;
   }

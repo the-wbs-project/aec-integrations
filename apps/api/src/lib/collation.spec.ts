@@ -73,14 +73,17 @@ function integrationsByName() {
 }
 
 /** Order `CATALOG` (plus `extra`) through raw SQLite with the given ORDER BY tail. */
-function orderThroughSqlite(table: string, orderBy: string, names: readonly string[]): string[] {
-  t.raw.prepare(`CREATE TABLE ${table} (n TEXT)`).run();
-  const insert = t.raw.prepare(`INSERT INTO ${table} VALUES (?)`);
-  for (const name of names) insert.run(name);
-  return t.raw
-    .prepare(`SELECT n FROM ${table} ORDER BY ${orderBy}`)
-    .all()
-    .map((r) => (r as { n: string }).n);
+async function orderThroughSqlite(
+  table: string,
+  orderBy: string,
+  names: readonly string[],
+): Promise<string[]> {
+  await t.run(`CREATE TABLE ${table} (n TEXT)`);
+  const insert = `INSERT INTO ${table} VALUES (?)`;
+  for (const name of names) await t.run(insert, name);
+  return (await t.all(`SELECT n FROM ${table} ORDER BY ${orderBy}`)).map(
+    (r) => (r as { n: string }).n,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -88,9 +91,9 @@ function orderThroughSqlite(table: string, orderBy: string, names: readonly stri
 // ---------------------------------------------------------------------------
 
 describe('COLLATE NOCASE in SQLite', () => {
-  it('is what the default BINARY collation is not: case-blind', () => {
-    const binary = orderThroughSqlite('probe_binary', 'n', CATALOG);
-    const nocase = orderThroughSqlite('probe_nocase', 'n COLLATE NOCASE', CATALOG);
+  it('is what the default BINARY collation is not: case-blind', async () => {
+    const binary = await orderThroughSqlite('probe_binary', 'n', CATALOG);
+    const nocase = await orderThroughSqlite('probe_nocase', 'n COLLATE NOCASE', CATALOG);
 
     // The defect, reproduced against the same engine D1 runs.
     expect(binary.slice(0, 4)).toEqual([
@@ -104,9 +107,9 @@ describe('COLLATE NOCASE in SQLite', () => {
     expect(nocase).toEqual(EXPECTED);
   });
 
-  it('agrees with `compareText`, so the SQL and in-memory paths cannot diverge', () => {
+  it('agrees with `compareText`, so the SQL and in-memory paths cannot diverge', async () => {
     const mixed = [...CATALOG, 'e-Zone', 'eBuilder', '4D Sim', 'Sage 20', 'Sage 100'];
-    const nocase = orderThroughSqlite('probe_agreement', 'n COLLATE NOCASE', mixed);
+    const nocase = await orderThroughSqlite('probe_agreement', 'n COLLATE NOCASE', mixed);
 
     expect(nocase).toEqual([...mixed].sort(compareText));
   });

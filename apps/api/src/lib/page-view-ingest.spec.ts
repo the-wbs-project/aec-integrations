@@ -251,10 +251,13 @@ describe('the consumer', () => {
     // An arrival of the same page reads on its own key, as before.
     await postView(q, { now: 2_200_000 });
 
-    const prepare = vi.spyOn(t.raw, 'prepare');
+    const prepared: string[] = [];
+    t.onStatement((sql) => {
+      prepared.push(sql);
+    });
     await consume(q.sent.map((b) => msg(b)));
-    const slugReads = prepare.mock.calls
-      .map(([sql]) => String(sql))
+    const slugReads = prepared
+      .map((sql) => String(sql))
       .filter((sql) => /from "products".*"slug" = \?/i.test(sql));
     // `/products/revit` in-app, `/products/ghost` in-app, `/products/revit` arrival.
     expect(slugReads).toHaveLength(3);

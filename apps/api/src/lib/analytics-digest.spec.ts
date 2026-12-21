@@ -596,30 +596,27 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
 
   /** One stored classification. `evaluatedAt` decides which version is the
    *  day's latest, exactly as `latestVersionPerDay` reads it. */
-  function classify(
+  async function classify(
     id: number,
     cls: string,
     version = 'v1',
     day = DAY,
     evaluatedAt = `${day}T23:59:00.000Z`,
   ) {
-    t.raw
-      .prepare(
-        `INSERT INTO page_view_classifications
+    await t.run(
+      `INSERT INTO page_view_classifications
            (page_view_id, class, reason_codes, classifier_version, evaluated_at,
             evidence_from, evidence_to, view_day, created_at)
          VALUES (?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        cls,
-        version,
-        evaluatedAt,
-        `${day}T00:00:00.000Z`,
-        `${day}T00:00:00.000Z`,
-        day,
-        evaluatedAt,
-      );
+      id,
+      cls,
+      version,
+      evaluatedAt,
+      `${day}T00:00:00.000Z`,
+      `${day}T00:00:00.000Z`,
+      day,
+      evaluatedAt,
+    );
   }
 
   const onProduct = (productId: string, referrerSource: string) => ({
@@ -630,11 +627,11 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
 
   it('drops classed automation, keeps unresolved and not-yet-classified views', async () => {
     // p1 is all automation and would lead the table on raw counts.
-    classify(await view(onProduct('p1', 'Direct')), 'identified_automation');
-    classify(await view(onProduct('p1', 'Direct')), 'identified_automation');
-    classify(await view(onProduct('p1', 'Direct')), 'suspected_automation');
-    classify(await view(onProduct('p2', 'Google')), 'unresolved');
-    classify(await view(onProduct('p3', 'Bing')), 'browser_with_human_evidence');
+    await classify(await view(onProduct('p1', 'Direct')), 'identified_automation');
+    await classify(await view(onProduct('p1', 'Direct')), 'identified_automation');
+    await classify(await view(onProduct('p1', 'Direct')), 'suspected_automation');
+    await classify(await view(onProduct('p2', 'Google')), 'unresolved');
+    await classify(await view(onProduct('p3', 'Bing')), 'browser_with_human_evidence');
     // No classification row on a classified day, and NULL hash/ASN: kept. A join
     // or a NOT IN would be NULL for this row and drop it.
     await view({ ...onProduct('p3', 'Bing'), userAgentHash: null, cfAsn: null });
@@ -657,12 +654,12 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
   it("reads the day's latest version only", async () => {
     // Automation on v1, unresolved on v2 (evaluated later): kept.
     const a = await view(onProduct('p1', 'Direct'));
-    classify(a, 'identified_automation', 'v1', DAY, `${DAY}T12:00:00.000Z`);
-    classify(a, 'unresolved', 'v2', DAY, `${DAY}T23:00:00.000Z`);
+    await classify(a, 'identified_automation', 'v1', DAY, `${DAY}T12:00:00.000Z`);
+    await classify(a, 'unresolved', 'v2', DAY, `${DAY}T23:00:00.000Z`);
     // Unresolved on v1, automation on v2: dropped.
     const b = await view(onProduct('p2', 'Direct'));
-    classify(b, 'unresolved', 'v1', DAY, `${DAY}T12:00:00.000Z`);
-    classify(b, 'suspected_automation', 'v2', DAY, `${DAY}T23:00:00.000Z`);
+    await classify(b, 'unresolved', 'v1', DAY, `${DAY}T12:00:00.000Z`);
+    await classify(b, 'suspected_automation', 'v2', DAY, `${DAY}T23:00:00.000Z`);
 
     const m = await collectAnalyticsMetrics(t.db, window);
     expect(m.topProducts).toEqual([{ name: 'P1', slug: 'p1', views: 1 }]);
@@ -674,10 +671,10 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
       pairProductAId: 'p1',
       pairProductBId: 'p2',
     };
-    classify(await view(pair), 'identified_automation');
-    classify(await view(pair), 'identified_automation');
-    classify(await view(pair), 'unresolved');
-    classify(await view({ path: '/products/p2', productId: 'p2' }), 'unresolved');
+    await classify(await view(pair), 'identified_automation');
+    await classify(await view(pair), 'identified_automation');
+    await classify(await view(pair), 'unresolved');
+    await classify(await view({ path: '/products/p2', productId: 'p2' }), 'unresolved');
 
     const m = await collectAnalyticsMetrics(t.db, window);
     // p2: its own view plus the kept pair view. p1: the kept pair view only.
@@ -690,7 +687,7 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
   it('leaves the tables unfiltered, and says so, on a day with no classes', async () => {
     // Classes exist for the PRIOR day only. They must not filter the reported day.
     const prior = '2026-07-22';
-    classify(
+    await classify(
       await view({ ...onProduct('p1', 'Direct'), createdAt: `${prior}T10:00:00.000Z` }),
       'identified_automation',
       'v1',
@@ -706,7 +703,7 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
   });
 
   it('compiles to a NOT EXISTS with three bound parameters and no compound SELECT', async () => {
-    classify(await view(), 'unresolved', 'tc-2026.10.2');
+    await classify(await view(), 'unresolved', 'tc-2026.10.2');
     const f = await automationClassFilterForDay(t.db, DAY);
     expect(f).toMatchObject({ version: 'tc-2026.10.2', unclassified: false });
     const q = new SQLiteSyncDialect().sqlToQuery(f.predicate!);

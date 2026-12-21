@@ -54,11 +54,9 @@ beforeEach(async () => {
 afterEach(() => t.dispose());
 
 /** One run over `(lo, hi]`, both statements, as run.sh sends them. */
-function runRange(lo: number, hi: number): number {
+async function runRange(lo: number, hi: number): Promise<number> {
   const sub = (sql: string) => sql.replace('__LO__', String(lo)).replace('__HI__', String(hi));
-  return (
-    t.raw.prepare(sub(PRODUCTS_SQL)).run().changes + t.raw.prepare(sub(VENDORS_SQL)).run().changes
-  );
+  return (await t.run(sub(PRODUCTS_SQL))).changes + (await t.run(sub(VENDORS_SQL))).changes;
 }
 
 async function seed(rows: Partial<typeof pageViews.$inferInsert>[]): Promise<number[]> {
@@ -88,8 +86,8 @@ async function stored() {
     .orderBy(asc(pageViews.id));
 }
 
-function projection() {
-  return t.raw.prepare(PROJECTION_SQL).all() as { outcome: string; rows: number }[];
+async function projection() {
+  return (await t.all(PROJECTION_SQL)) as { outcome: string; rows: number }[];
 }
 
 describe('2026-12-spa-entity-backfill', () => {
@@ -109,7 +107,7 @@ describe('2026-12-spa-entity-backfill', () => {
       { concretePath: '/products/revit', navigation: null }, // unknown navigation
       { concretePath: '/vendors/autodesk', productId: REVIT }, // already names an entity
     ]);
-    expect(runRange(0, 1000)).toBe(2);
+    expect(await runRange(0, 1000)).toBe(2);
     expect((await stored()).map((r) => [r.path, r.navigation, r.productId, r.vendorId])).toEqual([
       ['/products/revit', 'spa', REVIT, null],
       ['/vendors/autodesk', 'spa', null, AUTODESK],
@@ -133,10 +131,10 @@ describe('2026-12-spa-entity-backfill', () => {
       { concretePath: '/products/revit' },
       { concretePath: '/products/revit' },
     ]);
-    expect(runRange(ids[0]!, ids[1]!)).toBe(1); // (first, second]: the second row only
+    expect(await runRange(ids[0]!, ids[1]!)).toBe(1); // (first, second]: the second row only
     expect((await stored()).map((r) => r.productId)).toEqual([null, REVIT, null]);
-    expect(runRange(ids[0]! - 1, ids[2]!)).toBe(2);
-    expect(runRange(ids[0]! - 1, ids[2]!)).toBe(0);
+    expect(await runRange(ids[0]! - 1, ids[2]!)).toBe(2);
+    expect(await runRange(ids[0]! - 1, ids[2]!)).toBe(0);
     expect((await stored()).map((r) => r.productId)).toEqual([REVIT, REVIT, REVIT]);
   });
 
@@ -149,12 +147,12 @@ describe('2026-12-spa-entity-backfill', () => {
       { concretePath: '/products/late' },
       { concretePath: '/products/revit/review' }, // not a product page: not projected
     ]);
-    expect(projection().map((r) => [r.outcome, r.rows])).toEqual([
+    expect((await projection()).map((r) => [r.outcome, r.rows])).toEqual([
       ['left NULL', 2],
       ['product', 2],
       ['vendor', 1],
     ]);
-    runRange(0, 1000);
-    expect(projection().map((r) => [r.outcome, r.rows])).toEqual([['left NULL', 2]]);
+    await runRange(0, 1000);
+    expect((await projection()).map((r) => [r.outcome, r.rows])).toEqual([['left NULL', 2]]);
   });
 });

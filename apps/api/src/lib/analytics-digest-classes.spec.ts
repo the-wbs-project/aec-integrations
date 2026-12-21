@@ -386,24 +386,21 @@ describe('collectAnalyticsMetrics: the class read (AECI-1346)', () => {
     return row!.id;
   }
 
-  function classify(id: number, cls: string, version: string, day: string) {
-    t.raw
-      .prepare(
-        `INSERT INTO page_view_classifications
+  async function classify(id: number, cls: string, version: string, day: string) {
+    await t.run(
+      `INSERT INTO page_view_classifications
            (page_view_id, class, reason_codes, classifier_version, evaluated_at,
             evidence_from, evidence_to, view_day, created_at)
          VALUES (?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        cls,
-        version,
-        `${day}T23:59:00.000Z`,
-        `${day}T00:00:00.000Z`,
-        `${day}T00:00:00.000Z`,
-        day,
-        `${day}T23:59:00.000Z`,
-      );
+      id,
+      cls,
+      version,
+      `${day}T23:59:00.000Z`,
+      `${day}T00:00:00.000Z`,
+      `${day}T00:00:00.000Z`,
+      day,
+      `${day}T23:59:00.000Z`,
+    );
   }
 
   it('reads the day, the prior day and the seam; an unclassified window is not null', async () => {
@@ -412,8 +409,8 @@ describe('collectAnalyticsMetrics: the class read (AECI-1346)', () => {
     expect(empty.classification?.day.summary.classifier_version).toBeNull();
     expect(empty.classification?.prior).toBeNull();
 
-    classify(await view('2026-09-19T10:00:00.000Z'), 'unresolved', 'v1', '2026-09-19');
-    classify(await view('2026-09-20T10:00:00.000Z'), 'unresolved', 'v2', '2026-09-20');
+    await classify(await view('2026-09-19T10:00:00.000Z'), 'unresolved', 'v1', '2026-09-19');
+    await classify(await view('2026-09-20T10:00:00.000Z'), 'unresolved', 'v2', '2026-09-20');
     const m = await collectAnalyticsMetrics(t.db, w);
     expect(m.classification?.day.summary.classifier_version).toBe('v2');
     expect(m.classification?.prior?.version).toBe('v1');

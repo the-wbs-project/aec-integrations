@@ -126,14 +126,12 @@ describe('runDebouncedHomeStats (AECI-1509)', () => {
   it('reads no page_views once the cron has stored the rankings (AECI-2379)', async () => {
     await runHomeStats(t.db, new Date(), 'all');
     const recorded: string[] = [];
-    const original = t.raw.prepare.bind(t.raw);
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation(((source: string) => {
+    const stop = t.onStatement((source) => {
       recorded.push(source);
-      return original(source);
-    }) as typeof t.raw.prepare);
+    });
 
     expect(await runDebouncedHomeStats(ctxWith(), t.db, '2020-01-01T00:00:00.000Z')).toBe('ran');
-    spy.mockRestore();
+    stop();
 
     expect(recorded.some((s) => s.includes('"stats_cache"'))).toBe(true);
     expect(recorded.filter((s) => /\bpage_views\b/.test(s))).toEqual([]);

@@ -37,32 +37,36 @@ type TestDb = Awaited<ReturnType<typeof makeTestDb>>;
 
 async function seeded(): Promise<TestDb> {
   const t = await makeTestDb();
-  t.raw.exec(
+  await t.exec(
     `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES ('v1', 'coda', 'Coda', ${TS}, ${TS}), ('v2', 'other', 'Other', ${TS}, ${TS});`,
   );
-  t.raw.exec(
+  await t.exec(
     `INSERT INTO products (id, slug, name, created_at, updated_at) VALUES ('p1', 'coda', 'Coda', ${TS}, ${TS}), ('p2', 'taken', 'Taken', ${TS}, ${TS});`,
   );
-  t.raw.exec(
+  await t.exec(
     `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES ('p1', 'v1', 1, ${TS});`,
   );
   return t;
 }
 
-function preflight(t: TestDb, entity: RenameEntity, id: string, newSlug: string) {
-  return parsePreflight(
-    t.raw.prepare(buildPreflightSql(entity, id, newSlug)).all() as PreflightRow[],
-  );
+async function preflight(t: TestDb, entity: RenameEntity, id: string, newSlug: string) {
+  return parsePreflight((await t.all(buildPreflightSql(entity, id, newSlug))) as PreflightRow[]);
 }
 
 /** Run the batch the CLI would, in one transaction. */
-function apply(t: TestDb, entity: RenameEntity, id: string, newSlug: string, auditId = AUDIT_ID) {
-  const p = preflight(t, entity, id, newSlug);
+async function apply(
+  t: TestDb,
+  entity: RenameEntity,
+  id: string,
+  newSlug: string,
+  auditId = AUDIT_ID,
+) {
+  const p = await preflight(t, entity, id, newSlug);
   if (!p) throw new Error('no row');
   const endpointMoves =
     entity === 'product'
       ? parseEndpointMovesCount(
-          t.raw.prepare(buildEndpointMovesCountSql(p.row.slug, newSlug)).get() as {
+          (await t.get(buildEndpointMovesCountSql(p.row.slug, newSlug))) as {
             touching: number;
             dropped: number;
           },
@@ -79,32 +83,28 @@ function apply(t: TestDb, entity: RenameEntity, id: string, newSlug: string, aud
     reason: "O'Brien rebrand",
     endpointMoves,
   });
-  t.raw.transaction(() => t.raw.exec(statements.join('\n')))();
+  await t.transaction(async () => await t.exec(statements.join('\n')));
   return { p, statements, endpointMoves };
 }
 
-function moves(t: TestDb) {
-  return t.raw
-    .prepare(
-      'SELECT integration_id, from_product_a_slug AS a, from_product_b_slug AS b FROM integration_endpoint_moves ORDER BY integration_id, a, b',
-    )
-    .all() as { integration_id: string; a: string; b: string }[];
+async function moves(t: TestDb) {
+  return (await t.all(
+    'SELECT integration_id, from_product_a_slug AS a, from_product_b_slug AS b FROM integration_endpoint_moves ORDER BY integration_id, a, b',
+  )) as { integration_id: string; a: string; b: string }[];
 }
 
-function addMove(t: TestDb, id: string, a: string, b: string) {
-  t.raw.exec(
+async function addMove(t: TestDb, id: string, a: string, b: string) {
+  await t.exec(
     `INSERT INTO integration_endpoint_moves (integration_id, from_product_a_slug, from_product_b_slug, moved_at) VALUES ('${id}', '${a}', '${b}', ${TS})`,
   );
 }
 
 /** The redirects these tests touch. Migrations 0039 and 0112 seed others. */
-function redirects(t: TestDb) {
+async function redirects(t: TestDb) {
   const mine = `('coda', 'superhuman', 'old-coda')`;
-  return t.raw
-    .prepare(
-      `SELECT entity, from_slug, to_slug, reason FROM slug_redirects WHERE from_slug IN ${mine} OR to_slug IN ${mine} ORDER BY entity, from_slug`,
-    )
-    .all() as { entity: string; from_slug: string; to_slug: string; reason: string }[];
+  return (await t.all(
+    `SELECT entity, from_slug, to_slug, reason FROM slug_redirects WHERE from_slug IN ${mine} OR to_slug IN ${mine} ORDER BY entity, from_slug`,
+  )) as { entity: string; from_slug: string; to_slug: string; reason: string }[];
 }
 
 describe('parseRenameArgs', () => {
@@ -179,8 +179,8 @@ describe('newSlugProblem', () => {
 describe('preflight', () => {
   it('reads the row, a held slug, and a product vendors with owned_at', async () => {
     const t = await seeded();
-    t.raw.exec(`UPDATE vendors SET owned_at = ${TS} WHERE id = 'v1'`);
-    const p = preflight(t, 'product', 'p1', 'taken')!;
+    await t.exec(`UPDATE vendors SET owned_at = ${TS} WHERE id = 'v1'`);
+    const p = (await preflight(t, 'product', 'p1', 'taken'))!;
     expect(p.row).toEqual({ id: 'p1', slug: 'coda', name: 'Coda', ownedAt: null });
     expect(p.taken).toEqual({ id: 'p2', name: 'Taken' });
     expect(p.vendors).toEqual([
@@ -193,7 +193,7 @@ describe('preflight', () => {
 
   it('returns null for an unknown id', async () => {
     const t = await seeded();
-    expect(preflight(t, 'vendor', 'nope', 'x')).toBeNull();
+    expect(await preflight(t, 'vendor', 'nope', 'x')).toBeNull();
     t.dispose();
   });
 });
@@ -201,16 +201,16 @@ describe('preflight', () => {
 describe('buildRenameStatements against the migrated schema', () => {
   it('renames a vendor, leaves the redirect and one audit row, and moves updated_at', async () => {
     const t = await seeded();
-    apply(t, 'vendor', 'v1', 'superhuman');
+    await apply(t, 'vendor', 'v1', 'superhuman');
 
-    const v = t.raw.prepare(`SELECT slug, updated_at FROM vendors WHERE id = 'v1'`).get() as {
+    const v = (await t.get(`SELECT slug, updated_at FROM vendors WHERE id = 'v1'`)) as {
       slug: string;
       updated_at: string;
     };
     expect(v.slug).toBe('superhuman');
     expect(v.updated_at > '2026-09-01T00:00:00.000Z').toBe(true);
 
-    expect(redirects(t)).toEqual([
+    expect(await redirects(t)).toEqual([
       {
         entity: 'vendor',
         from_slug: 'coda',
@@ -218,7 +218,7 @@ describe('buildRenameStatements against the migrated schema', () => {
         reason: "AECI-1960: O'Brien rebrand (ops:rename-slug).",
       },
     ]);
-    const audit = t.raw.prepare(`SELECT * FROM audit_log WHERE id = '${AUDIT_ID}'`).get() as Record<
+    const audit = (await t.get(`SELECT * FROM audit_log WHERE id = '${AUDIT_ID}'`)) as Record<
       string,
       string | null
     >;
@@ -240,20 +240,18 @@ describe('buildRenameStatements against the migrated schema', () => {
       redirect: { from: 'coda', to: 'superhuman' },
     });
 
-    const verify = t.raw
-      .prepare(buildVerifySql('vendor', 'v1', 'coda', AUDIT_ID))
-      .all() as VerifyRow[];
+    const verify = (await t.all(buildVerifySql('vendor', 'v1', 'coda', AUDIT_ID))) as VerifyRow[];
     expect(verifyProblems(verify, 'superhuman')).toEqual([]);
     t.dispose();
   });
 
   it('renames a product and names its one vendor on the audit row', async () => {
     const t = await seeded();
-    apply(t, 'product', 'p1', 'superhuman-docs');
-    expect(t.raw.prepare(`SELECT slug FROM products WHERE id = 'p1'`).get()).toEqual({
+    await apply(t, 'product', 'p1', 'superhuman-docs');
+    expect(await t.get(`SELECT slug FROM products WHERE id = 'p1'`)).toEqual({
       slug: 'superhuman-docs',
     });
-    expect(t.raw.prepare(`SELECT vendor_id, product_id, action FROM audit_log`).get()).toEqual({
+    expect(await t.get(`SELECT vendor_id, product_id, action FROM audit_log`)).toEqual({
       vendor_id: 'v1',
       product_id: 'p1',
       action: 'product.updated',
@@ -263,11 +261,11 @@ describe('buildRenameStatements against the migrated schema', () => {
 
   it('never stamps updated_at at or behind the stored products watermark', async () => {
     const t = await seeded();
-    t.raw.exec(
+    await t.exec(
       `INSERT INTO stats_cache (key, value, computed_at) VALUES ('algolia_sync_watermark', '{"products":"2999-01-01T00:00:00.000Z","vendors":"2999-01-01T00:00:00.000Z","integrations":"2999-01-01T00:00:00.000Z"}', ${TS})`,
     );
-    apply(t, 'product', 'p1', 'superhuman-docs');
-    expect(t.raw.prepare(`SELECT updated_at FROM products WHERE id = 'p1'`).get()).toEqual({
+    await apply(t, 'product', 'p1', 'superhuman-docs');
+    expect(await t.get(`SELECT updated_at FROM products WHERE id = 'p1'`)).toEqual({
       updated_at: '2999-01-01T00:00:00.001Z',
     });
     t.dispose();
@@ -275,8 +273,8 @@ describe('buildRenameStatements against the migrated schema', () => {
 
   it('aborts the whole batch when the slug moved since the dry run', async () => {
     const t = await seeded();
-    const p = preflight(t, 'vendor', 'v1', 'superhuman')!;
-    t.raw.exec(`UPDATE vendors SET slug = 'moved' WHERE id = 'v1'`);
+    const p = (await preflight(t, 'vendor', 'v1', 'superhuman'))!;
+    await t.exec(`UPDATE vendors SET slug = 'moved' WHERE id = 'v1'`);
     const statements = buildRenameStatements({
       entity: 'vendor',
       preflight: p,
@@ -289,20 +287,20 @@ describe('buildRenameStatements against the migrated schema', () => {
     });
     let message = '';
     try {
-      t.raw.transaction(() => t.raw.exec(statements.join('\n')))();
+      await t.transaction(async () => await t.exec(statements.join('\n')));
     } catch (err) {
       message = (err as Error).message;
     }
     expect(isPreconditionAbort(message)).toBe(true);
-    expect(redirects(t)).toEqual([]);
-    expect(t.raw.prepare('SELECT count(*) AS n FROM audit_log').get()).toEqual({ n: 0 });
+    expect(await redirects(t)).toEqual([]);
+    expect(await t.get('SELECT count(*) AS n FROM audit_log')).toEqual({ n: 0 });
     t.dispose();
   });
 
   it('aborts when another row took the new slug since the dry run', async () => {
     const t = await seeded();
-    const p = preflight(t, 'product', 'p1', 'fresh')!;
-    t.raw.exec(`UPDATE products SET slug = 'fresh' WHERE id = 'p2'`);
+    const p = (await preflight(t, 'product', 'p1', 'fresh'))!;
+    await t.exec(`UPDATE products SET slug = 'fresh' WHERE id = 'p2'`);
     const statements = buildRenameStatements({
       entity: 'product',
       preflight: p,
@@ -313,10 +311,10 @@ describe('buildRenameStatements against the migrated schema', () => {
       issue: undefined,
       reason: undefined,
     });
-    expect(() => t.raw.transaction(() => t.raw.exec(statements.join('\n')))()).toThrow(
+    await expect(t.transaction(async () => await t.exec(statements.join('\n')))).rejects.toThrow(
       /malformed JSON/i,
     );
-    expect(t.raw.prepare(`SELECT slug FROM products WHERE id = 'p1'`).get()).toEqual({
+    expect(await t.get(`SELECT slug FROM products WHERE id = 'p1'`)).toEqual({
       slug: 'coda',
     });
     t.dispose();
@@ -324,24 +322,26 @@ describe('buildRenameStatements against the migrated schema', () => {
 
   it('a rename back removes the redirect from the live slug, so no cycle is left', async () => {
     const t = await seeded();
-    apply(t, 'vendor', 'v1', 'superhuman');
-    const back = apply(t, 'vendor', 'v1', 'coda', '00000000-0000-4000-8000-000000000002');
+    await apply(t, 'vendor', 'v1', 'superhuman');
+    const back = await apply(t, 'vendor', 'v1', 'coda', '00000000-0000-4000-8000-000000000002');
     expect(back.p.redirectFromNew).toBe('superhuman');
-    expect(redirects(t).map((r) => [r.from_slug, r.to_slug])).toEqual([['superhuman', 'coda']]);
-    const meta = t.raw
-      .prepare(`SELECT metadata FROM audit_log WHERE id = '00000000-0000-4000-8000-000000000002'`)
-      .get() as { metadata: string };
+    expect((await redirects(t)).map((r) => [r.from_slug, r.to_slug])).toEqual([
+      ['superhuman', 'coda'],
+    ]);
+    const meta = (await t.get(
+      `SELECT metadata FROM audit_log WHERE id = '00000000-0000-4000-8000-000000000002'`,
+    )) as { metadata: string };
     expect(JSON.parse(meta.metadata).removed_redirect).toEqual({ from: 'coda', to: 'superhuman' });
     t.dispose();
   });
 
   it('keeps an earlier redirect into the old slug, which the resolver follows as a chain', async () => {
     const t = await seeded();
-    t.raw.exec(
+    await t.exec(
       `INSERT INTO slug_redirects (entity, from_slug, to_slug, reason, created_at) VALUES ('vendor', 'old-coda', 'coda', 'x', ${TS})`,
     );
-    apply(t, 'vendor', 'v1', 'superhuman');
-    expect(redirects(t).map((r) => [r.from_slug, r.to_slug])).toEqual([
+    await apply(t, 'vendor', 'v1', 'superhuman');
+    expect((await redirects(t)).map((r) => [r.from_slug, r.to_slug])).toEqual([
       ['coda', 'superhuman'],
       ['old-coda', 'coda'],
     ]);
@@ -352,17 +352,17 @@ describe('buildRenameStatements against the migrated schema', () => {
 describe('integration_endpoint_moves rewrite on a product rename', () => {
   it('rewrites the old slug in place when the pair order holds', async () => {
     const t = await seeded();
-    addMove(t, 'e1', 'claude', 'coda');
-    addMove(t, 'e2', 'coda', 'zeta');
-    addMove(t, 'e9', 'alpha', 'beta');
-    const { endpointMoves } = apply(t, 'product', 'p1', 'superhuman-docs');
+    await addMove(t, 'e1', 'claude', 'coda');
+    await addMove(t, 'e2', 'coda', 'zeta');
+    await addMove(t, 'e9', 'alpha', 'beta');
+    const { endpointMoves } = await apply(t, 'product', 'p1', 'superhuman-docs');
     expect(endpointMoves).toEqual({ rewritten: 2, dropped: 0 });
-    expect(moves(t)).toEqual([
+    expect(await moves(t)).toEqual([
       { integration_id: 'e1', a: 'claude', b: 'superhuman-docs' },
       { integration_id: 'e2', a: 'superhuman-docs', b: 'zeta' },
       { integration_id: 'e9', a: 'alpha', b: 'beta' },
     ]);
-    const meta = t.raw.prepare(`SELECT metadata FROM audit_log WHERE id = '${AUDIT_ID}'`).get() as {
+    const meta = (await t.get(`SELECT metadata FROM audit_log WHERE id = '${AUDIT_ID}'`)) as {
       metadata: string;
     };
     expect(JSON.parse(meta.metadata).endpoint_moves).toEqual({ rewritten: 2, dropped: 0 });
@@ -371,21 +371,21 @@ describe('integration_endpoint_moves rewrite on a product rename', () => {
 
   it('swaps the columns when the new slug sorts past the other side', async () => {
     const t = await seeded();
-    addMove(t, 'e1', 'coda', 'procore');
-    apply(t, 'product', 'p1', 'zz-docs');
-    expect(moves(t)).toEqual([{ integration_id: 'e1', a: 'procore', b: 'zz-docs' }]);
+    await addMove(t, 'e1', 'coda', 'procore');
+    await apply(t, 'product', 'p1', 'zz-docs');
+    expect(await moves(t)).toEqual([{ integration_id: 'e1', a: 'procore', b: 'zz-docs' }]);
     t.dispose();
   });
 
   it('drops a row whose rewrite already exists for the edge, and a would-be self-pair', async () => {
     const t = await seeded();
-    addMove(t, 'e1', 'coda', 'procore');
-    addMove(t, 'e1', 'procore', 'superhuman-docs');
-    addMove(t, 'e2', 'coda', 'superhuman-docs');
-    addMove(t, 'e3', 'coda', 'okta');
-    const { endpointMoves } = apply(t, 'product', 'p1', 'superhuman-docs');
+    await addMove(t, 'e1', 'coda', 'procore');
+    await addMove(t, 'e1', 'procore', 'superhuman-docs');
+    await addMove(t, 'e2', 'coda', 'superhuman-docs');
+    await addMove(t, 'e3', 'coda', 'okta');
+    const { endpointMoves } = await apply(t, 'product', 'p1', 'superhuman-docs');
     expect(endpointMoves).toEqual({ rewritten: 1, dropped: 2 });
-    expect(moves(t)).toEqual([
+    expect(await moves(t)).toEqual([
       { integration_id: 'e1', a: 'procore', b: 'superhuman-docs' },
       { integration_id: 'e3', a: 'okta', b: 'superhuman-docs' },
     ]);
@@ -394,10 +394,10 @@ describe('integration_endpoint_moves rewrite on a product rename', () => {
 
   it('leaves the table alone on a vendor rename', async () => {
     const t = await seeded();
-    addMove(t, 'e1', 'claude', 'coda');
-    const { statements } = apply(t, 'vendor', 'v1', 'superhuman');
+    await addMove(t, 'e1', 'claude', 'coda');
+    const { statements } = await apply(t, 'vendor', 'v1', 'superhuman');
     expect(statements.join('\n')).not.toContain('integration_endpoint_moves');
-    expect(moves(t)).toEqual([{ integration_id: 'e1', a: 'claude', b: 'coda' }]);
+    expect(await moves(t)).toEqual([{ integration_id: 'e1', a: 'claude', b: 'coda' }]);
     t.dispose();
   });
 
@@ -459,15 +459,15 @@ describe('formatRenamePlan (the dry-run plan)', () => {
 
   it('reads the count from the database for the dry run', async () => {
     const t = await seeded();
-    addMove(t, 'e1', 'claude', 'coda');
+    await addMove(t, 'e1', 'claude', 'coda');
     const count = parseEndpointMovesCount(
-      t.raw.prepare(buildEndpointMovesCountSql('coda', 'superhuman-docs')).get() as {
+      (await t.get(buildEndpointMovesCountSql('coda', 'superhuman-docs'))) as {
         touching: number;
         dropped: number;
       },
     );
     expect(count).toEqual({ rewritten: 1, dropped: 0 });
-    expect(moves(t)).toEqual([{ integration_id: 'e1', a: 'claude', b: 'coda' }]);
+    expect(await moves(t)).toEqual([{ integration_id: 'e1', a: 'claude', b: 'coda' }]);
     t.dispose();
   });
 
@@ -527,11 +527,11 @@ describe('cache tags and URLs', () => {
       'https://www.aecintegrations.com/products/procore',
     ];
     for (const u of urls) {
-      t.raw.exec(
+      await t.exec(
         `INSERT INTO gsc_recrawl_queue (url, priority, reason, source, queued_at) VALUES ('${u}', 1, 'r', 's', ${TS})`,
       );
     }
-    const rows = t.raw.prepare(buildQueuedUrlSql('product', 'coda')).all() as { url: string }[];
+    const rows = (await t.all(buildQueuedUrlSql('product', 'coda'))) as { url: string }[];
     const kept = rows.map((r) => r.url).filter((u) => isOldSlugUrl('product', 'coda', u));
     expect(kept.sort()).toEqual(urls.slice(0, 2).sort());
     t.dispose();

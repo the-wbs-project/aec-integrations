@@ -317,13 +317,13 @@ describe('the four-year audit part', () => {
     // Every row shares one created_at, so only the id breaks the tie at the boundary.
     const at = shift(CUT.audit, -10);
     const n = PRUNE_CHUNK_ROWS + 7;
-    t.raw
-      .prepare(
-        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+    await t.run(
+      `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO audit_log (id, actor_type, action, created_at)
          SELECT printf('a-%06d', i), 'system', 'vendor.updated', ? FROM s`,
-      )
-      .run(n, at);
+      n,
+      at,
+    );
     const young = await seedAudit('vendor.updated', shift(CUT.audit, 1));
 
     const result = await runLegalRetentionPrune(t.db, NOW);
@@ -339,14 +339,14 @@ describe('the four-year audit part', () => {
 
   it('stops at MAX_CHUNKS_PER_TABLE chunks and reports truncated; the next run continues', async () => {
     const cap = PRUNE_CHUNK_ROWS * MAX_CHUNKS_PER_TABLE;
-    t.raw
-      .prepare(
-        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+    await t.run(
+      `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO audit_log (id, actor_type, action, created_at)
          SELECT printf('b-%06d', i), 'system', 'vendor.updated',
                 strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-' || (i % 50) || ' seconds') FROM s`,
-      )
-      .run(cap + 3, shift(CUT.audit, -1));
+      cap + 3,
+      shift(CUT.audit, -1),
+    );
 
     const first = await runLegalRetentionPrune(t.db, NOW);
     expect(first.tables.find((x) => x.table === 'audit_log')).toMatchObject({
@@ -549,13 +549,14 @@ describe('the acceptance part', () => {
 
   it('caps each table at LEGAL_RETENTION_IDS_PER_TABLE ids and reports truncated', async () => {
     await seedVendor('v-many', { claimEndedAt: yearsAgo(7) });
-    t.raw
-      .prepare(
-        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+    await t.run(
+      `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO agreement_acceptances (id, document, version, source, email, vendor_id, accepted_at, created_at)
          SELECT printf('acc-%04d', i), 'vendor_terms', '1.0', 'claim', 'x@example.test', 'v-many', ?, ? FROM s`,
-      )
-      .run(LEGAL_RETENTION_IDS_PER_TABLE + 5, yearsAgo(10), yearsAgo(10));
+      LEGAL_RETENTION_IDS_PER_TABLE + 5,
+      yearsAgo(10),
+      yearsAgo(10),
+    );
 
     const result = await runLegalRetentionPrune(t.db, NOW);
 
@@ -827,7 +828,7 @@ describe('every arm under a global hold', () => {
     await runLegalRetentionPrune(t.db, NOW);
     expect(await acceptanceIds()).toEqual([]);
     const [run] = await pruneRows();
-    const [raw] = t.raw.prepare('SELECT metadata FROM audit_log WHERE id = ?').all(run!.id) as {
+    const [raw] = (await t.all('SELECT metadata FROM audit_log WHERE id = ?', run!.id)) as {
       metadata: string;
     }[];
     expect([...pruneAuditIds([raw!.metadata])].sort()).toEqual([
@@ -882,7 +883,7 @@ describe('the audit row', () => {
       ],
     });
     // AECI-1680's verify reads the stored JSON text, so feed it the raw column.
-    const [raw] = t.raw.prepare('SELECT metadata FROM audit_log WHERE id = ?').all(row.id) as {
+    const [raw] = (await t.all('SELECT metadata FROM audit_log WHERE id = ?', row.id)) as {
       metadata: string;
     }[];
     expect([...pruneAuditIds([raw!.metadata])].sort()).toEqual([
@@ -1065,21 +1066,18 @@ describe('the agreement.* rows that list acceptance ids', () => {
         evidenceRow('au-e-empty', []),
       ]);
     // A malformed JSON value, written raw: the guard must keep it and not abort the batch.
-    t.raw
-      .prepare(
-        `INSERT INTO audit_log (id, actor_type, action, vendor_id, after_state, created_at)
+    await t.run(
+      `INSERT INTO audit_log (id, actor_type, action, vendor_id, after_state, created_at)
          VALUES ('au-l-bad', 'admin', 'agreement.linked', 'v-two', '{not json', ?)`,
-      )
-      .run(ancient);
+      ancient,
+    );
 
     await runLegalRetentionPrune(t.db, NOW);
 
     expect(await acceptanceIds()).toEqual([]);
     // Read raw: Drizzle's JSON column would refuse to parse the malformed row. None was a
     // companion: each names no acceptance, so each is an orphan four years past (AECI-1971).
-    const left = (t.raw.prepare('SELECT id FROM audit_log').all() as { id: string }[]).map(
-      (r) => r.id,
-    );
+    const left = ((await t.all('SELECT id FROM audit_log')) as { id: string }[]).map((r) => r.id);
     for (const id of ['au-l-empty', 'au-l-string', 'au-e-empty', 'au-l-bad']) {
       expect(left).not.toContain(id);
     }
@@ -1355,7 +1353,7 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
     const spy = vi.spyOn(t.db, 'batch').mockImplementation(async (stmts) => {
       if (first) {
         first = false;
-        t.raw.prepare(`DELETE FROM agreement_acceptances WHERE id = 'acc-live'`).run();
+        await t.run(`DELETE FROM agreement_acceptances WHERE id = 'acc-live'`);
       }
       return batch(stmts);
     });
@@ -1371,13 +1369,13 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
 
   it('continues a truncated orphan plan the next night', async () => {
     const cap = MAX_CHUNKS_PER_TABLE * PRUNE_CHUNK_ROWS;
-    t.raw
-      .prepare(
-        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+    await t.run(
+      `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, created_at)
          SELECT printf('o-%06d', i), 'system', 'agreement.accepted', 'agreement_acceptance', 'acc-gone', ? FROM s`,
-      )
-      .run(cap + 5, OLD);
+      cap + 5,
+      OLD,
+    );
 
     const first = await runLegalRetentionPrune(t.db, NOW);
     expect(first.tables.find((x) => x.table === 'audit_log')).toMatchObject({
@@ -1389,7 +1387,7 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
       orphanRowsDeleted: 5,
       truncated: false,
     });
-    const left = t.raw.prepare(`SELECT count(*) AS n FROM audit_log WHERE id LIKE 'o-%'`).get() as {
+    const left = (await t.get(`SELECT count(*) AS n FROM audit_log WHERE id LIKE 'o-%'`)) as {
       n: number;
     };
     expect(left.n).toBe(0);
@@ -1402,12 +1400,12 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
     await seedAcceptance('acc-old', 'v-old', { acceptedAt: yearsAgo(10) });
     await seedAcceptance('acc-due', 'v-old', { acceptedAt: yearsAgo(10) });
     await seedRow('o-acc-old', 'agreement.accepted', OLD, { entityId: 'acc-old' });
-    const rawRows = () => ({
-      agreement_acceptances: t.raw.prepare('SELECT * FROM agreement_acceptances').all() as RawRow[],
-      license_grants: t.raw.prepare('SELECT * FROM license_grants').all() as RawRow[],
+    const rawRows = async () => ({
+      agreement_acceptances: (await t.all('SELECT * FROM agreement_acceptances')) as RawRow[],
+      license_grants: (await t.all('SELECT * FROM license_grants')) as RawRow[],
     });
-    const before = rawRows();
-    t.raw.prepare(`DELETE FROM agreement_acceptances WHERE id = 'acc-old'`).run();
+    const before = await rawRows();
+    await t.run(`DELETE FROM agreement_acceptances WHERE id = 'acc-old'`);
     await t.db.insert(auditLog).values({
       actorType: 'system',
       action: 'retention.pruned',
@@ -1419,11 +1417,11 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
       },
       createdAt: yearsAgo(1),
     });
-    const middle = rawRows();
+    const middle = await rawRows();
 
     const result = await runLegalRetentionPrune(t.db, NOW);
     expect(result.tables.find((x) => x.table === 'audit_log')?.orphanRowsDeleted).toBe(1);
-    const after = rawRows();
+    const after = await rawRows();
 
     const files: { key: string; bytes: Uint8Array }[] = [];
     const ledger = new Map<string, PriorRow>();
@@ -1449,7 +1447,7 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
       files.push({ key: chainKey(file.seq), bytes });
     }
     const metadatas = (
-      t.raw.prepare(`SELECT metadata FROM audit_log WHERE action = 'retention.pruned'`).all() as {
+      (await t.all(`SELECT metadata FROM audit_log WHERE action = 'retention.pruned'`)) as {
         metadata: string;
       }[]
     ).map((r) => r.metadata);
@@ -2626,15 +2624,16 @@ describe('the Terms acceptance part (AECI-1718)', () => {
 
   it('stops at the per-table cap, reports truncated, and keeps account.deleted until the last row', async () => {
     const n = LEGAL_RETENTION_IDS_PER_TABLE + 1;
-    t.raw
-      .prepare(
-        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+    await t.run(
+      `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO terms_acceptances (id, document, version, profile_id, email, accepted_at,
            checkbox_label, checkbox_label_sha256, checkbox_default_unticked, created_at)
          SELECT printf('t-%06d', i), 'terms', printf('v%06d', i), 'p-many', 'reader@example.test',
            ?, 'line', 'hash', 0, ? FROM s`,
-      )
-      .run(n, yearsAgo(10), yearsAgo(10));
+      n,
+      yearsAgo(10),
+      yearsAgo(10),
+    );
     const deleted = await seedAccountDeleted('p-many', yearsAgo(7));
 
     const first = await runLegalRetentionPrune(t.db, NOW);
@@ -3348,15 +3347,18 @@ describe('copyright notices, three years after the matter closes (AECI-1905)', (
 
   it('caps matters per run and reports truncated; the next run continues', async () => {
     const n = LEGAL_RETENTION_IDS_PER_TABLE + 1;
-    t.raw
-      .prepare(
-        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+    await t.run(
+      `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO dmca_notices (id, kind, received_at, action, closed_at, created_by,
            created_at, updated_by, updated_at)
          SELECT printf('dn-%06d', i), 'notice', ?, 'no_action', ?, 'admin-1', ?, 'admin-1', ?
          FROM s`,
-      )
-      .run(n, yearsAgo(6), yearsAgo(5), yearsAgo(6), yearsAgo(6));
+      n,
+      yearsAgo(6),
+      yearsAgo(5),
+      yearsAgo(6),
+      yearsAgo(6),
+    );
 
     const first = await runLegalRetentionPrune(t.db, NOW);
 

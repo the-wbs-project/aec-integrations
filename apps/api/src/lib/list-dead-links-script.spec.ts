@@ -27,10 +27,7 @@ afterEach(() => t.dispose());
 function rawEndpoint(db: TestDb) {
   return vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
     const { sql, params } = JSON.parse(String(init?.body)) as { sql: string; params: unknown[] };
-    const rows = db.raw
-      .prepare(sql)
-      .raw(true)
-      .all(...params) as unknown[][];
+    const rows = await db.values(sql, ...params);
     return Response.json({ success: true, result: [{ results: { columns: [], rows } }] });
   }) as unknown as typeof fetch;
 }

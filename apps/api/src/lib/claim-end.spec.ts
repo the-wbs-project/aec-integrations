@@ -653,19 +653,19 @@ describe('the ops backfills (AECI-1618)', () => {
   const file = (name: string) => readFileSync(join(ops, name), 'utf8');
 
   it('claim-ended: the dry run lists what the apply changes, and a re-run is a no-op', async () => {
-    const dry = () => t.raw.prepare(file('claim-ended-dry-run.sql')).all() as { id: string }[];
-    expect(dry().map((r) => r.id)).toEqual([VENDOR]);
-    t.raw.exec(file('claim-ended-apply.sql'));
+    const dry = async () => (await t.all(file('claim-ended-dry-run.sql'))) as { id: string }[];
+    expect((await dry()).map((r) => r.id)).toEqual([VENDOR]);
+    await t.exec(file('claim-ended-apply.sql'));
     expect((await vendorRow()).claimEndedAt).not.toBeNull();
     expect(await rows('vendor.claim_ended')).toHaveLength(1);
-    expect(dry()).toEqual([]);
-    t.raw.exec(file('claim-ended-apply.sql'));
+    expect(await dry()).toEqual([]);
+    await t.exec(file('claim-ended-apply.sql'));
     expect(await rows('vendor.claim_ended')).toHaveLength(1);
   });
 
   it('claim-ended: leaves a vendor with an unbanned seat', async () => {
     await t.db.insert(profiles).values({ id: SEAT, role: 'vendor_admin', vendorId: VENDOR });
-    t.raw.exec(file('claim-ended-apply.sql'));
+    await t.exec(file('claim-ended-apply.sql'));
     expect((await vendorRow()).claimEndedAt).toBeNull();
   });
 
@@ -704,7 +704,7 @@ describe('the ops backfills (AECI-1618)', () => {
         createdAt: '2026-02-01T00:00:00.000Z',
       },
     ]);
-    const dry = t.raw.prepare(file('sourced-logo-dry-run.sql')).all() as {
+    const dry = (await t.all(file('sourced-logo-dry-run.sql'))) as {
       id: string;
       proposed_sourced_logo: string;
     }[];
@@ -714,7 +714,7 @@ describe('the ops backfills (AECI-1618)', () => {
         proposed_sourced_logo: 'https://aeci.example/first.png',
       }),
     ]);
-    t.raw.exec(file('sourced-logo-apply.sql'));
+    await t.exec(file('sourced-logo-apply.sql'));
     expect((await productRow()).sourcedLogoUrl).toBe('https://aeci.example/first.png');
     const partner = (await t.db.select().from(products).where(eq(products.id, PARTNER)))[0]!;
     expect(partner.sourcedLogoUrl).toBeNull();

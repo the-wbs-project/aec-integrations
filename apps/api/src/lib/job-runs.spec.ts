@@ -44,7 +44,7 @@ afterEach(() => t.dispose());
 const rows = () => t.db.select().from(jobRuns).orderBy(asc(jobRuns.id));
 
 /** Simulate D1 failing under the bookkeeping writer. */
-const breakTable = () => t.raw.prepare('DROP TABLE job_runs').run();
+const breakTable = async () => await t.run('DROP TABLE job_runs');
 
 /** The finish write's retry back-off, skipped so a spec does not wait for it. */
 const noSleep = vi.fn(async () => {});
@@ -113,7 +113,7 @@ describe('startJobRun / finishJobRun', () => {
 
   it('swallows an insert failure, reports it to the sink, and returns null', async () => {
     const sink = vi.fn();
-    breakTable();
+    await breakTable();
 
     await expect(startJobRun(t.db, 'algolia-sync', AT, sink as JobRunSink)).resolves.toBeNull();
     expect(sink).toHaveBeenCalledWith({
@@ -127,7 +127,7 @@ describe('startJobRun / finishJobRun', () => {
   it('swallows a finish failure the same way', async () => {
     const sink = vi.fn();
     const handle = await startJobRun(t.db, 'algolia-sync', AT);
-    breakTable();
+    await breakTable();
 
     await expect(
       finishJobRun(handle, { outcome: 'ok', finishedAt: DONE }, sink as JobRunSink, noSleep),
@@ -173,7 +173,7 @@ describe('startJobRun / finishJobRun', () => {
   it('reports the D1 cause of a failed write, not the params dump (AECI-2326)', async () => {
     const sink = vi.fn();
     const handle = await startJobRun(t.db, 'metrics-snapshot', AT);
-    breakTable();
+    await breakTable();
 
     await finishJobRun(
       handle,
@@ -210,23 +210,26 @@ describe('startJobRun / finishJobRun', () => {
 });
 
 describe('the outcome CHECK constraint', () => {
-  const insert = (outcome: string | null) =>
-    t.raw
-      .prepare('INSERT INTO job_runs (job, started_at, outcome) VALUES (?, ?, ?)')
-      .run('waf-poll', AT.toISOString(), outcome);
+  const insert = async (outcome: string | null) =>
+    await t.run(
+      'INSERT INTO job_runs (job, started_at, outcome) VALUES (?, ?, ?)',
+      'waf-poll',
+      AT.toISOString(),
+      outcome,
+    );
 
-  it.each(['ok', 'failed', 'skipped'])('accepts %s', (outcome) => {
-    expect(() => insert(outcome)).not.toThrow();
+  it.each(['ok', 'failed', 'skipped'])('accepts %s', async (outcome) => {
+    await expect(insert(outcome)).resolves.not.toThrow();
   });
 
-  it('accepts NULL — that is how an in-flight run is represented', () => {
+  it('accepts NULL — that is how an in-flight run is represented', async () => {
     // SQLite satisfies a CHECK when the expression is true OR null, and
     // `NULL IN (…)` is null. The whole "no fourth member" decision rests on this.
-    expect(() => insert(null)).not.toThrow();
+    await expect(insert(null)).resolves.not.toThrow();
   });
 
-  it.each(['running', 'partial', ''])('rejects %s', (outcome) => {
-    expect(() => insert(outcome)).toThrow(/CHECK constraint failed/);
+  it.each(['running', 'partial', ''])('rejects %s', async (outcome) => {
+    await expect(insert(outcome)).rejects.toThrow(/CHECK constraint failed/);
   });
 });
 
@@ -379,7 +382,7 @@ describe('withJobRun', () => {
     // is gone: the retry runs, fails too, and the job's error still reaches the queue.
     await expect(
       withJobRun({ db: t.db, job: 'traffic-classify', sink, sleep }, async () => {
-        breakTable();
+        await breakTable();
         throw boom;
       }),
     ).rejects.toThrow(boom);
@@ -402,7 +405,7 @@ describe('withJobRun', () => {
   });
 
   it('still runs the job — and returns normally — when the bookkeeping table is gone', async () => {
-    breakTable();
+    await breakTable();
     const run = vi.fn().mockResolvedValue({ outcome: 'ok' as const });
 
     await expect(withJobRun({ db: t.db, job: 'waf-poll' }, run)).resolves.toBeUndefined();
@@ -424,33 +427,30 @@ describe('withJobRun', () => {
 });
 
 describe('read helpers', () => {
-  const seed = (
+  const seed = async (
     job: string,
     startedAt: string,
     over: { finishedAt?: string; outcome?: string; detail?: unknown } = {},
   ) =>
-    t.raw
-      .prepare(
-        'INSERT INTO job_runs (job, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?)',
-      )
-      .run(
-        job,
-        startedAt,
-        over.finishedAt ?? null,
-        over.outcome ?? null,
-        over.detail === undefined ? null : JSON.stringify(over.detail),
-      );
+    await t.run(
+      'INSERT INTO job_runs (job, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?)',
+      job,
+      startedAt,
+      over.finishedAt ?? null,
+      over.outcome ?? null,
+      over.detail === undefined ? null : JSON.stringify(over.detail),
+    );
 
   it('returns the newest run per job', async () => {
-    seed('waf-poll', '2026-08-11T00:00:00.000Z', {
+    await seed('waf-poll', '2026-08-11T00:00:00.000Z', {
       outcome: 'ok',
       finishedAt: '2026-08-11T00:00:01.000Z',
     });
-    seed('waf-poll', '2026-08-13T00:00:00.000Z', {
+    await seed('waf-poll', '2026-08-13T00:00:00.000Z', {
       outcome: 'failed',
       finishedAt: '2026-08-13T00:00:01.000Z',
     });
-    seed('waf-poll', '2026-08-12T00:00:00.000Z', {
+    await seed('waf-poll', '2026-08-12T00:00:00.000Z', {
       outcome: 'ok',
       finishedAt: '2026-08-12T00:00:01.000Z',
     });
@@ -459,14 +459,17 @@ describe('read helpers', () => {
   });
 
   it('breaks a started_at tie on the higher id — the later insert', async () => {
-    seed('waf-poll', AT.toISOString(), { outcome: 'ok', finishedAt: DONE.toISOString() });
-    seed('waf-poll', AT.toISOString(), { outcome: 'skipped', finishedAt: DONE.toISOString() });
+    await seed('waf-poll', AT.toISOString(), { outcome: 'ok', finishedAt: DONE.toISOString() });
+    await seed('waf-poll', AT.toISOString(), {
+      outcome: 'skipped',
+      finishedAt: DONE.toISOString(),
+    });
 
     expect((await latestJobRun(t.db, 'waf-poll'))?.outcome).toBe('skipped');
   });
 
   it('omits a job that has never run rather than reporting it as null', async () => {
-    seed('waf-poll', AT.toISOString());
+    await seed('waf-poll', AT.toISOString());
 
     const map = await latestJobRuns(t.db, ['waf-poll', 'home-stats']);
     expect(map['waf-poll']).toBeDefined();
@@ -474,13 +477,13 @@ describe('read helpers', () => {
   });
 
   it('skips an in-flight run when looking for the last COMPLETED result', async () => {
-    seed('data-quality', '2026-08-12T04:00:00.000Z', {
+    await seed('data-quality', '2026-08-12T04:00:00.000Z', {
       finishedAt: '2026-08-12T04:01:00.000Z',
       outcome: 'ok',
       detail: { job: 'data-quality', checks: [] },
     });
     // Today's 04:00 run, still going: no finish stamp, no payload.
-    seed('data-quality', '2026-08-13T04:00:00.000Z');
+    await seed('data-quality', '2026-08-13T04:00:00.000Z');
 
     const row = await latestCompletedJobRun(t.db, 'data-quality');
     // Yesterday's stored result, not a blank — that is the point.
@@ -489,14 +492,14 @@ describe('read helpers', () => {
 
   it('steps past a completed FAILURE envelope when a detail key is required', async () => {
     // Yesterday's good run — has a checks payload.
-    seed('data-quality', '2026-08-12T04:00:00.000Z', {
+    await seed('data-quality', '2026-08-12T04:00:00.000Z', {
       finishedAt: '2026-08-12T04:01:00.000Z',
       outcome: 'ok',
       detail: { job: 'data-quality', checks: [{ id: 'x' }] },
     });
     // Today's run crashed before producing checks: completed, non-null detail,
     // but a `{ job, reason }` envelope with no `checks`.
-    seed('data-quality', '2026-08-13T04:00:00.000Z', {
+    await seed('data-quality', '2026-08-13T04:00:00.000Z', {
       finishedAt: '2026-08-13T04:00:05.000Z',
       outcome: 'failed',
       detail: { job: 'data-quality', reason: 'boom' },

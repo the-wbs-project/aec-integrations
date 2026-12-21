@@ -66,35 +66,35 @@ beforeEach(async () => {
 afterEach(() => t.dispose());
 
 /** Run the statements the way the ops script does — one at a time. */
-function run(statements: string[]): void {
-  for (const sql of statements) t.raw.prepare(sql).run();
+async function run(statements: string[]): Promise<void> {
+  for (const sql of statements) await t.run(sql);
 }
 
 /** Days the AECI-684 prune-exposure gate would refuse. */
-function exposedDays(range: BackfillRange): number {
-  return (t.raw.prepare(buildPruneExposureProbe(range)).get() as { days: number }).days;
+async function exposedDays(range: BackfillRange): Promise<number> {
+  return ((await t.get(buildPruneExposureProbe(range))) as { days: number }).days;
 }
 
-function backfill(range: BackfillRange = RANGE): void {
-  run(buildMetricsBackfillStatements(range));
+async function backfill(range: BackfillRange = RANGE): Promise<void> {
+  await run(buildMetricsBackfillStatements(range));
 }
 
-function rows(): Array<{
-  day: string;
-  metric: string;
-  value: number;
-  source: string;
-  computed_at: string;
-}> {
-  return t.raw
-    .prepare(
-      'SELECT day, metric, value, source, computed_at FROM metrics_daily ORDER BY day, metric',
-    )
-    .all() as never;
+async function rows(): Promise<
+  Array<{
+    day: string;
+    metric: string;
+    value: number;
+    source: string;
+    computed_at: string;
+  }>
+> {
+  return (await t.all(
+    'SELECT day, metric, value, source, computed_at FROM metrics_daily ORDER BY day, metric',
+  )) as never;
 }
 
-function valueOf(day: string, metric: string): number | undefined {
-  return rows().find((r) => r.day === day && r.metric === metric)?.value;
+async function valueOf(day: string, metric: string): Promise<number | undefined> {
+  return (await rows()).find((r) => r.day === day && r.metric === metric)?.value;
 }
 
 async function seed(): Promise<void> {
@@ -160,32 +160,32 @@ describe('range helpers', () => {
 describe('coverage', () => {
   it('writes a row for every (day, metric) in the range, including silent days', async () => {
     await seed();
-    backfill();
+    await backfill();
 
     // §7.4: the pruning cron may not delete a page_views day the snapshot never
     // captured, so a gap here would deadlock pruning for that day forever.
-    expect(rows()).toHaveLength(daysInRange(RANGE).length * ZERO_FILLED.length);
-    expect(valueOf('2026-08-09', 'traffic.page_views_human')).toBe(0);
+    expect(await rows()).toHaveLength(daysInRange(RANGE).length * ZERO_FILLED.length);
+    expect(await valueOf('2026-08-09', 'traffic.page_views_human')).toBe(0);
     // And the opt-out holds: the seeded rows carry no `navigation`, so there are
     // no arrivals to measure and the coverage key is ABSENT rather than 0. An
     // absent row reads as "not assessed"; a 0 would read as a total outage.
-    expect(valueOf('2026-08-09', ARRIVAL_COVERAGE_METRIC)).toBeUndefined();
+    expect(await valueOf('2026-08-09', ARRIVAL_COVERAGE_METRIC)).toBeUndefined();
   });
 
   it('writes nothing outside the range', async () => {
     await seed();
-    backfill();
-    expect(rows().some((r) => r.day < RANGE.fromDay || r.day > RANGE.toDay)).toBe(false);
+    await backfill();
+    expect((await rows()).some((r) => r.day < RANGE.fromDay || r.day > RANGE.toDay)).toBe(false);
   });
 
   it('does not backfill stock metrics', async () => {
     // §4: a past total is unrecoverable, so reconstructing one would be wrong
     // rather than approximate. Stocks begin at the first cron run.
     await seed();
-    backfill();
-    expect(rows().some((r) => r.metric.endsWith('_total'))).toBe(false);
-    expect(rows().some((r) => r.metric.startsWith('queue.'))).toBe(false);
-    expect(rows().some((r) => r.metric === 'catalog.products_promoted')).toBe(false);
+    await backfill();
+    expect((await rows()).some((r) => r.metric.endsWith('_total'))).toBe(false);
+    expect((await rows()).some((r) => r.metric.startsWith('queue.'))).toBe(false);
+    expect((await rows()).some((r) => r.metric === 'catalog.products_promoted')).toBe(false);
   });
 });
 
@@ -206,10 +206,13 @@ describe('the values agree with the live endpoint', () => {
 
   it.each(AGREES.map((s) => s.metric))('%s matches metricSeries day by day', async (metric) => {
     await seed();
-    backfill();
+    await backfill();
     for (const day of daysInRange(RANGE)) {
       const { perDay } = await metricSeries(t.db, metric, utcDayWindow(day), UNFILTERED);
-      expect({ day, value: valueOf(day, metric) }).toEqual({ day, value: perDay.get(day) ?? 0 });
+      expect({ day, value: await valueOf(day, metric) }).toEqual({
+        day,
+        value: perDay.get(day) ?? 0,
+      });
     }
   });
 
@@ -257,19 +260,19 @@ describe('the values agree with the live endpoint', () => {
         createdAt: '2026-08-10T05:00:00.000Z',
       },
     ]);
-    backfill();
+    await backfill();
 
-    expect(valueOf('2026-08-08', ARRIVAL_COVERAGE_METRIC)).toBe(1);
-    expect(valueOf('2026-08-10', ARRIVAL_COVERAGE_METRIC)).toBe(0.25);
+    expect(await valueOf('2026-08-08', ARRIVAL_COVERAGE_METRIC)).toBe(1);
+    expect(await valueOf('2026-08-10', ARRIVAL_COVERAGE_METRIC)).toBe(0.25);
     // The silent day gets no row at all rather than a 0 — see ZERO_FILLED above.
-    expect(valueOf('2026-08-09', ARRIVAL_COVERAGE_METRIC)).toBeUndefined();
+    expect(await valueOf('2026-08-09', ARRIVAL_COVERAGE_METRIC)).toBeUndefined();
 
     // And the generated SQL agrees with the module the live check and the digest
     // both read. Two definitions of "coverage" is the failure this rules out.
     for (const day of ['2026-08-08', '2026-08-10']) {
       const w = utcDayWindow(day);
       const live = await readArrivalCfCoverage(t.db, w.startIso, w.endIso);
-      expect({ day, value: valueOf(day, ARRIVAL_COVERAGE_METRIC) }).toEqual({
+      expect({ day, value: await valueOf(day, ARRIVAL_COVERAGE_METRIC) }).toEqual({
         day,
         value: live.coverage,
       });
@@ -278,12 +281,12 @@ describe('the values agree with the live endpoint', () => {
 
   it('catalog.products_created is backfilled from products.created_at, and is better than the audit log', async () => {
     await seed();
-    backfill();
+    await backfill();
 
     // Both products were created on 2026-08-10; only one has a `product.created`
     // event. §4's correction: `created_at` IS the first-promote timestamp, so the
     // backfill is exact and the audit-log series undercounts.
-    expect(valueOf('2026-08-10', 'catalog.products_created')).toBe(2);
+    expect(await valueOf('2026-08-10', 'catalog.products_created')).toBe(2);
     const { perDay } = await metricSeries(
       t.db,
       'catalog.products_created',
@@ -295,10 +298,10 @@ describe('the values agree with the live endpoint', () => {
 
   it('excludes operator-only routes, exactly as the live path does', async () => {
     await seed();
-    backfill();
+    await backfill();
     // 2026-08-08 has 5 rows; 2 are /admin or /account, 1 is a bot.
-    expect(valueOf('2026-08-08', 'traffic.page_views_human')).toBe(2);
-    expect(valueOf('2026-08-08', 'traffic.page_views_bot')).toBe(1);
+    expect(await valueOf('2026-08-08', 'traffic.page_views_human')).toBe(2);
+    expect(await valueOf('2026-08-08', 'traffic.page_views_bot')).toBe(1);
   });
 
   it('excludes operator SESSIONS and lapsed-session pairs, like NOT_INTERNAL (AECI-683)', async () => {
@@ -337,9 +340,9 @@ describe('the values agree with the live endpoint', () => {
         createdAt: '2026-08-09T03:00:00.000Z',
       },
     ]);
-    backfill();
+    await backfill();
 
-    expect(valueOf('2026-08-09', 'traffic.page_views_human')).toBe(1);
+    expect(await valueOf('2026-08-09', 'traffic.page_views_human')).toBe(1);
     // And it agrees with the Drizzle predicate, which is the property that
     // actually matters — a reconstructed day must be indistinguishable from a
     // measured one.
@@ -356,9 +359,9 @@ describe('the values agree with the live endpoint', () => {
 describe('provenance', () => {
   it('labels the audit-log-derived catalog series reconstructed and everything else measured', async () => {
     await seed();
-    backfill();
+    await backfill();
 
-    const sources = new Map(rows().map((r) => [r.metric, r.source]));
+    const sources = new Map((await rows()).map((r) => [r.metric, r.source]));
     expect(sources.get('catalog.integrations_created')).toBe('reconstructed');
     expect(sources.get('catalog.vendors_created')).toBe('reconstructed');
     expect(sources.get('catalog.claims_created')).toBe('reconstructed');
@@ -373,8 +376,8 @@ describe('provenance', () => {
 
   it('carries the same provenance on a zero-filled day as on a populated one', async () => {
     await seed();
-    backfill();
-    const silent = rows().filter((r) => r.day === '2026-08-09');
+    await backfill();
+    const silent = (await rows()).filter((r) => r.day === '2026-08-09');
     expect(silent.find((r) => r.metric === 'catalog.claims_created')?.source).toBe('reconstructed');
     expect(silent.find((r) => r.metric === 'traffic.page_views_human')?.source).toBe('measured');
   });
@@ -383,11 +386,11 @@ describe('provenance', () => {
 describe('re-runnability and precedence', () => {
   it('is idempotent — a second run changes no value and adds no row', async () => {
     await seed();
-    backfill();
-    const first = rows();
+    await backfill();
+    const first = await rows();
 
-    backfill({ ...RANGE, computedAt: '2026-08-21T00:00:00.000Z' });
-    const second = rows();
+    await backfill({ ...RANGE, computedAt: '2026-08-21T00:00:00.000Z' });
+    const second = await rows();
 
     expect(second).toHaveLength(first.length);
     expect(second.map((r) => [r.day, r.metric, r.value, r.source])).toEqual(
@@ -414,9 +417,9 @@ describe('re-runnability and precedence', () => {
       computedAt: '2026-08-09T00:15:00.000Z',
     });
 
-    backfill();
+    await backfill();
 
-    const row = rows().find(
+    const row = (await rows()).find(
       (r) => r.day === '2026-08-08' && r.metric === 'catalog.integrations_created',
     );
     expect(row).toMatchObject({ value: 99, source: 'measured' });
@@ -435,12 +438,12 @@ describe('re-runnability and precedence', () => {
       computedAt: '2026-08-10T00:15:00.000Z',
     });
 
-    run(buildZeroFillStatements(RANGE));
+    await run(buildZeroFillStatements(RANGE));
 
     // The zero-fill pass is DO NOTHING, so the captured value survives it. (The
     // aggregate pass then legitimately recomputes it — that is the correcting
     // re-run, not the placeholder.)
-    expect(valueOf('2026-08-09', 'traffic.page_views_human')).toBe(17);
+    expect(await valueOf('2026-08-09', 'traffic.page_views_human')).toBe(17);
   });
 
   it('upgrades a reconstructed row when re-run over the same day', async () => {
@@ -453,9 +456,9 @@ describe('re-runnability and precedence', () => {
       computedAt: '2026-08-09T00:00:00.000Z',
     });
 
-    run(buildAggregateStatements(RANGE));
+    await run(buildAggregateStatements(RANGE));
 
-    expect(valueOf('2026-08-08', 'catalog.integrations_created')).toBe(2);
+    expect(await valueOf('2026-08-08', 'catalog.integrations_created')).toBe(2);
   });
 });
 
@@ -469,13 +472,13 @@ describe('the operator probes', () => {
       { path: '/', isBot: null, createdAt: '2026-08-01T01:00:00.000Z' },
       { path: '/admin/traffic', isBot: null, createdAt: '2026-08-09T01:00:00.000Z' },
     ]);
-    const probe = t.raw.prepare(buildUnclassifiedProbe(RANGE)).get() as { unclassified: number };
+    const probe = (await t.get(buildUnclassifiedProbe(RANGE))) as { unclassified: number };
     expect(probe.unclassified).toBe(2);
   });
 
   it('reports the full reconstructible range across all four sources', async () => {
     await seed();
-    const probe = t.raw.prepare(buildRangeProbe()).get() as {
+    const probe = (await t.get(buildRangeProbe())) as {
       first_day: string;
       last_day: string;
     };
@@ -484,8 +487,8 @@ describe('the operator probes', () => {
 
   it('reports coverage by counting rows, since D1 reports no changes for an upsert', async () => {
     await seed();
-    backfill();
-    const probe = t.raw.prepare(buildCoverageProbe(RANGE)).get() as {
+    await backfill();
+    const probe = (await t.get(buildCoverageProbe(RANGE))) as {
       rows_total: number;
       days_covered: number;
       reconstructed: number;
@@ -500,7 +503,7 @@ describe('the operator probes', () => {
 
   it('cross-checks products against the product.created events', async () => {
     await seed();
-    const probe = t.raw.prepare(buildProductsCrossCheck()).get() as {
+    const probe = (await t.get(buildProductsCrossCheck())) as {
       products: number;
       product_created_events: number;
     };
@@ -522,10 +525,10 @@ describe('the dry run reports what it would change (AECI-688)', () => {
     recomputed: number;
   }
 
-  function diff(metric: string, range: BackfillRange = RANGE): Diff[] {
+  async function diff(metric: string, range: BackfillRange = RANGE): Promise<Diff[]> {
     const probe = buildValueDiffProbes(range).find((p) => p.metric === metric);
     if (!probe) throw new Error(`no probe for ${metric}`);
-    return t.raw.prepare(probe.sql).all() as never;
+    return (await t.all(probe.sql)) as never;
   }
 
   it('reports a stale stored value with both the old and the new number', async () => {
@@ -540,7 +543,7 @@ describe('the dry run reports what it would change (AECI-688)', () => {
       computedAt: '2026-08-09T00:15:00.000Z',
     });
 
-    expect(diff('traffic.page_views_human')).toEqual([
+    expect(await diff('traffic.page_views_human')).toEqual([
       { kind: 'rewrite', day: '2026-08-08', stored: 4, recomputed: 2 },
       // A day with no stored row at all is a change too — `(none)` in the
       // printed report — and must not be confused with a day that agrees.
@@ -550,33 +553,31 @@ describe('the dry run reports what it would change (AECI-688)', () => {
 
   it('stays silent on a day whose stored value already agrees', async () => {
     await seed();
-    backfill();
+    await backfill();
     // Post-apply, every series must report nothing — this is how the run
     // verifies itself, and it is the mechanical form of "no step at the
     // boundary".
-    for (const series of BACKFILL_SERIES) expect(diff(series.metric)).toEqual([]);
+    for (const series of BACKFILL_SERIES) expect(await diff(series.metric)).toEqual([]);
   });
 
-  it('reports a day that fell out of the SELECT as `stale`, and the run leaves it alone', () => {
+  it('reports a day that fell out of the SELECT as `stale`, and the run leaves it alone', async () => {
     // The asymmetric case: the aggregate SELECT emits no row for this day, so a
     // one-sided join from `src` would miss it entirely. But the run does not fix
     // it either — the aggregate writes nothing and zero-fill is DO NOTHING — so
     // it must NOT be reported as a rewrite. Collapsing it to 0 would be worse
     // than leaving it: §7.4 prunes raw page_views once the day is captured, so a
     // zeroing run would erase the long memory for every aged-out day.
-    t.raw
-      .prepare(
-        `INSERT INTO metrics_daily (day, metric, value, source, computed_at) ` +
-          `VALUES ('2026-08-09', 'traffic.page_views_human', 7, 'measured', '2026-08-10T00:15:00.000Z')`,
-      )
-      .run();
+    await t.run(
+      `INSERT INTO metrics_daily (day, metric, value, source, computed_at) ` +
+        `VALUES ('2026-08-09', 'traffic.page_views_human', 7, 'measured', '2026-08-10T00:15:00.000Z')`,
+    );
 
-    expect(diff('traffic.page_views_human')).toEqual([
+    expect(await diff('traffic.page_views_human')).toEqual([
       { kind: 'stale', day: '2026-08-09', stored: 7, recomputed: 0 },
     ]);
 
-    backfill();
-    expect(valueOf('2026-08-09', 'traffic.page_views_human')).toBe(7);
+    await backfill();
+    expect(await valueOf('2026-08-09', 'traffic.page_views_human')).toBe(7);
   });
 
   it('does not report a reconstructed series over a measured row the run cannot touch', async () => {
@@ -591,7 +592,7 @@ describe('the dry run reports what it would change (AECI-688)', () => {
       computedAt: '2026-08-09T00:15:00.000Z',
     });
 
-    expect(diff('catalog.integrations_created')).toEqual([]);
+    expect(await diff('catalog.integrations_created')).toEqual([]);
     // Same row, same disagreement, but a measured series — reported, because
     // that write DOES apply.
     await t.db.insert(metricsDaily).values({
@@ -601,7 +602,7 @@ describe('the dry run reports what it would change (AECI-688)', () => {
       source: 'measured',
       computedAt: '2026-08-09T00:15:00.000Z',
     });
-    expect(diff('traffic.page_views_bot')).toEqual([
+    expect(await diff('traffic.page_views_bot')).toEqual([
       { kind: 'rewrite', day: '2026-08-08', stored: 99, recomputed: 1 },
     ]);
   });
@@ -633,9 +634,13 @@ describe('the dry run reports what it would change (AECI-688)', () => {
         computedAt: '2026-08-10T00:15:00.000Z',
       },
     ]);
-    const reported = BACKFILL_SERIES.flatMap((s) =>
-      diff(s.metric).map((d) => ({ ...d, metric: s.metric })),
-    );
+    const reported = (
+      await Promise.all(
+        BACKFILL_SERIES.map(async (s) =>
+          (await diff(s.metric)).map((d) => ({ ...d, metric: s.metric })),
+        ),
+      )
+    ).flat();
     const predicted = new Map(
       reported
         .filter((d) => d.kind === 'rewrite')
@@ -646,19 +651,19 @@ describe('the dry run reports what it would change (AECI-688)', () => {
       .map((d) => [`${d.day}|${d.metric}`, d.stored] as const);
     expect(untouched).toEqual([['2026-08-09|traffic.page_views_bot', 12]]);
 
-    backfill();
+    await backfill();
 
     // Nothing the probe promised was skipped, and nothing it stayed quiet about
     // moved. The second half is what catches the two clauses drifting apart.
     for (const [key, recomputed] of predicted) {
       const [day, metric] = key.split('|');
-      expect({ key, value: valueOf(day, metric) }).toEqual({ key, value: recomputed });
+      expect({ key, value: await valueOf(day, metric) }).toEqual({ key, value: recomputed });
     }
-    expect(valueOf('2026-08-08', 'catalog.integrations_created')).toBe(99);
+    expect(await valueOf('2026-08-08', 'catalog.integrations_created')).toBe(99);
     // And a `stale` row is a promise too — that the run does NOT move it.
     for (const [key, stored] of untouched) {
       const [day, metric] = key.split('|');
-      expect({ key, value: valueOf(day, metric) }).toEqual({ key, value: stored });
+      expect({ key, value: await valueOf(day, metric) }).toEqual({ key, value: stored });
     }
   });
 });
@@ -688,30 +693,30 @@ describe('--series selection', () => {
       .insert(products)
       .values([{ id: u(1), slug: 'a', name: 'A', createdAt: '2026-08-06T01:00:00.000Z' }]);
 
-    run(buildMetricsBackfillStatements(EARLIER, ONLY));
+    await run(buildMetricsBackfillStatements(EARLIER, ONLY));
 
-    const written = new Set(rows().map((r) => r.metric));
+    const written = new Set((await rows()).map((r) => r.metric));
     expect([...written]).toEqual(['catalog.products_created']);
-    expect(valueOf('2026-08-06', 'catalog.products_created')).toBe(1);
+    expect(await valueOf('2026-08-06', 'catalog.products_created')).toBe(1);
   });
 
   it('does not zero-fill traffic.* over days page_views did not exist for', async () => {
     // This is the trap the flag exists for. A plain `--from 2026-08-06` would
     // stamp `traffic.page_views_human` = 0 onto both days, and a stored zero is
     // indistinguishable from a measured one in a table kept forever.
-    run(buildMetricsBackfillStatements(EARLIER, ONLY));
+    await run(buildMetricsBackfillStatements(EARLIER, ONLY));
 
-    expect(valueOf('2026-08-06', 'traffic.page_views_human')).toBeUndefined();
-    expect(valueOf('2026-08-07', 'traffic.page_views_human')).toBeUndefined();
+    expect(await valueOf('2026-08-06', 'traffic.page_views_human')).toBeUndefined();
+    expect(await valueOf('2026-08-07', 'traffic.page_views_human')).toBeUndefined();
   });
 
   it('still zero-fills the selected series, so §7.4 coverage holds for it', async () => {
     // No products in range at all: the day must still get a row, or the prune
     // gate blocks that day forever.
-    run(buildMetricsBackfillStatements(EARLIER, ONLY));
+    await run(buildMetricsBackfillStatements(EARLIER, ONLY));
 
-    expect(valueOf('2026-08-06', 'catalog.products_created')).toBe(0);
-    expect(valueOf('2026-08-07', 'catalog.products_created')).toBe(0);
+    expect(await valueOf('2026-08-06', 'catalog.products_created')).toBe(0);
+    expect(await valueOf('2026-08-07', 'catalog.products_created')).toBe(0);
   });
 
   it('scopes the dry-run diff probes to the selection', () => {
@@ -721,7 +726,7 @@ describe('--series selection', () => {
   it('reports no prune exposure over days that hold no page views', async () => {
     // The documented products recovery: the range predates `page_views` entirely,
     // so zero-filling it captures no day whose traffic is still unmeasured.
-    expect(exposedDays(EARLIER)).toBe(0);
+    expect(await exposedDays(EARLIER)).toBe(0);
   });
 
   it('counts a day holding page views with no metrics_daily row as exposed', async () => {
@@ -731,7 +736,7 @@ describe('--series selection', () => {
       { path: '/', createdAt: '2026-08-06T01:00:00.000Z', isBot: false },
       { path: '/', createdAt: '2026-08-07T01:00:00.000Z', isBot: false },
     ]);
-    expect(exposedDays(EARLIER)).toBe(2);
+    expect(await exposedDays(EARLIER)).toBe(2);
   });
 
   it('stops counting a day once ANY metrics_daily row captures it', async () => {
@@ -747,7 +752,7 @@ describe('--series selection', () => {
       source: 'measured',
       computedAt: '2026-08-20T00:00:00.000Z',
     });
-    expect(exposedDays(EARLIER)).toBe(0);
+    expect(await exposedDays(EARLIER)).toBe(0);
   });
 
   it('keeps counting a day as exposed when only a search ingest row covers it (AECI-820)', async () => {
@@ -764,7 +769,7 @@ describe('--series selection', () => {
       source: 'measured',
       computedAt: '2026-08-20T00:00:00.000Z',
     });
-    expect(exposedDays(EARLIER)).toBe(1);
+    expect(await exposedDays(EARLIER)).toBe(1);
   });
 
   it('leaves search ingest rows out of the unscoped coverage probe (AECI-820)', async () => {
@@ -775,7 +780,7 @@ describe('--series selection', () => {
       source: 'measured',
       computedAt: '2026-08-20T00:00:00.000Z',
     });
-    const probe = t.raw.prepare(buildCoverageProbe(EARLIER)).get() as {
+    const probe = (await t.get(buildCoverageProbe(EARLIER))) as {
       rows_total: number;
       days_covered: number;
     };
@@ -793,7 +798,7 @@ describe('--series selection', () => {
       computedAt: '2026-08-20T00:00:00.000Z',
     });
 
-    const probe = t.raw.prepare(buildCoverageProbe(EARLIER, ONLY)).get() as {
+    const probe = (await t.get(buildCoverageProbe(EARLIER, ONLY))) as {
       rows_total: number;
     };
     expect(probe.rows_total).toBe(0);

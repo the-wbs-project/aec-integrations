@@ -78,25 +78,34 @@ afterEach(() => {
 });
 
 /** Classification rows written straight into the table, as a run before 0160 left them. */
-function preLedgerRows(day: string, version: string, evaluatedAt: string, cls = 'unresolved') {
-  t.raw
-    .prepare(
-      `INSERT INTO page_view_classifications
+async function preLedgerRows(
+  day: string,
+  version: string,
+  evaluatedAt: string,
+  cls = 'unresolved',
+) {
+  await t.run(
+    `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        SELECT id, ?, '["no_corroboration"]', ?, ?, 'a', 'b', ?, ?
          FROM page_views WHERE substr(created_at, 1, 10) = ?`,
-    )
-    .run(cls, version, evaluatedAt, day, evaluatedAt, day);
+    cls,
+    version,
+    evaluatedAt,
+    day,
+    evaluatedAt,
+    day,
+  );
 }
 
-const ledger = () =>
-  t.raw
-    .prepare(
-      `SELECT view_day, classifier_version, last_evaluated_at
-         FROM page_view_classification_days ORDER BY view_day, classifier_version`,
-    )
-    .all() as { view_day: string; classifier_version: string; last_evaluated_at: string }[];
+const ledger = async () =>
+  (await t.all(`SELECT view_day, classifier_version, last_evaluated_at
+         FROM page_view_classification_days ORDER BY view_day, classifier_version`)) as {
+    view_day: string;
+    classifier_version: string;
+    last_evaluated_at: string;
+  }[];
 
 /** The ledger read equals the scan, day versions and version order both. */
 async function expectParity(from: string, to: string) {
@@ -111,7 +120,7 @@ describe('the ledger the writer keeps', () => {
   it('writes one row per (day, version) in the nightly run, at the run time', async () => {
     await loadPulledRows(t.db, viewsOn([DAY], 5), []);
     await classifyDay(t.db, DAY, NOW);
-    expect(ledger()).toEqual([
+    expect(await ledger()).toEqual([
       { view_day: DAY, classifier_version: V, last_evaluated_at: NOW.toISOString() },
     ]);
     const read = await expectParity(D0, D2);
@@ -122,7 +131,7 @@ describe('the ledger the writer keeps', () => {
     await loadPulledRows(t.db, viewsOn([DAY], 5), []);
     await classifyDay(t.db, DAY, NOW);
     await classifyDay(t.db, DAY, new Date('2026-10-02T06:00:00.000Z'));
-    expect(ledger()).toEqual([
+    expect(await ledger()).toEqual([
       { view_day: DAY, classifier_version: V, last_evaluated_at: NOW.toISOString() },
     ]);
     await expectParity(DAY, DAY);
@@ -133,7 +142,7 @@ describe('the ledger the writer keeps', () => {
     await loadPulledRows(t.db, viewsOn([DAY], n), []);
     const result = await classifyDay(t.db, DAY, NOW);
     expect(result.rowsWritten).toBe(n);
-    expect(ledger()).toHaveLength(1);
+    expect(await ledger()).toHaveLength(1);
     await expectParity(DAY, DAY);
   });
 
@@ -142,7 +151,7 @@ describe('the ledger the writer keeps', () => {
     await loadPulledRows(t.db, viewsOn([DAY], n), []);
     // An older version on the same day, from before the ledger, so the first batch's
     // refresh has something to re-derive too.
-    preLedgerRows(DAY, 'tc-old', '2026-10-01T23:00:00.000Z');
+    await preLedgerRows(DAY, 'tc-old', '2026-10-01T23:00:00.000Z');
     const batch = t.db.batch.bind(t.db);
     let calls = 0;
     vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: Parameters<typeof batch>[0]) => {
@@ -154,33 +163,31 @@ describe('the ledger the writer keeps', () => {
     await expect(classifyDay(t.db, DAY, NOW)).rejects.toThrow(/third chunk/);
     vi.restoreAllMocks();
 
-    const stored = t.raw
-      .prepare(`SELECT count(*) AS n FROM page_view_classifications WHERE classifier_version = ?`)
-      .get(V) as { n: number };
+    const stored = (await t.get(
+      `SELECT count(*) AS n FROM page_view_classifications WHERE classifier_version = ?`,
+      V,
+    )) as { n: number };
     expect(stored.n).toBe(CLASSIFICATION_ROWS_PER_STATEMENT * 2);
-    const scan = t.raw
-      .prepare(
-        `SELECT view_day, classifier_version, max(evaluated_at) AS last_evaluated_at
+    const scan =
+      await t.all(`SELECT view_day, classifier_version, max(evaluated_at) AS last_evaluated_at
            FROM page_view_classifications
-          GROUP BY view_day, classifier_version ORDER BY view_day, classifier_version`,
-      )
-      .all();
-    expect(ledger()).toEqual(scan);
-    expect(ledger()).toHaveLength(2);
+          GROUP BY view_day, classifier_version ORDER BY view_day, classifier_version`);
+    expect(await ledger()).toEqual(scan);
+    expect(await ledger()).toHaveLength(2);
     await expectParity(DAY, DAY);
 
     // The queue's retry finishes the day, and the ledger still equals the scan.
     await classifyDay(t.db, DAY, NOW);
-    expect(ledger()).toHaveLength(2);
+    expect(await ledger()).toHaveLength(2);
     await expectParity(DAY, DAY);
   });
 
   it('a new version over a day classified before the ledger keeps both versions', async () => {
     await loadPulledRows(t.db, viewsOn([DAY], 4), []);
-    preLedgerRows(DAY, 'tc-old', '2026-10-02T00:45:00.000Z');
+    await preLedgerRows(DAY, 'tc-old', '2026-10-02T00:45:00.000Z');
     const reclassifiedAt = new Date('2026-12-01T09:00:00.000Z');
     await classifyDay(t.db, DAY, reclassifiedAt);
-    expect(ledger()).toEqual([
+    expect(await ledger()).toEqual([
       { view_day: DAY, classifier_version: V, last_evaluated_at: reclassifiedAt.toISOString() },
       {
         view_day: DAY,
@@ -196,14 +203,14 @@ describe('the ledger the writer keeps', () => {
     const days = ['2026-09-28', '2026-09-29', D0, DAY];
     await loadPulledRows(t.db, viewsOn(days, 3), []);
     // The two older days were first classified on an older version, before the ledger.
-    preLedgerRows('2026-09-28', 'tc-old', '2026-09-29T00:45:00.000Z');
-    preLedgerRows('2026-09-29', 'tc-old', '2026-09-30T00:45:00.000Z');
+    await preLedgerRows('2026-09-28', 'tc-old', '2026-09-29T00:45:00.000Z');
+    await preLedgerRows('2026-09-29', 'tc-old', '2026-09-30T00:45:00.000Z');
     let at = Date.parse('2026-12-01T09:00:00.000Z');
     for (const day of days) {
       await classifyDay(t.db, day, new Date(at));
       at += 60_000;
     }
-    expect(ledger()).toHaveLength(days.length + 2);
+    expect(await ledger()).toHaveLength(days.length + 2);
     const read = await expectParity('2026-09-27', D2);
     expect([...read.perDay.values()]).toEqual(days.map(() => V));
   });
@@ -212,8 +219,8 @@ describe('the ledger the writer keeps', () => {
 describe('the fallback before the ops backfill runs', () => {
   it('reads a classified day with no ledger row as classified, never as unclassified', async () => {
     await loadPulledRows(t.db, viewsOn([DAY], 3), []);
-    preLedgerRows(DAY, 'tc-old', '2026-10-02T00:45:00.000Z', 'identified_automation');
-    expect(ledger()).toEqual([]);
+    await preLedgerRows(DAY, 'tc-old', '2026-10-02T00:45:00.000Z', 'identified_automation');
+    expect(await ledger()).toEqual([]);
 
     const read = await expectParity(D0, D2);
     expect(Object.fromEntries(read.perDay)).toEqual({ [DAY]: 'tc-old' });
@@ -227,7 +234,7 @@ describe('the fallback before the ops backfill runs', () => {
 
   it('mixes ledger days, pre-ledger days and unclassified days in one window', async () => {
     await loadPulledRows(t.db, viewsOn([D0, DAY], 3), []);
-    preLedgerRows(D0, 'tc-old', '2026-10-01T00:45:00.000Z');
+    await preLedgerRows(D0, 'tc-old', '2026-10-01T00:45:00.000Z');
     await classifyDay(t.db, DAY, NOW);
     const read = await expectParity('2026-09-29', D2);
     expect(Object.fromEntries(read.perDay)).toEqual({ [D0]: 'tc-old', [DAY]: V });
@@ -239,12 +246,12 @@ describe('the fallback before the ops backfill runs', () => {
 
 describe('the one-time ops backfill (scripts/ops/2026-12-classification-day-ledger-backfill)', () => {
   /** Run backfill.sql until remaining.sql reads 0, as run.sh does. */
-  function runBackfill(): number {
+  async function runBackfill(): Promise<number> {
     let chunks = 0;
     for (;;) {
-      const { more } = t.raw.prepare(opsSql('remaining.sql')).get() as { more: number };
+      const { more } = (await t.get(opsSql('remaining.sql'))) as { more: number };
       if (more === 0) return chunks;
-      t.raw.exec(opsSql('backfill.sql'));
+      await t.exec(opsSql('backfill.sql'));
       chunks += 1;
       if (chunks > 20) throw new Error('backfill did not converge');
     }
@@ -262,53 +269,54 @@ describe('the one-time ops backfill (scripts/ops/2026-12-classification-day-ledg
     const days = recentDays(16);
     await loadPulledRows(t.db, viewsOn(days, 2), []);
     for (const [i, day] of days.entries()) {
-      preLedgerRows(day, 'tc-old', `${day}T23:00:00.000Z`);
+      await preLedgerRows(day, 'tc-old', `${day}T23:00:00.000Z`);
       // Every other day was re-classified on a newer version, later.
-      if (i % 2 === 0) preLedgerRows(day, 'tc-new', `${days.at(-1)}T23:30:00.000Z`);
+      if (i % 2 === 0) await preLedgerRows(day, 'tc-new', `${days.at(-1)}T23:30:00.000Z`);
     }
     // A gap day with no classification at all.
-    t.raw.prepare(`DELETE FROM page_view_classifications WHERE view_day = ?`).run(days[5]);
+    await t.run(`DELETE FROM page_view_classifications WHERE view_day = ?`, days[5]);
 
-    expect(t.raw.prepare(opsSql('projection.sql')).get()).toEqual({
+    expect(await t.get(opsSql('projection.sql'))).toEqual({
       days_to_backfill: 15,
       classified_days: 15,
       ledger_rows: 0,
     });
-    expect(runBackfill()).toBe(3);
-    expect(t.raw.prepare(opsSql('projection.sql')).get()).toEqual({
+    expect(await runBackfill()).toBe(3);
+    expect(await t.get(opsSql('projection.sql'))).toEqual({
       days_to_backfill: 0,
       classified_days: 15,
       ledger_rows: 15 + 8,
     });
     await expectParity(days[0]!, days.at(-1)!);
-    expect(t.raw.prepare(opsSql('check.sql')).all()).toEqual([]);
+    expect(await t.all(opsSql('check.sql'))).toEqual([]);
 
     // A re-run writes nothing.
-    const before = ledger();
-    expect(runBackfill()).toBe(0);
-    t.raw.exec(opsSql('backfill.sql'));
-    expect(ledger()).toEqual(before);
+    const before = await ledger();
+    expect(await runBackfill()).toBe(0);
+    await t.exec(opsSql('backfill.sql'));
+    expect(await ledger()).toEqual(before);
   });
 
   it('skips a day the writer already holds, and check.sql reports a ledger that drifts', async () => {
     const days = recentDays(3);
     await loadPulledRows(t.db, viewsOn(days, 2), []);
-    for (const day of days) preLedgerRows(day, 'tc-old', `${day}T23:00:00.000Z`);
-    t.raw
-      .prepare(`INSERT INTO page_view_classification_days VALUES (?, 'tc-old', ?)`)
-      .run(days[1], `${days[1]}T23:00:00.000Z`);
+    for (const day of days) await preLedgerRows(day, 'tc-old', `${day}T23:00:00.000Z`);
+    await t.run(
+      `INSERT INTO page_view_classification_days VALUES (?, 'tc-old', ?)`,
+      days[1],
+      `${days[1]}T23:00:00.000Z`,
+    );
 
-    expect(runBackfill()).toBe(1);
-    expect(ledger()).toHaveLength(3);
-    expect(t.raw.prepare(opsSql('check.sql')).all()).toEqual([]);
+    expect(await runBackfill()).toBe(1);
+    expect(await ledger()).toHaveLength(3);
+    expect(await t.all(opsSql('check.sql'))).toEqual([]);
 
-    t.raw
-      .prepare(
-        `UPDATE page_view_classification_days SET last_evaluated_at = 'x' WHERE view_day = ?`,
-      )
-      .run(days[2]);
+    await t.run(
+      `UPDATE page_view_classification_days SET last_evaluated_at = 'x' WHERE view_day = ?`,
+      days[2],
+    );
     expect(
-      (t.raw.prepare(opsSql('check.sql')).all() as { problem: string }[]).map((r) => r.problem),
+      ((await t.all(opsSql('check.sql'))) as { problem: string }[]).map((r) => r.problem),
     ).toEqual(['ledger_missing_or_differs']);
   });
 });

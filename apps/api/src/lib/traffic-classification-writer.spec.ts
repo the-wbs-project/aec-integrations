@@ -117,14 +117,10 @@ describe('classifyDay', () => {
   });
   afterEach(() => t.dispose());
 
-  const stored = () =>
-    t.raw
-      .prepare(
-        `SELECT page_view_id, class, reason_codes, classifier_version, evaluated_at,
+  const stored = async () =>
+    (await t.all(`SELECT page_view_id, class, reason_codes, classifier_version, evaluated_at,
                 evidence_from, evidence_to, view_day
-           FROM page_view_classifications ORDER BY page_view_id, classifier_version`,
-      )
-      .all() as StoredRow[];
+           FROM page_view_classifications ORDER BY page_view_id, classifier_version`)) as StoredRow[];
 
   it('stores one row per view of the day, internal rows included, with the evidence window', async () => {
     const result = await classifyDay(t.db, DAY, NOW);
@@ -140,7 +136,7 @@ describe('classifyDay', () => {
     expect(result.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(Object.values(result.countsByClass).reduce((a, b) => a + b, 0)).toBe(6);
 
-    const rows = stored();
+    const rows = await stored();
     expect(rows.map((r) => r.page_view_id)).toEqual([1, 2, 3, 4, 5, 7]);
     for (const r of rows) {
       expect(r).toMatchObject({
@@ -162,26 +158,29 @@ describe('classifyDay', () => {
 
   it('is idempotent per version: a re-run stores nothing new and changes nothing', async () => {
     await classifyDay(t.db, DAY, NOW);
-    const first = stored();
+    const first = await stored();
     const again = await classifyDay(t.db, DAY, new Date('2026-10-02T03:00:00.000Z'));
     expect(again.rowsWritten).toBe(0);
     expect(again.rowsSeen).toBe(6);
-    expect(stored()).toEqual(first);
+    expect(await stored()).toEqual(first);
   });
 
   it('writes the current version beside an older one, never over it', async () => {
-    t.raw
-      .prepare(
-        `INSERT INTO page_view_classifications
+    await t.run(
+      `INSERT INTO page_view_classifications
            (page_view_id, class, reason_codes, classifier_version, evaluated_at,
             evidence_from, evidence_to, view_day, created_at)
          VALUES (2, 'unresolved', '["no_corroboration"]', 'tc-old', ?, ?, ?, ?, ?)`,
-      )
-      .run('2026-09-01T00:00:00.000Z', 'a', 'b', DAY, '2026-09-01T00:00:00.000Z');
+      '2026-09-01T00:00:00.000Z',
+      'a',
+      'b',
+      DAY,
+      '2026-09-01T00:00:00.000Z',
+    );
 
     const result = await classifyDay(t.db, DAY, NOW);
     expect(result.rowsWritten).toBe(6);
-    const forTwo = stored().filter((r) => r.page_view_id === 2);
+    const forTwo = (await stored()).filter((r) => r.page_view_id === 2);
     expect(forTwo.map((r) => r.classifier_version).sort()).toEqual(
       ['tc-old', TRAFFIC_CLASSIFIER_VERSION].sort(),
     );
@@ -190,25 +189,29 @@ describe('classifyDay', () => {
 
   it('backfills a day that holds only older-version rows: exactly one new row per view (AECI-1444)', async () => {
     for (const id of [1, 2, 3, 4, 5, 7]) {
-      t.raw
-        .prepare(
-          `INSERT INTO page_view_classifications
+      await t.run(
+        `INSERT INTO page_view_classifications
              (page_view_id, class, reason_codes, classifier_version, evaluated_at,
               evidence_from, evidence_to, view_day, created_at)
            VALUES (?, 'unresolved', '["no_corroboration"]', 'tc-old', ?, 'a', 'b', ?, ?)`,
-        )
-        .run(id, '2026-10-02T00:45:00.000Z', DAY, '2026-10-02T00:45:00.000Z');
+        id,
+        '2026-10-02T00:45:00.000Z',
+        DAY,
+        '2026-10-02T00:45:00.000Z',
+      );
     }
     const backfilledAt = new Date('2026-10-27T09:00:00.000Z');
 
     const result = await classifyDay(t.db, DAY, backfilledAt);
 
     expect(result.rowsWritten).toBe(6);
-    const current = stored().filter((r) => r.classifier_version === TRAFFIC_CLASSIFIER_VERSION);
+    const current = (await stored()).filter(
+      (r) => r.classifier_version === TRAFFIC_CLASSIFIER_VERSION,
+    );
     expect(current.map((r) => r.page_view_id)).toEqual([1, 2, 3, 4, 5, 7]);
     // No marker column: a backfilled row is the one evaluated after view_day + 1.
     for (const r of current) expect(r.evaluated_at).toBe(backfilledAt.toISOString());
-    expect(stored().filter((r) => r.classifier_version === 'tc-old')).toHaveLength(6);
+    expect((await stored()).filter((r) => r.classifier_version === 'tc-old')).toHaveLength(6);
   });
 
   it('stores the classes the shadow runner counts for the same day (D19(h))', async () => {
@@ -219,11 +222,9 @@ describe('classifyDay', () => {
       labels: parseLabelsFile({}),
     });
     expect(result.countsByClass).toEqual(shadow.days[0]?.classCounts);
-    const byClass = t.raw
-      .prepare(
-        `SELECT class, count(*) AS n FROM page_view_classifications GROUP BY class ORDER BY class`,
-      )
-      .all() as { class: string; n: number }[];
+    const byClass = (await t.all(
+      `SELECT class, count(*) AS n FROM page_view_classifications GROUP BY class ORDER BY class`,
+    )) as { class: string; n: number }[];
     for (const { class: cls, n } of byClass) {
       expect(result.countsByClass[cls as keyof typeof result.countsByClass]).toBe(n);
     }
@@ -232,7 +233,7 @@ describe('classifyDay', () => {
   it('stores nothing for an empty day', async () => {
     const result = await classifyDay(t.db, '2026-09-01', NOW);
     expect(result).toMatchObject({ rowsSeen: 0, rowsWritten: 0 });
-    expect(stored()).toEqual([]);
+    expect(await stored()).toEqual([]);
   });
 });
 

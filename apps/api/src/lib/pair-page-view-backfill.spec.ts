@@ -54,8 +54,8 @@ type Projection = {
   last_created_at: string | null;
 };
 
-const project = () => t.raw.prepare(PROJECTION_SQL).get() as Projection;
-const runBackfill = () => t.raw.prepare(BACKFILL_SQL).run().changes;
+const project = async () => (await t.get(PROJECTION_SQL)) as Projection;
+const runBackfill = async () => (await t.run(BACKFILL_SQL)).changes;
 
 async function seed(
   concretePath: string | null,
@@ -81,7 +81,7 @@ describe('2026-10-pair-page-view-backfill', () => {
   it('attributes both orientations to the same canonical pair, lower id first', async () => {
     await seed('/products/zeta/integrations/alpha');
     await seed('/products/alpha/integrations/zeta');
-    expect(runBackfill()).toBe(2);
+    expect(await runBackfill()).toBe(2);
     expect(await pairOf('/products/zeta/integrations/alpha')).toEqual([ZETA, ALPHA]);
     expect(await pairOf('/products/alpha/integrations/zeta')).toEqual([ZETA, ALPHA]);
   });
@@ -97,7 +97,7 @@ describe('2026-10-pair-page-view-backfill', () => {
       '/products/zeta',
     ];
     for (const p of paths) await seed(p);
-    runBackfill();
+    await runBackfill();
     const idBySlug = new Map([
       ['zeta', ZETA],
       ['alpha', ALPHA],
@@ -114,13 +114,13 @@ describe('2026-10-pair-page-view-backfill', () => {
   it('stores NULL for a slug that no longer resolves, and the resolved side in A', async () => {
     await seed('/products/ghost/integrations/alpha');
     await seed('/products/ghost/integrations/phantom');
-    expect(project()).toMatchObject({
+    expect(await project()).toMatchObject({
       candidates: 2,
       resolved_both: 0,
       resolved_one: 1,
       unresolved: 1,
     });
-    expect(runBackfill()).toBe(1);
+    expect(await runBackfill()).toBe(1);
     expect(await pairOf('/products/ghost/integrations/alpha')).toEqual([ALPHA, null]);
     expect(await pairOf('/products/ghost/integrations/phantom')).toEqual([null, null]);
   });
@@ -128,7 +128,7 @@ describe('2026-10-pair-page-view-backfill', () => {
   it('is idempotent: a re-run changes nothing and the projection drains to zero', async () => {
     await seed('/products/zeta/integrations/alpha', { createdAt: '2026-08-20T00:00:00.000Z' });
     await seed('/products/ghost/integrations/alpha', { createdAt: '2026-09-30T00:00:00.000Z' });
-    const before = project();
+    const before = await project();
     expect(before).toEqual({
       candidates: 2,
       resolved_both: 1,
@@ -138,16 +138,16 @@ describe('2026-10-pair-page-view-backfill', () => {
       last_created_at: '2026-09-30T00:00:00.000Z',
     });
     // The projection's resolved count is exactly what the write changes.
-    expect(runBackfill()).toBe(before.resolved_both + before.resolved_one);
+    expect(await runBackfill()).toBe(before.resolved_both + before.resolved_one);
     const after = (await t.db.select().from(pageViews)).map((r) => [
       r.pairProductAId,
       r.pairProductBId,
     ]);
-    expect(runBackfill()).toBe(0);
+    expect(await runBackfill()).toBe(0);
     expect(
       (await t.db.select().from(pageViews)).map((r) => [r.pairProductAId, r.pairProductBId]),
     ).toEqual(after);
-    expect(project().candidates).toBe(0);
+    expect((await project()).candidates).toBe(0);
   });
 
   it('never overwrites a row ingest already attributed, and leaves non-pair rows alone', async () => {
@@ -161,14 +161,14 @@ describe('2026-10-pair-page-view-backfill', () => {
       { path: PAIR_ROUTE, concretePath: null, createdAt: AT },
     ]);
     const before = await t.db.select().from(pageViews);
-    expect(runBackfill()).toBe(0);
+    expect(await runBackfill()).toBe(0);
     expect(await t.db.select().from(pageViews)).toEqual(before);
   });
 
   it('matches the path case-sensitively, like the ingest regex', async () => {
     // LIKE would match this; GLOB and the regex do not.
     await seed('/PRODUCTS/zeta/integrations/alpha');
-    expect(runBackfill()).toBe(0);
+    expect(await runBackfill()).toBe(0);
     expect(await pairOf('/PRODUCTS/zeta/integrations/alpha')).toEqual([null, null]);
   });
 });

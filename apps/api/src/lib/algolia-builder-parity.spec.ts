@@ -83,11 +83,11 @@ afterEach(() => t.dispose());
  * `.first()` for the `retired_at` column probe the vendor and integration builders
  * run before their count (AECI-1010).
  */
-function asD1(raw: TestDb['raw']): D1Database {
+function asD1(db: TestDb): D1Database {
   return {
     prepare: (sql: string) => ({
-      all: async () => ({ results: raw.prepare(sql).all(), success: true, meta: {} }),
-      first: async () => raw.prepare(sql).get() ?? null,
+      all: async () => ({ results: await db.all(sql), success: true, meta: {} }),
+      first: async () => (await db.get(sql)) ?? null,
     }),
   } as unknown as D1Database;
 }
@@ -269,7 +269,7 @@ async function seed() {
 describe('Algolia builder parity: datatool full reindex vs Worker transform (AECI-1038)', () => {
   it('builds every vendor record identically on both paths', async () => {
     await seed();
-    const reindexed = await buildVendorRecords(asD1(t.raw));
+    const reindexed = await buildVendorRecords(asD1(t));
     expect(reindexed.map((r) => r.objectID).sort()).toEqual([u(1), u(2)]);
 
     for (const record of reindexed) {
@@ -281,7 +281,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
 
   it('never carries the plan mirror on the reindex path (AECI-1266)', async () => {
     await seed();
-    const reindexed = await buildVendorRecords(asD1(t.raw));
+    const reindexed = await buildVendorRecords(asD1(t));
     const byId = new Map(reindexed.map((r) => [r.objectID, r]));
     // Asserted directly as well as through parity: both builders could regress
     // together, and a public index must not say which vendors pay.
@@ -295,7 +295,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
   // product 11, which both live edges touch, so both builders count 2 for it.
   it('counts a vendor reach, not what it built, on both paths', async () => {
     await seed();
-    const reindexed = await buildVendorRecords(asD1(t.raw));
+    const reindexed = await buildVendorRecords(asD1(t));
     const record = reindexed.find((r) => r.objectID === u(2))!;
     expect(record.integration_count).toBe(2);
     expect((await transformVendor(u(2))).integration_count).toBe(2);
@@ -307,10 +307,10 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
       .update(vendors)
       .set({ claimEndedAt: '2026-11-01T00:00:00.000Z' })
       .where(eq(vendors.id, u(1)));
-    for (const record of await buildVendorRecords(asD1(t.raw))) {
+    for (const record of await buildVendorRecords(asD1(t))) {
       expect(record).toStrictEqual(await transformVendor(record.objectID as string));
     }
-    const reindexed = await buildProductRecords(asD1(t.raw));
+    const reindexed = await buildProductRecords(asD1(t));
     for (const record of reindexed) {
       expect(record).toStrictEqual(await transformProduct(record.objectID as string));
     }
@@ -321,14 +321,14 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
       .update(vendors)
       .set({ claimEndedAt: null })
       .where(eq(vendors.id, u(1)));
-    const claimed = (await buildProductRecords(asD1(t.raw))).find((r) => r.objectID === u(11))!;
+    const claimed = (await buildProductRecords(asD1(t))).find((r) => r.objectID === u(11))!;
     expect(claimed.logo_url).toBe('https://cdn.example/procore-product.png');
     expect(hidden.listing_tier).toBe(claimed.listing_tier);
   });
 
   it('nulls a hidden value on both paths and keeps its tier (AECI-1238)', async () => {
     await seed();
-    const before = (await buildVendorRecords(asD1(t.raw))).find((r) => r.objectID === u(1))!;
+    const before = (await buildVendorRecords(asD1(t))).find((r) => r.objectID === u(1))!;
     const hide = (id: number, entityType: string, entityId: string, field: string) => ({
       id: u(id),
       entityType,
@@ -352,7 +352,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
       clearedAt: '2026-11-04T00:00:00.000Z',
       clearKind: 'restored',
     });
-    const vendorRecords = await buildVendorRecords(asD1(t.raw));
+    const vendorRecords = await buildVendorRecords(asD1(t));
     for (const record of vendorRecords) {
       const row = (await t.db.query.vendors.findFirst({
         ...algoliaVendorConfig,
@@ -364,7 +364,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
     const masked = vendorRecords.find((r) => r.objectID === u(1))!;
     expect(masked).toMatchObject({ description: null, headquarters: null });
     expect(masked.listing_tier).toBe(before.listing_tier);
-    const products = await buildProductRecords(asD1(t.raw));
+    const products = await buildProductRecords(asD1(t));
     expect(products.find((r) => r.objectID === u(11))!.description).toBeNull();
     const unmasked = products.find((r) => r.objectID === u(12))!;
     expect(unmasked).toStrictEqual(await transformProduct(u(12)));
@@ -428,7 +428,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
       ),
     );
 
-    const reindexed = await buildVendorRecords(asD1(t.raw));
+    const reindexed = await buildVendorRecords(asD1(t));
     for (const record of reindexed) {
       const id = record.objectID as string;
       const row = (await t.db.query.vendors.findFirst({
@@ -466,7 +466,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
         .update(connectorEvidencedPairs)
         .set({ direction })
         .where(eq(connectorEvidencedPairs.id, u(62)));
-      const reindexed = await buildIntegrationRecords(asD1(t.raw));
+      const reindexed = await buildIntegrationRecords(asD1(t));
       expect(reindexed.map((r) => r.objectID).sort()).toEqual([u(61), u(62)]);
 
       for (const record of reindexed) {
@@ -483,7 +483,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
 
   it('builds every product record identically on both paths', async () => {
     await seed();
-    const reindexed = await buildProductRecords(asD1(t.raw));
+    const reindexed = await buildProductRecords(asD1(t));
     expect(reindexed.map((r) => r.objectID).sort()).toEqual([u(11), u(12), u(13)]);
 
     for (const record of reindexed) {
@@ -501,7 +501,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
       .update(products)
       .set({ productRole: 'hybrid' })
       .where(eq(products.id, u(12)));
-    const reindexed = await buildProductRecords(asD1(t.raw));
+    const reindexed = await buildProductRecords(asD1(t));
     const expected = { [u(11)]: 'application', [u(12)]: 'hybrid', [u(13)]: 'connector' };
     for (const record of reindexed) {
       const id = record.objectID as string;
@@ -524,7 +524,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
       .update(products)
       .set({ productRole: 'hybrid', connectorKind: 'integration_platform' })
       .where(eq(products.id, u(11)));
-    const reindexed = await buildProductRecords(asD1(t.raw));
+    const reindexed = await buildProductRecords(asD1(t));
     const expected = {
       [u(11)]: 'integration_platform',
       [u(12)]: null,
@@ -601,7 +601,7 @@ describe('Algolia builder parity: datatool full reindex vs Worker transform (AEC
         direction: 'both',
       },
     ]);
-    const reindexed = await buildProductRecords(asD1(t.raw));
+    const reindexed = await buildProductRecords(asD1(t));
     const byId = new Map(reindexed.map((r) => [r.objectID as string, r]));
     // Case-folded A to Z: "acumatica" sorts first despite its lowercase initial.
     expect(byId.get(u(13))?.connected_product_names).toEqual(['acumatica', 'AutoCAD', 'Procore']);

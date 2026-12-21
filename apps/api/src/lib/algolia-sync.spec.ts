@@ -509,9 +509,9 @@ describe('indexEntity — integrations', () => {
     // plants the exact data-integrity violation the transform's fail-loud branch
     // exists to catch, and drives it through the real query path.
     await seedIntegration('bad', 'src', 'tgt', { mechanismKind: 'webhook' });
-    t.raw.pragma('ignore_check_constraints = ON');
-    t.raw.prepare(`UPDATE integrations SET mechanism_kind = 'telepathy' WHERE id = ?`).run('bad');
-    t.raw.pragma('ignore_check_constraints = OFF');
+    await t.exec('PRAGMA ignore_check_constraints = ON');
+    await t.run(`UPDATE integrations SET mechanism_kind = 'telepathy' WHERE id = ?`, 'bad');
+    await t.exec('PRAGMA ignore_check_constraints = OFF');
     const { fetchImpl, calls } = makeFetch();
 
     const result = await indexEntity(t.db, fetchImpl, CREDS, ENV, 'integrations', ALL);

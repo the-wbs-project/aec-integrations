@@ -350,10 +350,8 @@ describe('in the summary', () => {
   it('returns the rest of the report, with a note, when the suggestions read throws', async () => {
     const w = makeViewWriter(t);
     await w.views(SUGGEST_MIN_PRODUCT_VIEWS, IN, { productId: P1 });
-    const prepare = t.raw.prepare.bind(t.raw);
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((source: string) => {
+    const stop = t.onStatement((source) => {
       if (source.includes('"usefulness"')) throw new Error('boom');
-      return prepare(source);
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -369,7 +367,7 @@ describe('in the summary', () => {
         section: 'suggestions',
       });
     } finally {
-      spy.mockRestore();
+      stop();
       warn.mockRestore();
     }
   });

@@ -56,8 +56,8 @@ const row = (over: Partial<typeof auditLog.$inferInsert>) =>
   });
 const portal = (extra: object = {}) => ({ source: 'vendor-portal', vendorId: u(90), ...extra });
 
-const runAll = () => {
-  for (const entry of plan) t.raw.prepare(updateSql(entry)).run();
+const runAll = async () => {
+  for (const entry of plan) await t.run(updateSql(entry));
 };
 const product = async (id = u(1)) =>
   (await t.db.select().from(products).where(eq(products.id, id)))[0]!;
@@ -87,7 +87,7 @@ describe('product stamps', () => {
       afterState: { trade_slugs: ['electrical'] },
       metadata: portal({ fields: ['trade_slugs'] }),
     });
-    runAll();
+    await runAll();
     expect(await product()).toMatchObject({
       descriptionEditedAt: MID,
       managedEditedAt: NEW,
@@ -120,7 +120,7 @@ describe('product stamps', () => {
       afterState: { maintained_by: 'vendor' },
       metadata: portal({ reason: 'looks-right' }),
     });
-    runAll();
+    await runAll();
     expect((await product()).descriptionEditedAt).toBeNull();
   });
 
@@ -136,7 +136,7 @@ describe('product stamps', () => {
       afterState: { maintained_by: 'aeci' },
       metadata: { source: 'admin', cause: 'records-returned-to-aeci' },
     });
-    runAll();
+    await runAll();
     expect((await product()).usefulnessEditedAt).toBeNull();
   });
 
@@ -152,7 +152,7 @@ describe('product stamps', () => {
       afterState: { category_slugs: ['bim'] },
       metadata: portal(),
     });
-    runAll();
+    await runAll();
     expect((await product()).profileEditedAt).not.toBeNull();
     expect((await product()).profileEditedAt).not.toBe(OLD);
   });
@@ -173,7 +173,7 @@ describe('product stamps', () => {
       afterState: { maintained_by: 'aeci' },
       metadata: { source: 'admin', cause: 'records-returned-to-aeci' },
     });
-    runAll();
+    await runAll();
     expect(await product()).toMatchObject({
       descriptionEditedAt: null,
       usefulnessEditedAt: OLD,
@@ -190,7 +190,7 @@ describe('product stamps', () => {
       afterState: { description: 'b' },
       metadata: portal(),
     });
-    runAll();
+    await runAll();
     expect((await product()).descriptionEditedAt).toBe(NEW);
   });
 });
@@ -217,7 +217,7 @@ describe('row stamps', () => {
     await t.db.insert(integrations).values(owned);
     await rowAudit({ metadata: portal({ reason: 'owner-edit', fields: ['name'] }) });
     await rowAudit({ createdAt: NEW, metadata: portal({ reason: 'contest-accepted' }) });
-    runAll();
+    await runAll();
     expect(await stamp()).toBe(NEW);
   });
 
@@ -235,14 +235,14 @@ describe('row stamps', () => {
       afterState: { url: null },
       metadata: portal({ connectorPowered: true }),
     });
-    runAll();
+    await runAll();
     expect(await stamp()).toBeNull();
   });
 
   it('ignores an AECi accept, and any write on an unheld row', async () => {
     await t.db.insert(integrations).values(owned);
     await rowAudit({ metadata: { source: 'admin-moderation', reason: 'contest-accepted' } });
-    runAll();
+    await runAll();
     expect(await stamp()).toBeNull();
 
     await t.db
@@ -250,7 +250,7 @@ describe('row stamps', () => {
       .set({ claimedAt: null })
       .where(eq(integrations.id, u(10)));
     await rowAudit({ metadata: portal({ reason: 'owner-edit', fields: ['name'] }) });
-    runAll();
+    await runAll();
     expect(await stamp()).toBeNull();
   });
 
@@ -261,7 +261,7 @@ describe('row stamps', () => {
       metadata: portal({ reason: 'owner-edit', fields: ['name'] }),
     });
     await rowAudit({ metadata: { source: 'admin-moderation', reason: 'owner-approved' } });
-    runAll();
+    await runAll();
     expect(await stamp()).toBeNull();
   });
 
@@ -281,7 +281,7 @@ describe('row stamps', () => {
       entityId: u(11),
       metadata: portal({ reason: 'owner-edit', fields: ['name'] }),
     });
-    runAll();
+    await runAll();
     const [pair] = await t.db.select().from(connectorEvidencedPairs);
     expect(pair!.vendorEditedAt).toBe(MID);
   });
@@ -301,7 +301,7 @@ describe('the mirrors', () => {
   it('sets both from the latest ended license when nothing is live', async () => {
     await license(20, { assignedProductId: u(1), endedAt: MID, endReason: 'lapsed' });
     await license(21, { assignedProductId: u(1), endedAt: NEW, endReason: 'lapsed' });
-    runAll();
+    await runAll();
     expect((await product()).managedEndedAt).toBe(NEW);
     expect((await vendor()).planEndedAt).toBe(NEW);
   });
@@ -309,7 +309,7 @@ describe('the mirrors', () => {
   it('leaves both empty while a license is live, and on a never-licensed record', async () => {
     await license(20, { assignedProductId: u(1), endedAt: MID, endReason: 'lapsed' });
     await license(21, { assignedProductId: u(1) });
-    runAll();
+    await runAll();
     expect((await product()).managedEndedAt).toBeNull();
     expect((await product(u(2))).managedEndedAt).toBeNull();
     expect((await vendor()).planEndedAt).toBeNull();
@@ -326,7 +326,7 @@ describe('the mirrors', () => {
       afterState: { assigned_product_id: null },
       metadata: { source: 'admin-license' },
     });
-    runAll();
+    await runAll();
     expect((await product()).managedEndedAt).toBe(MID);
     expect((await vendor()).planEndedAt).toBeNull();
   });
@@ -340,7 +340,7 @@ describe('the dry run', () => {
       metadata: portal(),
     });
     const entry = plan.find((e) => e.column === 'description_edited_at')!;
-    const result = t.raw.prepare(projectionSql(entry)).get() as {
+    const result = (await t.get(projectionSql(entry))) as {
       would_write: number;
       latest: string;
     };

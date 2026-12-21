@@ -49,10 +49,10 @@ beforeEach(async () => {
 afterEach(() => t.dispose());
 
 /** Run the chunked statement the way run.sh does: until a run changes nothing. */
-function runBackfill(): number {
+async function runBackfill(): Promise<number> {
   let total = 0;
   for (let i = 0; i < 100; i++) {
-    const changed = t.raw.prepare(BACKFILL_SQL).run().changes;
+    const changed = (await t.run(BACKFILL_SQL)).changes;
     if (changed === 0) return total;
     total += changed;
   }
@@ -86,14 +86,14 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
   it('stops run.sh on the same predicate the write uses', async () => {
     expect(candidateWhere(BACKFILL_SQL)).not.toBe('');
     expect(candidateWhere(REMAINING_SQL)).toBe(candidateWhere(BACKFILL_SQL));
-    const more = () => (t.raw.prepare(REMAINING_SQL).get() as { more: number }).more;
+    const more = async () => ((await t.get(REMAINING_SQL)) as { more: number }).more;
     await seed([
       { isBot: true, botName: 'Applebot' },
       { isBot: true, botName: 'OpenAI' },
     ]);
-    expect(more()).toBe(1);
-    runBackfill();
-    expect(more()).toBe(0);
+    expect(await more()).toBe(1);
+    await runBackfill();
+    expect(await more()).toBe(0);
   });
 
   it('gives each old bot row the purpose ingest would, and leaves the rest alone', async () => {
@@ -114,7 +114,7 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
       { isBot: true, botName: 'Bingbot', botPurpose: 'other' },
     ]);
 
-    expect(runBackfill()).toBe(6);
+    expect(await runBackfill()).toBe(6);
 
     const rows = await t.db.select().from(pageViews);
     for (const r of rows) {
@@ -129,13 +129,13 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
     // Nothing else moved: is_bot and bot_name are as seeded.
     expect(rows.filter((r) => r.isBot === true)).toHaveLength(14);
     expect(rows.filter((r) => r.botName === null)).toHaveLength(3);
-    expect(runBackfill()).toBe(0);
+    expect(await runBackfill()).toBe(0);
   });
 
   it('writes in chunks of 20,000 and converges', async () => {
     expect(BACKFILL_SQL).toContain('LIMIT 20000');
     await seed(Array.from({ length: 30 }, () => ({ isBot: true, botName: 'Applebot' })));
-    expect(runBackfill()).toBe(30);
+    expect(await runBackfill()).toBe(30);
   });
 
   it('projects what it would write, by label', async () => {
@@ -145,7 +145,7 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
       { isBot: true, botName: 'OpenAI' },
       { isBot: false, botName: null },
     ]);
-    const before = t.raw.prepare(PROJECTION_SQL).all() as {
+    const before = (await t.all(PROJECTION_SQL)) as {
       bot_name: string;
       outcome: string;
       rows: number;
@@ -155,8 +155,8 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
       ['OpenAI', 'left NULL', 1],
     ]);
 
-    runBackfill();
-    const after = t.raw.prepare(PROJECTION_SQL).all() as { outcome: string }[];
+    await runBackfill();
+    const after = (await t.all(PROJECTION_SQL)) as { outcome: string }[];
     expect(after.map((r) => r.outcome)).toEqual(['left NULL']);
   });
 });

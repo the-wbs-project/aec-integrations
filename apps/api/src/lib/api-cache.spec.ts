@@ -232,13 +232,11 @@ describe('the cached routes depend on the URL only', () => {
     const t = await makeTestDb();
     try {
       for (const f of ['taxonomy.sql', 'trades.sql', 'catalog.sql']) {
-        t.raw.exec(readFileSync(join(process.cwd(), 'seed', f), 'utf8'));
+        await t.exec(readFileSync(join(process.cwd(), 'seed', f), 'utf8'));
       }
-      const pair = t.raw
-        .prepare(
-          `SELECT s.slug a, d.slug b FROM integrations i JOIN products s ON s.id = i.source_product_id JOIN products d ON d.id = i.target_product_id LIMIT 1`,
-        )
-        .get() as { a: string; b: string };
+      const pair = (await t.get(
+        `SELECT s.slug a, d.slug b FROM integrations i JOIN products s ON s.id = i.source_product_id JOIN products d ON d.id = i.target_product_id LIMIT 1`,
+      )) as { a: string; b: string };
       const app = buildAppWithHandler({
         method: 'get',
         path,

@@ -210,7 +210,7 @@ describe('against seed/connector-fixtures.sql (the fx-cat-agave fixture)', () =>
 
   async function fixtureDb(): Promise<TestDb> {
     const db = await makeTestDb();
-    db.raw.exec(readFileSync(join(process.cwd(), 'seed', 'connector-fixtures.sql'), 'utf8'));
+    await db.exec(readFileSync(join(process.cwd(), 'seed', 'connector-fixtures.sql'), 'utf8'));
     await db.db.insert(profiles).values({ id: ADMIN_ID, role: 'admin' });
     return db;
   }
@@ -254,7 +254,7 @@ describe('the sync page against seed/connector-fixtures.sql (AECI-1084)', () => 
 
   async function fixtureDb(): Promise<TestDb> {
     const db = await makeTestDb();
-    db.raw.exec(readFileSync(join(process.cwd(), 'seed', 'connector-fixtures.sql'), 'utf8'));
+    await db.exec(readFileSync(join(process.cwd(), 'seed', 'connector-fixtures.sql'), 'utf8'));
     return db;
   }
 

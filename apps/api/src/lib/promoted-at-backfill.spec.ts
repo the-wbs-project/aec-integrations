@@ -33,14 +33,12 @@ beforeEach(async () => {
 });
 afterEach(() => t.dispose());
 
-function runBackfill(): void {
-  t.raw
-    .prepare(
-      BACKFILL_SQL.split('\n')
-        .filter((l) => !l.startsWith('--'))
-        .join('\n'),
-    )
-    .run();
+async function runBackfill(): Promise<void> {
+  await t.run(
+    BACKFILL_SQL.split('\n')
+      .filter((l) => !l.startsWith('--'))
+      .join('\n'),
+  );
 }
 
 async function seedLegacyProducts(count: number): Promise<void> {
@@ -60,7 +58,7 @@ describe('backfill-products-promoted-at.sql', () => {
     await seedLegacyProducts(5);
     expect((await t.db.select().from(products)).every((p) => p.promotedAt === null)).toBe(true);
 
-    runBackfill();
+    await runBackfill();
 
     const rows = await t.db.select().from(products);
     expect(rows).toHaveLength(5);
@@ -69,7 +67,7 @@ describe('backfill-products-promoted-at.sql', () => {
 
   it('sets promoted_at to created_at exactly', async () => {
     await seedLegacyProducts(5);
-    runBackfill();
+    await runBackfill();
     for (const p of await t.db.select().from(products)) {
       expect(p.promotedAt).toBe(p.createdAt);
     }
@@ -77,7 +75,7 @@ describe('backfill-products-promoted-at.sql', () => {
 
   it('is idempotent, and a re-run cannot disturb a product promoted since', async () => {
     await seedLegacyProducts(2);
-    runBackfill();
+    await runBackfill();
 
     // A product promoted after the first backfill: `promoted_at` is its real
     // first-promote instant and is deliberately NOT its `created_at`, which is
@@ -91,7 +89,7 @@ describe('backfill-products-promoted-at.sql', () => {
       promotedAt: '2026-08-13T12:00:00.000Z',
     });
 
-    runBackfill();
+    await runBackfill();
 
     const later = await t.db.query.products.findFirst({ where: eq(products.id, u(99)) });
     expect(later?.promotedAt).toBe('2026-08-13T12:00:00.000Z');
@@ -100,7 +98,7 @@ describe('backfill-products-promoted-at.sql', () => {
     );
   });
 
-  it('is a no-op on an empty table', () => {
-    expect(() => runBackfill()).not.toThrow();
+  it('is a no-op on an empty table', async () => {
+    await expect(runBackfill()).resolves.not.toThrow();
   });
 });

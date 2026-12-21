@@ -51,7 +51,7 @@ async function view(createdAt: string, extra: Partial<typeof pageViews.$inferIns
   return row!.id;
 }
 
-function classify(
+async function classify(
   pageViewId: number,
   cls: string,
   version: string,
@@ -59,28 +59,26 @@ function classify(
   codes: string[] = ['no_corroboration'],
 ) {
   const day = (
-    t.raw
-      .prepare(`SELECT substr(created_at, 1, 10) AS d FROM page_views WHERE id = ?`)
-      .get(pageViewId) as { d: string }
+    (await t.get(
+      `SELECT substr(created_at, 1, 10) AS d FROM page_views WHERE id = ?`,
+      pageViewId,
+    )) as { d: string }
   ).d;
-  t.raw
-    .prepare(
-      `INSERT INTO page_view_classifications
+  await t.run(
+    `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      pageViewId,
-      cls,
-      JSON.stringify(codes),
-      version,
-      evaluatedAt,
-      `${day}T00:00:00.000Z`,
-      `${day}T00:00:00.000Z`,
-      day,
-      evaluatedAt,
-    );
+    pageViewId,
+    cls,
+    JSON.stringify(codes),
+    version,
+    evaluatedAt,
+    `${day}T00:00:00.000Z`,
+    `${day}T00:00:00.000Z`,
+    day,
+    evaluatedAt,
+  );
 }
 
 const D1 = '2026-10-01';
@@ -111,9 +109,9 @@ describe('readClassificationSummary', () => {
     const human = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'a' });
     const op = await view(`${D1}T11:00:00.000Z`, { isOperator: true, userAgentHash: 'op' });
     const bot = await view(`${D1}T12:00:00.000Z`, { userAgentHash: 'b' });
-    classify(human, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(op, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(bot, 'identified_automation', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(human, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(op, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(bot, 'identified_automation', 'v1', '2026-10-02T00:45:00.000Z');
 
     const read = await readClassificationSummary(t.db, { fromDay: D1, toDay: D1 }, 0);
     expect(read.summary.classifier_version).toBe('v1');
@@ -127,10 +125,10 @@ describe('readClassificationSummary', () => {
     const a = await view(`${D1}T10:00:00.000Z`);
     const b = await view(`${D1}T11:00:00.000Z`);
     // "z-old" sorts after "a-new" but was evaluated first.
-    classify(a, 'unresolved', 'z-old', '2026-10-02T00:45:00.000Z');
-    classify(b, 'unresolved', 'z-old', '2026-10-02T00:45:00.000Z');
-    classify(a, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
-    classify(b, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
+    await classify(a, 'unresolved', 'z-old', '2026-10-02T00:45:00.000Z');
+    await classify(b, 'unresolved', 'z-old', '2026-10-02T00:45:00.000Z');
+    await classify(a, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
+    await classify(b, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
 
     const read = await readClassificationSummary(t.db, { fromDay: D1, toDay: D1 }, 0);
     expect(read.summary.classifier_version).toBe('a-new');
@@ -143,8 +141,8 @@ describe('readClassificationSummary', () => {
   it('flags a seam when the window spans a version change, never blending the days', async () => {
     const a = await view(`${D1}T10:00:00.000Z`);
     const b = await view(`${D2}T10:00:00.000Z`);
-    classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(b, 'browser_with_human_evidence', 'v2', '2026-10-03T00:45:00.000Z');
+    await classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(b, 'browser_with_human_evidence', 'v2', '2026-10-03T00:45:00.000Z');
 
     const read = await readClassificationSummary(t.db, { fromDay: D1, toDay: D2 }, 0);
     expect(read.summary.classifier_version).toBe('v2');
@@ -164,13 +162,13 @@ describe('readClassificationSummary', () => {
       await view(`${D1}T11:00:00.000Z`, { userAgentHash: 'b' }),
       await view(`${D1}T12:00:00.000Z`, { userAgentHash: 'c' }),
     ];
-    classify(ids[0]!, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(ids[1]!, 'identified_automation', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(ids[0]!, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(ids[1]!, 'identified_automation', 'v1', '2026-10-02T00:45:00.000Z');
 
     const half = await readClassificationSummary(t.db, { fromDay: D1, toDay: D1 }, 0);
     expect(half).toMatchObject({ unresolved: 1, classified: 2, unresolvedShareExceeded: false });
 
-    classify(ids[2]!, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(ids[2]!, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
     const over = await readClassificationSummary(t.db, { fromDay: D1, toDay: D1 }, 0);
     expect(over).toMatchObject({ unresolved: 2, classified: 3, unresolvedShareExceeded: true });
   });
@@ -182,7 +180,7 @@ describe('readClassificationSeries (AECI-1346)', () => {
   it('omits an unclassified day rather than returning zeros for it', async () => {
     const a = await view(`${D1}T10:00:00.000Z`);
     await view(`${D2}T10:00:00.000Z`); // a real row, never classified
-    classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
 
     const read = await readClassificationSeries(t.db, { fromDay: D1, toDay: D2 });
     expect([...read.perDay.keys()]).toEqual([D1]);
@@ -201,8 +199,8 @@ describe('readClassificationSeries (AECI-1346)', () => {
 
   it('counts each day on its own latest version', async () => {
     const a = await view(`${D1}T10:00:00.000Z`);
-    classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(a, 'identified_automation', 'v2', '2026-10-04T00:45:00.000Z');
+    await classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(a, 'identified_automation', 'v2', '2026-10-04T00:45:00.000Z');
 
     const read = await readClassificationSeries(t.db, { fromDay: D1, toDay: D1 });
     expect(read.perDay.get(D1)?.version).toBe('v2');
@@ -214,9 +212,9 @@ describe('readClassificationSeries (AECI-1346)', () => {
     const a = await view(`${D1}T10:00:00.000Z`);
     const b = await view(`${D2}T10:00:00.000Z`);
     const c = await view(`${D3}T10:00:00.000Z`);
-    classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(b, 'unresolved', 'v2', '2026-10-03T00:45:00.000Z');
-    classify(c, 'unresolved', 'v2', '2026-10-04T00:45:00.000Z');
+    await classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(b, 'unresolved', 'v2', '2026-10-03T00:45:00.000Z');
+    await classify(c, 'unresolved', 'v2', '2026-10-04T00:45:00.000Z');
 
     const series = await readClassificationSeries(t.db, { fromDay: D1, toDay: D3 });
     const summary = await readClassificationSummary(t.db, { fromDay: D1, toDay: D3 }, 0);
@@ -228,9 +226,9 @@ describe('readClassificationSeries (AECI-1346)', () => {
     const human = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'a' });
     const op = await view(`${D1}T11:00:00.000Z`, { isOperator: true, userAgentHash: 'op' });
     const future = await view(`${D1}T12:00:00.000Z`, { userAgentHash: 'f' });
-    classify(human, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(op, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
-    classify(future, 'a_class_from_the_future', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(human, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(op, 'browser_with_human_evidence', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(future, 'a_class_from_the_future', 'v1', '2026-10-02T00:45:00.000Z');
 
     const read = await readClassificationSeries(t.db, { fromDay: D1, toDay: D1 });
     expect(read.perDay.get(D1)?.views).toEqual({
@@ -306,9 +304,10 @@ describe('readClassificationSeries cost split (AECI-1463)', () => {
             ...shape,
           });
           const cls = classes[n++ % classes.length]!;
-          classify(id, cls, 'v1', '2026-10-05T00:45:00.000Z');
+          await classify(id, cls, 'v1', '2026-10-05T00:45:00.000Z');
           // A newer version re-judges the last two days only.
-          if (d >= 2) classify(id, classes[n % classes.length]!, 'v2', '2026-10-06T00:45:00.000Z');
+          if (d >= 2)
+            await classify(id, classes[n % classes.length]!, 'v2', '2026-10-06T00:45:00.000Z');
         }
       }
     }
@@ -325,7 +324,7 @@ describe('readClassificationSeries cost split (AECI-1463)', () => {
     // window, so the view is a visitor's and is counted.
     await view('2026-08-01T10:00:00.000Z', { userAgentHash: 'op', cfAsn: 9, isOperator: true });
     const near = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'op', cfAsn: 9 });
-    classify(near, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
+    await classify(near, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z');
 
     const read = await readClassificationSeries(t.db, { fromDay: D1, toDay: D1 });
     expect(read.perDay.get(D1)?.views.unresolved).toBe(1);
@@ -353,17 +352,17 @@ describe('readRowClassifications', () => {
   it('returns the latest classification per row and nothing for an unclassified row', async () => {
     const a = await view(`${D1}T10:00:00.000Z`);
     const b = await view(`${D1}T11:00:00.000Z`);
-    classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z', ['no_corroboration']);
-    classify(a, 'suspected_automation', 'v2', '2026-10-09T00:45:00.000Z', [
+    await classify(a, 'unresolved', 'v1', '2026-10-02T00:45:00.000Z', ['no_corroboration']);
+    await classify(a, 'suspected_automation', 'v2', '2026-10-09T00:45:00.000Z', [
       'asn_datacenter',
       'verdict_non_browser',
       'evidence_no_tls',
     ]);
-    t.raw
-      .prepare(
-        `UPDATE page_view_classifications SET evidence_from = ?, evidence_to = ? WHERE classifier_version = 'v2'`,
-      )
-      .run('2026-09-17T00:00:00.000Z', '2026-10-02T00:30:00.000Z');
+    await t.run(
+      `UPDATE page_view_classifications SET evidence_from = ?, evidence_to = ? WHERE classifier_version = 'v2'`,
+      '2026-09-17T00:00:00.000Z',
+      '2026-10-02T00:30:00.000Z',
+    );
 
     const map = await readRowClassifications(t.db, [a, b]);
     expect(map.has(b)).toBe(false);
@@ -391,9 +390,9 @@ describe('readWindowVersionSeam (AECI-1461)', () => {
   it('is null for one version and names the change across two', async () => {
     const a = await view('2026-08-10T01:00:00.000Z');
     const b = await view('2026-08-11T01:00:00.000Z');
-    classify(a, 'unresolved', 'v1', '2026-08-11T05:00:00.000Z');
+    await classify(a, 'unresolved', 'v1', '2026-08-11T05:00:00.000Z');
     expect(await readWindowVersionSeam(t.db, '2026-08-10', '2026-08-11')).toBeNull();
-    classify(b, 'unresolved', 'v2', '2026-08-12T05:00:00.000Z');
+    await classify(b, 'unresolved', 'v2', '2026-08-12T05:00:00.000Z');
     expect(await readWindowVersionSeam(t.db, '2026-08-10', '2026-08-11')).toEqual({
       from_version: 'v1',
       to_version: 'v2',
@@ -440,10 +439,10 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
       userAgentHash: 'hash-a',
       cfAsn: 7713,
     });
-    classify(a, 'unresolved', 'v1', AT, ['single_signal_network', 'asn_datacenter']);
-    classify(b, 'unresolved', 'v1', AT, ['single_signal_network', 'asn_datacenter']);
-    classify(c, 'unresolved', 'v1', AT, ['evidence_no_tls', 'asn_datacenter']);
-    classify(otherNetwork, 'unresolved', 'v1', AT);
+    await classify(a, 'unresolved', 'v1', AT, ['single_signal_network', 'asn_datacenter']);
+    await classify(b, 'unresolved', 'v1', AT, ['single_signal_network', 'asn_datacenter']);
+    await classify(c, 'unresolved', 'v1', AT, ['evidence_no_tls', 'asn_datacenter']);
+    await classify(otherNetwork, 'unresolved', 'v1', AT);
 
     const clients = await readTopUnresolvedClients(t.db, D1);
     expect(clients).toHaveLength(2);
@@ -462,10 +461,10 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
   it('reads the latest version only, chosen by evaluation time', async () => {
     const a = await view(`${D1}T10:00:00.000Z`);
     const b = await view(`${D1}T11:00:00.000Z`);
-    classify(a, 'unresolved', 'z-old', AT);
-    classify(b, 'unresolved', 'z-old', AT);
-    classify(a, 'unresolved', 'a-new', '2026-10-05T00:45:00.000Z');
-    classify(b, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
+    await classify(a, 'unresolved', 'z-old', AT);
+    await classify(b, 'unresolved', 'z-old', AT);
+    await classify(a, 'unresolved', 'a-new', '2026-10-05T00:45:00.000Z');
+    await classify(b, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
 
     const clients = await readTopUnresolvedClients(t.db, D1);
     expect(clients.map((c) => c.views)).toEqual([1]);
@@ -478,7 +477,7 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
       userAgentHash: '7484a43e',
       cfAsn: 14618,
     });
-    classify(id, 'unresolved', 'v1', AT, ['asn_datacenter', 'single_signal_network']);
+    await classify(id, 'unresolved', 'v1', AT, ['asn_datacenter', 'single_signal_network']);
 
     const clients = await readTopUnresolvedClients(t.db, D1);
     expect(clients.map((c) => c.userAgentHash)).toEqual(['7484a43e']);
@@ -489,10 +488,10 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
     const suspected = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'b' });
     const human = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'c' });
     const otherDay = await view(`${D2}T10:00:00.000Z`, { userAgentHash: 'd' });
-    classify(identified, 'identified_automation', 'v1', AT);
-    classify(suspected, 'suspected_automation', 'v1', AT);
-    classify(human, 'browser_with_human_evidence', 'v1', AT);
-    classify(otherDay, 'unresolved', 'v1', AT);
+    await classify(identified, 'identified_automation', 'v1', AT);
+    await classify(suspected, 'suspected_automation', 'v1', AT);
+    await classify(human, 'browser_with_human_evidence', 'v1', AT);
+    await classify(otherDay, 'unresolved', 'v1', AT);
 
     expect(await readTopUnresolvedClients(t.db, D1)).toEqual([]);
   });
@@ -506,7 +505,8 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
     // No flag of its own: the same pair as the operator's session makes it internal.
     const leak = await view(`${D1}T11:00:00.000Z`, { userAgentHash: 'op' });
     const external = await view(`${D1}T12:00:00.000Z`, { userAgentHash: 'external' });
-    for (const id of [adminPath, session, leak, external]) classify(id, 'unresolved', 'v1', AT);
+    for (const id of [adminPath, session, leak, external])
+      await classify(id, 'unresolved', 'v1', AT);
 
     const clients = await readTopUnresolvedClients(t.db, D1);
     expect(clients.map((c) => c.userAgentHash)).toEqual(['external']);
@@ -517,7 +517,7 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
     const privacyA = await view(`${D1}T10:00:00.000Z`, privacy);
     const privacyB = await view(`${D1}T11:00:00.000Z`, privacy);
     const noNetwork = await view(`${D1}T12:00:00.000Z`, { userAgentHash: 'h', cfAsn: null });
-    for (const id of [privacyA, privacyB, noNetwork]) classify(id, 'unresolved', 'v1', AT);
+    for (const id of [privacyA, privacyB, noNetwork]) await classify(id, 'unresolved', 'v1', AT);
 
     const clients = await readTopUnresolvedClients(t.db, D1);
     expect(clients).toHaveLength(1);
@@ -539,7 +539,7 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
       privacySignal: true,
     });
     for (const id of [a, b, otherNetwork, noNetwork, legacy, privacy]) {
-      classify(id, 'unresolved', 'v1', AT);
+      await classify(id, 'unresolved', 'v1', AT);
     }
 
     const clients = await readTopUnresolvedClients(t.db, D1);
@@ -552,11 +552,11 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
   it('caps the list and breaks a tie on the hash, largest client first', async () => {
     const big = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'zz-big' });
     const big2 = await view(`${D1}T10:01:00.000Z`, { userAgentHash: 'zz-big' });
-    classify(big, 'unresolved', 'v1', AT);
-    classify(big2, 'unresolved', 'v1', AT);
+    await classify(big, 'unresolved', 'v1', AT);
+    await classify(big2, 'unresolved', 'v1', AT);
     for (let i = 0; i < TOP_UNRESOLVED_CLIENTS_LIMIT; i++) {
       const id = await view(`${D1}T11:00:00.000Z`, { userAgentHash: `h${i}` });
-      classify(id, 'unresolved', 'v1', AT);
+      await classify(id, 'unresolved', 'v1', AT);
     }
 
     const clients = await readTopUnresolvedClients(t.db, D1);
@@ -566,8 +566,8 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
 
   it('yields no codes rather than throwing on an unreadable stored value', async () => {
     const id = await view(`${D1}T10:00:00.000Z`);
-    classify(id, 'unresolved', 'v1', AT);
-    t.raw.prepare(`UPDATE page_view_classifications SET reason_codes = 'not json'`).run();
+    await classify(id, 'unresolved', 'v1', AT);
+    await t.run(`UPDATE page_view_classifications SET reason_codes = 'not json'`);
 
     const clients = await readTopUnresolvedClients(t.db, D1);
     expect(clients[0]?.reasonCodes).toEqual([]);
@@ -595,7 +595,7 @@ describe('readTopUnresolvedIdentities (AECI-1644)', () => {
       // No network: adds a view, adds no network.
       await view(`${D1}T10:04:00.000Z`, { userAgentHash: 'spread', cfAsn: null }),
     ];
-    for (const id of ids) classify(id, 'unresolved', 'v1', AT);
+    for (const id of ids) await classify(id, 'unresolved', 'v1', AT);
 
     expect(await readTopUnresolvedIdentities(t.db, D1)).toEqual([
       { userAgentHash: 'spread', views: 5, networks: 3 },
@@ -604,7 +604,7 @@ describe('readTopUnresolvedIdentities (AECI-1644)', () => {
 
   it('counts no network for an identity seen only with a NULL ASN', async () => {
     const id = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'h', cfAsn: null });
-    classify(id, 'unresolved', 'v1', AT);
+    await classify(id, 'unresolved', 'v1', AT);
     expect(await readTopUnresolvedIdentities(t.db, D1)).toEqual([
       { userAgentHash: 'h', views: 1, networks: 0 },
     ]);
@@ -618,7 +618,7 @@ describe('readTopUnresolvedIdentities (AECI-1644)', () => {
     const privacyB = await view(`${D1}T10:03:00.000Z`, privacy);
     const real = await view(`${D1}T10:04:00.000Z`, { userAgentHash: 'real' });
     for (const id of [blankA, blankB, privacyA, privacyB, real]) {
-      classify(id, 'unresolved', 'v1', AT);
+      await classify(id, 'unresolved', 'v1', AT);
     }
 
     expect(await readTopUnresolvedIdentities(t.db, D1)).toEqual([
@@ -638,10 +638,10 @@ describe('readTopUnresolvedIdentities (AECI-1644)', () => {
     const otherDay = await view(`${D2}T10:00:00.000Z`, { userAgentHash: 'later' });
     const external = await view(`${D1}T12:00:00.000Z`, { userAgentHash: 'external' });
     for (const id of [session, leak, adminPath, otherDay, external]) {
-      classify(id, 'unresolved', 'v1', AT);
+      await classify(id, 'unresolved', 'v1', AT);
     }
-    classify(suspected, 'suspected_automation', 'v1', AT);
-    classify(human, 'browser_with_human_evidence', 'v1', AT);
+    await classify(suspected, 'suspected_automation', 'v1', AT);
+    await classify(human, 'browser_with_human_evidence', 'v1', AT);
 
     const identities = await readTopUnresolvedIdentities(t.db, D1);
     expect(identities.map((i) => i.userAgentHash)).toEqual(['external']);
@@ -650,10 +650,10 @@ describe('readTopUnresolvedIdentities (AECI-1644)', () => {
   it('reads the latest version only, chosen by evaluation time', async () => {
     const a = await view(`${D1}T10:00:00.000Z`);
     const b = await view(`${D1}T11:00:00.000Z`);
-    classify(a, 'unresolved', 'z-old', AT);
-    classify(b, 'unresolved', 'z-old', AT);
-    classify(a, 'unresolved', 'a-new', '2026-10-05T00:45:00.000Z');
-    classify(b, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
+    await classify(a, 'unresolved', 'z-old', AT);
+    await classify(b, 'unresolved', 'z-old', AT);
+    await classify(a, 'unresolved', 'a-new', '2026-10-05T00:45:00.000Z');
+    await classify(b, 'suspected_automation', 'a-new', '2026-10-05T00:45:00.000Z');
 
     const identities = await readTopUnresolvedIdentities(t.db, D1);
     expect(identities.map((i) => i.views)).toEqual([1]);
@@ -662,11 +662,11 @@ describe('readTopUnresolvedIdentities (AECI-1644)', () => {
   it('caps the list and breaks a tie on the hash, largest identity first', async () => {
     const big = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'zz-big', cfAsn: 1 });
     const big2 = await view(`${D1}T10:01:00.000Z`, { userAgentHash: 'zz-big', cfAsn: 2 });
-    classify(big, 'unresolved', 'v1', AT);
-    classify(big2, 'unresolved', 'v1', AT);
+    await classify(big, 'unresolved', 'v1', AT);
+    await classify(big2, 'unresolved', 'v1', AT);
     for (let i = TOP_UNRESOLVED_IDENTITIES_LIMIT; i >= 0; i--) {
       const id = await view(`${D1}T11:00:00.000Z`, { userAgentHash: `h${i}` });
-      classify(id, 'unresolved', 'v1', AT);
+      await classify(id, 'unresolved', 'v1', AT);
     }
 
     const identities = await readTopUnresolvedIdentities(t.db, D1);
@@ -688,7 +688,7 @@ describe('readTopUnresolvedNetworkGroups (AECI-1647)', () => {
         cfAsOrganization: cfAsn === null ? null : `NET-${cfAsn}`,
         ...extra,
       });
-      classify(id, 'unresolved', 'v1', AT);
+      await classify(id, 'unresolved', 'v1', AT);
     }
   }
 
@@ -735,9 +735,9 @@ describe('readTopUnresolvedNetworkGroups (AECI-1647)', () => {
     await views('op', 214483, 1, { isOperator: true });
     await views('path', 214483, 1, { path: '/admin/users' });
     const suspected = await view(`${D1}T10:00:00.000Z`, { userAgentHash: 'sus', cfAsn: 214483 });
-    classify(suspected, 'suspected_automation', 'v1', AT);
+    await classify(suspected, 'suspected_automation', 'v1', AT);
     const later = await view(`${D2}T10:00:00.000Z`, { userAgentHash: 'later', cfAsn: 214483 });
-    classify(later, 'unresolved', 'v1', AT);
+    await classify(later, 'unresolved', 'v1', AT);
 
     expect(await readTopUnresolvedNetworkGroups(t.db, D1)).toEqual([]);
     await views('c', 214483, 1);
@@ -828,17 +828,17 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
     const d1Bot = await view(`${D1}T10:00:00.000Z`);
     const d1Unresolved = await view(`${D1}T11:00:00.000Z`);
     const d1Unclassified = await view(`${D1}T12:00:00.000Z`);
-    classify(d1Bot, 'identified_automation', 'tc-a', '2026-10-02T00:45:00.000Z');
-    classify(d1Unresolved, 'unresolved', 'tc-a', '2026-10-02T00:45:00.000Z');
+    await classify(d1Bot, 'identified_automation', 'tc-a', '2026-10-02T00:45:00.000Z');
+    await classify(d1Unresolved, 'unresolved', 'tc-a', '2026-10-02T00:45:00.000Z');
     // D2 on tc-a, then re-classified on tc-b. tc-b is the day's latest.
     const d2WasBot = await view(`${D2}T10:00:00.000Z`);
     const d2NowBot = await view(`${D2}T11:00:00.000Z`);
     const d2Suspected = await view(`${D2}T12:00:00.000Z`);
-    classify(d2WasBot, 'identified_automation', 'tc-a', '2026-10-03T00:45:00.000Z');
-    classify(d2WasBot, 'unresolved', 'tc-b', '2026-10-05T00:00:00.000Z');
-    classify(d2NowBot, 'unresolved', 'tc-a', '2026-10-03T00:45:00.000Z');
-    classify(d2NowBot, 'identified_automation', 'tc-b', '2026-10-05T00:00:00.000Z');
-    classify(d2Suspected, 'suspected_automation', 'tc-b', '2026-10-05T00:00:00.000Z');
+    await classify(d2WasBot, 'identified_automation', 'tc-a', '2026-10-03T00:45:00.000Z');
+    await classify(d2WasBot, 'unresolved', 'tc-b', '2026-10-05T00:00:00.000Z');
+    await classify(d2NowBot, 'unresolved', 'tc-a', '2026-10-03T00:45:00.000Z');
+    await classify(d2NowBot, 'identified_automation', 'tc-b', '2026-10-05T00:00:00.000Z');
+    await classify(d2Suspected, 'suspected_automation', 'tc-b', '2026-10-05T00:00:00.000Z');
     // D3 has no classification at all: every view counts.
     const d3Any = await view(`${D3}T10:00:00.000Z`);
 
@@ -867,7 +867,7 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
   it('binds three parameters whatever the window length', async () => {
     for (let day = 1; day <= 28; day += 1) {
       const d = `2026-10-${String(day).padStart(2, '0')}`;
-      classify(await view(`${d}T10:00:00.000Z`), 'unresolved', 'tc-a', `${d}T23:00:00.000Z`);
+      await classify(await view(`${d}T10:00:00.000Z`), 'unresolved', 'tc-a', `${d}T23:00:00.000Z`);
     }
     const short = await automationClassFilterForWindow(t.db, D1, D1);
     const long = await automationClassFilterForWindow(t.db, '2026-10-01', '2026-10-28');
@@ -878,7 +878,12 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
   });
 
   it('seeks the (page_view_id, classifier_version) index on both columns, the one-day point read', async () => {
-    classify(await view(`${D1}T10:00:00.000Z`), 'unresolved', 'tc-a', '2026-10-02T00:45:00.000Z');
+    await classify(
+      await view(`${D1}T10:00:00.000Z`),
+      'unresolved',
+      'tc-a',
+      '2026-10-02T00:45:00.000Z',
+    );
     const f = await automationClassFilterForWindow(t.db, D1, D2);
     const q = t.db
       .select({ n: sql<number>`count(*)` })
@@ -893,7 +898,7 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
       )
       .toSQL();
     const plan = (
-      t.raw.prepare(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params) as { detail: string }[]
+      (await t.all(`EXPLAIN QUERY PLAN ${q.sql}`, ...q.params)) as { detail: string }[]
     ).map((r) => r.detail);
     expect(plan).toContain(
       'SEARCH pvc USING INDEX page_view_classifications_view_version_idx (page_view_id=? AND classifier_version=?)',
@@ -909,8 +914,8 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
     for (const [i, a] of classes.entries()) {
       for (const b of classes) {
         const id = await view(`${D1}T${String(10 + i).padStart(2, '0')}:00:00.000Z`);
-        classify(id, a, 'tc-a', '2026-10-02T00:45:00.000Z');
-        classify(id, b, 'tc-b', '2026-10-04T00:00:00.000Z');
+        await classify(id, a, 'tc-a', '2026-10-02T00:45:00.000Z');
+        await classify(id, b, 'tc-b', '2026-10-04T00:00:00.000Z');
       }
     }
     for (let i = 0; i < 3; i += 1) await view(`${D1}T20:00:00.000Z`);

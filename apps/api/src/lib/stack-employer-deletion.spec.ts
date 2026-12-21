@@ -179,7 +179,7 @@ describe('stack-employer-delete main()', () => {
   it('a failed audit insert rolls back that batch’s deletes', async () => {
     const x = io();
     // A trigger makes the audit insert fail inside the batch.
-    t.raw.exec(
+    await t.exec(
       `CREATE TRIGGER no_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'no'); END;`,
     );
     await expect(main([...APPLY, '--ids', ANA, '--confirm-count', '1'], x)).rejects.toThrow();
@@ -453,7 +453,7 @@ describe('inlineParams', () => {
     expect(() => inlineParams({ sql: 'select ?', params: [] })).toThrow();
     expect(() => inlineParams({ sql: 'select 1', params: [1] })).toThrow();
   });
-  it('renders statements that run the same as the batch', () => {
+  it('renders statements that run the same as the batch', async () => {
     const sqlText = renderStatementsSql(
       employerDeletionStatements(t.db, [{ id: ANA, items: 2, groups: 1 }], {
         reason: 'employer',
@@ -461,8 +461,8 @@ describe('inlineParams', () => {
         basis: 'ids',
       }),
     );
-    t.raw.exec(sqlText);
-    expect(t.raw.prepare('select metadata from audit_log').get()).toEqual({
+    await t.exec(sqlText);
+    expect(await t.get('select metadata from audit_log')).toEqual({
       metadata: JSON.stringify({
         source: 'employer_notice',
         basis: 'ids',

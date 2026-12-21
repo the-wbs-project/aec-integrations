@@ -367,12 +367,15 @@ describe('the last live license and the mirror guard', () => {
       builtByVendorId: VENDOR_ID,
       claimedAt: OLD_TS,
     });
-    t.raw
-      .prepare(
-        `INSERT INTO integration_field_challenges (id, integration_id, field, current_value, proposed_value, reason, submitter_vendor_id, routed_to, owner_vendor_id, status, created_at, updated_at)
+    await t.run(
+      `INSERT INTO integration_field_challenges (id, integration_id, field, current_value, proposed_value, reason, submitter_vendor_id, routed_to, owner_vendor_id, status, created_at, updated_at)
          VALUES ('contest-0', ?, 'name', NULL, 'x', 'r', ?, 'owner', ?, 'open', ?, ?)`,
-      )
-      .run(I_POWERED, VENDOR_B_ID, VENDOR_ID, OLD_TS, OLD_TS);
+      I_POWERED,
+      VENDOR_B_ID,
+      VENDOR_ID,
+      OLD_TS,
+      OLD_TS,
+    );
   });
 
   const routeOf = async () => (await t.db.select().from(integrationFieldChallenges))[0]!.routedTo;

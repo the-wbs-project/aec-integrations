@@ -281,7 +281,7 @@ describe('integration_count lockstep — both tables (AECI-721, AECI-789 / §13.
     // the rule as raw SQL and runs it through `wrangler d1 execute`. That copy carries
     // `--apply` delete authority and — unlike the raw-SQL twins at sites 2 and 3 — it
     // is executed here rather than trusted to a comment.
-    const rows = t.raw.prepare(INTEGRATION_IDS_SQL).all() as { id: string }[];
+    const rows = (await t.all(INTEGRATION_IDS_SQL)) as { id: string }[];
     expect(rows.map((r) => r.id).sort()).toEqual(['e1', 'i1']);
     t.dispose();
   });
@@ -932,7 +932,7 @@ describe('a retired row counts nowhere, on either arm (AECI-1010, AECI-1091 / §
       expect(byId.get('p-second-connector')).toBe(0);
       expect(await findProductCountDrift(t.db)).toEqual([]);
 
-      const drift = t.raw.prepare(DRIFT_QUERY).all() as {
+      const drift = (await t.all(DRIFT_QUERY)) as {
         product_id: string;
         expected_integration_count: number;
       }[];
@@ -944,8 +944,8 @@ describe('a retired row counts nowhere, on either arm (AECI-1010, AECI-1091 / §
 
       // `--fix`: overwrite with a wrong value, then let the raw recompute repair it.
       const ids = [...touched].map((id) => `'${id}'`).join(',');
-      t.raw.prepare(`UPDATE products SET integration_count = 9`).run();
-      t.raw.prepare(RECOMPUTE_SQL.replace('__IDS__', ids)).run();
+      await t.run(`UPDATE products SET integration_count = 9`);
+      await t.run(RECOMPUTE_SQL.replace('__IDS__', ids));
       const after = new Map(
         (await t.db.select().from(products)).map((r) => [r.id, r.integrationCount]),
       );
@@ -955,7 +955,7 @@ describe('a retired row counts nowhere, on either arm (AECI-1010, AECI-1091 / §
       expect(after.get('p-second-connector')).toBe(0);
 
       // Site 1's second caller: the in-batch statement both retire batches write.
-      t.raw.prepare(`UPDATE products SET integration_count = 9`).run();
+      await t.run(`UPDATE products SET integration_count = 9`);
       await t.db.batch([
         integrationCountRecomputeStmt(t.db, ENDPOINT_A),
         integrationCountRecomputeStmt(t.db, ENDPOINT_B),
@@ -1099,7 +1099,7 @@ describe('a retired row counts nowhere, on either arm (AECI-1010, AECI-1091 / §
       // Exactly the two live rows: not empty (the `= NULL` failure) and not four.
       expect([...swept].sort()).toEqual(['e1', 'i1']);
 
-      const cli = (t.raw.prepare(INTEGRATION_IDS_SQL).all() as { id: string }[]).map((r) => r.id);
+      const cli = ((await t.all(INTEGRATION_IDS_SQL)) as { id: string }[]).map((r) => r.id);
       expect(cli.sort()).toEqual(['e1', 'i1']);
 
       const { requests } = await buildIntegrationRequests(t.db, {
@@ -1354,21 +1354,21 @@ describe('a row touching a hidden product counts nowhere, on either arm (AECI-12
       expect(byId.get(HIDDEN)).toBe(0);
       expect(byId.get(HIDDEN_CONNECTOR)).toBe(0);
       expect(await findProductCountDrift(t.db)).toEqual([]);
-      const drift = t.raw.prepare(DRIFT_QUERY).all() as {
+      const drift = (await t.all(DRIFT_QUERY)) as {
         product_id: string;
         expected_integration_count: number;
       }[];
       expect(drift.find((r) => r.product_id === ENDPOINT_A)?.expected_integration_count).toBe(2);
       expect(drift.find((r) => r.product_id === CONNECTOR)?.expected_integration_count).toBe(1);
       const ids = [...touched].map((id) => `'${id}'`).join(',');
-      t.raw.prepare(`UPDATE products SET integration_count = 9`).run();
-      t.raw.prepare(RECOMPUTE_SQL.replace('__IDS__', ids)).run();
+      await t.run(`UPDATE products SET integration_count = 9`);
+      await t.run(RECOMPUTE_SQL.replace('__IDS__', ids));
       const after = new Map(
         (await t.db.select().from(products)).map((r) => [r.id, r.integrationCount]),
       );
       expect(after.get(ENDPOINT_A)).toBe(2);
       expect(after.get(CONNECTOR)).toBe(1);
-      t.raw.prepare(`UPDATE products SET integration_count = 9`).run();
+      await t.run(`UPDATE products SET integration_count = 9`);
       await t.db.batch([
         integrationCountRecomputeStmt(t.db, ENDPOINT_A),
         integrationCountRecomputeStmt(t.db, CONNECTOR),
@@ -1456,7 +1456,7 @@ describe('a row touching a hidden product counts nowhere, on either arm (AECI-12
       });
       expect(counted).toBe(2);
       expect([...(await drizzlePromotedIds(t.db).integrationIds())].sort()).toEqual(['e1', 'i1']);
-      const cli = (t.raw.prepare(INTEGRATION_IDS_SQL).all() as { id: string }[]).map((r) => r.id);
+      const cli = ((await t.all(INTEGRATION_IDS_SQL)) as { id: string }[]).map((r) => r.id);
       expect(cli.sort()).toEqual(['e1', 'i1']);
       const all = ['i1', 'h1', 'h2', 'h3', 'e1', 'eh1', 'eh2'];
       const { requests } = await buildIntegrationRequests(t.db, { type: 'ids', ids: all });

@@ -27,14 +27,12 @@ let t: TestDb;
 
 beforeEach(async () => {
   t = await makeTestDb();
-  const prepare = t.raw.prepare.bind(t.raw);
-  t.raw.prepare = ((source: string) => {
+  t.onStatement((source) => {
     const params = source.match(/\?/g)?.length ?? 0;
     if (params > D1_MAX_BOUND_PARAMS) {
       throw new Error(`too many SQL variables: ${params}`);
     }
-    return prepare(source);
-  }) as typeof t.raw.prepare;
+  });
 });
 
 afterEach(() => t.dispose());

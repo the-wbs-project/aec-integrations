@@ -151,14 +151,14 @@ describe('buildVendorFootprintSql', () => {
 
   it('counts a thread against the migrated schema, as a refusal (AECI-1536)', async () => {
     const t = await makeTestDb();
-    t.raw.exec(
+    await t.exec(
       `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES ('v1', 'v1', 'V1', 'x', 'x'), ('v2', 'v2', 'V2', 'x', 'x');`,
     );
-    t.raw.exec(
+    await t.exec(
       `INSERT INTO claim_threads (id, vendor_a_id, vendor_b_id, created_at) VALUES ('th1', 'v2', 'v1', 'x');`,
     );
     const footprint = parseVendorFootprint(
-      t.raw.prepare(buildVendorFootprintSql('v1')).get() as RawVendorFootprintRow,
+      (await t.get(buildVendorFootprintSql('v1'))) as RawVendorFootprintRow,
     );
     expect(footprint.claimThreads).toBe(1);
     expect(classifyVendorRetraction(footprint).safe).toBe(false);

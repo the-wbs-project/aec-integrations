@@ -325,14 +325,19 @@ describe('collectDigestSummary', () => {
         .values({ path: '/x', createdAt, userAgentHash: 'ua', cfAsn: 7713 })
         .returning({ id: pageViews.id });
       const day = createdAt.slice(0, 10);
-      t.raw
-        .prepare(
-          `INSERT INTO page_view_classifications
+      await t.run(
+        `INSERT INTO page_view_classifications
              (page_view_id, class, reason_codes, classifier_version, evaluated_at,
               evidence_from, evidence_to, view_day, created_at)
            VALUES (?, ?, '[]', 'v1', ?, ?, ?, ?, ?)`,
-        )
-        .run(row!.id, cls, createdAt, createdAt, createdAt, day, createdAt);
+        row!.id,
+        cls,
+        createdAt,
+        createdAt,
+        createdAt,
+        day,
+        createdAt,
+      );
     };
     await classify('2026-12-02T10:00:00.000Z', 'browser_with_human_evidence');
     await classify('2026-12-02T11:00:00.000Z', 'browser_with_human_evidence');
@@ -369,14 +374,18 @@ describe('collectDigestSummary', () => {
         .insert(pageViews)
         .values({ path: '/x', createdAt: at, userAgentHash: 'ua', cfAsn: 7713 })
         .returning({ id: pageViews.id });
-      t.raw
-        .prepare(
-          `INSERT INTO page_view_classifications
+      await t.run(
+        `INSERT INTO page_view_classifications
              (page_view_id, class, reason_codes, classifier_version, evaluated_at,
               evidence_from, evidence_to, view_day, created_at)
            VALUES (?, 'unresolved', '[]', 'v1', ?, ?, ?, ?, ?)`,
-        )
-        .run(row!.id, at, at, at, day, at);
+        row!.id,
+        at,
+        at,
+        at,
+        day,
+        at,
+      );
     }
     expect(CLASS_SERIES_CHUNK_DAYS).toBeLessThanOrEqual(30);
     const perDay = await readClassSeriesChunked(t.db, '2026-10-04', DAY);

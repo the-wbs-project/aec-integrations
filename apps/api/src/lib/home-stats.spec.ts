@@ -10,7 +10,7 @@
 
 import { statsCacheValueSchemas } from '@aeci/shared';
 import { eq, like } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   integrations,
@@ -848,9 +848,12 @@ describe('runHomeStats', () => {
   it('deletes a retired key, so no stale value outlives it (AECI-1238)', async () => {
     // `home.recent_integrations` carried a hideable `mechanism_name`. A row left by
     // an earlier deploy must not survive the next run.
-    t.raw
-      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
-      .run('home.recent_integrations', JSON.stringify([{ mechanism_name: 'Hidden' }]), old);
+    await t.run(
+      `INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`,
+      'home.recent_integrations',
+      JSON.stringify([{ mechanism_name: 'Hidden' }]),
+      old,
+    );
     const result = await runHomeStats(t.db, NOW);
     expect(result.keys.map((k) => k.key)).not.toContain('home.recent_integrations');
     const keys = (await t.db.select({ key: statsCache.key }).from(statsCache)).map((r) => r.key);
@@ -925,14 +928,14 @@ describe('runHomeStats', () => {
 
 // ── AECI-2379: the page-view ranking runs on the cron only ──────────────────
 
-/** Record every SQL statement the harness prepares until `vi.restoreAllMocks()`. */
+/** Record every SQL statement the harness runs until the test finishes. */
 function recordStatements(): string[] {
   const recorded: string[] = [];
-  const original = t.raw.prepare.bind(t.raw);
-  vi.spyOn(t.raw, 'prepare').mockImplementation(((source: string) => {
-    recorded.push(source);
-    return original(source);
-  }) as typeof t.raw.prepare);
+  onTestFinished(
+    t.onStatement((source) => {
+      recorded.push(source);
+    }),
+  );
   return recorded;
 }
 
@@ -963,7 +966,7 @@ describe('runHomeStats scopes (AECI-2379)', () => {
 
   it("'all' ranks from page_views and stores each ranking before the visibility filter", async () => {
     await seedRanked();
-    t.raw.prepare(`UPDATE products SET hidden_at = ? WHERE id = ?`).run(NOW.toISOString(), U.p2);
+    await t.run(`UPDATE products SET hidden_at = ? WHERE id = ?`, NOW.toISOString(), U.p2);
 
     await runHomeStats(t.db, NOW, 'all');
 
@@ -984,7 +987,7 @@ describe('runHomeStats scopes (AECI-2379)', () => {
     // Views that would reorder a fresh ranking. A catalog refresh must not see them.
     await seedHumanViews(U.p2, 10);
     // Catalog changes it must see: a rename, and below a hide and a restore.
-    t.raw.prepare(`UPDATE products SET name = 'A renamed' WHERE id = ?`).run(U.p1);
+    await t.run(`UPDATE products SET name = 'A renamed' WHERE id = ?`, U.p1);
 
     const recorded = recordStatements();
     const result = await runHomeStats(t.db, NOW, 'catalog');
@@ -1000,11 +1003,11 @@ describe('runHomeStats scopes (AECI-2379)', () => {
       { name: 'B' },
     ]);
 
-    t.raw.prepare(`UPDATE products SET hidden_at = ? WHERE id = ?`).run(NOW.toISOString(), U.p1);
+    await t.run(`UPDATE products SET hidden_at = ? WHERE id = ?`, NOW.toISOString(), U.p1);
     await runHomeStats(t.db, NOW, 'catalog');
     expect(await ids('home.popular_products')).toEqual([U.p2]);
 
-    t.raw.prepare(`UPDATE products SET hidden_at = NULL WHERE id = ?`).run(U.p1);
+    await t.run(`UPDATE products SET hidden_at = NULL WHERE id = ?`, U.p1);
     await runHomeStats(t.db, NOW, 'catalog');
     expect(await ids('home.popular_products')).toEqual([U.p1, U.p2]);
 
@@ -1029,9 +1032,12 @@ describe('runHomeStats scopes (AECI-2379)', () => {
 
   it("'catalog' re-ranks when the stored row does not parse", async () => {
     await seedRanked();
-    t.raw
-      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
-      .run(HOME_STATS_VIEW_RANKING_KEYS['home.popular_products'], JSON.stringify({ x: 1 }), old);
+    await t.run(
+      `INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`,
+      HOME_STATS_VIEW_RANKING_KEYS['home.popular_products'],
+      JSON.stringify({ x: 1 }),
+      old,
+    );
 
     await runHomeStats(t.db, NOW, 'catalog');
 
@@ -1061,9 +1067,7 @@ describe('popular_products population plan (AECI-2379)', () => {
     // the rollup and raw parts are summed (AECI-2262), so they bind nothing here.
     expect(n).toBe(13);
     const plan = (
-      t.raw
-        .prepare(`EXPLAIN QUERY PLAN ${statement!}`)
-        .all(...Array<string>(n).fill('x')) as Array<{
+      (await t.all(`EXPLAIN QUERY PLAN ${statement!}`, ...Array<string>(n).fill('x'))) as Array<{
         detail: string;
       }>
     ).map((r) => r.detail);

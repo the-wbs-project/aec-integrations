@@ -426,14 +426,10 @@ describe('asnRegistryFreshness', () => {
       NOW,
     );
 
-    const legacy = t.raw
-      .prepare(
-        `SELECT count(distinct pv.cf_asn) AS seen,
+    const legacy = (await t.get(`SELECT count(distinct pv.cf_asn) AS seen,
                 count(distinct case when r.asn is not null then pv.cf_asn end) AS covered
          FROM page_views pv LEFT JOIN asn_registry r ON r.asn = pv.cf_asn
-         WHERE pv.cf_asn IS NOT NULL`,
-      )
-      .get() as { seen: number; covered: number };
+         WHERE pv.cf_asn IS NOT NULL`)) as { seen: number; covered: number };
     expect(legacy).toEqual({ seen: 4, covered: 2 });
 
     const status = await asnRegistryFreshness(t.db, NOW);

@@ -112,7 +112,7 @@ describe('planReset', () => {
 describe('the compare-and-swap against the migrated schema', () => {
   async function withRow(value: string) {
     const t = await makeTestDb();
-    t.raw.exec(
+    await t.exec(
       `INSERT INTO stats_cache (key, value, computed_at) VALUES ('${ALGOLIA_WATERMARK_KEY}', '${value}', '${T}')`,
     );
     return t;
@@ -120,30 +120,29 @@ describe('the compare-and-swap against the migrated schema', () => {
 
   it('writes the epoch into one field and leaves computed_at alone', async () => {
     const t = await withRow(ROW);
-    const row = t.raw.prepare(WATERMARK_READ_SQL).get() as { value: string; computed_at: string };
+    const row = (await t.get(WATERMARK_READ_SQL)) as { value: string; computed_at: string };
     const plan = planReset(row, 'integrations');
     if (plan.kind !== 'reset') throw new Error(plan.kind);
-    const changes = t.raw.prepare(buildResetSql(plan.rawBefore, plan.rawNext)).run().changes;
+    const changes = (await t.run(buildResetSql(plan.rawBefore, plan.rawNext))).changes;
     expect(changes).toBe(1);
-    const after = t.raw.prepare(WATERMARK_READ_SQL).get() as { value: string; computed_at: string };
+    const after = (await t.get(WATERMARK_READ_SQL)) as { value: string; computed_at: string };
     expect(after.computed_at).toBe(T);
     expect(verifyReset(plan.before, after.value, 'integrations')).toBeNull();
     expect(JSON.parse(after.value)).toEqual({ products: T, vendors: T, integrations: EPOCH_ISO });
-    expect(t.raw.prepare('SELECT count(*) AS n FROM audit_log').get()).toEqual({ n: 0 });
+    expect(await t.get('SELECT count(*) AS n FROM audit_log')).toEqual({ n: 0 });
     t.dispose();
   });
 
   it('writes nothing when the row changed after the read', async () => {
     const t = await withRow(ROW);
-    const plan = planReset(
-      t.raw.prepare(WATERMARK_READ_SQL).get() as { value: string },
-      'products',
-    );
+    const plan = planReset((await t.get(WATERMARK_READ_SQL)) as { value: string }, 'products');
     if (plan.kind !== 'reset') throw new Error(plan.kind);
     const newer = JSON.stringify({ products: 'z', vendors: 'z', integrations: 'z' });
-    t.raw.exec(`UPDATE stats_cache SET value = '${newer}' WHERE key = '${ALGOLIA_WATERMARK_KEY}'`);
-    expect(t.raw.prepare(buildResetSql(plan.rawBefore, plan.rawNext)).run().changes).toBe(0);
-    expect((t.raw.prepare(WATERMARK_READ_SQL).get() as { value: string }).value).toBe(newer);
+    await t.exec(
+      `UPDATE stats_cache SET value = '${newer}' WHERE key = '${ALGOLIA_WATERMARK_KEY}'`,
+    );
+    expect((await t.run(buildResetSql(plan.rawBefore, plan.rawNext))).changes).toBe(0);
+    expect(((await t.get(WATERMARK_READ_SQL)) as { value: string }).value).toBe(newer);
     t.dispose();
   });
 });

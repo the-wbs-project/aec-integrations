@@ -75,14 +75,14 @@ describe('strongMatchWhere', () => {
     expect(current).toEqual([...want].sort());
   });
 
-  it('drives the plan off the endpoint indexes, not the kind index', () => {
+  it('drives the plan off the endpoint indexes, not the kind index', async () => {
     const { sql, params } = t.db
       .select({ id: integrations.id })
       .from(integrations)
       .where(strongMatchWhere({ ...base, mechanismKind: 'api' }))
       .toSQL();
     const plan = (
-      t.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]
+      (await t.all(`EXPLAIN QUERY PLAN ${sql}`, ...params)) as { detail: string }[]
     ).map((r) => r.detail);
     expect(plan.join('\n')).not.toContain('integrations_mechanism_kind_idx');
     expect(plan.join('\n')).toMatch(/integrations_(source|target)_idx/);

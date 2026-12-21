@@ -41,9 +41,9 @@ describe('earliestAuditDay', () => {
         createdAt,
       })),
     );
-    const legacy = t.raw
-      .prepare('SELECT min(substr(created_at, 1, 10)) AS day FROM audit_log')
-      .get() as { day: string };
+    const legacy = (await t.get('SELECT min(substr(created_at, 1, 10)) AS day FROM audit_log')) as {
+      day: string;
+    };
     expect(await earliestAuditDay(t.db)).toBe(legacy.day);
     expect(legacy.day).toBe('2026-08-17');
   });
@@ -72,17 +72,15 @@ describe('earliestCatalogRowDay', () => {
       },
     ]);
 
-    const legacyProducts = t.raw
-      .prepare('SELECT min(substr(created_at, 1, 10)) AS day FROM products')
-      .get() as { day: string };
+    const legacyProducts = (await t.get(
+      'SELECT min(substr(created_at, 1, 10)) AS day FROM products',
+    )) as { day: string };
     expect(await earliestCatalogRowDay(t.db, 'catalog.products_created')).toBe(legacyProducts.day);
     expect(legacyProducts.day).toBe('2026-06-30');
 
-    const legacyIntegrations = t.raw
-      .prepare(
-        'SELECT min(substr(created_at, 1, 10)) AS day FROM integrations WHERE retired_at IS NULL',
-      )
-      .get() as { day: string };
+    const legacyIntegrations = (await t.get(
+      'SELECT min(substr(created_at, 1, 10)) AS day FROM integrations WHERE retired_at IS NULL',
+    )) as { day: string };
     expect(await earliestCatalogRowDay(t.db, 'catalog.integrations_created')).toBe(
       legacyIntegrations.day,
     );

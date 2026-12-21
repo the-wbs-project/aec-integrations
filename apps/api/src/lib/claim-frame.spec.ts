@@ -138,7 +138,7 @@ describe('planClaimReframe (AECI-996)', () => {
       const plan = planClaimReframe(await loadReframeClaims(other.db, PAIR));
       // One statement at a time, the way SQLite checks the unique indexes.
       for (const stmt of renderReframeSql(plan.ops, '2026-09-18T00:00:00.000Z')) {
-        other.raw.prepare(stmt).run();
+        await other.run(stmt);
       }
       expect(await meaning(other)).toEqual(expected);
     } finally {

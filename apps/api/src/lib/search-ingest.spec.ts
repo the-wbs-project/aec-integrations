@@ -537,13 +537,9 @@ describe('runGoogleSearchIngest', () => {
 
   it('throws, and records nothing ok, when the catalog figure upsert fails in D1', async () => {
     // The catalog read succeeds. Only the D1 write of the catalog key fails.
-    t.raw
-      .prepare(
-        `CREATE TRIGGER catalog_key_guard BEFORE INSERT ON metrics_daily
+    await t.run(`CREATE TRIGGER catalog_key_guard BEFORE INSERT ON metrics_daily
          WHEN NEW.metric = 'search.google.www_page.catalog_pages_with_impressions_28d'
-         BEGIN SELECT RAISE(ABORT, 'd1 write failed'); END;`,
-      )
-      .run();
+         BEGIN SELECT RAISE(ABORT, 'd1 write failed'); END;`);
     const fetchImpl = google();
     await expect(runGoogleSearchIngest(deps(fetchImpl))).rejects.toThrow('d1 write failed');
     expect(

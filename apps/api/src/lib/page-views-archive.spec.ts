@@ -56,17 +56,16 @@ async function seedPageViews(
 }
 
 /** One classification per page view of `day`. */
-function seedClassifications(day: string): void {
-  t.raw
-    .prepare(
-      `INSERT INTO page_view_classifications
+async function seedClassifications(day: string): Promise<void> {
+  await t.run(
+    `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        SELECT id, 'unresolved', '["no_corroboration"]', 'tc-test', created_at, created_at,
               created_at, substr(created_at, 1, 10), created_at
          FROM page_views WHERE substr(created_at, 1, 10) = ?`,
-    )
-    .run(day);
+    day,
+  );
 }
 
 const ledger = () => t.db.select().from(pageViewsArchiveDays).orderBy(pageViewsArchiveDays.day);
@@ -157,7 +156,7 @@ describe('dueArchiveDays', () => {
 describe('archiveDueDays', () => {
   it('archives a due day with exact counts, every column, and writes the ledger row last', async () => {
     await seedPageViews(DUE_DAY, 3, { isBot: true, cfAsn: 13335 });
-    seedClassifications(DUE_DAY);
+    await seedClassifications(DUE_DAY);
     // A day after the due line, which must stay out of the archive.
     await seedPageViews(shiftDay(DUE_DAY, 1), 2);
 

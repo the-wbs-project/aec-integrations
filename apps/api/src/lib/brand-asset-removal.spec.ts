@@ -233,10 +233,10 @@ describe('races and shared logos', () => {
   it('a re-seat wins: the claim end moved, so nothing is written', async () => {
     const batch = t.db.batch.bind(t.db);
     let first = true;
-    vi.spyOn(t.db, 'batch').mockImplementation(((stmts: never) => {
+    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
       if (first) {
         first = false;
-        t.raw.prepare('UPDATE vendors SET claim_ended_at = NULL WHERE id = ?').run(VENDOR);
+        await t.run('UPDATE vendors SET claim_ended_at = NULL WHERE id = ?', VENDOR);
       }
       return batch(stmts);
     }) as never);

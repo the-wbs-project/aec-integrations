@@ -58,10 +58,9 @@ afterEach(() => t.dispose());
 const WINDOW_START = '2026-10-05T00:00:00.000Z';
 
 /** The pre-AECI-1484 three-arm form, verbatim in shape. */
-function legacyCounts(sinceIso: string): Record<string, number> {
-  const rows = t.raw
-    .prepare(
-      `WITH attributable_views AS (
+async function legacyCounts(sinceIso: string): Promise<Record<string, number>> {
+  const rows = (await t.all(
+    `WITH attributable_views AS (
          SELECT product_id, pair_product_a_id, pair_product_b_id FROM page_views
          WHERE created_at >= ?
            AND (product_id IS NOT NULL OR pair_product_a_id IS NOT NULL OR pair_product_b_id IS NOT NULL)
@@ -75,8 +74,8 @@ function legacyCounts(sinceIso: string): Record<string, number> {
          SELECT pair_product_b_id FROM attributable_views
            WHERE pair_product_b_id IS NOT NULL AND product_id IS NULL
        ) GROUP BY attributed_product_id`,
-    )
-    .all(sinceIso) as { id: string; n: number }[];
+    sinceIso,
+  )) as { id: string; n: number }[];
   return Object.fromEntries(rows.map((r) => [r.id, r.n]));
 }
 
@@ -92,7 +91,7 @@ async function currentCounts(sinceIso: string): Promise<Record<string, number>> 
 
 describe('productAttributedViews', () => {
   it('yields the same per-product counts as the pre-AECI-1484 three-arm form', async () => {
-    const legacy = legacyCounts(WINDOW_START);
+    const legacy = await legacyCounts(WINDOW_START);
     expect(await currentCounts(WINDOW_START)).toEqual(legacy);
     // Spelled out, so a regression shared by both shapes still fails.
     // P1: 2 product rows + pair (a) + half pair (b). P2: pair (b) + pair (a).
@@ -102,7 +101,7 @@ describe('productAttributedViews', () => {
 
   it('agrees with the legacy form with no window at all', async () => {
     expect(await currentCounts('1970-01-01T00:00:00.000Z')).toEqual(
-      legacyCounts('1970-01-01T00:00:00.000Z'),
+      await legacyCounts('1970-01-01T00:00:00.000Z'),
     );
   });
 
@@ -121,7 +120,7 @@ describe('productAttributedViews', () => {
     });
   });
 
-  it('reads the CTE once, with no UNION ALL arm over it', () => {
+  it('reads the CTE once, with no UNION ALL arm over it', async () => {
     const av = productAttributedViews(t.db, gte(pageViews.createdAt, WINDOW_START));
     const { sql } = t.db
       .with(av.cte)
@@ -134,7 +133,7 @@ describe('productAttributedViews', () => {
     // The only compound SELECT is the two-row fan-out.
     expect(sql.match(/union all/gi)).toHaveLength(1);
     // And SQLite walks `page_views` once for it.
-    const plan = t.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(WINDOW_START) as {
+    const plan = (await t.all(`EXPLAIN QUERY PLAN ${sql}`, WINDOW_START)) as {
       detail: string;
     }[];
     expect(plan.filter((r) => /\bpage_views\b/.test(r.detail))).toHaveLength(1);

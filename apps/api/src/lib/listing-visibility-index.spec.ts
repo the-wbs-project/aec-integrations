@@ -64,24 +64,25 @@ let t: TestDb;
 
 beforeAll(async () => {
   t = await makeTestDb();
-  for (const file of SEED) t.raw.exec(readFileSync(join(API_ROOT, 'seed', file), 'utf8'));
+  for (const file of SEED) await t.exec(readFileSync(join(API_ROOT, 'seed', file), 'utf8'));
   // Hide a source, a target, an integration connector, an evidenced endpoint and an
   // evidenced connector, so every endpoint column has a hidden id to find.
-  const pick = (q: string) => (t.raw.prepare(q).get() as { id: string }).id;
+  const pick = async (q: string) => ((await t.get(q)) as { id: string }).id;
   const hidden = [
-    pick(`SELECT source_product_id AS id FROM integrations ORDER BY id LIMIT 1`),
-    pick(`SELECT target_product_id AS id FROM integrations ORDER BY id DESC LIMIT 1`),
-    pick(
+    await pick(`SELECT source_product_id AS id FROM integrations ORDER BY id LIMIT 1`),
+    await pick(`SELECT target_product_id AS id FROM integrations ORDER BY id DESC LIMIT 1`),
+    await pick(
       `SELECT powered_by_product_id AS id FROM integrations WHERE powered_by_product_id IS NOT NULL ORDER BY id LIMIT 1`,
     ),
-    pick(`SELECT connector_product_id AS id FROM connector_evidenced_pairs ORDER BY id LIMIT 1`),
-    pick(`SELECT product_b_id AS id FROM connector_evidenced_pairs ORDER BY id DESC LIMIT 1`),
+    await pick(
+      `SELECT connector_product_id AS id FROM connector_evidenced_pairs ORDER BY id LIMIT 1`,
+    ),
+    await pick(`SELECT product_b_id AS id FROM connector_evidenced_pairs ORDER BY id DESC LIMIT 1`),
   ];
-  t.raw
-    .prepare(
-      `UPDATE products SET hidden_at = '2026-12-01T00:00:00.000Z' WHERE id IN (${hidden.map(() => '?').join(', ')})`,
-    )
-    .run(...hidden);
+  await t.run(
+    `UPDATE products SET hidden_at = '2026-12-01T00:00:00.000Z' WHERE id IN (${hidden.map(() => '?').join(', ')})`,
+    ...hidden,
+  );
 });
 afterAll(() => t.dispose());
 
@@ -128,9 +129,9 @@ function forms(): Array<[string, string, unknown[]]> {
   ];
 }
 
-function plan(statement: string, params: unknown[] = []): string[] {
+async function plan(statement: string, params: unknown[] = []): Promise<string[]> {
   return (
-    t.raw.prepare(`EXPLAIN QUERY PLAN ${statement}`).all(...params) as Array<{ detail: string }>
+    (await t.all(`EXPLAIN QUERY PLAN ${statement}`, ...params)) as Array<{ detail: string }>
   ).map((r) => r.detail.trim());
 }
 
@@ -144,10 +145,11 @@ describe('AECI-2395: the index the probe names', () => {
     expect(dialect.sqlToQuery(idx!.config.where!).sql).toBe('"hidden_at" IS NOT NULL');
   });
 
-  it('the migrated database carries it with the same partial predicate', () => {
-    const row = t.raw
-      .prepare(`SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name = ?`)
-      .get(HIDDEN_PRODUCTS_INDEX) as { tbl_name: string; sql: string } | undefined;
+  it('the migrated database carries it with the same partial predicate', async () => {
+    const row = (await t.get(
+      `SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name = ?`,
+      HIDDEN_PRODUCTS_INDEX,
+    )) as { tbl_name: string; sql: string } | undefined;
     expect(row, `no migration creates ${HIDDEN_PRODUCTS_INDEX}`).toBeDefined();
     expect(row!.tbl_name).toBe('products');
     expect(row!.sql).toMatch(/ON `products` \(`id`\) WHERE "hidden_at" IS NOT NULL$/);
@@ -178,19 +180,13 @@ describe('AECI-2395: every copy of the probe names the index', () => {
 });
 
 describe('AECI-2395: same rows with and without the hint', () => {
-  it('every live and not-live form, on a catalog with hidden endpoints on every column', () => {
+  it('every live and not-live form, on a catalog with hidden endpoints on every column', async () => {
     let hiddenRows = 0;
     for (const [label, statement, params] of forms()) {
       expect(statement, label).toContain(HINT);
       // Rows as arrays: an unaliased expression column is named by its own text.
-      const withHint = t.raw
-        .prepare(statement)
-        .raw(true)
-        .all(...params);
-      const without = t.raw
-        .prepare(statement.replaceAll(HINT, ''))
-        .raw(true)
-        .all(...params);
+      const withHint = await t.values(statement, ...params);
+      const without = await t.values(statement.replaceAll(HINT, ''), ...params);
       expect(withHint, label).toEqual(without);
       expect(withHint.length, label).toBeGreaterThan(0);
       if (label.startsWith('notLive')) hiddenRows += withHint.length;
@@ -199,24 +195,23 @@ describe('AECI-2395: same rows with and without the hint', () => {
     expect(hiddenRows).toBeGreaterThan(1);
   });
 
-  it('the taxonomy recompute stores the same counts', () => {
+  it('the taxonomy recompute stores the same counts', async () => {
     const snapshot = () =>
-      ['taxonomy_categories', 'taxonomy_audiences', 'taxonomy_phases', 'taxonomy_trades'].map(
-        (table) =>
-          t.raw
-            .prepare(`SELECT id, product_count, integration_count FROM ${table} ORDER BY id`)
-            .all(),
+      Promise.all(
+        ['taxonomy_categories', 'taxonomy_audiences', 'taxonomy_phases', 'taxonomy_trades'].map(
+          (table) => t.all(`SELECT id, product_count, integration_count FROM ${table} ORDER BY id`),
+        ),
       );
-    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) t.raw.prepare(stmt.replaceAll(HINT, '')).run();
-    const without = snapshot();
-    t.raw.exec(`UPDATE taxonomy_categories SET product_count = -1, integration_count = -1`);
-    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) t.raw.prepare(stmt).run();
-    expect(snapshot()).toEqual(without);
+    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) await t.run(stmt.replaceAll(HINT, ''));
+    const without = await snapshot();
+    await t.exec(`UPDATE taxonomy_categories SET product_count = -1, integration_count = -1`);
+    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) await t.run(stmt);
+    expect(await snapshot()).toEqual(without);
   });
 });
 
 describe('AECI-2395: the probe plans on the partial index', () => {
-  it('searches products_hidden_idx, never the products primary key', () => {
+  it('searches products_hidden_idx, never the products primary key', async () => {
     const statements: Array<[string, string, unknown[]]> = [
       ...forms(),
       ...TAXONOMY_COUNT_RECOMPUTE_SQL.map(
@@ -224,14 +219,14 @@ describe('AECI-2395: the probe plans on the partial index', () => {
       ),
     ];
     for (const [label, statement, params] of statements) {
-      const probes = plan(statement, params).filter((d) => /\blh_hp\b/.test(d));
+      const probes = (await plan(statement, params)).filter((d) => /\blh_hp\b/.test(d));
       expect(probes.length, label).toBeGreaterThan(0);
       for (const d of probes) {
         expect(d, label).toBe(`SEARCH lh_hp USING INDEX ${HIDDEN_PRODUCTS_INDEX} (id=?)`);
       }
       // The control: the same text without the hint is the primary-key seek this fixed.
       expect(
-        plan(statement.replaceAll(HINT, ''), params).some((d) =>
+        (await plan(statement.replaceAll(HINT, ''), params)).some((d) =>
           /^SEARCH lh_hp USING INDEX sqlite_autoindex_products_1/.test(d),
         ),
         label,
@@ -240,19 +235,19 @@ describe('AECI-2395: the probe plans on the partial index', () => {
   });
 
   // Last, because they change the shared database's index.
-  it('fails to prepare when the partial predicate no longer implies hidden_at IS NOT NULL', () => {
-    t.raw.exec(
+  it('fails to prepare when the partial predicate no longer implies hidden_at IS NOT NULL', async () => {
+    await t.exec(
       `DROP INDEX ${HIDDEN_PRODUCTS_INDEX}; CREATE INDEX ${HIDDEN_PRODUCTS_INDEX} ON products (id) WHERE hidden_at IS NULL;`,
     );
-    expect(() =>
-      t.raw.prepare(`SELECT 1 FROM integrations i WHERE ${liveIntegrationSql('i')}`),
-    ).toThrow(/no query solution/);
+    await expect(
+      t.all(`SELECT 1 FROM integrations i WHERE ${liveIntegrationSql('i')}`),
+    ).rejects.toThrow(/no query solution/);
   });
 
-  it('fails with the index name when the index is gone', () => {
-    t.raw.exec(`DROP INDEX ${HIDDEN_PRODUCTS_INDEX}`);
-    expect(() =>
-      t.raw.prepare(`SELECT 1 FROM integrations i WHERE ${liveIntegrationSql('i')}`),
-    ).toThrow(`no such index: ${HIDDEN_PRODUCTS_INDEX}`);
+  it('fails with the index name when the index is gone', async () => {
+    await t.exec(`DROP INDEX ${HIDDEN_PRODUCTS_INDEX}`);
+    await expect(
+      t.all(`SELECT 1 FROM integrations i WHERE ${liveIntegrationSql('i')}`),
+    ).rejects.toThrow(`no such index: ${HIDDEN_PRODUCTS_INDEX}`);
   });
 });

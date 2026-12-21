@@ -811,31 +811,27 @@ describe('runRetentionPrune', () => {
   // ── AECI-1345: classifications go first, explicitly, in the same batch ────
 
   /** One classification per page view in `ids`, under `version`. */
-  function seedClassifications(ids: number[], version = 'tc-test'): void {
-    const insert = t.raw.prepare(
-      `INSERT INTO page_view_classifications
+  async function seedClassifications(ids: number[], version = 'tc-test'): Promise<void> {
+    const insert = `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        SELECT id, 'unresolved', '["no_corroboration"]', ?, created_at, created_at,
               created_at, substr(created_at, 1, 10), created_at
-         FROM page_views WHERE id = ?`,
-    );
-    for (const id of ids) insert.run(version, id);
+         FROM page_views WHERE id = ?`;
+    for (const id of ids) await t.run(insert, version, id);
   }
-  const classificationCount = () =>
-    (t.raw.prepare(`SELECT count(*) AS n FROM page_view_classifications`).get() as { n: number }).n;
-  const pageViewIds = () =>
-    (t.raw.prepare(`SELECT id FROM page_views ORDER BY id`).all() as { id: number }[]).map(
-      (r) => r.id,
-    );
+  const classificationCount = async () =>
+    ((await t.get(`SELECT count(*) AS n FROM page_view_classifications`)) as { n: number }).n;
+  const pageViewIds = async () =>
+    ((await t.all(`SELECT id FROM page_views ORDER BY id`)) as { id: number }[]).map((r) => r.id);
 
   it('deletes the classifications of pruned page views explicitly, first, and counts them exactly', async () => {
     await seedSnapshots([PV_LAST_PRUNED_DAY]);
     await seedPageViews([PV_LAST_PRUNED_DAY, PV_LAST_PRUNED_DAY, PV_CUTOFF_DAY]);
-    const [old1, old2, kept] = pageViewIds() as [number, number, number];
+    const [old1, old2, kept] = (await pageViewIds()) as [number, number, number];
     // Two versions on one old row, one on the other, one on the kept row.
-    seedClassifications([old1, old2, kept]);
-    seedClassifications([old1], 'tc-test-2');
+    await seedClassifications([old1, old2, kept]);
+    await seedClassifications([old1], 'tc-test-2');
 
     const result = await runRetentionPrune(t.db, NOW, WINDOWS);
 
@@ -848,14 +844,10 @@ describe('runRetentionPrune', () => {
       truncated: false,
     });
     // The kept row's classification survives; none is orphaned.
-    expect(classificationCount()).toBe(1);
+    expect(await classificationCount()).toBe(1);
     expect(
-      t.raw
-        .prepare(
-          `SELECT count(*) AS n FROM page_view_classifications c
-            WHERE NOT EXISTS (SELECT 1 FROM page_views p WHERE p.id = c.page_view_id)`,
-        )
-        .get(),
+      await t.get(`SELECT count(*) AS n FROM page_view_classifications c
+            WHERE NOT EXISTS (SELECT 1 FROM page_views p WHERE p.id = c.page_view_id)`),
     ).toEqual({ n: 0 });
 
     const rows = await t.db.select().from(auditLog).where(eq(auditLog.action, 'retention.pruned'));
@@ -876,10 +868,10 @@ describe('runRetentionPrune', () => {
   it('never leaves the cascade to do the work: the delete runs with foreign keys enforcing', async () => {
     await seedSnapshots([PV_LAST_PRUNED_DAY]);
     await seedPageViews([PV_LAST_PRUNED_DAY]);
-    seedClassifications(pageViewIds());
+    await seedClassifications(await pageViewIds());
     // Swap the cascade for a hard refusal. If the prune ever deleted a page view
     // before its classification, the batch would now fail instead of cascading.
-    t.raw.exec(`
+    await t.exec(`
       CREATE TRIGGER pvc_guard BEFORE DELETE ON page_views
       WHEN EXISTS (SELECT 1 FROM page_view_classifications WHERE page_view_id = OLD.id)
       BEGIN SELECT RAISE(ABORT, 'classification would cascade'); END;
@@ -888,7 +880,7 @@ describe('runRetentionPrune', () => {
     const result = await runRetentionPrune(t.db, NOW, WINDOWS);
 
     expect(result.rowsDeleted).toBe(2);
-    expect(classificationCount()).toBe(0);
+    expect(await classificationCount()).toBe(0);
     expect(await tally(pageViews)).toBe(0);
   });
 
@@ -904,10 +896,10 @@ describe('runRetentionPrune', () => {
         })),
       );
     }
-    const ids = pageViewIds();
+    const ids = await pageViewIds();
     const lastId = ids[ids.length - 1] as number;
     // Classify the first row and the one row the budget leaves behind.
-    seedClassifications([ids[0] as number, lastId]);
+    await seedClassifications([ids[0] as number, lastId]);
 
     const first = await runRetentionPrune(t.db, NOW, WINDOWS);
 
@@ -915,45 +907,37 @@ describe('runRetentionPrune', () => {
       rowsDeleted: 1,
       truncated: true,
     });
-    expect(t.raw.prepare(`SELECT page_view_id AS id FROM page_view_classifications`).all()).toEqual(
-      [{ id: lastId }],
-    );
+    expect(await t.all(`SELECT page_view_id AS id FROM page_view_classifications`)).toEqual([
+      { id: lastId },
+    ]);
   });
 
   // ── AECI-940: the classification-day ledger goes with its last row ───────
 
   /** The ledger rows the writer would hold for the classifications now stored. */
-  function seedLedgerFromTable(): void {
-    t.raw.exec(`
+  async function seedLedgerFromTable(): Promise<void> {
+    await t.exec(`
       INSERT INTO page_view_classification_days (view_day, classifier_version, last_evaluated_at)
       SELECT view_day, classifier_version, max(evaluated_at)
         FROM page_view_classifications GROUP BY view_day, classifier_version
     `);
   }
-  const ledgerRows = () =>
-    t.raw
-      .prepare(
-        `SELECT view_day, classifier_version, last_evaluated_at
-           FROM page_view_classification_days ORDER BY view_day, classifier_version`,
-      )
-      .all();
-  const ledgerAsScan = () =>
-    t.raw
-      .prepare(
-        `SELECT view_day, classifier_version, max(evaluated_at) AS last_evaluated_at
+  const ledgerRows = async () =>
+    await t.all(`SELECT view_day, classifier_version, last_evaluated_at
+           FROM page_view_classification_days ORDER BY view_day, classifier_version`);
+  const ledgerAsScan = async () =>
+    await t.all(`SELECT view_day, classifier_version, max(evaluated_at) AS last_evaluated_at
            FROM page_view_classifications
-          GROUP BY view_day, classifier_version ORDER BY view_day, classifier_version`,
-      )
-      .all();
+          GROUP BY view_day, classifier_version ORDER BY view_day, classifier_version`);
 
   it('deletes the ledger rows of pruned days in the same batch, after the page views', async () => {
     const older = shiftDay(PV_LAST_PRUNED_DAY, -1);
     await seedSnapshots([older, PV_LAST_PRUNED_DAY]);
     await seedPageViews([older, PV_LAST_PRUNED_DAY, PV_CUTOFF_DAY]);
-    seedClassifications(pageViewIds());
-    seedClassifications([pageViewIds()[0] as number], 'tc-test-2');
-    seedLedgerFromTable();
-    expect(ledgerRows()).toHaveLength(4);
+    await seedClassifications(await pageViewIds());
+    await seedClassifications([(await pageViewIds())[0] as number], 'tc-test-2');
+    await seedLedgerFromTable();
+    expect(await ledgerRows()).toHaveLength(4);
 
     const result = await runRetentionPrune(t.db, NOW, WINDOWS);
 
@@ -966,10 +950,10 @@ describe('runRetentionPrune', () => {
       truncated: false,
     });
     // The kept day's row survives, and the ledger still equals the table.
-    expect(ledgerRows()).toEqual([
+    expect(await ledgerRows()).toEqual([
       expect.objectContaining({ view_day: PV_CUTOFF_DAY, classifier_version: 'tc-test' }),
     ]);
-    expect(ledgerRows()).toEqual(ledgerAsScan());
+    expect(await ledgerRows()).toEqual(await ledgerAsScan());
     const [row] = await t.db.select().from(auditLog).where(eq(auditLog.action, 'retention.pruned'));
     expect((row?.metadata as { tables: unknown[] }).tables).toContainEqual({
       table: 'page_view_classification_days',
@@ -980,8 +964,8 @@ describe('runRetentionPrune', () => {
 
   it('reports the ledger at zero when page_views has nothing to prune', async () => {
     await seedPageViews([PV_CUTOFF_DAY]);
-    seedClassifications(pageViewIds());
-    seedLedgerFromTable();
+    await seedClassifications(await pageViewIds());
+    await seedLedgerFromTable();
     const result = await runRetentionPrune(t.db, NOW, WINDOWS);
     expect(result.tables.find((x) => x.table === 'page_view_classification_days')).toEqual({
       table: 'page_view_classification_days',
@@ -989,7 +973,7 @@ describe('runRetentionPrune', () => {
       rowsDeleted: 0,
       truncated: false,
     });
-    expect(ledgerRows()).toHaveLength(1);
+    expect(await ledgerRows()).toHaveLength(1);
   });
 
   it('a truncated run keeps the ledger row of a part-pruned day, re-derived from the rows left', async () => {
@@ -1006,16 +990,18 @@ describe('runRetentionPrune', () => {
         })),
       );
     }
-    const ids = pageViewIds();
+    const ids = await pageViewIds();
     const lastId = ids[ids.length - 1] as number;
     // The older day is wholly inside the budget. On `day`, the first row carries the
     // later evaluation, and the row the budget leaves behind an earlier one.
-    seedClassifications([ids[0] as number, ids[1] as number, lastId]);
-    t.raw
-      .prepare(`UPDATE page_view_classifications SET evaluated_at = ? WHERE page_view_id = ?`)
-      .run(`${day}T23:00:00.000Z`, ids[1]);
-    seedLedgerFromTable();
-    expect(ledgerRows()).toHaveLength(2);
+    await seedClassifications([ids[0] as number, ids[1] as number, lastId]);
+    await t.run(
+      `UPDATE page_view_classifications SET evaluated_at = ? WHERE page_view_id = ?`,
+      `${day}T23:00:00.000Z`,
+      ids[1],
+    );
+    await seedLedgerFromTable();
+    expect(await ledgerRows()).toHaveLength(2);
 
     const result = await runRetentionPrune(t.db, NOW, WINDOWS);
 
@@ -1023,10 +1009,10 @@ describe('runRetentionPrune', () => {
       rowsDeleted: 1,
       truncated: true,
     });
-    expect(ledgerRows()).toEqual([
+    expect(await ledgerRows()).toEqual([
       { view_day: day, classifier_version: 'tc-test', last_evaluated_at: at(day) },
     ]);
-    expect(ledgerRows()).toEqual(ledgerAsScan());
+    expect(await ledgerRows()).toEqual(await ledgerAsScan());
 
     // The next run finishes the day, and its ledger row goes with the last row.
     const second = await runRetentionPrune(t.db, NOW, WINDOWS);
@@ -1034,7 +1020,7 @@ describe('runRetentionPrune', () => {
       rowsDeleted: 1,
       truncated: false,
     });
-    expect(ledgerRows()).toEqual([]);
+    expect(await ledgerRows()).toEqual([]);
   });
 
   it('a truncated run re-derives only the part-pruned day, every version of it, and leaves untouched days alone', async () => {
@@ -1052,28 +1038,28 @@ describe('runRetentionPrune', () => {
       );
     }
     await seedPageViews([day]);
-    const ids = pageViewIds();
+    const ids = await pageViewIds();
     const left = ids[rows - 1] as number; // the `older` row the budget leaves behind
     const onDay = ids[rows] as number;
     // Two versions survive on `older`, each with its later evaluation on a pruned row.
     // A third lives only on a pruned row, so its ledger row must go before the update.
-    seedClassifications([ids[0] as number, ids[1] as number, left]);
-    seedClassifications([ids[0] as number, left], 'tc-test-2');
-    seedClassifications([ids[0] as number], 'tc-test-3');
-    seedClassifications([onDay]);
-    const setEvaluated = t.raw.prepare(
-      `UPDATE page_view_classifications SET evaluated_at = ?
-        WHERE page_view_id = ? AND classifier_version = ?`,
-    );
-    setEvaluated.run(`${older}T23:00:00.000Z`, ids[1], 'tc-test');
-    setEvaluated.run(`${older}T22:00:00.000Z`, ids[0], 'tc-test-2');
-    seedLedgerFromTable();
+    await seedClassifications([ids[0] as number, ids[1] as number, left]);
+    await seedClassifications([ids[0] as number, left], 'tc-test-2');
+    await seedClassifications([ids[0] as number], 'tc-test-3');
+    await seedClassifications([onDay]);
+    const setEvaluated = `UPDATE page_view_classifications SET evaluated_at = ?
+        WHERE page_view_id = ? AND classifier_version = ?`;
+    await t.run(setEvaluated, `${older}T23:00:00.000Z`, ids[1], 'tc-test');
+    await t.run(setEvaluated, `${older}T22:00:00.000Z`, ids[0], 'tc-test-2');
+    await seedLedgerFromTable();
     // A marker on the untouched day: re-deriving it would overwrite this.
     const MARKER = 'untouched-by-the-prune';
-    t.raw
-      .prepare(`UPDATE page_view_classification_days SET last_evaluated_at = ? WHERE view_day = ?`)
-      .run(MARKER, day);
-    expect(ledgerRows()).toHaveLength(4);
+    await t.run(
+      `UPDATE page_view_classification_days SET last_evaluated_at = ? WHERE view_day = ?`,
+      MARKER,
+      day,
+    );
+    expect(await ledgerRows()).toHaveLength(4);
 
     const result = await runRetentionPrune(t.db, NOW, WINDOWS);
 
@@ -1085,16 +1071,18 @@ describe('runRetentionPrune', () => {
       rowsDeleted: 1,
       truncated: true,
     });
-    expect(ledgerRows()).toEqual([
+    expect(await ledgerRows()).toEqual([
       { view_day: older, classifier_version: 'tc-test', last_evaluated_at: at(older) },
       { view_day: older, classifier_version: 'tc-test-2', last_evaluated_at: at(older) },
       { view_day: day, classifier_version: 'tc-test', last_evaluated_at: MARKER },
     ]);
     // With the marker put back, the ledger equals the scan.
-    t.raw
-      .prepare(`UPDATE page_view_classification_days SET last_evaluated_at = ? WHERE view_day = ?`)
-      .run(at(day), day);
-    expect(ledgerRows()).toEqual(ledgerAsScan());
+    await t.run(
+      `UPDATE page_view_classification_days SET last_evaluated_at = ? WHERE view_day = ?`,
+      at(day),
+      day,
+    );
+    expect(await ledgerRows()).toEqual(await ledgerAsScan());
   });
 
   // ── §7.4 rule 1: chunking + the run budget ───────────────────────────────
@@ -1194,16 +1182,16 @@ describe('runRetentionPrune — the archive gate (rule 5)', () => {
 
   /** Every table the prune can delete from, plus the excluded ones, as row counts. */
   async function everyTally(): Promise<Record<string, number>> {
-    const n = (sqlText: string) => (t.raw.prepare(sqlText).get() as { n: number }).n;
+    const n = async (sqlText: string) => ((await t.get(sqlText)) as { n: number }).n;
     return {
       page_views: await tally(pageViews),
-      page_view_classifications: n('SELECT count(*) AS n FROM page_view_classifications'),
+      page_view_classifications: await n('SELECT count(*) AS n FROM page_view_classifications'),
       job_runs: await tally(jobRuns),
       notification_sends: await tally(notificationSends),
       notification_delivery_events: await tally(notificationDeliveryEvents),
       user_activity_daily: await tally(userActivityDaily),
       ownership_sync_deliveries: await tally(ownershipSyncDeliveries),
-      page_views_archive_days: n('SELECT count(*) AS n FROM page_views_archive_days'),
+      page_views_archive_days: await n('SELECT count(*) AS n FROM page_views_archive_days'),
     };
   }
 
@@ -1226,15 +1214,11 @@ describe('runRetentionPrune — the archive gate (rule 5)', () => {
       outcome: 'delivered' as const,
       createdAt: at(shiftDay(NS_CUTOFF_DAY, -1)),
     });
-    t.raw
-      .prepare(
-        `INSERT INTO page_view_classifications
+    await t.run(`INSERT INTO page_view_classifications
            (page_view_id, class, reason_codes, classifier_version, evaluated_at,
             evidence_from, evidence_to, view_day, created_at)
          SELECT id, 'unresolved', '[]', 'tc-test', created_at, created_at, created_at,
-                substr(created_at, 1, 10), created_at FROM page_views`,
-      )
-      .run();
+                substr(created_at, 1, 10), created_at FROM page_views`);
     const before = await everyTally();
 
     const result = await runRetentionPrune(t.db, NOW, WINDOWS, ARCHIVE);
@@ -1427,28 +1411,24 @@ describe('two runs at once (AECI-1917)', () => {
     t.db.select().from(auditLog).where(eq(auditLog.action, 'retention.pruned'));
 
   /** One classification per page view in `ids`. */
-  function seedClassifications(ids: number[]): void {
-    const insert = t.raw.prepare(
-      `INSERT INTO page_view_classifications
+  async function seedClassifications(ids: number[]): Promise<void> {
+    const insert = `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        SELECT id, 'unresolved', '["no_corroboration"]', 'tc-test', created_at, created_at,
               created_at, substr(created_at, 1, 10), created_at
-         FROM page_views WHERE id = ?`,
-    );
-    for (const id of ids) insert.run(id);
+         FROM page_views WHERE id = ?`;
+    for (const id of ids) await t.run(insert, id);
   }
-  const pageViewIds = () =>
-    (t.raw.prepare(`SELECT id FROM page_views ORDER BY id`).all() as { id: number }[]).map(
-      (r) => r.id,
-    );
+  const pageViewIds = async () =>
+    ((await t.all(`SELECT id FROM page_views ORDER BY id`)) as { id: number }[]).map((r) => r.id);
 
   /** Due rows in an id table with a child (`page_views`), a plain id table (`job_runs`)
    *  and the rowid table (`user_activity_daily`), so every sentinel shape runs. */
   async function seedAllKinds(): Promise<void> {
     await seedSnapshots([PV_LAST_PRUNED_DAY]);
     await seedPageViews([PV_LAST_PRUNED_DAY, PV_LAST_PRUNED_DAY]);
-    seedClassifications(pageViewIds());
+    await seedClassifications(await pageViewIds());
     await seedJobRuns([shiftDay(JR_CUTOFF_DAY, -1)]);
     await seedUserActivity([shiftDay(UA_CUTOFF_DAY, -1)]);
   }
@@ -1541,7 +1521,7 @@ describe('two runs at once (AECI-1917)', () => {
       async () => {
         await seedSnapshots([PV_LAST_PRUNED_DAY]);
         await seedPageViews([PV_LAST_PRUNED_DAY]);
-        seedClassifications(pageViewIds());
+        await seedClassifications(await pageViewIds());
       },
       2,
     ],
@@ -1563,12 +1543,13 @@ describe('two runs at once (AECI-1917)', () => {
     // Ids 1 and 3 are due; id 2 is free. After planning, a backdated row lands at id 2,
     // inside the planned range, as a backdated import would.
     await seedJobRuns([0, 1, 2].map((n) => shiftDay(JR_CUTOFF_DAY, -1 - n)));
-    t.raw.prepare(`DELETE FROM job_runs WHERE id = 2`).run();
+    await t.run(`DELETE FROM job_runs WHERE id = 2`);
     const realBatch = t.db.batch.bind(t.db);
     const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
-      t.raw
-        .prepare(`INSERT INTO job_runs (id, job, started_at) VALUES (2, 'home-stats', ?)`)
-        .run(at(shiftDay(JR_CUTOFF_DAY, -5)));
+      await t.run(
+        `INSERT INTO job_runs (id, job, started_at) VALUES (2, 'home-stats', ?)`,
+        at(shiftDay(JR_CUTOFF_DAY, -5)),
+      );
       return realBatch(stmts);
     }) as never);
     await expect(runRetentionPrune(t.db, NOW, WINDOWS)).rejects.toSatisfy(isRetentionRaceError);
@@ -1596,7 +1577,7 @@ describe('two runs at once (AECI-1917)', () => {
       // AECI-1917 either. The sentinel must use the same lower bound, or it would
       // count them and abort every run forever.
       const old = at(shiftDay(table === 'job_runs' ? JR_CUTOFF_DAY : UA_CUTOFF_DAY, -3));
-      for (const key of [0, -1]) t.raw.prepare(insert).run(...args(key, old));
+      for (const key of [0, -1]) await t.run(insert, ...args(key, old));
       if (table === 'job_runs') await seedJobRuns([shiftDay(JR_CUTOFF_DAY, -1)]);
       else await seedUserActivity([shiftDay(UA_CUTOFF_DAY, -1)]);
 

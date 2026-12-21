@@ -195,8 +195,8 @@ describe('writeOutboundClickDay: the ledger invariant', () => {
 
   it('keeps the row and its raw key when the catalog row is deleted (SET NULL)', async () => {
     await write('2026-12-15', [row({ source_entity_id: P3, owner_vendor_id: W })]);
-    t.raw.prepare('DELETE FROM products WHERE id = ?').run(P3);
-    t.raw.prepare('DELETE FROM vendors WHERE id = ?').run(W);
+    await t.run('DELETE FROM products WHERE id = ?', P3);
+    await t.run('DELETE FROM vendors WHERE id = ?', W);
     expect(await t.db.select().from(outboundClickDaily)).toMatchObject([
       { sourceKey: P3, productId: null, ownerKey: W, ownerVendorId: null },
     ]);

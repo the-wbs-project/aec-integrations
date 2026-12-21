@@ -37,8 +37,8 @@ interface Planned {
 }
 
 /** The plan lines of one statement, as SQLite reports them. */
-function explain(t: TestDb, query: { sql: string; params: unknown[] }): Planned {
-  const rows = t.raw.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all(...query.params) as Array<{
+async function explain(t: TestDb, query: { sql: string; params: unknown[] }): Promise<Planned> {
+  const rows = (await t.all(`EXPLAIN QUERY PLAN ${query.sql}`, ...query.params)) as Array<{
     detail: string;
   }>;
   return { sql: query.sql, plan: rows.map((r) => r.detail.trim()) };
@@ -47,23 +47,22 @@ function explain(t: TestDb, query: { sql: string; params: unknown[] }): Planned 
 /** Every statement `fn` sends that touches `stack_items`, planned. */
 async function plansOf(t: TestDb, fn: () => Promise<unknown>): Promise<Planned[]> {
   const recorded: string[] = [];
-  const original = t.raw.prepare.bind(t.raw);
-  const holder = t.raw as unknown as { prepare: typeof t.raw.prepare };
-  holder.prepare = ((source: string) => {
+  const stop = t.onStatement((source) => {
     recorded.push(source);
-    return original(source);
-  }) as typeof t.raw.prepare;
+  });
   try {
     await fn();
   } finally {
-    holder.prepare = original;
+    stop();
   }
-  return [...new Set(recorded)]
-    .filter((source) => source.includes('stack_items'))
-    .map((source) =>
-      // Planning needs a value per placeholder, not a real one.
-      explain(t, { sql: source, params: Array(source.split('?').length - 1).fill(ME) }),
-    );
+  return Promise.all(
+    [...new Set(recorded)]
+      .filter((source) => source.includes('stack_items'))
+      .map((source) =>
+        // Planning needs a value per placeholder, not a real one.
+        explain(t, { sql: source, params: Array(source.split('?').length - 1).fill(ME) }),
+      ),
+  );
 }
 
 /** The statements that read or delete `stack_items` by account, each planned on `t`. */
@@ -71,21 +70,23 @@ async function accountReads(t: TestDb): Promise<Record<string, Planned[]>> {
   return {
     'the list read (readMyStack)': await plansOf(t, () => readMyStack(t.db, ME)),
     'the item count (routes/my-stack.ts)': [
-      explain(
+      await explain(
         t,
         t.db.select({ n: count() }).from(stackItems).where(eq(stackItems.profileId, ME)).toSQL(),
       ),
     ],
     'the item cap (stackLimitSentinel)': [
-      explain(t, (stackLimitSentinel(t.db, ME, 'items') as unknown as Sqlable).toSQL()),
+      await explain(t, (stackLimitSentinel(t.db, ME, 'items') as unknown as Sqlable).toSQL()),
     ],
     'the match subquery (listedStackProductIds)': [
-      explain(t, listedStackProductIds(t.db, ME).toSQL()),
+      await explain(t, listedStackProductIds(t.db, ME).toSQL()),
     ],
-    'the match subquery, one group': [explain(t, listedStackProductIds(t.db, ME, [GROUP]).toSQL())],
+    'the match subquery, one group': [
+      await explain(t, listedStackProductIds(t.db, ME, [GROUP]).toSQL()),
+    ],
     // AECI-2564: several ticked groups, the scope check, and "Most matches" order.
     'the match subquery, several groups': [
-      explain(t, listedStackProductIds(t.db, ME, [GROUP, GROUP_2]).toSQL()),
+      await explain(t, listedStackProductIds(t.db, ME, [GROUP, GROUP_2]).toSQL()),
     ],
     'the scope check (readStackScopeGroups)': await plansOf(t, () =>
       readStackScopeGroups(t.db, ME, [GROUP, GROUP_2]),
@@ -100,10 +101,10 @@ async function accountReads(t: TestDb): Promise<Record<string, Planned[]>> {
       ),
     ),
     "the employer script's count (stackCountsQuery)": [
-      explain(t, stackCountsQuery(t.db, [ME]).toSQL()),
+      await explain(t, stackCountsQuery(t.db, [ME]).toSQL()),
     ],
     'the erasure delete (stackErasureStatements)': [
-      explain(t, (stackErasureStatements(t.db, ME)[0] as unknown as Sqlable).toSQL()),
+      await explain(t, (stackErasureStatements(t.db, ME)[0] as unknown as Sqlable).toSQL()),
     ],
   };
 }
@@ -137,11 +138,12 @@ describe('AECI-2468: stack_items reads by account', () => {
   });
   afterAll(() => t.dispose());
 
-  it('migration 0153 is one CREATE INDEX and nothing else', () => {
+  it('migration 0153 is one CREATE INDEX and nothing else', async () => {
     expect(MIGRATION).toBeDefined();
-    const indexes = t.raw
-      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`)
-      .all(INDEX) as Array<{ sql: string }>;
+    const indexes = (await t.all(
+      `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`,
+      INDEX,
+    )) as Array<{ sql: string }>;
     expect(indexes).toHaveLength(1);
     expect(indexes[0]!.sql).toMatch(/ON `stack_items` \(`profile_id`,`group_id`\)$/);
     expect(indexes[0]!.sql).not.toMatch(/WHERE/i); // plain, not partial

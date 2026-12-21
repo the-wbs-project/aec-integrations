@@ -18,6 +18,7 @@ import {
   connectorStubs,
   integrations,
   licenses,
+  pageViews,
   productDataObjects,
   productExtensions,
   products,
@@ -2149,6 +2150,157 @@ describe('search-console tables (AECI-936)', () => {
       expect(n('search_console_url_status')).toBe(3);
       expect(n('search_console_query_windows')).toBe(2);
       expect(n('search_console_window_pulls')).toBe(2);
+    } finally {
+      t.dispose();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The async seeding and query API (AECI-2615)
+// ---------------------------------------------------------------------------
+
+describe('async seeding and query API (AECI-2615)', () => {
+  const AT = '2026-10-01T00:00:00.000Z';
+
+  it('runs, reads one row, reads every row and reports changes', async () => {
+    const t = await makeTestDb();
+    try {
+      await t.exec(
+        `INSERT INTO page_views (path, created_at) VALUES ('/a', '${AT}');
+         INSERT INTO page_views (path, created_at) VALUES ('/b', '${AT}');`,
+      );
+      expect(
+        await t.run(`UPDATE page_views SET concrete_path = path WHERE path = ?`, '/a'),
+      ).toEqual({ changes: 1 });
+      expect(
+        await t.get(`SELECT path, concrete_path FROM page_views WHERE path = ?`, '/a'),
+      ).toEqual({ path: '/a', concrete_path: '/a' });
+      expect(await t.get(`SELECT path FROM page_views WHERE path = ?`, '/none')).toBeUndefined();
+      expect(await t.all<{ path: string }>(`SELECT path FROM page_views ORDER BY path`)).toEqual([
+        { path: '/a' },
+        { path: '/b' },
+      ]);
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('binds JS booleans as 1 and 0, positional and named', async () => {
+    const t = await makeTestDb();
+    try {
+      await t.run(
+        `INSERT INTO page_views (path, is_bot, created_at) VALUES (?, ?, ?)`,
+        '/t',
+        true,
+        AT,
+      );
+      await t.run(`INSERT INTO page_views (path, is_bot, created_at) VALUES (@path, @bot, @at)`, {
+        path: '/f',
+        bot: false,
+        at: AT,
+      });
+      expect(await t.all(`SELECT path, is_bot FROM page_views ORDER BY path`)).toEqual([
+        { path: '/f', is_bot: 0 },
+        { path: '/t', is_bot: 1 },
+      ]);
+      // Drizzle reads the same rows back as booleans.
+      const rows = await t.db
+        .select({ path: pageViews.path, isBot: pageViews.isBot })
+        .from(pageViews)
+        .orderBy(pageViews.path);
+      expect(rows).toEqual([
+        { path: '/f', isBot: false },
+        { path: '/t', isBot: true },
+      ]);
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('returns rows as arrays from values, keeping two columns with the same name', async () => {
+    const t = await makeTestDb();
+    try {
+      expect(await t.values(`SELECT 1 AS n, 2 AS n`)).toEqual([[1, 2]]);
+      expect(await t.all(`SELECT 1 AS n, 2 AS n`)).toEqual([{ n: 2 }]);
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('runs a reader or a writer through query', async () => {
+    const t = await makeTestDb();
+    try {
+      expect(
+        await t.query(`INSERT INTO page_views (path, created_at) VALUES (?, ?)`, '/q', AT),
+      ).toEqual({ rows: [], changes: 1 });
+      expect(await t.query(`SELECT path FROM page_views`)).toEqual({
+        rows: [{ path: '/q' }],
+        changes: 0,
+      });
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('commits a transaction, and rolls every statement back when it throws', async () => {
+    const t = await makeTestDb();
+    try {
+      expect(
+        await t.transaction(async () => {
+          await t.run(`INSERT INTO page_views (path, created_at) VALUES ('/kept', ?)`, AT);
+          return 'done';
+        }),
+      ).toBe('done');
+      const boom = new Error('boom');
+      await expect(
+        t.transaction(async () => {
+          await t.run(`INSERT INTO page_views (path, created_at) VALUES ('/lost', ?)`, AT);
+          throw boom;
+        }),
+      ).rejects.toBe(boom);
+      await expect(
+        t.transaction(async () => {
+          await t.exec(
+            `INSERT INTO page_views (path, created_at) VALUES ('/lost', '${AT}');
+             INSERT INTO page_views (path) VALUES ('/no-created-at');`,
+          );
+        }),
+      ).rejects.toThrow(/NOT NULL/);
+      expect(await t.all(`SELECT path FROM page_views`)).toEqual([{ path: '/kept' }]);
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('tells a statement listener the SQL and parameters drizzle and the helpers run', async () => {
+    const t = await makeTestDb();
+    try {
+      const heard: [string, unknown[]][] = [];
+      const stop = t.onStatement((sql, params) => {
+        heard.push([sql, params]);
+      });
+      await t.db.select().from(pageViews).where(eq(pageViews.path, '/x'));
+      await t.get(`SELECT ? AS v`, true);
+      stop();
+      await t.get(`SELECT 1`);
+      expect(heard).toHaveLength(2);
+      expect(heard[0]![0]).toMatch(/from "page_views"/);
+      expect(heard[0]![1]).toEqual(['/x']);
+      expect(heard[1]).toEqual(['SELECT ? AS v', [1]]);
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('fails the statement when a listener throws', async () => {
+    const t = await makeTestDb();
+    try {
+      t.onStatement((sql) => {
+        if (sql.includes('page_views')) throw new Error('refused');
+      });
+      await expect(t.db.select().from(pageViews)).rejects.toThrow('refused');
+      expect(await t.get(`SELECT 1 AS n`)).toEqual({ n: 1 });
     } finally {
       t.dispose();
     }

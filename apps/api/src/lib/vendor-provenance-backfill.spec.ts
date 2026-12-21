@@ -54,16 +54,16 @@ const row = (over: Partial<typeof auditLog.$inferInsert>) =>
 const portal = { source: 'vendor-portal', vendorId: VENDOR };
 
 /** What `run.mjs` does: list, hash in Node, write. */
-const runText = () => {
+const runText = async () => {
   for (const entry of script.TEXT_COLUMNS) {
-    const rows = t.raw.prepare(script.authoredTextSql(entry)).all() as {
+    const rows = (await t.all(script.authoredTextSql(entry))) as {
       id: string;
       value: string;
       updated_at: string;
     }[];
     for (const r of rows) {
       const hash = createHash('sha256').update(r.value, 'utf8').digest('hex');
-      t.raw.prepare(script.hashUpdateSql(entry.column, r, hash)).run();
+      await t.run(script.hashUpdateSql(entry.column, r, hash));
     }
   }
 };
@@ -95,7 +95,7 @@ describe('text hashes', () => {
       .where(eq(products.id, u(1)));
     await row({ afterState: { description: "Vendor's text" }, metadata: portal });
     await row({ afterState: { apiDocsUrl: 'https://docs.acme.test' }, metadata: portal });
-    runText();
+    await runText();
     const p = await product();
     expect(p.vendorAuthoredHashes).toEqual({
       description: await authoredValueHash("Vendor's text"),
@@ -117,7 +117,7 @@ describe('text hashes', () => {
       createdAt: NEW,
     });
     await row({ afterState: { summary: 'AECi summary' }, metadata: { source: 'admin' } });
-    runText();
+    await runText();
     expect((await product()).vendorAuthoredHashes).toBeNull();
   });
 
@@ -138,7 +138,7 @@ describe('text hashes', () => {
       metadata: { source: 'promote' },
       createdAt: NEW,
     });
-    runText();
+    await runText();
     expect((await product()).vendorAuthoredHashes).toEqual({
       description: await authoredValueHash('Made by vendor'),
     });
@@ -154,7 +154,7 @@ describe('text hashes', () => {
       })
       .where(eq(products.id, u(1)));
     await row({ afterState: { description: 'Vendor text' }, metadata: portal });
-    runText();
+    await runText();
     expect((await product()).vendorAuthoredHashes).toEqual({ description: 'live' });
 
     await t.db
@@ -162,7 +162,7 @@ describe('text hashes', () => {
       .set({ summary: 'Read', updatedAt: OLD })
       .where(eq(products.id, u(2)));
     await row({ entityId: u(2), afterState: { summary: 'Read' }, metadata: portal });
-    const [listed] = t.raw.prepare(script.authoredTextSql(script.TEXT_COLUMNS[1]!)).all() as {
+    const [listed] = (await t.all(script.authoredTextSql(script.TEXT_COLUMNS[1]!))) as {
       id: string;
       updated_at: string;
     }[];
@@ -170,7 +170,7 @@ describe('text hashes', () => {
       .update(products)
       .set({ summary: 'Saved meanwhile', updatedAt: NEW })
       .where(eq(products.id, u(2)));
-    t.raw.prepare(script.hashUpdateSql('summary', listed!, 'stale')).run();
+    await t.run(script.hashUpdateSql('summary', listed!, 'stale'));
     expect((await product(u(2))).vendorAuthoredHashes).toBeNull();
   });
 });
@@ -206,10 +206,10 @@ describe('logo inventory', () => {
       .set({ logoUrl: logo('f'), logoSource: 'vendor' })
       .where(eq(vendors.id, OTHER));
 
-    const [projected] = t.raw.prepare(script.logoProjectionSql).all() as { would_write: number }[];
+    const [projected] = (await t.all(script.logoProjectionSql)) as { would_write: number }[];
     expect(projected!.would_write).toBe(5);
-    t.raw.prepare(script.logoInsertSql).run();
-    t.raw.prepare(script.logoInsertSql).run();
+    await t.run(script.logoInsertSql);
+    await t.run(script.logoInsertSql);
     expect(await inventory()).toEqual(
       [
         `${VENDOR}:${logo('a')}`,
@@ -233,7 +233,7 @@ describe('logo inventory', () => {
       .update(products)
       .set({ logoUrl: logo('e'), logoSource: 'admin' })
       .where(eq(products.id, u(1)));
-    t.raw.prepare(script.logoInsertSql).run();
+    await t.run(script.logoInsertSql);
     expect(await inventory()).toEqual([]);
   });
 });

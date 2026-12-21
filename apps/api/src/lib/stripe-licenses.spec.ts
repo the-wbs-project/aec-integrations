@@ -501,12 +501,15 @@ describe('a dead subscription', () => {
       builtByVendorId: VENDOR_ID,
       claimedAt: OLD_TS,
     });
-    t.raw
-      .prepare(
-        `INSERT INTO integration_field_challenges (id, integration_id, field, current_value, proposed_value, reason, submitter_vendor_id, routed_to, owner_vendor_id, status, created_at, updated_at)
+    await t.run(
+      `INSERT INTO integration_field_challenges (id, integration_id, field, current_value, proposed_value, reason, submitter_vendor_id, routed_to, owner_vendor_id, status, created_at, updated_at)
          VALUES (?, 'i-powered', 'name', NULL, 'x', 'r', ?, 'owner', ?, 'open', ?, ?)`,
-      )
-      .run(contestId, VENDOR_B_ID, VENDOR_ID, OLD_TS, OLD_TS);
+      contestId,
+      VENDOR_B_ID,
+      VENDOR_ID,
+      OLD_TS,
+      OLD_TS,
+    );
   });
 
   it('deleted subscription ends the last license and moves no contest (AECI-1663)', async () => {

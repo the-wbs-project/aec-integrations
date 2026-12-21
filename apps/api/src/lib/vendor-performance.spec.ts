@@ -111,29 +111,27 @@ async function views(n: number, day: string, extra: Partial<typeof pageViews.$in
   for (let i = 0; i < n; i += 1) await view(day, extra);
 }
 
-function classify(pageViewId: number, cls: string, version: string, evaluatedAt: string) {
+async function classify(pageViewId: number, cls: string, version: string, evaluatedAt: string) {
   const day = (
-    t.raw
-      .prepare(`SELECT substr(created_at, 1, 10) AS d FROM page_views WHERE id = ?`)
-      .get(pageViewId) as { d: string }
+    (await t.get(
+      `SELECT substr(created_at, 1, 10) AS d FROM page_views WHERE id = ?`,
+      pageViewId,
+    )) as { d: string }
   ).d;
-  t.raw
-    .prepare(
-      `INSERT INTO page_view_classifications
+  await t.run(
+    `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        VALUES (?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      pageViewId,
-      cls,
-      version,
-      evaluatedAt,
-      `${day}T00:00:00.000Z`,
-      `${day}T00:00:00.000Z`,
-      day,
-      evaluatedAt,
-    );
+    pageViewId,
+    cls,
+    version,
+    evaluatedAt,
+    `${day}T00:00:00.000Z`,
+    `${day}T00:00:00.000Z`,
+    day,
+    evaluatedAt,
+  );
 }
 
 async function report(
@@ -298,15 +296,15 @@ describe('classes (§2.3 rule 1)', () => {
   it("drops automation on each day's latest version and keeps unclassified days", async () => {
     // Day A: classified twice. The latest version decides.
     const a1 = await view(IN, { productId: P1 });
-    classify(a1, 'unresolved', 'tc-1', '2026-12-02T00:45:00.000Z');
-    classify(a1, 'identified_automation', 'tc-2', '2026-12-03T00:45:00.000Z');
+    await classify(a1, 'unresolved', 'tc-1', '2026-12-02T00:45:00.000Z');
+    await classify(a1, 'identified_automation', 'tc-2', '2026-12-03T00:45:00.000Z');
     const a2 = await view(IN, { productId: P1 });
-    classify(a2, 'suspected_automation', 'tc-1', '2026-12-02T00:45:00.000Z');
-    classify(a2, 'unresolved', 'tc-2', '2026-12-03T00:45:00.000Z');
+    await classify(a2, 'suspected_automation', 'tc-1', '2026-12-02T00:45:00.000Z');
+    await classify(a2, 'unresolved', 'tc-2', '2026-12-03T00:45:00.000Z');
     const a3 = await view(IN, { productId: P1 }); // no class row on a classified day: kept
     // Day B: classified on the old version only.
     const b1 = await view('2026-12-02', { productId: P1 });
-    classify(b1, 'suspected_automation', 'tc-1', '2026-12-03T00:40:00.000Z');
+    await classify(b1, 'suspected_automation', 'tc-1', '2026-12-03T00:40:00.000Z');
     // Day C: never classified, so counted unfiltered.
     await views(2, '2026-12-05', { productId: P1 });
     void a3;
@@ -395,7 +393,7 @@ describe('windows', () => {
   });
 
   it('shows a day before measurement or a degraded day as unavailable, never zero', async () => {
-    t.raw.prepare('DELETE FROM page_views').run();
+    await t.run('DELETE FROM page_views');
     await views(1, '2026-11-20', { productId: P1 });
     await t.db
       .insert(metricsDaily)
@@ -430,7 +428,7 @@ describe('windows', () => {
 
   it('compares no previous period that is only partly measured', async () => {
     // The data starts inside the previous period (2026-10-16 to 2026-11-14).
-    t.raw.prepare('DELETE FROM page_views').run();
+    await t.run('DELETE FROM page_views');
     await views(2, '2026-10-25', { productId: P1 });
     await views(3, IN, { productId: P1 });
     await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3 });
@@ -496,9 +494,7 @@ describe('windows', () => {
 
   it('reads the claim date from owned_at, and null once the claim ended', async () => {
     expect((await report()).measurement.claimed_at).toBe('2026-11-20');
-    t.raw
-      .prepare(`UPDATE vendors SET claim_ended_at = '2026-12-01T00:00:00.000Z' WHERE id = ?`)
-      .run(V);
+    await t.run(`UPDATE vendors SET claim_ended_at = '2026-12-01T00:00:00.000Z' WHERE id = ?`, V);
     expect((await report()).measurement.claimed_at).toBeNull();
     expect((await report({}, 'operator', W)).measurement.claimed_at).toBeNull();
   });
@@ -809,10 +805,8 @@ describe('floor modes', () => {
 describe('partial failure', () => {
   it('returns the rest of the report when the crawl read throws', async () => {
     await views(2, IN, { productId: P1 });
-    const prepare = t.raw.prepare.bind(t.raw);
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((source: string) => {
+    const stop = t.onStatement((source) => {
       if (source.includes('"is_bot" = 1')) throw new Error('boom');
-      return prepare(source);
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -825,7 +819,7 @@ describe('partial failure', () => {
         section: 'crawls',
       });
     } finally {
-      spy.mockRestore();
+      stop();
       warn.mockRestore();
     }
   });
@@ -928,7 +922,7 @@ describe('review follow-ups', () => {
   });
 
   it('puts rows with no previous figure last in a change sort, never as zero', async () => {
-    t.raw.prepare('DELETE FROM page_views').run();
+    await t.run('DELETE FROM page_views');
     // Measurement starts inside the window: no previous figure for any row.
     await views(3, IN, { productId: P2 });
     await views(1, IN, { productId: P1 });
@@ -1014,10 +1008,8 @@ describe('review follow-ups', () => {
 
   it('returns the rest of a vendor report when the breakdown read throws', async () => {
     await views(25, IN, { productId: P1 });
-    const prepare = t.raw.prepare.bind(t.raw);
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((source: string) => {
+    const stop = t.onStatement((source) => {
       if (source.includes(`"navigation" = 'spa'`)) throw new Error('boom');
-      return prepare(source);
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -1032,7 +1024,7 @@ describe('review follow-ups', () => {
       expect(codes).not.toContain('small_group_suppressed');
       expect(codes).not.toContain('referrer_source_is_unverified');
     } finally {
-      spy.mockRestore();
+      stop();
       warn.mockRestore();
     }
   });
@@ -1680,9 +1672,9 @@ describe('outbound clicks (§3.8)', () => {
 });
 
 describe('query plans', () => {
-  const plan = (q: { toSQL: () => { sql: string; params: unknown[] } }) => {
+  const plan = async (q: { toSQL: () => { sql: string; params: unknown[] } }) => {
     const { sql, params } = q.toSQL();
-    return (t.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[])
+    return ((await t.all(`EXPLAIN QUERY PLAN ${sql}`, ...params)) as { detail: string }[])
       .map((r) => r.detail)
       .join('\n');
   };
@@ -1697,9 +1689,11 @@ describe('query plans', () => {
 
   it('the views walk seeks the four entity indexes and fetches rows by rowid', async () => {
     const id = await view(IN, { productId: P1 });
-    classify(id, 'unresolved', 'tc-1', '2026-12-02T00:00:00.000Z');
+    await classify(id, 'unresolved', 'tc-1', '2026-12-02T00:00:00.000Z');
     const classes = await automationClassFilterForWindow(t.db, '2026-10-16', '2026-12-14');
-    const p = plan(viewsWalkQuery(t.db, scope, classes.predicate, '2026-10-16', '2026-12-14'));
+    const p = await plan(
+      viewsWalkQuery(t.db, scope, classes.predicate, '2026-10-16', '2026-12-14'),
+    );
     // The union drives; each entity row is then fetched by rowid.
     expect(p).toMatch(/SCAN e\nSEARCH page_views USING INTEGER PRIMARY KEY \(rowid=\?\)/);
     for (const seek of SEEKS) expect(p).toContain(seek);
@@ -1711,8 +1705,8 @@ describe('query plans', () => {
     expect(p).not.toMatch(/SCAN page_views\b/);
   });
 
-  it('the crawls walk takes the same four seeks, not the bot index', () => {
-    const p = plan(
+  it('the crawls walk takes the same four seeks, not the bot index', async () => {
+    const p = await plan(
       crawlsWalkQuery(t.db, scope, {
         from: '2026-11-15',
         to: '2026-12-14',

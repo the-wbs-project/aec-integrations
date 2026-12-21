@@ -155,6 +155,15 @@ function assertDistinctColumnNames(raw: Database.Database, stmt: Stmt): void {
   }
 }
 
+/**
+ * Positional values, or one object of named values for `@name` placeholders.
+ * Strings, numbers, bigints, buffers and null bind as they are. Booleans bind as
+ * 1 and 0 (see `bindable`).
+ */
+export type SqlParams = unknown[];
+/** Hears every statement the database executes. A listener that throws fails it. */
+export type StatementListener = (sql: string, params: unknown[]) => void;
+
 export interface TestDb {
   /** Drizzle client over the in-memory DB, typed as the production `Db`. */
   db: Db;
@@ -162,7 +171,45 @@ export interface TestDb {
   dbCtx: DbContext;
   /** Inject into a handler factory: `createXHandler(testDb.factory)`. */
   factory: DbFactory;
-  /** Underlying better-sqlite3 handle (for raw seeding / teardown). */
+  /**
+   * Run one or more statements, separated by `;`, with no parameters. Seeds a
+   * fixture or a whole seed file.
+   */
+  exec(sql: string): Promise<void>;
+  /** Run one write. Resolves to the number of rows it changed. */
+  run(sql: string, ...params: SqlParams): Promise<{ changes: number }>;
+  /** Read the first row, or `undefined` when there is none. */
+  get<T = unknown>(sql: string, ...params: SqlParams): Promise<T | undefined>;
+  /** Read every row, as objects keyed by column name. */
+  all<T = unknown>(sql: string, ...params: SqlParams): Promise<T[]>;
+  /** Read every row as an array of values, in column order. Two columns with
+   *  the same name both survive, which they cannot in `all`. */
+  values(sql: string, ...params: SqlParams): Promise<unknown[][]>;
+  /**
+   * Run one statement that may read or write, the way `wrangler d1 execute` does:
+   * a read returns its rows and changes nothing, a write returns no rows.
+   */
+  query<T = unknown>(sql: string, ...params: SqlParams): Promise<{ rows: T[]; changes: number }>;
+  /**
+   * Run `fn` in one transaction. A throw (or rejection) rolls every statement
+   * back and rejects with the same error. `fn` must use only this harness's
+   * methods and must not start a second transaction.
+   */
+  transaction<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Call `listener` with the SQL and bound parameters of every prepared statement
+   * the database executes from now on: the code under test, drizzle and this
+   * harness alike. `exec` runs unprepared SQL and is not heard. A listener that
+   * throws makes that statement fail. Returns a function that removes the listener.
+   */
+  onStatement(listener: StatementListener): () => void;
+  /**
+   * Underlying better-sqlite3 handle. **Migration specs only**
+   * (`migration-NNNN.spec.ts`, retired by AECI-2629), plus the specs named in
+   * `SYNC_HANDLE_ALLOWLIST`. Every other spec and test helper uses the async
+   * methods above, which a Postgres harness can provide. The SQLite-only ratchet
+   * (`scripts/check-sqlite-only-sql.mjs`) fails a new use.
+   */
   raw: Database.Database;
   /** Apply one migration file by name, against whatever is already in the DB. */
   applyMigration(file: string): void;
@@ -218,10 +265,57 @@ export async function makeTestDb(opts: { upToExclusive?: string } = {}): Promise
 
   const db = sqlDb as unknown as Db;
   const dbCtx: DbContext = { db, getBookmark: () => null };
+  const listeners = observeStatements(raw);
+  const prepare = (sql: string, params: SqlParams) => ({
+    stmt: raw.prepare(sql),
+    args: params.map(bindable),
+  });
   return {
     db,
     dbCtx,
     factory: () => dbCtx,
+    exec: async (sql) => {
+      raw.exec(sql);
+    },
+    run: async (sql, ...params) => {
+      const { stmt, args } = prepare(sql, params);
+      return { changes: stmt.run(...args).changes };
+    },
+    get: async <T>(sql: string, ...params: SqlParams) => {
+      const { stmt, args } = prepare(sql, params);
+      return stmt.get(...args) as T | undefined;
+    },
+    all: async <T>(sql: string, ...params: SqlParams) => {
+      const { stmt, args } = prepare(sql, params);
+      return stmt.all(...args) as T[];
+    },
+    values: async (sql, ...params) => {
+      const { stmt, args } = prepare(sql, params);
+      return stmt.raw(true).all(...args) as unknown[][];
+    },
+    query: async <T>(sql: string, ...params: SqlParams) => {
+      const { stmt, args } = prepare(sql, params);
+      return stmt.reader
+        ? { rows: stmt.all(...args) as T[], changes: 0 }
+        : { rows: [], changes: stmt.run(...args).changes };
+    },
+    transaction: async <T>(fn: () => Promise<T>) => {
+      raw.exec('BEGIN');
+      try {
+        const out = await fn();
+        raw.exec('COMMIT');
+        return out;
+      } catch (err) {
+        if (raw.inTransaction) raw.exec('ROLLBACK');
+        throw err;
+      }
+    },
+    onStatement: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     raw,
     applyMigration: (file: string) => {
       // `defer_foreign_keys` is the pragma D1 supports and the migration sets, but
@@ -232,6 +326,56 @@ export async function makeTestDb(opts: { upToExclusive?: string } = {}): Promise
     },
     dispose: () => raw.close(),
   };
+}
+
+/**
+ * Booleans bind as 1 and 0, the way drizzle stores a `mode: 'boolean'` column.
+ * better-sqlite3 refuses a JS boolean outright; a Postgres driver takes it as is.
+ * Applies to positional values and to the values of a named-parameter object.
+ */
+function bindable(value: unknown): unknown {
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    !(value instanceof Uint8Array) &&
+    !Array.isArray(value)
+  ) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, bindable(v)]));
+  }
+  return value;
+}
+
+/** The statement methods that execute, as opposed to configure (`raw`, `pluck`). */
+const EXECUTING = new Set(['run', 'get', 'all', 'iterate']);
+
+/**
+ * Route every `prepare` on `raw` through `onStatement` listeners. Drizzle, the batch
+ * shim and the async helpers all prepare on this handle, so one wrapper hears them
+ * all. With no listener the real statement is returned untouched.
+ */
+function observeStatements(raw: Database.Database): Set<StatementListener> {
+  const listeners = new Set<StatementListener>();
+  const prepare = raw.prepare.bind(raw);
+  raw.prepare = ((sql: string) => {
+    const stmt = prepare(sql);
+    if (listeners.size === 0) return stmt;
+    return new Proxy(stmt, {
+      get(target, prop, receiver) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          if (typeof prop === 'string' && EXECUTING.has(prop)) {
+            for (const listener of [...listeners]) listener(sql, args.flat());
+          }
+          const out: unknown = value.apply(target, args);
+          // `raw(true)` and `pluck()` return the statement itself: keep the proxy.
+          return out === target ? receiver : out;
+        };
+      },
+    });
+  }) as typeof raw.prepare;
+  return listeners;
 }
 
 /**

@@ -226,12 +226,11 @@ describe('the verbatim copies of the recompute SQL', () => {
 });
 
 describe('query plan (the OR scan AECI-2257 removed)', () => {
-  it('reads integrations through its endpoint indexes, never a full scan', () => {
+  it('reads integrations through its endpoint indexes, never a full scan', async () => {
     for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) {
-      const plan = t.raw
-        .prepare(`EXPLAIN QUERY PLAN ${stmt}`)
-        .all()
-        .map((r) => String((r as { detail: string }).detail));
+      const plan = (await t.all(`EXPLAIN QUERY PLAN ${stmt}`)).map((r) =>
+        String((r as { detail: string }).detail),
+      );
       expect(plan.filter((d) => /^SCAN (i|s|t|integrations)\b/.test(d))).toEqual([]);
       expect(plan.some((d) => d.includes('integrations_source_idx'))).toBe(true);
       expect(plan.some((d) => d.includes('integrations_target_idx'))).toBe(true);

@@ -44,7 +44,7 @@ afterEach(() => t.dispose());
 
 describe('buildCatalogSitemap', () => {
   it('lists every product and vendor with its updated_at as lastmod', async () => {
-    await t.raw.prepare(`UPDATE products SET updated_at = ? WHERE id = 'p1'`).run(NEW);
+    await t.run(`UPDATE products SET updated_at = ? WHERE id = 'p1'`, NEW);
     const { xml, urlCount, base } = await buildCatalogSitemap(t.db, `${BASE}/`);
 
     expect(base).toBe(BASE);

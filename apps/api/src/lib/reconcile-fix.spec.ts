@@ -46,21 +46,21 @@ describe('fixStatements (AECI-2299)', () => {
     await t.db.insert(integrations).values({ id: u(21), sourceProductId: A, targetProductId: B });
   }
 
-  function apply(statements: string[]): void {
-    t.raw.transaction(() => {
-      for (const s of statements) t.raw.exec(s);
-    })();
+  async function apply(statements: string[]): Promise<void> {
+    await t.transaction(async () => {
+      for (const s of statements) await t.exec(s);
+    });
   }
 
-  const row = (id: string) =>
-    t.raw.prepare(`SELECT integration_count, updated_at FROM products WHERE id = ?`).get(id) as {
+  const row = async (id: string) =>
+    (await t.get(`SELECT integration_count, updated_at FROM products WHERE id = ?`, id)) as {
       integration_count: number;
       updated_at: string;
     };
 
-  const driftedIds = () =>
+  const driftedIds = async () =>
     [
-      ...new Set(evaluateDrift(t.raw.prepare(driftQuery()).all() as never).map((d) => d.productId)),
+      ...new Set(evaluateDrift((await t.all(driftQuery())) as never).map((d) => d.productId)),
     ].sort();
 
   it('is empty for no ids', () => {
@@ -85,31 +85,34 @@ describe('fixStatements (AECI-2299)', () => {
 
   it('repairs the named products and stamps their updated_at, and touches no other', async () => {
     await seed();
-    expect(driftedIds()).toEqual([A, C]);
+    expect(await driftedIds()).toEqual([A, C]);
     const before = new Date().toISOString();
 
-    apply(fixStatements([A]));
+    await apply(fixStatements([A]));
 
-    expect(row(A).integration_count).toBe(1);
-    expect(row(A).updated_at).toMatch(ISO_MS);
-    expect(row(A).updated_at >= before.slice(0, 19)).toBe(true);
+    expect((await row(A)).integration_count).toBe(1);
+    expect((await row(A)).updated_at).toMatch(ISO_MS);
+    expect((await row(A)).updated_at >= before.slice(0, 19)).toBe(true);
     // B was never drifted and C was not named: both keep their stored values.
-    expect(row(B)).toEqual({ integration_count: 1, updated_at: OLD });
-    expect(row(C)).toEqual({ integration_count: 7, updated_at: OLD });
-    expect(driftedIds()).toEqual([C]);
+    expect(await row(B)).toEqual({ integration_count: 1, updated_at: OLD });
+    expect(await row(C)).toEqual({ integration_count: 7, updated_at: OLD });
+    expect(await driftedIds()).toEqual([C]);
   });
 
   it('never stamps at or behind a products watermark ahead of the clock', async () => {
     await seed();
     const ahead = '2999-01-01T00:00:00.000Z';
-    t.raw
-      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
-      .run(ALGOLIA_WATERMARK_KEY, JSON.stringify({ products: ahead }), ahead);
+    await t.run(
+      `INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`,
+      ALGOLIA_WATERMARK_KEY,
+      JSON.stringify({ products: ahead }),
+      ahead,
+    );
 
-    apply(fixStatements([A, C]));
+    await apply(fixStatements([A, C]));
 
-    expect(row(A)).toEqual({ integration_count: 1, updated_at: '2999-01-01T00:00:00.001Z' });
-    expect(row(C)).toEqual({ integration_count: 0, updated_at: '2999-01-01T00:00:00.001Z' });
-    expect(driftedIds()).toEqual([]);
+    expect(await row(A)).toEqual({ integration_count: 1, updated_at: '2999-01-01T00:00:00.001Z' });
+    expect(await row(C)).toEqual({ integration_count: 0, updated_at: '2999-01-01T00:00:00.001Z' });
+    expect(await driftedIds()).toEqual([]);
   });
 });
