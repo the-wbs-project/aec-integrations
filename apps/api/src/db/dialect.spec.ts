@@ -11,6 +11,7 @@ import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
 
 import {
+  columnExistsQuery,
   groupConcat,
   isFalse,
   isNotTrue,
@@ -31,6 +32,9 @@ import {
   randomUuidV4,
   scalarMax,
   scalarMin,
+  tableDdlQuery,
+  tableExistsQuery,
+  tableRowEstimate,
 } from './dialect';
 import { auditLog, pageViews } from './schema';
 
@@ -248,5 +252,53 @@ describe('dialect, AECI-2609 builders: run on SQLite', () => {
     for (const v of [sql`0`, sql`1`, sql`NULL`]) {
       expect(scalar(isNotTrue(v))).toBe(scalar(sql`coalesce(${v}, 0) = 0`));
     }
+  });
+});
+
+describe('dialect, AECI-2614 table introspection: the SQL the call sites wrote by hand', () => {
+  it('tableRowEstimate is two rowid edge probes, 0 on an empty table', () => {
+    expect(toSQL(tableRowEstimate('page_views'))).toEqual({
+      sql: 'coalesce((SELECT max(rowid) FROM "page_views") - (SELECT min(rowid) FROM "page_views") + 1, 0)',
+      params: [],
+    });
+  });
+
+  it('the CLI probes are byte-identical to the constants they replace', () => {
+    expect(tableExistsQuery('licenses')).toBe(
+      `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'licenses';`,
+    );
+    expect(tableDdlQuery('audit_log')).toBe(
+      `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'audit_log';`,
+    );
+    expect(columnExistsQuery('taxonomy_categories', 'product_count')).toBe(
+      `SELECT "name" FROM pragma_table_info('taxonomy_categories') WHERE "name" = 'product_count';`,
+    );
+  });
+
+  it('answers on a real database', () => {
+    const db = new Database(':memory:');
+    db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, c TEXT)');
+    const get = (q: string) => db.prepare(q).all();
+    expect(get(tableExistsQuery('t'))).toEqual([{ name: 't' }]);
+    expect(get(tableExistsQuery('missing'))).toEqual([]);
+    expect(get(tableDdlQuery('t'))).toEqual([
+      { sql: 'CREATE TABLE t (id INTEGER PRIMARY KEY, c TEXT)' },
+    ]);
+    expect(get(columnExistsQuery('t', 'c'))).toEqual([{ name: 'c' }]);
+    expect(get(columnExistsQuery('t', 'nope'))).toEqual([]);
+    const estimate = () => {
+      const { sql: text, params } = toSQL(sql`select ${tableRowEstimate('t')} as n`);
+      return (db.prepare(text).get(...params) as { n: number }).n;
+    };
+    expect(estimate()).toBe(0);
+    db.exec("INSERT INTO t (c) VALUES ('a'), ('b'), ('c')");
+    expect(estimate()).toBe(3);
+    db.close();
+  });
+
+  it('refuses an identifier that could carry SQL', () => {
+    expect(() => tableExistsQuery("x' OR '1'='1")).toThrow(/unsafe identifier/);
+    expect(() => tableRowEstimate('page_views"; DROP TABLE x; --')).toThrow(/unsafe identifier/);
+    expect(() => columnExistsQuery('t', 'C')).toThrow(/unsafe identifier/);
   });
 });

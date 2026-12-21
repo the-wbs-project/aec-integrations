@@ -246,3 +246,71 @@ export function sqlText(fragment: SQL): string {
   }
   return text;
 }
+
+// ─── AECI-2614: table introspection ─────────────────────────────────────────
+//
+// SQLite keeps its catalogue in `sqlite_master` and gives every ordinary table a hidden
+// `rowid`. Postgres has neither: its catalogue is `information_schema` and `pg_class`.
+// App code that only needs the list of tables reads it from the Drizzle schema
+// (`./schema-tables`), not from the database. These builders are for the reads that
+// must ask the live database: the ops CLIs probe a tier that may not have reached a
+// migration yet, and the admin System page estimates two big tables' row counts.
+
+const SAFE_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
+
+function identifier(name: string): string {
+  if (!SAFE_IDENTIFIER.test(name)) throw new Error(`dialect: unsafe identifier ${name}`);
+  return name;
+}
+
+/**
+ * A cheap row-count estimate for one table, as a scalar SQL expression that reads a
+ * handful of rows. Never NULL: an empty table reads 0.
+ *
+ * SQLite: `max(rowid) − min(rowid) + 1`, as two scalar subqueries so each is one b-tree
+ * edge probe (SQLite's min/max shortcut applies only to a query with one aggregate). An
+ * upper bound: exact while rows are only appended or pruned from the oldest end, high
+ * by any row deleted from the middle.
+ *
+ * Postgres arm, for the flip: `(SELECT greatest(reltuples, 0)::bigint FROM pg_class
+ * WHERE oid = to_regclass('<table>'))`, the planner's estimate as of the last
+ * `ANALYZE` or autovacuum. It is neither an upper nor a lower bound.
+ */
+export function tableRowEstimate(table: string): SQL {
+  const t = sql.identifier(identifier(table));
+  return sql`coalesce((SELECT max(rowid) FROM ${t}) - (SELECT min(rowid) FROM ${t}) + 1, 0)`;
+}
+
+/**
+ * SQL text for a CLI to run through `wrangler d1 execute --command`: one row with a
+ * `name` column when `table` exists on the live database, none when it does not.
+ *
+ * Postgres arm: `SELECT table_name AS "name" FROM information_schema.tables WHERE
+ * table_schema = current_schema() AND table_name = '<table>';`.
+ */
+export function tableExistsQuery(table: string): string {
+  return `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = '${identifier(table)}';`;
+}
+
+/**
+ * SQL text for a CLI: one row with an `sql` column holding the table's `CREATE TABLE`
+ * text, none when the table does not exist. SQLite appends each `ADD COLUMN` to that
+ * text, so a caller tests it for a column a later migration added.
+ *
+ * Postgres keeps no `CREATE TABLE` text. The flip replaces each DDL read with
+ * {@link columnExistsQuery} probes for the columns its caller tests.
+ */
+export function tableDdlQuery(table: string): string {
+  return `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = '${identifier(table)}';`;
+}
+
+/**
+ * SQL text for a CLI: one row with a `name` column when `table` has `column` on the
+ * live database, none when it does not.
+ *
+ * Postgres arm: `SELECT column_name AS "name" FROM information_schema.columns WHERE
+ * table_schema = current_schema() AND table_name = '<table>' AND column_name = '<column>';`.
+ */
+export function columnExistsQuery(table: string, column: string): string {
+  return `SELECT "name" FROM pragma_table_info('${identifier(table)}') WHERE "name" = '${identifier(column)}';`;
+}

@@ -15,11 +15,7 @@
   "src/lib/outbound-clicks-export.ts": {
     "ifnull": 1
   },
-  "src/lib/retention-prune.ts": {
-    "rowid": 1
-  },
   "src/lib/retract-product.ts": {
-    "sqlite_master": 14,
     "group_concat": 7,
     "randomblob(": 5,
     "hex(": 5,
@@ -30,12 +26,5 @@
     "json_set": 2,
     "json_extract": 1,
     "strftime": 2
-  },
-  "src/lib/retract-vendor.ts": {
-    "sqlite_master": 3
-  },
-  "src/routes/admin-system.ts": {
-    "sqlite_master": 1,
-    "rowid": 2
   }
 }

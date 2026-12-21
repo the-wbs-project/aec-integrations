@@ -7561,7 +7561,7 @@ export const AdminSystemResponseSchema = z.object({
     tables: z.array(z.object({
       table: z.string(),
       rows: z.number().int().nonnegative(),
-      estimated: z.literal(true).optional(),    // AECI-1484: rowid-range estimate, see below
+      estimated: z.literal(true).optional(),    // AECI-1484: a cheap estimate, see below
     })),
   }),
   stats_freshness: AdminStatsFreshnessSchema,
@@ -7749,22 +7749,27 @@ cron skips for want of Algolia credentials. Null is never "clean". The per-index
 
 ##### The D1 footprint
 
-`database.tables` enumerates the **live** user tables from `sqlite_master` at
-request time (excluding `sqlite_%`, `_cf_%`, and `d1_migrations` — the same
-predicate `apps/datatool/src/introspect.ts` uses), then counts them in `UNION ALL`s
-chunked at D1's five-term compound limit, name-ordered. Runtime introspection rather
-than a hardcoded list, so a table added by a migration appears without a code change.
+`database.tables` lists every table the Drizzle schema declares (`SCHEMA_TABLE_NAMES` in
+`apps/api/src/db/schema-tables.ts`, AECI-2614), then counts them in `UNION ALL`s chunked
+at D1's five-term compound limit, name-ordered. Before AECI-2614 the list came from
+`sqlite_master`, which Postgres does not have. drizzle-kit generates every migration from
+the schema, so a table added by a migration appears with no further code change.
+`schema-tables.spec.ts` asserts that the schema and the migrated database name the same
+tables. A table on the database that the schema does not declare is not listed.
 
 **`page_views` and `audit_log` are estimated on the default load** (AECI-1484). A
 `COUNT(*)` walks every index entry, and those two tables were about 90% of the rows
-each load read. Their `rows` is `max(rowid) − min(rowid) + 1`, read as two scalar
-subqueries so each is one b-tree probe, and the row carries `estimated: true`. The
-figure is an upper bound. It is exact while rows are only appended or pruned from the
+each load read. Their `rows` is `tableRowEstimate` from `apps/api/src/db/dialect.ts`.
+On D1 that is `max(rowid) − min(rowid) + 1`, read as two scalar subqueries so each is
+one b-tree probe, and the row carries `estimated: true`. On D1 the figure is an upper
+bound. It is exact while rows are only appended or pruned from the
 oldest end, which is the §7.4 retention prune's shape on `page_views`. Nothing prunes
 `audit_log`. A row deleted from the middle makes it read high. `?recompute=1` counts
 every table exactly, and then no row carries `estimated`. An absent `estimated` means
 the figure was counted. No snapshot holds either count, so there was nothing cheaper to
-read. The web screen does not yet mark an estimated row.
+read. The web screen does not yet mark an estimated row. After the Postgres move
+(ADR 0065) the estimate will be `pg_class.reltuples`, the planner's figure as of the last
+`ANALYZE`, which can read low or high.
 
 `size_bytes` comes from D1's own `meta.size_after` (there is no supported
 `PRAGMA page_count` on D1). It is `null` — rendered "unknown" — wherever that field

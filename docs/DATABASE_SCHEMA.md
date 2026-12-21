@@ -6848,8 +6848,9 @@ table. It is never joined to `page_views` (`ADMIN_PANEL_SPEC.md` §13 D7).
 index. Nothing else in the app reads it yet.
 
 **Retention: 400 days, enforced by retention-prune** (`apps/api/src/lib/retention-prune.ts`). The
-table has no integer id, so the prune pages the implicit `rowid` under the same chunk caps, with
-`day < cutoff day` as the authoritative predicate. A `metrics_daily` snapshot gap stops it too.
+table has no integer id, so the prune pages the key `(day, user_id)` under the same chunk caps
+(AECI-2614; it paged SQLite's `rowid` before), with `day < cutoff day` as the authoritative
+predicate. The key read seeks `user_activity_daily_day_idx`. A `metrics_daily` snapshot gap stops it too.
 Window: `USER_ACTIVITY_RETENTION_DAYS` in `@aeci/shared`, overridable per tier by the like-named
 env var with the 30-day floor. `ADMIN_PANEL_SPEC.md` §7.4.
 
@@ -7902,7 +7903,7 @@ Backup policy is deferred to a dedicated operational document — `docs/runbooks
 - `page_views` retention: **400 days**, settled by `ADMIN_PANEL_SPEC.md` §13 D5 and **enforced since AECI-584** by the daily 03:00 UTC pruning cron — not indefinite, though it deletes nothing until ~2027-07 given the 2026-06-23 data start. 400 rather than 180 because D1 Time Travel gives only ~30 days of point-in-time recovery, so a prune is effectively permanent, and 400 is the first window that keeps year-over-year comparison possible. Since AECI-1228 each day is first copied to the permanent R2 archive, kept indefinitely (§9.15, ADR 0050)
 - `metrics_daily` retention: **indefinite** — it is the long memory that survives the `page_views` prune (AECI-581 / §7.1). The pruning cron never touches it, and never prunes a `page_views` day it has not captured; both are asserted by test (§9.3)
 - `job_runs` retention: 90 days per `ADMIN_PANEL_SPEC.md` §7.4 — **enforced since AECI-584** (§9.4). This is the window that bites first, around 2026-11-11
-- `user_activity_daily` retention: **400 days**, enforced by the same 03:00 prune since AECI-1208 (§9.11). It pages `rowid` because the table has no integer id. Erasure deletes a user's rows sooner. The privacy policy promises "about 13 months"
+- `user_activity_daily` retention: **400 days**, enforced by the same 03:00 prune since AECI-1208 (§9.11). It pages the key `(day, user_id)` because the table has no integer id (AECI-2614). Erasure deletes a user's rows sooner. The privacy policy promises "about 13 months"
 - `vendor_activity_daily` retention: **indefinite**, like `metrics_daily` (AECI-1210, §9.12). It is small, holds no user id, and is not in the prune's `PRUNABLE` list
 - `promote_jobs`: indefinite for Stage 1 (see §8.5). The row is a duplicate **guard**, not a log — pruning it below a 90-day floor re-opens the AECI-571 replay window. At a handful of promotes a day and ~10 KB a row this is ~100 MB per 10,000 promotes, so there is no pressure to prune; the `created_at` index is there so a future sweep is a cheap range delete
 - Every prune run that deletes anything writes exactly **one** `retention.pruned` `audit_log` row, in the same atomic batch as its deletes (`STAGE_1_SPEC.md` §26.1's scheduled-deletion exception / ADR 0022). A run that deletes nothing writes none. That row is the only durable record that the rows ever existed

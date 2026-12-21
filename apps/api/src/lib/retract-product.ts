@@ -166,6 +166,7 @@
 import { TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
 
 import { abortExprText, isAbortError } from '../db/batch';
+import { columnExistsQuery, tableDdlQuery, tableExistsQuery } from '../db/dialect';
 import { pairCacheTag } from '../routes/promote-pair';
 import type { PortalNotificationId } from './notifications/registry';
 
@@ -367,7 +368,7 @@ function scopes(p: string, opts: { includePairs: boolean } = { includePairs: tru
  * product id is interpolated as a quoted literal into every subquery.
  */
 /**
- * Does this `CREATE TABLE` text (from `sqlite_master.sql`) declare both vendor-held
+ * Does this `CREATE TABLE` text (from a {@link tableDdlQuery} read) declare both vendor-held
  * columns? The TypeScript twin of `ddlHasColumn` in
  * `scripts/ops/2026-09-retraction-consumer/vendor-held.mjs`, which this package cannot
  * import. A declared type must follow the name, so a CHECK expression does not count.
@@ -395,7 +396,7 @@ export function ddlHasVendorHeldColumns(ddl: string | null | undefined): boolean
 export function tableDdlOrThrow(sql: string | null | undefined, table: string): string {
   if (typeof sql !== 'string' || sql.trim() === '') {
     throw new Error(
-      `could not read the table definition of "${table}" from sqlite_master, so the ` +
+      `could not read the table definition of "${table}" from the database, so the ` +
         'vendor-held refusal cannot be checked. Refusing to continue.',
     );
   }
@@ -403,59 +404,59 @@ export function tableDdlOrThrow(sql: string | null | undefined, table: string): 
 }
 
 /** The DDL probe the CLI runs before {@link buildFootprintSql}. */
-export const INTEGRATIONS_DDL_SQL = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'integrations';`;
+export const INTEGRATIONS_DDL_SQL = tableDdlQuery('integrations');
 
 /** AECI-1088: the same probe for `connector_evidenced_pairs`, whose vendor-held columns
  *  arrive with migration 0049. */
-export const EVIDENCED_PAIRS_DDL_SQL = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'connector_evidenced_pairs';`;
+export const EVIDENCED_PAIRS_DDL_SQL = tableDdlQuery('connector_evidenced_pairs');
 
 /** AECI-1007: does the per-side links table exist on this tier yet? One row when it
  *  does, none when migration 0045 has not reached it. */
-export const VENDOR_LINKS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'integration_vendor_links';`;
+export const VENDOR_LINKS_TABLE_SQL = tableExistsQuery('integration_vendor_links');
 
 /** AECI-1175: does the vendor-reply table exist on this tier yet? One row when it
  *  does, none when migration 0058 has not reached it. */
-export const REVIEW_RESPONSES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'review_responses';`;
+export const REVIEW_RESPONSES_TABLE_SQL = tableExistsQuery('review_responses');
 
 /** AECI-1613: does the reviewer-update table exist on this tier yet? One row when it
  *  does, none when migration 0108 has not reached it. */
-export const REVIEW_UPDATES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'review_updates';`;
+export const REVIEW_UPDATES_TABLE_SQL = tableExistsQuery('review_updates');
 
 /** AECI-2343: does the data-object list table exist on this tier yet? One row when it
  *  does, none when migration 0147 has not reached it. */
-export const PRODUCT_DATA_OBJECTS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'product_data_objects';`;
+export const PRODUCT_DATA_OBJECTS_TABLE_SQL = tableExistsQuery('product_data_objects');
 
 /** AECI-1536: does the private-thread table exist on this tier yet? One row when it
  *  does, none when migration 0100 has not reached it. */
-export const CLAIM_THREADS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_threads';`;
+export const CLAIM_THREADS_TABLE_SQL = tableExistsQuery('claim_threads');
 
 /** AECI-2039: does `claim_owner_answers` exist on the target tier (migration 0131)? */
-export const CLAIM_OWNER_ANSWERS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_owner_answers';`;
+export const CLAIM_OWNER_ANSWERS_TABLE_SQL = tableExistsQuery('claim_owner_answers');
 
 /** AECI-2139: does `claim_aeci_corrections` exist on the target tier (migration 0138)? */
-export const CLAIM_AECI_CORRECTIONS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_aeci_corrections';`;
+export const CLAIM_AECI_CORRECTIONS_TABLE_SQL = tableExistsQuery('claim_aeci_corrections');
 
 /** AECI-2257: do the taxonomy tables carry migration 0143's stored counts yet? One row
  *  when they do, none before 0143 reaches the tier. */
-export const TAXONOMY_STORED_COUNTS_SQL = `SELECT "name" FROM pragma_table_info('taxonomy_categories') WHERE "name" = 'product_count';`;
+export const TAXONOMY_STORED_COUNTS_SQL = columnExistsQuery('taxonomy_categories', 'product_count');
 
 /** AECI-1350: does the `licenses` table exist on this tier yet? One row when it does,
  *  none when migration 0073 has not reached it. */
-export const LICENSES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'licenses';`;
+export const LICENSES_TABLE_SQL = tableExistsQuery('licenses');
 
 /** AECI-1092: the contest table's DDL. It carries `evidenced_pair_id` on a tier
  *  migration 0050 has reached, and not before. */
-export const CONTESTS_DDL_SQL = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'integration_field_challenges';`;
+export const CONTESTS_DDL_SQL = tableDdlQuery('integration_field_challenges');
 
 /** AECI-1192: the `audit_log` DDL. It carries `vendor_id`, `product_id`, `vendor_tier`
  *  and `vendor_entitlement_status` on a tier migration 0063 has reached, and not before.
  *  SQLite appends an `ADD COLUMN` to the stored `CREATE TABLE` text, so the DDL shows it. */
-export const AUDIT_LOG_DDL_SQL = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'audit_log';`;
+export const AUDIT_LOG_DDL_SQL = tableDdlQuery('audit_log');
 
 /** AECI-929: the `page_views` DDL. It carries `pair_product_a_id` / `_b_id` on a tier
  *  migration 0067 has reached, and not before. Same `ADD COLUMN` reasoning as
  *  {@link AUDIT_LOG_DDL_SQL}. */
-export const PAGE_VIEWS_DDL_SQL = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'page_views';`;
+export const PAGE_VIEWS_DDL_SQL = tableDdlQuery('page_views');
 
 /** Does this `page_views` DDL carry 0067's pair columns? The last one added is the
  *  test. A tier without them has no row that can name the product on a pair side,

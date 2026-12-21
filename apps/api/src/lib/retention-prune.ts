@@ -69,7 +69,7 @@
  *      `PAGE_VIEWS_ARCHIVE` bucket is bound, and in production even when it is
  *      not (fail closed). Demo and local dev have no bucket and no gate.
  *
- * ─── Why a rowid cursor ──────────────────────────────────────────────────────
+ * ─── Why a key cursor ────────────────────────────────────────────────────────
  *
  * When this was written `page_views` had no leading-`created_at` index (all
  * were `(dimension, created_at)`), so a bare `DELETE … WHERE created_at < ?` was a
@@ -99,16 +99,22 @@
  *     is a build flag rather than standard SQLite, and it cannot report a count.
  *   - **`… WHERE id IN (?, ?, …)`** would put the chunk size into the bound
  *     parameter count, and D1's documented per-query parameter cap is well below
- *     {@link PRUNE_CHUNK_ROWS}. Every delete below binds three regardless of
- *     chunk size, and every AECI-1917 sentinel four, so the limit is simply not
- *     reachable.
+ *     {@link PRUNE_CHUNK_ROWS}. Every id-table delete below binds three regardless
+ *     of chunk size, every day-table delete at most eleven, and every AECI-1917
+ *     sentinel at most eight, so the limit is simply not reachable.
  *
- * **`user_activity_daily` has no integer id** (AECI-1208): its key is
- * `(user_id, day)`. It pages the implicit `rowid` instead, with the same shape:
- * read up to {@link PRUNE_CHUNK_ROWS} rowids with `day < cutoff`, then delete
- * `day < cutoff AND rowid > cursor AND rowid <= last`. The day predicate is the
- * authority and the rowid range only paginates, exactly as for the id tables,
- * and the count still comes from the rowids read. Three binds per statement.
+ * **The two day tables have no integer id.** `user_activity_daily` (AECI-1208) is
+ * keyed `(user_id, day)`, and `page_view_product_daily` (AECI-2262) by its five-column
+ * primary key, which leads with `day`. Each pages a unique key that leads with its day
+ * column (AECI-2614): `(day, user_id)`, and the rollup's primary key in its own order.
+ * A chunk reads up to {@link PRUNE_CHUNK_ROWS} keys with `day < cutoff` in key order,
+ * after the previous chunk's last key, then deletes `day < cutoff AND key > cursor AND
+ * key <= last`, with the keys compared as SQL row values. The first chunk has no lower
+ * bound. The day predicate is the authority and the key range only paginates, exactly
+ * as for the id tables, and the count still comes from the keys read. Before AECI-2614
+ * these tables paged SQLite's hidden `rowid`, which Postgres does not have, and walked
+ * the whole table in rowid order to find the due days. The key reads seek the day
+ * index (`user_activity_daily_day_idx`) or the primary key's leading `day` instead.
  *
  * The general hazard is real even if these two instances are not: the harness is
  * better-sqlite3, not workerd, so a divergence in SQLite build options passes
@@ -258,16 +264,22 @@ export type WindowedTable = Exclude<
  *
  * - `kind: 'id'`: an AUTOINCREMENT `id` cursor, with an ISO-timestamp age column
  *   compared against the cutoff instant.
- * - `kind: 'day'`: no integer id (a composite key), so the cursor is the implicit
- *   `rowid`, and the age column is a `YYYY-MM-DD` day compared against the cutoff
- *   day. See the header.
+ * - `kind: 'day'`: no integer id, so the cursor is `key`, a unique column list that
+ *   leads with the age column, compared as a row value. The age column is a
+ *   `YYYY-MM-DD` day compared against the cutoff day. See the header.
  *
  * The age column is the authoritative predicate either way. Widened to the base
  * Drizzle types so one code path serves every table.
  */
 type PruneSource =
   | { kind: 'id'; table: SQLiteTable; id: SQLiteColumn; age: SQLiteColumn }
-  | { kind: 'day'; table: SQLiteTable; age: SQLiteColumn };
+  | {
+      kind: 'day';
+      table: SQLiteTable;
+      age: SQLiteColumn;
+      /** Unique, and `key[0]` is `age`, so key order is day order. */
+      key: readonly [SQLiteColumn, ...SQLiteColumn[]];
+    };
 
 const SOURCES: Record<WindowedTable, PruneSource> = {
   page_views: { kind: 'id', table: pageViews, id: pageViews.id, age: pageViews.createdAt },
@@ -284,7 +296,13 @@ const SOURCES: Record<WindowedTable, PruneSource> = {
     id: notificationDeliveryEvents.id,
     age: notificationDeliveryEvents.createdAt,
   },
-  user_activity_daily: { kind: 'day', table: userActivityDaily, age: userActivityDaily.day },
+  user_activity_daily: {
+    kind: 'day',
+    table: userActivityDaily,
+    age: userActivityDaily.day,
+    // The primary key is `(user_id, day)`. Day first, so the read seeks `day_idx`.
+    key: [userActivityDaily.day, userActivityDaily.userId],
+  },
   ownership_sync_deliveries: {
     kind: 'id',
     table: ownershipSyncDeliveries,
@@ -293,12 +311,20 @@ const SOURCES: Record<WindowedTable, PruneSource> = {
   },
 };
 
-/** The rollup's source: a `day` table, paged by `rowid`, cut at `page_views`' cutoff day. */
-const PRODUCT_DAILY_SOURCE = {
+/** The rollup's source: a `day` table, paged by its primary key, cut at the `page_views`
+ *  cutoff day. The key is the primary key in its declared order, which leads with `day`. */
+const PRODUCT_DAILY_SOURCE: Extract<PruneSource, { kind: 'day' }> = {
   kind: 'day',
   table: pageViewProductDaily,
   age: pageViewProductDaily.day,
-} as const satisfies PruneSource;
+  key: [
+    pageViewProductDaily.day,
+    pageViewProductDaily.productId,
+    pageViewProductDaily.human,
+    pageViewProductDaily.ownerVisit,
+    pageViewProductDaily.trafficClass,
+  ],
+};
 
 /** The value a table's age column is compared against: the cutoff instant for a
  *  timestamp column, the cutoff day for a day column. */
@@ -573,7 +599,8 @@ interface ChunkPlan {
   /** `page_views` only: the `page_view_classifications` rows its chunks delete
    *  first. Zero for every other table. */
   childRowsDeleted: number;
-  /** The last key the chunks cover (`id`, or `rowid` for a day table). 0 when none. */
+  /** The last `id` the chunks cover. 0 when none, and always 0 for a day table, whose
+   *  cursor is a key tuple that only its own sentinel reads. */
   cursor: number;
   /** `page_views` only: the UTC days of the rows the chunks delete, in no order. Read from
    *  the chunk reads' own rows, so it costs no extra row (AECI-940). Empty otherwise. */
@@ -685,10 +712,14 @@ async function planChunks(db: Db, table: WindowedTable, cutoffIso: string): Prom
 }
 
 /**
- * {@link planChunks} for a table with no integer id (AECI-1208). Pages the
- * implicit `rowid` under the same caps, so the chunk size, the per-table ceiling,
- * the exact count, the "predicate is the authority" rule and the sentinel are all
- * unchanged. `cutoffDay` is a `YYYY-MM-DD` compared against the table's day column.
+ * {@link planChunks} for a table with no integer id (AECI-1208, AECI-2262). Pages the
+ * source's unique `key` (AECI-2614) under the same caps, so the chunk size, the
+ * per-table ceiling, the exact count, the "predicate is the authority" rule and the
+ * sentinel are all unchanged. `cutoffDay` is a `YYYY-MM-DD` compared against the
+ * table's day column.
+ *
+ * The sentinel counts the rows with `day < cutoff AND key <= cursor`. It needs no lower
+ * bound: the first chunk had none, so every due row up to the cursor was planned.
  */
 async function planDayChunks(
   db: Db,
@@ -697,21 +728,21 @@ async function planDayChunks(
 ): Promise<ChunkPlan> {
   const statements: BatchStmt[] = [];
   let rowsDeleted = 0;
-  let cursor = 0;
-  const rowid = sql<number>`rowid`;
+  let cursor: readonly unknown[] | null = null;
+  const due = lt(src.age, cutoffDay);
+  const keyFields = Object.fromEntries(src.key.map((column, i) => [`k${i}`, column]));
+  const keyOf = (row: Record<string, unknown>) => src.key.map((_, i) => row[`k${i}`]);
 
   const finish = (truncated: boolean): ChunkPlan => ({
     sentinels:
-      rowsDeleted > 0
+      cursor !== null && rowsDeleted > 0
         ? [
             abortWhen(
               db,
               sql`(${db
                 .select({ n: count() })
                 .from(src.table)
-                .where(
-                  and(lt(src.age, cutoffDay), gt(rowid, 0), lte(rowid, cursor)),
-                )}) <> ${rowsDeleted}`,
+                .where(and(due, keyCompare(src.key, '<=', cursor)))}) <> ${rowsDeleted}`,
             ),
           ]
         : [],
@@ -719,33 +750,46 @@ async function planDayChunks(
     rowsDeleted,
     truncated,
     childRowsDeleted: 0,
-    cursor,
+    cursor: 0,
     touchedDays: [],
   });
 
   for (let chunk = 0; chunk < MAX_CHUNKS_PER_TABLE; chunk += 1) {
-    const rowids = (
+    const after = cursor === null ? undefined : keyCompare(src.key, '>', cursor);
+    const keys = (
       await db
-        .select({ rowid })
+        .select(keyFields)
         .from(src.table)
-        .where(and(lt(src.age, cutoffDay), gt(rowid, cursor)))
-        .orderBy(asc(rowid))
+        .where(and(due, after))
+        .orderBy(...src.key.map((column) => asc(column)))
         .limit(PRUNE_CHUNK_ROWS)
-    ).map((r) => Number(r.rowid));
+    ).map(keyOf);
 
-    if (rowids.length === 0) return finish(false);
+    if (keys.length === 0) return finish(false);
 
-    const last = rowids[rowids.length - 1] as number;
-    statements.push(
-      db.delete(src.table).where(and(lt(src.age, cutoffDay), gt(rowid, cursor), lte(rowid, last))),
-    );
-    rowsDeleted += rowids.length;
+    const last = keys[keys.length - 1] as unknown[];
+    statements.push(db.delete(src.table).where(and(due, after, keyCompare(src.key, '<=', last))));
+    rowsDeleted += keys.length;
     cursor = last;
 
-    if (rowids.length < PRUNE_CHUNK_ROWS) return finish(false);
+    if (keys.length < PRUNE_CHUNK_ROWS) return finish(false);
   }
 
   return finish(true);
+}
+
+/** `(k1, k2, …) <op> (?, ?, …)`: a row-value comparison of a key against bound values.
+ *  SQLite and Postgres both compare row values left to right, as key order does. */
+function keyCompare(key: readonly SQLiteColumn[], op: '>' | '<=', values: readonly unknown[]): SQL {
+  const columns = sql.join(
+    key.map((column) => sql`${column}`),
+    sql`, `,
+  );
+  const bound = sql.join(
+    values.map((value) => sql`${value}`),
+    sql`, `,
+  );
+  return sql`(${columns}) ${sql.raw(op)} (${bound})`;
 }
 
 /** `(day, version)` of the ledger row in a correlated subquery. Spelled out, because

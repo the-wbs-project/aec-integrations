@@ -921,10 +921,10 @@ grant), admin → 200. Each new read endpoint the epic adds belongs in that spec
 `ROUTES` table.
 
 `/api/admin/system` is worth one extra line because it reads more widely than the
-others: it enumerates the live table list from `sqlite_master` and counts every
-row. It returns **counts and table names only** — never a row's contents — so it
-exposes no user data, and it remains a read: the `sqlite_master` walk and the
-`COUNT(*)` union write nothing.
+others: it counts the rows of every table the Drizzle schema declares (AECI-2614).
+It returns **counts and table names only** — never a row's contents — so it
+exposes no user data, and it remains a read: the `COUNT(*)` union and the two
+estimates write nothing.
 
 The three analytics endpoints read `page_views`, which by design holds **no user linkage** — a
 UA _hash_ and a referrer _host_, never a full URL or query. `ADMIN_PANEL_SPEC.md`

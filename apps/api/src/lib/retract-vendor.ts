@@ -123,15 +123,16 @@ import {
   REVIEW_RESPONSES_TABLE_SQL,
 } from './retract-product';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
+import { tableExistsQuery } from '../db/dialect';
 
 /** AECI-1623: does `vendor_suspensions` exist on the target tier (migration 0102)? */
-export const VENDOR_SUSPENSIONS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'vendor_suspensions';`;
+export const VENDOR_SUSPENSIONS_TABLE_SQL = tableExistsQuery('vendor_suspensions');
 
 /** AECI-1350: does `billing_accounts` exist on the target tier (migration 0073)? */
-export const BILLING_ACCOUNTS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'billing_accounts';`;
+export const BILLING_ACCOUNTS_TABLE_SQL = tableExistsQuery('billing_accounts');
 
 /** AECI-1416: does `product_proposals` exist on the target tier (migration 0084)? */
-export const PRODUCT_PROPOSALS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'product_proposals';`;
+export const PRODUCT_PROPOSALS_TABLE_SQL = tableExistsQuery('product_proposals');
 
 export {
   AUDIT_LOG_DDL_SQL,

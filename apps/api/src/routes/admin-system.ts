@@ -74,7 +74,9 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 
 import { getDb, type Db } from '../db/client';
+import { tableRowEstimate } from '../db/dialect';
 import { statsCache } from '../db/schema';
+import { SCHEMA_TABLE_NAMES } from '../db/schema-tables';
 import type { Env } from '../env';
 import { json } from '../http';
 import { note } from '../lib/admin-analytics';
@@ -127,14 +129,6 @@ const CRON_DERIVATIONS: Partial<Record<AdminCronJob, string>> = {
   // The 08:00 sync upserts the singleton watermark row after pushing.
   'algolia-sync': `stats_cache['${ALGOLIA_WATERMARK_KEY}'].computed_at`,
 };
-
-/**
- * Table names that are never user data: SQLite internals (`sqlite_%`),
- * Cloudflare D1 internals (`_cf_%`), and the per-database migration ledger.
- * Byte-equal to `apps/datatool/src/introspect.ts`'s predicate — the other place
- * in the repo that enumerates D1's user tables.
- */
-const EXCLUDE_TABLES_SQL = sql`name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`;
 
 /**
  * **D1 compiles SQLite with `SQLITE_MAX_COMPOUND_SELECT = 5`.** A sixth `UNION
@@ -211,43 +205,32 @@ function durationMs(startedAt: string, finishedAt: string | null): number | null
 const ESTIMATED_TABLES: ReadonlySet<string> = new Set(['page_views', 'audit_log']);
 
 /**
- * Per-table row counts for every user table.
+ * Per-table row counts for every table the Drizzle schema declares.
  *
- * Enumerating `sqlite_master` rather than walking the Drizzle schema keeps the
- * screen honest about what is actually in the database — a table created by a
- * migration but not yet modelled still shows up — and matches `datatool`'s
- * runtime-introspection precedent.
+ * The list is {@link SCHEMA_TABLE_NAMES} (AECI-2614), not the database's own catalogue,
+ * which exists only on SQLite. drizzle-kit generates every migration from the schema,
+ * and a deployed tier migrates before the Worker deploys, so the two agree;
+ * `db/schema-tables.spec.ts` asserts it on the harness. A table on the database that
+ * the schema does not declare is not listed.
  *
- * The names are then interpolated into `UNION ALL`s of `COUNT(*)`, batched at
- * {@link D1_MAX_COMPOUND_SELECT} and issued concurrently: ~6 round trips for the
- * current ~28 tables rather than one per table. The interpolation is over raw
- * identifiers and is safe for the same reason `apps/datatool/src/copy.ts`
- * documents — the names come from `sqlite_master`, i.e. from the database's own
- * schema, never from user input.
+ * The names are interpolated into `UNION ALL`s of `COUNT(*)`, batched at
+ * {@link D1_MAX_COMPOUND_SELECT} and issued concurrently. The interpolation is over
+ * identifiers from the schema, never from user input.
  *
  * **The two big tables are estimated on the default load (AECI-1484).** D1 bills a
  * `COUNT(*)` by every index entry it walks, and `page_views` (~258K) plus
  * `audit_log` (~90K) were ~90% of the ~390K rows each load read. For the tables in
- * {@link ESTIMATED_TABLES} the default load reads
- * `max(rowid) − min(rowid) + 1` instead: two b-tree edge probes, a handful of rows.
- * `page_views.id` is an `INTEGER PRIMARY KEY`, so it IS the rowid. `audit_log` has a
- * TEXT uuid key but is an ordinary rowid table, so its hidden rowid is the same
- * monotonic insert counter. The figure is an upper bound: exact while rows are
- * only appended or pruned from the oldest end (the §7.4 retention prune on
- * `page_views`; nothing prunes `audit_log`), and high by any row deleted from the
- * middle. The row carries `estimated: true`. `?recompute=1` counts every table
- * exactly, and then no row carries the marker. No snapshot holds either count, so
- * there was nothing cheaper to read.
- *
- * The two edges are two scalar subqueries, never `SELECT max(rowid), min(rowid)`
- * in one: SQLite's min/max shortcut applies only to a query with a single
- * aggregate, and the combined form scans the table.
+ * {@link ESTIMATED_TABLES} the default load reads {@link tableRowEstimate} instead, a
+ * handful of rows. On D1 that is `max(rowid) − min(rowid) + 1`, read as two b-tree
+ * edge probes: an upper bound, exact while rows are only appended or pruned from the
+ * oldest end (the §7.4 retention prune on `page_views`; nothing prunes `audit_log`
+ * from the middle), and high by any row deleted from the middle. On Postgres it will
+ * be the planner's estimate. The row carries `estimated: true`. `?recompute=1` counts
+ * every table exactly, and then no row carries the marker. No snapshot holds either
+ * count, so there was nothing cheaper to read.
  */
 async function tableCounts(db: Db, exact: boolean): Promise<AdminTableCount[]> {
-  const tables = await db.all<{ name: string }>(
-    sql`SELECT name FROM sqlite_master WHERE type = 'table' AND ${EXCLUDE_TABLES_SQL} ORDER BY name`,
-  );
-  const names = tables.map((t) => t.name);
+  const names = SCHEMA_TABLE_NAMES;
   if (names.length === 0) return [];
 
   const chunks: string[][] = [];
@@ -257,16 +240,17 @@ async function tableCounts(db: Db, exact: boolean): Promise<AdminTableCount[]> {
 
   const results = await Promise.all(
     chunks.map((chunk) => {
-      const union = chunk
-        .map((name) => {
-          const literal = `'${name.replaceAll("'", "''")}'`;
+      const union = sql.join(
+        chunk.map((name) => {
+          const literal = sql.raw(`'${name.replaceAll("'", "''")}'`);
           if (!exact && ESTIMATED_TABLES.has(name)) {
-            return `SELECT ${literal} AS t, coalesce((SELECT max(rowid) FROM "${name}") - (SELECT min(rowid) FROM "${name}") + 1, 0) AS n, 1 AS e`;
+            return sql`SELECT ${literal} AS t, ${tableRowEstimate(name)} AS n, 1 AS e`;
           }
-          return `SELECT ${literal} AS t, COUNT(*) AS n, 0 AS e FROM "${name}"`;
-        })
-        .join(' UNION ALL ');
-      return db.all<{ t: string; n: number; e: number }>(sql.raw(union));
+          return sql`SELECT ${literal} AS t, COUNT(*) AS n, 0 AS e FROM ${sql.identifier(name)}`;
+        }),
+        sql` UNION ALL `,
+      );
+      return db.all<{ t: string; n: number; e: number }>(union);
     }),
   );
 

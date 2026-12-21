@@ -421,7 +421,7 @@ describe('runRetentionPrune', () => {
     expect(await tally(notificationSends)).toBe(1);
   });
 
-  // ── user_activity_daily: a day column and a rowid cursor (AECI-1208) ────
+  // ── user_activity_daily: a day column and a (day, user_id) cursor (AECI-1208, AECI-2614) ──
 
   it('prunes user_activity_daily days older than the cutoff and keeps the boundary day', async () => {
     await seedUserActivity([shiftDay(UA_CUTOFF_DAY, -30), shiftDay(UA_CUTOFF_DAY, -1)]);
@@ -515,7 +515,7 @@ describe('runRetentionPrune', () => {
     expect(await t.db.select().from(pageViewProductDaily)).toHaveLength(1);
   });
 
-  it('chunks a user_activity_daily prune by rowid, counting exactly', async () => {
+  it('chunks a user_activity_daily prune by its (day, user_id) key, counting exactly', async () => {
     const day = shiftDay(UA_CUTOFF_DAY, -1);
     const rows = PRUNE_CHUNK_ROWS + 25;
     for (let i = 0; i < rows; i += 100) {
@@ -530,6 +530,40 @@ describe('runRetentionPrune', () => {
 
     expect(result.rowsDeleted).toBe(rows);
     expect(await tally(userActivityDaily)).toBe(1);
+  });
+
+  it('chunks a page_view_product_daily prune by its primary key, mid-day, counting exactly', async () => {
+    // 2 days x 140 products x 2 populations = 560 due rows, so the first chunk ends
+    // inside the second day and the second chunk resumes after a five-column key.
+    const ids = Array.from({ length: 140 }, (_, i) => `p-${String(i).padStart(3, '0')}`);
+    await t.db.insert(products).values(ids.map((id) => ({ id, slug: id, name: id })));
+    const due = [shiftDay(PV_CUTOFF_DAY, -2), PV_LAST_PRUNED_DAY];
+    for (const day of [...due, PV_CUTOFF_DAY]) {
+      await t.db.insert(pageViewProductDaily).values(
+        ids.flatMap((productId) =>
+          [0, 1].map((human) => ({
+            day,
+            productId,
+            human,
+            ownerVisit: 0,
+            trafficClass: 'unresolved',
+            views: 1,
+          })),
+        ),
+      );
+    }
+
+    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+
+    expect(result.tables.find((x) => x.table === 'page_view_product_daily')).toMatchObject({
+      rowsDeleted: 560,
+      truncated: false,
+    });
+    const survivors = await t.db
+      .select({ day: pageViewProductDaily.day })
+      .from(pageViewProductDaily);
+    expect(survivors).toHaveLength(280);
+    expect(new Set(survivors.map((r) => r.day))).toEqual(new Set([PV_CUTOFF_DAY]));
   });
 
   it('stops user_activity_daily at the per-table budget and reports truncated', async () => {
@@ -1424,7 +1458,7 @@ describe('two runs at once (AECI-1917)', () => {
     ((await t.all(`SELECT id FROM page_views ORDER BY id`)) as { id: number }[]).map((r) => r.id);
 
   /** Due rows in an id table with a child (`page_views`), a plain id table (`job_runs`)
-   *  and the rowid table (`user_activity_daily`), so every sentinel shape runs. */
+   *  and a day table (`user_activity_daily`), so every sentinel shape runs. */
   async function seedAllKinds(): Promise<void> {
     await seedSnapshots([PV_LAST_PRUNED_DAY]);
     await seedPageViews([PV_LAST_PRUNED_DAY, PV_LAST_PRUNED_DAY]);
@@ -1512,8 +1546,25 @@ describe('two runs at once (AECI-1917)', () => {
       2,
     ],
     [
-      'the rowid table alone (user_activity_daily)',
+      'a day table alone (user_activity_daily)',
       async () => seedUserActivity([shiftDay(UA_CUTOFF_DAY, -1), shiftDay(UA_CUTOFF_DAY, -2)]),
+      2,
+    ],
+    [
+      'the five-column key table alone (page_view_product_daily)',
+      async () => {
+        await t.db.insert(products).values({ id: 'p-1', slug: 'p-1', name: 'P1' });
+        await t.db.insert(pageViewProductDaily).values(
+          [0, 1].map((human) => ({
+            day: PV_LAST_PRUNED_DAY,
+            productId: 'p-1',
+            human,
+            ownerVisit: 0,
+            trafficClass: 'unresolved',
+            views: 1,
+          })),
+        );
+      },
       2,
     ],
     [
@@ -1558,37 +1609,29 @@ describe('two runs at once (AECI-1917)', () => {
     expect(await tally(jobRuns)).toBe(3);
   });
 
-  it.each([
-    [
-      'job_runs',
-      `INSERT INTO job_runs (id, job, started_at) VALUES (?, 'home-stats', ?)`,
-      (k: number, ts: string) => [k, ts],
-    ],
-    [
-      'user_activity_daily',
-      `INSERT INTO user_activity_daily (rowid, user_id, day, role, first_seen_at, last_seen_at)
-         VALUES (?, ?, substr(?, 1, 10), 'vendor_admin', ?, ?)`,
-      (k: number, ts: string) => [k, `u-neg${k}`, ts, ts, ts],
-    ],
-  ])(
-    'a %s row at key 0 or below, never planned, does not block the run',
-    async (table, insert, args) => {
-      // The plan reads keys above 0 only, so these rows were never deleted before
-      // AECI-1917 either. The sentinel must use the same lower bound, or it would
-      // count them and abort every run forever.
-      const old = at(shiftDay(table === 'job_runs' ? JR_CUTOFF_DAY : UA_CUTOFF_DAY, -3));
-      for (const key of [0, -1]) await t.run(insert, ...args(key, old));
-      if (table === 'job_runs') await seedJobRuns([shiftDay(JR_CUTOFF_DAY, -1)]);
-      else await seedUserActivity([shiftDay(UA_CUTOFF_DAY, -1)]);
+  // AECI-2614: only the id tables have a "key 0 or below". The day tables page a key with
+  // no lower bound, so they have no row the plan cannot reach.
+  it('a job_runs row at id 0 or below, never planned, does not block the run', async () => {
+    // The plan reads ids above 0 only, so these rows were never deleted before
+    // AECI-1917 either. The sentinel must use the same lower bound, or it would
+    // count them and abort every run forever.
+    const old = at(shiftDay(JR_CUTOFF_DAY, -3));
+    for (const key of [0, -1]) {
+      await t.run(
+        `INSERT INTO job_runs (id, job, started_at) VALUES (?, 'home-stats', ?)`,
+        key,
+        old,
+      );
+    }
+    await seedJobRuns([shiftDay(JR_CUTOFF_DAY, -1)]);
 
-      const first = await runRetentionPruneWithReplan(t.db, NOW, WINDOWS);
-      expect(first).toMatchObject({ status: 'pruned', rowsDeleted: 1 });
-      expect(first.status === 'pruned' && first.replanned).toBeFalsy();
-      const again = await runRetentionPruneWithReplan(t.db, NOW, WINDOWS);
-      expect(again).toMatchObject({ status: 'pruned', rowsDeleted: 0 });
-      expect(await pruneRows()).toHaveLength(1);
-    },
-  );
+    const first = await runRetentionPruneWithReplan(t.db, NOW, WINDOWS);
+    expect(first).toMatchObject({ status: 'pruned', rowsDeleted: 1 });
+    expect(first.status === 'pruned' && first.replanned).toBeFalsy();
+    const again = await runRetentionPruneWithReplan(t.db, NOW, WINDOWS);
+    expect(again).toMatchObject({ status: 'pruned', rowsDeleted: 0 });
+    expect(await pruneRows()).toHaveLength(1);
+  });
 
   it('a second race in a row is reported as skipped: concurrent_run, not thrown', async () => {
     await seedAllKinds();

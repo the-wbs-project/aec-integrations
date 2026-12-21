@@ -760,7 +760,7 @@ series' first tombstone, since those dates differ per series.
 - **Cron liveness** — last run, duration, outcome per job, for all thirty-four cron jobs (§7.2; AECI-1435 added the twentieth, `request-confirmation-expiry`, AECI-1345 the twenty-first, `traffic-classify`, AECI-1505 the twenty-second, `sitemap-rebuild`, AECI-1305 the twenty-fourth, `vendor-claim-nudge`, AECI-1618 the twenty-fifth, `brand-asset-removal`, AECI-1636 the twenty-sixth, `acceptance-evidence-removal`, AECI-1621 the twenty-seventh, `plan-snapshot`, and AECI-1680 the twenty-eighth, `acceptance-chain`. AECI-1638 added the twenty-ninth job, `legal-retention-prune`, with no trigger of its own: the 03:00 retention tick enqueues it. AECI-820 added the thirtieth, the weekly `search-ingest`. AECI-1870 added the thirty-first job, `legal-first-effective-notice`, with no trigger of its own: the 12:00 protest reminder tick runs it. AECI-2264 added the thirty-second, the weekly `d1-insights` query-cost report. AECI-1060 added the thirty-third, the weekly `link-check` dead-link check, queue-less and production only. AECI-936 added the thirty-fourth, `search-console-pages`, with no trigger of its own: the Sunday `search-ingest` tick enqueues it).
 - **The data-quality checks** rendered with severity and sample rows — formerly visible only in an email. **Delivered as specified:** since AECI-583 the default view reads the last persisted `job_runs` result (labelled with the run's own `computed_at`) and `?recompute=1` is the refresh. Both are pure reads, so neither writes anything or needs an `audit_log` row (§13 **D8**).
 - Algolia sync watermark, index drift, orphan-sweep results.
-- D1 size and per-table row counts. Since AECI-1484 the default load estimates `page_views` and `audit_log` from their rowid range (`estimated: true`, an upper bound), and `?recompute=1` counts every table exactly (`API_CONTRACTS.md` "The D1 footprint").
+- D1 size and per-table row counts. Since AECI-2614 the table list is every table the Drizzle schema declares, not the database's own catalogue. Since AECI-1484 the default load estimates `page_views` and `audit_log` (`estimated: true`), and `?recompute=1` counts every table exactly (`API_CONTRACTS.md` "The D1 footprint"). The estimate comes from the dialect module. On D1 it is the rowid range, an upper bound. After the Postgres move it will be the planner's estimate, which can read low or high.
 - **ASN registry freshness *and* reach** (§7.6, AECI-624) — `fetched_at`, row count, and coverage. Two numbers rather than one, because "the refresh ran" and "the annotation is worth anything" are different questions: freshness measures the last write, while coverage measures the intersection with a `page_views` that keeps meeting new networks, so a registry refreshed this morning can still annotate almost nothing. Three states are kept apart: **never refreshed** is not stale (a fresh environment has nothing to be stale about, and flagging it would make the one state an operator can ignore look like the one they cannot), stale means two missed Mondays rather than one, and `coverage: null` means there is no traffic to cover at all — 0/0 is "not applicable", not 0%.
 - Link-outs to the observability dashboards — Datadog while it is live, PostHog alongside it (ADR 0024), plus the PostHog product-analytics project.
 
@@ -4387,7 +4387,7 @@ classification row to the same run's chunks.
 `page_view_product_daily` (`DATABASE_SCHEMA.md` §9.18, AECI-2262) is the per-product daily rollup
 of `page_views`. It has no window of its own either: the `WindowedTable` type excludes it, and it is
 cut at `page_views`' cutoff day, so a rollup day goes in the same run as its raw rows (Chris,
-2026-11-29). It pages the implicit `rowid` like `user_activity_daily`, and it reports its own
+2026-11-29). It pages its five-column primary key, which leads with `day`, and it reports its own
 `tables[]` entry after `page_views`. A snapshot or archive gap stops it with the rest of the run. Its
 build ledger, `page_view_product_daily_builds`, is one row a day and is never pruned.
 
@@ -4395,8 +4395,16 @@ build ledger, `page_view_product_daily_builds`, is one row a day and is never pr
 400 days, about 13 months, which is what the privacy policy promises. Erasure deletes a user's
 rows sooner (`AUTH_AND_RLS.md` §8). It is pruned by the same cron under the same five rules, and a
 snapshot gap stops it with the rest of the run. It has no integer id, so its chunks page the
-implicit `rowid`, with `day < cutoff day` as the authoritative predicate. The chunk cap, the
+key `(day, user_id)`, with `day < cutoff day` as the authoritative predicate. The chunk cap, the
 exact count and the single summary row are unchanged.
+
+**Day tables page an explicit key (AECI-2614).** Both day tables used to page SQLite's hidden
+`rowid`, which Postgres does not have (ADR 0065). Each chunk now reads up to 500 keys with
+`day < cutoff day` in key order, after the last chunk's key, and deletes that key range compared
+as a row value. The read seeks the day column's index instead of walking the table in `rowid`
+order. The plan also reaches every due row, where the `rowid` cursor skipped any row stored at
+`rowid` 0 or below. No such row is written in practice. The windows and the `page_views` chunks
+are unchanged.
 
 `vendor_activity_daily` is the daily per-vendor snapshot (`DATABASE_SCHEMA.md` §9.12,
 AECI-1210). It is kept **indefinitely**, like `metrics_daily`, and it is NOT in the prune's
