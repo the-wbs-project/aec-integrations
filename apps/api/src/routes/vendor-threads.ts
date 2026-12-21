@@ -398,17 +398,6 @@ function changedSentinel(db: Db) {
   return abortIfNoChange(db, THREAD_RACE_TOKEN);
 }
 
-function causeChainMatches(error: unknown, pattern: RegExp): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (pattern.test(String((current as { message?: unknown }).message ?? current))) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 /**
  * Aborts the batch unless the claim's `integrations` row still exists and is live
  * (AECI-1544). `integrationLiveSentinel` reads FROM the row, so a row a promote move

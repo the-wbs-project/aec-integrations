@@ -64,17 +64,6 @@ export function isReleaseRaceError(error: unknown): boolean {
   return isAbortError(error);
 }
 
-function causeChainMatches(error: unknown, pattern: RegExp): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (pattern.test(String((current as { message?: unknown }).message ?? current))) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 const requestProducts = alias(products, 'release_request_products');
 
 /**

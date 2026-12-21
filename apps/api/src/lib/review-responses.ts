@@ -132,17 +132,6 @@ export function isReviewResponseUniqueConflict(error: unknown): boolean {
   return isUniqueViolation(error, ['review_responses', 'review_responses_review_vendor_key']);
 }
 
-function causeChainMatches(error: unknown, pattern: RegExp): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (pattern.test(String((current as { message?: unknown }).message ?? current))) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 /** The caller's own reply on the wire. Author and moderator never cross it. */
 export function toVendorReviewResponse(row: ReviewResponseRow): VendorReviewResponse {
   return {

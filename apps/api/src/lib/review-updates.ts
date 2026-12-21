@@ -87,17 +87,6 @@ export function isReviewUpdatePendingConflict(error: unknown): boolean {
   return isUniqueViolation(error, ['review_updates.review_id', 'review_updates_one_pending_key']);
 }
 
-function causeChainMatches(error: unknown, pattern: RegExp): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (pattern.test(String((current as { message?: unknown }).message ?? current))) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 /** The reviewer's own update on the wire. The moderator and the toxicity score
  *  never cross it. */
 export function toAccountReviewUpdate(row: ReviewUpdateRow): AccountReviewUpdate {

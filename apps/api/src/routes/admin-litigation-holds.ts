@@ -118,18 +118,6 @@ async function parseBody<T>(c: HoldContext, schema: ZodType<T>): Promise<T> {
   return schema.parse(raw);
 }
 
-function causeChain(error: unknown): string {
-  const parts: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    parts.push(String((current as { message?: unknown }).message ?? current));
-    current = (current as { cause?: unknown }).cause;
-  }
-  return parts.join(' | ');
-}
-
 /** The partial unique indexes' error. D1 names the columns, SQLite may name the index. */
 export function isOpenHoldConflict(error: unknown): boolean {
   return isUniqueViolation(error, [

@@ -192,18 +192,6 @@ function isSentinelAbort(error: unknown): boolean {
   return isAbortError(error);
 }
 
-function causeChain(error: unknown): string {
-  const parts: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    parts.push(String((current as { message?: unknown }).message ?? current));
-    current = (current as { cause?: unknown }).cause;
-  }
-  return parts.join(' | ');
-}
-
 /**
  * Validate, then write the edit in ONE `db.batch`: the gate sentinel, the UPDATE and its
  * `audit_log` row (§26.1). A body that matches the stored row is a 200 no-op that writes

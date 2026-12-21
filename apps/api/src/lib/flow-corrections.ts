@@ -326,18 +326,6 @@ export function isSentinelAbort(error: unknown): boolean {
   return isAbortError(error, ['flow-correction-', 'flow-corrected-by-aeci']);
 }
 
-function errorTextMatches(error: unknown, pattern: RegExp): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (pattern.test(text)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 /** One correction row with what the admin read names it by. */
 export interface AdminFlowCorrectionRow {
   readonly correction: typeof claimAeciCorrections.$inferSelect;

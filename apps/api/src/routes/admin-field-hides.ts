@@ -204,18 +204,6 @@ function hideClearedError(): ApiError {
   );
 }
 
-function errorText(error: unknown): string {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  let text = '';
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    text += ` ${String((current as { message?: unknown }).message ?? current)}`;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return text;
-}
-
 const isActiveHideConflict = (error: unknown) =>
   isUniqueViolation(error, ['field_hides', 'field_hides_active_key']);
 const isClearedSentinel = (error: unknown) => isAbortError(error, FIELD_HIDE_CLEARED_TOKEN);
