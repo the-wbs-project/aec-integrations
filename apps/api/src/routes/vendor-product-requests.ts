@@ -69,6 +69,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type RequestRow = typeof productRequests.$inferSelect;
 
@@ -210,7 +211,7 @@ export function createVendorProductRequestHandler(
       auditInsert(db, vendorAuditEntry(c, audit)),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isProductRequestRaceError(error)) throw error;
       const winner = await findOpenDuplicate(db, vendorId, payload.name);

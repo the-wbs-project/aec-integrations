@@ -98,6 +98,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 export function createCreateVendorIntegrationHandler(
   dbFor: DbFactory = getDb,
@@ -236,7 +237,7 @@ export function createCreateVendorIntegrationHandler(
       // AECI-2257: the stored taxonomy term counts, in the same batch.
       ...taxonomyCountRecomputeStmts(db),
     ];
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     dispatchOwnerWriteSearch(
       c,

@@ -51,6 +51,7 @@ import { json } from '../http';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 
 import { sessionVendorId, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /**
  * The scoping predicate. The vendor filter is on the CAUSE row, not on anything
@@ -76,7 +77,7 @@ export function createListVendorRecrawlSubmissionsHandler(
     const { db } = dbFor(c.env);
     const where = vendorRecrawlSubmissionsWhere(vendorId, query.channel);
 
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select({
           submissionId: recrawlSubmissions.id,

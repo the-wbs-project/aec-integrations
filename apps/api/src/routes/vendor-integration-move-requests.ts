@@ -91,6 +91,7 @@ import {
   vendorAuditEntry,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The most requests the Messages read returns, newest first. */
 export const VENDOR_MOVE_REQUEST_LIST_LIMIT = 100;
@@ -306,7 +307,7 @@ export function createSubmitMoveRequestHandler(
       ...notices.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       const race = isMoveRequestRaceError(error);
       if (race === 'duplicate') {
@@ -390,7 +391,7 @@ export function createWithdrawMoveRequestHandler(
       stampEntry: (entry) => vendorAuditEntry(c, entry),
     });
     try {
-      await db.batch(close.stmts as BatchTuple);
+      await runBatch(db, close.stmts as BatchTuple);
     } catch (error) {
       if (isMoveRequestRaceError(error) !== 'race') throw error;
       throw notOpen();

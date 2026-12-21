@@ -35,6 +35,7 @@ import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { CLAIM_ENDED_ACTION } from '../lib/vendor-handback';
 import { parseJsonBody } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -161,7 +162,7 @@ function createHoldHandler(set: boolean, dbFor: DbFactory) {
       isNull(vendors.brandAssetsRemovedAt),
     );
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(vendors)
           // Nothing public changes, so `updated_at` stays for the nightly sync.

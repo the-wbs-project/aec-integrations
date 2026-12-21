@@ -87,6 +87,7 @@ import { endpointSlugs } from './vendor-contests';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { pairCacheTag } from './promote-pair';
 import { purgeTags } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -295,7 +296,7 @@ async function fileOwnerWriteIssue(
         linear_issue_url: outcome.issueUrl,
       },
     };
-    await db.batch([auditInsert(db, entry)] as BatchTuple);
+    await runBatch(db, [auditInsert(db, entry)] as BatchTuple);
     forwardModerationBatch(c, [entry], []);
   } catch (error) {
     console.warn(`admin owner write: Linear follow-up failed for ${target.id}`, error);
@@ -398,7 +399,7 @@ export function createAdminSetIntegrationOwnerHandler(
       ...audits.map((entry) => auditInsert(db, entry)),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isContestRaceError(error)) throw error;
       throw new ApiError(

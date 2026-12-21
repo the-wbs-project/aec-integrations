@@ -76,6 +76,7 @@ import {
   sessionVendorPlan,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const OWNER_ONLY = 'Only an owner seat can accept an agreement for the company';
 
@@ -251,7 +252,7 @@ export function createAcceptLegalVersionHandler(
       actorType: auditActorType(session),
       vendorPlan: sessionVendorPlan(c),
     });
-    await db.batch(batch.stmts as BatchTuple);
+    await runBatch(db, batch.stmts as BatchTuple);
     // No tags: no public page shows an acceptance. The tail forwards the audit row.
     afterVendorWrite(c, [], batch.auditEntry);
 

@@ -122,6 +122,7 @@ import {
   sessionProductPlan,
   sessionVendorPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type Mode = RetireMode;
 
@@ -300,7 +301,7 @@ function handlerFor(mode: Mode, dbFor: DbFactory): (c: VendorContext) => Promise
           });
 
     try {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
     } catch (error) {
       if (!isRetireRaceError(error)) throw error;
       throw await raceAnswer(db, vendorId, located, mode);

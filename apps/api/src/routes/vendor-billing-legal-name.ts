@@ -42,6 +42,7 @@ import {
   sessionVendorPlan,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `PUT /api/vendor/billing/legal-name`. */
 export function createUpdateVendorLegalNameHandler(
@@ -74,7 +75,7 @@ export function createUpdateVendorLegalNameHandler(
       source: AUDIT_SOURCE,
     });
     if (batch.auditEntry) {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
       afterVendorWrite(c, [], batch.auditEntry);
     }
 

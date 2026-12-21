@@ -188,6 +188,7 @@ import {
   stampCauseProductPlan,
 } from './vendor-shared';
 import { contestWorkflowStmts } from '../lib/workflow-restore';
+import { runBatch } from '../db/batch';
 
 /** `workflow_instances.workflow_type` for a contest. Reused, not added: the CHECK
  *  is closed and opening it is a table recreate (§11b). `entity_id` is the
@@ -378,7 +379,7 @@ export async function runGuardedContestBatch(
   lockRace?: () => Promise<ApiError | null>,
 ): Promise<ContestRow> {
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     if (!isContestRaceError(error)) throw error;
     const locked = lockRace ? await lockRace() : null;
@@ -599,7 +600,7 @@ export function createSubmitContestHandler(
     // 7. Route and write, in one batch.
     const plan = await planSubmit(db, c, vendorId, draft, claimed);
     try {
-      await db.batch(plan.stmts as BatchTuple);
+      await runBatch(db, plan.stmts as BatchTuple);
     } catch (error) {
       // Two submits raced past the read above; the index caught the second.
       if (isOpenContestConflict(error)) throw duplicateContest(null);

@@ -77,6 +77,7 @@ import {
 } from '../lib/sync-service-pair-rights';
 import { commitVetoChange, vetoWriteBody } from '../lib/sync-service-veto-write';
 import { parseJsonBody, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 export const ADMIN_VETO_AUDIT_SOURCE = 'admin-moderation';
 
@@ -224,7 +225,7 @@ async function endVetoAsAdmin(
   const target = await vetoNoticeTarget(db, row);
   if (!target) {
     try {
-      await db.batch([
+      await runBatch(db, [
         ...rowWrite,
         auditInsert(db, audit),
         ...(args.extraAudit ?? []).map((entry) => auditInsert(db, entry)),
@@ -390,7 +391,7 @@ export function createAdminDecideVetoObjectionHandler(
             ]
           : [];
       try {
-        await db.batch([
+        await runBatch(db, [
           objectionUpdate,
           objectionChangedSentinel(db),
           // The removal is still in force at commit, else nothing is written.

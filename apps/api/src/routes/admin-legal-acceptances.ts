@@ -42,6 +42,7 @@ import {
   publishedVersionsSelect,
   type AcceptedVersionLite,
 } from '../lib/legal-acceptance';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -52,7 +53,7 @@ export function createAdminLegalAcceptancesHandler(
   return async (c) => {
     const { db } = dbFor(c.env);
     const nowMs = now().getTime();
-    const [published, claimed, accepted, monthly] = await db.batch([
+    const [published, claimed, accepted, monthly] = await runBatch(db, [
       publishedVersionsSelect(db),
       db
         .select({ id: vendors.id, slug: vendors.slug, companyName: vendors.companyName })

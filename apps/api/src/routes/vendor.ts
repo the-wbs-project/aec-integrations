@@ -202,6 +202,7 @@ import {
   type VendorRow,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** Injected seat-email seam. Default hits the GoTrue Admin API; returns an empty
  *  map (→ `email: null`) when the service-role key is absent. */
@@ -1263,7 +1264,7 @@ export function createUpdateVendorProfileHandler(
         auditInsert(db, vendorAuditEntry(c, auditEntry)),
         ...hideClear.stmts,
       ];
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isSentinelJsonAbort(error)) throw error;
       throw (await lockRaceRefusal(db, 'vendor', vendorId, guarded)) ?? error;
@@ -1719,7 +1720,7 @@ export function createUpdateVendorProductHandler(
     // are computed over the joins as this batch leaves them.
     if (facetIds.some((ids) => ids !== null)) stmts.push(...taxonomyCountRecomputeStmts(db));
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isSentinelJsonAbort(error)) throw error;
       throw (await lockRaceRefusal(db, 'product', productId, guarded)) ?? error;

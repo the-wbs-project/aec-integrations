@@ -53,6 +53,7 @@ import {
   toAccountReviewUpdate,
 } from '../lib/review-updates';
 import { scoreToxicity } from '../lib/toxicity';
+import { runBatch } from '../db/batch';
 
 type AuthContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -179,7 +180,7 @@ export function createSubmitReviewUpdateHandler(
       auditInsert(db, audit),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isReviewUpdatePendingConflict(error)) throw pendingError();
       throw error;

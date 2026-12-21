@@ -30,6 +30,7 @@ import { dispatchMirrorSync } from '../lib/ownership-sync';
 import { parseJsonBody } from './vendor-shared';
 import { productAuditStamp, vendorAuditStamp } from '../lib/audit-vendor';
 import { aeciOverrideNotificationAudit } from '../lib/aeci-override-notifications';
+import { runBatch } from '../db/batch';
 
 type LogoContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 export const LOGO_REQUEST_MAX_BYTES = LOGO_MAX_BYTES + 16 * 1024;
@@ -259,7 +260,7 @@ export function createUpdateAdminLogoHandler(kind: 'vendor' | 'product', dbFor: 
           },
         )
       : null;
-    await db.batch([
+    await runBatch(db, [
       db
         .update(table)
         .set({ ...columns, ...retained })

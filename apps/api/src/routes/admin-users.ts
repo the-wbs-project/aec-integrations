@@ -119,6 +119,7 @@ import {
 import { VENDOR_ADMIN_ROLE } from '../lib/claimed-vendors';
 import { pendingModerationCountStatements } from '../lib/ban-reject-pending';
 import { accountCountStatements } from '../lib/dmca-notices';
+import { runBatch } from '../db/batch';
 
 type AdminUserContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -364,7 +365,7 @@ export function createAdminUsersListHandler(
       rows = pageIds.flatMap((id) => byId.get(id) ?? []);
       total = ranked.length;
     } else {
-      const [pageRows, totals] = await db.batch([
+      const [pageRows, totals] = await runBatch(db, [
         selectRows()
           .where(where)
           .orderBy(...resolveAdminUserOrderBy(query.sort, query.order))
@@ -460,7 +461,7 @@ export function createAdminUserDetailHandler(
       dmcaCounterNotices,
       pendingUpdates,
       pendingResponses,
-    ] = await db.batch([
+    ] = await runBatch(db, [
       db
         .select({
           id: profiles.id,
@@ -546,7 +547,7 @@ export function createAdminUserDetailHandler(
     let requestsByEmail: number | null = null;
     if (email) {
       const nowIso = new Date().toISOString();
-      const [inviteRows, requestCounts] = await db.batch([
+      const [inviteRows, requestCounts] = await runBatch(db, [
         db
           .select({
             id: vendorSeatInvites.id,

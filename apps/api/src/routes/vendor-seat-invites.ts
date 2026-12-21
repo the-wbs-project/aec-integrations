@@ -86,6 +86,7 @@ import {
   type VendorContext,
   sessionVendorPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** Injected send seam (the `SendClaimDecisionEmail` shape, AECI-519/528): the
  *  in-handler default is a no-op so the handler is unit-testable with no Resend,
@@ -234,7 +235,7 @@ export function createSeatInviteHandler(
       now,
       expiresAt,
     });
-    await db.batch(batch.stmts as BatchTuple);
+    await runBatch(db, batch.stmts as BatchTuple);
 
     // Post-commit, best-effort. A send failure must never un-create a committed
     // invite: the owner can revoke and re-send, and the roster shows it pending
@@ -383,7 +384,7 @@ export function createResendSeatInviteHandler(
       expiresAt,
       sendCountBefore: invite.sendCount,
     });
-    await db.batch(batch.stmts as BatchTuple);
+    await runBatch(db, batch.stmts as BatchTuple);
 
     // Post-commit, best-effort, exactly like the create route. A send failure must
     // not roll back the committed expiry refresh: the owner can try again after
@@ -472,7 +473,7 @@ export function createRevokeSeatInviteHandler(
       vendorPlan: sessionVendorPlan(c),
       now,
     });
-    await db.batch(batch.stmts as BatchTuple);
+    await runBatch(db, batch.stmts as BatchTuple);
     afterVendorWrite(c, [], batch.auditEntry);
 
     return new Response(null, { status: 204 });
@@ -564,7 +565,7 @@ export function createRemoveSeatHandler(
     // no longer pending), and the duplicate probe above prevents a second live
     // invite for an address. Invites this seat SENT survive on purpose — they
     // belong to the invitees, not to whoever happened to type them.
-    await db.batch(batch.stmts as BatchTuple);
+    await runBatch(db, batch.stmts as BatchTuple);
     afterVendorWrite(c, [], batch.auditEntry);
 
     return new Response(null, { status: 204 });

@@ -52,6 +52,7 @@ import {
   switchWriteStatements,
   type SwitchRow,
 } from '../lib/notifications/switches';
+import { runBatch } from '../db/batch';
 
 type SwitchContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -181,7 +182,7 @@ export function createSetAdminEmailSwitchHandler(
       now,
     });
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isSwitchRaceError(error)) {
         throw new ApiError(

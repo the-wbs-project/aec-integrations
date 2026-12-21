@@ -55,6 +55,7 @@ import {
 } from '../lib/email';
 import { writeDb, type DbFactory } from '../lib/handler-utils';
 import { scoreToxicity } from '../lib/toxicity';
+import { runBatch } from '../db/batch';
 
 type AuthContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -268,7 +269,7 @@ export function createSubmitReviewHandler(
     ];
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (err) {
       // A row racing past the pre-check trips the partial-unique index.
       if (isReviewDuplicateViolation(err)) {

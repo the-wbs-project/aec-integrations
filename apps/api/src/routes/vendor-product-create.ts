@@ -88,6 +88,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const OWNER_ONLY = 'Only a vendor account owner can add a product';
 
@@ -232,7 +233,7 @@ export function createCreateVendorProductHandler(
     ];
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isSlugUniqueViolation(error)) {
         throw new ApiError(

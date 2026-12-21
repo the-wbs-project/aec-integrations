@@ -179,6 +179,7 @@ import {
   rejectClaimStatements,
   saveClaimNotesStatements,
 } from '../lib/vendor-grant';
+import { runBatch } from '../db/batch';
 
 type ClaimContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -727,7 +728,7 @@ export async function approveClaim(
   for (let attempt = 1; ; attempt += 1) {
     planned = await planGrant(accountBefore, ownedAtBefore);
     try {
-      await db.batch(planned.stmts as BatchTuple);
+      await runBatch(db, planned.stmts as BatchTuple);
       break;
     } catch (error) {
       if (attempt < BILLING_ACCOUNT_ATTEMPTS && isBillingAccountRaceError(error)) {
@@ -880,7 +881,7 @@ async function rejectClaim(
   });
 
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     // AECI-1333: another decision committed after the read above. The sentinel
     // rolled the whole batch back, so nothing was written and no email goes out.
@@ -1756,7 +1757,7 @@ export function createSaveClaimNotesHandler(
         targetType: row.targetType,
         targetId: row.targetId,
       });
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
       forwardAuditBatch(c, [batch.auditEntry], []);
     }
 

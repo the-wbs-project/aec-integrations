@@ -67,6 +67,7 @@ import {
   verifiedSessionEmail,
   type SessionEmailResolver,
 } from '../lib/session-email';
+import { runBatch } from '../db/batch';
 
 /** The `201` message. The dialog renders its own receipt; this is for API callers. */
 export const LISTING_REQUEST_RECEIVED =
@@ -154,7 +155,7 @@ export async function submitListingNow(
     // AECI-1435: the confirmed-row update and its audit row.
     ...(opts.extra?.stmts ?? []),
   ];
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
 
   // Best-effort §26.5 forward AFTER the atomic commit.
   forwardAuditBatch(c, [auditEntry, ...(opts.extra?.auditEntries ?? [])], [], 'claim-dialog');

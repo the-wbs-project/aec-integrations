@@ -67,10 +67,10 @@ describe('SQLite-only SQL ratchet', () => {
     expect(isScanned('src/env.d.ts')).toBe(false);
   });
 
-  it('finds db.batch calls for the switch that AECI-2603 turns on', () => {
+  it('finds db.batch calls, which AECI-2603 bans outside db/batch.ts', () => {
     const src = 'await db.batch([a]);\nawait this.db.batch([b]);\nsink.batch(points);';
     expect(scanSource('src/lib/x.ts', src).batchLines).toEqual([1, 2]);
-    expect(BAN_DB_BATCH).toBe(false);
+    expect(BAN_DB_BATCH).toBe(true);
   });
 
   it('bans every token the issue lists', () => {

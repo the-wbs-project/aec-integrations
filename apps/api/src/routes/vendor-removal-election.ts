@@ -50,6 +50,7 @@ import {
   type OwnedProduct,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 export const AUTHORED_CONTENT_REMOVED_ACTION = 'product.authored_content_removed';
 
@@ -267,7 +268,7 @@ export function createRemovalElectionHandler(
       ...hideClear.stmts,
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isSentinelJsonAbort(error)) throw error;
       throw (await lockRaceRefusal(db, 'product', product.id, fields)) ?? closedError();

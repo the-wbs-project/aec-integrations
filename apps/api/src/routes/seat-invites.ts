@@ -65,6 +65,7 @@ import { acceptInviteStatements, inviteRedeemState } from '../lib/vendor-seat-in
 import { afterVendorWrite } from './vendor-shared';
 import { loadVendorLicenses } from '../lib/license';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
+import { runBatch } from '../db/batch';
 
 type InviteContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -273,7 +274,7 @@ export function createAcceptSeatInviteHandler(
     // The returned stmts come AFTER the accept stmts, so each sentinel's
     // `changes()` still reads the UPDATE directly before it.
     try {
-      await db.batch([...batch.stmts, ...(returned?.stmts ?? [])] as BatchTuple);
+      await runBatch(db, [...batch.stmts, ...(returned?.stmts ?? [])] as BatchTuple);
     } catch (error) {
       if (isSeatsChangedError(error)) throw seatsChangedError();
       throw error;

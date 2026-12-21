@@ -100,6 +100,7 @@ import {
   sessionVendorPlan,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The `claim-rejected` seam, for the owner decline and the Accept guard. A no-op
  *  default keeps the handlers unit-testable; `index.ts` injects the real sender.
@@ -161,7 +162,7 @@ async function runOwnerDecision(
   stmts: BatchStmt[],
 ): Promise<void> {
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     const decided = isClaimDecidedAbort(error)
       ? await claimDecisionRaceError(db, requestId, { requireRouted: true })

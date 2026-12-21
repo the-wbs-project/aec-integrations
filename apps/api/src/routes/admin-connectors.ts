@@ -92,6 +92,7 @@ import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { liveEvidencedPairWhere } from '../lib/live-integration';
 import { likeContains } from '../lib/sql-like';
 import { fetchAuthUserEmailsResult, type AuthEmailLookup } from '../lib/supabase-admin';
+import { runBatch } from '../db/batch';
 
 type AdminConnectorContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -182,7 +183,7 @@ export function createAdminConnectorCatalogsListHandler(
         : undefined,
     );
 
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select({
           id: connectorCatalogs.id,
@@ -467,7 +468,7 @@ export function createAdminConnectorStubsHandler(
       includeRemoved: query.include_removed,
     });
 
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select({
           id: connectorStubs.id,
@@ -613,7 +614,7 @@ export function createAdminConnectorPairsHandler(
       // list is paginated, so the order has to be total in SQL.
       const productA = alias(products, 'evidenced_product_a');
       const productB = alias(products, 'evidenced_product_b');
-      const [rows, totals] = await db.batch([
+      const [rows, totals] = await runBatch(db, [
         db
           .select({
             id: connectorEvidencedPairs.id,
@@ -709,7 +710,7 @@ export function createAdminConnectorPairsHandler(
     // `representativeMapping`, after pagination.
     const stubA = alias(connectorStubs, 'reachable_stub_a');
     const stubB = alias(connectorStubs, 'reachable_stub_b');
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select({
           id: connectorPairs.id,
@@ -741,7 +742,7 @@ export function createAdminConnectorPairsHandler(
     const [stubRows, mappingRows] =
       stubIds.length === 0
         ? [[], []]
-        : await db.batch([
+        : await runBatch(db, [
             db
               .select({
                 id: connectorStubs.id,

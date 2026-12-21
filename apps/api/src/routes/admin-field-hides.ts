@@ -106,6 +106,7 @@ import {
 } from './admin-field-overrides';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The token the restore and status-reply sentinels raise on a lost race. */
 const FIELD_HIDE_CLEARED_TOKEN = 'field-hide-cleared';
@@ -399,7 +400,7 @@ export function createSetFieldHideHandler(
       ...audits.map((entry) => auditInsert(db, entry)),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isActiveHideConflict(error)) throw hideActiveError();
       throw error;
@@ -485,7 +486,7 @@ export function createRestoreFieldHideHandler(
     }
 
     try {
-      await db.batch([
+      await runBatch(db, [
         ...hideClearStatements(db, hide.id, audit, {
           actorId: session.userId,
           at: now,
@@ -553,7 +554,7 @@ export function createFieldHideStatusReplyHandler(
       },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         auditInsertWhere(db, audit, {
           from: fieldHides,
           where: and(eq(fieldHides.id, hide.id), isNull(fieldHides.clearedAt)),

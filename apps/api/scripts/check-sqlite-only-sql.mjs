@@ -20,7 +20,7 @@
  * goes in `db/dialect.ts`, which is exempt.
  *
  * A second rule bans a `db.batch(` call (any receiver whose name ends in `db`) outside
- * `db/batch.ts`. It stays off until AECI-2603 moves every site to `runBatch`.
+ * `db/batch.ts`. AECI-2603 turned it on once every site called `runBatch`.
  *
  * Run: `node scripts/check-sqlite-only-sql.mjs` from `apps/api` (part of its `lint`).
  * `--write-allowlist` regenerates the allowlist from the tree. Use it only to shrink.
@@ -38,8 +38,8 @@ const ts = require('typescript');
 export const DIALECT_FILE = 'src/db/dialect.ts';
 export const BATCH_FILE = 'src/db/batch.ts';
 
-/** Off until AECI-2603 lands. Flip to true in that change. */
-export const BAN_DB_BATCH = false;
+/** On since AECI-2603 moved every site to `runBatch`. */
+export const BAN_DB_BATCH = true;
 
 /**
  * The SQLite-only tokens. `pattern` is tested against each string literal's text.

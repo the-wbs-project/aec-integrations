@@ -142,6 +142,7 @@ import {
   verifiedSessionEmail,
   type SessionEmailResolver,
 } from '../lib/session-email';
+import { runBatch } from '../db/batch';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -620,7 +621,7 @@ async function createRequest(
     // AECI-1435: the confirmed-row update and its audit row.
     ...(opts.extra?.stmts ?? []),
   ];
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
 
   // Best-effort §26.5 forwards AFTER the atomic commit, in ONE request (AECI-1112).
   forwardAuditBatch(

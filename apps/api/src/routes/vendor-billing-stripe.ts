@@ -152,6 +152,7 @@ import {
   sessionVendorPlan,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** Builds the Stripe client for a request. Injected so specs pass a fake. */
 export type StripeClientFactory = (env: Env) => StripeClient | null;
@@ -305,7 +306,7 @@ export async function loadPurchaseCounts(
   vendorId: string,
   stripePlan?: StripePlanQuantity,
 ): Promise<PurchaseCounts> {
-  const [poolRows, productRows, planRows] = await db.batch([
+  const [poolRows, productRows, planRows] = await runBatch(db, [
     poolCountSelect(db, vendorId),
     db
       .select({ n: sql<number>`count(*)`.mapWith(Number) })
@@ -372,7 +373,7 @@ interface StripeAccount {
 }
 
 async function loadStripeAccount(db: Db, vendorId: string): Promise<StripeAccount> {
-  const [accountRows, subscriptionRows] = await db.batch([
+  const [accountRows, subscriptionRows] = await runBatch(db, [
     db
       .select({
         id: billingAccounts.id,
@@ -798,9 +799,9 @@ async function linkCustomer(
     source: AUDIT_SOURCE,
     unusedAcknowledged,
   });
-  await db.batch(batch.stmts as BatchTuple);
+  await runBatch(db, batch.stmts as BatchTuple);
 
-  const [stored, landed] = await db.batch([
+  const [stored, landed] = await runBatch(db, [
     db
       .select({ id: billingAccounts.stripeCustomerId })
       .from(billingAccounts)

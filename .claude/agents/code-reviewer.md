@@ -9,7 +9,7 @@ You review a diff against this repo's contract, not against generic best practic
 Before reading code, load `docs/CODE_REVIEW_CHECKLIST.md` and `docs/CODE_REVIEW_EXEMPTIONS.md`. The non-negotiable constraints are in the root `AGENTS.md` under "Constraints that aren't negotiable"; a violation there is a finding even if `pnpm lint` is green.
 
 Look hardest at:
-- Domain writes without an `audit_log` row in the same `db.batch` (§26.1).
+- Domain writes without an `audit_log` row in the same `runBatch` call (§26.1). `runBatch` in `apps/api/src/db/batch.ts` is the only way to run a batch.
 - A `fetch` whose body is never drained, or an unbounded `Promise.all` of fetches (AECI-666).
 - A new ordering that sorts on raw text instead of `textAsc` / `compareText` (AECI-825).
 - Any read-path rate limit, any `Vary` other than `Accept-Language`, any `dark:` variant.

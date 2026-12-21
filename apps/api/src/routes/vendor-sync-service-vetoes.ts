@@ -90,6 +90,7 @@ import {
   vendorAuditEntry,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const LIST_CAP = 100;
 
@@ -242,19 +243,17 @@ export function createWithdrawVetoHandler(
     if (!target) {
       // No row is on the key any more. The veto still ends, so the pair key may be
       // added again; there is no row to recompute and nobody to tell.
-      await db
-        .batch([
-          update,
-          vetoRowChangedSentinel(db),
-          closeOpenObjectionStmt(db, vetoId, now),
-          auditInsert(db, vendorAuditEntry(c, audit)),
-        ] as BatchTuple)
-        .catch((error: unknown) => {
-          if (isVetoRaceError(error) === 'changed') {
-            throw new ApiError(409, ApiErrorCode.VETO_NOT_IN_FORCE, 'This veto has already ended.');
-          }
-          throw error;
-        });
+      await runBatch(db, [
+        update,
+        vetoRowChangedSentinel(db),
+        closeOpenObjectionStmt(db, vetoId, now),
+        auditInsert(db, vendorAuditEntry(c, audit)),
+      ] as BatchTuple).catch((error: unknown) => {
+        if (isVetoRaceError(error) === 'changed') {
+          throw new ApiError(409, ApiErrorCode.VETO_NOT_IN_FORCE, 'This veto has already ended.');
+        }
+        throw error;
+      });
       // §26.5: `commitVetoChange` forwards on the other branch. This one forwards its
       // own row (AECI-2548). It changes no public page, so there is nothing to purge.
       forwardAuditBatch(c, [audit], [], AUDIT_SOURCE);
@@ -372,7 +371,7 @@ export function createFileVetoObjectionHandler(
     };
     const v = syncServicePairVetoes;
     try {
-      await db.batch([
+      await runBatch(db, [
         // The gate again, at commit: still in force, and the caller still owns a row on
         // the key or holds the connector. Otherwise nothing is written.
         db

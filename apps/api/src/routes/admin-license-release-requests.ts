@@ -77,6 +77,7 @@ import {
 } from '../lib/license-release-requests';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { purgeTags } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -275,7 +276,7 @@ export function createDecideLicenseReleaseRequestHandler(
     }
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isReleaseRaceError(error)) throw error;
       // Which guard tripped: the request (another admin decided it) or the license.

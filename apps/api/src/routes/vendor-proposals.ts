@@ -96,6 +96,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const OWNER_ONLY = 'Only a vendor account owner can review proposed products';
 
@@ -480,7 +481,7 @@ export function createAcceptVendorProposalHandler(
     if (hidden.audit) audits.push(hidden.audit);
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isSlugUniqueViolation(error)) {
         throw new ApiError(
@@ -592,7 +593,7 @@ export function createDeclineVendorProposalHandler(
       metadata: { source: AUDIT_SOURCE, ref: row.ref },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(productProposals)
           .set({ decision: 'declined', decidedAt: now, decidedBy: session.userId })

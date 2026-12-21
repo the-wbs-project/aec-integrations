@@ -127,6 +127,7 @@ import {
   type LegalVersionRow,
 } from '../lib/legal-versions';
 import { forwardAuditBatch } from '../lib/moderation-forward';
+import { runBatch } from '../db/batch';
 
 type LegalContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -437,7 +438,10 @@ export function createPublishLegalVersionHandler(
       metadata: { source: AUDIT_SOURCE },
     };
     try {
-      await db.batch([db.insert(legalVersions).values(row), auditInsert(db, entry)] as BatchTuple);
+      await runBatch(db, [
+        db.insert(legalVersions).values(row),
+        auditInsert(db, entry),
+      ] as BatchTuple);
     } catch (error) {
       if (isDuplicateVersionError(error)) throw duplicate();
       throw error;
@@ -519,7 +523,7 @@ async function recordNoticeFanOut(
       guard: 'written only while effective_at > now',
     },
   };
-  await db.batch([
+  await runBatch(db, [
     db
       .update(legalVersions)
       .set(columns)

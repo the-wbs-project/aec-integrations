@@ -97,6 +97,7 @@ import {
   vendorAuditEntry,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const LIST_CAP = 100;
 
@@ -351,7 +352,7 @@ export function createSubmitPairContestHandler(
       ...audits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isPairContestRaceError(error)) throw error;
       // Both sentinels raise the same error. Nothing was written, so a duplicate open
@@ -449,7 +450,7 @@ async function runTransition(
   onRace: () => ApiError | Promise<ApiError>,
 ): Promise<void> {
   try {
-    await db.batch([
+    await runBatch(db, [
       ...stmts,
       ...audits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
     ] as BatchTuple);

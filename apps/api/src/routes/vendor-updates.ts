@@ -124,6 +124,7 @@ import {
   vendorRequestsWhere,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /**
  * How recent the newest cursor must be for a response to be tagged
@@ -207,7 +208,7 @@ export function createVendorUpdatesHandler(
       catalogueRows,
       reviewRows,
       threadRows,
-    ] = await db.batch([
+    ] = await runBatch(db, [
       // `profile` — the vendor's own row. Also moves on the `verified` mirror
       // flip, which is the point: that flip is an admin action the vendor must
       // see without reloading.

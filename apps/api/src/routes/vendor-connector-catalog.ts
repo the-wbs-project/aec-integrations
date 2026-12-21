@@ -62,6 +62,7 @@ import { textAsc } from '../lib/collation';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { ownedConnectorCatalogIds } from '../lib/vendor-connector-catalog';
 import { requireOwnedProduct, sessionVendorId, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 export function createVendorConnectorCatalogHandler(
   dbFor: DbFactory = getDb,
@@ -115,7 +116,7 @@ export function createVendorConnectorCatalogHandler(
     const live = and(eq(connectorStubs.catalogId, catalog.id), isNull(connectorStubs.removedAt));
 
     const [surfaceRows, listingRows, unmatchedRows, publishableRows, pageRows, totalRows] =
-      await db.batch([
+      await runBatch(db, [
         db
           .select({ value: max(connectorCatalogSurfaces.lastIngestedAt) })
           .from(connectorCatalogSurfaces)

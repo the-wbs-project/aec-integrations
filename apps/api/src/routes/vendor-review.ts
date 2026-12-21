@@ -65,6 +65,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `metadata.reason` on every "Looks right" audit row, so one grep finds them all. */
 export const LOOKS_RIGHT_REASON = 'looks-right';
@@ -138,7 +139,7 @@ export function createReviewVendorProfileHandler(
       },
     };
 
-    await db.batch([
+    await runBatch(db, [
       db
         .update(vendors)
         .set({ ...maintenanceTransferColumns(now), updatedAt: now })
@@ -185,7 +186,7 @@ export function createReviewVendorProductHandler(
       { vendorId },
       { action: PRODUCT_REVIEWED_ACTION, reason: LOOKS_RIGHT_REASON },
     );
-    await db.batch([stmt, auditInsert(db, vendorAuditEntry(c, audit))] as BatchTuple);
+    await runBatch(db, [stmt, auditInsert(db, vendorAuditEntry(c, audit))] as BatchTuple);
 
     // `productEditTags` with no facet change: `product:{slug}` and `index:products`.
     // No facet moved, so no browse page gains or loses the product, and each one
@@ -337,7 +338,7 @@ export function createReviewVendorProductIntegrationsHandler(
       );
     }
     stmts.push(auditInsert(db, vendorAuditEntry(c, audit)));
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     // `product:{slug}` plus each stamped row's `integration:{id}`. Every pair page
     // embeds both of its products, so `product:{slug}` reaches the pair pages too.

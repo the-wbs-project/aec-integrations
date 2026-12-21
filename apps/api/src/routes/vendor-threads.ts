@@ -125,6 +125,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type ThreadRow = typeof claimThreads.$inferSelect;
 
@@ -797,7 +798,7 @@ export function createPostThreadMessageHandler(
         ...audits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
       ];
       try {
-        await db.batch(stmts as BatchTuple);
+        await runBatch(db, stmts as BatchTuple);
       } catch (error) {
         if (!existing && attempt < 2 && isThreadCreateConflict(error)) continue;
         if (ackId && attempt < 2 && isAckCreateConflict(error)) continue;
@@ -878,7 +879,7 @@ export function createDeleteThreadMessageHandler(
         { threadId: thread.id, claimId },
       );
       try {
-        await db.batch([
+        await runBatch(db, [
           db
             .update(claimThreadMessages)
             .set({ deletedAt: now })
@@ -946,7 +947,7 @@ export function createRequestThreadHelpHandler(
       );
       let committed = true;
       try {
-        await db.batch([
+        await runBatch(db, [
           // First: a retire or a move that landed after the read aborts it (AECI-1544).
           integrationRowLiveSentinel(db, resolved.authority.integrationId),
           db

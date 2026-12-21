@@ -96,7 +96,7 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Migration workflow, D1 recreate hazards, cascade data-loss controls | `docs/migrations.md` §0 |
 | Local dev: ports, Conductor workspaces, service binding, version reporting | `docs/local-dev.md` |
 | Local dev tracing (OTel traces over a SQL endpoint in `wrangler dev`) | `docs/local-tracing.md` |
-| Drizzle/D1 data layer (client, schema, `db.batch()` audit/workflow builders) | `apps/api/src/db/`, `apps/api/src/lib/{audit,drizzle-helpers,recompute-counts}.ts`; ADR 0016 |
+| Drizzle/D1 data layer (client, schema, `runBatch` audit/workflow builders) | `apps/api/src/db/`, `apps/api/src/lib/{audit,drizzle-helpers,recompute-counts}.ts`; ADR 0016 |
 | CI/CD, environments, deployment, branch model | `docs/CICD_PLAN.md`; topology + runbook `docs/environments.md` |
 | Cloudflare Access for non-prod | `docs/access.md` |
 | Rate limiting, both layers (zone WAF + bot settings §0–§5; in-Worker limiter §6; which layer stopped a caller §6.4) | `docs/waf-rate-limits.md`; ADR 0026 |
@@ -152,7 +152,7 @@ These recur and are tempting to violate. Don't. Several are enforced by `pnpm li
 
 - **Drizzle over the D1 binding; no Prisma, no pg, no Postgres drivers.** `Lint: ✅`. Get a
   request-scoped client via `getDb(env)`; schema truth is `apps/api/src/db/schema.ts`. D1 has no
-  interactive transactions: atomic writes go through `db.batch([...])`, and every domain-state
+  interactive transactions: atomic writes go through `runBatch` (`db/batch.ts`), and every domain-state
   write emits its `audit_log` row into the same batch (`apps/api/src/lib/audit.ts`). ADR 0016.
 - **Promote is async; never commit on the request.** `Lint: 🟡`. `POST /api/promote` validates,
   starts the Workflow, returns `202 { jobId }`. The ingest runs in one non-retried `step.do`, takes
@@ -329,7 +329,7 @@ current issue, and wait for direction. The spec is the contract.
 ## Audit logging and the observability forward
 
 Every write that changes **domain state** emits its `audit_log` row (+ `workflow_transitions`) in
-the same `db.batch` as the mutation, via the builders in `apps/api/src/lib/audit.ts`, then forwards
+the same `runBatch` as the mutation, via the builders in `apps/api/src/lib/audit.ts`, then forwards
 post-commit (`ctx.waitUntil`) to PostHog Logs via `packages/shared/src/audit-log.ts`. A forwarding failure warns and swallows; a missing row is a
 transactional failure. Domain state = catalog, users/profiles, reviews/moderation,
 claims/attestations, requests/workflows. Derived and log-class writes are exempt; the one list is

@@ -104,6 +104,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.action` values. `entity_type` is `integration`, like every other
  *  write that is about one integration row. */
@@ -273,7 +274,7 @@ async function commit(
   const pairSlugs = await endpointSlugs(db, target.row);
   try {
     // First in the batch: a retire that landed after the read aborts the write.
-    await db.batch([integrationLiveSentinel(db, target.row.id), ...stmts] as BatchTuple);
+    await runBatch(db, [integrationLiveSentinel(db, target.row.id), ...stmts] as BatchTuple);
   } catch (error) {
     // Both sentinels raise the same malformed-JSON error, so ask the row which one.
     const now = await db.query.integrations.findFirst({

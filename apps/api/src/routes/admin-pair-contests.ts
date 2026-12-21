@@ -80,6 +80,7 @@ import {
   type AdminRetirePlan,
 } from './admin-integration-retire';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 export const ADMIN_PAIR_CONTEST_SOURCE = 'admin-moderation';
 const ADMIN_ORIGIN = { auditSource: ADMIN_PAIR_CONTEST_SOURCE, purgeSource: 'moderation' } as const;
@@ -315,7 +316,7 @@ export function createAdminDecidePairContestHandler(
         ...plans.flatMap((p) => p.plan.batch.stmts),
       ];
       try {
-        await db.batch(stmts as BatchTuple);
+        await runBatch(db, stmts as BatchTuple);
       } catch (error) {
         if (isPairContestRaceError(error) || isRetireRaceError(error)) {
           throw await raceError(db, row.id);
@@ -326,7 +327,7 @@ export function createAdminDecidePairContestHandler(
       else afterVendorWrite(c, [], audits, undefined, db, ADMIN_ORIGIN);
     } else {
       try {
-        await db.batch(decide as BatchTuple);
+        await runBatch(db, decide as BatchTuple);
       } catch (error) {
         if (!isPairContestRaceError(error)) throw error;
         throw notOpenError();
@@ -464,7 +465,7 @@ export function createAdminDecidePairProtestHandler(
         : []),
     ];
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(syncServicePairContests)
           .set({

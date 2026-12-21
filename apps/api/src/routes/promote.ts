@@ -233,6 +233,7 @@ import {
   planContestMove,
   type PlannedContestMove,
 } from './promote-contests';
+import { runBatch } from '../db/batch';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 /**
@@ -4514,7 +4515,7 @@ export async function runPromoteIngest(
   //    SLUG_CONFLICT (AECI-98); any other failure rethrows → 500.
   if (stmts.length) {
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (err) {
       // Checked FIRST so a replay is always reported as a replay. In practice the ledger
       // insert is statement #1, so no other violation can fire on a replay — but the

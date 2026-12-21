@@ -79,6 +79,7 @@ import {
   resolveVersionSelection,
 } from '../lib/pair-version-diff';
 import { resolveIntegrationOrderBy } from '../lib/sort';
+import { runBatch } from '../db/batch';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -225,7 +226,7 @@ export function createProductPairHandler(
       evidencedHideRows,
       productHideRows,
       productCorrections,
-    ] = await db.batch([
+    ] = await runBatch(db, [
       db.query.products.findMany({
         ...productPairSubjectConfig,
         where: and(eq(products.slug, contextSlug), visibleProductWhere),
@@ -564,7 +565,7 @@ export function createPairAlternativesHandler(
     }
     const { db } = dbFor(c.env);
     // `findMany` + `limit: 1`, never `findFirst`, for the reason the pair read gives.
-    const [contextRows, otherRows] = await db.batch([
+    const [contextRows, otherRows] = await runBatch(db, [
       db.query.products.findMany({
         ...pairAlternativesConfig,
         where: and(eq(products.slug, contextSlug), visibleProductWhere),

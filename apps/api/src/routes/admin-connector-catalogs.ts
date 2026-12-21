@@ -70,6 +70,7 @@ import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { NO_VENDOR_STAMP, vendorAuditStamp, type VendorAuditStamp } from '../lib/audit-vendor';
+import { runBatch } from '../db/batch';
 
 type CatalogContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -229,7 +230,7 @@ export function createSetConnectorCatalogManagementHandler(
         .where(and(eq(connectorCatalogs.id, id), eq(connectorCatalogs.managedBy, from))),
       auditInsert(db, auditEntry),
     ];
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     // ── 5. Metric, then post-commit forward ──────────────────────────────────
     emitManagementAction(c, to, 'ok');

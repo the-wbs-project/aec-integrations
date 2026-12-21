@@ -62,6 +62,7 @@ import { auditInsert, type BatchTuple } from '../lib/audit';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
+import { runBatch } from '../db/batch';
 
 type HoldContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type HoldRow = typeof litigationHolds.$inferSelect;
@@ -153,7 +154,7 @@ export function createAdminLitigationHoldsHandler(
   const clock = deps.now ?? (() => new Date());
   return async (c) => {
     const { db } = dbFor(c.env);
-    const [open, released] = await db.batch([
+    const [open, released] = await runBatch(db, [
       selectJoined(db, isNull(litigationHolds.releasedAt)).orderBy(
         desc(litigationHolds.placedAt),
         desc(litigationHolds.id),
@@ -237,7 +238,7 @@ export function createPlaceLitigationHoldHandler(
       metadata: { source: AUDIT_SOURCE, reason: row.reason },
     };
     try {
-      await db.batch([db.insert(litigationHolds).values(row), auditInsert(db, entry)]);
+      await runBatch(db, [db.insert(litigationHolds).values(row), auditInsert(db, entry)]);
     } catch (error) {
       if (isOpenHoldConflict(error)) throw holdExists(payload.scope);
       throw error;
@@ -301,7 +302,7 @@ export function createReleaseLitigationHoldHandler(
       auditInsert(db, entry),
     ];
     try {
-      await db.batch(stmts as unknown as BatchTuple);
+      await runBatch(db, stmts as unknown as BatchTuple);
     } catch (error) {
       if (isReleaseRace(error)) throw holdReleased();
       throw error;

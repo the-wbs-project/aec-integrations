@@ -78,6 +78,7 @@ import {
 } from '../lib/review-updates';
 import { resolveProductOrderBy } from '../lib/sort';
 import { orderUsefulness, phaseDisplayOrdersQuery, toPhaseOrderMap } from '../lib/usefulness-order';
+import { runBatch } from '../db/batch';
 
 /**
  * One page of the products list: the filters, the sort, the paging and the total. The
@@ -239,7 +240,7 @@ export function createProductDetailHandler(
       sharedAsTargetRows,
       sharedPairsAsARows,
       sharedPairsAsBRows,
-    ] = await db.batch([
+    ] = await runBatch(db, [
       // `findMany` with `limit: 1`, never `findFirst`: drizzle 0.45's D1 batch maps
       // an empty `findFirst` result as `[undefined]` and throws, so an unknown slug
       // would 500 instead of 404 (`test/d1.ts` mirrors the crash).

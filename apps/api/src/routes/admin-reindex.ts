@@ -61,6 +61,7 @@ import {
   reindexQueueOrder,
   reindexQueueWhere,
 } from '../lib/reindex-worklist';
+import { runBatch } from '../db/batch';
 
 export { adminReindexSubmissionsWhere, REINDEX_CLEARED_ACTION } from '../lib/reindex-worklist';
 
@@ -82,7 +83,7 @@ export function createAdminReindexListHandler(
 
     const where = reindexQueueWhere(query.priority);
 
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select(REINDEX_QUEUE_COLUMNS)
         .from(gscRecrawlQueue)

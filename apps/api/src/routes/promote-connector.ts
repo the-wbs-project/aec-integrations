@@ -54,6 +54,7 @@ import {
   type PromoteRunCtx,
 } from './promote';
 import { cacheTagsForConnectorPage } from './promote-cache-tags';
+import { runBatch } from '../db/batch';
 
 /**
  * Merge the shared `source` facet into an entry's own metadata rather than replacing it.
@@ -234,7 +235,7 @@ export async function runConnectorCatalogIngest(
 
   if (stmts.length) {
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (err) {
       if (opts.jobId && isPromoteJobDuplicate(err)) {
         const prior = await db.query.promoteJobs.findFirst({

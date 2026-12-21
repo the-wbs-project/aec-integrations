@@ -78,6 +78,7 @@ import { reviewUpdateDecisionStatements } from '../lib/review-moderation';
 import { isReviewUpdateRaceError } from '../lib/review-updates';
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
 import { logToPosthog } from '../posthog';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -341,7 +342,7 @@ export function createDecideReviewUpdateHandler(
     // A ban that commits between the read above and this batch still stops the approve.
     if (approve && row.reviewerId) stmts.push(authorNotBannedSentinel(db, row.reviewerId));
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isReviewUpdateRaceError(error)) throw error;
       if (approve && (await isAuthorBanned(db, row.reviewerId))) {

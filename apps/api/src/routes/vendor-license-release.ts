@@ -61,6 +61,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type RequestRow = typeof licenseReleaseRequests.$inferSelect;
 
@@ -180,7 +181,7 @@ export function createVendorLicenseReleaseRequestHandler(
       auditInsert(db, vendorAuditEntry(c, audit)),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isOpenReleaseRequestConflict(error)) throw error;
       const winner = await findOpenRequest(db, licenseId);

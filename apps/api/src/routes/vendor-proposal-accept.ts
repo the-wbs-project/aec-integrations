@@ -86,6 +86,7 @@ import {
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { productEditableData } from './promote';
 import { maintenanceTransferColumns } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** A stored term, as the resolution needs it. */
 export interface StoredTerm {
@@ -156,7 +157,7 @@ export async function loadProposalTermIndex(db: Db): Promise<ProposalTermIndex> 
 }
 
 function loadFacetRows(db: Db) {
-  return db.batch([
+  return runBatch(db, [
     db
       .select({
         id: taxonomyCategories.id,
@@ -200,7 +201,7 @@ export async function loadProposalPlatformFacts(
   const ids = [...new Set(platformIds)];
   const out = new Map<string, ProposalPlatformFacts>();
   if (ids.length === 0) return out;
-  const [moduleRows, listRows] = await db.batch([
+  const [moduleRows, listRows] = await runBatch(db, [
     db
       .select({ id: productExtensions.productId })
       .from(productExtensions)

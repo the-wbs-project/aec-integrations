@@ -125,6 +125,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.action` for an owner edit. The same action an owner contest accept
  *  and an AECi accept on a claimed row write, told apart by `metadata.reason`. */
@@ -352,7 +353,7 @@ export function createUpdateVendorIntegrationHandler(
       ...hideClear.stmts,
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isOwnerWriteRaceError(error)) throw error;
       const locked = await lockRaceRefusal(db, 'integration', integrationId, changed);

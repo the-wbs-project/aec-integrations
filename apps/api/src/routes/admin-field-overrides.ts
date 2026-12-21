@@ -120,6 +120,7 @@ import {
   type TaxonomySlugs,
 } from './vendor';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `metadata.source` on the audit rows and the forward, as every admin moderation write. */
 export const FIELD_OVERRIDE_AUDIT_SOURCE = 'admin-moderation';
@@ -769,7 +770,7 @@ export function createSetFieldOverrideHandler(
       ...(facet ? taxonomyCountRecomputeStmts(db) : []),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isActiveLockConflict(error)) throw overrideActiveError();
       throw error;
@@ -876,7 +877,7 @@ export function createLiftFieldOverrideHandler(
     }
 
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(fieldOverrides)
           .set({ liftedAt: now, liftedBy: session.userId, liftReason: body.reason })

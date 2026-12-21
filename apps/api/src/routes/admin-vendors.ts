@@ -180,6 +180,7 @@ import { ownedProductIds, purgeTags, seatsOf, vendorRequestsWhere } from './vend
 import { liveLicenseCountSql, loadVendorLicenses } from '../lib/license';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
 import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
+import { runBatch } from '../db/batch';
 
 type AdminVendorContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -264,7 +265,7 @@ export function createAdminVendorsListHandler(
           : isNull(vendors.ownedAt),
     );
 
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select({
           id: vendors.id,
@@ -358,7 +359,7 @@ export function createAdminVendorDetailHandler(
       evidencedCounts,
       claimRows,
       proposalRows,
-    ] = await db.batch([
+    ] = await runBatch(db, [
       db
         .select({
           id: profiles.id,
@@ -557,7 +558,7 @@ export function createAdminVendorProductsHandler(
 
     const where = eq(productVendors.vendorId, vendorId);
 
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select({
           id: products.id,
@@ -889,7 +890,7 @@ export function createAdminVendorAuditHandler(
 
     const where = auditScopeWhere(db, vendorId, query.scope);
 
-    const [rows, totals] = await db.batch([
+    const [rows, totals] = await runBatch(db, [
       db
         .select({
           id: auditLog.id,
@@ -1081,7 +1082,7 @@ export function createAdminRevokeSeatHandler(
     // plan no longer matches the seats rolls back whole (`seatRaceSentinels`).
     const [profileWrite, ...revokeRest] = batch.stmts;
     try {
-      await db.batch([
+      await runBatch(db, [
         profileWrite!,
         ...seatRaceSentinels(db, vendorId, outcome),
         ...revokeRest,
@@ -1235,7 +1236,7 @@ export function createReturnRecordsHandler(
     };
 
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(vendors)
           .set({ ownedAt: null })
@@ -1594,7 +1595,7 @@ export function createProvisionSeatHandler(
     for (let attempt = 1; ; attempt += 1) {
       planned = await planProvision(accountBefore, ownedAtBefore);
       try {
-        await db.batch(planned.stmts as BatchTuple);
+        await runBatch(db, planned.stmts as BatchTuple);
         break;
       } catch (error) {
         if (attempt < BILLING_ACCOUNT_ATTEMPTS && isBillingAccountRaceError(error)) {

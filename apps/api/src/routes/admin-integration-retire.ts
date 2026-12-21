@@ -98,6 +98,7 @@ import {
 import { parseJsonBody, type VendorContext } from './vendor-shared';
 import { loadVendorLicenses } from '../lib/license';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
+import { runBatch } from '../db/batch';
 
 /** `metadata.source` on the audit rows and the PostHog forward, as every admin write tags it. */
 export const ADMIN_RETIRE_AUDIT_SOURCE = 'admin-moderation';
@@ -172,7 +173,7 @@ function handlerFor(mode: RetireMode, dbFor: DbFactory): (c: VendorContext) => P
     const { batch, now } = plan;
 
     try {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
     } catch (error) {
       if (!isRetireRaceError(error)) throw error;
       const current = await relocateRetireTarget(db, located);

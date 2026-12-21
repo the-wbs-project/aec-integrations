@@ -107,6 +107,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /**
  * The row a claim targets, from whichever table holds it. The two tables name their
@@ -449,7 +450,7 @@ export function createClaimIntegrationHandler(
       now,
     );
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isClaimRaceError(error)) throw error;
       const current = await locateClaimTarget(db, integrationId);

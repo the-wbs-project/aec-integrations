@@ -92,6 +92,7 @@ import {
   type VendorContext,
   type VendorRecrawl,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const ADMIN_ORIGIN = { auditSource: 'admin-moderation', purgeSource: 'moderation' } as const;
 
@@ -250,7 +251,7 @@ function handlerFor(
     }
 
     try {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
     } catch (error) {
       if (!isListingHideRaceError(error)) throw error;
       const current = await loadRecord(db, entityType, id);

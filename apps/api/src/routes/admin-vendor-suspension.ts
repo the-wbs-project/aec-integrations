@@ -94,6 +94,7 @@ import {
   type CostLogLine,
   type RefundablePayment,
 } from '../lib/vendor-termination-refund';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type SuspensionRow = typeof vendorSuspensions.$inferSelect;
@@ -269,7 +270,7 @@ async function sendNotice(
         stage === 1
           ? isNull(vendorSuspensions.noticeSentAt)
           : isNull(vendorSuspensions.stage2NoticeSentAt);
-      await db.batch([
+      await runBatch(db, [
         db
           .update(vendorSuspensions)
           .set(column)
@@ -564,7 +565,7 @@ export function createSuspendVendorHandler(
       metadata: { source: SOURCE, reason: payload.reason },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         db.insert(vendorSuspensions).values({
           id,
           vendorId,
@@ -652,7 +653,7 @@ export function createStartSuspensionStage2Handler(
       metadata: { source: SOURCE },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(vendorSuspensions)
           .set({ kind: 'false_claim', stage2Finding: payload.finding, updatedAt: now })
@@ -709,7 +710,7 @@ export function createAddAbuseCostEntryHandler(
       afterState: { entry_id: id, ...payload },
       metadata: { source: SOURCE },
     };
-    await db.batch([
+    await runBatch(db, [
       db.insert(vendorAbuseCostEntries).values({
         id,
         suspensionId: row.id,
@@ -760,7 +761,7 @@ export function createVoidAbuseCostEntryHandler(
       afterState: { entry_id: target.id, voided_at: now },
       metadata: { source: SOURCE, reason: payload.reason },
     };
-    await db.batch([
+    await runBatch(db, [
       db
         .update(vendorAbuseCostEntries)
         .set({ voidedAt: now, voidedBy: actor.actorId, voidReason: payload.reason, updatedAt: now })
@@ -799,7 +800,7 @@ export function createLiftVendorSuspensionHandler(
       metadata: { source: SOURCE, reason: payload.reason },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(vendorSuspensions)
           .set({
@@ -971,7 +972,7 @@ export function createTerminateVendorHandler(
     });
 
     try {
-      await db.batch(plan.stmts as BatchStmt[] as BatchTuple);
+      await runBatch(db, plan.stmts as BatchStmt[] as BatchTuple);
     } catch (error) {
       if (isSeatsChangedError(error)) {
         // Every sentinel in the batch fails as "malformed JSON", so re-read to say which.

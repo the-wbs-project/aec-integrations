@@ -113,6 +113,7 @@ import {
   reviewWithdrawnNotifications,
 } from '../lib/review-notifications';
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -337,7 +338,7 @@ export function createModerateReviewHandler(
     if (approve && existing.reviewerId)
       stmts.push(authorNotBannedSentinel(db, existing.reviewerId));
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isReviewRaceError(error)) throw error;
       if (approve && (await isAuthorBanned(db, existing.reviewerId))) {
@@ -532,7 +533,7 @@ async function removeReview(
     workflowTransitionInsert(db, workflowEntry),
   ];
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     if (!isReviewRaceError(error)) throw error;
     emitModeration(c, 'remove', 'invalid_state');
@@ -737,7 +738,7 @@ async function withdrawReview(
       : []),
   ];
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     // Every sentinel in the batch raises "malformed JSON": the review's, a child's,
     // and the no-pending-children guard. Each means another write moved first.

@@ -106,6 +106,7 @@ import {
 import { toAdminAcceptance } from './admin-vendor-acceptances';
 import type { FetchAuthEmails } from './admin-vendors';
 import { ownerSeatsOf } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -131,7 +132,7 @@ export function createAdminVendorBillingHandler(
       grantRows,
       policyAcceptanceRows,
       policyNoticeRows,
-    ] = await db.batch([
+    ] = await runBatch(db, [
       db
         .select({ id: vendors.id, legalName: vendors.legalName })
         .from(vendors)
@@ -362,7 +363,7 @@ export function createAdminUpdateBillingEmailHandler(
       source: 'admin-vendors-billing',
     });
     if (batch.auditEntry) {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
       // No tags and no email: nothing public reads the address (ruling 2026-10-16).
       forwardAuditBatch(c, [batch.auditEntry], [], 'admin-vendors-billing');
     }
@@ -417,7 +418,7 @@ export function createAdminUpdateVendorLegalNameHandler(
       source: 'admin-vendors-billing',
     });
     if (batch.auditEntry) {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
       // No tags and no email: no public page reads the legal name.
       forwardAuditBatch(c, [batch.auditEntry], [], 'admin-vendors-billing');
     }

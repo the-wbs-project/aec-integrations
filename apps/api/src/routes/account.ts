@@ -157,6 +157,7 @@ import {
   type HandbackBatch,
   type SeatLossOutcome,
 } from '../lib/vendor-handback';
+import { runBatch } from '../db/batch';
 
 type AuthContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -189,7 +190,7 @@ interface AccountState {
  * a value retired from a list must not break every later account read.
  */
 async function readAccountState(db: DbContext['db'], userId: string): Promise<AccountState> {
-  const [profileRows, audienceRows] = await db.batch([
+  const [profileRows, audienceRows] = await runBatch(db, [
     db
       .select({
         displayName: profiles.displayName,
@@ -491,7 +492,7 @@ export function createUpdateAccountHandler(
     }
     stmts.push(auditInsert(db, auditEntry));
 
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     forwardAuditBatch(c, [auditEntry], [], 'account');
 
@@ -1054,7 +1055,7 @@ export async function runAccountErasure(
       ...(req.tailStmts?.(db) ?? []),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
       break;
     } catch (error) {
       await req.onBatchError?.(error);

@@ -78,6 +78,7 @@ import { isReviewResponseRaceError } from '../lib/review-responses';
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
 import { parseJsonBody, purgeTags } from './vendor-shared';
 import { vendorAuditStamp } from '../lib/audit-vendor';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -305,7 +306,7 @@ export function createDecideReviewResponseHandler(
       stmts.push(authorNotBannedSentinel(db, row.authorProfileId));
     }
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isReviewResponseRaceError(error)) throw error;
       if (approve && (await isAuthorBanned(db, row.authorProfileId))) {

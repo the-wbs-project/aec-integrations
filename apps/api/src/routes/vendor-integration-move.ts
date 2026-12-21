@@ -105,6 +105,7 @@ import {
   type VendorContext,
   type VendorRecrawl,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** An error that carries the new status check, so the wizard re-renders step 3. */
 function moveError(
@@ -344,7 +345,7 @@ export function createMoveIntegrationHandler(
       : { stmts: [], audits: [] };
 
     try {
-      await db.batch([...claimStmts, ...batch.stmts, ...hideClear.stmts] as BatchTuple);
+      await runBatch(db, [...claimStmts, ...batch.stmts, ...hideClear.stmts] as BatchTuple);
     } catch (error) {
       if (!isMoveRaceError(error)) throw error;
       // A lock AECi set on the name since the read: the owner edit's 409.

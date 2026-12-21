@@ -85,6 +85,7 @@ import {
   sessionVendorId,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const OWNER_ONLY = 'Only a vendor account owner can accept a subscription grant';
 
@@ -210,7 +211,7 @@ export function createAcceptLicenseGrantHandler(
     // licenses on a banned vendor. Last, so it sees the batch's own writes.
     const stmts: BatchStmt[] = [...activation.stmts, unbannedSeatExistsSentinel(db, vendorId)];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isLiveProductConflict(error)) throw productLicensed();
       // The status, product-join and seat sentinels raise the same malformed-JSON

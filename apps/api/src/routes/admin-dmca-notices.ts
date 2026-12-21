@@ -92,6 +92,7 @@ import {
 } from '../lib/dmca-notices';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
+import { runBatch } from '../db/batch';
 
 type DmcaContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -231,7 +232,7 @@ export function createAdminDmcaNoticesHandler(
     let rows: Awaited<ReturnType<typeof selectJoined>>;
     let accountCounts: DmcaAccountCounts | null = null;
     if (query.account_id) {
-      const [listed, takedowns, counters] = await db.batch([
+      const [listed, takedowns, counters] = await runBatch(db, [
         selectJoined(db, where),
         ...accountCountStatements(db, query.account_id),
       ]);
@@ -422,7 +423,7 @@ export function createCreateDmcaNoticeHandler(
     });
     // D1 gives no reliable `meta.changes` on an INSERT … SELECT, so the batch reads its own
     // outcome as its last statements.
-    const [, , rows, landed] = await db.batch([
+    const [, , rows, landed] = await runBatch(db, [
       guardedInsert(db, row),
       audit,
       ...settleReads(db, row.id, entry),
@@ -587,7 +588,7 @@ export function createUpdateDmcaNoticeHandler(
       // D1 gives no reliable `meta.changes` here, so the batch reads its own outcome as its
       // last statements. A read after the batch could see a later edit and call this one
       // stale even though it committed.
-      [, , , settled, landed] = await db.batch([
+      [, , , settled, landed] = await runBatch(db, [
         sentinel,
         audit,
         update,

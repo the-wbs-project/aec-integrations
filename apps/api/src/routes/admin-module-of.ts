@@ -72,6 +72,7 @@ import {
   readPlatformFacts,
 } from '../lib/product-relations';
 import { parseJsonBody, purgeTags, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The audit `source` facet and forward tag. */
 export const MODULE_OF_AUDIT_SOURCE = 'admin-panel';
@@ -162,7 +163,7 @@ export function createAdminSetModuleOfHandler(
         ...(link.insert ? [link.insert] : []),
         auditInsert(db, entry),
       ];
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       // Nothing committed. A promote or another admin made the link nest between the
       // read and the batch. Re-read and refuse as the read would have.

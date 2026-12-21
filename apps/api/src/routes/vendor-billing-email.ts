@@ -47,6 +47,7 @@ import {
   sessionVendorPlan,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `PUT /api/vendor/billing/email`. */
 export function createUpdateBillingEmailHandler(
@@ -86,7 +87,7 @@ export function createUpdateBillingEmailHandler(
       source: AUDIT_SOURCE,
     });
     if (batch.auditEntry) {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
       // No tags: nothing public reads the address. The tail forwards the audit row.
       afterVendorWrite(c, [], batch.auditEntry);
     }

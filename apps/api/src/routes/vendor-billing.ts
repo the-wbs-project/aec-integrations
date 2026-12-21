@@ -82,6 +82,7 @@ import {
   type StripeClientFactory,
 } from './vendor-billing-stripe';
 import { requireSeatOwner, sessionVendorId, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The Billing read's Stripe timeout. Short: the read answers from D1 when it trips. */
 export const BILLING_READ_STRIPE_TIMEOUT_MS = 3_000;
@@ -181,7 +182,7 @@ export function createVendorBillingHandler(
     );
 
     const [accountRows, licenseRows, assignableRows, stripeRows, grantRows, poolRows] =
-      await db.batch([
+      await runBatch(db, [
         // One per vendor today (`billing_accounts_vendor_key`).
         db
           .select({

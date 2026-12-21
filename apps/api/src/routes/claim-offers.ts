@@ -81,6 +81,7 @@ import {
   verifiedSessionEmail,
   type SessionEmailResolver,
 } from '../lib/session-email';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type PublicContext = Context<{ Bindings: Env }>;
@@ -247,7 +248,7 @@ export function createUpdateClaimOfferHandler(
 
     const built = cancelClaimOfferStatements(db, { offer, actorId: c.get('auth').userId, now });
     try {
-      await db.batch(built.stmts as BatchTuple);
+      await runBatch(db, built.stmts as BatchTuple);
     } catch (error) {
       // The offer was claimed, cancelled or expired between the read and the batch.
       if (isClaimOfferGuardAbort(error)) throw notLive();
@@ -307,7 +308,7 @@ export function createEmailOptOutHandler(
           now,
         });
     try {
-      await db.batch(built.stmts as BatchTuple);
+      await runBatch(db, built.stmts as BatchTuple);
     } catch (error) {
       // The offer was claimed, cancelled or expired between the read and the batch.
       if (isClaimOfferGuardAbort(error)) {
@@ -361,7 +362,7 @@ export function createEraseClaimInvitationDataHandler(
       optOut: optOut !== undefined,
       actorId: c.get('auth').userId,
     });
-    await db.batch(built.stmts as BatchTuple);
+    await runBatch(db, built.stmts as BatchTuple);
     forwardAuditBatch(c, [built.auditEntry], [], EMAIL_OPT_OUT_SOURCE);
     validateResponseInDev(c.env, () => EraseClaimInvitationDataResponseSchema.parse(body));
     return json(body);

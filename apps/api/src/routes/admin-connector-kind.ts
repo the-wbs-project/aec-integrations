@@ -71,6 +71,7 @@ import { forwardAuditBatch } from '../lib/moderation-forward';
 import { liveSubscriptionOn, noLiveSubscriptionSentinel } from '../lib/subscribable-products';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { parseJsonBody, purgeTags, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The audit `source` facet and forward tag. */
 export const CONNECTOR_KIND_AUDIT_SOURCE = 'admin-panel';
@@ -164,7 +165,7 @@ export function createAdminSetConnectorKindHandler(
       metadata: { source: CONNECTOR_KIND_AUDIT_SOURCE, fields: ['connector_kind'] },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         roleStillTakesKindSentinel(db, id),
         ...(leavesSubscribable ? [noLiveSubscriptionSentinel(db, id)] : []),
         db.update(products).set({ connectorKind: next, updatedAt: at }).where(eq(products.id, id)),

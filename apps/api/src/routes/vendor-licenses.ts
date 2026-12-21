@@ -88,6 +88,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const OWNER_ONLY = 'Only a vendor account owner can manage licenses';
 
@@ -244,7 +245,7 @@ export function createAssignVendorLicenseHandler(
     if (batch.auditEntries.length === 0) throw alreadyAssigned();
 
     try {
-      await db.batch([
+      await runBatch(db, [
         productStillSubscribableSentinel(db, productId),
         ...vendorLicenseStatements(c, db, batch),
       ] as BatchTuple);
@@ -309,7 +310,7 @@ export function createUpdateVendorLicenseHandler(
     if (batch.auditEntries.length === 0) return respond(c, db, vendorId, licenseId);
 
     try {
-      await db.batch(vendorLicenseStatements(c, db, batch) as BatchTuple);
+      await runBatch(db, vendorLicenseStatements(c, db, batch) as BatchTuple);
     } catch (error) {
       // The guarded UPDATE matched nothing: the license ended, or (when setting) was
       // unassigned or moved by an approved early release, since the read.

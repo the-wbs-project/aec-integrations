@@ -102,6 +102,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.action` for an owner edit, shared with `vendor-integration-edits.ts`
  *  (restated here rather than imported, to keep the two modules acyclic). */
@@ -334,7 +335,7 @@ export async function editEvidencedPair(
     ...hideClear.stmts,
   ];
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     if (!isOwnerWriteRaceError(error)) throw error;
     const locked = await lockRaceRefusal(db, 'connector_evidenced_pair', pairId, changed);

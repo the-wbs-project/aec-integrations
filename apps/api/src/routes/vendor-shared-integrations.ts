@@ -53,6 +53,7 @@ import {
   toSharedPair,
 } from '../lib/product-module-read';
 import { requireOwnedProduct, sessionVendorId, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 const EMPTY: VendorSharedIntegrationsResponse = {
   platform: null,
@@ -114,7 +115,7 @@ export function createVendorSharedIntegrationsHandler(
     const module = productModuleQueries(db, productId);
     const [[moduleOfRows, siblingRows, listRows, directRows, directPairs], resolve] =
       await Promise.all([
-        db.batch([
+        runBatch(db, [
           module.moduleOf,
           module.siblings,
           module.dataObjects,
@@ -196,7 +197,7 @@ export function createVendorSharedIntegrationsHandler(
       (slug) => resolve(slug)!.id,
     );
     const candidateQueries = platformSharedCandidateQueries(db, productId, heldIds);
-    const [asSource, asTarget, pairsAsA, pairsAsB] = await db.batch([
+    const [asSource, asTarget, pairsAsA, pairsAsB] = await runBatch(db, [
       candidateQueries.sharedAsSource,
       candidateQueries.sharedAsTarget,
       candidateQueries.sharedPairsAsA,

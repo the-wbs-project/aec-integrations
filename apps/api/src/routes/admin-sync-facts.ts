@@ -55,6 +55,7 @@ import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-u
 import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { parseJsonBody, purgeTags, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The audit `source` facet and forward tag. */
 export const SYNC_FACTS_AUDIT_SOURCE = 'admin-panel';
@@ -165,7 +166,7 @@ export function createAdminSetSyncFactsHandler(
       metadata: { source: SYNC_FACTS_AUDIT_SOURCE, fields },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         stillSyncServiceSentinel(db, id),
         db
           .update(products)

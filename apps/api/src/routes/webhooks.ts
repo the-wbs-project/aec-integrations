@@ -91,6 +91,7 @@ import {
   StripeTransientError,
   type StripeWebhookDeps,
 } from '../lib/stripe-webhook-events';
+import { runBatch } from '../db/batch';
 
 // ─── Status mapping ───────────────────────────────────────────────────────────
 
@@ -306,7 +307,7 @@ export function createLinearWebhookHandler(
       workflowTransitionInsert(db, workflowEntry),
       auditInsert(db, auditEntry),
     ];
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     // Best-effort §26.5 forwards AFTER the atomic commit, in ONE request (AECI-1112).
     forwardAuditBatch(c, [auditEntry], [workflowEntry], 'linear-webhook');

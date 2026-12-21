@@ -91,6 +91,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** The review a write addresses, once ownership has settled. */
 interface OwnedReview {
@@ -185,7 +186,7 @@ async function runReplyBatch(
   stmts: BatchStmt[],
 ): Promise<ReviewResponseRow> {
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     const unique = isReviewResponseUniqueConflict(error);
     if (!unique && !isReviewResponseRaceError(error)) throw error;

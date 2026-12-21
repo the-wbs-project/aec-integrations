@@ -209,6 +209,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** Live attestations only. `retracted_at` is supersession — the ONLY column that
  *  may gate a read. `deprecated_at` is a version stamp and must never filter
@@ -1640,7 +1641,7 @@ export function createVendorClaimHandler(
       auditInsert(db, vendorAuditEntry(c, maintenance.audit)),
       ...notificationAudits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
     ];
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     afterVendorWrite(
       c,
@@ -1805,7 +1806,7 @@ export function createUpsertVendorAttestationHandler(
       now,
     );
     stmts.push(...threadCloses.stmts);
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     afterVendorWrite(
       c,
@@ -1973,7 +1974,7 @@ export function createRetractVendorAttestationHandler(
       now,
     );
     stmts.push(...threadCloses.stmts);
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
 
     afterVendorWrite(
       c,
@@ -2147,7 +2148,7 @@ export function createDeleteVendorClaimHandler(
       ...audits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (err) {
       if (isClaimDeleteRaceError(err)) throw claimNotDeletableError();
       throw err;

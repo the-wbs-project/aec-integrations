@@ -90,6 +90,7 @@ import { sendCorrectionReplyEmail } from '../lib/email';
 import { dispatchRequestResolution, type LinearResolutionInput } from '../lib/linear';
 import { resolveRequestRecordVendors } from '../lib/request-record-vendors';
 import { fetchAuthAccountsByEmail } from '../lib/supabase-admin';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -403,7 +404,7 @@ export function createModerateRequestHandler(
           }),
       workflowTransitionInsert(db, workflowEntry),
     ];
-    const [moved] = (await db.batch(stmts as BatchTuple)) as unknown as [Array<{ id: string }>];
+    const [moved] = (await runBatch(db, stmts as BatchTuple)) as unknown as [Array<{ id: string }>];
 
     // Committed: one `aeci.request.moderation.action{outcome:ok}` per resolve/reject.
     emitRequestModeration(c, payload.action, 'ok');

@@ -65,6 +65,7 @@ import {
 } from '../lib/product-requests';
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
 import type { FetchSeatEmails } from '../lib/vendor-seat-recipients';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -299,7 +300,7 @@ export function createDecideProductRequestHandler(
       auditInsert(db, notification),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isProductRequestRaceError(error)) throw error;
       const [now] = await db

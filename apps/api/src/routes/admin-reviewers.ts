@@ -110,6 +110,7 @@ import {
 import type { FetchReviewerEmails } from './admin-reviews';
 import { reviewUpdateDecisionKey } from './admin-review-updates';
 import { NO_VENDOR_STAMP, vendorAuditStamp } from '../lib/audit-vendor';
+import { runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -504,7 +505,7 @@ export function createBanReviewerHandler(
     }
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       // AECI-2356: first, did the profile itself move? Gone means an erasure won, and
       // a changed ban state means another ban or reinstate did. Either way nothing

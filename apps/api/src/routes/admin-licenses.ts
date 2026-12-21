@@ -159,6 +159,7 @@ import {
   type FetchSeatEmails,
 } from '../lib/vendor-seat-recipients';
 import { purgeTags } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type LicensesContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -495,7 +496,7 @@ export function createGrantLicensesHandler(
     ];
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isGrantIdConflict(error) || isLicenseIdConflict(error)) throw grantConflict();
       if (isSeatsChangedError(error)) throw seatsChangedError();
@@ -956,7 +957,7 @@ export function createBanTermLicensesHandler(
     // leave this grant on a banned vendor. Last, so it sees the batch's own writes.
     const stmts: BatchStmt[] = [...created.stmts, unbannedSeatExistsSentinel(db, vendor.id)];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isGrantIdConflict(error)) throw grantConflict();
       if (isSeatsChangedError(error)) throw seatsChangedError();
@@ -1037,7 +1038,7 @@ export function createWithdrawLicenseGrantHandler(
       auditSource: GRANT_AUDIT_SOURCE,
     });
     try {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
     } catch (error) {
       if (!isReleaseRaceError(error)) throw error;
       const [fresh] = await db
@@ -1335,7 +1336,7 @@ export function createUpdateLicenseHandler(
     for (let attempt = 1; ; attempt++) {
       const [licenseUpdate, ...rest] = batch.stmts;
       try {
-        await db.batch([
+        await runBatch(db, [
           licenseUpdate!,
           changedOneRowSentinel(db),
           ...(mirrorGuard ? [mirrorGuard] : []),

@@ -128,6 +128,7 @@ import {
   type VendorContext,
   type VendorRecrawl,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `metadata.source` on every row the AECi move writes (§4.9.9). The feed reads it to
  *  title the generic notice "AEC Integrations moved". */
@@ -488,7 +489,7 @@ export function createAdminMoveIntegrationHandler(
       rename,
     });
     try {
-      await db.batch(planStmts(db, plan) as BatchTuple);
+      await runBatch(db, planStmts(db, plan) as BatchTuple);
     } catch (error) {
       if (!isRaceError(error)) throw error;
       const locked = await renameLockRefusal(db, check, rename);
@@ -852,7 +853,7 @@ export function createDecideMoveRequestHandler(
     }
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isRaceError(error)) throw error;
       const current = await loadRequest(db, id);

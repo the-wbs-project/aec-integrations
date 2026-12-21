@@ -95,6 +95,7 @@ import {
   type VendorRecrawl,
   vendorAuditEntry,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 type ProductVersionRow = typeof productVersions.$inferSelect;
 
@@ -311,7 +312,7 @@ export function createProductVersionHandler(
       { vendorId },
     );
 
-    await db.batch([
+    await runBatch(db, [
       db.insert(productVersions).values(row),
       maintenance.stmt,
       auditInsert(db, vendorAuditEntry(c, auditEntry)),
@@ -404,7 +405,7 @@ export function createUpdateProductVersionHandler(
       { vendorId },
     );
 
-    await db.batch([
+    await runBatch(db, [
       db.update(productVersions).set(writeColumns).where(eq(productVersions.id, versionId)),
       maintenance.stmt,
       auditInsert(db, vendorAuditEntry(c, auditEntry)),
@@ -472,7 +473,7 @@ export function createDeleteProductVersionHandler(
       { vendorId },
     );
 
-    await db.batch([
+    await runBatch(db, [
       db.delete(productVersions).where(eq(productVersions.id, versionId)),
       maintenance.stmt,
       auditInsert(db, vendorAuditEntry(c, auditEntry)),

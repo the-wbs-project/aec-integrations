@@ -103,6 +103,7 @@ import {
 } from '../lib/owner-flows';
 import { ADMIN_ORIGIN, FIELD_OVERRIDE_AUDIT_SOURCE } from './admin-field-overrides';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.entity_type` of a correction row. */
 const ENTITY_TYPE = 'claim_aeci_correction';
@@ -361,7 +362,7 @@ export function createCorrectFlowHandler(
     stmts.push(...audits.map((entry) => auditInsert(db, entry)));
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (isLiveCorrectionConflict(error)) throw flowAlreadyCorrectedError();
       if (isSentinelAbort(error)) {
@@ -466,7 +467,7 @@ export function createLiftFlowCorrectionHandler(
     }
 
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(claimAeciCorrections)
           .set({

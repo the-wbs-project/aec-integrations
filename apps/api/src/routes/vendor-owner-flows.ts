@@ -127,6 +127,7 @@ import {
   withRecrawlProduct,
   type VendorContext,
 } from './vendor-shared';
+import { runBatch } from '../db/batch';
 
 /** One answer change on one claim: the live row to retract, the stance to insert. */
 export interface AnswerChange {
@@ -372,7 +373,7 @@ async function commit(
   );
 
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     if (!isOwnerWriteRaceError(error)) throw error;
     // A correction that landed after the pre-check: say so, before any other answer.

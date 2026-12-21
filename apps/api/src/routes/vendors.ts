@@ -39,6 +39,7 @@ import { groupHides, vendorHidesQuery } from '../lib/field-hides';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { visibleVendorWhere } from '../lib/listing-visibility';
 import { resolveVendorOrderBy } from '../lib/sort';
+import { runBatch } from '../db/batch';
 
 export function createVendorsListHandler(
   dbFor: DbFactory = getDb,
@@ -107,7 +108,7 @@ export function createVendorDetailHandler(
     const { db } = dbFor(c.env);
     // One round trip. `findMany` with `limit: 1`, never `findFirst`: an empty `findFirst`
     // result throws inside a D1 batch (`routes/products.ts`).
-    const [[row], corrections, hideRows] = await db.batch([
+    const [[row], corrections, hideRows] = await runBatch(db, [
       db.query.vendors.findMany({
         ...vendorDetailConfig,
         // AECI-1238: a hidden company 404s, exactly like an unknown slug.

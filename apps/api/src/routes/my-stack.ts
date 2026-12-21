@@ -91,6 +91,7 @@ import {
 } from '../lib/my-stack-matches';
 import { readProductFacets } from './product-facets';
 import { readProductsPage } from './products';
+import { runBatch } from '../db/batch';
 
 type StackContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type Handler = (c: StackContext) => Promise<Response>;
@@ -151,7 +152,7 @@ function invalid(field: string, message: string): ApiError {
 /** Runs a stack batch, turning a cap sentinel's abort into `422 STACK_LIMIT`. */
 async function commit(db: Db, stmts: BatchStmt[], limit?: 'items' | 'groups'): Promise<void> {
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     if (limit && isStackLimitAbort(error)) throw stackLimitError(limit);
     throw error;
@@ -515,7 +516,7 @@ export function createCreateStackGroupHandler(dbFor: DbFactory = getDb): Handler
 
     const entry = stackAuditEntry(session, STACK_AUDIT_ACTIONS.groupCreated);
     try {
-      await db.batch([
+      await runBatch(db, [
         db.insert(stackGroups).values({
           profileId: userId,
           label,
@@ -558,7 +559,7 @@ export function createRenameStackGroupHandler(dbFor: DbFactory = getDb): Handler
     const owned = and(eq(stackGroups.id, groupId), eq(stackGroups.profileId, userId));
     const entry = stackAuditEntry(session, STACK_AUDIT_ACTIONS.groupRenamed);
     try {
-      await db.batch([
+      await runBatch(db, [
         auditInsertWhere(db, entry, { from: stackGroups, where: owned }),
         db.update(stackGroups).set({ label }).where(owned),
         stackGroupDuplicateSentinel(db, userId, label),
