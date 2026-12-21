@@ -54,6 +54,7 @@ import { and, count, eq, gte, lt, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { pageViews } from '../db/schema';
+import { isNotTrue } from '../db/dialect';
 
 /**
  * The `page_views.navigation` value for a full-document load (AECI-585).
@@ -119,7 +120,7 @@ export async function readArrivalCfCoverage(
     .where(
       and(
         eq(pageViews.navigation, ARRIVAL_NAVIGATION),
-        sql`${pageViews.privacySignal} is not 1`,
+        isNotTrue(pageViews.privacySignal),
         gte(pageViews.createdAt, startIso),
         lt(pageViews.createdAt, endIso),
       ),

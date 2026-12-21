@@ -82,7 +82,7 @@ import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration
 import { integrationCountRecomputeStmt } from './recompute-counts';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
 import { abortExpr, abortIfNoChange, isAbortError, ONE_ROW } from '../db/batch';
-import { jsonArray, jsonEach } from '../db/dialect';
+import { jsonArray, jsonEach, scalarMax, scalarMin } from '../db/dialect';
 
 /** `audit_log.entity_type` of a veto row. */
 export const VETO_ENTITY_TYPE = 'sync_service_pair_veto';
@@ -396,8 +396,8 @@ export async function rowsOnPairKeys(
           inKeys(
             jsonArray(
               i.poweredByProductId,
-              sql`min(${i.sourceProductId}, ${i.targetProductId})`,
-              sql`max(${i.sourceProductId}, ${i.targetProductId})`,
+              scalarMin(i.sourceProductId, i.targetProductId),
+              scalarMax(i.sourceProductId, i.targetProductId),
             ),
           ),
         ),
@@ -562,7 +562,7 @@ export function pairRightTargetSentinel(
         };
   const extra: SQL[] = [];
   if (opts.ownerUnchanged) {
-    extra.push(sql`ifnull(${row.builtBy}, '') = ${target.builtByVendorId ?? ''}`);
+    extra.push(sql`coalesce(${row.builtBy}, '') = ${target.builtByVendorId ?? ''}`);
     extra.push(sql`(${row.claimedAt} IS NULL) = ${target.claimedAt === null ? 1 : 0}`);
   }
   if (opts.live) extra.push(sql`${row.retiredAt} IS NULL AND ${row.vetoedAt} IS NULL`);

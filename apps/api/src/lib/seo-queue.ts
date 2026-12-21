@@ -51,6 +51,7 @@ import { gscRecrawlQueue, pageViews, products, recrawlSubmissions, vendors } fro
 import { note } from './admin-analytics';
 import { listCatalogUrls, type CatalogUrl } from './catalog-urls';
 import { runBatch } from '../db/batch';
+import { isTrue, isoTimestampShift } from '../db/dialect';
 
 // ─── Tunables (§5.24.12, `POST_LAUNCH_MONITORING.md` §3) ─────────────────────
 
@@ -194,7 +195,7 @@ const VERIFIED_OR_PRE_EDGE: SQL = or(
  * uses a partial index only when the query's WHERE provably implies the index's
  * WHERE. A bound `is_bot = ?` does not.
  */
-const IS_BOT: SQL = sql`${pageViews.isBot} = 1`;
+const IS_BOT: SQL = isTrue(pageViews.isBot);
 
 function searchCrawlerWhere(fromIso: string, toIso: string): SQL {
   return and(
@@ -472,9 +473,6 @@ export function crawlNotes(opts: {
 
 // ─── Panel 2: the cohort and the self-reported requests ──────────────────────
 
-/** `strftime` form that matches `toISOString()`, so the bound compares as text. */
-const ISO_FMT = '%Y-%m-%dT%H:%M:%fZ';
-
 const PRODUCT_ANCHOR = sql<string>`coalesce(${products.promotedAt}, ${products.createdAt})`;
 
 /**
@@ -505,7 +503,7 @@ export async function readCohortFetches(
           eq(pageViews.path, '/products/:slug'),
           gte(PRODUCT_ANCHOR, fromIso),
           gte(pageViews.createdAt, PRODUCT_ANCHOR),
-          lt(pageViews.createdAt, sql`strftime(${ISO_FMT}, ${PRODUCT_ANCHOR}, ${offset})`),
+          lt(pageViews.createdAt, isoTimestampShift(PRODUCT_ANCHOR, offset)),
         ),
       )
       .groupBy(pageViews.productId, pageViews.botName),
@@ -519,7 +517,7 @@ export async function readCohortFetches(
           eq(pageViews.path, '/vendors/:slug'),
           gte(vendors.createdAt, fromIso),
           gte(pageViews.createdAt, vendors.createdAt),
-          lt(pageViews.createdAt, sql`strftime(${ISO_FMT}, ${vendors.createdAt}, ${offset})`),
+          lt(pageViews.createdAt, isoTimestampShift(vendors.createdAt, offset)),
         ),
       )
       .groupBy(pageViews.vendorId, pageViews.botName),

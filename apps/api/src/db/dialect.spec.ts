@@ -11,6 +11,11 @@ import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
 
 import {
+  groupConcat,
+  isFalse,
+  isNotTrue,
+  isoTimestampShift,
+  isTrue,
   jsonArray,
   jsonEach,
   jsonExtract,
@@ -23,8 +28,11 @@ import {
   jsonType,
   jsonValid,
   jsonValue,
+  randomUuidV4,
+  scalarMax,
+  scalarMin,
 } from './dialect';
-import { auditLog } from './schema';
+import { auditLog, pageViews } from './schema';
 
 const toSQL = (q: SQL) => {
   const { sql: text, params } = new SQLiteSyncDialect().sqlToQuery(q);
@@ -141,5 +149,104 @@ describe('dialect, AECI-2608 JSON builders: run on SQLite', () => {
     expect(scalar(sql`(SELECT ${jsonGroupArray(sql`value`)} FROM ${jsonEach('[3,1,2]')})`)).toBe(
       '[3,1,2]',
     );
+  });
+});
+
+describe('dialect, AECI-2609 builders: toSQL matches the hand-written SQL', () => {
+  it('isoTimestampShift inlines the stored format and binds the modifier', () => {
+    expect(toSQL(isoTimestampShift(pageViews.createdAt, '-30 days'))).toEqual({
+      sql: `strftime('%Y-%m-%dT%H:%M:%fZ', "page_views"."created_at", ?)`,
+      params: ['-30 days'],
+    });
+  });
+
+  it('groupConcat with a separator, with distinct, and bare', () => {
+    expect(toSQL(groupConcat(sql`v.name`, { separator: ' | ' })).sql).toBe(
+      `group_concat(v.name, ' | ')`,
+    );
+    expect(toSQL(groupConcat(sql`x`, { distinct: true })).sql).toBe('group_concat(distinct x)');
+    expect(toSQL(groupConcat(sql`x`)).sql).toBe('group_concat(x)');
+    expect(() => groupConcat(sql`x`, { separator: "'" })).toThrow(/unsafe group_concat/);
+  });
+
+  it('scalarMin and scalarMax', () => {
+    expect(toSQL(scalarMin(sql`a`, sql`b`)).sql).toBe('min(a, b)');
+    expect(toSQL(scalarMax('x', sql`excluded.p`))).toEqual({
+      sql: 'max(?, excluded.p)',
+      params: ['x'],
+    });
+  });
+
+  it('the boolean comparisons keep `= 1` / `= 0`, so partial indexes still match', () => {
+    expect(toSQL(isTrue(pageViews.isBot)).sql).toBe('"page_views"."is_bot" = 1');
+    expect(toSQL(isFalse(sql`asserted`)).sql).toBe('asserted = 0');
+    expect(toSQL(isNotTrue(pageViews.privacySignal)).sql).toBe(
+      '"page_views"."privacy_signal" is not 1',
+    );
+  });
+
+  it('randomUuidV4 is the hand-written uuid expression', () => {
+    expect(toSQL(randomUuidV4()).sql).toBe(
+      "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))",
+    );
+  });
+});
+
+describe('dialect, AECI-2609 builders: run on SQLite', () => {
+  const STORED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+  it('isoTimestampShift returns the exact stored format, YYYY-MM-DDTHH:MM:SS.sssZ', () => {
+    const stored = '2026-08-26T05:46:00.000Z';
+    for (const [modifier, expected] of [
+      ['-30 days', '2026-07-27T05:46:00.000Z'],
+      ['+30 days', '2026-09-25T05:46:00.000Z'],
+      ['+0 days', stored],
+    ] as const) {
+      const shifted = scalar(isoTimestampShift(stored, modifier));
+      expect(shifted).toBe(expected);
+      expect(shifted).toMatch(STORED);
+    }
+    expect(scalar(isoTimestampShift('2026-01-31T23:59:59.999Z', '+1 days'))).toBe(
+      '2026-02-01T23:59:59.999Z',
+    );
+  });
+
+  it('groupConcat, scalarMin and scalarMax', () => {
+    expect(
+      scalar(
+        sql`(SELECT ${groupConcat(sql`value`, { separator: ' | ' })} FROM ${jsonEach('["a","b"]')})`,
+      ),
+    ).toBe('a | b');
+    expect(scalar(scalarMin('b', 'a'))).toBe('a');
+    expect(scalar(scalarMax('b', 'a'))).toBe('b');
+    expect(scalar(scalarMin('b', sql`NULL`))).toBeNull();
+  });
+
+  it('randomUuidV4 makes a v4 uuid, a different one per row', () => {
+    const one = scalar(randomUuidV4());
+    expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const rows = scalar(
+      sql`(SELECT count(DISTINCT u) FROM (SELECT ${randomUuidV4()} AS u FROM ${jsonEach('[1,2,3,4]')}))`,
+    );
+    expect(rows).toBe(4);
+  });
+
+  it('the portable rewrites agree with the SQLite forms they replaced', () => {
+    // `IS` / `IS NOT` became `IS NOT DISTINCT FROM` / `IS DISTINCT FROM`.
+    for (const [a, b] of [
+      [sql`'x'`, sql`'x'`],
+      [sql`'x'`, sql`'y'`],
+      [sql`NULL`, sql`'x'`],
+      [sql`NULL`, sql`NULL`],
+    ]) {
+      expect(scalar(sql`${a} IS NOT DISTINCT FROM ${b}`)).toBe(scalar(sql`${a} IS ${b}`));
+      expect(scalar(sql`${a} IS DISTINCT FROM ${b}`)).toBe(scalar(sql`${a} IS NOT ${b}`));
+    }
+    // `ifnull` became `coalesce`.
+    expect(scalar(sql`coalesce(NULL, '')`)).toBe(scalar(sql`ifnull(NULL, '')`));
+    // `isNotTrue` replaced `coalesce(flag, 0) = 0` on a 0/1/NULL column.
+    for (const v of [sql`0`, sql`1`, sql`NULL`]) {
+      expect(scalar(isNotTrue(v))).toBe(scalar(sql`coalesce(${v}, 0) = 0`));
+    }
   });
 });

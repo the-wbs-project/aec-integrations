@@ -80,6 +80,7 @@ import {
 } from '../lib/pair-version-diff';
 import { resolveIntegrationOrderBy } from '../lib/sort';
 import { runBatch } from '../db/batch';
+import { scalarMax, scalarMin } from '../db/dialect';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -267,8 +268,8 @@ export function createProductPairHandler(
       db.query.connectorEvidencedPairs.findMany({
         ...connectorEvidencedPairPairConfig,
         where: and(
-          eq(connectorEvidencedPairs.productAId, sql`min(${contextId}, ${otherId})`),
-          eq(connectorEvidencedPairs.productBId, sql`max(${contextId}, ${otherId})`),
+          eq(connectorEvidencedPairs.productAId, scalarMin(contextId, otherId)),
+          eq(connectorEvidencedPairs.productBId, scalarMax(contextId, otherId)),
           liveEvidencedPairWhere,
         ),
         orderBy: [textAsc(connectorEvidencedPairs.name), asc(connectorEvidencedPairs.id)],
@@ -311,8 +312,8 @@ export function createProductPairHandler(
       evidencedPairCorrectionsQuery(
         db,
         and(
-          eq(connectorEvidencedPairs.productAId, sql`min(${contextId}, ${otherId})`),
-          eq(connectorEvidencedPairs.productBId, sql`max(${contextId}, ${otherId})`),
+          eq(connectorEvidencedPairs.productAId, scalarMin(contextId, otherId)),
+          eq(connectorEvidencedPairs.productBId, scalarMax(contextId, otherId)),
         ),
       ),
       // AECi's active value hides on the same rows (AECI-1238 §11d.7), masked below.
@@ -332,8 +333,8 @@ export function createProductPairHandler(
       evidencedPairHidesQuery(
         db,
         and(
-          eq(connectorEvidencedPairs.productAId, sql`min(${contextId}, ${otherId})`),
-          eq(connectorEvidencedPairs.productBId, sql`max(${contextId}, ${otherId})`),
+          eq(connectorEvidencedPairs.productAId, scalarMin(contextId, otherId)),
+          eq(connectorEvidencedPairs.productBId, scalarMax(contextId, otherId)),
         ),
       ),
       // AECI-1822: the two subjects now carry `tool_integrations_url` and `api_docs_url`,

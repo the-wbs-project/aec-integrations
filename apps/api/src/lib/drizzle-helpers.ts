@@ -99,7 +99,7 @@ import {
   type ClaimVersionWindow,
   type VersionPairSelection,
 } from '@aeci/shared/version-diff';
-import { and, asc, eq, inArray, isNull, like, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import {
@@ -150,6 +150,7 @@ import {
 } from './field-captions';
 import { isVendorHeld } from './integration-claims';
 import { hasAuthAccount, type AuthAccountRef } from './supabase-admin';
+import { likeInsensitive } from './sql-like';
 import { reachOnlyPartnerCount } from './connector-reach';
 import {
   liveEvidencedPairWhere,
@@ -4345,7 +4346,7 @@ export function buildProductsWhere(
 ): SQL | undefined {
   // AECI-1238: a hidden product is in no list, no count and no facet tally.
   const clauses: SQL[] = [visibleProductWhere];
-  if (query.search) clauses.push(like(products.name, `%${query.search}%`));
+  if (query.search) clauses.push(likeInsensitive(products.name, `%${query.search}%`));
   if (query.category_id?.length && excludeDimension !== 'category') {
     clauses.push(
       inArray(

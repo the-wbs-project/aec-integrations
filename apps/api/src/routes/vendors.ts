@@ -18,7 +18,7 @@ import {
   type VendorDetail,
   type VendorsListResponse,
 } from '@aeci/shared';
-import { and, count, eq, inArray, like, type SQL } from 'drizzle-orm';
+import { and, count, eq, inArray, type SQL } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb } from '../db/client';
@@ -39,6 +39,7 @@ import { groupHides, vendorHidesQuery } from '../lib/field-hides';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { visibleVendorWhere } from '../lib/listing-visibility';
 import { resolveVendorOrderBy } from '../lib/sort';
+import { likeInsensitive } from '../lib/sql-like';
 import { runBatch } from '../db/batch';
 
 export function createVendorsListHandler(
@@ -50,7 +51,7 @@ export function createVendorsListHandler(
     const { db } = dbFor(c.env);
     // AECI-1238: a hidden company is in no list and no count.
     const conds: SQL[] = [visibleVendorWhere];
-    if (query.search) conds.push(like(vendors.companyName, `%${query.search}%`));
+    if (query.search) conds.push(likeInsensitive(vendors.companyName, `%${query.search}%`));
     const where = and(...conds);
 
     const [rows, countRows, hideRows, correctionRows] = await Promise.all([

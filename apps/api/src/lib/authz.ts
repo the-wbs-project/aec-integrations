@@ -399,7 +399,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const isLatestEndedInGroup = sql`${licenses.endedAt} = (
   SELECT max("prior"."ended_at") FROM "licenses" "prior"
   WHERE "prior"."billing_account_id" = ${licenses.billingAccountId}
-    AND "prior"."assigned_product_id" IS ${licenses.assignedProductId})`;
+    AND "prior"."assigned_product_id" IS NOT DISTINCT FROM ${licenses.assignedProductId})`;
 
 /**
  * The `vendor_admin` read: the same four authorization columns, plus the vendor's

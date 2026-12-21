@@ -50,6 +50,7 @@ import type { Db } from '../db/client';
 import { products, slugRedirects, vendors } from '../db/schema';
 import { visibleProductWhere, visibleVendorWhere } from './listing-visibility';
 import { runBatch } from '../db/batch';
+import { scalarMax, scalarMin } from '../db/dialect';
 
 type TermKind = 'category' | 'audience' | 'phase' | 'trade';
 
@@ -114,8 +115,8 @@ const TERM_ROWS = sql.raw(`(
 
 /** `min(a, b)` / `max(a, b)` are SQLite's two-argument scalar forms, compared
  *  BINARY, which is `defaultIntegrationContext` (`a <= b ? a : b`). */
-const PAIR_CONTEXT = sql<string>`min(a, b)`;
-const PAIR_OTHER = sql<string>`max(a, b)`;
+const PAIR_CONTEXT = sql<string>`${scalarMin(sql`a`, sql`b`)}`;
+const PAIR_OTHER = sql<string>`${scalarMax(sql`a`, sql`b`)}`;
 
 const TERM_SEGMENT: Record<TermKind, string> = {
   category: 'categories',

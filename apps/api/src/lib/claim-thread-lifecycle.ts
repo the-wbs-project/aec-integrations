@@ -48,7 +48,7 @@ import {
   ONE_ROW,
   runBatch,
 } from '../db/batch';
-import { jsonExtract, jsonObject, jsonSet, jsonValue } from '../db/dialect';
+import { jsonExtract, jsonObject, jsonSet, jsonValue, randomUuidV4 } from '../db/dialect';
 
 /** The thread's data object as a nested JSON object in `thread.closed` metadata, or
  *  JSON null when the claim has none. Reads the joined `taxonomy_data_objects` row. */
@@ -304,10 +304,6 @@ export function planClaimRemovedThreadCloses(
   return { stmts: [guard, detach, ...notices], audits, planned };
 }
 
-/** A fresh v4 uuid per row, in SQL, for the set-based INSERT … SELECTs: a bound
- *  `randomUUID()` would repeat across the rows of one statement. */
-const SQL_UUID = sql`lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))`;
-
 /** The SQL fragment both claim-delete detach lanes write into `anchor_snapshot`: the
  *  claim's anchor id and data object, read off the claim while it still exists. The
  *  same JSON {@link planClaimRemovedThreadCloses} stringifies. Correlated on the
@@ -351,7 +347,7 @@ export function claimRemovedThreadDetachWhere(
   const audit = db.insert(auditLog).select(
     db
       .select({
-        id: SQL_UUID.as('id'),
+        id: randomUuidV4().as('id'),
         actorId: val(null).as('actor_id'),
         actorType: val('system').as('actor_type'),
         action: val(THREAD_CLOSED_ACTION).as('action'),
@@ -427,7 +423,7 @@ function claimRemovedNoticesWhere(
     return db.insert(auditLog).select(
       db
         .select({
-          id: SQL_UUID.as('id'),
+          id: randomUuidV4().as('id'),
           actorId: val(null).as('actor_id'),
           actorType: val('system').as('actor_type'),
           action: val(row.action).as('action'),

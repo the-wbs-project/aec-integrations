@@ -158,7 +158,7 @@ import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { foldOutboundClicks, readOutboundClicks, type OutboundClicksFold } from './outbound-clicks';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
-import { jsonEach } from '../db/dialect';
+import { isTrue, jsonEach } from '../db/dialect';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -599,7 +599,7 @@ export function crawlsWalkQuery(
     })
     .from(vendorEntityRows({ ...scope, fromDay: w.prevFrom, toDay: w.to }))
     .crossJoin(pageViews)
-    .where(and(entityRowsJoin, sql`"page_views"."is_bot" = 1`, NOT_INTERNAL))
+    .where(and(entityRowsJoin, isTrue(sql`"page_views"."is_bot"`), NOT_INTERNAL))
     .groupBy(
       cur,
       pageViews.botName,

@@ -984,7 +984,7 @@ export function contestIntegrationStateSentinel(
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${table} WHERE "id" = ${anchor.id})
         OR EXISTS (SELECT 1 FROM ${table} WHERE "id" = ${anchor.id}
           AND (("claimed_at" IS NOT NULL) <> ${expected.claimed ? 1 : 0}
-            OR ifnull("built_by_vendor_id", '') <> ${expected.ownerVendorId ?? ''}))
+            OR coalesce("built_by_vendor_id", '') <> ${expected.ownerVendorId ?? ''}))
         THEN ${abortExpr('contest-integration-changed', { inline: true })} END`,
     })
     .from(ONE_ROW);
@@ -1104,7 +1104,7 @@ export function contestValueUnchangedSentinel(
   return db
     .select({
       guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${anchorTableSql(anchor.kind)} WHERE "id" = ${anchor.id}
-          AND ${column} IS NOT ${expected})
+          AND ${column} IS DISTINCT FROM ${expected})
         THEN ${abortExpr('contest-value-stale', { inline: true })} END`,
     })
     .from(ONE_ROW);

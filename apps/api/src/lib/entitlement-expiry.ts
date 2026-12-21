@@ -141,7 +141,7 @@ import {
   type LicensePlanRow,
 } from '@aeci/shared/entitlements';
 import { runBatch } from '../db/batch';
-import { jsonGroupArray } from '../db/dialect';
+import { isFalse, jsonGroupArray } from '../db/dialect';
 
 /** `audit_log.action` for a delivered warning (§7.3). Audited — rather than
  *  following the `stats_cache` no-audit precedent — because "we warned them on
@@ -410,10 +410,10 @@ async function loadExpiring(
       // unassigned license; `productNamesOf` drops it.
       productNames: sql<string>`${jsonGroupArray(products.name)}`,
       renewing:
-        sql<number>`sum(case when ${licenses.source} = 'stripe' and ${licenses.cancelAtTermEnd} = 0 then 1 else 0 end)`.mapWith(
+        sql<number>`sum(case when ${licenses.source} = 'stripe' and ${isFalse(licenses.cancelAtTermEnd)} then 1 else 0 end)`.mapWith(
           Number,
         ),
-      renewingVersions: sql<string>`${jsonGroupArray(sql`case when ${licenses.source} = 'stripe' and ${licenses.cancelAtTermEnd} = 0 then ${licenses.termsVersion} end`, { distinct: true })}`,
+      renewingVersions: sql<string>`${jsonGroupArray(sql`case when ${licenses.source} = 'stripe' and ${isFalse(licenses.cancelAtTermEnd)} then ${licenses.termsVersion} end`, { distinct: true })}`,
       termsMismatched: termsMismatched.mapWith(Number),
       unstamped: unstamped.mapWith(Number),
       oldestStamp: sql<string | null>`min(${licenses.expiryNoticeSentAt})`,

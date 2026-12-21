@@ -1,14 +1,6 @@
 {
-  "src/lib/admin-classification.ts": {
-    "group_concat": 1
-  },
   "src/lib/api-cache-drift.ts": {
     "random()": 2
-  },
-  "src/lib/claim-thread-lifecycle.ts": {
-    "randomblob(": 5,
-    "hex(": 5,
-    "random()": 1
   },
   "src/lib/collation.ts": {
     "collate nocase": 1
@@ -16,13 +8,6 @@
   "src/lib/d1-insights.ts": {
     "json_array": 1,
     "rowid": 1
-  },
-  "src/lib/data-quality.ts": {
-    "group_concat": 4,
-    "ifnull": 4
-  },
-  "src/lib/integration-contests.ts": {
-    "ifnull": 1
   },
   "src/lib/legal-retention-prune.ts": {
     "json_extract": 5,
@@ -39,9 +24,6 @@
   "src/lib/outbound-clicks-export.ts": {
     "ifnull": 1
   },
-  "src/lib/page-view-predicates.ts": {
-    "strftime": 2
-  },
   "src/lib/rename-slug.ts": {
     "instr(": 1
   },
@@ -57,20 +39,12 @@
     "json_object": 14,
     "json(": 4,
     "julianday": 5,
+    "json_set": 2,
     "json_extract": 1,
     "strftime": 2
   },
   "src/lib/retract-vendor.ts": {
     "sqlite_master": 3
-  },
-  "src/lib/seo-queue.ts": {
-    "strftime": 2
-  },
-  "src/lib/sync-service-pair-contests.ts": {
-    "ifnull": 1
-  },
-  "src/lib/sync-service-pair-rights.ts": {
-    "ifnull": 1
   },
   "src/routes/admin-system.ts": {
     "sqlite_master": 1,

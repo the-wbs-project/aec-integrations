@@ -34,6 +34,7 @@ import {
   gscRecrawlPriority,
   type GscRecrawlEntry,
 } from './gsc-recrawl-priority';
+import { scalarMin } from '../db/dialect';
 
 /**
  * How long after IndexNow ACCEPTED a URL the drain holds that URL back (AECI-1130).
@@ -196,7 +197,7 @@ function insertChunk(db: Db, chunk: readonly IndexNowEntry[], queuedAt: string, 
       // IMPROVE ONLY, the rule `gsc_recrawl_queue` uses. 1 is the most important
       // tier, so `min(existing, incoming)`: a pair-page edit (4) followed by a new
       // product on the same URL (1) rises to 1, and the reverse stays at 1.
-      set: { priority: sql`min(${indexnowQueue.priority}, excluded.priority)` },
+      set: { priority: scalarMin(indexnowQueue.priority, sql`excluded.priority`) },
       // Only touch the row when the tier actually improves. Without this every
       // re-buffer of a queued URL would be an UPDATE, and its RETURNING row would
       // count as "queued" and hide the dedupe rate.

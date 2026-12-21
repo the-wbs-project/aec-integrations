@@ -24,6 +24,7 @@ export type JsonPath = string | SQLWrapper;
 
 const SAFE_PATH = /^\$[A-Za-z0-9_.[\]"$-]*$/;
 const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SAFE_SEPARATOR = /^[^'\\]*$/;
 
 function pathSql(path: JsonPath): SQLWrapper {
   if (typeof path !== 'string') return path;
@@ -120,4 +121,81 @@ export function jsonQuote(value: unknown): SQL {
  */
 export function jsonValue(value: unknown): SQL {
   return sql`json(${value})`;
+}
+
+// ─── AECI-2609: dates, aggregates, comparisons and SQL-side ids ─────────────
+
+/** The stored timestamp format, `YYYY-MM-DDTHH:MM:SS.sssZ` (`Date#toISOString()`). */
+const ISO_TIMESTAMP_FORMAT = "'%Y-%m-%dT%H:%M:%fZ'";
+
+/**
+ * `ts` shifted by `modifier` (an SQLite date modifier such as `'+30 days'`), in the
+ * exact stored format `YYYY-MM-DDTHH:MM:SS.sssZ`, so it compares as text with stored
+ * timestamps. Bare `datetime()` returns `YYYY-MM-DD HH:MM:SS`, and a space sorts
+ * before `T`.
+ */
+export function isoTimestampShift(ts: unknown, modifier: unknown): SQL {
+  return sql`strftime(${sql.raw(ISO_TIMESTAMP_FORMAT)}, ${ts}, ${modifier})`;
+}
+
+/**
+ * The aggregate `group_concat([distinct] expr[, 'separator'])`. The separator is an
+ * inlined literal. SQLite's default separator is a comma. SQLite rejects `distinct`
+ * with a separator, so the two never combine here.
+ */
+export function groupConcat(
+  expr: unknown,
+  opts: { distinct: true } | { separator?: string } = {},
+): SQL {
+  if ('distinct' in opts) return sql`group_concat(distinct ${expr})`;
+  if (opts.separator === undefined) return sql`group_concat(${expr})`;
+  if (!SAFE_SEPARATOR.test(opts.separator)) {
+    throw new Error(`dialect: unsafe group_concat separator ${opts.separator}`);
+  }
+  return sql`group_concat(${expr}, ${sql.raw(`'${opts.separator}'`)})`;
+}
+
+/**
+ * The smaller of two values, SQLite's two-argument scalar `min(a, b)`, compared BINARY.
+ * NULL when either is NULL. Postgres `LEAST` skips NULLs, so the flip must keep the
+ * NULL rule if a caller can pass one.
+ */
+export function scalarMin(a: unknown, b: unknown): SQL {
+  return sql`min(${a}, ${b})`;
+}
+
+/** The larger of two values, `max(a, b)`. Same NULL rule as {@link scalarMin}. */
+export function scalarMax(a: unknown, b: unknown): SQL {
+  return sql`max(${a}, ${b})`;
+}
+
+/**
+ * A fresh v4 uuid per row, built in SQL, for set-based `INSERT … SELECT`s: a bound
+ * `crypto.randomUUID()` would repeat across the rows of one statement.
+ */
+export function randomUuidV4(): SQL {
+  return sql`lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))`;
+}
+
+/*
+ * Boolean columns. They are `integer({ mode: 'boolean' })` on SQLite and become
+ * `boolean` on Postgres (ADR 0065 §2.2), where `= 1` is a type error. The SQLite form
+ * stays `= 1` / `= 0` on purpose: SQLite uses a partial index only when the query
+ * repeats the index's own term, and `page_views` has `WHERE "is_operator" = 1` and
+ * `WHERE "is_bot" = 1 …` indexes. `is_bot = true` makes the planner scan instead.
+ */
+
+/** `expr = 1`: a boolean column is true. NULL is not true. */
+export function isTrue(expr: unknown): SQL {
+  return sql`${expr} = 1`;
+}
+
+/** `expr = 0`: a boolean column is false. NULL is not false. */
+export function isFalse(expr: unknown): SQL {
+  return sql`${expr} = 0`;
+}
+
+/** `expr is not 1`: a boolean column is false or NULL. */
+export function isNotTrue(expr: unknown): SQL {
+  return sql`${expr} is not 1`;
 }

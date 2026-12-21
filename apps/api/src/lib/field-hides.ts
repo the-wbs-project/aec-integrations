@@ -188,7 +188,7 @@ export function hideMasksSql(alias?: string): SQL {
         field: fieldHides.field,
         entity_id: fieldHides.entityId,
       };
-  return sql`(${columns.hidden_value} IS NULL OR ${columns.hidden_value} IS ${liveJson(
+  return sql`(${columns.hidden_value} IS NULL OR ${columns.hidden_value} IS NOT DISTINCT FROM ${liveJson(
     columns.entity_type!,
     columns.field!,
     columns.entity_id!,

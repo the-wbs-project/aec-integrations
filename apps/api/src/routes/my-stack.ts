@@ -410,7 +410,7 @@ export function createAddStackItemHandler(dbFor: DbFactory = getDb): Handler {
         and(
           eq(stackItems.profileId, userId),
           eq(stackItems.productId, product.id),
-          sql`${stackItems.groupId} IS ${groupId}`,
+          sql`${stackItems.groupId} IS NOT DISTINCT FROM ${groupId}`,
         ),
       )
       .limit(1);
@@ -490,11 +490,13 @@ export function createMoveStackItemHandler(dbFor: DbFactory = getDb): Handler {
         .where(
           and(
             owned,
-            sql`NOT EXISTS (SELECT 1 FROM stack_items AS dup WHERE dup.profile_id = ${userId} AND dup.product_id = ${item.productId} AND dup.group_id IS ${target})`,
+            sql`NOT EXISTS (SELECT 1 FROM stack_items AS dup WHERE dup.profile_id = ${userId} AND dup.product_id = ${item.productId} AND dup.group_id IS NOT DISTINCT FROM ${target})`,
           ),
         ),
       // It did: drop the row that stayed behind.
-      db.delete(stackItems).where(and(owned, sql`${stackItems.groupId} IS NOT ${target}`)),
+      db
+        .delete(stackItems)
+        .where(and(owned, sql`${stackItems.groupId} IS DISTINCT FROM ${target}`)),
     ]);
     return respond(c, db, await landedAuditEntries(db, [entry]));
   });

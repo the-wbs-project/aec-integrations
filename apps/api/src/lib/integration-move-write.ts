@@ -451,7 +451,9 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
           sql`${attestations.claimId} IN (SELECT ${claims.id} FROM ${claims} WHERE ${claimAnchorWhere})`,
           isNull(attestations.retractedAt),
           sql`${attestations.source} <> 'aeci'`,
-          ownerId === null ? sql`1 = 1` : sql`${attestations.attestedByVendorId} IS NOT ${ownerId}`,
+          ownerId === null
+            ? sql`1 = 1`
+            : sql`${attestations.attestedByVendorId} IS DISTINCT FROM ${ownerId}`,
         )!,
         check.otherConfirmations.map((a) => a.id),
       ),
@@ -539,8 +541,10 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
             eq(p.productAId, row.productAId),
             eq(p.productBId, row.productBId),
             eq(p.connectorProductId, row.connectorProductId ?? ''),
-            ...(move.frameReversed ? [sql`${p.direction} IS ${row.direction}`] : []),
-            ...(rename ? [sql`${p.name} IS ${row.name}`] : []),
+            ...(move.frameReversed
+              ? [sql`${p.direction} IS NOT DISTINCT FROM ${row.direction}`]
+              : []),
+            ...(rename ? [sql`${p.name} IS NOT DISTINCT FROM ${row.name}`] : []),
             ...(input.guard ? [input.guard] : []),
           ),
         ),
@@ -566,8 +570,8 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
             isNull(i.vetoedAt),
             eq(i.sourceProductId, row.productAId),
             eq(i.targetProductId, row.productBId),
-            sql`${i.poweredByProductId} IS ${row.connectorProductId}`,
-            ...(rename ? [sql`${i.name} IS ${row.name}`] : []),
+            sql`${i.poweredByProductId} IS NOT DISTINCT FROM ${row.connectorProductId}`,
+            ...(rename ? [sql`${i.name} IS NOT DISTINCT FROM ${row.name}`] : []),
             ...(input.guard ? [input.guard] : []),
           ),
         ),

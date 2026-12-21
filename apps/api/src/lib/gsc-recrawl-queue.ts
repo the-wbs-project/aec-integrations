@@ -38,6 +38,7 @@ import {
   type GscRecrawlEntry,
   type GscRecrawlReason,
 } from './gsc-recrawl-priority';
+import { scalarMin } from '../db/dialect';
 
 /**
  * Rows per INSERT statement.
@@ -99,7 +100,7 @@ function insertChunk(db: Db, chunk: readonly GscRecrawlEntry[], queuedAt: string
         // (4) must NOT fall back to 4. Under `DO NOTHING` the first case would
         // leave the page buried at the bottom of a list the operator never
         // reaches, which is indistinguishable from never having queued it.
-        priority: sql`min(${gscRecrawlQueue.priority}, excluded.priority)`,
+        priority: scalarMin(gscRecrawlQueue.priority, sql`excluded.priority`),
         // The reason follows the priority, so the screen's "why" column
         // explains the tier the row is actually sorted at rather than a
         // less-important event that happened later.

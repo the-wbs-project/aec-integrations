@@ -20,10 +20,11 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { profiles } from '../db/schema';
+import { isTrue } from '../db/dialect';
 
 /** `EXISTS (…)`: true when the vendor has an unbanned owner seat. */
 export function ownerSeatExistsSql(vendorId: string) {
-  return sql<boolean>`EXISTS (SELECT 1 FROM "profiles" AS "owner_seat" WHERE "owner_seat"."vendor_id" = ${vendorId} AND "owner_seat"."seat_owner" = 1 AND "owner_seat"."banned_at" IS NULL)`;
+  return sql<boolean>`EXISTS (SELECT 1 FROM "profiles" AS "owner_seat" WHERE "owner_seat"."vendor_id" = ${vendorId} AND ${isTrue(sql`"owner_seat"."seat_owner"`)} AND "owner_seat"."banned_at" IS NULL)`;
 }
 
 /** The same predicate as a `WHERE` on `profiles` itself: the UNBANNED owner seats of

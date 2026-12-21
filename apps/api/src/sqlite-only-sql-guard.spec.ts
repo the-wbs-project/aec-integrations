@@ -109,6 +109,19 @@ describe('SQLite-only SQL ratchet', () => {
     expect(ERRORS_FILE).toBe('src/db/errors.ts');
   });
 
+  it('counts the JSON functions AECI-2608 added, and json_group_array apart from json_array', () => {
+    const src =
+      "const a = sql`json_set(m, '$.a', 1)`; const b = 'json_replace(x) json_remove(x) json_quote(x)';\n" +
+      'const c = sql`json_group_array(distinct x)`;';
+    expect(scanSource('src/lib/x.ts', src).tokens).toEqual({
+      json_set: 1,
+      json_replace: 1,
+      json_remove: 1,
+      json_quote: 1,
+      json_group_array: 1,
+    });
+  });
+
   it('bans every token the issue lists', () => {
     expect(SQLITE_ONLY_TOKENS.map((t) => t.id).sort()).toEqual(
       [
@@ -118,6 +131,11 @@ describe('SQLite-only SQL ratchet', () => {
         'json_type',
         'json_object',
         'json_array',
+        'json_set',
+        'json_replace',
+        'json_remove',
+        'json_quote',
+        'json_group_array',
         'json(',
         'group_concat',
         'strftime',

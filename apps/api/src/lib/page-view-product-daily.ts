@@ -56,6 +56,7 @@ import {
 } from './product-attributed-views';
 import { TRAFFIC_CLASSIFIER_VERSION, type TrafficClass } from './traffic-classifier';
 import { runBatch } from '../db/batch';
+import { isTrue } from '../db/dialect';
 
 /** Days the nightly run rebuilds, ending yesterday. The 30-day operator lookback,
  *  plus the day itself, plus one for a row that lands late. */
@@ -112,7 +113,7 @@ export async function buildProductDailyDay(
       pairProductAId: pageViews.pairProductAId,
       pairProductBId: pageViews.pairProductBId,
       human: sql<number>`case when ${HUMAN} then 1 else 0 end`.as('human'),
-      ownerVisit: sql<number>`case when ${pageViews.isOwnerVisit} = 1 then 1 else 0 end`.as(
+      ownerVisit: sql<number>`case when ${isTrue(pageViews.isOwnerVisit)} then 1 else 0 end`.as(
         'owner_visit',
       ),
       trafficClass: trafficClass.as('traffic_class'),

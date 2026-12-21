@@ -46,6 +46,7 @@ import type { GrantableAccount } from './authz';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
 import { ownerSeatExistsSql } from './owner-seat';
 import { abortExpr, isAbortError, ONE_ROW } from '../db/batch';
+import { isTrue } from '../db/dialect';
 
 /** The role a granted seat drops back to on revoke — the `profiles` default. */
 const REVIEWER_ROLE = 'reviewer';
@@ -418,7 +419,7 @@ function firstOwnerSql(vendorId: string) {
  * row, so `role` and `vendor_id` here are the values before this upsert.
  */
 function keepOwnerSql(vendorId: string) {
-  return sql<boolean>`CASE WHEN "profiles"."role" = ${VENDOR_ADMIN_ROLE} AND "profiles"."vendor_id" = ${vendorId} AND "profiles"."seat_owner" = 1 THEN 1 ELSE excluded.seat_owner END`;
+  return sql<boolean>`CASE WHEN "profiles"."role" = ${VENDOR_ADMIN_ROLE} AND "profiles"."vendor_id" = ${vendorId} AND ${isTrue(sql`"profiles"."seat_owner"`)} THEN 1 ELSE excluded.seat_owner END`;
 }
 
 /** The claim's name as the grant may write it: trimmed, non-empty, and within the

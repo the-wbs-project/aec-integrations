@@ -104,6 +104,7 @@ import {
 import { ADMIN_ORIGIN, FIELD_OVERRIDE_AUDIT_SOURCE } from './admin-field-overrides';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
 import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
+import { isFalse } from '../db/dialect';
 
 /** `audit_log.entity_type` of a correction row. */
 const ENTITY_TYPE = 'claim_aeci_correction';
@@ -198,7 +199,7 @@ async function planReplacement(
 function replacementNotRemovedSentinel(db: Db, claimId: string, ownerVendorId: string): BatchStmt {
   return abortIf(
     db,
-    sql`EXISTS (SELECT 1 FROM claim_owner_answers WHERE claim_id = ${claimId} AND vendor_id = ${ownerVendorId} AND retracted_at IS NULL AND asserted = 0)`,
+    sql`EXISTS (SELECT 1 FROM claim_owner_answers WHERE claim_id = ${claimId} AND vendor_id = ${ownerVendorId} AND retracted_at IS NULL AND ${isFalse(sql`asserted`)})`,
     'flow-correction-replacement-removed',
     { inline: true },
   );

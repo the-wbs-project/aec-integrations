@@ -135,7 +135,7 @@ import {
   vendorTerminationRefunds,
   syncServicePairVetoes,
 } from '../db/schema';
-import { jsonExtract } from '../db/dialect';
+import { groupConcat, isTrue, jsonExtract, scalarMax, scalarMin } from '../db/dialect';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -618,7 +618,7 @@ export async function checkDuplicateVendors(db: Db): Promise<CheckFinding> {
   const rows = await db
     .select({
       n: count().as('n'),
-      names: sql<string>`group_concat(${vendors.companyName}, ' | ')`.as('names'),
+      names: sql<string>`${groupConcat(vendors.companyName, { separator: ' | ' })}`.as('names'),
     })
     .from(vendors)
     .groupBy(norm)
@@ -633,7 +633,7 @@ export async function checkDuplicateProducts(db: Db): Promise<CheckFinding> {
     .select({
       vendorName: vendors.companyName,
       n: count().as('n'),
-      names: sql<string>`group_concat(${products.name}, ' | ')`.as('names'),
+      names: sql<string>`${groupConcat(products.name, { separator: ' | ' })}`.as('names'),
     })
     .from(products)
     .innerJoin(productVendors, eq(productVendors.productId, products.id))
@@ -671,7 +671,7 @@ export async function checkDuplicatePageTitles(db: Db): Promise<CheckFinding> {
       .select({
         name: sql<string>`min(${products.name})`.as('name'),
         n: count().as('n'),
-        slugs: sql<string>`group_concat(${products.slug}, ' | ')`.as('slugs'),
+        slugs: sql<string>`${groupConcat(products.slug, { separator: ' | ' })}`.as('slugs'),
       })
       .from(products)
       .groupBy(productKey)
@@ -681,7 +681,7 @@ export async function checkDuplicatePageTitles(db: Db): Promise<CheckFinding> {
       .select({
         name: sql<string>`min(${vendors.companyName})`.as('name'),
         n: count().as('n'),
-        slugs: sql<string>`group_concat(${vendors.slug}, ' | ')`.as('slugs'),
+        slugs: sql<string>`${groupConcat(vendors.slug, { separator: ' | ' })}`.as('slugs'),
       })
       .from(vendors)
       .groupBy(vendorKey)
@@ -1328,7 +1328,7 @@ export async function checkVetoedAtMismatch(db: Db): Promise<CheckFinding> {
   // `integrations` row with no connector matches no veto, so its expected value is NULL.
   const intExpected = sql<
     string | null
-  >`(SELECT min(${v.filedAt}) FROM ${v} WHERE ${v.endedAt} IS NULL AND ${v.connectorProductId} = ${integrations.poweredByProductId} AND ${v.productAId} = min(${integrations.sourceProductId}, ${integrations.targetProductId}) AND ${v.productBId} = max(${integrations.sourceProductId}, ${integrations.targetProductId}))`;
+  >`(SELECT min(${v.filedAt}) FROM ${v} WHERE ${v.endedAt} IS NULL AND ${v.connectorProductId} = ${integrations.poweredByProductId} AND ${v.productAId} = ${scalarMin(integrations.sourceProductId, integrations.targetProductId)} AND ${v.productBId} = ${scalarMax(integrations.sourceProductId, integrations.targetProductId)})`;
   const pairExpected = sql<
     string | null
   >`(SELECT min(${v.filedAt}) FROM ${v} WHERE ${v.endedAt} IS NULL AND ${v.connectorProductId} = ${connectorEvidencedPairs.connectorProductId} AND ${v.productAId} = ${connectorEvidencedPairs.productAId} AND ${v.productBId} = ${connectorEvidencedPairs.productBId})`;
@@ -1340,7 +1340,7 @@ export async function checkVetoedAtMismatch(db: Db): Promise<CheckFinding> {
       expected: intExpected,
     })
     .from(integrations)
-    .where(sql`ifnull(${integrations.vetoedAt}, '') <> ifnull(${intExpected}, '')`)
+    .where(sql`coalesce(${integrations.vetoedAt}, '') <> coalesce(${intExpected}, '')`)
     .orderBy(asc(integrations.id));
   const pairs = await db
     .select({
@@ -1350,7 +1350,7 @@ export async function checkVetoedAtMismatch(db: Db): Promise<CheckFinding> {
       expected: pairExpected,
     })
     .from(connectorEvidencedPairs)
-    .where(sql`ifnull(${connectorEvidencedPairs.vetoedAt}, '') <> ifnull(${pairExpected}, '')`)
+    .where(sql`coalesce(${connectorEvidencedPairs.vetoedAt}, '') <> coalesce(${pairExpected}, '')`)
     .orderBy(asc(connectorEvidencedPairs.id));
   const line = (
     table: string,
@@ -1745,7 +1745,7 @@ export async function checkAiCrawlerRowsAbsent(db: Db, now: Date): Promise<Check
     .from(pageViews)
     .where(
       and(
-        sql`${pageViews.isBot} = 1`,
+        isTrue(pageViews.isBot),
         sql`${pageViews.concretePath} IS NOT NULL`,
         isAiCrawler,
         lt(pageViews.createdAt, windowStart.toISOString()),

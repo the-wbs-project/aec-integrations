@@ -221,7 +221,7 @@ export function vendorNotificationLedgerWhere(vendorId: string, now: number = Da
  * matches the outer row's, which the ledger predicate already pins to `notification.sent`.
  */
 function newestThreadMessageOnlyWhere(vendorId: string) {
-  return sql`NOT (${jsonExtract(auditLog.metadata, '$.kind')} IS ${THREAD_MESSAGE_NOTIFICATION_KIND} AND EXISTS (
+  return sql`NOT (${jsonExtract(auditLog.metadata, '$.kind')} IS NOT DISTINCT FROM ${THREAD_MESSAGE_NOTIFICATION_KIND} AND EXISTS (
     SELECT 1 FROM "audit_log" n
     WHERE n."action" = ${auditLog.action}
       AND ${jsonExtract(sql`n."metadata"`, '$.kind')} = ${THREAD_MESSAGE_NOTIFICATION_KIND}

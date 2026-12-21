@@ -919,7 +919,7 @@ function sharedHiddenSentinel(db: Db, rootHideId: string, vendorId: string, expe
 export function vendorHideStateSentinel(db: Db, vendorId: string, expected: string | null) {
   return abortIf(
     db,
-    sql`NOT EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendorId} AND ${vendors.hiddenHideId} IS ${expected})`,
+    sql`NOT EXISTS (SELECT 1 FROM ${vendors} WHERE ${vendors.id} = ${vendorId} AND ${vendors.hiddenHideId} IS NOT DISTINCT FROM ${expected})`,
     LISTING_HIDE_RACE_TOKEN,
   );
 }

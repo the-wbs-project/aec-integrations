@@ -34,6 +34,7 @@ import { and, eq, isNull, not, notLike, or, sql } from 'drizzle-orm';
 import { UNTRACKED_ROUTE_PREFIXES } from '@aeci/shared';
 
 import { pageViews } from '../db/schema';
+import { isTrue, isoTimestampShift } from '../db/dialect';
 
 /**
  * A row is "human" when it isn't flagged as a bot. `is_bot IS NOT 1` (NULL-safe) so
@@ -134,18 +135,18 @@ const LOOKBACK_FWD = `+${OPERATOR_PAIR_LOOKBACK_DAYS} days`;
  * `new Date().toISOString()` — `2026-08-26T05:46:00.000Z`. Bare `datetime(…)`
  * returns `2026-07-27 05:46:00`, and a space sorts BEFORE `T`, so comparing the
  * two shapes is silently wrong at the boundary. `%Y-%m-%dT%H:%M:%fZ` reproduces
- * the stored format exactly.
+ * the stored format exactly. `isoTimestampShift` in `db/dialect.ts` owns it.
  *
  * Exported in its POSITIVE form so the count of what the clause removes and the
  * clause itself are the same expression and cannot drift.
  */
 export const OPERATOR_PAIR_MATCH = sql`exists (
     select 1 from ${pageViews} as op
-     where op.is_operator = 1
+     where ${isTrue(sql`op.is_operator`)}
        and op.user_agent_hash = ${pageViews.userAgentHash}
        and op.cf_asn = ${pageViews.cfAsn}
-       and op.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ${pageViews.createdAt}, ${LOOKBACK_BACK})
-       and op.created_at <= strftime('%Y-%m-%dT%H:%M:%fZ', ${pageViews.createdAt}, ${LOOKBACK_FWD})
+       and op.created_at >= ${isoTimestampShift(pageViews.createdAt, LOOKBACK_BACK)}
+       and op.created_at <= ${isoTimestampShift(pageViews.createdAt, LOOKBACK_FWD)}
   )`;
 
 /**
@@ -163,7 +164,7 @@ export const OPERATOR_PAIR_MATCH = sql`exists (
  * row that has no pair. A NULL pair never matches {@link OPERATOR_PAIR_MATCH}.
  */
 export const OPERATOR_PAIR_CANDIDATE = sql`(${pageViews.userAgentHash}, ${pageViews.cfAsn}) in (
-    select op.user_agent_hash, op.cf_asn from ${pageViews} as op where op.is_operator = 1
+    select op.user_agent_hash, op.cf_asn from ${pageViews} as op where ${isTrue(sql`op.is_operator`)}
   )`;
 
 /**

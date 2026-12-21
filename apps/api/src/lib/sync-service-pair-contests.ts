@@ -117,7 +117,7 @@ export function pairKeyUnchangedSentinel(
     cols: { id: SQL; owner: SQL; claimed: SQL; origin: SQL; retired: SQL },
     onKey: SQL,
   ) =>
-    sql`EXISTS (SELECT 1 FROM ${table} WHERE ${cols.id} = ${field('id')} AND ${onKey} AND ifnull(${cols.owner}, '') = ${field('o')} AND (${cols.claimed} IS NOT NULL OR ${cols.origin} = 'vendor') = ${field('h')} AND (${cols.retired} IS NULL) = ${field('l')})`;
+    sql`EXISTS (SELECT 1 FROM ${table} WHERE ${cols.id} = ${field('id')} AND ${onKey} AND coalesce(${cols.owner}, '') = ${field('o')} AND (${cols.claimed} IS NOT NULL OR ${cols.origin} = 'vendor') = ${field('h')} AND (${cols.retired} IS NULL) = ${field('l')})`;
   const pairMatch = matches(
     sql`${p}`,
     {
@@ -164,7 +164,7 @@ export function pairContestDuplicateSentinel(
   const t = syncServicePairContests;
   return abortIf(
     db,
-    sql`(SELECT count(*) FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = ${row.kind} AND ${t.status} = 'open' AND ${t.integrationId} IS ${row.integrationId} AND ${t.evidencedPairId} IS ${row.evidencedPairId} AND ${t.claimId} IS ${row.claimId}) > 1`,
+    sql`(SELECT count(*) FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = ${row.kind} AND ${t.status} = 'open' AND ${t.integrationId} IS NOT DISTINCT FROM ${row.integrationId} AND ${t.evidencedPairId} IS NOT DISTINCT FROM ${row.evidencedPairId} AND ${t.claimId} IS NOT DISTINCT FROM ${row.claimId}) > 1`,
     PAIR_CONTEST_CHANGED_TOKEN,
   );
 }
@@ -190,9 +190,9 @@ export async function openDuplicate(
         eq(t.submitterVendorId, row.submitterVendorId),
         eq(t.kind, row.kind),
         eq(t.status, 'open'),
-        sql`${t.integrationId} IS ${row.integrationId}`,
-        sql`${t.evidencedPairId} IS ${row.evidencedPairId}`,
-        sql`${t.claimId} IS ${row.claimId}`,
+        sql`${t.integrationId} IS NOT DISTINCT FROM ${row.integrationId}`,
+        sql`${t.evidencedPairId} IS NOT DISTINCT FROM ${row.evidencedPairId}`,
+        sql`${t.claimId} IS NOT DISTINCT FROM ${row.claimId}`,
       ),
     )
     .limit(1);
@@ -511,7 +511,7 @@ export function noOtherOpenPairReportSentinel(
   const t = syncServicePairContests;
   return abortIf(
     db,
-    sql`EXISTS (SELECT 1 FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = 'data_flow' AND ${t.claimId} IS ${row.claimId} AND ${t.status} = 'open' AND ${t.id} <> ${row.id})`,
+    sql`EXISTS (SELECT 1 FROM ${t} WHERE ${t.submitterVendorId} = ${row.submitterVendorId} AND ${t.kind} = 'data_flow' AND ${t.claimId} IS NOT DISTINCT FROM ${row.claimId} AND ${t.status} = 'open' AND ${t.id} <> ${row.id})`,
     PAIR_CONTEST_CHANGED_TOKEN,
   );
 }

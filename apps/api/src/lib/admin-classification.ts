@@ -81,7 +81,7 @@ import {
   OPERATOR_PAIR_CANDIDATE,
 } from './page-view-predicates';
 import { TRAFFIC_CLASSES } from './traffic-classifier';
-import { jsonEach, jsonExtract } from '../db/dialect';
+import { groupConcat, isNotTrue, jsonEach, jsonExtract } from '../db/dialect';
 
 /**
  * The share of classified, non-internal views above which the overview warns
@@ -716,7 +716,7 @@ export async function readTopUnresolvedClients(
       distinctUrls: countDistinct(pageViews.concretePath),
       reasonCodes: sql<
         string | null
-      >`group_concat(distinct ${pageViewClassifications.reasonCodes})`,
+      >`${groupConcat(pageViewClassifications.reasonCodes, { distinct: true })}`,
     })
     .from(pageViewClassifications)
     .innerJoin(pageViews, eq(pageViews.id, pageViewClassifications.pageViewId))
@@ -727,7 +727,7 @@ export async function readTopUnresolvedClients(
         eq(pageViewClassifications.class, 'unresolved'),
         or(
           sql`${pageViews.userAgentHash} is not null`,
-          sql`${pageViews.cfAsn} is not null and coalesce(${pageViews.privacySignal}, 0) = 0`,
+          sql`${pageViews.cfAsn} is not null and ${isNotTrue(pageViews.privacySignal)}`,
         ),
         NOT_INTERNAL,
       ),

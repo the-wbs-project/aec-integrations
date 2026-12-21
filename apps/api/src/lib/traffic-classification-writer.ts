@@ -62,7 +62,7 @@ import {
   type TrafficClass,
 } from './traffic-classifier';
 import { runBatch } from '../db/batch';
-import { jsonEach, jsonExtract } from '../db/dialect';
+import { jsonEach, jsonExtract, scalarMax } from '../db/dialect';
 
 /** The heartbeat, emitted on every run including failures (`scheduled.ts`). */
 export const TRAFFIC_CLASSIFY_RUN_METRIC = 'aeci.traffic_classify.run';
@@ -220,7 +220,10 @@ function insertChunkStmt(
 const LEDGER_KEEP_LATEST = {
   target: [pageViewClassificationDays.viewDay, pageViewClassificationDays.classifierVersion],
   set: {
-    lastEvaluatedAt: sql`max(${pageViewClassificationDays.lastEvaluatedAt}, excluded.last_evaluated_at)`,
+    lastEvaluatedAt: scalarMax(
+      pageViewClassificationDays.lastEvaluatedAt,
+      sql`excluded.last_evaluated_at`,
+    ),
   },
 };
 
