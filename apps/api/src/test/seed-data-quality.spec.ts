@@ -67,8 +67,8 @@ const FIXTURE = 'connector-lists-fixtures.sql';
 const SETTLE = 'taxonomy-counts.sql';
 
 /** Apply one multi-statement seed file, as `applySeedFile` in d1.spec.ts does. */
-function apply(t: TestDb, file: string): void {
-  t.raw.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
+async function apply(t: TestDb, file: string): Promise<void> {
+  await t.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
 }
 
 async function run(t: TestDb): Promise<DataQualityCheckResult[]> {
@@ -94,11 +94,11 @@ describe('seed chain: connector-lists-fixtures.sql adds no data-quality finding 
   it('runs every check without an exception, and the fixture changes no count', async () => {
     const t = await makeTestDb();
     try {
-      for (const file of CHAIN) apply(t, file);
-      apply(t, SETTLE);
+      for (const file of CHAIN) await apply(t, file);
+      await apply(t, SETTLE);
       const before = await run(t);
-      apply(t, FIXTURE);
-      apply(t, SETTLE);
+      await apply(t, FIXTURE);
+      await apply(t, SETTLE);
       const after = await run(t);
 
       // A check that threw is not a clean zero.
@@ -136,7 +136,7 @@ describe('seed chain: a fresh seed is clean (AECI-1920)', () => {
   it('raises no error-severity finding, and only the expected warnings', async () => {
     const t = await makeTestDb();
     try {
-      for (const file of [...CHAIN, FIXTURE, SETTLE]) apply(t, file);
+      for (const file of [...CHAIN, FIXTURE, SETTLE]) await apply(t, file);
       const results = await run(t);
       expect(results.filter((r) => r.error).map((r) => `${r.id}: ${r.error}`)).toEqual([]);
 
@@ -150,11 +150,9 @@ describe('seed chain: a fresh seed is clean (AECI-1920)', () => {
       expect(summarise(results).bySeverity).toEqual({ error: 0, warn: 28, info: 0 });
 
       // The 28 are the fixtures named above, not a catalog row that lost its vendor.
-      const vendorless = t.raw
-        .prepare(
-          'SELECT slug FROM products WHERE id NOT IN (SELECT product_id FROM product_vendors)',
-        )
-        .all() as Array<{ slug: string }>;
+      const vendorless = (await t.all(
+        'SELECT slug FROM products WHERE id NOT IN (SELECT product_id FROM product_vendors)',
+      )) as Array<{ slug: string }>;
       expect(vendorless).toHaveLength(EXPECTED_FINDINGS.products_without_vendor);
       expect(vendorless.map((r) => r.slug).filter((s) => !VENDORLESS_ON_PURPOSE.test(s))).toEqual(
         [],
@@ -175,9 +173,9 @@ describe('review seeder: its rows raise no error-severity finding (AECI-1936)', 
   it('writes anonymous reviews that carry anonymized_at', async () => {
     const t = await makeTestDb();
     try {
-      for (const file of [...CHAIN, FIXTURE, SETTLE]) apply(t, file);
+      for (const file of [...CHAIN, FIXTURE, SETTLE]) await apply(t, file);
 
-      const rows = t.raw.prepare(PRODUCTS_QUERY).all() as Array<{
+      const rows = (await t.all(PRODUCTS_QUERY)) as Array<{
         id: string;
         slug: string;
         name: string;
@@ -194,13 +192,11 @@ describe('review seeder: its rows raise no error-severity finding (AECI-1936)', 
         new Rng(mulberry32(0x5eed)),
         Date.parse('2026-11-17T00:00:00.000Z'),
       );
-      t.raw.exec(buildSeedSql(plan, { db: 'aeci-app-preview', seed: 0x5eed }));
+      await t.exec(buildSeedSql(plan, { db: 'aeci-app-preview', seed: 0x5eed }));
 
-      const seeded = t.raw
-        .prepare(
-          `SELECT count(*) AS n, sum(reviewer_id IS NULL AND anonymized_at IS NULL) AS bare FROM reviews WHERE id LIKE '${ID_MARKER}%'`,
-        )
-        .get() as { n: number; bare: number };
+      const seeded = (await t.get(
+        `SELECT count(*) AS n, sum(reviewer_id IS NULL AND anonymized_at IS NULL) AS bare FROM reviews WHERE id LIKE '${ID_MARKER}%'`,
+      )) as { n: number; bare: number };
       expect(seeded.n).toBe(plan.reviews.length);
       expect(seeded.n).toBeGreaterThan(0);
       expect(seeded.bare).toBe(0);
@@ -226,18 +222,16 @@ describe('seed chain: stored integration counts follow the rule', () => {
   it('leaves no product with a drifted integration_count', async () => {
     const t = await makeTestDb();
     try {
-      for (const file of [...CHAIN, FIXTURE, SETTLE]) apply(t, file);
+      for (const file of [...CHAIN, FIXTURE, SETTLE]) await apply(t, file);
       const drift = (await findProductCountDrift(t.db)).filter(
         (d) => d.field === 'integrationCount',
       );
       expect(drift).toEqual([]);
       // The three connectors the QA pass caught at zero (option B: pairs they deliver
       // or power count for them, and Agave's Convention-A row counts too).
-      const counts = t.raw
-        .prepare(
-          "SELECT slug, integration_count AS n FROM products WHERE slug IN ('fx-agave','fx-aardvark-sync','fx-mindcloud') ORDER BY slug",
-        )
-        .all();
+      const counts = await t.all(
+        "SELECT slug, integration_count AS n FROM products WHERE slug IN ('fx-agave','fx-aardvark-sync','fx-mindcloud') ORDER BY slug",
+      );
       expect(counts).toEqual([
         { slug: 'fx-aardvark-sync', n: 1 },
         { slug: 'fx-agave', n: 3 },

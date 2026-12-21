@@ -78,38 +78,38 @@ let recorded: string[] = [];
 
 beforeAll(async () => {
   t = await makeTestDb();
-  for (const file of SEED) t.raw.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
-  const original = t.raw.prepare.bind(t.raw);
-  (t.raw as unknown as { prepare: typeof t.raw.prepare }).prepare = ((source: string) => {
+  for (const file of SEED) await t.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
+  t.onStatement((source) => {
     recorded.push(source);
-    return original(source);
-  }) as typeof t.raw.prepare;
+  });
 });
 afterAll(() => t.dispose());
 
-function one<T>(sql: string): T {
-  return t.raw.prepare(sql).get() as T;
+async function one<T>(sql: string): Promise<T> {
+  return (await t.get(sql)) as T;
 }
 
 /** Real slugs from the seed, so every handler takes its full path. */
-function slugs() {
-  const product = one<{ slug: string }>(
-    `SELECT p.slug FROM products p JOIN integrations i ON i.source_product_id = p.id LIMIT 1`,
+async function slugs() {
+  const product = (
+    await one<{ slug: string }>(
+      `SELECT p.slug FROM products p JOIN integrations i ON i.source_product_id = p.id LIMIT 1`,
+    )
   ).slug;
-  const pair = one<{ a: string; b: string }>(
+  const pair = await one<{ a: string; b: string }>(
     `SELECT s.slug a, d.slug b FROM integrations i JOIN products s ON s.id = i.source_product_id JOIN products d ON d.id = i.target_product_id LIMIT 1`,
   );
-  const vendor = one<{ slug: string }>(`SELECT slug FROM vendors LIMIT 1`).slug;
-  const term = (table: string) =>
-    one<{ slug: string }>(`SELECT slug FROM ${table} ORDER BY slug LIMIT 1`).slug;
+  const vendor = (await one<{ slug: string }>(`SELECT slug FROM vendors LIMIT 1`)).slug;
+  const term = async (table: string) =>
+    (await one<{ slug: string }>(`SELECT slug FROM ${table} ORDER BY slug LIMIT 1`)).slug;
   return {
     product,
     pair,
     vendor,
-    category: term('taxonomy_categories'),
-    audience: term('taxonomy_audiences'),
-    phase: term('taxonomy_phases'),
-    trade: term('taxonomy_trades'),
+    category: await term('taxonomy_categories'),
+    audience: await term('taxonomy_audiences'),
+    phase: await term('taxonomy_phases'),
+    trade: await term('taxonomy_trades'),
   };
 }
 
@@ -132,11 +132,11 @@ function watchedNames(statement: string): Map<string, string> {
 }
 
 /** `EXPLAIN QUERY PLAN` for one recorded statement, binding a string to every placeholder. */
-function planOf(statement: string): Array<{ detail: string }> {
+async function planOf(statement: string): Promise<Array<{ detail: string }>> {
   const n = (statement.match(/\?/g) ?? []).length;
-  return t.raw
-    .prepare(`EXPLAIN QUERY PLAN ${statement}`)
-    .all(...Array<string>(n).fill('x')) as Array<{ detail: string }>;
+  return (await t.all(`EXPLAIN QUERY PLAN ${statement}`, ...Array<string>(n).fill('x'))) as Array<{
+    detail: string;
+  }>;
 }
 
 /**
@@ -144,8 +144,10 @@ function planOf(statement: string): Array<{ detail: string }> {
  * that do not search the partial `products_hidden_idx`. The primary-key seek read a row
  * per endpoint per edge on D1.
  */
-function probesOffTheHiddenIndex(statement: string): { probes: number; off: string[] } {
-  const lines = planOf(statement)
+async function probesOffTheHiddenIndex(
+  statement: string,
+): Promise<{ probes: number; off: string[] }> {
+  const lines = (await planOf(statement))
     .map((r) => r.detail.trim())
     .filter((d) => /\blh_hp\b/.test(d));
   return {
@@ -155,8 +157,8 @@ function probesOffTheHiddenIndex(statement: string): { probes: number; off: stri
 }
 
 /** Plan one recorded statement. Returns the bare SCAN lines of a watched table. */
-function bareScans(statement: string): string[] {
-  const plan = planOf(statement);
+async function bareScans(statement: string): Promise<string[]> {
+  const plan = await planOf(statement);
   const names = watchedNames(statement);
   // Drizzle's relational reads wrap each relation in a derived table. Its plan reads
   // `CO-ROUTINE x` (a primary-key SEARCH inside), then `SCAN x`: a scan of that one-row
@@ -175,7 +177,7 @@ function bareScans(statement: string): string[] {
 
 describe('AECI-2264: hot public reads plan no full scan of integrations, products or page_views', () => {
   it('every hot public GET handler, against the seeded catalog', async () => {
-    const s = slugs();
+    const s = await slugs();
     const cases: Array<[string, string, (c: never) => Promise<Response>]> = [
       ['/api/products', '/api/products', createProductsListHandler(t.factory) as never],
       [
@@ -266,10 +268,10 @@ describe('AECI-2264: hot public reads plan no full scan of integrations, product
       for (const statement of new Set(recorded)) {
         if (!/^\s*(select|with)\b/i.test(statement)) continue;
         planned += 1;
-        const probe = probesOffTheHiddenIndex(statement);
+        const probe = await probesOffTheHiddenIndex(statement);
         probes += probe.probes;
         if (probe.off.length > 0) probeOffenders.push(`${url}: ${probe.off.join(', ')}`);
-        const scans = bareScans(statement);
+        const scans = await bareScans(statement);
         if (scans.length === 0) continue;
         const unexplained = scans.filter(
           (scan) => !ALLOWED_SCANS.some((a) => a.url.test(url) && scan.endsWith(`(${a.table})`)),
@@ -288,8 +290,8 @@ describe('AECI-2264: hot public reads plan no full scan of integrations, product
 
   // Last, because it drops indexes from the shared database.
   it('is not vacuous: without the endpoint indexes the pair page fails it', async () => {
-    const s = slugs();
-    t.raw.exec('DROP INDEX integrations_source_idx; DROP INDEX integrations_target_idx;');
+    const s = await slugs();
+    await t.exec('DROP INDEX integrations_source_idx; DROP INDEX integrations_target_idx;');
     recorded = [];
     const app = buildAppWithHandler({
       method: 'get',
@@ -302,9 +304,13 @@ describe('AECI-2264: hot public reads plan no full scan of integrations, product
       TEST_ENV,
       fakeExecutionContext(),
     );
-    const scans = [...new Set(recorded)]
-      .filter((q) => /^\s*(select|with)\b/i.test(q))
-      .flatMap((q) => bareScans(q));
+    const scans = (
+      await Promise.all(
+        [...new Set(recorded)]
+          .filter((q) => /^\s*(select|with)\b/i.test(q))
+          .map((q) => bareScans(q)),
+      )
+    ).flat();
     expect(scans.some((d) => d.endsWith('(integrations)'))).toBe(true);
   });
 });

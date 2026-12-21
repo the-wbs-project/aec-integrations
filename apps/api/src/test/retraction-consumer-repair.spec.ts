@@ -50,51 +50,63 @@ const DDL_SQL = `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?
 async function fixture(): Promise<TestDb> {
   const t = await makeTestDb();
   for (const id of [A, B, C, D]) {
-    t.raw
-      .prepare(
-        `INSERT INTO products (id, slug, name, integration_count, created_at, updated_at) VALUES (?, ?, ?, 99, ?, ?)`,
-      )
-      .run(id, id, id, TS, TS);
+    await t.run(
+      `INSERT INTO products (id, slug, name, integration_count, created_at, updated_at) VALUES (?, ?, ?, 99, ?, ?)`,
+      id,
+      id,
+      id,
+      TS,
+      TS,
+    );
   }
   for (const id of [EDGE_GONE, EDGE_KEPT]) {
-    t.raw
-      .prepare(
-        `INSERT INTO integrations (id, source_product_id, target_product_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run(id, A, B, TS, TS);
+    await t.run(
+      `INSERT INTO integrations (id, source_product_id, target_product_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+      id,
+      A,
+      B,
+      TS,
+      TS,
+    );
   }
-  t.raw
-    .prepare(
-      `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .run(PAIR_GONE, D, B, C, TS, TS);
+  await t.run(
+    `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    PAIR_GONE,
+    D,
+    B,
+    C,
+    TS,
+    TS,
+  );
   return t;
 }
 
-function filtersOf(t: TestDb) {
-  const ddl = (table: string) => (t.raw.prepare(DDL_SQL).get(table) as { sql: string }).sql;
+async function filtersOf(t: TestDb) {
+  const ddl = async (table: string) => ((await t.get(DDL_SQL, table)) as { sql: string }).sql;
   return countRepairFilters({
-    integrationsDdl: ddl('integrations'),
-    pairsDdl: ddl('connector_evidenced_pairs'),
-    productsDdl: ddl('products'),
+    integrationsDdl: await ddl('integrations'),
+    pairsDdl: await ddl('connector_evidenced_pairs'),
+    productsDdl: await ddl('products'),
   });
 }
 
 /** One batch the way `consume.mjs` writes it: deletes first, then the repairs. */
-function runBatch(t: TestDb, productIds: string[]): void {
-  t.raw.exec(
+async function runBatch(t: TestDb, productIds: string[]): Promise<void> {
+  await t.exec(
     [
       `DELETE FROM integrations WHERE id IN (${sqlIdList([EDGE_GONE])});`,
       `DELETE FROM connector_evidenced_pairs WHERE id IN (${sqlIdList([PAIR_GONE])});`,
-      ...productCountRepairSql(productIds, filtersOf(t)),
+      ...productCountRepairSql(productIds, await filtersOf(t)),
     ].join('\n'),
   );
 }
 
-function rows(t: TestDb): Record<string, { integration_count: number; updated_at: string }> {
+async function rows(
+  t: TestDb,
+): Promise<Record<string, { integration_count: number; updated_at: string }>> {
   return Object.fromEntries(
     (
-      t.raw.prepare(`SELECT id, integration_count, updated_at FROM products`).all() as Array<{
+      (await t.all(`SELECT id, integration_count, updated_at FROM products`)) as Array<{
         id: string;
         integration_count: number;
         updated_at: string;
@@ -106,8 +118,8 @@ function rows(t: TestDb): Record<string, { integration_count: number; updated_at
 describe('retraction consumer count repair (AECI-2224)', () => {
   it('recounts what is live after the deletes and stamps updated_at', async () => {
     const t = await fixture();
-    runBatch(t, [A, B, C, D]);
-    const after = rows(t);
+    await runBatch(t, [A, B, C, D]);
+    const after = await rows(t);
     expect(after[A]!.integration_count).toBe(1);
     expect(after[B]!.integration_count).toBe(1);
     expect(after[C]!.integration_count).toBe(0);
@@ -122,11 +134,14 @@ describe('retraction consumer count repair (AECI-2224)', () => {
   it('never stamps a product at or behind a products watermark ahead of the clock', async () => {
     const t = await fixture();
     const ahead = '2999-01-01T00:00:00.000Z';
-    t.raw
-      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
-      .run(ALGOLIA_WATERMARK_KEY, JSON.stringify({ products: ahead, vendors: TS }), ahead);
-    runBatch(t, [A]);
-    const after = rows(t);
+    await t.run(
+      `INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`,
+      ALGOLIA_WATERMARK_KEY,
+      JSON.stringify({ products: ahead, vendors: TS }),
+      ahead,
+    );
+    await runBatch(t, [A]);
+    const after = await rows(t);
     expect(after[A]!.updated_at).toBe('2999-01-01T00:00:00.001Z');
     // A product outside the batch keeps its value and its stale count.
     expect(after[B]!.updated_at).toBe(TS);
@@ -136,16 +151,16 @@ describe('retraction consumer count repair (AECI-2224)', () => {
 
   it('does not count a retired, vetoed or hidden-endpoint row', async () => {
     const t = await fixture();
-    t.raw.prepare(`UPDATE integrations SET retired_at = ? WHERE id = ?`).run(TS, EDGE_KEPT);
-    runBatch(t, [A, B]);
-    expect(rows(t)[A]!.integration_count).toBe(0);
-    t.raw.prepare(`UPDATE integrations SET retired_at = NULL, vetoed_at = ?`).run(TS);
-    t.raw.exec(productCountRepairSql([A], filtersOf(t)).join('\n'));
-    expect(rows(t)[A]!.integration_count).toBe(0);
-    t.raw.prepare(`UPDATE integrations SET vetoed_at = NULL`).run();
-    t.raw.prepare(`UPDATE products SET hidden_at = ? WHERE id = ?`).run(TS, B);
-    t.raw.exec(productCountRepairSql([A], filtersOf(t)).join('\n'));
-    expect(rows(t)[A]!.integration_count).toBe(0);
+    await t.run(`UPDATE integrations SET retired_at = ? WHERE id = ?`, TS, EDGE_KEPT);
+    await runBatch(t, [A, B]);
+    expect((await rows(t))[A]!.integration_count).toBe(0);
+    await t.run(`UPDATE integrations SET retired_at = NULL, vetoed_at = ?`, TS);
+    await t.exec(productCountRepairSql([A], await filtersOf(t)).join('\n'));
+    expect((await rows(t))[A]!.integration_count).toBe(0);
+    await t.run(`UPDATE integrations SET vetoed_at = NULL`);
+    await t.run(`UPDATE products SET hidden_at = ? WHERE id = ?`, TS, B);
+    await t.exec(productCountRepairSql([A], await filtersOf(t)).join('\n'));
+    expect((await rows(t))[A]!.integration_count).toBe(0);
     t.dispose();
   });
 
@@ -198,19 +213,34 @@ describe('retraction consumer edge-cache purge (AECI-2352)', () => {
 
   it('names both endpoints, the connector, their vendors and each pair page', async () => {
     const t = await fixture();
-    t.raw
-      .prepare(
-        `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)`,
-      )
-      .run(V1, 'acme', 'Acme', TS, TS, V2, 'bolt', 'Bolt', TS, TS);
-    t.raw
-      .prepare(
-        `INSERT INTO product_vendors (product_id, vendor_id, created_at) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
-      )
-      .run(B, V1, TS, C, V1, TS, D, V2, TS);
+    await t.run(
+      `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)`,
+      V1,
+      'acme',
+      'Acme',
+      TS,
+      TS,
+      V2,
+      'bolt',
+      'Bolt',
+      TS,
+      TS,
+    );
+    await t.run(
+      `INSERT INTO product_vendors (product_id, vendor_id, created_at) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
+      B,
+      V1,
+      TS,
+      C,
+      V1,
+      TS,
+      D,
+      V2,
+      TS,
+    );
     // The pair B–C via connector D. The slugs equal the ids in this fixture.
-    runBatch(t, [B, C, D]);
-    const slugRows = t.raw.prepare(purgeSlugsSql([B, C, D])).all();
+    await runBatch(t, [B, C, D]);
+    const slugRows = await t.all(purgeSlugsSql([B, C, D]));
 
     expect(retractionPurgeTags([{ aSlug: C, bSlug: B }], slugRows)).toEqual(
       [

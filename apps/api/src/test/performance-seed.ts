@@ -79,21 +79,33 @@ export function makeViewWriter(t: TestDb) {
 }
 
 /** One classification row for a page view, on its own day. */
-export function classify(t: TestDb, pageViewId: number, cls: string, version: string): void {
+export async function classify(
+  t: TestDb,
+  pageViewId: number,
+  cls: string,
+  version: string,
+): Promise<void> {
   const day = (
-    t.raw
-      .prepare(`SELECT substr(created_at, 1, 10) AS d FROM page_views WHERE id = ?`)
-      .get(pageViewId) as { d: string }
+    (await t.get(
+      `SELECT substr(created_at, 1, 10) AS d FROM page_views WHERE id = ?`,
+      pageViewId,
+    )) as { d: string }
   ).d;
   const at = `${day}T23:00:00.000Z`;
-  t.raw
-    .prepare(
-      `INSERT INTO page_view_classifications
+  await t.run(
+    `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        VALUES (?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(pageViewId, cls, version, at, `${day}T00:00:00.000Z`, `${day}T00:00:00.000Z`, day, at);
+    pageViewId,
+    cls,
+    version,
+    at,
+    `${day}T00:00:00.000Z`,
+    `${day}T00:00:00.000Z`,
+    day,
+    at,
+  );
 }
 
 /** A minimal RFC 4180 reader: quoted cells, doubled quotes, CRLF rows. */

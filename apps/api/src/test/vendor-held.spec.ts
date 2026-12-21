@@ -62,12 +62,12 @@ describe('the DDL probe', () => {
   it('finds both columns after 0044, and projects them', async () => {
     const t = await makeTestDb();
     try {
-      const ddl = (t.raw.prepare(DDL_SQL).get('integrations') as { sql: string }).sql;
+      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
       expect(ddlHasColumn(ddl, 'claimed_at')).toBe(true);
       expect(ddlHasColumn(ddl, 'origin')).toBe(true);
       const sql = vendorHeldColumnsSql('i', ddl);
       expect(sql).toBe('i.claimed_at AS claimedAt, i.origin AS origin');
-      expect(() => t.raw.prepare(`SELECT ${sql} FROM integrations i`).all()).not.toThrow();
+      await expect(t.all(`SELECT ${sql} FROM integrations i`)).resolves.not.toThrow();
     } finally {
       t.dispose();
     }
@@ -76,12 +76,12 @@ describe('the DDL probe', () => {
   it('finds neither before 0044, and projects NULLs that still run', async () => {
     const t = await makeTestDb({ upToExclusive: '0044_slippery_edwin_jarvis.sql' });
     try {
-      const ddl = (t.raw.prepare(DDL_SQL).get('integrations') as { sql: string }).sql;
+      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
       expect(ddlHasColumn(ddl, 'claimed_at')).toBe(false);
       expect(ddlHasColumn(ddl, 'origin')).toBe(false);
       const sql = vendorHeldColumnsSql('i', ddl);
       expect(sql).toBe('NULL AS claimedAt, NULL AS origin');
-      expect(() => t.raw.prepare(`SELECT ${sql} FROM integrations i`).all()).not.toThrow();
+      await expect(t.all(`SELECT ${sql} FROM integrations i`)).resolves.not.toThrow();
     } finally {
       t.dispose();
     }
@@ -90,15 +90,14 @@ describe('the DDL probe', () => {
   it('finds both on connector_evidenced_pairs after 0049, and neither before it (AECI-1088)', async () => {
     const t = await makeTestDb();
     try {
-      const ddl = (t.raw.prepare(DDL_SQL).get('connector_evidenced_pairs') as { sql: string }).sql;
+      const ddl = ((await t.get(DDL_SQL, 'connector_evidenced_pairs')) as { sql: string }).sql;
       expect(vendorHeldColumnsSql('e', ddl)).toBe('e.claimed_at AS claimedAt, e.origin AS origin');
     } finally {
       t.dispose();
     }
     const pre = await makeTestDb({ upToExclusive: '0049_majestic_mentallo.sql' });
     try {
-      const ddl = (pre.raw.prepare(DDL_SQL).get('connector_evidenced_pairs') as { sql: string })
-        .sql;
+      const ddl = ((await pre.get(DDL_SQL, 'connector_evidenced_pairs')) as { sql: string }).sql;
       expect(vendorHeldColumnsSql('e', ddl)).toBe('NULL AS claimedAt, NULL AS origin');
     } finally {
       pre.dispose();
@@ -203,7 +202,7 @@ describe('the consumer DELETE re-checks vendor-held at write time (AECI-1005 rev
   it('keeps a row claimed after the plan, and is a no-op clause before 0044', async () => {
     const t = await makeTestDb();
     try {
-      const ddl = (t.raw.prepare(DDL_SQL).get('integrations') as { sql: string }).sql;
+      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
       const clause = notVendorHeldSql(ddl);
       expect(clause).toBe(` AND "claimed_at" IS NULL AND "origin" <> 'vendor'`);
       const now = '2026-09-22T00:00:00.000Z';
@@ -211,26 +210,30 @@ describe('the consumer DELETE re-checks vendor-held at write time (AECI-1005 rev
         ['p1', 'a'],
         ['p2', 'b'],
       ]) {
-        t.raw
-          .prepare(
-            `INSERT INTO products (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-          )
-          .run(id, slug, slug, now, now);
+        await t.run(
+          `INSERT INTO products (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+          id,
+          slug,
+          slug,
+          now,
+          now,
+        );
       }
-      t.raw
-        .prepare(
-          `INSERT INTO integrations (id, source_product_id, target_product_id, claimed_at, created_at, updated_at)
+      await t.run(
+        `INSERT INTO integrations (id, source_product_id, target_product_id, claimed_at, created_at, updated_at)
              VALUES ('i1', 'p1', 'p2', ?, ?, ?)`,
-        )
-        .run(now, now, now);
-      t.raw.prepare(`DELETE FROM integrations WHERE id IN ('i1')${clause}`).run();
-      expect(t.raw.prepare('SELECT count(*) AS n FROM integrations').get()).toEqual({ n: 1 });
+        now,
+        now,
+        now,
+      );
+      await t.run(`DELETE FROM integrations WHERE id IN ('i1')${clause}`);
+      expect(await t.get('SELECT count(*) AS n FROM integrations')).toEqual({ n: 1 });
     } finally {
       t.dispose();
     }
     const pre = await makeTestDb({ upToExclusive: '0044_slippery_edwin_jarvis.sql' });
     try {
-      const ddl = (pre.raw.prepare(DDL_SQL).get('integrations') as { sql: string }).sql;
+      const ddl = ((await pre.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
       expect(notVendorHeldSql(ddl)).toBe('');
     } finally {
       pre.dispose();
@@ -244,9 +247,9 @@ describe('the consumer DELETEs on connector_evidenced_pairs keep vendor-held pai
   it('deletes an AECi-seeded pair with its children and keeps a claimed and a vendor-created one', async () => {
     const t = await makeTestDb();
     try {
-      const run = (sql: string, ...args: unknown[]) => t.raw.prepare(sql).run(...args);
+      const run = async (sql: string, ...args: unknown[]) => await t.run(sql, ...args);
       for (const id of ['p1', 'p2', 'p3', 'p4', 'p5', 'c']) {
-        run(
+        await run(
           `INSERT INTO products (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
           id,
           id,
@@ -255,14 +258,14 @@ describe('the consumer DELETEs on connector_evidenced_pairs keep vendor-held pai
           NOW,
         );
       }
-      run(
+      await run(
         `INSERT INTO taxonomy_data_objects (id, slug, name, display_order, created_at, updated_at)
            VALUES ('do1','rfis','RFIs',10,?,?)`,
         NOW,
         NOW,
       );
-      const pair = (id: string, a: string, claimedAt: string | null, origin: string) => {
-        run(
+      const pair = async (id: string, a: string, claimedAt: string | null, origin: string) => {
+        await run(
           `INSERT INTO connector_evidenced_pairs
              (id, connector_product_id, product_a_id, product_b_id, claimed_at, origin, created_at, updated_at)
            VALUES (?, 'c', ?, 'p5', ?, ?, ?, ?)`,
@@ -273,7 +276,7 @@ describe('the consumer DELETEs on connector_evidenced_pairs keep vendor-held pai
           NOW,
           NOW,
         );
-        run(
+        await run(
           `INSERT INTO claims (id, connector_evidenced_pair_id, data_object_id, direction, created_at, updated_at)
              VALUES (?, ?, 'do1', 'a_to_b', ?, ?)`,
           `claim-${id}`,
@@ -281,7 +284,7 @@ describe('the consumer DELETEs on connector_evidenced_pairs keep vendor-held pai
           NOW,
           NOW,
         );
-        run(
+        await run(
           `INSERT INTO attestations (id, claim_id, source, asserted, created_at, updated_at)
              VALUES (?, ?, 'aeci', 1, ?, ?)`,
           `att-${id}`,
@@ -290,26 +293,24 @@ describe('the consumer DELETEs on connector_evidenced_pairs keep vendor-held pai
           NOW,
         );
       };
-      pair('seeded', 'p1', null, 'aeci');
-      pair('claimed', 'p2', NOW, 'aeci');
-      pair('vendor', 'p3', null, 'vendor');
+      await pair('seeded', 'p1', null, 'aeci');
+      await pair('claimed', 'p2', NOW, 'aeci');
+      await pair('vendor', 'p3', null, 'vendor');
 
-      const ddl = (t.raw.prepare(DDL_SQL).get('connector_evidenced_pairs') as { sql: string }).sql;
+      const ddl = ((await t.get(DDL_SQL, 'connector_evidenced_pairs')) as { sql: string }).sql;
       const statements = guardedAnchorDeleteSql({
         table: 'connector_evidenced_pairs',
         anchorColumn: 'connector_evidenced_pair_id',
         ph: `'seeded', 'claimed', 'vendor'`,
         keep: notVendorHeldSql(ddl),
       });
-      for (const statement of statements) t.raw.prepare(statement).run();
+      for (const statement of statements) await t.run(statement);
 
-      const ids = (table: string) =>
-        (t.raw.prepare(`SELECT id FROM ${table} ORDER BY id`).all() as { id: string }[]).map(
-          (r) => r.id,
-        );
-      expect(ids('connector_evidenced_pairs')).toEqual(['claimed', 'vendor']);
-      expect(ids('claims')).toEqual(['claim-claimed', 'claim-vendor']);
-      expect(ids('attestations')).toEqual(['att-claimed', 'att-vendor']);
+      const ids = async (table: string) =>
+        ((await t.all(`SELECT id FROM ${table} ORDER BY id`)) as { id: string }[]).map((r) => r.id);
+      expect(await ids('connector_evidenced_pairs')).toEqual(['claimed', 'vendor']);
+      expect(await ids('claims')).toEqual(['claim-claimed', 'claim-vendor']);
+      expect(await ids('attestations')).toEqual(['att-claimed', 'att-vendor']);
     } finally {
       t.dispose();
     }
@@ -338,9 +339,9 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
   it('closes the open thread with one audit row, keeps a closed one closed, and spares a held row', async () => {
     const t = await makeTestDb();
     try {
-      const run = (sql: string, ...args: unknown[]) => t.raw.prepare(sql).run(...args);
+      const run = async (sql: string, ...args: unknown[]) => await t.run(sql, ...args);
       for (const id of ['p1', 'p2']) {
-        run(
+        await run(
           `INSERT INTO products (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
           id,
           id,
@@ -350,7 +351,7 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
         );
       }
       for (const id of ['va', 'vb']) {
-        run(
+        await run(
           `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
           id,
           id,
@@ -359,7 +360,7 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
           NOW,
         );
       }
-      run(
+      await run(
         `INSERT INTO taxonomy_data_objects (id, slug, name, display_order, created_at, updated_at)
            VALUES ('do1','rfis','RFIs',10,?,?)`,
         NOW,
@@ -369,7 +370,7 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
         ['gone', null],
         ['held', NOW],
       ] as const) {
-        run(
+        await run(
           `INSERT INTO integrations (id, source_product_id, target_product_id, claimed_at, created_at, updated_at)
              VALUES (?, 'p1', 'p2', ?, ?, ?)`,
           id,
@@ -378,8 +379,8 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
           NOW,
         );
       }
-      const claim = (id: string, integrationId: string, direction: string) =>
-        run(
+      const claim = async (id: string, integrationId: string, direction: string) =>
+        await run(
           `INSERT INTO claims (id, integration_id, data_object_id, direction, created_at, updated_at)
              VALUES (?, ?, 'do1', ?, ?, ?)`,
           id,
@@ -388,11 +389,11 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
           NOW,
           NOW,
         );
-      claim('c-open', 'gone', 'a_to_b');
-      claim('c-closed', 'gone', 'b_to_a');
-      claim('c-held', 'held', 'a_to_b');
-      const thread = (id: string, claimId: string, closed: boolean) =>
-        run(
+      await claim('c-open', 'gone', 'a_to_b');
+      await claim('c-closed', 'gone', 'b_to_a');
+      await claim('c-held', 'held', 'a_to_b');
+      const thread = async (id: string, claimId: string, closed: boolean) =>
+        await run(
           `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, closed_at, closed_reason, created_at)
              VALUES (?, ?, 'va', 'vb', ?, ?, ?)`,
           id,
@@ -401,11 +402,11 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
           closed ? 'retired' : null,
           NOW,
         );
-      thread('t-open', 'c-open', false);
-      thread('t-closed', 'c-closed', true);
-      thread('t-held', 'c-held', false);
+      await thread('t-open', 'c-open', false);
+      await thread('t-closed', 'c-closed', true);
+      await thread('t-held', 'c-held', false);
 
-      const ddl = (t.raw.prepare(DDL_SQL).get('integrations') as { sql: string }).sql;
+      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
       const statements = guardedAnchorDeleteSql({
         table: 'integrations',
         anchorColumn: 'integration_id',
@@ -413,13 +414,11 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
         keep: notVendorHeldSql(ddl),
         threadDetach: { now: '2026-10-30T01:00:00.000Z', metadata: { source: 'ops-cli' } },
       });
-      for (const statement of statements) t.raw.prepare(statement).run();
+      for (const statement of statements) await t.run(statement);
 
-      const threads = t.raw
-        .prepare(
-          `SELECT id, claim_id, anchor_snapshot, closed_at, closed_reason FROM claim_threads ORDER BY id`,
-        )
-        .all();
+      const threads = await t.all(
+        `SELECT id, claim_id, anchor_snapshot, closed_at, closed_reason FROM claim_threads ORDER BY id`,
+      );
       expect(threads).toEqual([
         {
           id: 't-closed',
@@ -444,11 +443,9 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
           closed_reason: 'claim_removed',
         },
       ]);
-      const audits = t.raw
-        .prepare(
-          `SELECT entity_type, entity_id, after_state, metadata FROM audit_log WHERE action = 'thread.closed'`,
-        )
-        .all() as Array<{ entity_id: string; after_state: string; metadata: string }>;
+      const audits = (await t.all(
+        `SELECT entity_type, entity_id, after_state, metadata FROM audit_log WHERE action = 'thread.closed'`,
+      )) as Array<{ entity_id: string; after_state: string; metadata: string }>;
       expect(audits).toHaveLength(1);
       expect(audits[0]).toMatchObject({ entity_type: 'claim_thread', entity_id: 't-open' });
       expect(JSON.parse(audits[0]!.after_state)).toEqual({
@@ -461,11 +458,9 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
         closedReason: 'claim_removed',
       });
       // AECI-1548: one notice per company, for the open thread only.
-      const notices = t.raw
-        .prepare(
-          `SELECT entity_id, vendor_id, metadata, created_at FROM audit_log WHERE action = 'notification.sent' ORDER BY vendor_id`,
-        )
-        .all() as Array<{
+      const notices = (await t.all(
+        `SELECT entity_id, vendor_id, metadata, created_at FROM audit_log WHERE action = 'notification.sent' ORDER BY vendor_id`,
+      )) as Array<{
         entity_id: string;
         vendor_id: string;
         metadata: string;
@@ -487,9 +482,7 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
         dataObject: { slug: 'rfis', name: 'RFIs' },
       });
       expect(
-        (t.raw.prepare(`SELECT id FROM claims ORDER BY id`).all() as { id: string }[]).map(
-          (r) => r.id,
-        ),
+        ((await t.all(`SELECT id FROM claims ORDER BY id`)) as { id: string }[]).map((r) => r.id),
       ).toEqual(['c-held']);
     } finally {
       t.dispose();

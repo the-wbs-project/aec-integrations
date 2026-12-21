@@ -27,12 +27,12 @@ beforeEach(async () => {
 });
 afterEach(() => t.dispose());
 
-function count(): number {
+async function count(): Promise<number> {
   const sql = read('count.sql')
     .split('\n')
     .filter((line) => !line.startsWith('--'))
     .join('\n');
-  return (t.raw.prepare(sql).get() as { rows_with_names: number }).rows_with_names;
+  return ((await t.get(sql)) as { rows_with_names: number }).rows_with_names;
 }
 
 async function seed(): Promise<void> {
@@ -95,12 +95,12 @@ async function seed(): Promise<void> {
     },
   ]);
   // A malformed value written by hand is skipped, never an error.
-  t.raw
-    .prepare(
-      `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, before_state, metadata, created_at)
+  await t.run(
+    `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, before_state, metadata, created_at)
        VALUES (?, 'system', 'profile.updated', 'profile', ?, 'not json', 'not json', '2026-01-01T00:00:00.000Z')`,
-    )
-    .run(u(16), GONE);
+    u(16),
+    GONE,
+  );
 }
 
 describe('scripts/ops/2026-12-audit-name-scrub', () => {
@@ -119,11 +119,11 @@ describe('scripts/ops/2026-12-audit-name-scrub', () => {
       .select()
       .from(auditLog)
       .where(ne(auditLog.id, u(16)));
-    expect(count()).toBe(3);
+    expect(await count()).toBe(3);
 
-    t.raw.exec(read('apply.sql'));
+    await t.exec(read('apply.sql'));
 
-    expect(count()).toBe(0);
+    expect(await count()).toBe(0);
     const rows = await t.db
       .select()
       .from(auditLog)
@@ -150,9 +150,9 @@ describe('scripts/ops/2026-12-audit-name-scrub', () => {
       expect(byId.get(id)).toEqual(before.find((r) => r.id === id));
     }
 
-    expect(
-      t.raw.prepare('SELECT before_state, metadata FROM audit_log WHERE id = ?').get(u(16)),
-    ).toEqual({ before_state: 'not json', metadata: 'not json' });
+    expect(await t.get('SELECT before_state, metadata FROM audit_log WHERE id = ?', u(16))).toEqual(
+      { before_state: 'not json', metadata: 'not json' },
+    );
     const marker = rows.filter((r) => r.action === 'audit_log.names_scrubbed');
     expect(marker).toHaveLength(1);
     expect(marker[0]!.metadata).toMatchObject({ issue: 'AECI-2396', rows: 3 });
@@ -160,22 +160,22 @@ describe('scripts/ops/2026-12-audit-name-scrub', () => {
 
   it('is safe to run twice: one marker row, nothing more changed', async () => {
     await seed();
-    t.raw.exec(read('apply.sql'));
+    await t.exec(read('apply.sql'));
     const first = await t.db
       .select()
       .from(auditLog)
       .where(ne(auditLog.id, u(16)));
-    t.raw.exec(read('apply.sql'));
+    await t.exec(read('apply.sql'));
     const second = await t.db
       .select()
       .from(auditLog)
       .where(ne(auditLog.id, u(16)));
     expect(second).toEqual(first);
-    expect(count()).toBe(0);
+    expect(await count()).toBe(0);
   });
 
-  it('writes no marker row when there is nothing to clear', () => {
-    t.raw.exec(read('apply.sql'));
-    expect(t.raw.prepare('SELECT count(*) AS n FROM audit_log').get()).toEqual({ n: 0 });
+  it('writes no marker row when there is nothing to clear', async () => {
+    await t.exec(read('apply.sql'));
+    expect(await t.get('SELECT count(*) AS n FROM audit_log')).toEqual({ n: 0 });
   });
 });

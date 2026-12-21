@@ -9,11 +9,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BAN_DB_BATCH,
+  BAN_SYNC_TEST_HANDLE,
+  compareSyncHandle,
   compareToAllowlist,
   ERRORS_FILE,
   isScanned,
+  isSyncHandleScanned,
   scanSource,
   SQLITE_ONLY_TOKENS,
+  SYNC_HANDLE_ALLOWLIST,
+  syncHandleLines,
 } from '../scripts/check-sqlite-only-sql.mjs';
 
 describe('SQLite-only SQL ratchet', () => {
@@ -138,6 +143,65 @@ describe('SQLite-only SQL ratchet', () => {
     const list = JSON.parse(readFileSync(path, 'utf8')) as Record<string, Record<string, number>>;
     for (const counts of Object.values(list)) {
       for (const n of Object.values(counts)) expect(n).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('synchronous test handle ratchet (AECI-2617)', () => {
+  it('finds t.raw in any form, and the handle methods on any receiver', () => {
+    const src = [
+      "t.raw.prepare('SELECT 1').get();",
+      't.raw',
+      "  .prepare('SELECT 2')",
+      '  .all();',
+      "t.raw.exec('DELETE FROM x');",
+      "t.raw.pragma('foreign_keys = OFF');",
+      'vi.spyOn(t.raw, "prepare");',
+      "other.raw.prepare('SELECT 3');",
+      'db.raw.exec(seed);',
+      'pre.raw.transaction(() => {})();',
+    ].join('\n');
+    expect(syncHandleLines('src/lib/x.spec.ts', src)).toEqual([1, 2, 5, 6, 7, 8, 9, 10]);
+    expect(BAN_SYNC_TEST_HANDLE).toBe(true);
+  });
+
+  it('ignores the async API, drizzle sql.raw, Hono c.req.raw, comments and strings', () => {
+    const src = [
+      "await t.run('INSERT INTO x VALUES (?)', true);",
+      'const q = sql.raw(text);',
+      'const req = c.req.raw;',
+      'const h = c.req.raw.headers;',
+      '// t.raw.prepare is banned',
+      "const doc = 't.raw.exec(sql)';",
+      'const { raw } = opts;',
+    ].join('\n');
+    expect(syncHandleLines('src/lib/x.spec.ts', src)).toEqual([]);
+  });
+
+  it('reads specs and test helpers, and skips migration specs, the harness and shipped code', () => {
+    expect(isSyncHandleScanned('src/lib/a.spec.ts')).toBe(true);
+    expect(isSyncHandleScanned('src/routes/a.spec.ts')).toBe(true);
+    expect(isSyncHandleScanned('src/test/performance-seed.ts')).toBe(true);
+    expect(isSyncHandleScanned('src/test/migration-0055.spec.ts')).toBe(false);
+    expect(isSyncHandleScanned('src/test/d1.ts')).toBe(false);
+    expect(isSyncHandleScanned('src/lib/a.ts')).toBe(false);
+    expect(isSyncHandleScanned('src/test/env.d.ts')).toBe(false);
+  });
+
+  it('fails a new use, and an allowlisted file that shrank without its entry', () => {
+    expect(compareSyncHandle('src/lib/new.spec.ts', [12], undefined)[0]).toMatch(
+      /src\/lib\/new\.spec\.ts:12: .*await t\.run/,
+    );
+    expect(compareSyncHandle('src/lib/a.spec.ts', [3, 4, 5], 2)).toHaveLength(1);
+    expect(compareSyncHandle('src/lib/a.spec.ts', [3], 2)[0]).toMatch(/Shrink the entry to 1/);
+    expect(compareSyncHandle('src/lib/a.spec.ts', [3, 4], 2)).toEqual([]);
+    expect(compareSyncHandle('src/lib/clean.spec.ts', [], undefined)).toEqual([]);
+  });
+
+  it('allowlists only specs, each with a positive count', () => {
+    for (const [rel, n] of Object.entries(SYNC_HANDLE_ALLOWLIST)) {
+      expect(rel).toMatch(/\.spec\.ts$/);
+      expect(n).toBeGreaterThan(0);
     }
   });
 });

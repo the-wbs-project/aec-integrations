@@ -49,22 +49,22 @@ async function composition(query: Record<string, string> = {}) {
 async function seedMix() {
   // On IN, a classified day.
   const human = await w.view(IN, { productId: P1 });
-  classify(t, human, 'browser_with_human_evidence', VERSION);
+  await classify(t, human, 'browser_with_human_evidence', VERSION);
   const unresolved = await w.view(IN, { productId: P1 });
-  classify(t, unresolved, 'unresolved', VERSION);
+  await classify(t, unresolved, 'unresolved', VERSION);
   await w.view(IN, { productId: P1 }); // no class on a classified day
   const identified = await w.view(IN, { productId: P1 });
-  classify(t, identified, 'identified_automation', VERSION);
+  await classify(t, identified, 'identified_automation', VERSION);
   const suspected = await w.view(IN, {
     ...pairPage,
     pairProductAId: P1,
     pairProductBId: P3,
     navigation: 'spa',
   });
-  classify(t, suspected, 'suspected_automation', VERSION);
+  await classify(t, suspected, 'suspected_automation', VERSION);
   // Internal wins over a class: an operator row that is also automation is internal.
   const op = await w.view(IN, { productId: P1, isOperator: true });
-  classify(t, op, 'identified_automation', VERSION);
+  await classify(t, op, 'identified_automation', VERSION);
   await w.view(IN, { productId: P2, isOwnerVisit: true });
   await w.view(IN, { path: '/vendors/:slug', vendorId: V });
   // An in-app hop on a pair page: counted, navigation spa.
@@ -94,12 +94,12 @@ describe('composition', () => {
   it('splits by reason, class and navigation on a clean visitor pair', async () => {
     const clean = { userAgentHash: 'visitor', cfAsn: 64500 };
     const human = await w.view(IN, { productId: P1, ...clean });
-    classify(t, human, 'browser_with_human_evidence', VERSION);
+    await classify(t, human, 'browser_with_human_evidence', VERSION);
     const unresolved = await w.view(IN, { productId: P1, ...clean });
-    classify(t, unresolved, 'unresolved', VERSION);
+    await classify(t, unresolved, 'unresolved', VERSION);
     await w.view(IN, { productId: P1, ...clean });
     const identified = await w.view(IN, { productId: P1, ...clean });
-    classify(t, identified, 'identified_automation', VERSION);
+    await classify(t, identified, 'identified_automation', VERSION);
     const suspected = await w.view(IN, {
       ...pairPage,
       ...clean,
@@ -107,9 +107,9 @@ describe('composition', () => {
       pairProductBId: P3,
       navigation: 'spa',
     });
-    classify(t, suspected, 'suspected_automation', VERSION);
+    await classify(t, suspected, 'suspected_automation', VERSION);
     const op = await w.view(IN, { productId: P1, isOperator: true, userAgentHash: 'op', cfAsn: 1 });
-    classify(t, op, 'identified_automation', VERSION);
+    await classify(t, op, 'identified_automation', VERSION);
     await w.view(IN, { productId: P2, isOwnerVisit: true, ...clean });
     await w.view(IN, { path: '/vendors/:slug', vendorId: V, ...clean });
     await w.view(IN, {
@@ -184,7 +184,7 @@ describe('composition', () => {
   it('says which days its unclassified-days note counts, apart from the calendar days', async () => {
     const clean = { userAgentHash: 'visitor', cfAsn: 64500 };
     const human = await w.view(IN, { productId: P1, ...clean });
-    classify(t, human, 'browser_with_human_evidence', VERSION);
+    await classify(t, human, 'browser_with_human_evidence', VERSION);
     await w.views(2, OPEN_DAY, { productId: P2, ...clean });
     const c = await composition();
     // The body counts calendar days: one classified, the rest not.

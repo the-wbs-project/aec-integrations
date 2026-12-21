@@ -29,6 +29,14 @@
  * A third rule (AECI-2607) bans SQLite constraint error text (`constraint failed`) in a
  * string, template or regex literal outside `db/errors.ts`. Postgres reports a SQLSTATE,
  * not that text, so every unique, foreign-key, check or not-null test asks the classifier.
+ * A fourth rule (AECI-2617) reads specs and test helpers instead: `*.spec.ts` and
+ * `src/test/**`. It bans the synchronous better-sqlite3 handle there, because no Postgres
+ * test engine has one. A use is any `t.raw`, and `.raw.prepare`, `.raw.exec`,
+ * `.raw.pragma` or `.raw.transaction` on any receiver. Specs seed and read through the
+ * async harness API instead (`await t.run(…)`, `docs/UNIT_TESTING_GUIDE.md`). The
+ * `migration-NNNN.spec.ts` files keep the handle until AECI-2629 retires them, and the
+ * harness itself (`src/test/d1.ts`) owns it. `SYNC_HANDLE_ALLOWLIST` names the other
+ * files that still need it, with their count. That list only shrinks.
  *
  * Run: `node scripts/check-sqlite-only-sql.mjs` from `apps/api` (part of its `lint`).
  * `--write-allowlist` regenerates the allowlist from the tree. Use it only to shrink.
@@ -56,6 +64,25 @@ export const ERRORS_FILE = 'src/db/errors.ts';
 
 /** SQLite's constraint failure text: `UNIQUE constraint failed`, `FOREIGN KEY …` and the rest. */
 export const CONSTRAINT_TEXT = /constraint failed/i;
+/** The test harness, which owns the synchronous handle. */
+export const HARNESS_FILE = 'src/test/d1.ts';
+
+/** On since AECI-2617 moved every spec and test helper to the async harness API. */
+export const BAN_SYNC_TEST_HANDLE = true;
+
+/**
+ * Files outside the migration specs that may still use the synchronous handle, and how
+ * many uses each holds. Both drive an ops script whose `RunSql` hook is synchronous
+ * (`scripts/account-erase.ts`, `scripts/stack-employer-delete.ts`), so the spec's stand-in
+ * for `wrangler d1 execute` must answer synchronously too. A count may only shrink.
+ */
+export const SYNC_HANDLE_ALLOWLIST = {
+  'src/lib/account-erase-replay.spec.ts': 3,
+  'src/lib/stack-employer-deletion.spec.ts': 2,
+};
+
+/** The statements the handle runs SQL with. */
+const SYNC_HANDLE_METHODS = new Set(['prepare', 'exec', 'pragma', 'transaction']);
 
 /**
  * The SQLite-only tokens. `pattern` is tested against each string literal's text.
@@ -97,6 +124,69 @@ export function isScanned(rel) {
     rel !== DIALECT_FILE &&
     rel !== BATCH_FILE
   );
+}
+
+/** True when the synchronous-handle rule reads this file. `rel` is relative to `apps/api`. */
+export function isSyncHandleScanned(rel) {
+  return (
+    rel.startsWith('src/') &&
+    rel.endsWith('.ts') &&
+    !rel.endsWith('.d.ts') &&
+    (rel.endsWith('.spec.ts') || rel.startsWith('src/test/')) &&
+    !/(^|\/)migration-\d{4}\.spec\.ts$/.test(rel) &&
+    rel !== HARNESS_FILE
+  );
+}
+
+/**
+ * The lines of every use of the synchronous test handle in one file: `t.raw`, or
+ * `.raw.prepare` / `.raw.exec` / `.raw.pragma` / `.raw.transaction` on any receiver.
+ * Parsed, so a comment or a string that names it never matches, and `sql.raw(…)` or
+ * `c.req.raw` never do.
+ *
+ * @returns {number[]}
+ */
+export function syncHandleLines(rel, contents) {
+  const source = ts.createSourceFile(rel, contents, ts.ScriptTarget.Latest, true);
+  const lines = [];
+  const visit = (node) => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'raw') {
+      const receiver = node.expression;
+      const parent = node.parent;
+      const onT = ts.isIdentifier(receiver) && receiver.text === 't';
+      const runsSql =
+        ts.isPropertyAccessExpression(parent) &&
+        parent.expression === node &&
+        SYNC_HANDLE_METHODS.has(parent.name.text);
+      if (onT || runsSql) {
+        lines.push(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return lines;
+}
+
+/**
+ * Compare one file's synchronous-handle uses with its `SYNC_HANDLE_ALLOWLIST` entry.
+ *
+ * @param {number[]} lines
+ * @param {number | undefined} allowed
+ * @returns {string[]} one message per problem
+ */
+export function compareSyncHandle(rel, lines, allowed = 0) {
+  if (lines.length > allowed) {
+    return [
+      `${rel}:${lines[0]}: ${lines.length} use(s) of the synchronous test handle (t.raw), ${allowed} allowed. Seed and read with the async harness API: await t.run(…), t.get, t.all, t.exec.`,
+    ];
+  }
+  if (lines.length < allowed) {
+    return [
+      `${rel}: ${lines.length} use(s) of the synchronous test handle, SYNC_HANDLE_ALLOWLIST has ${allowed}. Shrink the entry to ${lines.length}.`,
+    ];
+  }
+  return [];
 }
 
 /**
@@ -190,10 +280,10 @@ function walk(dir, out) {
 function main() {
   const apiRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
   const allowlistPath = join(apiRoot, 'scripts', 'sqlite-only-sql-allowlist.json');
-  const files = walk(join(apiRoot, 'src'), [])
+  const all = walk(join(apiRoot, 'src'), [])
     .map((f) => relative(apiRoot, f).split(sep).join('/'))
-    .filter(isScanned)
     .sort();
+  const files = all.filter(isScanned);
 
   const counts = {};
   const problems = [];
@@ -228,6 +318,16 @@ function main() {
     problems.push(...compareToAllowlist(rel, counts[rel] ?? {}, allowlist[rel]));
   }
 
+  if (BAN_SYNC_TEST_HANDLE) {
+    const specs = all.filter(isSyncHandleScanned);
+    for (const rel of new Set([...specs, ...Object.keys(SYNC_HANDLE_ALLOWLIST)])) {
+      const lines = specs.includes(rel)
+        ? syncHandleLines(rel, readFileSync(join(apiRoot, rel), 'utf8'))
+        : [];
+      problems.push(...compareSyncHandle(rel, lines, SYNC_HANDLE_ALLOWLIST[rel]));
+    }
+  }
+
   if (problems.length > 0) {
     console.error(`SQLite-only SQL ratchet (AECI-2601): ${problems.length} problem(s).`);
     for (const p of problems) console.error(`  ${p}`);
@@ -240,6 +340,12 @@ function main() {
   console.log(
     `SQLite-only SQL ratchet: ${total} allowlisted use(s) in ${Object.keys(counts).length} file(s), none new.`,
   );
+  if (BAN_SYNC_TEST_HANDLE) {
+    const held = Object.values(SYNC_HANDLE_ALLOWLIST).reduce((a, b) => a + b, 0);
+    console.log(
+      `Synchronous test handle: ${held} allowlisted use(s) in ${Object.keys(SYNC_HANDLE_ALLOWLIST).length} spec(s) outside the migration specs, none new.`,
+    );
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

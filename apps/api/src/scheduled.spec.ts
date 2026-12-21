@@ -1292,23 +1292,20 @@ describe('analytics digest job_runs detail (AECI-1346)', () => {
         createdAt: `${day}T10:00:00.000Z`,
       })
       .returning({ id: pageViews.id });
-    t.raw
-      .prepare(
-        `INSERT INTO page_view_classifications
+    await t.run(
+      `INSERT INTO page_view_classifications
            (page_view_id, class, reason_codes, classifier_version, evaluated_at,
             evidence_from, evidence_to, view_day, created_at)
          VALUES (?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        row!.id,
-        cls,
-        version,
-        `${day}T23:59:00.000Z`,
-        `${day}T00:00:00.000Z`,
-        `${day}T00:00:00.000Z`,
-        day,
-        `${day}T23:59:00.000Z`,
-      );
+      row!.id,
+      cls,
+      version,
+      `${day}T23:59:00.000Z`,
+      `${day}T00:00:00.000Z`,
+      `${day}T00:00:00.000Z`,
+      day,
+      `${day}T23:59:00.000Z`,
+    );
   }
 
   it('sends the weekly digest after the daily on a Monday, and records it (AECI-2532)', async () => {
@@ -3659,7 +3656,7 @@ describe('job_runs bookkeeping (§7.2)', () => {
   it('never lets a bookkeeping failure abort the job it records', async () => {
     // The strongest form of "failure-isolated": take the table away entirely and
     // assert every cron still completes and still emits its own metrics.
-    t.raw.prepare('DROP TABLE job_runs').run();
+    await t.run('DROP TABLE job_runs');
 
     for (const [cron] of ALL_CRONS) {
       await expect(

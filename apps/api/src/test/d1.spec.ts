@@ -450,7 +450,7 @@ describe('claims / attestations spine (AECI-293)', () => {
     const t = await makeTestDb();
     // Applying the real seed also proves it is valid against the migrated schema.
     const seedSql = readFileSync(join(process.cwd(), 'seed', 'data-objects.sql'), 'utf8');
-    t.raw.exec(seedSql);
+    await t.exec(seedSql);
 
     const vocab = JSON.parse(
       readFileSync(join(process.cwd(), '..', '..', 'docs', 'data-object-vocabulary.json'), 'utf8'),
@@ -532,14 +532,10 @@ describe('product versions (AECI-607)', () => {
     await seedClaimPrereqs(t);
     // Raw SQL: the Drizzle types make the omission unrepresentable, and the
     // NOT NULL is what has to hold at the DB layer.
-    expect(() =>
-      t.raw
-        .prepare(
-          `INSERT INTO product_versions (id, product_id, label, created_at, updated_at)
-           VALUES ('pv1', 'p1', '2026.1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-        )
-        .run(),
-    ).toThrow();
+    await expect(
+      t.run(`INSERT INTO product_versions (id, product_id, label, created_at, updated_at)
+           VALUES ('pv1', 'p1', '2026.1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`),
+    ).rejects.toThrow();
     t.dispose();
   });
 
@@ -623,9 +619,8 @@ describe('product versions (AECI-607)', () => {
 // ---------------------------------------------------------------------------
 
 /** Apply a real reference-data seed file to the harness DB (multi-statement SQL). */
-function applySeedFile(t: TestDb, file: string): void {
-  const runSql = t.raw.exec.bind(t.raw);
-  runSql(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
+async function applySeedFile(t: TestDb, file: string): Promise<void> {
+  await t.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
 }
 
 /**
@@ -665,7 +660,7 @@ describe('taxonomy_trades / product_trades (AECI-540)', () => {
   it('seed/trades.sql materialises the 34-term vocabulary verbatim from the JSON mirror', async () => {
     const t = await makeTestDb();
     // Applying the real seed also proves it is valid against the migrated schema.
-    applySeedFile(t, 'trades.sql');
+    await applySeedFile(t, 'trades.sql');
 
     const vocab = JSON.parse(
       readFileSync(join(process.cwd(), '..', '..', 'docs', 'trades-vocabulary.json'), 'utf8'),
@@ -693,9 +688,9 @@ describe('taxonomy_trades / product_trades (AECI-540)', () => {
 
   it('re-applying the seed is idempotent (upsert on slug — never duplicates, never deletes)', async () => {
     const t = await makeTestDb();
-    applySeedFile(t, 'trades.sql');
+    await applySeedFile(t, 'trades.sql');
     const first = await t.db.select().from(taxonomyTrades);
-    applySeedFile(t, 'trades.sql');
+    await applySeedFile(t, 'trades.sql');
     const second = await t.db.select().from(taxonomyTrades);
 
     expect(second).toHaveLength(first.length);
@@ -783,9 +778,10 @@ describe('product relations: product_extensions.kind and product_data_objects (A
   it('carries no CHECK on kind: the enum lives in Zod, so a reserved kind needs no DDL', async () => {
     const t = await makeTestDb();
     const sqlText = (
-      t.raw
-        .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
-        .get('product_extensions') as { sql: string }
+      (await t.get(
+        `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+        'product_extensions',
+      )) as { sql: string }
     ).sql;
     expect(sqlText).not.toMatch(/"?kind"?\s+IN\s*\(/i);
     t.dispose();
@@ -817,16 +813,12 @@ describe('product relations: product_extensions.kind and product_data_objects (A
     // emptying them (`docs/migrations.md` §0). A CASCADE child here would make that
     // recreate a silent data loss.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name, f."from" AS col, f.on_delete AS onDelete
+    const inbound = await t.all(`SELECT m.name, f."from" AS col, f.on_delete AS onDelete
            FROM sqlite_master m, pragma_foreign_key_list(m.name) f
           WHERE m.type = 'table'
             AND m.name NOT LIKE 'sqlite_%'
             AND f."table" = 'taxonomy_data_objects'
-          ORDER BY m.name, f."from"`,
-      )
-      .all();
+          ORDER BY m.name, f."from"`);
     expect(inbound).toEqual([
       { name: 'claims', col: 'data_object_id', onDelete: 'RESTRICT' },
       { name: 'product_data_objects', col: 'data_object_id', onDelete: 'RESTRICT' },
@@ -1047,16 +1039,13 @@ describe('connector lane (AECI-714)', () => {
     // guard. When this list grows, read the migration note in `0032_mute_gateway.sql`
     // before recreating the table.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = (
+      await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
                        WHERE f."table" = 'connector_pairs')
-         ORDER BY m.name`,
-      )
-      .all()
-      .map((r) => (r as { name: string }).name);
+         ORDER BY m.name`)
+    ).map((r) => (r as { name: string }).name);
     expect(inbound).toEqual(['claims']);
     t.dispose();
   });
@@ -1078,24 +1067,26 @@ describe('connector lane (AECI-714)', () => {
     // introduced, so it cannot also be the oracle. This fails if any one of the
     // four is widened, narrowed or re-spelled on its own.
     const t = await makeTestDb();
-    const ddl = (table: string) =>
+    const ddl = async (table: string) =>
       (
-        t.raw
-          .prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name = ?`)
-          .get(table) as { sql: string } | undefined
+        (await t.get(`SELECT sql FROM sqlite_master WHERE type='table' AND name = ?`, table)) as
+          | { sql: string }
+          | undefined
       )?.sql ?? '';
 
     const VOCABULARY = `"direction" IN ('a_to_b', 'b_to_a', 'both')`;
     for (const table of ['integrations', 'claims', 'connector_evidenced_pairs']) {
-      expect(ddl(table), `${table} must use the shared direction vocabulary`).toContain(VOCABULARY);
+      expect(await ddl(table), `${table} must use the shared direction vocabulary`).toContain(
+        VOCABULARY,
+      );
     }
     // The reachable tier stays out of it — see above.
-    expect(ddl('connector_pairs')).not.toContain('"direction"');
+    expect(await ddl('connector_pairs')).not.toContain('"direction"');
 
     // And nothing anywhere still admits the retired spellings.
     for (const table of ['integrations', 'claims', 'connector_evidenced_pairs']) {
-      expect(ddl(table)).not.toContain("'one-way'");
-      expect(ddl(table)).not.toContain("'bidirectional'");
+      expect(await ddl(table)).not.toContain("'one-way'");
+      expect(await ddl(table)).not.toContain("'bidirectional'");
     }
     t.dispose();
   });
@@ -1116,16 +1107,13 @@ describe('connector lane (AECI-714)', () => {
     // `integration_vendor_links` (AECI-1007, 0045) is a second leaf of the same kind:
     // a recreate would delete every endpoint vendor's own listing and docs links.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = (
+      await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
                        WHERE f."table" = 'integrations')
-         ORDER BY m.name`,
-      )
-      .all()
-      .map((r) => (r as { name: string }).name);
+         ORDER BY m.name`)
+    ).map((r) => (r as { name: string }).name);
     // AECI-2042 (0132): `sync_service_pair_contests` is a cascade leaf like the contest
     // table, and `sync_service_pair_vetoes` holds a SET NULL anchor. A recreate in
     // drizzle-kit's order would delete every report and detach every veto from its row
@@ -1148,16 +1136,13 @@ describe('connector lane (AECI-714)', () => {
     // drizzle-kit's generated order would empty all three, which is why AECI-1088 added
     // its ownership columns as plain ADDs (`docs/migrations.md` §3.3a).
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = (
+      await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
                        WHERE f."table" = 'connector_evidenced_pairs')
-         ORDER BY m.name`,
-      )
-      .all()
-      .map((r) => (r as { name: string }).name);
+         ORDER BY m.name`)
+    ).map((r) => (r as { name: string }).name);
     // AECI-2042 (0132): the two Sync Service pair tables, as on `integrations` above.
     expect(inbound).toEqual([
       'claims',
@@ -1178,16 +1163,13 @@ describe('connector lane (AECI-714)', () => {
     // AECI-1643's `0109` is that recreate: it carries both children through
     // `__carry_*` tables (`migration-0109.spec.ts`). The next recreate must carry a third.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = (
+      await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
                        WHERE f."table" = 'reviews')
-         ORDER BY m.name`,
-      )
-      .all()
-      .map((r) => (r as { name: string }).name);
+         ORDER BY m.name`)
+    ).map((r) => (r as { name: string }).name);
     expect(inbound).toEqual(['review_responses', 'review_updates']);
     t.dispose();
   });
@@ -1196,14 +1178,10 @@ describe('connector lane (AECI-714)', () => {
     // A reply is one level deep (§11c.4). If a table ever references this one, a
     // status-CHECK change here stops being a cheap leaf rebuild.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
-                       WHERE f."table" = 'review_responses')`,
-      )
-      .all();
+                       WHERE f."table" = 'review_responses')`);
     expect(inbound).toEqual([]);
     t.dispose();
   });
@@ -1212,14 +1190,10 @@ describe('connector lane (AECI-714)', () => {
     // An update is one level deep (AECI-1613). If a table ever references this one, a
     // CHECK change here stops being a cheap leaf rebuild.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
-                       WHERE f."table" = 'review_updates')`,
-      )
-      .all();
+                       WHERE f."table" = 'review_updates')`);
     expect(inbound).toEqual([]);
     t.dispose();
   });
@@ -1231,14 +1205,10 @@ describe('connector lane (AECI-714)', () => {
     // rebuild into the dangerous class, so this list must be re-read, and the rebuild
     // re-planned, the day it stops being empty.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
-                       WHERE f."table" = 'integration_field_challenges')`,
-      )
-      .all();
+                       WHERE f."table" = 'integration_field_challenges')`);
     expect(inbound).toEqual([]);
     t.dispose();
   });
@@ -1248,14 +1218,10 @@ describe('connector lane (AECI-714)', () => {
     // CHECK, which is safe ONLY because nothing holds a foreign key into it. A table
     // that later references it turns the next CHECK change into the dangerous class.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
+    const inbound = await t.all(`SELECT m.name FROM sqlite_master m WHERE m.type = 'table'
            AND m.name NOT LIKE 'sqlite_%'
            AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name) f
-                       WHERE f."table" = 'slug_redirects')`,
-      )
-      .all();
+                       WHERE f."table" = 'slug_redirects')`);
     expect(inbound).toEqual([]);
     t.dispose();
   });
@@ -1275,16 +1241,13 @@ describe('connector lane (AECI-714)', () => {
     // Only CASCADE is pinned here. The SET NULL children (reviewer and actor columns) are
     // a separate loss on the same recreate: they lose attribution, not rows.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name, f."from" AS col FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+    const inbound =
+      await t.all(`SELECT m.name, f."from" AS col FROM sqlite_master m, pragma_foreign_key_list(m.name) f
           WHERE m.type = 'table'
             AND m.name NOT LIKE 'sqlite_%'
             AND f."table" = 'profiles'
             AND f.on_delete = 'CASCADE'
-          ORDER BY m.name, f."from"`,
-      )
-      .all();
+          ORDER BY m.name, f."from"`);
     expect(inbound).toEqual([
       { name: 'claim_thread_reads', col: 'profile_id' },
       { name: 'notification_preferences', col: 'profile_id' },
@@ -1298,18 +1261,17 @@ describe('connector lane (AECI-714)', () => {
   });
 
   // AECI-1534 (0100): private row threads (`STAGE_2_ATTESTATIONS_SPEC.md` §15.5).
-  const inboundOf = (t: TestDb, parent: string) =>
+  const inboundOf = async (t: TestDb, parent: string) =>
     (
-      t.raw
-        .prepare(
-          `SELECT m.name, f."from" AS col, f.on_delete AS onDelete
+      (await t.all(
+        `SELECT m.name, f."from" AS col, f.on_delete AS onDelete
              FROM sqlite_master m, pragma_foreign_key_list(m.name) f
             WHERE m.type = 'table'
               AND m.name NOT LIKE 'sqlite_%'
               AND f."table" = ?
             ORDER BY m.name, f."from"`,
-        )
-        .all(parent) as { name: string; col: string; onDelete: string }[]
+        parent,
+      )) as { name: string; col: string; onDelete: string }[]
     ).map((r) => [r.name, r.col, r.onDelete]);
 
   it('pins every inbound foreign key of claims, SET NULL included — AECI-1534', async () => {
@@ -1320,7 +1282,7 @@ describe('connector lane (AECI-714)', () => {
     const t = await makeTestDb();
     // AECI-2039 (0131): the owner's answers on a Sync Service pair cascade too, so a
     // recreate of `claims` would empty `claim_owner_answers` as well.
-    expect(inboundOf(t, 'claims')).toEqual([
+    expect(await inboundOf(t, 'claims')).toEqual([
       ['attestations', 'claim_id', 'CASCADE'],
       // AECI-2139 (0138): AECi's flow corrections cascade with the corrected claim, and
       // a replacement claim's delete nulls the pointer.
@@ -1339,21 +1301,21 @@ describe('connector lane (AECI-714)', () => {
     // message and read marker. That is why its CHECKs are hand-written column
     // constraints, not a table-level `check()` in `schema.ts` (`migration-0100.spec.ts`).
     const t = await makeTestDb();
-    expect(inboundOf(t, 'claim_threads')).toEqual([
+    expect(await inboundOf(t, 'claim_threads')).toEqual([
       ['claim_thread_messages', 'thread_id', 'CASCADE'],
       ['claim_thread_reads', 'thread_id', 'CASCADE'],
     ]);
-    expect(inboundOf(t, 'claim_thread_messages')).toEqual([]);
-    expect(inboundOf(t, 'claim_thread_reads')).toEqual([]);
+    expect(await inboundOf(t, 'claim_thread_messages')).toEqual([]);
+    expect(await inboundOf(t, 'claim_thread_reads')).toEqual([]);
     t.dispose();
   });
 
   it('keeps a thread when its claim goes, drops it whole, and refuses a vendor delete', async () => {
     const t = await makeTestDb();
     await seedClaimPrereqs(t);
-    const run = (q: string, ...args: unknown[]) => t.raw.prepare(q).run(...args);
-    const count = (table: string) =>
-      (t.raw.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
+    const run = async (q: string, ...args: unknown[]) => await t.run(q, ...args);
+    const count = async (table: string) =>
+      ((await t.get(`SELECT count(*) AS n FROM ${table}`)) as { n: number }).n;
     const at = '2026-10-29T00:00:00.000Z';
     await t.db.insert(vendors).values([
       { id: 'va', slug: 'va', companyName: 'A' },
@@ -1362,52 +1324,52 @@ describe('connector lane (AECI-714)', () => {
     await t.db
       .insert(claims)
       .values({ id: 'c1', integrationId: 'i1', dataObjectId: 'd1', direction: 'a_to_b' });
-    run(`INSERT INTO profiles (id, created_at, updated_at) VALUES ('u1', ?, ?)`, at, at);
-    run(
+    await run(`INSERT INTO profiles (id, created_at, updated_at) VALUES ('u1', ?, ?)`, at, at);
+    await run(
       `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at)
          VALUES ('t1', 'c1', 'va', 'vb', ?)`,
       at,
     );
-    run(
+    await run(
       `INSERT INTO claim_thread_messages (id, thread_id, author_profile_id, author_vendor_id, body, created_at)
          VALUES ('m1', 't1', 'u1', 'va', 'Hello', ?)`,
       at,
     );
-    run(
+    await run(
       `INSERT INTO claim_thread_reads (thread_id, profile_id, read_at) VALUES ('t1', 'u1', ?)`,
       at,
     );
 
     // One thread per claim.
-    expect(() =>
+    await expect(
       run(
         `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at)
            VALUES ('t2', 'c1', 'va', 'vb', ?)`,
         at,
       ),
-    ).toThrow(/UNIQUE/);
+    ).rejects.toThrow(/UNIQUE/);
 
     // NO ACTION: neither company can be deleted while a thread names it.
-    expect(() => run(`DELETE FROM vendors WHERE id = 'va'`)).toThrow(/FOREIGN KEY/);
-    expect(() => run(`DELETE FROM vendors WHERE id = 'vb'`)).toThrow(/FOREIGN KEY/);
+    await expect(run(`DELETE FROM vendors WHERE id = 'va'`)).rejects.toThrow(/FOREIGN KEY/);
+    await expect(run(`DELETE FROM vendors WHERE id = 'vb'`)).rejects.toThrow(/FOREIGN KEY/);
 
     // The claim goes. The thread and its message stay, with `claim_id` NULL.
-    run(`DELETE FROM claims WHERE id = 'c1'`);
-    expect(t.raw.prepare(`SELECT claim_id FROM claim_threads WHERE id = 't1'`).get()).toEqual({
+    await run(`DELETE FROM claims WHERE id = 'c1'`);
+    expect(await t.get(`SELECT claim_id FROM claim_threads WHERE id = 't1'`)).toEqual({
       claim_id: null,
     });
-    expect(count('claim_thread_messages')).toBe(1);
+    expect(await count('claim_thread_messages')).toBe(1);
 
     // The person goes. The message stays with its company. The read marker goes.
-    run(`DELETE FROM profiles WHERE id = 'u1'`);
+    await run(`DELETE FROM profiles WHERE id = 'u1'`);
     expect(
-      t.raw.prepare(`SELECT author_profile_id, author_vendor_id FROM claim_thread_messages`).get(),
+      await t.get(`SELECT author_profile_id, author_vendor_id FROM claim_thread_messages`),
     ).toEqual({ author_profile_id: null, author_vendor_id: 'va' });
-    expect(count('claim_thread_reads')).toBe(0);
+    expect(await count('claim_thread_reads')).toBe(0);
 
     // The thread goes (the retention sweep). Its messages go with it.
-    run(`DELETE FROM claim_threads WHERE id = 't1'`);
-    expect(count('claim_thread_messages')).toBe(0);
+    await run(`DELETE FROM claim_threads WHERE id = 't1'`);
+    expect(await count('claim_thread_messages')).toBe(0);
     t.dispose();
   });
 
@@ -1418,16 +1380,13 @@ describe('connector lane (AECI-714)', () => {
     // (`DATABASE_SCHEMA.md` §8.6d). `0094` dropped `plan_interest` with plain DROP
     // COLUMNs for that reason. When this list changes, re-plan the next recreate first.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT f."table" AS parent, m.name, f."from" AS col, f.on_delete AS onDelete
+    const inbound =
+      await t.all(`SELECT f."table" AS parent, m.name, f."from" AS col, f.on_delete AS onDelete
            FROM sqlite_master m, pragma_foreign_key_list(m.name) f
           WHERE m.type = 'table'
             AND m.name NOT LIKE 'sqlite_%'
             AND f."table" IN ('vendor_requests', 'listing_requests')
-          ORDER BY f."table", m.name, f."from"`,
-      )
-      .all();
+          ORDER BY f."table", m.name, f."from"`);
     expect(inbound).toEqual([
       {
         parent: 'listing_requests',
@@ -1460,16 +1419,12 @@ describe('connector lane (AECI-714)', () => {
     // product's plan resolves from its assigned license, so every product would lose
     // Managed. When this list changes, re-plan the next `products` recreate first.
     const t = await makeTestDb();
-    const inbound = t.raw
-      .prepare(
-        `SELECT m.name, f."from" AS col, f.on_delete AS onDelete
+    const inbound = await t.all(`SELECT m.name, f."from" AS col, f.on_delete AS onDelete
            FROM sqlite_master m, pragma_foreign_key_list(m.name) f
           WHERE m.type = 'table'
             AND m.name NOT LIKE 'sqlite_%'
             AND f."table" = 'products'
-          ORDER BY m.name, f."from"`,
-      )
-      .all();
+          ORDER BY m.name, f."from"`);
     expect(inbound).toContainEqual({
       name: 'licenses',
       col: 'assigned_product_id',
@@ -1548,9 +1503,7 @@ describe('connector lane (AECI-714)', () => {
     // Re-adding an FK here would look like tightening integrity. It is the opposite:
     // the row's whole purpose is to outlive the rows it names.
     const t = await makeTestDb();
-    const fks = t.raw
-      .prepare(`SELECT * FROM pragma_foreign_key_list('integration_endpoint_moves')`)
-      .all();
+    const fks = await t.all(`SELECT * FROM pragma_foreign_key_list('integration_endpoint_moves')`);
     expect(fks).toEqual([]);
     t.dispose();
   });
@@ -1903,7 +1856,7 @@ describe('seed files: billing accounts and licenses agree with the mirror (AECI-
       'catalog.sql',
       'phase2-fixtures.sql',
     ]) {
-      applySeedFile(t, file);
+      await applySeedFile(t, file);
     }
     return t;
   }
@@ -1919,14 +1872,10 @@ describe('seed files: billing accounts and licenses agree with the mirror (AECI-
   it('leaves no vendor whose verified disagrees with EXISTS(live license)', async () => {
     const t = await seeded();
     try {
-      const drift = t.raw
-        .prepare(
-          `SELECT v.slug FROM vendors v
+      const drift = await t.all(`SELECT v.slug FROM vendors v
             WHERE v.verified <> EXISTS (
               SELECT 1 FROM licenses l JOIN billing_accounts b ON b.id = l.billing_account_id
-               WHERE b.vendor_id = v.id AND l.ended_at IS NULL)`,
-        )
-        .all();
+               WHERE b.vendor_id = v.id AND l.ended_at IS NULL)`);
       expect(drift).toEqual([]);
     } finally {
       t.dispose();
@@ -1937,8 +1886,8 @@ describe('seed files: billing accounts and licenses agree with the mirror (AECI-
     const t = await seeded();
     try {
       const before = await state(t);
-      applySeedFile(t, 'catalog.sql');
-      applySeedFile(t, 'phase2-fixtures.sql');
+      await applySeedFile(t, 'catalog.sql');
+      await applySeedFile(t, 'phase2-fixtures.sql');
       const after = await state(t);
       expect(after.accounts.map((a) => a.id).sort()).toEqual(
         before.accounts.map((a) => a.id).sort(),
@@ -1956,20 +1905,20 @@ describe('self-reported attribution columns (AECI-1063)', () => {
   it('adds nullable found_via and found_via_detail to all four tables, with no CHECK', async () => {
     const t = await makeTestDb();
     for (const table of TABLES) {
-      const cols = t.raw
-        .prepare(
-          `SELECT name, type, "notnull" AS nn, dflt_value AS dflt
+      const cols = await t.all(
+        `SELECT name, type, "notnull" AS nn, dflt_value AS dflt
              FROM pragma_table_info(?) WHERE name IN ('found_via', 'found_via_detail')
             ORDER BY name`,
-        )
-        .all(table);
+        table,
+      );
       expect(cols, table).toEqual([
         { name: 'found_via', type: 'TEXT', nn: 0, dflt: null },
         { name: 'found_via_detail', type: 'TEXT', nn: 0, dflt: null },
       ]);
-      const ddl = t.raw
-        .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
-        .get(table) as { sql: string };
+      const ddl = (await t.get(
+        `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+        table,
+      )) as { sql: string };
       expect(ddl.sql, table).not.toMatch(/CHECK\s*\([^)]*found_via/i);
     }
     t.dispose();
@@ -1999,21 +1948,27 @@ describe('seed/connector-lists-fixtures.sql (AECI-1788)', () => {
   it('applies to a fresh database with counts that match the recompute rule, twice', async () => {
     const t = await makeTestDb();
     try {
-      applySeedFile(t, 'connector-lists-fixtures.sql');
+      await applySeedFile(t, 'connector-lists-fixtures.sql');
       expect(await findProductCountDrift(t.db)).toEqual([]);
-      const count = (query: string) => (t.raw.prepare(query).get() as { n: number }).n;
-      expect(count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(29);
+      const count = async (query: string) => ((await t.get(query)) as { n: number }).n;
+      expect(await count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(
+        29,
+      );
       // The two shapes the e2e needs: more than 20 powered pairs, and a Via lane past 20 rows.
       expect(
-        count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs e JOIN products c
+        await count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs e JOIN products c
                  ON c.id = e.connector_product_id WHERE c.slug = 'fixture-connector-hub'`),
       ).toBe(39);
       expect(
-        count(`SELECT integration_count AS n FROM products WHERE slug = 'fixture-hybrid-via'`),
+        await count(
+          `SELECT integration_count AS n FROM products WHERE slug = 'fixture-hybrid-via'`,
+        ),
       ).toBe(46);
-      applySeedFile(t, 'connector-lists-fixtures.sql');
-      expect(count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(29);
-      expect(count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs`)).toBe(60);
+      await applySeedFile(t, 'connector-lists-fixtures.sql');
+      expect(await count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(
+        29,
+      );
+      expect(await count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs`)).toBe(60);
       expect(await findProductCountDrift(t.db)).toEqual([]);
     } finally {
       t.dispose();
@@ -2036,12 +1991,11 @@ describe('search-console tables (AECI-936)', () => {
     const t = await makeTestDb();
     try {
       for (const table of TABLES) {
-        const fks = t.raw
-          .prepare(
-            `SELECT f."from" AS col, f."table" AS parent, f.on_delete AS onDelete
+        const fks = await t.all(
+          `SELECT f."from" AS col, f."table" AS parent, f.on_delete AS onDelete
                FROM pragma_foreign_key_list(?) f ORDER BY f."from"`,
-          )
-          .all(table);
+          table,
+        );
         expect(fks, table).toEqual([
           { col: 'pair_product_a_id', parent: 'products', onDelete: 'SET NULL' },
           { col: 'pair_product_b_id', parent: 'products', onDelete: 'SET NULL' },
@@ -2050,16 +2004,12 @@ describe('search-console tables (AECI-936)', () => {
         ]);
       }
       expect(
-        t.raw
-          .prepare(`SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_pulls')`)
-          .get(),
+        await t.get(`SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_pulls')`),
       ).toEqual({ n: 0 });
       expect(
-        t.raw
-          .prepare(
-            `SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_window_pulls')`,
-          )
-          .get(),
+        await t.get(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_window_pulls')`,
+        ),
       ).toEqual({ n: 0 });
     } finally {
       t.dispose();
@@ -2075,34 +2025,31 @@ describe('search-console tables (AECI-936)', () => {
       ]);
       await t.db.insert(vendors).values({ id: 'v-1', slug: 'acme', companyName: 'Acme' });
       const W = 'https://www.aecintegrations.com';
-      const insert = (table: string, cols: string, values: string) =>
-        t.raw.exec(`INSERT INTO ${table} (${cols}) VALUES ${values}`);
-      insert(
+      const insert = async (table: string, cols: string, values: string) =>
+        await t.exec(`INSERT INTO ${table} (${cols}) VALUES ${values}`);
+      await insert(
         'search_console_daily',
         'day, engine, host, url, product_id, vendor_id, pair_product_a_id, pair_product_b_id, impressions, clicks, fetched_at',
         `('2026-11-01', 'google', 'www.aecintegrations.com', '${W}/products/alpha', 'p-a', NULL, NULL, NULL, 10, 1, 'x'),
          ('2026-11-01', 'google', 'www.aecintegrations.com', '${W}/vendors/acme', NULL, 'v-1', NULL, NULL, 5, 0, 'x'),
          ('2026-11-01', 'google', 'www.aecintegrations.com', '${W}/products/alpha/integrations/beta', NULL, NULL, 'p-a', 'p-b', 3, 0, 'x')`,
       );
-      insert(
+      await insert(
         'search_console_url_status',
         'engine, url, host, product_id, checked_at',
         `('google', '${W}/products/alpha', 'www.aecintegrations.com', 'p-a', 'x')`,
       );
-      insert(
+      await insert(
         'search_console_query_windows',
         'engine, host, url, window_end, window_start, distinct_queries, named_clicks, named_impressions, top_queries, vendor_id, fetched_at',
         `('google', 'www.aecintegrations.com', '${W}/vendors/acme', '2026-11-03', '2026-10-07', 1, 0, 5, '[]', 'v-1', 'x')`,
       );
 
-      t.raw.exec(`DELETE FROM products WHERE id = 'p-a'; DELETE FROM vendors WHERE id = 'v-1';`);
+      await t.exec(`DELETE FROM products WHERE id = 'p-a'; DELETE FROM vendors WHERE id = 'v-1';`);
 
-      const rows = t.raw
-        .prepare(
-          `SELECT url, product_id, vendor_id, pair_product_a_id, pair_product_b_id
-             FROM search_console_daily ORDER BY url`,
-        )
-        .all();
+      const rows =
+        await t.all(`SELECT url, product_id, vendor_id, pair_product_a_id, pair_product_b_id
+             FROM search_console_daily ORDER BY url`);
       expect(rows).toEqual([
         {
           url: `${W}/products/alpha`,
@@ -2127,10 +2074,10 @@ describe('search-console tables (AECI-936)', () => {
           pair_product_b_id: null,
         },
       ]);
-      expect(t.raw.prepare(`SELECT product_id FROM search_console_url_status`).get()).toEqual({
+      expect(await t.get(`SELECT product_id FROM search_console_url_status`)).toEqual({
         product_id: null,
       });
-      expect(t.raw.prepare(`SELECT vendor_id FROM search_console_query_windows`).get()).toEqual({
+      expect(await t.get(`SELECT vendor_id FROM search_console_query_windows`)).toEqual({
         vendor_id: null,
       });
     } finally {
@@ -2141,15 +2088,15 @@ describe('search-console tables (AECI-936)', () => {
   it('applies the seed twice without growing', async () => {
     const t = await makeTestDb();
     try {
-      applySeedFile(t, 'search-console-fixtures.sql');
-      applySeedFile(t, 'search-console-fixtures.sql');
-      const n = (table: string) =>
-        (t.raw.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
-      expect(n('search_console_daily')).toBe(9);
-      expect(n('search_console_pulls')).toBe(5);
-      expect(n('search_console_url_status')).toBe(3);
-      expect(n('search_console_query_windows')).toBe(2);
-      expect(n('search_console_window_pulls')).toBe(2);
+      await applySeedFile(t, 'search-console-fixtures.sql');
+      await applySeedFile(t, 'search-console-fixtures.sql');
+      const n = async (table: string) =>
+        ((await t.get(`SELECT count(*) AS n FROM ${table}`)) as { n: number }).n;
+      expect(await n('search_console_daily')).toBe(9);
+      expect(await n('search_console_pulls')).toBe(5);
+      expect(await n('search_console_url_status')).toBe(3);
+      expect(await n('search_console_query_windows')).toBe(2);
+      expect(await n('search_console_window_pulls')).toBe(2);
     } finally {
       t.dispose();
     }
