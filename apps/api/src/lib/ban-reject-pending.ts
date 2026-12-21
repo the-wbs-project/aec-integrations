@@ -32,6 +32,7 @@ import {
   reviewUpdateDecisionStatements,
   type ModerationBatch,
 } from './review-moderation';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.metadata.source` on every item a ban rejects. */
 export const BAN_REJECT_SOURCE = 'admin-ban';
@@ -85,7 +86,7 @@ export function pendingModerationCountStatements(db: Db, profileId: string) {
 /** How many items a ban with `reject_pending` would reject, by kind. */
 export async function countBanPendingItems(db: Db, profileId: string): Promise<BanRejectedCounts> {
   const [updates, responses] = pendingModerationCountStatements(db, profileId);
-  const [reviewRows, updateRows, responseRows] = await db.batch([
+  const [reviewRows, updateRows, responseRows] = await runBatch(db, [
     db
       .select({ value: count() })
       .from(reviews)
@@ -111,7 +112,7 @@ export function totalItems(counts: BanRejectedCounts): number {
  * bound parameters per query.
  */
 export async function loadBanPendingItems(db: Db, profileId: string): Promise<BanPendingItems> {
-  const [reviewRows, updateRows, responseRows] = await db.batch([
+  const [reviewRows, updateRows, responseRows] = await runBatch(db, [
     db
       .select({ id: reviews.id, productId: reviews.productId })
       .from(reviews)

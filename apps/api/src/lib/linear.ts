@@ -56,6 +56,7 @@ import { CONTEST_ENTITY_TYPE } from './integration-contests';
 import { forwardAuditBatch } from './moderation-forward';
 import type { LinearNotificationId } from './notifications/registry';
 import { adminContestUrl, adminRequestUrl, environmentHost, publicPairUrl } from './request-links';
+import { runBatch } from '../db/batch';
 
 // ─── Verified Linear board constants ─────────────────────────────────────────
 // Queried live (2026-06-13). Hardcoded rather than env-configured because they
@@ -433,7 +434,7 @@ export function drizzleLinearStore(db: Db, source: RequestLinkSource): LinearReq
         afterState: { linear_issue_id: issueId, linear_issue_url: issueUrl },
         metadata: { source, workflow_id: workflowId, linear_issue_id: issueId },
       };
-      await db.batch([
+      await runBatch(db, [
         db
           .update(vendorRequests)
           // AECI-261: persist the issue url alongside its id so /admin/requests links.
@@ -735,7 +736,7 @@ export function drizzleContestLinearStore(db: Db, source: ContestLinkSource): Li
         afterState: { upstream_linear_issue_id: issueId, upstream_linear_issue_url: issueUrl },
         metadata: { source, linear_issue_id: issueId },
       };
-      await db.batch([
+      await runBatch(db, [
         db
           .update(integrationFieldChallenges)
           .set({ upstreamLinearIssueId: issueId, upstreamLinearIssueUrl: issueUrl })

@@ -49,6 +49,7 @@ import { asc, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { products, slugRedirects, vendors } from '../db/schema';
 import { visibleProductWhere, visibleVendorWhere } from './listing-visibility';
+import { runBatch } from '../db/batch';
 
 type TermKind = 'category' | 'audience' | 'phase' | 'trade';
 
@@ -131,7 +132,7 @@ const TERM_SEGMENT: Record<TermKind, string> = {
  * commit that marked the sitemap dirty.
  */
 export async function listCatalogUrls(db: Db): Promise<CatalogUrl[]> {
-  const [productRows, vendorRows, pairRows, termRows, redirectRows] = await db.batch([
+  const [productRows, vendorRows, pairRows, termRows, redirectRows] = await runBatch(db, [
     db
       .select({
         id: products.id,

@@ -92,6 +92,7 @@ import {
   licenseReleaseRequests,
   integrationMoveRequests,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 
 /** The seven counters, in the wire shape both endpoints return. */
 export interface AdminQueueCounts {
@@ -124,7 +125,7 @@ export async function readAdminQueueCounts(db: Db): Promise<AdminQueueCounts> {
     objectionRows,
     retractionRows,
     moveRequestRows,
-  ] = await db.batch([
+  ] = await runBatch(db, [
     db.select({ value: count() }).from(reviews).where(eq(reviews.status, 'pending')),
     db
       .select({ value: count() })

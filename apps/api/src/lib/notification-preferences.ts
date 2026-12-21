@@ -28,6 +28,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { notificationPreferences } from '../db/schema';
 import type { Db } from '../db/client';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.action` for a mute or unmute. */
 export const PREFERENCES_UPDATED_ACTION = 'notification_preferences.updated';
@@ -131,7 +132,7 @@ export async function ensureNudgePreferences(
       );
       created.push(entry);
     }
-    await db.batch(statements as BatchTuple);
+    await runBatch(db, statements as BatchTuple);
   }
   if (missing.length === 0) return { prefs, created };
   const fresh = await loadNudgePreferences(db, missing);
@@ -212,7 +213,7 @@ export async function setNudgesMuted(
           target: notificationPreferences.profileId,
           set: { nudgesMutedAt, updatedAt: nowIso },
         });
-  await db.batch([write, auditInsert(db, entry)]);
+  await runBatch(db, [write, auditInsert(db, entry)]);
 
   const pref = (await loadNudgePreferences(db, [input.profileId])).get(input.profileId);
   if (!pref) throw new Error('notification_preferences row missing after write');
@@ -318,7 +319,7 @@ export async function ensureMarketingPreferences(
       );
       entries.push(entry);
     }
-    await db.batch(statements as BatchTuple);
+    await runBatch(db, statements as BatchTuple);
   }
 
   const afterCreate = missing.length === 0 ? existing : await loadMarketingPreferences(db, unique);
@@ -354,7 +355,7 @@ export async function ensureMarketingPreferences(
       );
       entries.push(entry);
     }
-    await db.batch(statements as BatchTuple);
+    await runBatch(db, statements as BatchTuple);
   }
 
   if (entries.length === 0) return { prefs: existing, entries };
@@ -398,7 +399,7 @@ export async function setMarketingMuted(
     afterState: { marketingMuted: true },
     metadata: { source: input.source },
   };
-  await db.batch([
+  await runBatch(db, [
     db
       .update(notificationPreferences)
       .set({ marketingMutedAt: nowIso, updatedAt: nowIso })

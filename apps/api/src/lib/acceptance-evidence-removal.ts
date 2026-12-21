@@ -33,6 +33,7 @@ import { agreementAcceptances, termsAcceptances } from '../db/schema';
 import { AGREEMENT_ACCEPTANCE_ENTITY_TYPE } from './agreement-acceptances';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { TERMS_ACCEPTANCE_ENTITY_TYPE } from './reader-legal-acceptance';
+import { runBatch } from '../db/batch';
 
 /** How long the IP address and browser are kept after `accepted_at`. */
 export const ACCEPTANCE_EVIDENCE_DAYS = 90;
@@ -99,7 +100,7 @@ async function sweep(
         acceptance_ids: ids,
       },
     };
-    await db.batch([table.clear(ids), auditInsert(db, auditEntry)] as BatchTuple);
+    await runBatch(db, [table.clear(ids), auditInsert(db, auditEntry)] as BatchTuple);
     out.auditEntries.push(auditEntry);
     out.removed += ids.length;
 

@@ -65,6 +65,7 @@ import {
 } from './drizzle-helpers';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
 import { stackListedOn } from './my-stack';
+import { runBatch } from '../db/batch';
 
 /** The saved product, under its own name so it never shadows an outer `products`. */
 const stackProduct = alias(products, 'stack_product');
@@ -157,7 +158,7 @@ export async function readStackScopeGroups(
   profileId: string,
   groupIds: readonly string[],
 ): Promise<{ readonly found: number; readonly withListed: readonly string[] }> {
-  const [own, listed] = await db.batch([
+  const [own, listed] = await runBatch(db, [
     db
       .select({ id: stackGroups.id })
       .from(stackGroups)
@@ -281,7 +282,7 @@ export async function readStackProductsByMatches(
   // `all` needs a match in each group, which the join alone does not say.
   const allMode = scope.match === 'all' && (scope.groupIds?.length ?? 0) >= 2;
 
-  const [pageRows, countRows] = await db.batch([
+  const [pageRows, countRows] = await runBatch(db, [
     db
       .with(edges, counts)
       .select({ id: products.id })
@@ -356,7 +357,7 @@ export async function readStackMatches(
   pageIds: readonly string[],
 ): Promise<StackMatchesResponse> {
   const stack = () => listedStackProductIds(db, profileId);
-  const [stackRows, integrationRows, pairRows] = await db.batch([
+  const [stackRows, integrationRows, pairRows] = await runBatch(db, [
     stack(),
     db.query.integrations.findMany({
       ...matchIntegrationConfig,

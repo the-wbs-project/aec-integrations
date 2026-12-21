@@ -180,6 +180,7 @@ import {
   SEARCH_INGEST_WWW_ORIGIN,
   SEARCH_INGEST_WWW_PAGE_REGEX,
 } from './search-ingest';
+import { runBatch } from '../db/batch';
 
 /**
  * The first day the backfill asks for: the site's first public day.
@@ -489,7 +490,7 @@ async function queryPaged(
 /** Commit statements in batches, in order. The caller puts the ledger row last. */
 async function commitInOrder(db: Db, stmts: BatchStmt[]): Promise<void> {
   for (let i = 0; i < stmts.length; i += STATEMENTS_PER_BATCH) {
-    await db.batch(stmts.slice(i, i + STATEMENTS_PER_BATCH) as BatchTuple);
+    await runBatch(db, stmts.slice(i, i + STATEMENTS_PER_BATCH) as BatchTuple);
   }
 }
 

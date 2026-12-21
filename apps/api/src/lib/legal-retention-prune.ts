@@ -258,6 +258,7 @@ import {
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { TERMS_ACCEPTANCE_ENTITY_TYPE, TERMS_ACCEPTED_ACTION } from './reader-legal-acceptance';
 import { cutoffFor, MAX_CHUNKS_PER_TABLE, PRUNE_CHUNK_ROWS } from './retention-prune';
+import { runBatch } from '../db/batch';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -2254,7 +2255,7 @@ export async function runLegalRetentionPrune(
   };
   statements.push(auditInsert(db, auditEntry));
 
-  await db.batch(statements as BatchTuple);
+  await runBatch(db, statements as BatchTuple);
 
   return { status: 'pruned', tables, rowsDeleted, vendorHolds, auditEntry };
 }

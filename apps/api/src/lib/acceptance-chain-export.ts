@@ -55,6 +55,7 @@ import {
 import type { BatchStmt, BatchTuple } from './audit';
 import { sha256HexBytes } from './hash';
 import { requestTimestamp, type TimeStampVerifier } from './rfc3161';
+import { runBatch } from '../db/batch';
 
 /** The run heartbeat, `outcome:ok|failed|skipped`, on every run. */
 export const ACCEPTANCE_CHAIN_RUN_METRIC = 'aeci.acceptance_chain.run';
@@ -351,7 +352,7 @@ export async function runAcceptanceChainExport(
 
   const { sha256, adopted } = await writeOrAdopt(bucket, file);
   const recorded = adopted ?? file;
-  await db.batch(ledgerStatements(db, recorded, chainKey(seq), sha256, nowIso));
+  await runBatch(db, ledgerStatements(db, recorded, chainKey(seq), sha256, nowIso));
 
   const failure = await timestampOne(db, bucket, seq, sha256, opts);
   const { backfilled, failures } = await backfill(db, bucket, seq, opts);

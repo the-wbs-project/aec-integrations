@@ -45,6 +45,7 @@ import {
   type PairKey,
   type PairRightTarget,
 } from './sync-service-pair-rights';
+import { runBatch } from '../db/batch';
 
 /** The veto's wire row after a write, and whether its pair key is public now. */
 export async function vetoWriteBody(db: Db, vetoId: string): Promise<VetoWriteResponse> {
@@ -178,7 +179,7 @@ export async function commitVetoChange(
     ...vetoCountRecomputes(db, key),
   ];
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     const race = isVetoRaceError(error);
     if (race === 'duplicate') {

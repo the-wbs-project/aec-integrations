@@ -45,6 +45,7 @@ import type { Db } from '../db/client';
 import { recrawlQueueCauses, recrawlSubmissionCauses, recrawlSubmissions } from '../db/schema';
 
 import type { BatchTuple } from './audit';
+import { runBatch } from '../db/batch';
 
 /**
  * Ids bound per statement. Each statement also binds the vendor id, so 90 ids
@@ -233,7 +234,7 @@ export async function loadVendorHistoryFollowUp(
       ),
   ]);
   // Every statement is a SELECT, so each result is its row array.
-  const results = (await db.batch(statements as unknown as BatchTuple)) as unknown[];
+  const results = (await runBatch(db, statements as unknown as BatchTuple)) as unknown[];
   const submissions: FollowUpSubmissionRow[] = [];
   const queued: FollowUpQueuedRow[] = [];
   results.forEach((rows, i) => {

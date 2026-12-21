@@ -41,6 +41,7 @@ import { ONE_ROW } from './integration-claims';
 import type { PortalNotificationId } from './notifications/registry';
 import { chunked } from './promote-claims';
 import { THREAD_CLOSED_NOTIFICATION_KIND, THREAD_ENTITY_TYPE } from './thread-notification';
+import { runBatch } from '../db/batch';
 
 export { THREAD_ENTITY_TYPE };
 
@@ -884,7 +885,7 @@ export async function runThreadRetentionSweep(
       auditInsert(db, entry),
     ];
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       if (!isMalformedJson(error)) throw error;
       result.raced = true;

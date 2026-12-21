@@ -131,6 +131,7 @@ import {
 import type { AttestationNotificationId } from './notifications/registry';
 import { logBatchToPosthog, logToPosthog } from '../posthog';
 import type { Env } from '../env';
+import { runBatch } from '../db/batch';
 
 const DAY_MS = 86_400_000;
 
@@ -805,7 +806,7 @@ async function flushLedger(
 ): Promise<void> {
   if (statements.length === 0) return;
   try {
-    await db.batch([...statements] as BatchTuple);
+    await runBatch(db, [...statements] as BatchTuple);
   } catch (error) {
     logToPosthog(c.executionCtx, c.env, c.req.raw, {
       level: 'error',

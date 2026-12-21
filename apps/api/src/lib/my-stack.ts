@@ -42,6 +42,7 @@ import { claimedProductExtra } from './claimed-vendors';
 import { toProductLink } from './drizzle-helpers';
 import { visibleProductOn } from './listing-visibility';
 import { ONE_ROW } from './integration-claims';
+import { runBatch } from '../db/batch';
 
 // ─── The release switch ────────────────────────────────────────────────────────
 
@@ -124,7 +125,7 @@ function stackVendorNameSql() {
  * ended and a removed logo all read `logo_url: null`, and the page draws its initial tile.
  */
 export async function readMyStack(db: Db, profileId: string): Promise<MyStackResponse> {
-  const [itemRows, groupRows, profileRows] = await db.batch([
+  const [itemRows, groupRows, profileRows] = await runBatch(db, [
     db
       .select({
         id: stackItems.id,

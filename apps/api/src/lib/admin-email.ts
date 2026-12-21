@@ -47,6 +47,7 @@ import { notificationDeliveryEvents, notificationSends, vendorRequests } from '.
 import { recipientHash } from './hash';
 import { AUTH_TIER } from './notifications/delivery-events';
 import { NOTIFICATIONS, type NotificationEntry } from './notifications/registry';
+import { runBatch } from '../db/batch';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -159,12 +160,12 @@ export async function readEmailSummary(
   let events: GroupRow[];
   let signIn: GroupRow[] | null = null;
   if (opts.production) {
-    const [a, b, c] = await db.batch([ledgerStmt, eventsStmt, signInStmt]);
+    const [a, b, c] = await runBatch(db, [ledgerStmt, eventsStmt, signInStmt]);
     ledger = a as GroupRow[];
     events = b as GroupRow[];
     signIn = c as GroupRow[];
   } else {
-    const [a, b] = await db.batch([ledgerStmt, eventsStmt]);
+    const [a, b] = await runBatch(db, [ledgerStmt, eventsStmt]);
     ledger = a as GroupRow[];
     events = b as GroupRow[];
   }
@@ -304,7 +305,7 @@ export async function listEmailSends(
   const s = notificationSends;
   const where = listWhere(query, hash);
 
-  const [page, totals] = await db.batch([
+  const [page, totals] = await runBatch(db, [
     db
       .select({
         id: s.id,

@@ -101,6 +101,7 @@ import type { BatchStmt, BatchTuple } from './audit';
 import { VERSION_ORDER } from './drizzle-helpers';
 import type { DbFactory } from './handler-utils';
 import { projectRow } from './review-mirror-fields';
+import { runBatch } from '../db/batch';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -425,7 +426,7 @@ export async function resolveMirrorVendorIds(db: Db, targets: MirrorTargets): Pr
     );
   }
   if (reads.length === 0) return [];
-  const results = (await db.batch(reads as BatchTuple)) as { vendorId: string }[][];
+  const results = (await runBatch(db, reads as BatchTuple)) as { vendorId: string }[][];
   return [...new Set(results.flat().map((row) => row.vendorId))];
 }
 
@@ -713,45 +714,51 @@ async function readProductContent(
 ): Promise<Map<string, OwnershipProductContent>> {
   const out = new Map<string, OwnershipProductContent>();
   for (const ids of chunk(productIds)) {
-    const [rows, categories, audiences, phases, trades, dataObjects, versions] = await db.batch([
-      db.select().from(products).where(inArray(products.id, ids)),
-      db
-        .select({ productId: productCategories.productId, slug: taxonomyCategories.slug })
-        .from(productCategories)
-        .innerJoin(taxonomyCategories, eq(taxonomyCategories.id, productCategories.categoryId))
-        .where(inArray(productCategories.productId, ids)),
-      db
-        .select({ productId: productAudiences.productId, slug: taxonomyAudiences.slug })
-        .from(productAudiences)
-        .innerJoin(taxonomyAudiences, eq(taxonomyAudiences.id, productAudiences.audienceId))
-        .where(inArray(productAudiences.productId, ids)),
-      db
-        .select({ productId: productPhases.productId, slug: taxonomyPhases.slug })
-        .from(productPhases)
-        .innerJoin(taxonomyPhases, eq(taxonomyPhases.id, productPhases.phaseId))
-        .where(inArray(productPhases.productId, ids)),
-      db
-        .select({ productId: productTrades.productId, slug: taxonomyTrades.slug })
-        .from(productTrades)
-        .innerJoin(taxonomyTrades, eq(taxonomyTrades.id, productTrades.tradeId))
-        .where(inArray(productTrades.productId, ids)),
-      // AECI-2343: the data list, `STAGE_1_5_SPEC.md` §14.4.
-      db
-        .select({ productId: productDataObjects.productId, slug: taxonomyDataObjects.slug })
-        .from(productDataObjects)
-        .innerJoin(taxonomyDataObjects, eq(taxonomyDataObjects.id, productDataObjects.dataObjectId))
-        .where(inArray(productDataObjects.productId, ids)),
-      db
-        .select({
-          productId: productVersions.productId,
-          label: productVersions.label,
-          releasedAt: productVersions.releasedAt,
-          sunsetAt: productVersions.sunsetAt,
-        })
-        .from(productVersions)
-        .where(inArray(productVersions.productId, ids))
-        .orderBy(asc(productVersions.productId), ...VERSION_ORDER),
-    ]);
+    const [rows, categories, audiences, phases, trades, dataObjects, versions] = await runBatch(
+      db,
+      [
+        db.select().from(products).where(inArray(products.id, ids)),
+        db
+          .select({ productId: productCategories.productId, slug: taxonomyCategories.slug })
+          .from(productCategories)
+          .innerJoin(taxonomyCategories, eq(taxonomyCategories.id, productCategories.categoryId))
+          .where(inArray(productCategories.productId, ids)),
+        db
+          .select({ productId: productAudiences.productId, slug: taxonomyAudiences.slug })
+          .from(productAudiences)
+          .innerJoin(taxonomyAudiences, eq(taxonomyAudiences.id, productAudiences.audienceId))
+          .where(inArray(productAudiences.productId, ids)),
+        db
+          .select({ productId: productPhases.productId, slug: taxonomyPhases.slug })
+          .from(productPhases)
+          .innerJoin(taxonomyPhases, eq(taxonomyPhases.id, productPhases.phaseId))
+          .where(inArray(productPhases.productId, ids)),
+        db
+          .select({ productId: productTrades.productId, slug: taxonomyTrades.slug })
+          .from(productTrades)
+          .innerJoin(taxonomyTrades, eq(taxonomyTrades.id, productTrades.tradeId))
+          .where(inArray(productTrades.productId, ids)),
+        // AECI-2343: the data list, `STAGE_1_5_SPEC.md` §14.4.
+        db
+          .select({ productId: productDataObjects.productId, slug: taxonomyDataObjects.slug })
+          .from(productDataObjects)
+          .innerJoin(
+            taxonomyDataObjects,
+            eq(taxonomyDataObjects.id, productDataObjects.dataObjectId),
+          )
+          .where(inArray(productDataObjects.productId, ids)),
+        db
+          .select({
+            productId: productVersions.productId,
+            label: productVersions.label,
+            releasedAt: productVersions.releasedAt,
+            sunsetAt: productVersions.sunsetAt,
+          })
+          .from(productVersions)
+          .where(inArray(productVersions.productId, ids))
+          .orderBy(asc(productVersions.productId), ...VERSION_ORDER),
+      ],
+    );
     const cats = slugsByProduct(categories);
     const auds = slugsByProduct(audiences);
     const phs = slugsByProduct(phases);
@@ -811,7 +818,7 @@ async function readFromProposalRefs(
   );
   const out = new Map<string, string>();
   if (reads.length === 0) return out;
-  const results = (await db.batch(reads as BatchTuple)) as {
+  const results = (await runBatch(db, reads as BatchTuple)) as {
     productId: string | null;
     ref: string;
   }[][];
@@ -1037,7 +1044,7 @@ async function readEdgeContent(db: Db, edges: readonly Edge[]): Promise<Map<stri
 
   const integrationIds = edges.filter((e) => e.table === 'integrations').map((e) => e.id);
   for (const ids of chunk(integrationIds)) {
-    const [rows, links, attested] = await db.batch([
+    const [rows, links, attested] = await runBatch(db, [
       db.select().from(integrations).where(inArray(integrations.id, ids)),
       db
         .select({
@@ -1087,7 +1094,7 @@ async function readEdgeContent(db: Db, edges: readonly Edge[]): Promise<Map<stri
 
   const pairIds = edges.filter((e) => e.table === 'connector_evidenced_pairs').map((e) => e.id);
   for (const ids of chunk(pairIds)) {
-    const [rows, attested] = await db.batch([
+    const [rows, attested] = await runBatch(db, [
       db.select().from(connectorEvidencedPairs).where(inArray(connectorEvidencedPairs.id, ids)),
       attestationRowsQuery(db, claims.connectorEvidencedPairId, ids),
     ]);

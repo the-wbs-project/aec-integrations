@@ -64,6 +64,7 @@ import type { Db } from '../db/client';
 import { agreementAcceptances, billingAccounts, legalVersions, licenses } from '../db/schema';
 import { acceptancesOfVendor } from './agreement-acceptances';
 import { summaryOf } from './legal-versions';
+import { runBatch } from '../db/batch';
 
 /** The `legal_versions` columns this module reads. */
 export interface PublishedVersionLite {
@@ -300,7 +301,7 @@ export async function loadLegalAcceptanceInputs(
   db: Db,
   vendorId: string,
 ): Promise<LegalAcceptanceInputs> {
-  const [published, accepted, monthly] = await db.batch([
+  const [published, accepted, monthly] = await runBatch(db, [
     publishedVersionsSelect(db),
     db
       .select({ document: agreementAcceptances.document, version: agreementAcceptances.version })

@@ -55,6 +55,7 @@ import {
   productAttributedViews,
 } from './product-attributed-views';
 import { TRAFFIC_CLASSIFIER_VERSION, type TrafficClass } from './traffic-classifier';
+import { runBatch } from '../db/batch';
 
 /** Days the nightly run rebuilds, ending yesterday. The 30-day operator lookback,
  *  plus the day itself, plus one for a row that lands late. */
@@ -145,7 +146,7 @@ export async function buildProductDailyDay(
       .groupBy(attributed, sql`${src.human}`, sql`${src.ownerVisit}`, sql`${src.trafficClass}`),
   );
   const builtAt = now.toISOString();
-  await db.batch([
+  await runBatch(db, [
     db.delete(pageViewProductDaily).where(eq(pageViewProductDaily.day, day)),
     insert,
     db

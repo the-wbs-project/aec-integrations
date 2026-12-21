@@ -113,6 +113,7 @@ import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-re
 import type { Db } from '../db/client';
 import { billingAccounts, licenses, productVendors, products, vendors } from '../db/schema';
 import { logBatchToPosthog, logToPosthog, type PosthogLogEvent } from '../posthog';
+import { runBatch } from '../db/batch';
 
 /** `metadata.source` on every audit row, and the log source. */
 export const LAPSE_AUDIT_SOURCE = 'license-lapse-cron';
@@ -440,7 +441,7 @@ export async function runLicenseLapse(
         });
         try {
           const stmts: BatchStmt[] = [...withRaceSentinels(db, batch), mirrorGuard];
-          await db.batch(stmts as BatchTuple);
+          await runBatch(db, stmts as BatchTuple);
           break;
         } catch (error) {
           // The license and live-license sentinels raise the same malformed-JSON

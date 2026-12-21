@@ -46,6 +46,7 @@ import {
 } from './gsc-recrawl-queue';
 import type { ForwardContext } from './moderation-forward';
 import { copyCausesToSubmissions, sweepOrphanCauses } from './recrawl-causes';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.action` for a cleared row. Dot-separated `entity.action` per the §26.1
  *  convention. Labelled in `apps/web/src/app/admin/audit/audit-action-labels.ts`. */
@@ -262,7 +263,7 @@ export async function clearReindexRow(
   const row = await readGscRecrawlRow(db, id);
   if (!row) return { status: 'already_cleared' };
   const { stmts, auditEntry } = buildClearReindexBatch(db, row, input, actor);
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
   return { status: 'cleared', row, auditEntry };
 }
 
@@ -319,7 +320,7 @@ export async function recordReindexQuotaStop(
       ...(note ? { note } : {}),
     },
   };
-  await db.batch([auditInsert(db, auditEntry)] as BatchTuple);
+  await runBatch(db, [auditInsert(db, auditEntry)] as BatchTuple);
   return auditEntry;
 }
 
@@ -547,7 +548,7 @@ export async function readReindexSubmissions(
 ): Promise<ListReindexSubmissionsResponse> {
   const where = adminReindexSubmissionsWhere(query, db);
 
-  const [rows, totals] = await db.batch([
+  const [rows, totals] = await runBatch(db, [
     db
       .select({
         id: recrawlSubmissions.id,

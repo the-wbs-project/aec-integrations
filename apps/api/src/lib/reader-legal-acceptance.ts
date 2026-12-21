@@ -75,6 +75,7 @@ import { acceptanceRequestEvidence } from './agreement-acceptances';
 import { auditInsert, type BatchTuple } from './audit';
 import { sha256Hex } from './hash';
 import { summaryOf } from './legal-versions';
+import { runBatch } from '../db/batch';
 
 const DOC = 'terms';
 
@@ -190,7 +191,7 @@ export function termsBoxPendingVersion(
 
 /** What one account's Terms decision reads, in one `db.batch`. */
 async function loadReaderTermsState(db: Db, profileId: string) {
-  const [published, accepted, profile] = await db.batch([
+  const [published, accepted, profile] = await runBatch(db, [
     db
       .select({
         id: legalVersions.id,
@@ -271,7 +272,7 @@ async function insertAcceptance(db: Db, input: AcceptanceRowInput): Promise<Audi
     },
     metadata: { source: input.source },
   };
-  await db.batch([
+  await runBatch(db, [
     db.insert(termsAcceptances).values({
       id,
       document: DOC,

@@ -84,6 +84,7 @@ import {
 import { liveInvitesFor, revokeInviteStatements } from './vendor-seat-invites';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
 import type { RefundablePayment, RefundAllocation } from './vendor-termination-refund';
+import { runBatch } from '../db/batch';
 
 export type TerminationContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -667,7 +668,7 @@ export async function settleTerminationRefunds(
       },
     };
     try {
-      await db.batch([
+      await runBatch(db, [
         db
           .update(vendorTerminationRefunds)
           .set({ status, stripeRefundId: refundId, updatedAt: new Date().toISOString() })

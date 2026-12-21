@@ -101,6 +101,7 @@ import { loadDataObjectResolver, type DataObjectResolver } from './data-object-v
 import { liveAttestationsWhere } from './drizzle-helpers';
 import { ONE_ROW } from './integration-claims';
 import { chunked } from './promote-claims';
+import { runBatch } from '../db/batch';
 
 /**
  * The one `attestations.source` promote may write, on either arm. Vendor slots belong to
@@ -296,7 +297,7 @@ export async function anyReplacedRowRemains(
     ),
   ];
   if (!reads.length) return false;
-  const rows = (await db.batch(reads as BatchTuple)) as unknown[][];
+  const rows = (await runBatch(db, reads as BatchTuple)) as unknown[][];
   return rows.some((r) => r.length > 0);
 }
 
@@ -492,7 +493,7 @@ async function preread(db: Db, page: PromoteConnectorPagePayload) {
       .where(eq(connectorCatalogSurfaces.catalogId, page.catalog.id)),
   ];
 
-  const rows = (await db.batch(reads as BatchTuple)) as Record<string, unknown>[][];
+  const rows = (await runBatch(db, reads as BatchTuple)) as Record<string, unknown>[][];
 
   let at = 0;
   const take = (count: number) => rows.slice(at, (at += count)).flat();

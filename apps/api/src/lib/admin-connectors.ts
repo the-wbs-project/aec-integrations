@@ -61,6 +61,7 @@ import {
 
 import { liveEvidencedPairWhere } from './live-integration';
 import { likeContains } from './sql-like';
+import { runBatch } from '../db/batch';
 
 /** An empty tally, so a catalogue with no rows reports zeros rather than gaps. */
 export function emptyCounts(): AdminConnectorCounts {
@@ -206,7 +207,7 @@ export async function collectCounts(
   const ids = [...catalogIds];
 
   const [surfaceRows, stubRows, undecidedRows, mappingRows, pairRows, evidencedRows] =
-    await db.batch([
+    await runBatch(db, [
       db
         .select({
           catalogId: connectorCatalogSurfaces.catalogId,

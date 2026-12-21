@@ -60,6 +60,7 @@ import type { DbFactory } from './handler-utils';
 import { visitorSessionForUser, type VisitorSession } from './operator-session';
 import { resolveOwnerVisit } from './owner-visit';
 import { writeRawEnvelope, type IpHashState } from './page-view-raw';
+import { runBatch } from '../db/batch';
 
 // ─── Constants the request path and the consumer share ───────────────────────
 
@@ -707,7 +708,7 @@ async function ingestViews(
       );
     }
     const results = (
-      stmts.length > 0 ? await db.batch(stmts as unknown as Parameters<Db['batch']>[0]) : []
+      stmts.length > 0 ? await runBatch(db, stmts as unknown as Parameters<Db['batch']>[0]) : []
     ) as Array<Array<{ id: number }>>;
     committed = { plan, results, resolved };
   } catch (error) {

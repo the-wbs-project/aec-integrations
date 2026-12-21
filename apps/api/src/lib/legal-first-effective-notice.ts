@@ -73,6 +73,7 @@ import {
 } from './legal-notice';
 import { forwardAuditBatch } from './moderation-forward';
 import { fetchAuthUserEmailsResult } from './supabase-admin';
+import { runBatch } from '../db/batch';
 
 const DAY_MS = 86_400_000;
 
@@ -355,7 +356,7 @@ async function markFirstEffectiveEnqueued(
       }),
     ),
   ];
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
   const landed = await landedAuditEntries(db, entries);
   forwardAuditBatch(
     { executionCtx: target.ctx as ExecutionContext, env: target.env, req: { raw: target.request } },

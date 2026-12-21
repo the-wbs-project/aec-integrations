@@ -57,6 +57,7 @@ import { hideMasksSql } from './field-hides';
 import { isVendorHeld } from './integration-claims';
 import { visibleProductWhere, visibleVendorWhere } from './listing-visibility';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
+import { runBatch } from '../db/batch';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -568,7 +569,7 @@ export async function processLinkCheckMessage(opts: {
       .values(row)
       .onConflictDoUpdate({ target: outboundLinkChecks.url, set: update });
   });
-  await db.batch(writes as [(typeof writes)[number], ...(typeof writes)[number][]]);
+  await runBatch(db, writes as [(typeof writes)[number], ...(typeof writes)[number][]]);
   return counts;
 }
 

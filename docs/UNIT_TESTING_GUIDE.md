@@ -151,7 +151,7 @@ Use Miniflare for integration tests. For pure handler logic, extract and test as
 - Pure transformations of query results: unit test with a mocked Drizzle client (`getDb` double)
 - The query itself: integration test against a local D1 (covered in `TESTING_STRATEGY.md` integration testing — not unit tests)
 
-Don't mock the Drizzle client deeply. Mock the specific call you're hitting (`db.query.*`, `db.select`, `db.batch`) and assert on the call's input.
+Don't mock the Drizzle client deeply. Mock the specific call you're hitting (`db.query.*`, `db.select`, `db.batch`) and assert on the call's input. Production code calls `runBatch(db, …)` from `db/batch.ts`, which calls `db.batch`, so a spy on `db.batch` still sees every batch (AECI-2602).
 
 **Race windows: use `racingFactory`, never patch the shared client.** A race test lands a concurrent write between a handler's read and its `db.batch`. Build that factory with `racingFactory(t.factory, before)` or `wrappedFactory(t.factory, wrap)` from `apps/api/src/test/racing-factory.ts`. `before(attempt)` runs ahead of each batch; `attempt` counts batches across every request the factory serves, so a one-shot race is `attempt === 1`. Do not write `ctx.db.batch = …` inside a factory. The harness's `t.factory` returns the same `db` on every call, so that assignment patches the shared test client. The wrapper then outlives the request, a second request stacks a second wrapper, and a later plain request runs the race again (AECI-1111). The helpers put the wrapper on a fresh prototype-linked `db` per call. `racing-factory.spec.ts` pins that property. A one-test `vi.spyOn(t.db, 'batch').mockImplementationOnce(…)` is still fine: it fires once and then falls through to the real batch.
 
@@ -169,7 +169,7 @@ Each transition is a test:
 
 ### Audit logging
 
-Any change that writes domain state builds its audit row with `auditInsert()` (and `workflowTransitionInsert()` for a workflow step) from `apps/api/src/lib/audit.ts`. Both return a statement that goes into the same `db.batch([...])` as the mutation. The test must assert:
+Any change that writes domain state builds its audit row with `auditInsert()` (and `workflowTransitionInsert()` for a workflow step) from `apps/api/src/lib/audit.ts`. Both return a statement that goes into the same `runBatch(db, [...])` call as the mutation. The test must assert:
 
 - The batch carries both statements. Drive the route against the real D1 harness, then read `audit_log` (and `workflow_transitions`) back alongside the mutated row. `routes/reviews.spec.ts` is the pattern.
 - `action`, `entity_type`, `entity_id`, and `actor_id` are correct

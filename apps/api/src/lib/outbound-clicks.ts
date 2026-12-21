@@ -63,6 +63,7 @@ import type { Db } from '../db/client';
 import { outboundClickDaily, outboundClickPulls, products, vendors } from '../db/schema';
 import { shiftDay } from './admin-analytics';
 import type { BatchStmt, BatchTuple } from './audit';
+import { runBatch } from '../db/batch';
 
 /** Statements per `db.batch`, as in `search-console-pages.ts`. */
 const STATEMENTS_PER_BATCH = 50;
@@ -201,7 +202,7 @@ export async function writeOutboundClickDay(
     }),
   );
   for (let i = 0; i < stmts.length; i += STATEMENTS_PER_BATCH) {
-    await db.batch(stmts.slice(i, i + STATEMENTS_PER_BATCH) as BatchTuple);
+    await runBatch(db, stmts.slice(i, i + STATEMENTS_PER_BATCH) as BatchTuple);
   }
   return {
     day,

@@ -47,6 +47,7 @@ import { isReleaseRaceError } from './license-release-requests';
 import { forwardAuditBatch } from './moderation-forward';
 import type { BatchTuple } from './audit';
 import { loadVendorOwnerRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
+import { runBatch } from '../db/batch';
 
 const DAY_MS = 86_400_000;
 
@@ -133,7 +134,7 @@ export async function runLicenseGrantSweep(
       auditSource: LICENSE_GRANT_SWEEP_SOURCE,
     });
     try {
-      await db.batch(batch.stmts as BatchTuple);
+      await runBatch(db, batch.stmts as BatchTuple);
       audits.push(batch.auditEntry);
       result.expired++;
     } catch (error) {

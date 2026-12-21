@@ -51,6 +51,7 @@ import { isPublishable } from './admin-connectors';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { ONE_ROW } from './integration-claims';
 import type { VendorPlanSnapshot } from '@aeci/shared/entitlements';
+import { runBatch } from '../db/batch';
 
 // ─── The row as the edit sees it ─────────────────────────────────────────────
 
@@ -385,7 +386,7 @@ export async function applyMappingEdit(
     auditInsert(db, auditEntry),
   ];
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     if (isSentinelAbort(error)) assertVendorManaged({ managedBy: 'review' });
     if (isUniqueViolation(error)) {

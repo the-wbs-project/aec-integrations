@@ -61,6 +61,7 @@ import {
   type ReasonCode,
   type TrafficClass,
 } from './traffic-classifier';
+import { runBatch } from '../db/batch';
 
 /** The heartbeat, emitted on every run including failures (`scheduled.ts`). */
 export const TRAFFIC_CLASSIFY_RUN_METRIC = 'aeci.traffic_classify.run';
@@ -305,7 +306,7 @@ export async function classifyDay(
         chunk.map((r) => r.i),
       ),
     );
-    await db.batch(statements as BatchTuple);
+    await runBatch(db, statements as BatchTuple);
     first = false;
   }
   const after = await storedCount(db, day);

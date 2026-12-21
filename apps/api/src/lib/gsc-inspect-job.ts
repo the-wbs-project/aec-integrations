@@ -67,6 +67,7 @@ import {
   type IndexStatus,
   type InspectResult,
 } from './gsc-inspection';
+import { runBatch } from '../db/batch';
 
 /** Inspections per run. Google allows 2,000 a day per property; the rest is
  *  headroom for an operator inspecting by hand in the Search Console UI, whose
@@ -298,7 +299,7 @@ export async function runGscInspectChunk(
     };
     stmts.push(auditInsert(db, auditEntry));
   }
-  if (stmts.length > 0) await db.batch(stmts as BatchTuple);
+  if (stmts.length > 0) await runBatch(db, stmts as BatchTuple);
 
   const left = remaining - rows.length;
   const next = halt === null && rows.length === limit && left > 0 ? left : null;

@@ -31,6 +31,7 @@ import { claimOffers, emailOptOuts, vendors } from '../db/schema';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { ONE_ROW } from './integration-claims';
 import { confirmationTokenHash, newConfirmationToken } from './request-confirmations';
+import { runBatch } from '../db/batch';
 
 export const CLAIM_OFFER_ENTITY_TYPE = 'claim_offer';
 export const CLAIM_OFFER_CREATED_ACTION = 'claim_offer.created';
@@ -473,6 +474,6 @@ export async function runClaimOfferPrune(
       ),
     auditInsert(db, auditEntry),
   ];
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
   return { deleted: batch.length, capped, auditEntry };
 }

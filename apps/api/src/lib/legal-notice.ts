@@ -160,6 +160,7 @@ import {
 import type { LegalFirstEffectiveMessage } from './legal-first-effective-notice';
 import { fetchAuthUserEmailsResult, type AuthEmailLookup } from './supabase-admin';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
+import { runBatch } from '../db/batch';
 
 /** Every legal-notice queue name starts with this. */
 export const LEGAL_NOTICE_QUEUE_PREFIX = 'aeci-legal-notice-';
@@ -461,7 +462,7 @@ export async function writeDeliveryRows(
       ),
     );
   }
-  await db.batch(stmts as unknown as BatchTuple);
+  await runBatch(db, stmts as unknown as BatchTuple);
 }
 
 /** One multi-row upsert of the delivery record. Exported so a spec can measure its
@@ -542,7 +543,7 @@ export async function writeReaderDeliveryRows(
       ),
     );
   }
-  await db.batch(stmts as unknown as BatchTuple);
+  await runBatch(db, stmts as unknown as BatchTuple);
 }
 
 /** One multi-row upsert of the per-account record. Exported so a spec can measure it. */
@@ -1145,7 +1146,7 @@ export async function markNoticeExpired(
       at: now.toISOString(),
     },
   };
-  await db.batch([
+  await runBatch(db, [
     db
       .update(legalVersions)
       .set({ noticeEnqueuedAt: null })

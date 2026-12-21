@@ -36,6 +36,7 @@ import {
   taxonomyTrades,
 } from '../db/schema';
 import type { BatchStmt } from './audit';
+import { runBatch } from '../db/batch';
 
 const TERM_TABLES = {
   category: taxonomyCategories,
@@ -70,7 +71,7 @@ export function taxonomyCountRecomputeStmts(db: Db): BatchStmt[] {
  *  hand repair after `taxonomy_count_drift`). Idempotent. */
 export async function recomputeTaxonomyCounts(db: Db): Promise<void> {
   const [first, ...rest] = taxonomyCountRecomputeStmts(db);
-  await db.batch([first!, ...rest]);
+  await runBatch(db, [first!, ...rest]);
 }
 
 export interface TaxonomyCountDrift {

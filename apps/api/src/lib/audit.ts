@@ -2,7 +2,8 @@
  * D1 batch builders for the audit-log + workflow-transition writes (ADR 0016 /
  * AECI-249, the §26.1 "no state change without an audit row" invariant).
  *
- * D1 has no interactive transactions — only atomic `db.batch([...])`. So instead
+ * D1 has no interactive transactions — only atomic `db.batch([...])`, which every
+ * caller reaches through `runBatch` in `db/batch.ts`. So instead
  * of awaiting a write inside a `$transaction` (the retired Prisma path), each
  * helper RETURNS a Drizzle insert *statement* the caller pushes into its batch
  * array. The state-change write and its audit/transition row then commit or roll
@@ -16,24 +17,22 @@
  *     workflowTransitionInsert(db, { workflowId, fromState: 'pending', toState: 'approved', ... }),
  *     auditInsert(db, { actorId, actorType: 'admin', action: 'review.approved', ... }),
  *   ];
- *   await db.batch(stmts as BatchTuple);
+ *   await runBatch(db, stmts as BatchTuple);
  *   ctx.waitUntil(forwardAuditLog(entry, forward));
  */
 
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
 import { inArray, sql, type SQL } from 'drizzle-orm';
-import type { BatchItem } from 'drizzle-orm/batch';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 
 import type { Db } from '../db/client';
 import { auditLog, workflowTransitions } from '../db/schema';
 
-/** A single statement in a `db.batch([...])`. */
-export type BatchStmt = BatchItem<'sqlite'>;
-
-/** Non-empty tuple shape `db.batch()` expects; cast a `BatchStmt[]` to this. */
-export type BatchTuple = [BatchStmt, ...BatchStmt[]];
+// `BatchStmt` and `BatchTuple` live in `db/batch.ts` with `runBatch` (AECI-2602).
+// Re-exported here because about 150 files import them from this module.
+import type { BatchStmt } from '../db/batch';
+export type { BatchStmt, BatchTuple } from '../db/batch';
 
 /**
  * Build the `audit_log` insert for the caller's batch. `created_at` is filled by

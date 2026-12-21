@@ -34,6 +34,7 @@ import type { Db } from '../db/client';
 import { auditLog, profiles } from '../db/schema';
 import type { Env } from '../env';
 import type { AuthEmailLookup } from './supabase-admin';
+import { runBatch } from '../db/batch';
 
 /** The email seam in its availability-reporting form. */
 export type FetchAuthEmails = (env: Env, ids: readonly string[]) => Promise<AuthEmailLookup>;
@@ -190,7 +191,7 @@ export async function readAdminAuditPage(
 ): Promise<AdminAuditPage | AdminAuditCursorPage> {
   if (paging.kind !== 'cursor') {
     const queries = adminAuditPageQueries(db, where, paging);
-    const [rows, totals] = await db.batch([queries.page, queries.total]);
+    const [rows, totals] = await runBatch(db, [queries.page, queries.total]);
     return {
       ...(await mapRows(db, env, rows, fetchEmails)),
       page: paging.page,
@@ -203,11 +204,11 @@ export async function readAdminAuditPage(
   let fetched: PageRow[];
   let total: number | null = null;
   if (queries.total) {
-    const [rows, totals] = await db.batch([queries.page, queries.total]);
+    const [rows, totals] = await runBatch(db, [queries.page, queries.total]);
     fetched = rows;
     total = totals[0]?.value ?? 0;
   } else {
-    [fetched] = await db.batch([queries.page]);
+    [fetched] = await runBatch(db, [queries.page]);
   }
 
   const backward = paging.before !== undefined;

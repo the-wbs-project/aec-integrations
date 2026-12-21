@@ -43,6 +43,7 @@ import { ApiError } from '../errors';
 import { logToPosthog, submitCount } from '../posthog';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { ONE_ROW } from './integration-claims';
+import { runBatch } from '../db/batch';
 
 /** The slice of a Hono context this module needs. Narrow on purpose, so every
  *  router's context (whatever its `Variables`) satisfies it. */
@@ -115,7 +116,7 @@ export async function ensureProfileRow(
   // The fence and the insert commit together, so no erasure can land between them.
   let inserted: { id: string }[];
   try {
-    const results = await db.batch([
+    const results = await runBatch(db, [
       operatorErasedFence(db, userId),
       db
         .insert(profiles)

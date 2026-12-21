@@ -101,6 +101,7 @@ import {
 import type { MissingProfileHook } from './profile-provisioning';
 import { bannedAccountMessage } from './ban-message';
 import { extractBearer, unauthenticated, verifySupabaseJwt } from './user-auth';
+import { runBatch } from '../db/batch';
 
 /** The verified session a guarded handler receives via `c.get('auth')`. */
 export type AuthenticatedSession = {
@@ -455,44 +456,47 @@ async function findVendorProfile(
           ),
       ] as const)
     : ([] as const);
-  const [profileRows, licenseRows, suspensionRows, termsPublished, termsAccepted] = await db.batch([
-    db
-      .select({
-        role: profiles.role,
-        vendorId: profiles.vendorId,
-        bannedAt: profiles.bannedAt,
-        banReason: profiles.banReason,
-      })
-      .from(profiles)
-      .where(eq(profiles.id, userId))
-      .limit(1),
-    db
-      .select({
-        product_id: licenses.assignedProductId,
-        source: licenses.source,
-        ends_at: licenses.endsAt,
-        ended_at: licenses.endedAt,
-        end_reason: licenses.endReason,
-      })
-      .from(licenses)
-      .innerJoin(billingAccounts, eq(billingAccounts.id, licenses.billingAccountId))
-      .where(
-        and(
-          eq(billingAccounts.vendorId, sessionVendor),
-          or(isNull(licenses.endedAt), isLatestEndedInGroup),
+  const [profileRows, licenseRows, suspensionRows, termsPublished, termsAccepted] = await runBatch(
+    db,
+    [
+      db
+        .select({
+          role: profiles.role,
+          vendorId: profiles.vendorId,
+          bannedAt: profiles.bannedAt,
+          banReason: profiles.banReason,
+        })
+        .from(profiles)
+        .where(eq(profiles.id, userId))
+        .limit(1),
+      db
+        .select({
+          product_id: licenses.assignedProductId,
+          source: licenses.source,
+          ends_at: licenses.endsAt,
+          ended_at: licenses.endedAt,
+          end_reason: licenses.endReason,
+        })
+        .from(licenses)
+        .innerJoin(billingAccounts, eq(billingAccounts.id, licenses.billingAccountId))
+        .where(
+          and(
+            eq(billingAccounts.vendorId, sessionVendor),
+            or(isNull(licenses.endedAt), isLatestEndedInGroup),
+          ),
         ),
-      ),
-    // Statement 3 (AECI-1623): the vendor's open suspension, by its partial unique index.
-    db
-      .select({ slug: vendors.slug, companyName: vendors.companyName })
-      .from(vendorSuspensions)
-      .innerJoin(vendors, eq(vendors.id, vendorSuspensions.vendorId))
-      .where(
-        and(eq(vendorSuspensions.vendorId, sessionVendor), isNull(vendorSuspensions.resolvedAt)),
-      )
-      .limit(1),
-    ...termsStatements,
-  ]);
+      // Statement 3 (AECI-1623): the vendor's open suspension, by its partial unique index.
+      db
+        .select({ slug: vendors.slug, companyName: vendors.companyName })
+        .from(vendorSuspensions)
+        .innerJoin(vendors, eq(vendors.id, vendorSuspensions.vendorId))
+        .where(
+          and(eq(vendorSuspensions.vendorId, sessionVendor), isNull(vendorSuspensions.resolvedAt)),
+        )
+        .limit(1),
+      ...termsStatements,
+    ],
+  );
   const profile = profileRows[0];
   return profile
     ? {
@@ -1053,7 +1057,7 @@ export async function assertGrantableAccount(
       })),
     },
   };
-  await grant.db.batch([auditInsert(grant.db, entry)] as BatchTuple);
+  await runBatch(grant.db, [auditInsert(grant.db, entry)] as BatchTuple);
   forwardAuditBatch(c, [entry], [], 'seat-grant');
   emitLoginCheck(c, grant.path, 'unproven');
 

@@ -106,6 +106,7 @@ import {
 import { uuidv5 } from './uuidv5';
 import { vendorBanDead, vendorNotBanDeadSentinel } from './vendor-handback';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
+import { runBatch } from '../db/batch';
 
 /** The Stripe sync is the system's write: no admin and no vendor acts. */
 const STRIPE_ACTOR = { actorId: null, actorType: 'system' } as const;
@@ -573,7 +574,7 @@ export async function runStripeSubscriptionSync(
       vendorPlan: null,
       vendorLicenses: [],
     });
-    if (prefix && prefix.stmts.length > 0) await db.batch(prefix.stmts as BatchTuple);
+    if (prefix && prefix.stmts.length > 0) await runBatch(db, prefix.stmts as BatchTuple);
     warn(c, opts.source, 'aeci.stripe.sync.unlinked', sub.id);
     if (prefix) forwardAuditBatch(c, prefix.audits, [], opts.source);
     return { ...empty, outcome: 'unlinked', auditEntries: prefix?.audits ?? [] };
@@ -736,7 +737,7 @@ export async function runStripeSubscriptionSync(
     ];
     if (stmts.length === 0) break;
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
       break;
     } catch (error) {
       // The license, live-license and banned-subscription sentinels raise the
@@ -812,7 +813,7 @@ async function banDeadRun(
     vendorPlan: licensePlanSnapshot(vendorLicenses, nowIso),
     vendorLicenses,
   })) ?? { stmts: [], audits: [] };
-  if (prefix.stmts.length > 0) await db.batch(prefix.stmts as BatchTuple);
+  if (prefix.stmts.length > 0) await runBatch(db, prefix.stmts as BatchTuple);
   forwardAuditBatch(c, prefix.audits, [], opts.source);
   warn(c, opts.source, 'aeci.stripe.sync.ban_dead_cancelled', sub.id);
   return { ...empty, outcome: 'ban-dead', auditEntries: prefix.audits };

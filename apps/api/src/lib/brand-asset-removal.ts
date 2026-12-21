@@ -34,6 +34,7 @@ import { vendorAuditStamp } from './audit-vendor';
 import { loadProductsClaimedByAnother } from './claimed-vendors';
 import { ONE_ROW } from './integration-claims';
 import { vendorUploadedLogoPaths } from './vendor-provenance';
+import { runBatch } from '../db/batch';
 
 export const BRAND_ASSET_REMOVAL_RUN_METRIC = 'aeci.brand_assets.removal.run';
 export const BRAND_ASSET_REMOVAL_SOURCE = 'brand-asset-removal';
@@ -386,7 +387,7 @@ export async function runBrandAssetRemoval(
             skipped_product_ids: plan.skippedProductIds,
           },
         };
-        await db.batch([
+        await runBatch(db, [
           raceGuard(db, vendor.id, claimEndedAt),
           ...plan.rows.flatMap((row) => clearRowStatements(db, row, vendor.id, claimEndedAt, now)),
           auditInsert(db, entry),
@@ -452,7 +453,7 @@ export async function runBrandAssetRemoval(
           objects_deleted: item.objects,
         },
       };
-      await db.batch([
+      await runBatch(db, [
         raceGuard(db, item.vendorId, item.claimEndedAt),
         db
           .update(vendors)

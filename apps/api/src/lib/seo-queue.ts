@@ -50,6 +50,7 @@ import type { Db } from '../db/client';
 import { gscRecrawlQueue, pageViews, products, recrawlSubmissions, vendors } from '../db/schema';
 import { note } from './admin-analytics';
 import { listCatalogUrls, type CatalogUrl } from './catalog-urls';
+import { runBatch } from '../db/batch';
 
 // ─── Tunables (§5.24.12, `POST_LAUNCH_MONITORING.md` §3) ─────────────────────
 
@@ -389,7 +390,7 @@ export interface ReindexLane {
 
 /** The re-index lane: a count and an age, never a URL list (Chris, 2026-11-24). */
 export async function readReindexLane(db: Db, now: Date): Promise<ReindexLane> {
-  const [totals, oldest] = await db.batch([
+  const [totals, oldest] = await runBatch(db, [
     db.select({ value: count() }).from(gscRecrawlQueue),
     db
       .select({ tier12: count(), queuedAt: min(gscRecrawlQueue.queuedAt) })
@@ -493,7 +494,7 @@ export async function readCohortFetches(
   nowIso: string,
 ): Promise<Set<string>> {
   const offset = `+${SEO_CRAWL_COHORT_DAYS} days`;
-  const [productHits, vendorHits] = await db.batch([
+  const [productHits, vendorHits] = await runBatch(db, [
     db
       .select({ id: pageViews.productId, bot: pageViews.botName })
       .from(pageViews)

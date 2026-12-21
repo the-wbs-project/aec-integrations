@@ -33,6 +33,7 @@ import { sendClaimConfirmEmail, type ClaimConfirmSubject, type EmailContext } fr
 import { sha256Hex } from './hash';
 import { loadLegalInForce } from './legal-in-force';
 import { forwardAuditBatch, type ForwardContext } from './moderation-forward';
+import { runBatch } from '../db/batch';
 
 /** How long the emailed link works. Ruled 2026-10-21 (Chris). The shared constant. */
 export { REQUEST_CONFIRMATION_DAYS };
@@ -221,7 +222,7 @@ export async function createPendingConfirmation(
       : { ip: null, userAgent: null },
     now,
   });
-  await db.batch(built.stmts as BatchTuple);
+  await runBatch(db, built.stmts as BatchTuple);
   forwardAuditBatch(c, [built.auditEntry], [], REQUEST_CONFIRMATION_SOURCE);
   c.executionCtx.waitUntil(
     sendClaimConfirmEmail(c, {
@@ -319,6 +320,6 @@ export async function runRequestConfirmationExpiry(
       ),
     auditInsert(db, auditEntry),
   ];
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
   return { deleted: batch.length, unconfirmed, capped, auditEntry };
 }

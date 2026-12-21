@@ -40,6 +40,7 @@ import { textAsc } from './collation';
 import { displayOrderAsc } from './display-order';
 import type { DataObjectResolver, DataObjectTerm } from './data-object-vocabulary';
 import { ONE_ROW } from './integration-claims';
+import { runBatch } from '../db/batch';
 
 /** `product_extensions.kind` for the module relation. */
 export const MODULE_KIND = 'module' as const;
@@ -62,7 +63,7 @@ export interface ModuleLinkState {
 /** The product's current module link and whether it has modules. Two point reads on
  *  the primary key and the host index, in one round trip. */
 export async function readModuleLinkState(db: Db, productId: string): Promise<ModuleLinkState> {
-  const [linkRows, moduleRows] = await db.batch([
+  const [linkRows, moduleRows] = await runBatch(db, [
     db
       .select({ platformId: productExtensions.hostProductId })
       .from(productExtensions)
@@ -87,7 +88,7 @@ export interface PlatformFacts {
 
 /** The named platform, or `null` when no product has that id. */
 export async function readPlatformFacts(db: Db, platformId: string): Promise<PlatformFacts | null> {
-  const [rows, moduleRows] = await db.batch([
+  const [rows, moduleRows] = await runBatch(db, [
     db
       .select({ id: products.id, slug: products.slug, hiddenAt: products.hiddenAt })
       .from(products)
@@ -446,7 +447,7 @@ export async function loadVendorProductRelations(
   const listed = listedFor(vendorId);
   for (let i = 0; i < productIds.length; i += RELATIONS_CHUNK) {
     const ids = productIds.slice(i, i + RELATIONS_CHUNK);
-    const [links, children, lists] = await db.batch([
+    const [links, children, lists] = await runBatch(db, [
       db
         .select({
           productId: productExtensions.productId,

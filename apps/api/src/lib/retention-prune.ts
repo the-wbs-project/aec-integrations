@@ -160,6 +160,7 @@ import {
 } from '../db/schema';
 import { shiftDay } from './admin-analytics';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
+import { runBatch } from '../db/batch';
 
 // ---------------------------------------------------------------------------
 // Configuration (§7.4: "the window lives in a config constant, not a literal")
@@ -1042,7 +1043,7 @@ export async function runRetentionPrune(
   // serialized transaction, so the sentinels that pass hold for the rest of it. The
   // `retention.pruned` insert comes last.
   const batch: BatchStmt[] = [...sentinels, ...statements, auditInsert(db, auditEntry)];
-  await db.batch(batch as BatchTuple);
+  await runBatch(db, batch as BatchTuple);
 
   return { status: 'pruned', tables, rowsDeleted, auditEntry };
 }

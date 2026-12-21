@@ -39,6 +39,7 @@ import { forwardAuditBatch } from '../moderation-forward';
 import { consentViewKey } from './authorize';
 import { adminMcpEnabled, oauthOrigin } from './config';
 import { oauthApi, type AdminMcpProps } from './provider';
+import { runBatch } from '../../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -116,7 +117,7 @@ export function createAdminOAuthConsentDecisionHandler(
           metadata: { source: ADMIN_MCP_AUDIT_SOURCE, scope: approved.request.scope },
         };
         const { db } = dbFor(c.env);
-        await db.batch([auditInsert(db, audit)]);
+        await runBatch(db, [auditInsert(db, audit)]);
         forwardAuditBatch(c, [audit], [], ADMIN_MCP_AUDIT_SOURCE);
         const props: AdminMcpProps = { userId: session.userId };
         ({ redirectTo } = await oauth.completeAuthorization({

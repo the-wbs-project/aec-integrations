@@ -49,6 +49,7 @@ import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
 import { chunked } from './promote-claims';
 import { isChecked } from './vendor-checklist';
 import { liveInvites } from './vendor-seat-invites';
+import { runBatch } from '../db/batch';
 
 /** The heartbeat, emitted on every run including failures (`scheduled.ts`). */
 export const VENDOR_SNAPSHOT_RUN_METRIC = 'aeci.vendor_snapshot.run';
@@ -112,7 +113,7 @@ export async function computeVendorSnapshot(
     filedRows,
     attestationRows,
     productRows,
-  ] = await db.batch([
+  ] = await runBatch(db, [
     // Seats. `seatsOf` (routes/vendor-shared.ts) counts banned seats on purpose,
     // for the roster. A trend of usable seats must not, so this adds the ban term.
     db
@@ -296,7 +297,7 @@ export async function writeVendorSnapshot(
       }),
   );
   const [first, ...rest] = statements;
-  await db.batch([first!, ...rest]);
+  await runBatch(db, [first!, ...rest]);
 }
 
 /** Compute and write the snapshot for the day before `now`. Throws on a D1 failure. */

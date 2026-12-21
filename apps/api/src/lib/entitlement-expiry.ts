@@ -140,6 +140,7 @@ import {
   licensePlanSnapshot,
   type LicensePlanRow,
 } from '@aeci/shared/entitlements';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.action` for a delivered warning (§7.3). Audited — rather than
  *  following the `stats_cache` no-audit precedent — because "we warned them on
@@ -932,7 +933,7 @@ export async function runEntitlementExpirySweep(
     });
 
     try {
-      await db.batch(stmts as BatchTuple);
+      await runBatch(db, stmts as BatchTuple);
     } catch (error) {
       // The emails for THIS term are already out. Log and move on rather than
       // aborting: the cost is one duplicate warning in 24h, which is strictly

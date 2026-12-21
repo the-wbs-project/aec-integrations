@@ -51,6 +51,7 @@ import {
 } from './email';
 import { forwardAuditBatch } from './moderation-forward';
 import { adminRequestUrl } from './request-links';
+import { runBatch } from '../db/batch';
 
 const DAY_MS = 86_400_000;
 
@@ -211,7 +212,7 @@ export async function runClaimOwnerFallback(
     stmts.push(...built.stmts);
     audits.set(row.id, built.auditEntry);
   }
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
 
   // AECI-1333: the claims THIS run moved. An owner or AECi that decided a claim
   // between the read and the batch left it unmoved and unaudited, so it is neither

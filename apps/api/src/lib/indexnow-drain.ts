@@ -113,6 +113,7 @@ import {
   type JobRunSink,
 } from './job-runs';
 import { copyCausesToSubmissions, sweepOrphanCauses } from './recrawl-causes';
+import { runBatch } from '../db/batch';
 
 /** One count per outbound IndexNow submission ATTEMPT. Same name and meaning it
  *  has carried since AECI-236; only the `source` tag changed: `promote` → `cron`
@@ -304,7 +305,7 @@ async function expireStale(db: Db, now: Date): Promise<number> {
       metadata: { table: 'indexnow_queue', cutoff, rowsDeleted: expired, reason: 'expired' },
     }),
   ];
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
   return expired;
 }
 
@@ -365,7 +366,7 @@ async function commitDrain(
       },
     }),
   ];
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
 }
 
 /** Count rows per tier. Keys are the tier numbers present, nothing else. */
@@ -657,7 +658,7 @@ export async function recordIndexNowResult(
       // The success-path batch (log + delete + audit) still throws, because
       // there the log is atomic with the delete.
       try {
-        await db.batch(stmts as BatchTuple);
+        await runBatch(db, stmts as BatchTuple);
         logged = rows.length;
       } catch (err) {
         log({

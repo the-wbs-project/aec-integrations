@@ -15,6 +15,7 @@ import { textAsc } from './collation';
 import { productListConfig } from './drizzle-helpers';
 import { visibleProductWhere } from './listing-visibility';
 import { isExtensionRow, isModuleRow } from './product-relations';
+import { runBatch } from '../db/batch';
 
 /**
  * Both directions for `productId`, each sorted by name through `textAsc` with the
@@ -77,7 +78,7 @@ export function productExtensionQueries(db: Db, productId: string | SQL) {
  * and the proposal accept stay one call each.
  */
 export async function extensionHostSlugs(db: Db, productId: string): Promise<string[]> {
-  const [parents, siblings] = await db.batch([
+  const [parents, siblings] = await runBatch(db, [
     db
       .select({ slug: products.slug })
       .from(productExtensions)

@@ -37,6 +37,7 @@ import {
 import { checkClaimAccount, resolveClaimantIdentity } from './claimant-identity';
 import { findEmailOptOuts } from './email-opt-outs';
 import { forwardAuditBatch, type ForwardContext } from './moderation-forward';
+import { runBatch } from '../db/batch';
 
 export interface CreateClaimOfferOptions {
   vendorId: string;
@@ -144,7 +145,7 @@ export async function createClaimOffer(
     source: opts.source,
   });
   try {
-    await db.batch(built.stmts as BatchTuple);
+    await runBatch(db, built.stmts as BatchTuple);
   } catch (error) {
     if (isClaimOfferGuardAbort(error)) {
       // Two sentinels share the abort. An opt-out recorded since the check is one.

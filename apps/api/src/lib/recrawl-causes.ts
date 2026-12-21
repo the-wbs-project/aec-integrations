@@ -34,6 +34,7 @@ import type { Db } from '../db/client';
 import { recrawlQueueCauses, recrawlSubmissionCauses, recrawlSubmissions } from '../db/schema';
 
 import type { BatchStmt, BatchTuple } from './audit';
+import { runBatch } from '../db/batch';
 
 /** Which queue a cause belongs to. `indexnow` is `indexnow_queue`, `gsc` is
  *  `gsc_recrawl_queue`. Mirrors the `recrawl_queue_causes.channel` CHECK. */
@@ -123,7 +124,7 @@ export async function enqueueRecrawlCauses(
 ): Promise<number> {
   const stmts = recrawlCauseInsertStatements(db, channel, urls, cause, now().toISOString());
   if (stmts.length === 0) return 0;
-  await db.batch(stmts as BatchTuple);
+  await runBatch(db, stmts as BatchTuple);
   return new Set(urls).size;
 }
 

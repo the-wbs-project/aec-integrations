@@ -49,6 +49,7 @@ import {
   type ContestIntegrationContext,
   type ContestRow,
 } from './integration-contests';
+import { runBatch } from '../db/batch';
 
 /** `audit_log.action` values a protest writes. `lapsed` is the contest's own
  *  `open → declined` on a silence basis, kept apart from `declined` so the log
@@ -358,7 +359,7 @@ export async function runGuardedProtestBatch(
   classify: () => Promise<ApiError>,
 ): Promise<ContestRow> {
   try {
-    await db.batch(stmts as BatchTuple);
+    await runBatch(db, stmts as BatchTuple);
   } catch (error) {
     if (!isContestRaceError(error)) throw error;
     throw await classify();

@@ -71,6 +71,7 @@ import {
 } from './stripe';
 import { fetchAuthUserEmails } from './supabase-admin';
 import type { FetchSeatEmails } from './vendor-seat-recipients';
+import { runBatch } from '../db/batch';
 
 /** `metadata.source` on every audit row the webhook writes, and the log source. */
 export const STRIPE_WEBHOOK_SOURCE = 'stripe-webhook';
@@ -250,7 +251,7 @@ async function apply(
   const nowIso = now.toISOString();
   const object = event.data.object;
   const skip = async (subscriptionId: string | null): Promise<StripeEventResult> => {
-    await db.batch([ledgerInsert(db, event, 'skipped', subscriptionId, nowIso)] as BatchTuple);
+    await runBatch(db, [ledgerInsert(db, event, 'skipped', subscriptionId, nowIso)] as BatchTuple);
     return { outcome: 'skipped', subscriptionId };
   };
 
@@ -524,7 +525,7 @@ async function paymentFailed(
     customer: invoice.customer ?? '',
   });
   const outcome: StripeEventOutcome = target ? 'notified' : 'unlinked';
-  await db.batch([ledgerInsert(db, event, outcome, subscriptionId, nowIso)] as BatchTuple);
+  await runBatch(db, [ledgerInsert(db, event, outcome, subscriptionId, nowIso)] as BatchTuple);
   if (!target) return { outcome, subscriptionId };
 
   const send = deps.sendPaymentFailed;

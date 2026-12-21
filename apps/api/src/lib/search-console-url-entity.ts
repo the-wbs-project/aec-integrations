@@ -36,6 +36,7 @@ import { inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { products, slugRedirects, vendors } from '../db/schema';
 import { followSlugRedirectChain } from './slug-redirect';
+import { runBatch } from '../db/batch';
 
 /** The only host whose URLs resolve. `demo.` and the apex report rows too (the
  *  Google property is a domain property), and they never name a production entity. */
@@ -176,7 +177,7 @@ export async function resolveSearchConsoleUrlEntities(
       .from(vendors)
       .where(sql`${vendors.slug} IN ${redirectTargets('vendor')}`),
   ];
-  const [redirectRows, ...slugRows] = await db.batch([
+  const [redirectRows, ...slugRows] = await runBatch(db, [
     db
       .select({
         entity: slugRedirects.entity,
