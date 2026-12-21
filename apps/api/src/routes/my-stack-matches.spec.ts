@@ -605,31 +605,37 @@ describe('GET /api/account/stack/matches', () => {
       // so the rows go in with the checks off. SOLO's whole stack is S1.
       await t.db.insert(profiles).values({ id: SOLO });
       await t.db.insert(stackItems).values({ profileId: SOLO, productId: S1 });
-      t.raw.pragma('ignore_check_constraints = ON');
-      t.raw
-        .prepare(
-          `INSERT INTO integrations (id, source_product_id, target_product_id, name, created_at, updated_at)
+      await t.exec('PRAGMA ignore_check_constraints = ON');
+      await t.run(
+        `INSERT INTO integrations (id, source_product_id, target_product_id, name, created_at, updated_at)
            SELECT ?, ?, ?, 'S1 to S1', created_at, updated_at FROM integrations WHERE id = ?`,
-        )
-        .run(u(74), S1, S1, u(61));
-      t.raw
-        .prepare(
-          `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, created_at, updated_at)
+        u(74),
+        S1,
+        S1,
+        u(61),
+      );
+      await t.run(
+        `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, created_at, updated_at)
            SELECT ?, connector_product_id, ?, ?, created_at, updated_at FROM connector_evidenced_pairs WHERE id = ?`,
-        )
-        .run(u(75), S1, S1, u(71));
-      t.raw.pragma('ignore_check_constraints = OFF');
+        u(75),
+        S1,
+        S1,
+        u(71),
+      );
+      await t.exec('PRAGMA ignore_check_constraints = OFF');
     });
 
-    it('the rows exist, on both arms', () => {
-      const n = (table: string, a: string, b: string) =>
+    it('the rows exist, on both arms', async () => {
+      const n = async (table: string, a: string, b: string) =>
         (
-          t.raw
-            .prepare(`SELECT count(*) AS n FROM ${table} WHERE ${a} = ? AND ${b} = ?`)
-            .get(S1, S1) as { n: number }
+          (await t.get(
+            `SELECT count(*) AS n FROM ${table} WHERE ${a} = ? AND ${b} = ?`,
+            S1,
+            S1,
+          )) as { n: number }
         ).n;
-      expect(n('integrations', 'source_product_id', 'target_product_id')).toBe(1);
-      expect(n('connector_evidenced_pairs', 'product_a_id', 'product_b_id')).toBe(1);
+      expect(await n('integrations', 'source_product_id', 'target_product_id')).toBe(1);
+      expect(await n('connector_evidenced_pairs', 'product_a_id', 'product_b_id')).toBe(1);
     });
 
     it('in the match set', async () => {

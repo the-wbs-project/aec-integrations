@@ -3683,11 +3683,14 @@ describe('runPromoteIngest — replace-by-origin claim coexistence (AECI-604)', 
       (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
         if (!fired) {
           fired = true;
-          t.raw
-            .prepare(
-              `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-            )
-            .run(uuid(62), uuid(30), VENDOR, OTHER, '2026-10-29T00:00:00.000Z');
+          await t.run(
+            `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+            uuid(62),
+            uuid(30),
+            VENDOR,
+            OTHER,
+            '2026-10-29T00:00:00.000Z',
+          );
         }
         return batch(stmts);
       }) as typeof batch;
@@ -4487,7 +4490,7 @@ describe('IndexNow submission after promote (AECI-236)', () => {
 
   it('a failing cause write never stops the queue write', async () => {
     // Drop the cause table: the queue upserts still land, and nothing throws.
-    t.raw.exec('DROP TABLE recrawl_queue_causes');
+    await t.exec('DROP TABLE recrawl_queue_causes');
     await expect(
       bufferIndexNowAfterPromote(
         runCtx(indexNowEnv),
@@ -5362,9 +5365,10 @@ describe('createPromoteHandler — hasApiDocs is accepted and ignored', () => {
     const body = (await res.json()) as PromoteResponse;
 
     // The column is gone from D1 (`0117`); the product still lands.
-    const row = t.raw
-      .prepare(`SELECT id FROM products WHERE id = ?`)
-      .get(body.product?.id as string) as { id: string } | undefined;
+    const row = (await t.get(
+      `SELECT id FROM products WHERE id = ?`,
+      body.product?.id as string,
+    )) as { id: string } | undefined;
     expect(row?.id).toBe(body.product?.id);
   });
 });
@@ -5395,12 +5399,11 @@ describe('createPromoteHandler — review-app curation fields are not stored', (
     expect(res.status).toBe(200);
     const body = (await res.json()) as PromoteResponse;
 
-    const product = t.raw
-      .prepare(
-        `SELECT description, research_status, priority_tier, google_trends_index
+    const product = (await t.get(
+      `SELECT description, research_status, priority_tier, google_trends_index
            FROM products WHERE id = ?`,
-      )
-      .get(body.product?.id) as Record<string, unknown>;
+      body.product?.id,
+    )) as Record<string, unknown>;
     expect(product).toEqual({
       description: 'BIM authoring',
       research_status: 'done',
@@ -5408,17 +5411,18 @@ describe('createPromoteHandler — review-app curation fields are not stored', (
       google_trends_index: 55,
     });
 
-    const vendor = t.raw
-      .prepare(`SELECT company_name FROM vendors WHERE id = ?`)
-      .get(body.vendors[0]?.id) as Record<string, unknown>;
+    const vendor = (await t.get(
+      `SELECT company_name FROM vendors WHERE id = ?`,
+      body.vendors[0]?.id,
+    )) as Record<string, unknown>;
     expect(vendor).toEqual({ company_name: 'Autodesk' });
 
-    const columnsOf = (table: string) =>
-      (t.raw.prepare(`SELECT name FROM pragma_table_info(?)`).all(table) as { name: string }[]).map(
+    const columnsOf = async (table: string) =>
+      ((await t.all(`SELECT name FROM pragma_table_info(?)`, table)) as { name: string }[]).map(
         (c) => c.name,
       );
-    expect(columnsOf('products')).not.toContain('research_notes');
-    expect(columnsOf('vendors')).not.toContain('source_url');
+    expect(await columnsOf('products')).not.toContain('research_notes');
+    expect(await columnsOf('vendors')).not.toContain('source_url');
   });
 });
 
@@ -5495,12 +5499,15 @@ describe('AECI-955 promote logo ownership', () => {
     // The planner sees null ownership; only SQL-time checks can preserve this save.
     const original = t.db.batch.bind(t.db);
     vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
-      t.raw
-        .prepare("UPDATE vendors SET logo_url = ?, logo_source = 'admin' WHERE id = ?")
-        .run('https://local.example/vendor.png', vendorId);
-      t.raw
-        .prepare("UPDATE products SET logo_url = NULL, logo_source = 'vendor' WHERE id = ?")
-        .run(productId);
+      await t.run(
+        "UPDATE vendors SET logo_url = ?, logo_source = 'admin' WHERE id = ?",
+        'https://local.example/vendor.png',
+        vendorId,
+      );
+      await t.run(
+        "UPDATE products SET logo_url = NULL, logo_source = 'vendor' WHERE id = ?",
+        productId,
+      );
       return original(queries);
     });
     const response = await promote({
@@ -5631,9 +5638,11 @@ describe('AECI-963 promote usefulness ownership', () => {
     // save this. If the guard ever moves into the planner, this test fails.
     const original = t.db.batch.bind(t.db);
     vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
-      t.raw
-        .prepare("UPDATE products SET usefulness = ?, usefulness_source = 'vendor' WHERE id = ?")
-        .run(JSON.stringify(vendorBlock), productId);
+      await t.run(
+        "UPDATE products SET usefulness = ?, usefulness_source = 'vendor' WHERE id = ?",
+        JSON.stringify(vendorBlock),
+        productId,
+      );
       return original(queries);
     });
     expect((await push(upstreamPayload)).status).toBe(200);

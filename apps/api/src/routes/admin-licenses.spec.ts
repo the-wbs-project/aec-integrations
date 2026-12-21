@@ -1279,16 +1279,21 @@ describe('PATCH /api/admin/licenses/:id: extend, reference, revoke', () => {
   }
 
   /** An open contest on that integration, routed to VENDOR as owner. */
-  function ownerContest(): string {
+  async function ownerContest(): Promise<string> {
     const id = u(700 + nextContest);
     const fields = ['name', 'description', 'website', 'listing_url', 'docs_url', 'maturity'];
     const at = `2026-09-23T10:00:0${nextContest}.000Z`;
-    t.raw
-      .prepare(
-        `INSERT INTO integration_field_challenges (id, integration_id, field, current_value, proposed_value, reason, submitter_vendor_id, routed_to, owner_vendor_id, status, created_at, updated_at)
+    await t.run(
+      `INSERT INTO integration_field_challenges (id, integration_id, field, current_value, proposed_value, reason, submitter_vendor_id, routed_to, owner_vendor_id, status, created_at, updated_at)
          VALUES (?, ?, ?, NULL, 'x', 'r', ?, 'owner', ?, 'open', ?, ?)`,
-      )
-      .run(id, I_POWERED, fields[nextContest++], OTHER_VENDOR, VENDOR, at, at);
+      id,
+      I_POWERED,
+      fields[nextContest++],
+      OTHER_VENDOR,
+      VENDOR,
+      at,
+      at,
+    );
     return id;
   }
 
@@ -1305,7 +1310,7 @@ describe('PATCH /api/admin/licenses/:id: extend, reference, revoke', () => {
     await poweredIntegration();
     const id = await license();
     await t.db.update(vendors).set({ verified: true }).where(eq(vendors.id, VENDOR));
-    const contestId = ownerContest();
+    const contestId = await ownerContest();
     let batches = 0;
     const counting = wrappedFactory(t.factory, async (_attempt, run) => {
       batches += 1;
@@ -1352,7 +1357,7 @@ describe('PATCH /api/admin/licenses/:id: extend, reference, revoke', () => {
     await poweredIntegration();
     const id = await license();
     await t.db.update(vendors).set({ verified: true }).where(eq(vendors.id, VENDOR));
-    const contestId = ownerContest();
+    const contestId = await ownerContest();
     const { status } = await patch(
       id,
       { action: 'revoke', reason: 'Pilot ended.' },
@@ -1379,7 +1384,7 @@ describe('PATCH /api/admin/licenses/:id: extend, reference, revoke', () => {
     const id = await license();
     const other = await license();
     await t.db.update(vendors).set({ verified: true }).where(eq(vendors.id, VENDOR));
-    const contestId = ownerContest();
+    const contestId = await ownerContest();
     const { status } = await patch(
       id,
       { action: 'revoke', reason: 'Pilot ended.' },

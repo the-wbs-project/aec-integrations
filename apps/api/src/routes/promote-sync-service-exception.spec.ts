@@ -244,9 +244,11 @@ describe('the exception: a Sync Service pair on an owned endpoint writes', () =>
       updatedAt: '',
     });
     // The audit row says which rule let it through.
-    const audit = t.raw
-      .prepare(`SELECT metadata FROM audit_log WHERE entity_id = ? AND action = ?`)
-      .get(row!.id, 'connector_evidenced_pair.created') as { metadata: string };
+    const audit = (await t.get(
+      `SELECT metadata FROM audit_log WHERE entity_id = ? AND action = ?`,
+      row!.id,
+      'connector_evidenced_pair.created',
+    )) as { metadata: string };
     expect(JSON.parse(audit.metadata)).toMatchObject({ ownedEndpointException: 'sync_service' });
   });
 
@@ -590,8 +592,8 @@ describe('the ledger and the commit-time sentinel', () => {
   });
 
   it('aborts the whole batch when an admin clears the kind mid-promote', async () => {
-    const racing = racingFactory(t.factory, () => {
-      t.raw.prepare(`UPDATE products SET connector_kind = NULL WHERE id = ?`).run(S_SYNC);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(`UPDATE products SET connector_kind = NULL WHERE id = ?`, S_SYNC);
     });
     await expect(ingest(syncEdge, { jobId: 'job-race', dbFor: racing })).rejects.toMatchObject({
       status: 409,
@@ -606,8 +608,8 @@ describe('the ledger and the commit-time sentinel', () => {
   });
 
   it('does not guard the exempt edge on ownership: a second owned endpoint mid-promote is fine', async () => {
-    const racing = racingFactory(t.factory, () => {
-      t.raw.prepare(`UPDATE vendors SET owned_at = ? WHERE id = ?`).run(OWNED_AT, FREE);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(`UPDATE vendors SET owned_at = ? WHERE id = ?`, OWNED_AT, FREE);
     });
     const { response } = await ingest(syncEdge, { jobId: 'job-owned-race', dbFor: racing });
     expect(response.skipped).toEqual([]);

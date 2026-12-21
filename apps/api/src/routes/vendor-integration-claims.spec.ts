@@ -420,11 +420,13 @@ describe('POST /api/vendor/integrations/:id/claim — refusals', () => {
     // The guarded UPDATE is also keyed on `built_by_vendor_id`, so a claim planned
     // against a stale owner aborts at the sentinel rather than claiming for them.
     const racing = createClaimIntegrationHandler(
-      racingFactory(t.factory, (attempt) => {
+      racingFactory(t.factory, async (attempt) => {
         if (attempt > 1) return;
-        t.raw
-          .prepare(`UPDATE integrations SET built_by_vendor_id = ? WHERE id = ?`)
-          .run(VENDOR_A, I_MAIN);
+        await t.run(
+          `UPDATE integrations SET built_by_vendor_id = ? WHERE id = ?`,
+          VENDOR_A,
+          I_MAIN,
+        );
       }),
     );
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
@@ -491,11 +493,12 @@ describe('AECI-2047: a row whose connector AECi has not recorded yet', () => {
   it('holds under a race: a connector cleared between the read and the batch', async () => {
     await seedUnresolved({ poweredByProductId: P_BRIDGE });
     const racing = createClaimIntegrationHandler(
-      racingFactory(t.factory, (attempt) => {
+      racingFactory(t.factory, async (attempt) => {
         if (attempt > 1) return;
-        t.raw
-          .prepare(`UPDATE integrations SET powered_by_product_id = NULL WHERE id = ?`)
-          .run(I_UNRESOLVED);
+        await t.run(
+          `UPDATE integrations SET powered_by_product_id = NULL WHERE id = ?`,
+          I_UNRESOLVED,
+        );
       }),
     );
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
@@ -654,11 +657,13 @@ describe('POST /api/vendor/integrations/:id/claim — evidenced pairs (AECI-1089
 
   it('refuses the old owner when promote re-pointed the pair’s owner before the batch ran', async () => {
     const racing = createClaimIntegrationHandler(
-      racingFactory(t.factory, (attempt) => {
+      racingFactory(t.factory, async (attempt) => {
         if (attempt > 1) return;
-        t.raw
-          .prepare(`UPDATE connector_evidenced_pairs SET built_by_vendor_id = ? WHERE id = ?`)
-          .run(VENDOR_A, E_THIRD);
+        await t.run(
+          `UPDATE connector_evidenced_pairs SET built_by_vendor_id = ? WHERE id = ?`,
+          VENDOR_A,
+          E_THIRD,
+        );
       }),
     );
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
@@ -687,15 +692,18 @@ describe('POST /api/vendor/integrations/:id/claim — evidenced pairs (AECI-1089
     // unclaimed pair the caller owns, so there is nothing to refuse, and it must not
     // answer "already claimed".
     const racing = createClaimIntegrationHandler(
-      racingFactory(t.factory, (attempt) => {
+      racingFactory(t.factory, async (attempt) => {
         if (attempt > 1) return;
-        t.raw.prepare(`DELETE FROM integrations WHERE id = ?`).run(I_POWERED);
-        t.raw
-          .prepare(
-            `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, built_by_vendor_id, created_at, updated_at)
+        await t.run(`DELETE FROM integrations WHERE id = ?`, I_POWERED);
+        await t.run(
+          `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, built_by_vendor_id, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-          )
-          .run(I_POWERED, P_BRIDGE, P_SOURCE, P_CONNECTOR, VENDOR_B);
+          I_POWERED,
+          P_BRIDGE,
+          P_SOURCE,
+          P_CONNECTOR,
+          VENDOR_B,
+        );
       }),
     );
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();

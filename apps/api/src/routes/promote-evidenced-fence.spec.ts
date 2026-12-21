@@ -88,16 +88,16 @@ const ingest = (body: unknown, opts: { jobId?: string; dbFor?: DbFactory } = {})
 
 /** A DbFactory whose batch runs `before` first: after the plan read, before any
  *  statement. That is the window the in-SQL sentinels exist for. */
-const racing = (before: () => void): DbFactory => racingFactory(t.factory, before);
+const racing = (before: () => void | Promise<void>): DbFactory => racingFactory(t.factory, before);
 
 /** A DbFactory that records the SQL of every statement the promote batch sends, after
  *  running `before` (the mid-promote race window). */
-function capturingBatch(sent: string[], before: () => void = () => {}): DbFactory {
-  return wrappedFactory(t.factory, (_attempt, run, stmts) => {
+function capturingBatch(sent: string[], before: () => void | Promise<void> = () => {}): DbFactory {
+  return wrappedFactory(t.factory, async (_attempt, run, stmts) => {
     for (const stmt of stmts as unknown as Array<{ toSQL(): { sql: string } }>) {
       sent.push(stmt.toSQL().sql);
     }
-    before();
+    await before();
     return run();
   });
 }
@@ -323,10 +323,12 @@ describe('the ownership fence on connector_evidenced_pairs (AECI-1088)', () => {
   it('aborts the whole batch when the pair is claimed between plan and commit', async () => {
     await insertPair(PAIR);
     const before = await snapshot();
-    const claimMidPromote = racing(() => {
-      t.raw
-        .prepare(`UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`)
-        .run(CLAIMED_AT, PAIR);
+    const claimMidPromote = racing(async () => {
+      await t.run(
+        `UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`,
+        CLAIMED_AT,
+        PAIR,
+      );
     });
     await expect(
       ingest(push({ supabaseId: PAIR }), { jobId: 'job-race', dbFor: claimMidPromote }),
@@ -383,10 +385,12 @@ describe('the ownership fence on connector_evidenced_pairs (AECI-1088)', () => {
     // the UPDATE branch's safety DELETE targets the pair.
     await seedHeldPair({ claimedAt: null });
     const before = await snapshot();
-    const claimMidPromote = racing(() => {
-      t.raw
-        .prepare(`UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`)
-        .run(CLAIMED_AT, PAIR);
+    const claimMidPromote = racing(async () => {
+      await t.run(
+        `UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`,
+        CLAIMED_AT,
+        PAIR,
+      );
     });
     await expect(
       ingest(push({ supabaseId: PAIR, poweredByProduct: null }), {
@@ -608,10 +612,12 @@ describe('the evidenced VENDOR_OWNED_TWIN guard (AECI-1088)', () => {
       maintainedBy: 'aeci',
     });
     const sent: string[] = [];
-    const claimMidPromote = capturingBatch(sent, () => {
-      t.raw
-        .prepare(`UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`)
-        .run(CLAIMED_AT, OTHER_PAIR);
+    const claimMidPromote = capturingBatch(sent, async () => {
+      await t.run(
+        `UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`,
+        CLAIMED_AT,
+        OTHER_PAIR,
+      );
     });
     const { response } = await ingest(push({ supabaseId: OTHER_PAIR }), {
       jobId: 'job-skip-race',
@@ -653,10 +659,12 @@ describe('the evidenced VENDOR_OWNED_TWIN guard (AECI-1088)', () => {
     // An AECi-seeded pair holds the key. A curated insert onto the same key would fail
     // on the unique index; if the pair is claimed first, the sentinel names why.
     await insertPair(PAIR);
-    const claimMidPromote = racing(() => {
-      t.raw
-        .prepare(`UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`)
-        .run(CLAIMED_AT, PAIR);
+    const claimMidPromote = racing(async () => {
+      await t.run(
+        `UPDATE connector_evidenced_pairs SET claimed_at = ? WHERE id = ?`,
+        CLAIMED_AT,
+        PAIR,
+      );
     });
     await expect(
       ingest(push({}), { jobId: 'job-twin-race', dbFor: claimMidPromote }),

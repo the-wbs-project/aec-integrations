@@ -22,7 +22,7 @@ import {
   FROZEN_METRIC_KEYS,
   type AdminTimeseriesResponse,
 } from '@aeci/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   auditLog,
@@ -480,29 +480,15 @@ describe('GET /api/admin/metrics/timeseries — the metrics_daily snapshot (P2.1
     }
 
     // Record the bound parameters of every grouped `page_views` statement.
-    const original = t.raw.prepare.bind(t.raw);
     const bound: unknown[][] = [];
-    const record = <T extends object>(stmt: T): T =>
-      new Proxy(stmt, {
-        get(target, prop, receiver) {
-          const value = Reflect.get(target, prop, receiver);
-          if (typeof value !== 'function') return value;
-          return (...args: unknown[]) => {
-            if (prop === 'all' || prop === 'get') bound.push(args);
-            const out = value.apply(target, args);
-            return out === target ? receiver : out;
-          };
-        },
-      });
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((sql: string) => {
-      const stmt = original(sql);
-      return /from\s+"page_views"/i.test(sql) && /group by/i.test(sql) ? record(stmt) : stmt;
+    const stop = t.onStatement((sql, params) => {
+      if (/from\s+"page_views"/i.test(sql) && /group by/i.test(sql)) bound.push(params);
     });
     let body: AdminTimeseriesResponse;
     try {
       body = await series('metric=traffic.page_views_human&from=2026-08-05&to=2026-08-10');
     } finally {
-      spy.mockRestore();
+      stop();
     }
 
     expect(body.source).toBe('mixed');

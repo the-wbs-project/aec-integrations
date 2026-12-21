@@ -652,11 +652,12 @@ describe('GET /api/vendor/products/:id/checklist ownership', () => {
   });
 
   it('reads nothing about a foreign product past the ownership wave', async () => {
-    const spy = vi.spyOn(t.raw, 'prepare');
+    const spy = vi.fn<(sql: string, params: unknown[]) => void>();
+    const stopSpy = t.onStatement(spy);
     await get(MANAGED, `/api/vendor/products/${P_FOREIGN}/checklist`);
     const facts = spy.mock.calls.map((c) => String(c[0])).filter((s) => /from "claims"/i.test(s));
     expect(facts).toEqual([]);
-    spy.mockRestore();
+    stopSpy();
   });
 
   it('is private and never stored', async () => {
@@ -688,11 +689,12 @@ describe('batching', () => {
   }
 
   async function statementsFor(path: string): Promise<number> {
-    const spy = vi.spyOn(t.raw, 'prepare');
+    const spy = vi.fn<(sql: string, params: unknown[]) => void>();
+    const stopSpy = t.onStatement(spy);
     const { status } = await get(MANAGED, path);
     expect(status).toBe(200);
     const n = spy.mock.calls.length;
-    spy.mockRestore();
+    stopSpy();
     return n;
   }
 

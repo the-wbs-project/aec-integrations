@@ -1945,7 +1945,7 @@ describe('GET /api/products/:slug/integrations/:otherSlug — version diff (AECI
     // `ON DELETE SET NULL` degrades the stamp rather than deleting the assertion
     // (§8.2), which lands the claim back on the "no version data" baseline.
     await seedStampedPair([{ source: 'aeci', asserted: true, introducedVersion: P10 }]);
-    await t.raw.prepare('DELETE FROM product_versions WHERE id = ?').run(P10);
+    await t.run('DELETE FROM product_versions WHERE id = ?', P10);
 
     const res = await get('/api/products/procore/integrations/revit?context_version=2026.1');
     const body = ProductPairResponseSchema.parse(await res.json());
@@ -2288,7 +2288,8 @@ describe('GET …/integrations/:otherSlug — one D1 round trip (AECI-1506)', ()
   /** Requests `url` and reports how many batches ran and whether any statement was
    *  prepared outside one. better-sqlite3 prepares once per executed statement. */
   async function roundTrips(url: string) {
-    const prepare = vi.spyOn(t.raw, 'prepare');
+    const prepare = vi.fn<(sql: string, params: unknown[]) => void>();
+    const stopPrepare = t.onStatement(prepare);
     const batch = t.db.batch.bind(t.db);
     let insideBatch = 0;
     const batchSpy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
@@ -2305,7 +2306,7 @@ describe('GET …/integrations/:otherSlug — one D1 round trip (AECI-1506)', ()
       outsideBatch: prepare.mock.calls.length - insideBatch,
     };
     batchSpy.mockRestore();
-    prepare.mockRestore();
+    stopPrepare();
     return result;
   }
 

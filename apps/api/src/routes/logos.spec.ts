@@ -326,7 +326,7 @@ describe('logo routes', () => {
     expect(all.map((a) => a.action)).toEqual(['product.updated']);
   });
   it('rolls the logo back when the audit insert fails', async () => {
-    t.raw.exec(
+    await t.exec(
       "CREATE TRIGGER fail_logo_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'audit failed'); END",
     );
     expect(

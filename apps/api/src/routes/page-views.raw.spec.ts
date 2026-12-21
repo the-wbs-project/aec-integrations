@@ -160,16 +160,29 @@ describe('raw page-view store (AECI-1384)', () => {
     const { stream, sent } = fakeStream();
     const racing: DbFactory = (env) => {
       const handle = t.factory(env);
+      // The racing row commits when the capture's insert is built, so before its batch.
+      const raced: (string | null)[] = [];
       const db = new Proxy(handle.db, {
         get(target, prop, receiver) {
+          if (prop === 'batch') {
+            return async (stmts: never) => {
+              for (const dedupeKey of raced.splice(0)) {
+                await t.run(
+                  'insert into page_views (path, created_at, dedupe_key) values (?, ?, ?)',
+                  '/products/leap-crm',
+                  '2026-10-16T00:00:00.000Z',
+                  dedupeKey,
+                );
+              }
+              return target.batch(stmts);
+            };
+          }
           if (prop !== 'insert') return Reflect.get(target, prop, receiver);
           return (table: typeof pageViews) => {
             const builder = target.insert(table);
             return {
               values(v: { dedupeKey: string | null }) {
-                t.raw
-                  .prepare('insert into page_views (path, created_at, dedupe_key) values (?, ?, ?)')
-                  .run('/products/leap-crm', '2026-10-16T00:00:00.000Z', v.dedupeKey);
+                raced.push(v.dedupeKey);
                 return builder.values(v as never);
               },
             };

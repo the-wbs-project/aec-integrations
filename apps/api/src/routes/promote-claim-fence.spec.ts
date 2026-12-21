@@ -281,8 +281,8 @@ describe('promote ownership fence (AECI-1005)', () => {
     const before = await snapshot();
     // Claim the row inside the batch call, i.e. after the plan read and before any
     // statement runs. That is the window the in-SQL sentinel exists for.
-    const racing = racingFactory(t.factory, () => {
-      t.raw.prepare(`UPDATE integrations SET claimed_at = ? WHERE id = ?`).run(CLAIMED_AT, EDGE);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(`UPDATE integrations SET claimed_at = ? WHERE id = ?`, CLAIMED_AT, EDGE);
     });
     await expect(ingest(repush(), { jobId: 'job-race', dbFor: racing })).rejects.toMatchObject({
       status: 409,

@@ -175,7 +175,7 @@ describe('PUT /api/vendor/notification-preferences', () => {
   });
 
   it('rolls the preference back when its audit row cannot be written', async () => {
-    t.raw.prepare('DROP TABLE audit_log').run();
+    await t.run('DROP TABLE audit_log');
     const res = await put({ nudges_muted: true });
     expect(res.status).toBe(500);
     expect(await prefRows()).toHaveLength(0);

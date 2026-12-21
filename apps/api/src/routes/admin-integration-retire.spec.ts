@@ -481,9 +481,11 @@ describe('POST /api/admin/integrations/:id/restore', () => {
   });
 
   it('treats a pre-0046 retire (retired_by NULL) as the owner', async () => {
-    t.raw
-      .prepare(`UPDATE integrations SET retired_at = ?, retired_by = NULL WHERE id = ?`)
-      .run(CLAIMED_AT, I_MAIN);
+    await t.run(
+      `UPDATE integrations SET retired_at = ?, retired_by = NULL WHERE id = ?`,
+      CLAIMED_AT,
+      I_MAIN,
+    );
     expect((await adminRestore(I_MAIN)).body.error.code).toBe('INTEGRATION_RETIRED_BY_OWNER');
   });
 

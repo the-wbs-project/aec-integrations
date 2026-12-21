@@ -360,13 +360,17 @@ describe('one send per ref, ever (Q5)', () => {
 describe('races and replays', () => {
   it('maps a racing send of the same ref to PRODUCT_PROPOSED_DURING_PROMOTE, writing nothing', async () => {
     const RACER = uuid(61);
-    const racing = racingFactory(t.factory, () => {
-      t.raw
-        .prepare(
-          `INSERT INTO product_proposals (id, vendor_id, ref, payload, proposed_at, created_at, updated_at)
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(
+        `INSERT INTO product_proposals (id, vendor_id, ref, payload, proposed_at, created_at, updated_at)
            VALUES (?, ?, ?, '{}', ?, ?, ?)`,
-        )
-        .run(RACER, OWNED, REF, OWNED_AT, OWNED_AT, OWNED_AT);
+        RACER,
+        OWNED,
+        REF,
+        OWNED_AT,
+        OWNED_AT,
+        OWNED_AT,
+      );
     });
     const body = newProductBody([{ ref: 'v1', supabaseId: OWNED, name: 'Bentley' }]);
     await expect(ingest(body, { jobId: 'job-race', dbFor: racing })).rejects.toMatchObject({
@@ -389,8 +393,8 @@ describe('races and replays', () => {
   });
 
   it('aborts with VENDOR_RETURNED_DURING_PROMOTE when the vendor is returned mid-promote, then creates on re-push', async () => {
-    const racing = racingFactory(t.factory, () => {
-      t.raw.prepare(`UPDATE vendors SET owned_at = NULL WHERE id = ?`).run(OWNED);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(`UPDATE vendors SET owned_at = NULL WHERE id = ?`, OWNED);
     });
     const body = newProductBody([{ ref: 'v1', supabaseId: OWNED, name: 'Bentley' }]);
     await expect(ingest(body, { jobId: 'job-returned', dbFor: racing })).rejects.toMatchObject({

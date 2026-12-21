@@ -55,24 +55,21 @@ const AECI_1460_ROW = COLLECTION_METHOD_CHANGES.find(
 )!;
 
 /** Store one classification for an existing page view (AECI-1460 table filter). */
-function classifyRow(id: number, cls: string, day: string, version = 'v1'): void {
-  t.raw
-    .prepare(
-      `INSERT INTO page_view_classifications
+async function classifyRow(id: number, cls: string, day: string, version = 'v1'): Promise<void> {
+  await t.run(
+    `INSERT INTO page_view_classifications
          (page_view_id, class, reason_codes, classifier_version, evaluated_at,
           evidence_from, evidence_to, view_day, created_at)
        VALUES (?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      id,
-      cls,
-      version,
-      `${day}T23:59:00.000Z`,
-      `${day}T00:00:00.000Z`,
-      `${day}T00:00:00.000Z`,
-      day,
-      `${day}T23:59:00.000Z`,
-    );
+    id,
+    cls,
+    version,
+    `${day}T23:59:00.000Z`,
+    `${day}T00:00:00.000Z`,
+    `${day}T00:00:00.000Z`,
+    day,
+    `${day}T23:59:00.000Z`,
+  );
 }
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -284,8 +281,8 @@ describe('GET /api/admin/overview — digest parity (the AECI-574 acceptance cri
       .from(pageViews);
     for (const r of rows) {
       if (!r.createdAt.startsWith(DAY)) continue;
-      if (r.productId === u(1)) classifyRow(r.id, 'identified_automation', DAY);
-      if (r.productId === u(2)) classifyRow(r.id, 'unresolved', DAY);
+      if (r.productId === u(1)) await classifyRow(r.id, 'identified_automation', DAY);
+      if (r.productId === u(2)) await classifyRow(r.id, 'unresolved', DAY);
     }
 
     const metrics = await collectAnalyticsMetrics(t.db, windowsForDay(DAY));
@@ -516,30 +513,27 @@ describe('GET /api/admin/overview — the status strip and ?recompute=1 (§13 D8
     // reason that helper exists. If this ever fails, the §5.1 strip and the §5.6
     // screen have started reporting different check counts on the default view.
     await seedDay();
-    t.raw
-      .prepare(
-        'INSERT INTO job_runs (job, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?)',
-      )
-      .run(
-        'data-quality',
-        '2026-08-11T04:00:00.000Z',
-        '2026-08-11T04:01:00.000Z',
-        'failed',
-        JSON.stringify({
-          job: 'data-quality',
-          durationMs: 900,
-          email: 'sent',
-          checks: [
-            {
-              id: 'promotion_status_invariant',
-              label: "Catalog rows not at promotion_status='promoted'",
-              severity: 'error',
-              count: 3,
-              sample: ['a'],
-            },
-          ],
-        }),
-      );
+    await t.run(
+      'INSERT INTO job_runs (job, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?)',
+      'data-quality',
+      '2026-08-11T04:00:00.000Z',
+      '2026-08-11T04:01:00.000Z',
+      'failed',
+      JSON.stringify({
+        job: 'data-quality',
+        durationMs: 900,
+        email: 'sent',
+        checks: [
+          {
+            id: 'promotion_status_invariant',
+            label: "Catalog rows not at promotion_status='promoted'",
+            severity: 'error',
+            count: 3,
+            sample: ['a'],
+          },
+        ],
+      }),
+    );
 
     const body = await overview();
     expect(body.status.data_quality).toMatchObject({
@@ -896,23 +890,20 @@ describe('GET /api/admin/overview — class deltas, the class series and seams (
         ...extra,
       })
       .returning({ id: pageViews.id });
-    t.raw
-      .prepare(
-        `INSERT INTO page_view_classifications
+    await t.run(
+      `INSERT INTO page_view_classifications
            (page_view_id, class, reason_codes, classifier_version, evaluated_at,
             evidence_from, evidence_to, view_day, created_at)
          VALUES (?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        row!.id,
-        cls,
-        version,
-        `${day}T23:59:00.000Z`,
-        `${day}T00:00:00.000Z`,
-        `${day}T00:00:00.000Z`,
-        day,
-        `${day}T23:59:00.000Z`,
-      );
+      row!.id,
+      cls,
+      version,
+      `${day}T23:59:00.000Z`,
+      `${day}T00:00:00.000Z`,
+      `${day}T00:00:00.000Z`,
+      day,
+      `${day}T23:59:00.000Z`,
+    );
   }
   const delta = (body: AdminOverviewResponse, cls: string) =>
     body.classification.counts.find((c) => c.class === cls)?.delta_day;

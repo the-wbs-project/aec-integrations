@@ -402,7 +402,8 @@ describe('GET /api/admin/reindex/submissions', () => {
     }
     // Record the SQL the handler prepares. The causes read has no parameter of its
     // own besides the id list, so its placeholder count IS its bound-param count.
-    const prepare = vi.spyOn(t.raw, 'prepare');
+    const prepare = vi.fn<(sql: string, params: unknown[]) => void>();
+    const stopPrepare = t.onStatement(prepare);
     const { body } = await get('?perPage=3');
     expect(body.data).toHaveLength(3);
     const causeRead = prepare.mock.calls
@@ -410,7 +411,7 @@ describe('GET /api/admin/reindex/submissions', () => {
       .find((q) => q.includes('from "recrawl_submission_causes"') && q.includes(' in ('));
     expect(causeRead).toBeDefined();
     expect(causeRead!.match(/\?/g)).toHaveLength(3);
-    prepare.mockRestore();
+    stopPrepare();
   });
 
   it('skips the causes read on an empty page', async () => {

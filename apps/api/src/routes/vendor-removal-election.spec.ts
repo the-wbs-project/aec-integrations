@@ -93,8 +93,8 @@ async function vendorWrote(after: Record<string, string>) {
 }
 
 /** No vendor save is on the record. */
-const forgetVendorSaves = () =>
-  t.raw.prepare('UPDATE products SET vendor_authored_hashes = NULL').run();
+const forgetVendorSaves = async () =>
+  await t.run('UPDATE products SET vendor_authored_hashes = NULL');
 
 beforeEach(async () => {
   t = await makeTestDb();
@@ -185,12 +185,12 @@ describe('POST: the window', () => {
 
   it('is closed for a product that never had a plan', async () => {
     await t.db.update(products).set({ slug: 'widget' });
-    t.raw.prepare('DELETE FROM licenses').run();
+    await t.run('DELETE FROM licenses');
     expect(await code(await post())).toBe(ApiErrorCode.REMOVAL_ELECTION_CLOSED);
   });
 
   it('is refused after a termination', async () => {
-    t.raw.prepare("UPDATE licenses SET end_reason = 'banned'").run();
+    await t.run("UPDATE licenses SET end_reason = 'banned'");
     const res = await post();
     expect(res.status).toBe(409);
     expect(await code(res)).toBe(ApiErrorCode.REMOVAL_ELECTION_CLOSED);
@@ -276,7 +276,7 @@ describe('POST: who and what', () => {
   });
 
   it('leaves a promote-written field alone: no vendor save wrote it', async () => {
-    forgetVendorSaves();
+    await forgetVendorSaves();
     await vendorWrote({ apiDocsUrl: 'https://acme.example/api' });
     await post();
     expect(await product()).toMatchObject({
@@ -375,9 +375,9 @@ describe('POST: the proof on the record, with no audit history (AECI-1912)', () 
       .where(eq(products.id, PRODUCT));
   }
 
-  beforeEach(() => {
-    t.raw.prepare('DELETE FROM audit_log').run();
-    forgetVendorSaves();
+  beforeEach(async () => {
+    await t.run('DELETE FROM audit_log');
+    await forgetVendorSaves();
   });
 
   it('blanks a field whose stored value matches the stored hash, and drops its hash', async () => {

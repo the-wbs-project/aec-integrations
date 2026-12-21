@@ -462,7 +462,7 @@ describe('the job_runs row for indexnow-send (ruling 2026-10-27)', () => {
     await enqueueIndexNowUrls(t.db, [url('a'), url('b')]);
     const plan = await batch();
     // Take the bookkeeping table away. The ledger tables are untouched.
-    t.raw.exec('DROP TABLE job_runs');
+    await t.exec('DROP TABLE job_runs');
 
     const res = await post(resultPath(plan.batchId), { body: report(plan.ids) });
 

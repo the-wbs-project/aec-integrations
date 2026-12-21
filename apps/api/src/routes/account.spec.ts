@@ -412,7 +412,7 @@ describe('DELETE /api/account', () => {
     ]);
     // With foreign keys off, no cascade fires: only the batch's own statements can
     // remove the rows.
-    t.raw.pragma('foreign_keys = OFF');
+    await t.exec('PRAGMA foreign_keys = OFF');
 
     const res = await run(
       createDeleteAccountHandler(
@@ -1074,18 +1074,14 @@ describe('DELETE /api/account', () => {
     ]);
   });
 
-  it('pins the inbound FKs to profiles(id) at thirty-six — AUTH_AND_RLS.md §8 is the register', () => {
+  it('pins the inbound FKs to profiles(id) at thirty-six — AUTH_AND_RLS.md §8 is the register', async () => {
     // A new FK to `profiles` must be nulled in the erasure batch (or be SET NULL and
     // nulled explicitly) and added to the §8 table. This count fails first, so the
     // person adding the column is sent to both places.
-    const rows = t.raw
-      .prepare(
-        `SELECT m.name AS tbl, f."from" AS col FROM sqlite_master m,
+    const rows = (await t.all(`SELECT m.name AS tbl, f."from" AS col FROM sqlite_master m,
                 pragma_foreign_key_list(m.name) f
           WHERE m.type = 'table' AND f."table" = 'profiles'
-          ORDER BY m.name, f."from"`,
-      )
-      .all() as Array<{ tbl: string; col: string }>;
+          ORDER BY m.name, f."from"`)) as Array<{ tbl: string; col: string }>;
     expect(rows.map((r) => `${r.tbl}.${r.col}`)).toEqual([
       'audit_log.actor_id',
       // AECI-2139 (0138). SET NULL, and nulled explicitly by the erasure.
@@ -1580,15 +1576,15 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
       },
     ]);
     // A malformed value written by hand must not block the erasure (security review).
-    t.raw
-      .prepare(
-        `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, before_state, metadata, created_at)
+    await t.run(
+      `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, before_state, metadata, created_at)
          VALUES (?, 'system', 'profile.updated', 'profile', ?, 'not json', 'not json', '2026-01-01T00:00:00.000Z')`,
-      )
-      .run(u(964), USER);
-    const malformed = () =>
-      t.raw.prepare('SELECT before_state, metadata FROM audit_log WHERE id = ?').get(u(964));
-    const malformedBefore = malformed();
+      u(964),
+      USER,
+    );
+    const malformed = async () =>
+      await t.get('SELECT before_state, metadata FROM audit_log WHERE id = ?', u(964));
+    const malformedBefore = await malformed();
     const before = await t.db
       .select()
       .from(auditLog)
@@ -1602,7 +1598,7 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
       'delete',
     );
     expect(res.status).toBe(200);
-    expect(malformed()).toEqual(malformedBefore);
+    expect(await malformed()).toEqual(malformedBefore);
 
     const rows = await t.db
       .select()

@@ -64,7 +64,7 @@ let t: TestDb;
 beforeEach(async () => {
   t = await makeTestDb();
   for (const file of ['data-objects.sql', 'product-relations-fixtures.sql']) {
-    t.raw.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
+    await t.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
   }
 });
 afterEach(() => t.dispose());
@@ -716,14 +716,12 @@ describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
   // these read the emitted SQL (`docs/TESTING_STRATEGY.md` §6.3).
   it('every statement binds fewer than 100 parameters and uses no compound SELECT', async () => {
     const prepared: string[] = [];
-    const prepare = t.raw.prepare.bind(t.raw);
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((source: string) => {
+    const stop = t.onStatement((source) => {
       prepared.push(source);
-      return prepare(source);
     });
     const batch = vi.spyOn(t.db, 'batch');
     await detail('fixture-keystone-quality');
-    spy.mockRestore();
+    stop();
     expect(batch).toHaveBeenCalledTimes(1);
     const lane = prepared.filter((s) => s.includes('"product_data_objects"'));
     // The data-list read, the two lane sides, and the widened hide key's siblings.

@@ -198,7 +198,7 @@ describe('PATCH /api/admin/products/:id/connector-kind', () => {
   it('refuses when a promote moves the product off a connector role mid-request', async () => {
     const original = t.db.batch.bind(t.db);
     vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
-      t.raw.prepare("UPDATE products SET product_role = 'application' WHERE id = ?").run(CONNECTOR);
+      await t.run("UPDATE products SET product_role = 'application' WHERE id = ?", CONNECTOR);
       return original(queries);
     });
     const res = await patch(CONNECTOR, { connector_kind: 'sync_service' });

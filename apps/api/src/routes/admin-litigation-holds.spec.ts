@@ -160,12 +160,8 @@ describe('POST /api/admin/litigation-holds', () => {
     // The early read misses a hold committed after it; the index is the backstop.
     let error: unknown;
     try {
-      t.raw
-        .prepare(
-          `INSERT INTO litigation_holds (id, scope, reason, placed_by, placed_at, created_at)
-           VALUES ('h1', 'global', 'a', 'x', 'now', 'now'), ('h2', 'global', 'b', 'x', 'now', 'now')`,
-        )
-        .run();
+      await t.run(`INSERT INTO litigation_holds (id, scope, reason, placed_by, placed_at, created_at)
+           VALUES ('h1', 'global', 'a', 'x', 'now', 'now'), ('h2', 'global', 'b', 'x', 'now', 'now')`);
     } catch (e) {
       error = e;
     }

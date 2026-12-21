@@ -370,8 +370,8 @@ describe('DELETE …/links', () => {
     const auditsBefore = (await auditRows()).length;
     const maintainedBefore = (await row(I_MAIN)).lastReviewedAt;
     // A factory whose batch first lets a "concurrent" request delete the row.
-    const racing = racingFactory(t.factory, () => {
-      t.raw.prepare(`DELETE FROM integration_vendor_links`).run();
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(`DELETE FROM integration_vendor_links`);
     });
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());
@@ -508,12 +508,14 @@ describe('a retired row takes no link write (AECI-1010)', () => {
   });
 
   it('refuses a PUT whose batch meets a retire that landed after the read', async () => {
-    const racing = racingFactory(t.factory, () => {
-      t.raw
-        .prepare(
-          `UPDATE integrations SET built_by_vendor_id = ?, claimed_at = ?, retired_at = ? WHERE id = ?`,
-        )
-        .run(VENDOR_B, OLD, RETIRED_AT, I_MAIN);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(
+        `UPDATE integrations SET built_by_vendor_id = ?, claimed_at = ?, retired_at = ? WHERE id = ?`,
+        VENDOR_B,
+        OLD,
+        RETIRED_AT,
+        I_MAIN,
+      );
     });
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());

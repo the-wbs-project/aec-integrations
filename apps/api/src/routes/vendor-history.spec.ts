@@ -304,7 +304,7 @@ describe('GET /api/vendor/history — projection', () => {
   it('a failed name lookup degrades to null and warns with the entity type', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      t.raw.exec('ALTER TABLE integrations RENAME TO integrations_gone');
+      await t.exec('ALTER TABLE integrations RENAME TO integrations_gone');
       const retired = ((await getJson(AUTH_A)).body.data as VendorHistoryItem[]).find(
         (i) => i.id === uuid(1007),
       );
@@ -319,11 +319,9 @@ describe('GET /api/vendor/history — projection', () => {
   });
 
   it('reduces odd after_state and metadata in SQL without failing the read', async () => {
-    const insert = t.raw.prepare(
-      `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, vendor_id,
+    const insert = `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, vendor_id,
          after_state, metadata, created_at)
-       VALUES (?, 'admin', 'vendor.updated', 'vendor', ?, ?, ?, ?, ?)`,
-    );
+       VALUES (?, 'admin', 'vendor.updated', 'vendor', ?, ?, ?, ?, ?)`;
     const cases: [number, string | null, string | null][] = [
       [30, '{not json', '{"reason":"Hidden","reasonVisibility":"vendor"'],
       [31, '["a","b"]', '["reasonVisibility"]'],
@@ -341,7 +339,8 @@ describe('GET /api/vendor/history — projection', () => {
       ],
     ];
     for (const [n, after, meta] of cases) {
-      insert.run(
+      await t.run(
+        insert,
         uuid(1000 + n),
         VENDOR_A,
         VENDOR_A,
@@ -368,9 +367,7 @@ describe('GET /api/vendor/history — projection', () => {
   });
 
   it('reads the entity name now, not at write time', async () => {
-    await t.raw
-      .prepare('UPDATE products SET name = ? WHERE id = ?')
-      .run('Renamed Product', SHARED_PRODUCT);
+    await t.run('UPDATE products SET name = ? WHERE id = ?', 'Renamed Product', SHARED_PRODUCT);
     const edit = ((await getJson(AUTH_A)).body.data as VendorHistoryItem[]).find(
       (i) => i.id === uuid(1001),
     );
@@ -575,20 +572,19 @@ describe('GET /api/vendor/history.csv', () => {
   });
 
   it(`stops at ${VENDOR_HISTORY_CSV_MAX_ROWS} rows and says so`, async () => {
-    const insert = t.raw.prepare(
-      `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, vendor_id, created_at)
-       VALUES (?, 'user', 'vendor.updated', 'vendor', ?, ?, ?)`,
-    );
-    t.raw.transaction(() => {
+    const insert = `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, vendor_id, created_at)
+       VALUES (?, 'user', 'vendor.updated', 'vendor', ?, ?, ?)`;
+    await t.transaction(async () => {
       for (let i = 0; i < VENDOR_HISTORY_CSV_MAX_ROWS; i++) {
-        insert.run(
+        await t.run(
+          insert,
           `bulk-${String(i).padStart(6, '0')}`,
           VENDOR_B,
           VENDOR_B,
           '2026-09-01T00:00:00.000Z',
         );
       }
-    })();
+    });
     const { res, text } = await getCsv(AUTH_B);
     expect(res.headers.get('x-aeci-truncated')).toBe('true');
     expect(res.headers.get('x-aeci-total-rows')).toBe(String(VENDOR_HISTORY_CSV_MAX_ROWS + 2));

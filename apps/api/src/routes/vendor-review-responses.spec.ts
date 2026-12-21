@@ -296,13 +296,16 @@ describe('POST /api/vendor/reviews/:reviewId/response — create', () => {
   });
 
   it('answers EXISTS to the loser of two seats racing to create, with no audit row', async () => {
-    const racing = racingFactory(t.factory, () => {
-      t.raw
-        .prepare(
-          `INSERT INTO review_responses (id, review_id, vendor_id, body, status, created_at, updated_at)
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(
+        `INSERT INTO review_responses (id, review_id, vendor_id, body, status, created_at, updated_at)
              VALUES (?, ?, ?, 'won the race', 'pending', ?, ?)`,
-        )
-        .run(uuid(900), R1, VENDOR_A, T0, T0);
+        uuid(900),
+        R1,
+        VENDOR_A,
+        T0,
+        T0,
+      );
     });
     const res = await submit(AUTH_A, R1, { body: 'Lost the race.' }, racing);
     expect(res.status).toBe(409);
@@ -444,12 +447,12 @@ describe('PATCH /api/vendor/reviews/:reviewId/response — edit', () => {
 
   it('commits nothing when an admin decision lands between the read and the batch', async () => {
     await seedReply(R1, 'pending');
-    const racing = racingFactory(t.factory, () => {
-      t.raw
-        .prepare(
-          `UPDATE review_responses SET status = 'published', published_at = ? WHERE review_id = ?`,
-        )
-        .run(T0, R1);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(
+        `UPDATE review_responses SET status = 'published', published_at = ? WHERE review_id = ?`,
+        T0,
+        R1,
+      );
     });
     const res = await edit(AUTH_A, R1, { body: 'Edited.' }, racing);
     expect(res.status).toBe(409);
@@ -508,12 +511,11 @@ describe('POST /api/vendor/reviews/:reviewId/response/withdraw', () => {
 
   it('answers REMOVED when AECi removed the reply mid-request', async () => {
     await seedReply(R1, 'published');
-    const racing = racingFactory(t.factory, () => {
-      t.raw
-        .prepare(
-          `UPDATE review_responses SET status = 'removed', published_at = NULL WHERE review_id = ?`,
-        )
-        .run(R1);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(
+        `UPDATE review_responses SET status = 'removed', published_at = NULL WHERE review_id = ?`,
+        R1,
+      );
     });
     const res = await withdraw(AUTH_A, R1, racing);
     expect(res.status).toBe(409);

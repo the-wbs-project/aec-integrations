@@ -551,8 +551,8 @@ describe('PATCH /api/vendor/integrations/:id — the race guard', () => {
    *  concurrent write would land between the handler's read and its batch. */
   function racing(statement: string, ...params: unknown[]) {
     return createUpdateVendorIntegrationHandler(
-      racingFactory(t.factory, (attempt) => {
-        if (attempt === 1) t.raw.prepare(statement).run(...params);
+      racingFactory(t.factory, async (attempt) => {
+        if (attempt === 1) await t.run(statement, ...params);
       }),
     );
   }

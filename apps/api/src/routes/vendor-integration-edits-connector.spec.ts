@@ -671,8 +671,8 @@ describe('a connector_evidenced_pairs row — the gate, in order (AECI-1090)', (
 describe('a connector_evidenced_pairs row — the race guard (AECI-1090)', () => {
   function racing(statement: string, ...params: unknown[]) {
     return createUpdateVendorIntegrationHandler(
-      racingFactory(t.factory, (attempt) => {
-        if (attempt === 1) t.raw.prepare(statement).run(...params);
+      racingFactory(t.factory, async (attempt) => {
+        if (attempt === 1) await t.run(statement, ...params);
       }),
     );
   }

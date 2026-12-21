@@ -48,7 +48,7 @@ let t: TestDb;
 beforeEach(async () => {
   t = await makeTestDb();
   for (const file of ['data-objects.sql', 'product-relations-fixtures.sql']) {
-    t.raw.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
+    await t.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
   }
 });
 afterEach(() => t.dispose());

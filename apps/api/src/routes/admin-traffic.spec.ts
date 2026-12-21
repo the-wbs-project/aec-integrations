@@ -8,7 +8,7 @@ import {
   AdminTrafficBreakdownResponseSchema,
   type AdminTrafficBreakdownResponse,
 } from '@aeci/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { auditLog, pageViews, products } from '../db/schema';
 import type { Env } from '../env';
@@ -286,16 +286,14 @@ describe('GET /api/admin/traffic/breakdown — every dimension', () => {
 describe('GET /api/admin/traffic/breakdown — one statement per page (AECI-1492)', () => {
   /** Every statement that groups `page_views`, captured from the raw handle. */
   async function groupedStatements(query: string): Promise<string[]> {
-    const original = t.raw.prepare.bind(t.raw);
     const seen: string[] = [];
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((sql: string) => {
+    const stop = t.onStatement((sql) => {
       if (/from\s+"page_views"/i.test(sql) && /group by/i.test(sql)) seen.push(sql);
-      return original(sql);
     });
     try {
       await breakdown(query);
     } finally {
-      spy.mockRestore();
+      stop();
     }
     return seen;
   }
@@ -348,16 +346,14 @@ describe('GET /api/admin/traffic/breakdown — one statement per page (AECI-1492
 describe('GET /api/admin/traffic/breakdown — window_total off the grouped statement (AECI-2225)', () => {
   /** Every `page_views` statement that does NOT group: the window counts. */
   async function ungroupedCounts(query: string): Promise<string[]> {
-    const original = t.raw.prepare.bind(t.raw);
     const seen: string[] = [];
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((sql: string) => {
+    const stop = t.onStatement((sql) => {
       if (/from\s+"page_views"/i.test(sql) && !/group by/i.test(sql)) seen.push(sql);
-      return original(sql);
     });
     try {
       await breakdown(query);
     } finally {
-      spy.mockRestore();
+      stop();
     }
     return seen;
   }

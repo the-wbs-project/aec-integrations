@@ -530,7 +530,7 @@ describe('POST /api/admin/legal-versions: the publish', () => {
 
   it('rolls the batch back whole when the audit insert fails', async () => {
     await putPdf();
-    t.raw.prepare('DROP TABLE audit_log').run();
+    await t.run('DROP TABLE audit_log');
     const res = await post(body());
     expect(res.status).toBe(500);
     expect(await t.db.select().from(legalVersions)).toEqual([]);
@@ -894,7 +894,7 @@ describe('POST /api/admin/legal-versions/:id/notice', () => {
   it('rolls the outcome back with its audit row when the audit insert fails', async () => {
     const row = await published();
     await seedCompanies();
-    t.raw.prepare('DROP TABLE audit_log').run();
+    await t.run('DROP TABLE audit_log');
     const res = await resend(row.id, { now: new Date('2026-11-13T12:00:00.000Z') });
     expect(res.status).toBe(500);
     // The update did not land alone: the row still shows the publish's outcome.

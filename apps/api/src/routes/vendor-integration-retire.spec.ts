@@ -463,9 +463,11 @@ describe('POST /api/vendor/integrations/:id/restore — the owner restores', () 
 
   // AECI-1046: only an admin restores an admin retire.
   it('refuses an AECi retire with 403 INTEGRATION_RETIRED_BY_AECI and writes nothing', async () => {
-    t.raw
-      .prepare(`UPDATE integrations SET retired_at = ?, retired_by = 'aeci' WHERE id = ?`)
-      .run('2026-09-22T00:00:00.000Z', I_MAIN);
+    await t.run(
+      `UPDATE integrations SET retired_at = ?, retired_by = 'aeci' WHERE id = ?`,
+      '2026-09-22T00:00:00.000Z',
+      I_MAIN,
+    );
     const res = await restore(AUTH_B, I_MAIN);
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('INTEGRATION_RETIRED_BY_AECI');
@@ -474,18 +476,22 @@ describe('POST /api/vendor/integrations/:id/restore — the owner restores', () 
   });
 
   it('restores a pre-0046 retire (retired_by NULL), which was the owner', async () => {
-    t.raw
-      .prepare(`UPDATE integrations SET retired_at = ?, retired_by = NULL WHERE id = ?`)
-      .run('2026-09-22T00:00:00.000Z', I_MAIN);
+    await t.run(
+      `UPDATE integrations SET retired_at = ?, retired_by = NULL WHERE id = ?`,
+      '2026-09-22T00:00:00.000Z',
+      I_MAIN,
+    );
     const res = await restore(AUTH_B, I_MAIN);
     expect(res.status).toBe(200);
     expect((await row(I_MAIN)).retiredAt).toBeNull();
   });
 
   it('lists an AECi retire to the owner with retired_by = aeci', async () => {
-    t.raw
-      .prepare(`UPDATE integrations SET retired_at = ?, retired_by = 'aeci' WHERE id = ?`)
-      .run('2026-09-22T00:00:00.000Z', I_MAIN);
+    await t.run(
+      `UPDATE integrations SET retired_at = ?, retired_by = 'aeci' WHERE id = ?`,
+      '2026-09-22T00:00:00.000Z',
+      I_MAIN,
+    );
     const list = await call(AUTH_B, '/api/vendor/integrations', 'GET');
     const entry = (list.body.integrations as { id: string; retired_by: string | null }[]).find(
       (i) => i.id === I_MAIN,
@@ -540,10 +546,12 @@ describe('retire and contest races (AECI-1010)', () => {
 
   it('retireRaceSentinel: a concurrent retire aborts the batch and writes nothing', async () => {
     await t.db.update(products).set({ integrationCount: 5 });
-    const a = racingApp(AUTH_B, () => {
-      t.raw
-        .prepare(`UPDATE integrations SET retired_at = ? WHERE id = ?`)
-        .run('2026-09-21T00:00:00.000Z', I_MAIN);
+    const a = racingApp(AUTH_B, async () => {
+      await t.run(
+        `UPDATE integrations SET retired_at = ? WHERE id = ?`,
+        '2026-09-21T00:00:00.000Z',
+        I_MAIN,
+      );
     });
     const res = await send(a, `/api/vendor/integrations/${I_MAIN}/retire`);
     expect(res.status).toBe(409);
@@ -572,10 +580,12 @@ describe('retire and contest races (AECI-1010)', () => {
   });
 
   it('integrationLiveSentinel: a retire landing mid-submit refuses the contest', async () => {
-    const a = racingApp(AUTH_A, () => {
-      t.raw
-        .prepare(`UPDATE integrations SET retired_at = ? WHERE id = ?`)
-        .run('2026-09-21T00:00:00.000Z', I_MAIN);
+    const a = racingApp(AUTH_A, async () => {
+      await t.run(
+        `UPDATE integrations SET retired_at = ? WHERE id = ?`,
+        '2026-09-21T00:00:00.000Z',
+        I_MAIN,
+      );
     });
     const res = await send(a, `/api/vendor/integrations/${I_MAIN}/contests`, {
       field: 'name',
@@ -703,12 +713,15 @@ describe('retire closes private row threads (AECI-1536, §15.10)', () => {
     await t.db
       .insert(claims)
       .values({ id: CLAIM, integrationId: I_MAIN, dataObjectId: DO, direction: 'a_to_b' });
-    const a = racingApp(AUTH_B, () => {
-      t.raw
-        .prepare(
-          `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-        )
-        .run(THREAD, CLAIM, VENDOR_A, VENDOR_B, '2026-10-29T00:00:00.000Z');
+    const a = racingApp(AUTH_B, async () => {
+      await t.run(
+        `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+        THREAD,
+        CLAIM,
+        VENDOR_A,
+        VENDOR_B,
+        '2026-10-29T00:00:00.000Z',
+      );
     });
     const res = await send(a, `/api/vendor/integrations/${I_MAIN}/retire`);
     expect(res.status).toBe(409);

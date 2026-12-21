@@ -710,10 +710,12 @@ describe('POST /api/vendor/contests/:id/decision (owner path, predicate injected
   it('aborts when the row is reassigned between the re-check and the batch', async () => {
     const id = await ownerContest();
     const racing = createDecideContestHandler(
-      racingFactory(t.factory, () => {
-        t.raw
-          .prepare('UPDATE integrations SET built_by_vendor_id = ?, claimed_at = NULL WHERE id = ?')
-          .run(VENDOR_C, I_MAIN);
+      racingFactory(t.factory, async () => {
+        await t.run(
+          'UPDATE integrations SET built_by_vendor_id = ?, claimed_at = NULL WHERE id = ?',
+          VENDOR_C,
+          I_MAIN,
+        );
       }),
     );
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
@@ -1292,10 +1294,12 @@ describe('POST /api/vendor/integrations/:id/contests — self-disclaim (AECI-122
 
   it('writes nothing when the row is claimed between the read and the batch', async () => {
     const racing = createSubmitContestHandler(
-      racingFactory(t.factory, () => {
-        t.raw
-          .prepare('UPDATE integrations SET claimed_at = ? WHERE id = ?')
-          .run('2026-10-05T00:00:00.000Z', I_MAIN);
+      racingFactory(t.factory, async () => {
+        await t.run(
+          'UPDATE integrations SET claimed_at = ? WHERE id = ?',
+          '2026-10-05T00:00:00.000Z',
+          I_MAIN,
+        );
       }),
       () => false,
       undefined,

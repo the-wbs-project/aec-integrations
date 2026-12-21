@@ -608,28 +608,26 @@ describe('GET /api/admin/page-views — stored classification (AECI-1345)', () =
 
 describe('GET /api/admin/page-views — the class filter (AECI-1461)', () => {
   /** Raw insert of one classification row, so a test can pick the class and version. */
-  function classify(path: string, cls: string, version: string, evaluatedAt: string) {
-    const { id, d } = t.raw
-      .prepare(`SELECT id, substr(created_at, 1, 10) AS d FROM page_views WHERE path = ?`)
-      .get(path) as { id: number; d: string };
-    t.raw
-      .prepare(
-        `INSERT INTO page_view_classifications
+  async function classify(path: string, cls: string, version: string, evaluatedAt: string) {
+    const { id, d } = (await t.get(
+      `SELECT id, substr(created_at, 1, 10) AS d FROM page_views WHERE path = ?`,
+      path,
+    )) as { id: number; d: string };
+    await t.run(
+      `INSERT INTO page_view_classifications
            (page_view_id, class, reason_codes, classifier_version, evaluated_at,
             evidence_from, evidence_to, view_day, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        cls,
-        JSON.stringify(['no_corroboration']),
-        version,
-        evaluatedAt,
-        `${d}T00:00:00.000Z`,
-        `${d}T00:00:00.000Z`,
-        d,
-        evaluatedAt,
-      );
+      id,
+      cls,
+      JSON.stringify(['no_corroboration']),
+      version,
+      evaluatedAt,
+      `${d}T00:00:00.000Z`,
+      `${d}T00:00:00.000Z`,
+      d,
+      evaluatedAt,
+    );
   }
 
   const T1 = '2026-08-11T01:00:00.000Z';
@@ -639,9 +637,9 @@ describe('GET /api/admin/page-views — the class filter (AECI-1461)', () => {
     await seed();
     // Human rows: product + vendor + taxonomy + /administrators. The taxonomy
     // row is left unclassified on purpose.
-    classify('/products/:slug', 'unresolved', 'v1', T1);
-    classify('/vendors/:slug', 'browser_with_human_evidence', 'v1', T1);
-    classify('/administrators', 'suspected_automation', 'v1', T1);
+    await classify('/products/:slug', 'unresolved', 'v1', T1);
+    await classify('/vendors/:slug', 'browser_with_human_evidence', 'v1', T1);
+    await classify('/administrators', 'suspected_automation', 'v1', T1);
   });
 
   it('returns only rows whose latest class matches, and the row shows that class', async () => {
@@ -652,7 +650,7 @@ describe('GET /api/admin/page-views — the class filter (AECI-1461)', () => {
   });
 
   it('filters on the latest version, not on any version the row ever had', async () => {
-    classify('/products/:slug', 'identified_automation', 'v2', T2);
+    await classify('/products/:slug', 'identified_automation', 'v2', T2);
     expect(paths(await feed(`${RANGE}&class=unresolved`))).toEqual([]);
     const v2 = await feed(`${RANGE}&class=identified_automation`);
     expect(paths(v2)).toEqual(['/products/:slug']);
@@ -660,7 +658,7 @@ describe('GET /api/admin/page-views — the class filter (AECI-1461)', () => {
   });
 
   it('breaks an evaluated_at tie on the larger id, the same rule the column uses', async () => {
-    classify('/vendors/:slug', 'suspected_automation', 'v2', T1);
+    await classify('/vendors/:slug', 'suspected_automation', 'v2', T1);
     const body = await feed(`${RANGE}&class=suspected_automation`);
     expect(paths(body)).toEqual(['/administrators', '/vendors/:slug']);
     for (const row of body.data) expect(row.classification?.class).toBe('suspected_automation');
@@ -724,7 +722,7 @@ describe('GET /api/admin/page-views — the class filter (AECI-1461)', () => {
       cfAsn: 7922,
       createdAt: '2026-08-11T01:00:00.000Z',
     });
-    classify('/day-two', 'unresolved', 'v2', '2026-08-12T01:00:00.000Z');
+    await classify('/day-two', 'unresolved', 'v2', '2026-08-12T01:00:00.000Z');
     const two = await feed('from=2026-08-10&to=2026-08-11');
     const seam = two.notes.find((n) => n.code === 'classification_version_seam');
     expect(seam?.params).toMatchObject({

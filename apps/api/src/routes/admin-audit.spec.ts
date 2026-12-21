@@ -543,14 +543,16 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
     ]),
   );
 
-  function plan(sql: { sql: string; params: unknown[] }): string[] {
-    const rows = t.raw.prepare(`EXPLAIN QUERY PLAN ${sql.sql}`).all(...sql.params) as {
+  async function plan(sql: { sql: string; params: unknown[] }): Promise<string[]> {
+    const rows = (await t.all(`EXPLAIN QUERY PLAN ${sql.sql}`, ...sql.params)) as {
       detail: string;
     }[];
     return rows.map((r) => r.detail);
   }
 
-  function plans(params: Record<string, string>): { page: string[]; total: string[] } {
+  async function plans(
+    params: Record<string, string>,
+  ): Promise<{ page: string[]; total: string[] }> {
     const query = AdminAuditLogQuerySchema.parse(params);
     const queries = adminAuditPageQueries(
       t.db,
@@ -558,13 +560,13 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
       adminAuditLogPaging(query),
     );
     return {
-      page: plan(queries.page.toSQL()),
-      total: queries.total ? plan(queries.total.toSQL()) : [],
+      page: await plan(queries.page.toSQL()),
+      total: queries.total ? await plan(queries.total.toSQL()) : [],
     };
   }
 
-  function planFor(params: Record<string, string>): string[] {
-    const { page, total } = plans(params);
+  async function planFor(params: Record<string, string>): Promise<string[]> {
+    const { page, total } = await plans(params);
     return [...page, ...total];
   }
 
@@ -579,7 +581,7 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
     ['none, order=asc', { order: 'asc' }],
   ] as const)('%s: walks audit_log_created_at_idx, never a bare SCAN', async (_name, params) => {
     await seedLedger();
-    const lines = planFor(params);
+    const lines = await planFor(params);
     expect(bareScans(lines), lines.join('\n')).toEqual([]);
     for (const line of scans(lines)) expect(line).toMatch(/USING .*INDEX audit_log_created_at_idx/);
   });
@@ -587,7 +589,7 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
   for (const [name, params] of Object.entries(ALL_FILTERED)) {
     it(`${name}: SEARCHes an index, never a SCAN`, async () => {
       await seedLedger();
-      const lines = planFor(params);
+      const lines = await planFor(params);
       expect(scans(lines), lines.join('\n')).toEqual([]);
       expect(searches(lines), lines.join('\n')).toBe(true);
     });
@@ -603,13 +605,13 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
     ['before alone, order=asc', { before: CURSOR_5, order: 'asc' }],
   ] as const)('%s: the page SEARCHes audit_log_created_at_idx', async (_name, params) => {
     await seedLedger();
-    const { page, total } = plans(params);
+    const { page, total } = await plans(params);
     expect(scans(page), page.join('\n')).toEqual([]);
     expect(page.some((l) => /^SEARCH audit_log USING INDEX audit_log_created_at_idx/.test(l))).toBe(
       true,
     );
     expect(bareScans(total), total.join('\n')).toEqual([]);
-    expect(plans({ ...params, count: '0' }).total).toEqual([]);
+    expect((await plans({ ...params, count: '0' })).total).toEqual([]);
   });
 
   // The control: the two shapes the schema refuses DO plan as a SCAN, which is
@@ -623,7 +625,9 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
       'actorType' in filter
         ? eq(auditLog.actorType, filter.actorType)
         : eq(auditLog.entityId, filter.entityId);
-    const lines = plan(adminAuditPageQueries(t.db, where, { page: 1, perPage: 25 }).total.toSQL());
+    const lines = await plan(
+      adminAuditPageQueries(t.db, where, { page: 1, perPage: 25 }).total.toSQL(),
+    );
     expect(scans(lines), lines.join('\n')).not.toEqual([]);
   });
 });

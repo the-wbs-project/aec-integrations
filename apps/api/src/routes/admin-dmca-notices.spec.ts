@@ -134,7 +134,10 @@ const audits = () => t.db.select().from(auditLog).where(eq(auditLog.entityType, 
  * handler's early read and its batch. `after()` runs once that batch has committed and
  * before the handler reads anything else: the write that lands just after this one.
  */
-function racingApp(before: () => void, after: () => void = () => {}) {
+function racingApp(
+  before: () => unknown,
+  after: () => unknown = () => {},
+) {
   const realFactory = t.factory;
   let fired = false;
   const factory: typeof realFactory = (env, opts) => {
@@ -145,9 +148,9 @@ function racingApp(before: () => void, after: () => void = () => {}) {
     ) => {
       if (fired) return batch(stmts);
       fired = true;
-      before();
+      await before();
       const out = await batch(stmts);
-      after();
+      await after();
       return out;
     };
     return ctx;
@@ -169,7 +172,7 @@ function racingApp(before: () => void, after: () => void = () => {}) {
     );
 }
 
-const deleteAccount = () => t.raw.prepare('DELETE FROM profiles WHERE id = ?').run(ACCOUNT);
+const deleteAccount = async () => await t.run('DELETE FROM profiles WHERE id = ?', ACCOUNT);
 
 describe('POST /api/admin/dmca-notices', () => {
   it('logs a notice with its audit row, holding no personal data', async () => {
@@ -353,14 +356,17 @@ describe('POST /api/admin/dmca-notices', () => {
     let id = '';
     const send = racingApp(
       () => {},
-      () => {
-        const row = t.raw.prepare('SELECT id FROM dmca_notices').get() as { id: string };
+      async () => {
+        const row = (await t.get('SELECT id FROM dmca_notices')) as { id: string };
         id = row.id;
-        t.raw
-          .prepare('UPDATE dmca_notices SET notes = ?, updated_at = ? WHERE id = ?')
-          .run('Later edit.', '2026-11-23T16:00:00.000Z', id);
-        t.raw.prepare('UPDATE dmca_notices SET account_id = NULL WHERE id = ?').run(id);
-        deleteAccount();
+        await t.run(
+          'UPDATE dmca_notices SET notes = ?, updated_at = ? WHERE id = ?',
+          'Later edit.',
+          '2026-11-23T16:00:00.000Z',
+          id,
+        );
+        await t.run('UPDATE dmca_notices SET account_id = NULL WHERE id = ?', id);
+        await deleteAccount();
       },
     );
     const res = await send('POST', '/x', notice());
@@ -424,7 +430,7 @@ describe('POST /api/admin/dmca-notices', () => {
   });
 
   it('rolls the batch back whole when the audit insert fails', async () => {
-    t.raw.prepare('DROP TABLE audit_log').run();
+    await t.run('DROP TABLE audit_log');
     const res = await call('POST', '/api/admin/dmca-notices', notice());
     expect(res.status).toBe(500);
     expect(await t.db.select().from(dmcaNotices)).toEqual([]);
@@ -494,9 +500,11 @@ describe('PATCH /api/admin/dmca-notices/:id', () => {
       ) => {
         if (!moved) {
           moved = true;
-          t.raw
-            .prepare('UPDATE dmca_notices SET updated_at = ? WHERE id = ?')
-            .run('2026-11-23T15:00:00.500Z', created.id);
+          await t.run(
+            'UPDATE dmca_notices SET updated_at = ? WHERE id = ?',
+            '2026-11-23T15:00:00.500Z',
+            created.id,
+          );
         }
         return batch(stmts);
       };
@@ -579,10 +587,13 @@ describe('PATCH /api/admin/dmca-notices/:id', () => {
     now = new Date('2026-11-24T10:00:00.000Z');
     const send = racingApp(
       () => {},
-      () =>
-        t.raw
-          .prepare('UPDATE dmca_notices SET notes = ?, updated_at = ? WHERE id = ?')
-          .run('Another tab.', '2026-11-24T11:00:00.000Z', created.id),
+      async () =>
+        await t.run(
+          'UPDATE dmca_notices SET notes = ?, updated_at = ? WHERE id = ?',
+          'Another tab.',
+          '2026-11-24T11:00:00.000Z',
+          created.id,
+        ),
     );
     const res = await send('PATCH', `/x/${created.id}`, {
       expected_updated_at: created.updated_at,
@@ -604,13 +615,15 @@ describe('PATCH /api/admin/dmca-notices/:id', () => {
     now = new Date('2026-11-24T10:00:00.000Z');
     const send = racingApp(
       () => {},
-      () => {
+      async () => {
         // The account-deletion batch: null the link (Drizzle's `$onUpdate` moves
         // `updated_at`), then drop the profile.
-        t.raw
-          .prepare('UPDATE dmca_notices SET account_id = NULL, updated_at = ? WHERE account_id = ?')
-          .run('2026-11-24T11:00:00.000Z', ACCOUNT);
-        deleteAccount();
+        await t.run(
+          'UPDATE dmca_notices SET account_id = NULL, updated_at = ? WHERE account_id = ?',
+          '2026-11-24T11:00:00.000Z',
+          ACCOUNT,
+        );
+        await deleteAccount();
       },
     );
     const res = await send('PATCH', `/x/${created.id}`, {

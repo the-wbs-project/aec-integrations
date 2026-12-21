@@ -363,8 +363,8 @@ describe('PATCH /api/vendor/integrations/:id', () => {
     const id = await hide('integration', I_MAIN, 'docs_url', VENDOR_B);
     // The claim ends between the handler's read and its batch: the owner-write
     // sentinel aborts the batch, and the clear with it.
-    const racing = racingFactory(factory, () => {
-      t.raw.prepare('UPDATE integrations SET claimed_at = NULL WHERE id = ?').run(I_MAIN);
+    const racing = racingFactory(factory, async () => {
+      await t.run('UPDATE integrations SET claimed_at = NULL WHERE id = ?', I_MAIN);
     });
     const res = await call(
       AUTH_B,
@@ -380,12 +380,11 @@ describe('PATCH /api/vendor/integrations/:id', () => {
 
   it('writes no second row for a hide an admin cleared in the same instant', async () => {
     const id = await hide('integration', I_MAIN, 'docs_url', VENDOR_B);
-    const racing = racingFactory(factory, () => {
-      t.raw
-        .prepare(
-          "UPDATE field_hides SET cleared_at = '2026-11-04T00:00:00.000Z', clear_kind = 'restored' WHERE id = ?",
-        )
-        .run(id);
+    const racing = racingFactory(factory, async () => {
+      await t.run(
+        "UPDATE field_hides SET cleared_at = '2026-11-04T00:00:00.000Z', clear_kind = 'restored' WHERE id = ?",
+        id,
+      );
     });
     const res = await call(
       AUTH_B,

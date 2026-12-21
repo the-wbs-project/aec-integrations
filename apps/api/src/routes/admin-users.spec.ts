@@ -1288,19 +1288,19 @@ describe('GET /api/admin/users/:id/audit (AECI-693)', () => {
    * SQLite give up on the MULTI-INDEX OR and walk the table. Do not weaken this.
    */
   describe('every scope uses an index (EXPLAIN QUERY PLAN)', () => {
-    function plan(q: { sql: string; params: unknown[] }): string[] {
-      const rows = t.raw.prepare(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params) as {
+    async function plan(q: { sql: string; params: unknown[] }): Promise<string[]> {
+      const rows = (await t.all(`EXPLAIN QUERY PLAN ${q.sql}`, ...q.params)) as {
         detail: string;
       }[];
       return rows.map((r) => r.detail);
     }
 
-    function plansFor(scope: 'all' | 'entity' | 'actor') {
+    async function plansFor(scope: 'all' | 'entity' | 'actor') {
       const queries = adminAuditPageQueries(t.db, userAuditWhere(REVIEWER, scope), {
         page: 1,
         perPage: 24,
       });
-      return { page: plan(queries.page.toSQL()), total: plan(queries.total.toSQL()) };
+      return { page: await plan(queries.page.toSQL()), total: await plan(queries.total.toSQL()) };
     }
 
     const scans = (lines: string[]) => lines.filter((l) => /^SCAN audit_log\b/.test(l));
@@ -1318,7 +1318,7 @@ describe('GET /api/admin/users/:id/audit (AECI-693)', () => {
     for (const scope of ['all', 'entity', 'actor'] as const) {
       it(`${scope}: SEARCHes ${EXPECTED[scope].join(' + ')}, never a SCAN`, async () => {
         await seedTrail();
-        const { page, total } = plansFor(scope);
+        const { page, total } = await plansFor(scope);
         for (const lines of [page, total]) {
           expect(scans(lines), lines.join('\n')).toEqual([]);
           for (const index of EXPECTED[scope]) {

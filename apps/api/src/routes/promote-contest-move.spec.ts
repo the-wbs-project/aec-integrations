@@ -473,11 +473,14 @@ describe('promote contest move: guards that must still hold (AECI-1110)', () => 
       (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
         if (!fired) {
           fired = true;
-          t.raw
-            .prepare(
-              `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
-            )
-            .run(LATE, EDGE, SUBMITTER, '2026-09-24T00:00:00.000Z', '2026-09-24T00:00:00.000Z');
+          await t.run(
+            `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
+            LATE,
+            EDGE,
+            SUBMITTER,
+            '2026-09-24T00:00:00.000Z',
+            '2026-09-24T00:00:00.000Z',
+          );
         }
         return batch(stmts);
       }) as typeof batch;
@@ -608,11 +611,14 @@ describe('promote contest move: guards that must still hold (AECI-1110)', () => 
       (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
         if (!fired) {
           fired = true;
-          t.raw
-            .prepare(
-              `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
-            )
-            .run(LATE, EDGE, SUBMITTER, '2026-09-24T00:00:00.000Z', '2026-09-24T00:00:00.000Z');
+          await t.run(
+            `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
+            LATE,
+            EDGE,
+            SUBMITTER,
+            '2026-09-24T00:00:00.000Z',
+            '2026-09-24T00:00:00.000Z',
+          );
         }
         return batch(stmts);
       }) as typeof batch;
@@ -764,11 +770,14 @@ describe('promote move into connector_evidenced_pairs closes private threads (AE
       (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
         if (!fired) {
           fired = true;
-          t.raw
-            .prepare(
-              `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-            )
-            .run(uuid(85), LATE_CLAIM, SUBMITTER, OWNER, '2026-10-29T00:00:00.000Z');
+          await t.run(
+            `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+            uuid(85),
+            LATE_CLAIM,
+            SUBMITTER,
+            OWNER,
+            '2026-10-29T00:00:00.000Z',
+          );
         }
         return batch(stmts);
       }) as typeof batch;
@@ -810,11 +819,14 @@ describe('promote move into connector_evidenced_pairs closes private threads (AE
       (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
         if (!fired) {
           fired = true;
-          t.raw
-            .prepare(
-              `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-            )
-            .run(THREAD, CLAIM, SUBMITTER, OWNER, '2026-10-29T00:00:00.000Z');
+          await t.run(
+            `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+            THREAD,
+            CLAIM,
+            SUBMITTER,
+            OWNER,
+            '2026-10-29T00:00:00.000Z',
+          );
         }
         return batch(stmts);
       }) as typeof batch;

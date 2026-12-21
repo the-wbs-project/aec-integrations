@@ -237,12 +237,12 @@ const notifications = () =>
 
 /** A factory whose next `db.batch` first runs `mutate`, to land a write between
  *  the handler's read and its batch. */
-function racingFactory(mutate: () => void): DbFactory {
+function racingFactory(mutate: () => unknown): DbFactory {
   const db = new Proxy(t.db, {
     get(target, prop, receiver) {
       if (prop === 'batch') {
         return async (stmts: unknown) => {
-          mutate();
+          await mutate();
           return (target as unknown as { batch: (s: unknown) => Promise<unknown> }).batch(stmts);
         };
       }
@@ -354,8 +354,8 @@ describe('POST /api/vendor/contests/:id/protest — declined basis', () => {
 
   it('catches an owner edit that lands between the read and the batch', async () => {
     await seedContest();
-    const racing = racingFactory(() => {
-      t.raw.prepare(`UPDATE integrations SET name = 'Moved' WHERE id = ?`).run(I_MAIN);
+    const racing = racingFactory(async () => {
+      await t.run(`UPDATE integrations SET name = 'Moved' WHERE id = ?`, I_MAIN);
     });
     const res = await file(AUTH_A, PROTEST, racing);
     expect(res.status).toBe(409);
@@ -366,8 +366,8 @@ describe('POST /api/vendor/contests/:id/protest — declined basis', () => {
 
   it('catches a reassignment that lands between the read and the batch', async () => {
     await seedContest();
-    const racing = racingFactory(() => {
-      t.raw.prepare(`UPDATE integrations SET claimed_at = NULL WHERE id = ?`).run(I_MAIN);
+    const racing = racingFactory(async () => {
+      await t.run(`UPDATE integrations SET claimed_at = NULL WHERE id = ?`, I_MAIN);
     });
     const res = await file(AUTH_A, PROTEST, racing);
     expect(res.status).toBe(409);
@@ -376,19 +376,24 @@ describe('POST /api/vendor/contests/:id/protest — declined basis', () => {
 
   // Ruling 8, one live dispute per field, from the protest side (review of 3c59540a).
   const OTHER_OPEN = uuid(310);
-  const insertOpenContest = () =>
-    t.raw
-      .prepare(
-        `INSERT INTO integration_field_challenges
+  const insertOpenContest = async () =>
+    await t.run(
+      `INSERT INTO integration_field_challenges
            (id, integration_id, field, current_value, proposed_value, reason,
             submitter_vendor_id, routed_to, owner_vendor_id, status, created_at, updated_at)
          VALUES (?, ?, 'name', ?, 'Another name', 'Again.', ?, 'owner', ?, 'open', ?, ?)`,
-      )
-      .run(OTHER_OPEN, I_MAIN, LIVE_NAME, VENDOR_A, VENDOR_B, nowIso, nowIso);
+      OTHER_OPEN,
+      I_MAIN,
+      LIVE_NAME,
+      VENDOR_A,
+      VENDOR_B,
+      nowIso,
+      nowIso,
+    );
 
   it('refuses a protest while the submitter has an open contest on the same field', async () => {
     await seedContest();
-    insertOpenContest();
+    await insertOpenContest();
     const res = await file();
     expect(res.status).toBe(409);
     expect(res.body.error).toMatchObject({
@@ -409,10 +414,11 @@ describe('POST /api/vendor/contests/:id/protest — declined basis', () => {
 
   it('allows the protest once that other contest is closed', async () => {
     await seedContest();
-    insertOpenContest();
-    t.raw
-      .prepare(`UPDATE integration_field_challenges SET status = 'withdrawn' WHERE id = ?`)
-      .run(OTHER_OPEN);
+    await insertOpenContest();
+    await t.run(
+      `UPDATE integration_field_challenges SET status = 'withdrawn' WHERE id = ?`,
+      OTHER_OPEN,
+    );
     expect((await file()).status).toBe(200);
   });
 
@@ -492,10 +498,11 @@ describe('POST /api/vendor/contests/:id/protest — silence basis', () => {
   it('loses cleanly to the owner deciding first, and writes nothing', async () => {
     await seedContest(openContest);
     nowIso = silenceAt;
-    const racing = racingFactory(() => {
-      t.raw
-        .prepare(`UPDATE integration_field_challenges SET status = 'accepted' WHERE id = ?`)
-        .run(CONTEST);
+    const racing = racingFactory(async () => {
+      await t.run(
+        `UPDATE integration_field_challenges SET status = 'accepted' WHERE id = ?`,
+        CONTEST,
+      );
     });
     const res = await file(AUTH_A, PROTEST, racing);
     expect(res.status).toBe(409);

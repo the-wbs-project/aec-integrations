@@ -384,21 +384,25 @@ describe('refusals', () => {
     expect(await requestRows()).toHaveLength(1);
   });
 
-  it('the partial unique index backs the duplicate rule, and frees the key once closed', () => {
-    const insert = (id: number, status: string) =>
-      t.raw
-        .prepare(
-          `INSERT INTO integration_move_requests (id, integration_id, vendor_id, from_product_id,
+  it('the partial unique index backs the duplicate rule, and frees the key once closed', async () => {
+    const insert = async (id: number, status: string) =>
+      await t.run(
+        `INSERT INTO integration_move_requests (id, integration_id, vendor_id, from_product_id,
              to_product_id, reason_code, status, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, 'not_owner', ?, '2026-12-01', '2026-12-01')`,
-        )
-        .run(uuid(id), I_DIRECT, V_SAGE, P_PPF, P_PROCORE, status);
-    insert(700, 'open');
-    expect(() => insert(701, 'open')).toThrow(
+        uuid(id),
+        I_DIRECT,
+        V_SAGE,
+        P_PPF,
+        P_PROCORE,
+        status,
+      );
+    await insert(700, 'open');
+    await expect(insert(701, 'open')).rejects.toThrow(
       /UNIQUE constraint failed: integration_move_requests/,
     );
-    insert(702, 'withdrawn');
-    insert(703, 'declined');
+    await insert(702, 'withdrawn');
+    await insert(703, 'declined');
   });
 
   it('a racing second submit loses on the index and answers the same 409', async () => {
@@ -408,13 +412,16 @@ describe('refusals', () => {
       const ctx = t.factory(env);
       const batch = ctx.db.batch.bind(ctx.db);
       ctx.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        t.raw
-          .prepare(
-            `INSERT INTO integration_move_requests (id, integration_id, vendor_id, from_product_id,
+        await t.run(
+          `INSERT INTO integration_move_requests (id, integration_id, vendor_id, from_product_id,
                to_product_id, reason_code, status, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, 'not_owner', 'open', '2026-12-01', '2026-12-01')`,
-          )
-          .run(winner, I_DIRECT, V_SAGE, P_PPF, P_ACME);
+          winner,
+          I_DIRECT,
+          V_SAGE,
+          P_PPF,
+          P_ACME,
+        );
         return batch(stmts);
       }) as unknown as typeof ctx.db.batch;
       return ctx;
@@ -538,9 +545,11 @@ describe('the batch', () => {
       const ctx = t.factory(env);
       const batch = ctx.db.batch.bind(ctx.db);
       ctx.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        t.raw
-          .prepare(`UPDATE integrations SET retired_at = ?, retired_by = 'owner' WHERE id = ?`)
-          .run(CLAIMED_AT, I_DIRECT);
+        await t.run(
+          `UPDATE integrations SET retired_at = ?, retired_by = 'owner' WHERE id = ?`,
+          CLAIMED_AT,
+          I_DIRECT,
+        );
         return batch(stmts);
       }) as unknown as typeof ctx.db.batch;
       return ctx;

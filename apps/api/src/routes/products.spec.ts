@@ -1641,17 +1641,15 @@ describe('GET /api/products/:slug — partner categories, agreement, data-object
   it('runs the same statements for a product with 1 integration as with 58', async () => {
     const statementsFor = async (slug: string) => {
       const prepared: string[] = [];
-      const prepare = t.raw.prepare.bind(t.raw);
-      const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((source: string) => {
+      const stop = t.onStatement((source) => {
         prepared.push(source);
-        return prepare(source);
       });
       const batch = vi.spyOn(t.db, 'batch');
       const res = await get(detailApp(), `/api/products/${slug}`);
       expect(res.status).toBe(200);
       expect(batch).toHaveBeenCalledTimes(1);
       const sent = batch.mock.calls[0]![0].length;
-      spy.mockRestore();
+      stop();
       batch.mockRestore();
       return { sent, prepared: prepared.length };
     };
@@ -1778,10 +1776,8 @@ describe('GET /api/products/:slug — one D1 round trip (AECI-1507)', () => {
     // round trip in production.
     let inBatch = false;
     const outside: string[] = [];
-    const prepare = t.raw.prepare.bind(t.raw);
-    vi.spyOn(t.raw, 'prepare').mockImplementation((source: string) => {
+    t.onStatement((source) => {
       if (!inBatch) outside.push(source);
-      return prepare(source);
     });
     const runBatch = t.db.batch.bind(t.db);
     const batch = vi.spyOn(t.db, 'batch').mockImplementation(async (stmts) => {

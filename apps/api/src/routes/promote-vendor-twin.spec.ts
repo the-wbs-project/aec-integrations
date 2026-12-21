@@ -265,14 +265,19 @@ describe('promote still inserts where the guard does not apply', () => {
 describe('the commit-time half', () => {
   it('aborts the whole promote when a vendor creates the twin between plan and commit', async () => {
     await t.db.delete(integrations).where(eq(integrations.id, VENDOR_ROW));
-    const racing = racingFactory(t.factory, (attempt) => {
+    const racing = racingFactory(t.factory, async (attempt) => {
       if (attempt > 1) return;
-      t.raw
-        .prepare(
-          `INSERT INTO integrations (id, source_product_id, target_product_id, mechanism_kind, built_by_vendor_id, origin, claimed_at, maintained_by, created_at, updated_at)
+      await t.run(
+        `INSERT INTO integrations (id, source_product_id, target_product_id, mechanism_kind, built_by_vendor_id, origin, claimed_at, maintained_by, created_at, updated_at)
            VALUES (?, ?, ?, 'native', ?, 'vendor', ?, 'vendor', ?, ?)`,
-        )
-        .run(VENDOR_ROW, NAVIS, REVIT, OWNER, NOW, NOW, NOW);
+        VENDOR_ROW,
+        NAVIS,
+        REVIT,
+        OWNER,
+        NOW,
+        NOW,
+        NOW,
+      );
     });
     await expect(ingest(curatorAdd(), { jobId: 'job-race', dbFor: racing })).rejects.toMatchObject({
       status: 409,
@@ -349,12 +354,12 @@ describe('the review probe: the two reported twin paths now skip', () => {
 
 /** A DbFactory that records the SQL of every statement the promote batch sends, after
  *  running `before` (the mid-promote race window). */
-function capturingBatch(sent: string[], before: () => void = () => {}): DbFactory {
-  return wrappedFactory(t.factory, (_attempt, run, stmts) => {
+function capturingBatch(sent: string[], before: () => void | Promise<void> = () => {}): DbFactory {
+  return wrappedFactory(t.factory, async (_attempt, run, stmts) => {
     for (const stmt of stmts as unknown as Array<{ toSQL(): { sql: string } }>) {
       sent.push(stmt.toSQL().sql);
     }
-    before();
+    await before();
     return run();
   });
 }
@@ -380,8 +385,8 @@ describe('a twin-skipped edge carries no claim sentinel (AECI-1088 review)', () 
   it('does not abort when the skipped row is claimed between plan and commit', async () => {
     await seedCuratedRepointable();
     const sent: string[] = [];
-    const racing = capturingBatch(sent, () => {
-      t.raw.prepare(`UPDATE integrations SET claimed_at = ? WHERE id = ?`).run(NOW, CURATED_ROW);
+    const racing = capturingBatch(sent, async () => {
+      await t.run(`UPDATE integrations SET claimed_at = ? WHERE id = ?`, NOW, CURATED_ROW);
     });
     const { response } = await ingest(curatorUpdate(CURATED_ROW), {
       jobId: 'job-skip-race',
@@ -593,9 +598,9 @@ describe('the UPDATE guard: a kind or owner change is a key change too', () => {
     // itself once it is claimed. The row must never count as its own twin.
     await t.db.delete(integrations).where(eq(integrations.id, VENDOR_ROW));
     await seedCurated({ builtByVendorId: OTHER });
-    const racing = racingFactory(t.factory, (attempt) => {
+    const racing = racingFactory(t.factory, async (attempt) => {
       if (attempt > 1) return;
-      t.raw.prepare(`UPDATE integrations SET claimed_at = ? WHERE id = ?`).run(NOW, CURATED_ROW);
+      await t.run(`UPDATE integrations SET claimed_at = ? WHERE id = ?`, NOW, CURATED_ROW);
     });
     await expect(
       ingest(curatorUpdate(CURATED_ROW, { builtByVendor: null }), {
@@ -612,14 +617,19 @@ describe('the UPDATE guard: a kind or owner change is a key change too', () => {
     // not in the plan-time already-twinned set, so the sentinel fires.
     const V2 = uuid(25);
     await seedCurated({ builtByVendorId: null });
-    const racing = racingFactory(t.factory, (attempt) => {
+    const racing = racingFactory(t.factory, async (attempt) => {
       if (attempt > 1) return;
-      t.raw
-        .prepare(
-          `INSERT INTO integrations (id, source_product_id, target_product_id, mechanism_kind, built_by_vendor_id, origin, claimed_at, maintained_by, created_at, updated_at)
+      await t.run(
+        `INSERT INTO integrations (id, source_product_id, target_product_id, mechanism_kind, built_by_vendor_id, origin, claimed_at, maintained_by, created_at, updated_at)
            VALUES (?, ?, ?, 'native', ?, 'vendor', ?, 'vendor', ?, ?)`,
-        )
-        .run(V2, NAVIS, REVIT, OWNER, NOW, NOW, NOW);
+        V2,
+        NAVIS,
+        REVIT,
+        OWNER,
+        NOW,
+        NOW,
+        NOW,
+      );
     });
     await expect(
       ingest(curatorUpdate(CURATED_ROW, { description: 'after' }), {

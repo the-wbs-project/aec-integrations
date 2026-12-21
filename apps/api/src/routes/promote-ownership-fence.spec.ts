@@ -312,8 +312,8 @@ describe('an unowned company promotes as before', () => {
 describe('the commit-time ownership sentinel', () => {
   it('aborts the whole batch when the payload vendor becomes owned mid-promote', async () => {
     const productsBefore = await t.db.select().from(products);
-    const racing = racingFactory(t.factory, () => {
-      t.raw.prepare(`UPDATE vendors SET owned_at = ? WHERE id = ?`).run(OWNED_AT, FREE);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(`UPDATE vendors SET owned_at = ? WHERE id = ?`, OWNED_AT, FREE);
     });
     await expect(
       ingest(
@@ -341,8 +341,8 @@ describe('the commit-time ownership sentinel', () => {
   });
 
   it("aborts when a written edge's far endpoint becomes owned mid-promote", async () => {
-    const racing = racingFactory(t.factory, () => {
-      t.raw.prepare(`UPDATE vendors SET owned_at = ? WHERE id = ?`).run(OWNED_AT, FREE);
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(`UPDATE vendors SET owned_at = ? WHERE id = ?`, OWNED_AT, FREE);
     });
     await expect(
       ingest(

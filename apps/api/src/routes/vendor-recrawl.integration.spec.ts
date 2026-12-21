@@ -395,7 +395,8 @@ describe('the environment gate', () => {
     // buffer that will not be written is pure waste on every gated tier and every
     // local request, so `recrawlEnabled` is checked BEFORE the derivation rather
     // than only inside the buffer.
-    const spy = vi.spyOn(t.raw, 'prepare');
+    const spy = vi.fn<(sql: string, params: unknown[]) => void>();
+    const stopSpy = t.onStatement(spy);
     await patchJson(`/api/vendor/products/${PRODUCT}`, { trade_slugs: ['roofing'] }, {
       ...TEST_ENV,
       PUBLIC_SITE_URL: BASE,
@@ -405,7 +406,7 @@ describe('the environment gate', () => {
       .map((c) => String(c[0]))
       .filter((sql) => /taxonomy_trades/i.test(sql) && /group by/i.test(sql));
     expect(grouped).toHaveLength(0);
-    spy.mockRestore();
+    stopSpy();
   });
 
   it('buffers nothing when PUBLIC_SITE_URL is unparseable', async () => {

@@ -138,11 +138,14 @@ function racingFactory(threadId: string, claimId: string): DbFactory {
     (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
       if (!fired) {
         fired = true;
-        t.raw
-          .prepare(
-            `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-          )
-          .run(threadId, claimId, SUBMITTER, OWNER, '2026-10-29T00:00:00.000Z');
+        await t.run(
+          `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+          threadId,
+          claimId,
+          SUBMITTER,
+          OWNER,
+          '2026-10-29T00:00:00.000Z',
+        );
       }
       return batch(stmts);
     }) as typeof batch;

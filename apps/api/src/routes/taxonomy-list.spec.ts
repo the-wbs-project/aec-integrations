@@ -187,16 +187,12 @@ describe('integration_count', () => {
       { id: u(26), sourceProductId: u(13), targetProductId: u(15) },
     ]);
 
-    const legacy = t.raw
-      .prepare(
-        `SELECT tc.slug, (SELECT count(*) FROM integrations i WHERE EXISTS (
+    const legacy = (await t.all(`SELECT tc.slug, (SELECT count(*) FROM integrations i WHERE EXISTS (
            SELECT 1 FROM product_categories j
            WHERE j.category_id = tc.id
              AND (j.product_id = i.source_product_id OR j.product_id = i.target_product_id)
          ) AND i.retired_at IS NULL) AS n
-         FROM taxonomy_categories tc`,
-      )
-      .all() as { slug: string; n: number }[];
+         FROM taxonomy_categories tc`)) as { slug: string; n: number }[];
 
     const res = await app('categories', '/api/categories').request(
       '/api/categories',

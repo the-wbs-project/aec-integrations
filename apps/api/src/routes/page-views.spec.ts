@@ -1145,11 +1145,14 @@ describe('duplicate suppression (AECI-743)', () => {
     await first.settle();
 
     const [row] = await t.db.select().from(pageViews);
-    expect(() =>
-      t.raw
-        .prepare('insert into page_views (path, created_at, dedupe_key) values (?, ?, ?)')
-        .run('/products/leap-crm', '2026-09-01T00:00:00.000Z', row!.dedupeKey),
-    ).toThrow(/UNIQUE/i);
+    await expect(
+      t.run(
+        'insert into page_views (path, created_at, dedupe_key) values (?, ?, ?)',
+        '/products/leap-crm',
+        '2026-09-01T00:00:00.000Z',
+        row!.dedupeKey,
+      ),
+    ).rejects.toThrow(/UNIQUE/i);
   });
 
   it('keys on the visitor, so two people on the same page in one bucket both count', async () => {

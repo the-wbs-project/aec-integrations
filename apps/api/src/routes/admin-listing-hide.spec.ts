@@ -377,11 +377,10 @@ describe('POST /api/admin/vendors/:id/hide', () => {
         get(target, prop, receiver) {
           if (prop === 'batch') {
             return async (stmts: Parameters<typeof target.batch>[0]) => {
-              t.raw
-                .prepare(
-                  `UPDATE products SET hidden_at = '2026-11-09T00:00:00.000Z', hidden_hide_id = 'x' WHERE id = ?`,
-                )
-                .run(P_REVIT);
+              await t.run(
+                `UPDATE products SET hidden_at = '2026-11-09T00:00:00.000Z', hidden_hide_id = 'x' WHERE id = ?`,
+                P_REVIT,
+              );
               return target.batch(stmts);
             };
           }
@@ -659,12 +658,14 @@ describe('product_live_under_hidden_vendor (data quality)', () => {
     expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [], links: [] });
     // Bentley comes back by hand, without its child rows: the state a lost race
     // with no sentinel would have left.
-    t.raw
-      .prepare(`UPDATE listing_hides SET restored_at = '2026-11-10T00:00:00.000Z' WHERE id = ?`)
-      .run(bHide.body.hide.id);
-    t.raw
-      .prepare(`UPDATE vendors SET hidden_at = NULL, hidden_hide_id = NULL WHERE id = ?`)
-      .run(VENDOR_B);
+    await t.run(
+      `UPDATE listing_hides SET restored_at = '2026-11-10T00:00:00.000Z' WHERE id = ?`,
+      bHide.body.hide.id,
+    );
+    await t.run(
+      `UPDATE vendors SET hidden_at = NULL, hidden_hide_id = NULL WHERE id = ?`,
+      VENDOR_B,
+    );
     const finding = await checkProductLiveUnderHiddenVendor(t.db);
     expect(finding.lines).toEqual([
       'MicroStation (microstation) still hidden by a restored hide',

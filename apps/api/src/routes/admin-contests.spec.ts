@@ -878,9 +878,9 @@ describe('PATCH /api/admin/contests/:id — accepts on owned rows (AECI-1005)', 
   it('aborts the whole decision when the row is claimed between read and commit', async () => {
     const id = await fileContest('name', 'Revit Link');
     let injections = 0;
-    const racing = racingFactory(t.factory, () => {
+    const racing = racingFactory(t.factory, async () => {
       injections += 1;
-      t.raw.prepare('UPDATE integrations SET claimed_at = ? WHERE id = ?').run(CLAIMED_AT, I_MAIN);
+      await t.run('UPDATE integrations SET claimed_at = ? WHERE id = ?', CLAIMED_AT, I_MAIN);
     });
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());
@@ -908,7 +908,7 @@ describe('PATCH /api/admin/contests/:id — accepts on owned rows (AECI-1005)', 
     expect(injections).toBe(1);
     // A later plain request must not run the race again (AECI-1111). The old
     // in-place wrapper stayed on the shared client, so this decline re-ran it.
-    t.raw.prepare('UPDATE integrations SET claimed_at = NULL WHERE id = ?').run(I_MAIN);
+    await t.run('UPDATE integrations SET claimed_at = NULL WHERE id = ?', I_MAIN);
     const decline = await call(ADMIN, 'PATCH', `/api/admin/contests/${id}`, {
       decision: 'decline',
     });
@@ -960,12 +960,10 @@ describe('PATCH /api/admin/contests/:id — a stale accept on a claimed row (AEC
     await setIntegration({ claimedAt: CLAIMED_AT });
     const injected: number[] = [];
     const racing = createModerateContestHandler(
-      racingFactory(t.factory, (attempt) => {
+      racingFactory(t.factory, async (attempt) => {
         injected.push(attempt);
         if (attempt === 1) {
-          t.raw
-            .prepare(`UPDATE integrations SET name = ? WHERE id = ?`)
-            .run('Late owner edit', I_MAIN);
+          await t.run(`UPDATE integrations SET name = ? WHERE id = ?`, 'Late owner edit', I_MAIN);
         }
       }),
       fileIssue,
@@ -1180,17 +1178,15 @@ describe('PATCH /api/admin/contests/:id — threads close when the row becomes c
     await seedThread();
     const id = await fileContest('mechanism_kind', 'iPaaS');
     await setIntegration({ claimedAt: CLAIMED_AT, maintainedBy: 'vendor' });
-    const racing = racingFactory(t.factory, (attempt) => {
+    const racing = racingFactory(t.factory, async (attempt) => {
       if (attempt !== 1) return;
       // The winning admin's accept: contest decided, thread closed.
-      t.raw
-        .prepare(`UPDATE integration_field_challenges SET status = 'accepted' WHERE id = ?`)
-        .run(id);
-      t.raw
-        .prepare(
-          `UPDATE claim_threads SET closed_at = ?, closed_reason = 'not_attestable' WHERE id = ?`,
-        )
-        .run('2026-11-01T00:00:00.000Z', THREAD_1);
+      await t.run(`UPDATE integration_field_challenges SET status = 'accepted' WHERE id = ?`, id);
+      await t.run(
+        `UPDATE claim_threads SET closed_at = ?, closed_reason = 'not_attestable' WHERE id = ?`,
+        '2026-11-01T00:00:00.000Z',
+        THREAD_1,
+      );
     });
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());
@@ -1218,13 +1214,16 @@ describe('PATCH /api/admin/contests/:id — threads close when the row becomes c
     const id = await fileContest('mechanism_kind', 'iPaaS');
     await setIntegration({ claimedAt: CLAIMED_AT, maintainedBy: 'vendor' });
     const before = (await integrationRow()).mechanismKind;
-    const racing = racingFactory(t.factory, (attempt) => {
+    const racing = racingFactory(t.factory, async (attempt) => {
       if (attempt !== 1) return;
-      t.raw
-        .prepare(
-          `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-        )
-        .run(THREAD_2, CLAIM_2, VENDOR_A, VENDOR_B, '2026-11-01T00:00:00.000Z');
+      await t.run(
+        `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+        THREAD_2,
+        CLAIM_2,
+        VENDOR_A,
+        VENDOR_B,
+        '2026-11-01T00:00:00.000Z',
+      );
     });
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());

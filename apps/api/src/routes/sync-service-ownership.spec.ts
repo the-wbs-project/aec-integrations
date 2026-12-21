@@ -649,7 +649,7 @@ function raceBeforeBatch(statement: string, ...params: unknown[]): void {
   const realBatch = holder.batch.bind(t.db) as BatchFn;
   holder.batch = async (stmts) => {
     holder.batch = realBatch;
-    t.raw.prepare(statement).run(...params);
+    await t.run(statement, ...params);
     return realBatch(stmts);
   };
 }

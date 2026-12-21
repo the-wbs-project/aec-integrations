@@ -80,22 +80,19 @@ const codes = (body: AdminSystemResponse) => body.notes.map((n) => n.code);
 /** Seed a §7.2 run row. Written through raw SQL so a spec can store a value the
  *  application layer would refuse — which is the point of the untrusted-input
  *  cases below. */
-function seedRun(
+async function seedRun(
   job: string,
   startedAt: string,
   over: { finishedAt?: string; outcome?: string; detail?: unknown } = {},
 ) {
-  t.raw
-    .prepare(
-      'INSERT INTO job_runs (job, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?)',
-    )
-    .run(
-      job,
-      startedAt,
-      over.finishedAt ?? null,
-      over.outcome ?? null,
-      over.detail === undefined ? null : JSON.stringify(over.detail),
-    );
+  await t.run(
+    'INSERT INTO job_runs (job, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?)',
+    job,
+    startedAt,
+    over.finishedAt ?? null,
+    over.outcome ?? null,
+    over.detail === undefined ? null : JSON.stringify(over.detail),
+  );
 }
 
 const cron = (body: AdminSystemResponse, job: string) =>
@@ -522,7 +519,7 @@ describe('GET /api/admin/system — Algolia state', () => {
   });
 
   it('renders the sweep stored by the last 09:00 drift run', async () => {
-    seedRun('algolia-drift', '2026-08-13T09:00:00.000Z', {
+    await seedRun('algolia-drift', '2026-08-13T09:00:00.000Z', {
       finishedAt: '2026-08-13T09:00:30.000Z',
       outcome: 'ok',
       detail: {
@@ -577,7 +574,7 @@ describe('GET /api/admin/system — Algolia state', () => {
   });
 
   it('reports a sweep that crashed as unrecorded rather than as a clean one', async () => {
-    seedRun('algolia-drift', '2026-08-13T09:00:00.000Z', {
+    await seedRun('algolia-drift', '2026-08-13T09:00:00.000Z', {
       finishedAt: '2026-08-13T09:00:05.000Z',
       outcome: 'failed',
       detail: {
@@ -591,7 +588,7 @@ describe('GET /api/admin/system — Algolia state', () => {
   });
 
   it('omits an unparseable sweep payload and says so, rather than reporting it in part', async () => {
-    seedRun('algolia-drift', '2026-08-13T09:00:00.000Z', {
+    await seedRun('algolia-drift', '2026-08-13T09:00:00.000Z', {
       finishedAt: '2026-08-13T09:00:05.000Z',
       outcome: 'ok',
       detail: { job: 'algolia-drift', report: { ran: true, drifted: [] }, sweep: { ran: true } },
@@ -615,15 +612,15 @@ describe('GET /api/admin/system — data quality served from the last stored run
     { id: 'logo_404', label: 'Logo 404s', severity: 'warn', count: 0, sample: [], skipped: true },
   ];
 
-  const seedDq = (startedAt: string, finishedAt: string, checks: unknown = CHECKS) =>
-    seedRun('data-quality', startedAt, {
+  const seedDq = async (startedAt: string, finishedAt: string, checks: unknown = CHECKS) =>
+    await seedRun('data-quality', startedAt, {
       finishedAt,
       outcome: 'failed',
       detail: { job: 'data-quality', durationMs: 900, checks, email: 'sent' },
     });
 
   it('replays the stored result on the DEFAULT view, under the run’s own timestamp', async () => {
-    seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z');
+    await seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z');
 
     const body = await system();
     expect(body.data_quality).toMatchObject({
@@ -641,14 +638,14 @@ describe('GET /api/admin/system — data quality served from the last stored run
   });
 
   it('counts findings and errors as failing, and a skipped check as not', async () => {
-    seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z');
+    await seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z');
     // One check with findings, one skipped → exactly one failing.
     expect((await system()).data_quality?.failing).toBe(1);
   });
 
   it('keeps yesterday’s result visible while today’s run is still in flight', async () => {
-    seedDq('2026-08-12T04:00:00.000Z', '2026-08-12T04:01:00.000Z');
-    seedRun('data-quality', '2026-08-13T04:00:00.000Z');
+    await seedDq('2026-08-12T04:00:00.000Z', '2026-08-12T04:01:00.000Z');
+    await seedRun('data-quality', '2026-08-13T04:00:00.000Z');
 
     // Blanking a good result for the few minutes the cron is running would be a
     // worse lie than showing it with its stamp.
@@ -656,7 +653,7 @@ describe('GET /api/admin/system — data quality served from the last stored run
   });
 
   it('is superseded by ?recompute=1', async () => {
-    seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z');
+    await seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z');
 
     const body = await system('?recompute=1');
     expect(body.data_quality?.source).toBe('live');
@@ -668,7 +665,7 @@ describe('GET /api/admin/system — data quality served from the last stored run
     ['an empty result set', []],
     ['rows that are not checks', [{ id: 'x' }]],
   ])('omits %s entirely and says so, rather than reporting it in part', async (_label, checks) => {
-    seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z', checks);
+    await seedDq('2026-08-13T04:00:00.000Z', '2026-08-13T04:01:00.000Z', checks);
 
     const body = await system();
     expect(body.data_quality).toBeNull();
@@ -678,7 +675,7 @@ describe('GET /api/admin/system — data quality served from the last stored run
 
 describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-583)', () => {
   it('reports a completed run with its outcome and duration', async () => {
-    seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
+    await seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
       finishedAt: '2026-08-13T04:00:02.500Z',
       outcome: 'ok',
     });
@@ -700,7 +697,7 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
       value: 3,
       computedAt: '2026-08-13T01:00:00.000Z',
     });
-    seedRun('home-stats', '2026-08-13T07:00:00.000Z', {
+    await seedRun('home-stats', '2026-08-13T07:00:00.000Z', {
       finishedAt: '2026-08-13T07:00:01.000Z',
       outcome: 'failed',
     });
@@ -718,7 +715,7 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
       value: 3,
       computedAt: '2026-08-13T01:00:00.000Z',
     });
-    seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
+    await seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
       finishedAt: '2026-08-13T04:00:01.000Z',
       outcome: 'ok',
     });
@@ -732,7 +729,7 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
   });
 
   it('renders an unfinished run as in flight, never as ok', async () => {
-    seedRun('data-quality', '2026-08-13T04:00:00.000Z');
+    await seedRun('data-quality', '2026-08-13T04:00:00.000Z');
 
     const row = cron(await system(), 'data-quality');
     expect(row).toMatchObject({
@@ -747,7 +744,7 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
   it('refuses an outcome on an OPEN row even when one is stored', async () => {
     // A row can only be written this way by something other than `withJobRun`.
     // The guard is structural precisely so it does not depend on the writer.
-    seedRun('data-quality', '2026-08-13T04:00:00.000Z', { outcome: 'ok' });
+    await seedRun('data-quality', '2026-08-13T04:00:00.000Z', { outcome: 'ok' });
 
     const row = cron(await system(), 'data-quality');
     expect(row.last_outcome).toBeNull();
@@ -759,12 +756,12 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
     // read-side guard. Belt and braces on purpose: the column and the wire enum
     // are two vocabularies that a future migration could let drift, and the
     // screen must degrade to "no outcome" rather than emit an unvalidatable one.
-    t.raw.pragma('ignore_check_constraints = ON');
-    seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
+    await t.exec('PRAGMA ignore_check_constraints = ON');
+    await seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
       finishedAt: '2026-08-13T04:00:01.000Z',
       outcome: 'partial',
     });
-    t.raw.pragma('ignore_check_constraints = OFF');
+    await t.exec('PRAGMA ignore_check_constraints = OFF');
 
     const row = cron(await system(), 'waf-poll');
     expect(row.last_outcome).toBeNull();
@@ -772,7 +769,7 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
   });
 
   it('falls back to unknown — and still validates — when a stored stamp is not a date', async () => {
-    seedRun('waf-poll', 'yesterday-ish', { finishedAt: 'x', outcome: 'ok' });
+    await seedRun('waf-poll', 'yesterday-ish', { finishedAt: 'x', outcome: 'ok' });
 
     // `system()` parses through `AdminSystemResponseSchema`, so this failing to
     // validate IS the assertion: a bad stamp must never reach the wire.
@@ -783,15 +780,15 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
   });
 
   it('reports the newest run when a job has several', async () => {
-    seedRun('waf-poll', '2026-08-13T02:00:00.000Z', {
+    await seedRun('waf-poll', '2026-08-13T02:00:00.000Z', {
       finishedAt: '2026-08-13T02:00:01.000Z',
       outcome: 'failed',
     });
-    seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
+    await seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
       finishedAt: '2026-08-13T04:00:01.000Z',
       outcome: 'ok',
     });
-    seedRun('waf-poll', '2026-08-13T03:00:00.000Z', {
+    await seedRun('waf-poll', '2026-08-13T03:00:00.000Z', {
       finishedAt: '2026-08-13T03:00:01.000Z',
       outcome: 'failed',
     });
@@ -804,7 +801,7 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
     // whole claim is "every job has a row", and a literal here would silently stop
     // covering the eleventh cron the day one is added.
     for (const job of CRON_JOBS) {
-      seedRun(job, '2026-08-13T04:00:00.000Z', {
+      await seedRun(job, '2026-08-13T04:00:00.000Z', {
         finishedAt: '2026-08-13T04:00:01.000Z',
         outcome: 'ok',
       });
@@ -820,18 +817,16 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
     // reconcile alone writes ~9k rows into that window. Assert query SHAPE, since
     // the harness would happily scan without complaint (cf. the compound-SELECT
     // note in this file's header).
-    const original = t.raw.prepare.bind(t.raw);
     const seen: string[] = [];
-    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((sql: string) => {
+    const stop = t.onStatement((sql) => {
       // Only the liveness reads. `tableCounts` legitimately selects `count(*)
       // FROM "job_runs"` too — it enumerates every user table — and that one IS
       // a UNION, chunked at D1's compound-SELECT limit.
       if (/from\s+"?job_runs"?/i.test(sql) && !/count\(\*\)/i.test(sql)) seen.push(sql);
-      return original(sql);
     });
 
     await system();
-    spy.mockRestore();
+    stop();
 
     expect(seen.length).toBeGreaterThan(0);
     for (const sql of seen) {
@@ -867,21 +862,24 @@ describe('GET /api/admin/system — D1 footprint', () => {
   // agree with the count on an append-only table and after an oldest-first prune
   // (the §7.4 retention shape), and only `?recompute=1` may count them.
   describe('estimated big tables (AECI-1484)', () => {
-    function seedBigTables(): void {
-      const pv = t.raw.prepare('INSERT INTO page_views (path, created_at) VALUES (?, ?)');
-      for (let i = 0; i < 6; i++) pv.run(`/p/${i}`, `2026-10-0${i + 1}T00:00:00.000Z`);
-      const al = t.raw.prepare(
-        "INSERT INTO audit_log (id, actor_type, action, created_at) VALUES (?, 'system', 'x.y', ?)",
-      );
+    async function seedBigTables(): Promise<void> {
+      const pv = 'INSERT INTO page_views (path, created_at) VALUES (?, ?)';
+      for (let i = 0; i < 6; i++) await t.run(pv, `/p/${i}`, `2026-10-0${i + 1}T00:00:00.000Z`);
+      const al =
+        "INSERT INTO audit_log (id, actor_type, action, created_at) VALUES (?, 'system', 'x.y', ?)";
       for (let i = 0; i < 4; i++) {
-        al.run(`00000000-0000-4000-8000-00000000090${i}`, `2026-10-0${i + 1}T00:00:00.000Z`);
+        await t.run(
+          al,
+          `00000000-0000-4000-8000-00000000090${i}`,
+          `2026-10-0${i + 1}T00:00:00.000Z`,
+        );
       }
     }
     const rowFor = (body: AdminSystemResponse, table: string) =>
       body.database.tables.find((r) => r.table === table);
 
     it('marks both as estimated and matches the true count on an append-only table', async () => {
-      seedBigTables();
+      await seedBigTables();
       const body = await system();
       expect(rowFor(body, 'page_views')).toEqual({ table: 'page_views', rows: 6, estimated: true });
       expect(rowFor(body, 'audit_log')).toEqual({ table: 'audit_log', rows: 4, estimated: true });
@@ -893,8 +891,8 @@ describe('GET /api/admin/system — D1 footprint', () => {
     });
 
     it('still matches the count after an oldest-first prune', async () => {
-      seedBigTables();
-      t.raw.exec("DELETE FROM page_views WHERE created_at < '2026-10-03'");
+      await seedBigTables();
+      await t.exec("DELETE FROM page_views WHERE created_at < '2026-10-03'");
       expect(rowFor(await system(), 'page_views')?.rows).toBe(4);
     });
 
@@ -905,8 +903,8 @@ describe('GET /api/admin/system — D1 footprint', () => {
     });
 
     it('is an upper bound after a middle delete; ?recompute=1 counts exactly, unmarked', async () => {
-      seedBigTables();
-      t.raw.exec("DELETE FROM page_views WHERE path = '/p/2'");
+      await seedBigTables();
+      await t.exec("DELETE FROM page_views WHERE path = '/p/2'");
       expect(rowFor(await system(), 'page_views')?.rows).toBe(6);
       const exact = await system('?recompute=1');
       expect(rowFor(exact, 'page_views')).toEqual({ table: 'page_views', rows: 5 });
