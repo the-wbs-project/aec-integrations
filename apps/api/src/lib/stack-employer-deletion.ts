@@ -25,6 +25,7 @@ import { and, asc, desc, gt, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { auditLog, profiles, stackGroups, stackItems } from '../db/schema';
 import { auditInsert, type BatchStmt } from './audit';
+import { ascNullsFirst } from './collation';
 import { ACCOUNT_DELETED_ACTION } from './legal-retention-prune';
 import { stackErasureStatements } from './my-stack';
 
@@ -336,7 +337,7 @@ export function replayIdsQuery(db: Db, since: string) {
       ),
     )
     .groupBy(auditLog.entityId)
-    .orderBy(desc(sql`last`), asc(auditLog.entityId));
+    .orderBy(desc(sql`last`), ascNullsFirst(auditLog.entityId));
 }
 
 // ─── The write ───────────────────────────────────────────────────────────────

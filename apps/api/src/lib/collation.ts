@@ -40,9 +40,30 @@
  * microseconds, and the list queries already carry filter predicates that mostly
  * defeated the index anyway. If the catalog grows an order of magnitude, add a
  * `name COLLATE NOCASE` index rather than reverting this.
+ *
+ * ── NULL ORDER (AECI-2610, ADR 0065 §2.2) ───────────────────────────────────────
+ * SQLite sorts NULL first under `ASC` and last under `DESC`. Postgres does the
+ * opposite. So every sort on a column or expression that can be NULL states its NULL
+ * order, and states SQLite's own default, so D1 returns the same rows in the same
+ * order as before and Postgres will too.
+ *
+ * - {@link ascNullsFirst} and {@link descNullsLast} are `asc` and `desc` with the
+ *   NULL order written out.
+ * - {@link textAsc} emits `NULLS FIRST` and {@link textDesc} `NULLS LAST`, on every
+ *   column, nullable or not.
+ * - {@link blankLast} never yields NULL, so it needs no NULL order.
+ *
+ * SQLite parses `ASC NULLS FIRST` and `DESC NULLS LAST` to the same sort as a bare
+ * `ASC` and `DESC`, so the query plan does not change and an index still serves the
+ * order. The other two forms (`ASC NULLS LAST`, `DESC NULLS FIRST`) are not offered:
+ * they change today's order. For NULLs last under `ASC`, lead with an `IS NULL` term,
+ * as `displayOrderAsc` (`lib/display-order.ts`) does.
+ *
+ * The audit of every `ORDER BY` in `apps/api/src`, and the rule for when a sort needs
+ * one of these, is `docs/API_CONTRACTS.md` §3.2 "NULL order".
  */
 
-import { asc, desc, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 
 /**
  * `<operand> COLLATE NOCASE` — the bare expression. Private: every call site wants
@@ -54,17 +75,20 @@ function nocase(column: SQLWrapper): SQL {
 }
 
 /**
- * A→Z, case-insensitive. Takes a column OR any SQL fragment, so a `UNION`'s output
- * alias (`textAsc(sql\`"name"\`)`) folds the same way a column does. Follow it with
- * a unique tiebreaker — see the module docblock.
+ * A→Z, case-insensitive, NULLs first (SQLite's default for `ASC`). Takes a column OR
+ * any SQL fragment, so a `UNION`'s output alias (`textAsc(sql\`"name"\`)`) folds the
+ * same way a column does. Follow it with a unique tiebreaker — see the module docblock.
  */
 export function textAsc(column: SQLWrapper): SQL {
-  return asc(nocase(column));
+  return ascNullsFirst(nocase(column));
 }
 
-/** Z→A, case-insensitive. Same tiebreaker obligation as {@link textAsc}. */
+/**
+ * Z→A, case-insensitive, NULLs last (SQLite's default for `DESC`). Same tiebreaker
+ * obligation as {@link textAsc}.
+ */
 export function textDesc(column: SQLWrapper): SQL {
-  return desc(nocase(column));
+  return descNullsLast(nocase(column));
 }
 
 /** `textAsc` or `textDesc`, chosen by an already-resolved direction flag. */
@@ -75,7 +99,8 @@ export function textDir(column: SQLWrapper, ascending: boolean): SQL {
 /**
  * Sort key that puts a NULL or empty-string value LAST (AECI-1243). Use it ahead
  * of {@link textAsc} / {@link textDir} on an optional name, so a row the UI shows
- * as "Unnamed" lands after the named rows in either direction:
+ * as "Unnamed" lands after the named rows in either direction. The key itself is
+ * never NULL (`coalesce` first), so it needs no NULL order (AECI-2610):
  *
  * ```ts
  * .orderBy(blankLast(profiles.displayName), textAsc(profiles.displayName), asc(profiles.id))
@@ -86,4 +111,24 @@ export function textDir(column: SQLWrapper, ascending: boolean): SQL {
  */
 export function blankLast(column: SQLWrapper): SQL {
   return sql`coalesce(${column}, '') = ''`;
+}
+
+/**
+ * `<operand> ASC NULLS FIRST` (AECI-2610). SQLite's default for `ASC`, written out so
+ * Postgres, whose default is NULLs last, returns the same order. Use it for every
+ * ascending sort on a column or expression that can be NULL, unless an earlier term
+ * already puts the NULLs in place.
+ */
+export function ascNullsFirst(operand: SQLWrapper): SQL {
+  return sql`${operand} asc nulls first`;
+}
+
+/**
+ * `<operand> DESC NULLS LAST` (AECI-2610). SQLite's default for `DESC`, written out
+ * so Postgres, whose default is NULLs first, returns the same order. Use it for every
+ * descending sort on a column or expression that can be NULL, unless an earlier term
+ * already puts the NULLs in place.
+ */
+export function descNullsLast(operand: SQLWrapper): SQL {
+  return sql`${operand} desc nulls last`;
 }

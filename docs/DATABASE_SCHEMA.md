@@ -181,8 +181,9 @@ of `A–Z` (0x41–0x5A) ahead of all of `a–z` (0x61–0x7A). It put `ADP Work
 `Access Coins Evo` on `/products?sort=name` and sorted `eSUB` after `Zoho`.
 
 The fix is per-`ORDER BY`, not per-column: `textAsc` / `textDesc` in
-`apps/api/src/lib/collation.ts` append `COLLATE NOCASE`. No migration, no schema change, and
-nothing about storage or matching moves. Two rules follow.
+`apps/api/src/lib/collation.ts` append `COLLATE NOCASE`, and state the NULL order (AECI-2610).
+No migration, no schema change, and nothing about storage or matching moves. Two rules follow.
+A third, for every sort on a nullable column, is `API_CONTRACTS.md` §3.2 "NULL order".
 
 - **Every case-folded ordering needs a unique trailing term.** `BINARY` distinguished `ADP` from
   `adp`; `NOCASE` calls them equal, so a `LIMIT`/`OFFSET` list without a tiebreaker can drop or

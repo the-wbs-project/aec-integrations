@@ -74,7 +74,7 @@ import {
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import type { FieldOverrideEntityType as LockEntity } from '@aeci/shared';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
-import { and, asc, count, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb, type Db } from '../db/client';
@@ -92,6 +92,7 @@ import {
 import { guardedHideAuditStatement, vendorEditHideClears } from '../lib/field-hides';
 import { aeciOverrideNotificationAudit } from '../lib/aeci-override-notifications';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
+import { descNullsLast } from '../lib/collation';
 import {
   assertFieldsUnlocked,
   correctionRecordInsert,
@@ -304,7 +305,8 @@ export function createAdminContestsListHandler(
         .from(integrationFieldChallenges)
         .where(where)
         .orderBy(
-          desc(
+          // `protested_at` is nullable: NULL last, SQLite's DESC default (AECI-2610).
+          descNullsLast(
             protestView
               ? integrationFieldChallenges.protestedAt
               : integrationFieldChallenges.createdAt,

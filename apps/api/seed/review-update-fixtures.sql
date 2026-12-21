@@ -97,6 +97,6 @@ WHERE "id" IN ('d0000000-0000-4000-8000-000000001162','d0000000-0000-4000-8000-0
 
 UPDATE "products" SET
   "review_count" = (SELECT COUNT(*) FROM "reviews" r WHERE r."product_id" = "products"."id" AND r."status" = 'approved'),
-  "rating_overall_avg" = (SELECT ROUND(AVG(COALESCE((SELECT u."rating_overall" FROM "review_updates" u WHERE u."review_id" = r."id" AND u."status" = 'approved' AND u."rating_overall" IS NOT NULL ORDER BY u."published_at" DESC, u."id" DESC LIMIT 1), r."rating_overall")), 2) FROM "reviews" r WHERE r."product_id" = "products"."id" AND r."status" = 'approved'),
-  "rating_onboarding_avg" = (SELECT ROUND(AVG(COALESCE((SELECT u."rating_onboarding" FROM "review_updates" u WHERE u."review_id" = r."id" AND u."status" = 'approved' AND u."rating_onboarding" IS NOT NULL ORDER BY u."published_at" DESC, u."id" DESC LIMIT 1), r."rating_onboarding")), 2) FROM "reviews" r WHERE r."product_id" = "products"."id" AND r."status" = 'approved')
+  "rating_overall_avg" = (SELECT ROUND(AVG(COALESCE((SELECT u."rating_overall" FROM "review_updates" u WHERE u."review_id" = r."id" AND u."status" = 'approved' AND u."rating_overall" IS NOT NULL ORDER BY u."published_at" DESC NULLS LAST, u."id" DESC LIMIT 1), r."rating_overall")), 2) FROM "reviews" r WHERE r."product_id" = "products"."id" AND r."status" = 'approved'),
+  "rating_onboarding_avg" = (SELECT ROUND(AVG(COALESCE((SELECT u."rating_onboarding" FROM "review_updates" u WHERE u."review_id" = r."id" AND u."status" = 'approved' AND u."rating_onboarding" IS NOT NULL ORDER BY u."published_at" DESC NULLS LAST, u."id" DESC LIMIT 1), r."rating_onboarding")), 2) FROM "reviews" r WHERE r."product_id" = "products"."id" AND r."status" = 'approved')
 WHERE "id" = 'c0000000-0000-4000-8000-000000000710';

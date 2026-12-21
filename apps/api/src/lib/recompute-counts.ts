@@ -144,7 +144,7 @@ function effectiveRatingSql(column: 'overall' | 'onboarding'): SQL<number> {
       WHERE ${reviewUpdates.reviewId} = ${reviews.id}
         AND ${reviewUpdates.status} = ${APPROVED_UPDATE_LITERAL}
         AND ${updated} IS NOT NULL
-      ORDER BY ${reviewUpdates.publishedAt} DESC, ${reviewUpdates.id} DESC
+      ORDER BY ${reviewUpdates.publishedAt} DESC NULLS LAST, ${reviewUpdates.id} DESC
       LIMIT 1), ${own})`;
 }
 

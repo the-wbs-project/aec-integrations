@@ -100,7 +100,7 @@ export function effectiveReviewRatingSql(
   column: 'rating_overall' | 'rating_onboarding',
   reviewAlias = 'r',
 ): string {
-  return `COALESCE((SELECT u."${column}" FROM "review_updates" u WHERE u."review_id" = ${reviewAlias}."id" AND u."status" = 'approved' AND u."${column}" IS NOT NULL ORDER BY u."published_at" DESC, u."id" DESC LIMIT 1), ${reviewAlias}."${column}")`;
+  return `COALESCE((SELECT u."${column}" FROM "review_updates" u WHERE u."review_id" = ${reviewAlias}."id" AND u."status" = 'approved' AND u."${column}" IS NOT NULL ORDER BY u."published_at" DESC NULLS LAST, u."id" DESC LIMIT 1), ${reviewAlias}."${column}")`;
 }
 
 /** Recompute the denormalized product aggregates for EVERY product — the SQL

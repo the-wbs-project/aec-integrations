@@ -15,6 +15,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { syncServicePairContests, vendors } from '../db/schema';
 import { businessWindowEnd } from './business-days';
+import { descNullsLast } from './collation';
 import { isVendorHeld } from './integration-claims';
 import { pairContestWireRows, type PairContestRow } from './sync-service-pair-contests';
 import {
@@ -122,7 +123,7 @@ export async function listPendingRetractions(db: Db): Promise<AdminPairContest[]
     .select()
     .from(t)
     .where(and(eq(t.status, 'accepted'), eq(t.kind, 'existence')))
-    .orderBy(desc(t.decidedAt), desc(t.id))
+    .orderBy(descNullsLast(t.decidedAt), desc(t.id))
     .limit(RETRACTION_SCAN_LIMIT);
   const seen = new Set<string>();
   return (

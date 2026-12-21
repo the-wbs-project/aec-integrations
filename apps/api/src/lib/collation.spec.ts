@@ -10,12 +10,15 @@
 
 import { compareText } from '@aeci/shared/text-sort';
 import { CASE_TIE_EXPECTED_IDS, CASE_TIE_ROWS } from '@aeci/shared/text-sort-fixture';
+import { asc, desc, sql, type SQL } from 'drizzle-orm';
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { integrations, products, vendors } from '../db/schema';
 import { createProductsListHandler } from '../routes/products';
 import { createVendorsListHandler } from '../routes/vendors';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { ascNullsFirst, blankLast, descNullsLast, textAsc, textDesc, textDir } from './collation';
 import { resolveIntegrationOrderBy } from './sort';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 
@@ -232,5 +235,90 @@ describe('resolveIntegrationOrderBy(name)', () => {
     }
     const rows = await integrationsByName();
     expect(rows.map((r) => r.name)).toEqual(EDGES_AZ);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NULL order (AECI-2610)
+// ---------------------------------------------------------------------------
+
+/** A probe table with one nullable text column. Created per test in `withProbe`. */
+const probe = sqliteTable('null_order_probe', { id: text('id').primaryKey(), v: text('v') });
+
+/** `v` per id: a NULL, an empty string, and two names whose case differs. */
+const PROBE_ROWS = [
+  { id: 'p1', v: 'beta' },
+  { id: 'p2', v: null },
+  { id: 'p3', v: 'Alpha' },
+  { id: 'p4', v: '' },
+] as const;
+
+async function withProbe(): Promise<void> {
+  await t.run('CREATE TABLE null_order_probe (id TEXT PRIMARY KEY, v TEXT)');
+  for (const row of PROBE_ROWS) {
+    await t.run('INSERT INTO null_order_probe (id, v) VALUES (?, ?)', row.id, row.v);
+  }
+}
+
+/** The probe ids in the order `terms` return them, with `id ASC` as the tiebreaker. */
+async function probeOrder(...terms: SQL[]): Promise<string[]> {
+  const rows = await t.db
+    .select({ id: probe.id })
+    .from(probe)
+    .orderBy(...terms, asc(probe.id));
+  return rows.map((r) => r.id);
+}
+
+const nocaseOf = (column: typeof probe.v) => sql`${column} collate nocase`;
+
+describe('NULL order (AECI-2610): each helper states SQLite’s default', () => {
+  beforeEach(withProbe);
+
+  it('ascNullsFirst sorts the NULL first, as a bare asc does on SQLite', async () => {
+    const explicit = await probeOrder(ascNullsFirst(probe.v));
+    expect(explicit).toEqual(['p2', 'p4', 'p3', 'p1']);
+    expect(explicit).toEqual(await probeOrder(asc(probe.v)));
+  });
+
+  it('descNullsLast sorts the NULL last, as a bare desc does on SQLite', async () => {
+    const explicit = await probeOrder(descNullsLast(probe.v));
+    expect(explicit).toEqual(['p1', 'p3', 'p4', 'p2']);
+    expect(explicit).toEqual(await probeOrder(desc(probe.v)));
+  });
+
+  it('textAsc sorts the NULL first, then A to Z with case ignored', async () => {
+    const explicit = await probeOrder(textAsc(probe.v));
+    expect(explicit).toEqual(['p2', 'p4', 'p3', 'p1']);
+    expect(explicit).toEqual(await probeOrder(asc(nocaseOf(probe.v))));
+  });
+
+  it('textDesc sorts the NULL last, after Z to A with case ignored', async () => {
+    const explicit = await probeOrder(textDesc(probe.v));
+    expect(explicit).toEqual(['p1', 'p3', 'p4', 'p2']);
+    expect(explicit).toEqual(await probeOrder(desc(nocaseOf(probe.v))));
+  });
+
+  it('textDir follows textAsc and textDesc', async () => {
+    expect(await probeOrder(textDir(probe.v, true))).toEqual(await probeOrder(textAsc(probe.v)));
+    expect(await probeOrder(textDir(probe.v, false))).toEqual(await probeOrder(textDesc(probe.v)));
+  });
+
+  it('blankLast is never NULL, and puts the NULL and the empty name last both ways', async () => {
+    const keys = await t.db
+      .select({ id: probe.id, key: sql<number | null>`${blankLast(probe.v)}` })
+      .from(probe);
+    expect(keys.every((r) => r.key === 0 || r.key === 1)).toBe(true);
+    expect(await probeOrder(blankLast(probe.v), textAsc(probe.v))).toEqual([
+      'p3',
+      'p1',
+      'p2',
+      'p4',
+    ]);
+    expect(await probeOrder(blankLast(probe.v), textDesc(probe.v))).toEqual([
+      'p1',
+      'p3',
+      'p4',
+      'p2',
+    ]);
   });
 });

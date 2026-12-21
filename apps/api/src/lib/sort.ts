@@ -60,7 +60,7 @@ import { asc, desc, sql, type SQL } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 import { integrations, products, profiles, vendors } from '../db/schema';
-import { blankLast, textAsc, textDir } from './collation';
+import { blankLast, descNullsLast, textAsc, textDir } from './collation';
 import { likeStartsWith } from './sql-like';
 
 type Direction = 'asc' | 'desc';
@@ -99,11 +99,12 @@ export function resolveProductOrderBy(sort: ProductSort, search?: string): SQL[]
     case 'rating':
       // §5.5: a product's rating is hidden until it has ≥5 reviews
       // (drizzle-helpers.ts `ratingsVisible`), so rank those last. The CASE
-      // nulls the sort key below the threshold and SQLite orders NULLs last
-      // under DESC — so the order matches what the card actually shows. Tie-break
-      // by review_count (more reviews = more confidence), then the stable id.
+      // nulls the sort key below the threshold and `descNullsLast` orders those
+      // NULLs last (SQLite's DESC default, written out for Postgres, AECI-2610) —
+      // so the order matches what the card actually shows. Tie-break by
+      // review_count (more reviews = more confidence), then the stable id.
       return [
-        desc(
+        descNullsLast(
           sql`case when ${products.reviewCount} >= ${RATING_VISIBILITY_MIN_REVIEWS} then ${products.ratingOverallAvg} end`,
         ),
         desc(products.reviewCount),

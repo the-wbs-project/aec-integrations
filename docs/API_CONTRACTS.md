@@ -181,6 +181,71 @@ Three guards now cover the two halves of that defect, and none of them subsumes 
 
 **One place the rule does not reach: the browser.** `toTaxonomyTermWithCount` serialises `display_order` as `raw.displayOrder ?? 0`, because the wire schema types it `z.number().int()` — a client cannot tell "unordered" from "order 0". Consumers that re-sort in memory (`byDisplayOrder`, `apps/web/src/app/core/taxonomy/taxonomy-rank.ts`) therefore still float an uncurated term to the front. That path is used for `phases` only, which has no NULL rows; every other surface renders the wire order. Closing the gap means making `display_order` nullable on the wire, which is a contract change.
 
+#### NULL order — every nullable sort states it (AECI-2610)
+
+**SQLite sorts NULL first under `ASC` and last under `DESC`. Postgres does the opposite.** So a sort on a column or expression that can be NULL would reorder silently after the move to Postgres (ADR 0065 §2.2, ruling 6). Every such sort therefore states its NULL order, and the order it states is SQLite's default, so D1 returns what it returned before.
+
+| Helper (`apps/api/src/lib/collation.ts`) | Emits | NULLs |
+|---|---|---|
+| `ascNullsFirst(x)` | `x asc nulls first` | first |
+| `descNullsLast(x)` | `x desc nulls last` | last |
+| `textAsc(x)` | `x collate nocase asc nulls first` | first |
+| `textDesc(x)` | `x collate nocase desc nulls last` | last |
+| `textDir(x, ascending)` | `textAsc` or `textDesc` | as those |
+| `blankLast(x)` | `coalesce(x, '') = ''` | never NULL; NULL and empty sort last |
+| `displayOrderAsc(x)` (`lib/display-order.ts`) | `x is null, x asc` | last, by the lead term |
+
+**When a sort needs one.** A sort term needs an explicit NULL order unless one of these holds:
+
+- The column is `NOT NULL` or a primary key in `apps/api/src/db/schema.ts`, and its table is the `FROM` table or inner-joined. A column of a LEFT-joined table can be NULL even when it is `NOT NULL` in the schema.
+- The `WHERE` excludes NULL: `IS NOT NULL`, or a comparison such as `<`, `=` or an inner-join equality, which is never true for NULL.
+- The expression cannot be NULL: `count()`, `coalesce` with a non-null last argument, a `CASE` whose every branch is non-null, or `min`/`max` of a non-null column over a non-empty group.
+- An earlier term already places the NULLs: an `IS NULL` / `IS NOT NULL` lead term, `blankLast`, or a `textAsc`/`textDesc` on the same column before a raw tiebreak on it.
+
+Never write `asc nulls last` or `desc nulls first`: each changes today's order. For NULLs last under `ASC`, lead with an `IS NULL` term, as `displayOrderAsc` does. The `id ASC` tiebreaker stays a plain `asc(<table>.id)`: an id is never NULL.
+
+**Index use is unchanged.** SQLite parses `ASC NULLS FIRST` and `DESC NULLS LAST` to the same sort as a bare `ASC` and `DESC`. `EXPLAIN QUERY PLAN` on the local harness gave the identical plan, explicit and plain, for the product list sorts (`created`, `name`, `rating`, `reviews`, `updated`), the vendor and integration name sorts, the admin user name sort, the contest Protests view, the vendor termination lookup and the review-update rating subquery. So D1 runs the explicit form; no dialect switch is needed.
+
+**The audit (2026-12-21).** About 330 sort sites in 143 files of `apps/api/src`: 267 `.orderBy(` calls in 117 files, 39 relational `orderBy:` options, and 21 raw `ORDER BY` strings that reach D1. Two more raw `ORDER BY`s are HogQL sent to PostHog, and `d1-insights.ts` orders a Cloudflare GraphQL query; neither reaches D1. Every site not listed below sorts on a value that cannot be NULL by the first or third rule above. The sites whose sort key can be NULL:
+
+| Site | Nullable key | How its NULL order is stated |
+|---|---|---|
+| `lib/sort.ts` `resolveProductOrderBy('rating')` | rating `CASE` (NULL below 5 reviews) | `descNullsLast` |
+| `lib/admin-classification.ts` `readTopUnresolvedClients` | `user_agent_hash`, `cf_asn` | `ascNullsFirst` on both |
+| `lib/stack-employer-deletion.ts` `replayIdsQuery` | `audit_log.entity_id` | `ascNullsFirst` |
+| `lib/account-erase-replay.ts` replay ids | `audit_log.entity_id` | `ascNullsFirst` |
+| `lib/pair-contest-retractions.ts` | `sync_service_pair_contests.decided_at` | `descNullsLast` |
+| `routes/admin-contests.ts` Protests view | `protested_at` | `descNullsLast` |
+| `routes/admin-vendor-suspension.ts` refund retry, two reads | `vendor_suspensions.resolved_at` | `descNullsLast` |
+| `lib/recompute-counts.ts` `effectiveRatingSql` | `review_updates.published_at` | `DESC NULLS LAST`; its twins `effectiveReviewRatingSql` (`@aeci/shared/seed-reviews`) and `seed/review-update-fixtures.sql` match |
+| `lib/sort.ts` `resolveIntegrationOrderBy('name')` | `integrations.name` | `textAsc` |
+| `routes/integrations.ts` pair page evidenced pairs | `connector_evidenced_pairs.name` | `textAsc` |
+| `lib/sort.ts` `resolveAdminUserOrderBy('name')`; `routes/vendor.ts`, `routes/admin-vendors.ts`, `routes/admin-claims.ts` seat rosters | `profiles.display_name` | `blankLast` leads, then `textAsc`/`textDir` |
+| `lib/legal-notice.ts` not-reached list | `vendors.company_name`, LEFT JOIN | `textAsc` |
+| `routes/admin-connectors.ts` evidenced pairs; connector pairs | product names, `coalesce(label, slug)`, LEFT JOIN | `textAsc` |
+| `lib/analytics-digest.ts` top bots | `page_views.bot_name` | `textAsc`, then the raw tiebreak |
+| `lib/admin-audience.ts` group readouts; `lib/admin-analytics.ts` dimension readout | the group key | `IS NULL` lead term |
+| `lib/gsc-inspect-job.ts` inspection chunk | `inspected_at` | `IS NOT NULL` lead term |
+| `lib/sort.ts` `resolveAdminVendorOrderBy('claimed')` | `vendors.owned_at` | `IS NULL` lead term |
+| `routes/vendor-billing.ts`, `routes/admin-vendors-billing.ts` license lists | `licenses.ended_at` | `IS NULL DESC` lead term |
+| `lib/retract-product.ts` `licensePlanStatusSql` | `julianday(licenses.ended_at)` | `IS NULL` lead term |
+| Every taxonomy `display_order` sort | `display_order` | `displayOrderAsc` |
+| `lib/entitlement-expiry.ts`, `lib/license-lapse.ts` | `licenses.ends_at` | `WHERE` excludes NULL |
+| `lib/review-responses.ts`, `lib/review-updates.ts` | `published_at` | `WHERE` excludes NULL |
+| `lib/brand-asset-removal.ts`, `routes/admin-brand-assets.ts` | `vendors.claim_ended_at` | `WHERE` excludes NULL |
+| `lib/contest-protest-emails.ts`, two reads | `protest_reply_due_at` | `WHERE` excludes NULL |
+| `lib/claim-owner-fallback.ts`, `lib/claim-owner-reminder.ts` | `routed_to_owners_at` | `WHERE` excludes NULL |
+| `lib/legal-retention-prune.ts` holds; DMCA notices | `released_at`; `closed_at` | `WHERE` excludes NULL |
+| `routes/admin-litigation-holds.ts` released list | `released_at` | `WHERE` excludes NULL |
+| `routes/admin-reviewers.ts` banned list | `profiles.banned_at` | `WHERE` excludes NULL |
+| `lib/reconciliation-sweep.ts` stuck contests | `decided_at` | `WHERE` excludes NULL |
+| `lib/admin-classification.ts` `readTopUnresolvedIdentities`; `lib/analytics-digest.ts` top sources | `user_agent_hash`; `referrer_source` | `WHERE` excludes NULL |
+| `routes/vendor-billing-stripe.ts` subscriptions | `stripe_subscription_id` | `WHERE` excludes NULL |
+| `routes/claim-offers.ts` known labels | `claim_offers.label` | `WHERE` excludes NULL |
+| `routes/vendor-threads.ts` thread list | `claim_threads.claim_id` | inner-join equality excludes NULL |
+
+A new sort follows the same rule. Review enforces it, not lint (`docs/CODE_REVIEW_CHECKLIST.md`). The `ascNullsFirst` / `descNullsLast` / `textAsc` / `textDesc` / `blankLast` specs in `apps/api/src/lib/collation.spec.ts` sort a NULL through each helper and check the result against SQLite's plain order.
+
 ### 3.3 Error response
 
 All error responses use this exact shape.

@@ -59,6 +59,7 @@ import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { loadVendorPendingReplies, pendingRepliesFingerprint } from '../lib/ban-reject-pending';
 import { ownerAndBillingAddresses } from '../lib/billing-recipients';
 import { businessWindowEnd } from '../lib/business-days';
+import { descNullsLast } from '../lib/collation';
 import {
   sendVendorSuspendedEmail,
   sendVendorSuspensionLiftedEmail,
@@ -1036,7 +1037,7 @@ export function createRetryTerminationRefundsHandler(
           inArray(vendorTerminationRefunds.status, ['failed', 'pending']),
         ),
       )
-      .orderBy(desc(vendorSuspensions.resolvedAt))
+      .orderBy(descNullsLast(vendorSuspensions.resolvedAt))
       .limit(1);
     const row = await db.query.vendorSuspensions.findFirst({
       where: owing
@@ -1045,7 +1046,7 @@ export function createRetryTerminationRefundsHandler(
             eq(vendorSuspensions.vendorId, vendorId),
             eq(vendorSuspensions.resolution, 'terminated'),
           ),
-      orderBy: [desc(vendorSuspensions.resolvedAt)],
+      orderBy: [descNullsLast(vendorSuspensions.resolvedAt)],
     });
     if (!row) {
       throw new ApiError(

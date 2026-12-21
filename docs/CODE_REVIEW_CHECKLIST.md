@@ -191,13 +191,18 @@ Connection budget and fan-out (AECI-666, ADR 0021's 2026-08-27 amendment). `Lint
 ### Text sorting and collation (AECI-825)
 
 Every default in this stack sorts by byte or code unit, so case decides the order unless something
-overrides it. All three regressions below are **silent** — the sort still returns 200 and still
+overrides it. Every regression below is **silent** — the sort still returns 200 and still
 looks sorted, so nothing but review or a test catches them.
 
 - **MAJOR** — A D1 `ORDER BY` on a name/title/label column that is not `textAsc` / `textDesc` /
   `textDir` (`apps/api/src/lib/collation.ts`). `BINARY` ranks `ADP Workforce Now` above
   `Access Coins Evo`. Slugs, ids, enum tokens and ISO timestamps are exempt — `BINARY` is correct
   and cheaper there.
+- **MAJOR** — A D1 sort on a column or expression that can be NULL, written as a bare `asc` /
+  `desc`, with no `WHERE` or earlier term that places the NULLs. Use `ascNullsFirst` /
+  `descNullsLast` (`apps/api/src/lib/collation.ts`). SQLite and Postgres put NULLs at opposite
+  ends, so the order would flip silently on the move (AECI-2610, `API_CONTRACTS.md` §3.2 "NULL
+  order"). Never `asc nulls last` or `desc nulls first`: each changes today's order.
 - **MAJOR** — A case-folded `ORDER BY` on a `LIMIT`/`OFFSET` query with no unique trailing term.
   `NOCASE` reports `ADP` and `adp` as equal, so the AECI-99 `id ASC` tiebreaker is now load-bearing:
   without it, a row on a page boundary can appear twice or not at all.

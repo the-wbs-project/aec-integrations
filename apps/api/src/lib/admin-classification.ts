@@ -74,6 +74,7 @@ import {
 
 import type { Db } from '../db/client';
 import { pageViewClassificationDays, pageViewClassifications, pageViews } from '../db/schema';
+import { ascNullsFirst } from './collation';
 import { mainNetworkByIdentity } from './coordinated-identities';
 import {
   NOT_INTERNAL,
@@ -733,7 +734,13 @@ export async function readTopUnresolvedClients(
       ),
     )
     .groupBy(pageViews.userAgentHash, pageViews.cfAsn)
-    .orderBy(desc(count()), asc(pageViews.userAgentHash), asc(pageViews.cfAsn))
+    .orderBy(
+      desc(count()),
+      // Either key can be NULL here (see the `or` above): NULL first, SQLite's ASC
+      // default, written out (AECI-2610).
+      ascNullsFirst(pageViews.userAgentHash),
+      ascNullsFirst(pageViews.cfAsn),
+    )
     .limit(TOP_UNRESOLVED_CLIENTS_LIMIT);
 
   return rows.map((r) => ({

@@ -46,6 +46,7 @@ import { closeBanStatements, BAN_ERASED_STATE } from '../routes/admin-user-erasu
 import { erasureStatements } from '../routes/account';
 import type { BatchStmt } from './audit';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
+import { ascNullsFirst } from './collation';
 import { ACCOUNT_DELETED_ACTION } from './legal-retention-prune';
 import type { Tier } from './stack-employer-deletion';
 import { seatLossOutcomeOf, seatRaceSentinels, type SeatLossOutcome } from './vendor-handback';
@@ -226,7 +227,7 @@ export function accountReplayIdsQuery(db: Db, since: string) {
       ),
     )
     .groupBy(auditLog.entityId)
-    .orderBy(asc(sql`first`), asc(auditLog.entityId));
+    .orderBy(asc(sql`first`), ascNullsFirst(auditLog.entityId));
 }
 
 /**
