@@ -190,7 +190,7 @@ The harness spike (AECI-2598) is a blocker if any of these hold:
 
 - What happens when a single node fails, and can a PITR restore run while it is down?
 - Is there any single-node uptime commitment?
-- Can a database use the `C` collation?
+- Can a database use the `C` collation? Which locale may it use: libc `LOCALE 'C'`, or only the built-in `C.UTF-8`? **Open pending PlanetScale's answer** (Chris, 2026-12-21). Nothing is built that locks in either choice until it arrives.
 - What maintenance restarts does a single node get, and how long are they?
 - What `max_connections` does each size get?
 - Does Hyperdrive pass `pg` pipelined queries?
@@ -239,7 +239,7 @@ Proposed for the go ruling. These are not decided.
 
 Findings for the port:
 
-- §2.2 says the `C` collation but does not say how `lower()` treats non-ASCII letters. `LOCALE 'C'` matches SQLite today. The built-in `C.UTF-8` keeps byte order but folds all Unicode case. This needs a ruling, and AECI-2596 asks PlanetScale which it allows.
+- §2.2 says the `C` collation but does not say how `lower()` treats non-ASCII letters. `LOCALE 'C'` matches SQLite today. The built-in `C.UTF-8` keeps byte order but folds all Unicode case. **Open pending PlanetScale's answer** on AECI-2596. Chris ruled on 2026-12-21 to wait for it before choosing. No code, baseline DDL or test harness may lock in either locale until then.
 - Ten foreign-key names exceed Postgres's 63-byte limit and would be cut silently. The baseline gives them short names.
 - Five constraints need rewriting. Two partial indexes compare a boolean to `1`. Three anchor checks add booleans and become `num_nonnulls(...) = 1`.
 - 87% of the recorded statements ran on Postgres unchanged. The failures are the SQLite-only forms Phase 1 already fenced.
