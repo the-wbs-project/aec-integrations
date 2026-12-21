@@ -165,6 +165,6 @@ The tier is now frozen. Do the maintenance.
 
 ## Staging drill (AECI-2618)
 
-Not yet run. The acceptance test is: freeze staging with the steps above, load a few public
+Not yet run. Deferred by Chris on 2026-12-21 until this code merges after the AECI-2600 go ruling, because staging runs `main` and a flag set before then refuses nothing. The acceptance test is: freeze staging with the steps above, load a few public
 pages, see the page-view queue backlog grow in `status`, lift the freeze, and see the views
 land in `page_views`. Record the run on AECI-2618.
