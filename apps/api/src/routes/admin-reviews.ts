@@ -97,7 +97,6 @@ import {
 } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { loadReviewPendingReplies, rejectRepliesStatements } from '../lib/ban-reject-pending';
-import { ONE_ROW } from '../lib/integration-claims';
 import { productReviewCountsRecomputeStmt, recomputeProductCounts } from '../lib/recompute-counts';
 import {
   isReviewRaceError,
@@ -113,7 +112,7 @@ import {
   reviewWithdrawnNotifications,
 } from '../lib/review-notifications';
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -794,11 +793,12 @@ const WITHDRAW_SOURCE = 'admin-withdraw';
  * "malformed JSON" failure as every other sentinel in the batch.
  */
 function noPendingChildrenSentinel(db: Db, reviewId: string) {
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${reviewUpdates} WHERE ${reviewUpdates.reviewId} = ${reviewId} AND ${reviewUpdates.status} = 'pending') OR EXISTS (SELECT 1 FROM ${reviewResponses} WHERE ${reviewResponses.reviewId} = ${reviewId} AND ${reviewResponses.status} = 'pending') THEN json('review-children-pending') END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`EXISTS (SELECT 1 FROM ${reviewUpdates} WHERE ${reviewUpdates.reviewId} = ${reviewId} AND ${reviewUpdates.status} = 'pending') OR EXISTS (SELECT 1 FROM ${reviewResponses} WHERE ${reviewResponses.reviewId} = ${reviewId} AND ${reviewResponses.status} = 'pending')`,
+    'review-children-pending',
+    { inline: true },
+  );
 }
 
 /** AECI-218 repeat-offender prompt: reject-only, identified reviewers, ≥ threshold

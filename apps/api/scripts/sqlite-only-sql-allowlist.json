@@ -132,49 +132,13 @@
   "src/routes/account.ts": {
     "json_valid": 5,
     "json_type": 1,
-    "json_extract": 1,
-    "json(": 1
-  },
-  "src/routes/admin-brand-assets.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
-  "src/routes/admin-connector-kind.ts": {
-    "json(": 1
-  },
-  "src/routes/admin-dmca-notices.ts": {
-    "json(": 1
+    "json_extract": 1
   },
   "src/routes/admin-field-hides.ts": {
-    "json_extract": 2,
-    "json(": 2,
-    "changes()": 2
-  },
-  "src/routes/admin-field-overrides.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
-  "src/routes/admin-flow-corrections.ts": {
-    "json(": 2,
-    "changes()": 1
-  },
-  "src/routes/admin-litigation-holds.ts": {
-    "json(": 1
-  },
-  "src/routes/admin-reviewers.ts": {
-    "json(": 1,
-    "changes()": 1
-  },
-  "src/routes/admin-reviews.ts": {
-    "json(": 1
-  },
-  "src/routes/admin-sync-facts.ts": {
-    "json(": 1
+    "json_extract": 2
   },
   "src/routes/admin-sync-service-vetoes.ts": {
-    "json_each": 2,
-    "json(": 2,
-    "changes()": 1
+    "json_each": 2
   },
   "src/routes/admin-system.ts": {
     "sqlite_master": 1,
@@ -183,26 +147,14 @@
   "src/routes/admin-threads.ts": {
     "json_extract": 1
   },
-  "src/routes/admin-user-erasure.ts": {
-    "json(": 1
-  },
   "src/routes/admin-users.ts": {
     "json_extract": 1
   },
   "src/routes/admin-vendors.ts": {
     "json_extract": 1
   },
-  "src/routes/promote-contests.ts": {
-    "json(": 2,
-    "changes()": 1
-  },
   "src/routes/vendor-attestations.ts": {
-    "json_each": 1,
-    "json(": 1
-  },
-  "src/routes/vendor-integration-links.ts": {
-    "json(": 1,
-    "changes()": 1
+    "json_each": 1
   },
   "src/routes/vendor-notifications.ts": {
     "json_extract": 6
@@ -210,20 +162,7 @@
   "src/routes/vendor-product-create.ts": {
     "json_extract": 1
   },
-  "src/routes/vendor-product-requests.ts": {
-    "json(": 1
-  },
-  "src/routes/vendor-removal-election.ts": {
-    "json(": 1
-  },
-  "src/routes/vendor-sync-service-vetoes.ts": {
-    "json(": 1
-  },
   "src/routes/vendor-thread-by-id.ts": {
     "json_extract": 1
-  },
-  "src/routes/vendor-threads.ts": {
-    "json(": 3,
-    "changes()": 1
   }
 }

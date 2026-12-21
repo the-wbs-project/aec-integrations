@@ -72,7 +72,7 @@ import {
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { compareText } from '@aeci/shared/text-sort';
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
 import { isUniqueViolation } from '../db/errors';
@@ -104,7 +104,7 @@ import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { overrideColumn, overrideTable } from '../lib/field-overrides';
 import { activeHidesAmong, fieldHideActionPrefix, hideClearStatements } from '../lib/field-hides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { isVendorHeld, ONE_ROW } from '../lib/integration-claims';
+import { isVendorHeld } from '../lib/integration-claims';
 import { retireSlugs, type LocatedRetireRow } from '../lib/retire-target';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
@@ -121,7 +121,7 @@ import {
   type TaxonomySlugs,
 } from './vendor';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIfNoChange, runBatch } from '../db/batch';
 
 /** `metadata.source` on the audit rows and the forward, as every admin moderation write. */
 export const FIELD_OVERRIDE_AUDIT_SOURCE = 'admin-moderation';
@@ -874,9 +874,7 @@ export function createLiftFieldOverrideHandler(
           .set({ liftedAt: now, liftedBy: session.userId, liftReason: body.reason })
           .where(and(eq(fieldOverrides.id, id), isNull(fieldOverrides.liftedAt))),
         // A double-click or a second admin lifting at once: the loser writes nothing.
-        db
-          .select({ guard: sql`CASE WHEN changes() = 0 THEN json('field-override-lifted') END` })
-          .from(ONE_ROW),
+        abortIfNoChange(db, 'field-override-lifted', { inline: true }),
         ...audits.map((entry) => auditInsert(db, entry)),
       ] as BatchTuple);
     } catch (error) {

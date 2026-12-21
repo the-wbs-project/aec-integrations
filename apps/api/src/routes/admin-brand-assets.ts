@@ -31,11 +31,10 @@ import {
   planBrandAssetRows,
 } from '../lib/brand-asset-removal';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { CLAIM_ENDED_ACTION } from '../lib/vendor-handback';
 import { parseJsonBody } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIfNoChange, runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -173,9 +172,7 @@ function createHoldHandler(set: boolean, dbFor: DbFactory) {
               set ? isNull(vendors.brandAssetsHoldAt) : isNotNull(vendors.brandAssetsHoldAt),
             ),
           ),
-        db
-          .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${HOLD_RACE_TOKEN}) END` })
-          .from(ONE_ROW),
+        abortIfNoChange(db, HOLD_RACE_TOKEN),
         auditInsert(db, entry),
       ] as BatchTuple);
     } catch (error) {

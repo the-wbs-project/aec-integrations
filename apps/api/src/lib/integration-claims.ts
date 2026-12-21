@@ -28,13 +28,9 @@ import type { Db } from '../db/client';
 import { connectorEvidencedPairs, integrations } from '../db/schema';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import type { PortalNotificationId } from './notifications/registry';
-import { ONE_ROW, abortIfNoChange, abortCase } from '../db/batch';
+import { abortCase, abortIfNoChange } from '../db/batch';
 
 type IntegrationRow = typeof integrations.$inferSelect;
-
-/** The one-row FROM source for batch guards. It lives in `db/batch.ts` with the abort
- *  helpers since AECI-2604, and is re-exported here for the modules that import it. */
-export { ONE_ROW };
 
 /** `audit_log.action` for a claim, and for the owner-unknown approval that has
  *  the same effect. */

@@ -56,12 +56,11 @@ import {
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
-import { and, asc, count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
 import { getDb, type Db } from '../db/client';
-import { ONE_ROW } from '../lib/integration-claims';
 import { profiles, vendors, workflowInstances } from '../db/schema';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { submitCount } from '../posthog';
@@ -110,7 +109,7 @@ import {
 import type { FetchReviewerEmails } from './admin-reviews';
 import { reviewUpdateDecisionKey } from './admin-review-updates';
 import { NO_VENDOR_STAMP, vendorAuditStamp } from '../lib/audit-vendor';
-import { runBatch } from '../db/batch';
+import { abortIfNoChange, runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -256,9 +255,7 @@ export function createBannedReviewersListHandler(
  * `seatRaceSentinels`.
  */
 function profileUpdateMatchedSentinel(db: Db): BatchStmt {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('ban-profile-unmatched') END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, 'ban-profile-unmatched', { inline: true });
 }
 
 export function createBanReviewerHandler(

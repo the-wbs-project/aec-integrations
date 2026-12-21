@@ -59,7 +59,6 @@ import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
 import { businessWindowEnd } from '../lib/business-days';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import {
   closeOpenObjectionStmt,
@@ -77,7 +76,7 @@ import {
 } from '../lib/sync-service-pair-rights';
 import { commitVetoChange, vetoWriteBody } from '../lib/sync-service-veto-write';
 import { parseJsonBody, type VendorContext } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
 
 export const ADMIN_VETO_AUDIT_SOURCE = 'admin-moderation';
 
@@ -291,9 +290,7 @@ export function createAdminLiftVetoHandler(
 const OBJECTION_CHANGED_TOKEN = 'veto-objection-changed';
 
 function objectionChangedSentinel(db: Db): BatchStmt {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${OBJECTION_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, OBJECTION_CHANGED_TOKEN);
 }
 
 /**
@@ -395,11 +392,11 @@ export function createAdminDecideVetoObjectionHandler(
           objectionUpdate,
           objectionChangedSentinel(db),
           // The removal is still in force at commit, else nothing is written.
-          db
-            .select({
-              guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${syncServicePairVetoes} WHERE ${syncServicePairVetoes.id} = ${veto.id} AND ${syncServicePairVetoes.endedAt} IS NULL) THEN json(${OBJECTION_CHANGED_TOKEN}) END`,
-            })
-            .from(ONE_ROW),
+          abortIf(
+            db,
+            sql`NOT EXISTS (SELECT 1 FROM ${syncServicePairVetoes} WHERE ${syncServicePairVetoes.id} = ${veto.id} AND ${syncServicePairVetoes.endedAt} IS NULL)`,
+            OBJECTION_CHANGED_TOKEN,
+          ),
           auditInsert(db, decisionAudit),
           ...notice.map((entry) => auditInsert(db, entry)),
         ] as BatchTuple);

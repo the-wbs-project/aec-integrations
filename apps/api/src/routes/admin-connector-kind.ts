@@ -66,12 +66,11 @@ import { productAuditStamp } from '../lib/audit-vendor';
 import { auditActorType } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { isSentinelJsonAbort } from '../lib/field-overrides';
-import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { liveSubscriptionOn, noLiveSubscriptionSentinel } from '../lib/subscribable-products';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { parseJsonBody, purgeTags, type VendorContext } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 /** The audit `source` facet and forward tag. */
 export const CONNECTOR_KIND_AUDIT_SOURCE = 'admin-panel';
@@ -94,7 +93,7 @@ function roleStillTakesKindSentinel(db: Db, id: string) {
     .select({
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${products}
         WHERE ${products.id} = ${id} AND ${products.productRole} IN (${roles}))
-        THEN json('connector-kind-role-changed') END`,
+        THEN ${abortExpr('connector-kind-role-changed', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

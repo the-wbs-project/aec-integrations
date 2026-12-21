@@ -92,7 +92,6 @@ import {
   type AdminFlowCorrectionRow,
 } from '../lib/flow-corrections';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import {
   ownerAnswerCounts,
   ownerFlowContextOf,
@@ -104,7 +103,7 @@ import {
 } from '../lib/owner-flows';
 import { ADMIN_ORIGIN, FIELD_OVERRIDE_AUDIT_SOURCE } from './admin-field-overrides';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
 
 /** `audit_log.entity_type` of a correction row. */
 const ENTITY_TYPE = 'claim_aeci_correction';
@@ -197,11 +196,12 @@ async function planReplacement(
  * flow after the pre-check.
  */
 function replacementNotRemovedSentinel(db: Db, claimId: string, ownerVendorId: string): BatchStmt {
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM claim_owner_answers WHERE claim_id = ${claimId} AND vendor_id = ${ownerVendorId} AND retracted_at IS NULL AND asserted = 0) THEN json('flow-correction-replacement-removed') END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`EXISTS (SELECT 1 FROM claim_owner_answers WHERE claim_id = ${claimId} AND vendor_id = ${ownerVendorId} AND retracted_at IS NULL AND asserted = 0)`,
+    'flow-correction-replacement-removed',
+    { inline: true },
+  );
 }
 
 // ─── POST /api/admin/flows/:claimId/correction ───────────────────────────────
@@ -479,9 +479,7 @@ export function createLiftFlowCorrectionHandler(
           })
           .where(and(eq(claimAeciCorrections.id, id), isNull(claimAeciCorrections.retractedAt))),
         // A double-click or a second admin lifting at once: the loser writes nothing.
-        db
-          .select({ guard: sql`CASE WHEN changes() = 0 THEN json('flow-correction-lifted') END` })
-          .from(ONE_ROW),
+        abortIfNoChange(db, 'flow-correction-lifted', { inline: true }),
         ...audits.map((entry) => auditInsert(db, entry)),
       ] as BatchTuple);
     } catch (error) {

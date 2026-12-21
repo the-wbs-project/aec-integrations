@@ -110,7 +110,6 @@ import {
 import { submitCount } from '../posthog';
 import { json } from '../http';
 import { ownedEndpointJoin } from '../lib/attestation-authority';
-import { ONE_ROW } from '../lib/integration-claims';
 import { ownedEvidencedPairsWhere, ownedIntegrationsWhere } from '../lib/owned-integrations';
 import { vendorContestsWhere } from '../lib/integration-contests';
 import { ownedConnectorCatalogIds } from '../lib/vendor-connector-catalog';
@@ -124,7 +123,7 @@ import {
   vendorRequestsWhere,
   type VendorContext,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { ONE_ROW, runBatch } from '../db/batch';
 
 /**
  * How recent the newest cursor must be for a response to be tagged

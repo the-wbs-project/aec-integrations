@@ -71,7 +71,7 @@ import {
   type IntegrationSideLinks,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
 import { integrations, integrationVendorLinks, productVendors, products } from '../db/schema';
@@ -81,7 +81,7 @@ import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { isVendorHeld, ONE_ROW } from '../lib/integration-claims';
+import { isVendorHeld } from '../lib/integration-claims';
 import { toSideLinks } from '../lib/integration-vendor-links';
 import {
   assertIntegrationLive,
@@ -104,7 +104,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIfNoChange, runBatch } from '../db/batch';
 
 /** `audit_log.action` values. `entity_type` is `integration`, like every other
  *  write that is about one integration row. */
@@ -122,9 +122,7 @@ const LINK_GONE_TOKEN = 'integration-link-already-removed';
  * link it did not.
  */
 function linkRemovedSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${LINK_GONE_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, LINK_GONE_TOKEN);
 }
 
 function isLinkRemovedRace(error: unknown): boolean {

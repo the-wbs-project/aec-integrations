@@ -12,7 +12,6 @@ import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ONE_ROW as ONE_ROW_FROM_CLAIMS } from '../lib/integration-claims';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
   abortExpr,
@@ -182,10 +181,6 @@ describe('abort helpers emit the SQL of the guards they replaced', () => {
   it('refuses an inline token that is not a plain word', () => {
     expect(() => abortExpr("x') OR (1", { inline: true })).toThrow(/cannot be written inline/);
     expect(() => abortExprText("it's")).toThrow(/cannot be written inline/);
-  });
-
-  it('ONE_ROW is the same object where `integration-claims` re-exports it', () => {
-    expect(ONE_ROW_FROM_CLAIMS).toBe(ONE_ROW);
   });
 });
 

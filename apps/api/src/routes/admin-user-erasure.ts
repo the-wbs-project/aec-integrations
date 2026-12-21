@@ -56,7 +56,6 @@ import { json } from '../http';
 import { workflowTransitionInsert, type BatchStmt } from '../lib/audit';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import {
   deleteAuthUser as deleteAuthUserDefault,
   fetchAuthUserRecords,
@@ -64,6 +63,7 @@ import {
 } from '../lib/supabase-admin';
 import { submitCount } from '../posthog';
 import { runAccountErasure } from './account';
+import { abortIf } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -164,9 +164,7 @@ async function readTarget(db: Db, id: string): Promise<ErasureTarget | undefined
  */
 function targetGuard(db: Db, id: string): BatchStmt {
   const still = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.id} = ${id} AND ${profiles.bannedAt} IS NOT NULL AND ${profiles.role} <> 'admin')`;
-  return db
-    .select({ guard: sql`CASE WHEN NOT ${still} THEN json(${ERASURE_TARGET_CHANGED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`NOT ${still}`, ERASURE_TARGET_CHANGED_TOKEN);
 }
 
 export function createAdminEraseUserHandler(

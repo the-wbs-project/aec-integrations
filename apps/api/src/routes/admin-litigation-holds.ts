@@ -63,7 +63,7 @@ import { auditInsert, type BatchTuple } from '../lib/audit';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
-import { runBatch } from '../db/batch';
+import { abortExpr, runBatch } from '../db/batch';
 
 type HoldContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type HoldRow = typeof litigationHolds.$inferSelect;
@@ -293,7 +293,7 @@ export function createReleaseLitigationHoldHandler(
       .select({
         guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${litigationHolds}
           WHERE ${litigationHolds.id} = ${id} AND ${litigationHolds.releasedAt} IS NULL)
-          THEN json(${RACE_TOKEN}) END`,
+          THEN ${abortExpr(RACE_TOKEN)} END`,
       })
       .from(sql`(SELECT 1)`);
     const stmts = [

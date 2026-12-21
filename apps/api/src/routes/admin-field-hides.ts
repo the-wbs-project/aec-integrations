@@ -94,7 +94,6 @@ import {
   hideMasksSql,
 } from '../lib/field-hides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import { chunked } from '../lib/promote-claims';
 import { retireSlugs } from '../lib/retire-target';
 import {
@@ -107,7 +106,7 @@ import {
 } from './admin-field-overrides';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIfNoChange, runBatch } from '../db/batch';
 
 /** The token the restore and status-reply sentinels raise on a lost race. */
 const FIELD_HIDE_CLEARED_TOKEN = 'field-hide-cleared';
@@ -495,11 +494,7 @@ export function createRestoreFieldHideHandler(
           reason: body.reason,
         }),
         // A double-click or a racing clear: the loser writes nothing.
-        db
-          .select({
-            guard: sql`CASE WHEN changes() = 0 THEN json(${FIELD_HIDE_CLEARED_TOKEN}) END`,
-          })
-          .from(ONE_ROW),
+        abortIfNoChange(db, FIELD_HIDE_CLEARED_TOKEN),
         ...audits.slice(1).map((entry) => auditInsert(db, entry)),
       ] as BatchTuple);
     } catch (error) {
@@ -560,11 +555,7 @@ export function createFieldHideStatusReplyHandler(
           from: fieldHides,
           where: and(eq(fieldHides.id, hide.id), isNull(fieldHides.clearedAt)),
         }),
-        db
-          .select({
-            guard: sql`CASE WHEN changes() = 0 THEN json(${FIELD_HIDE_CLEARED_TOKEN}) END`,
-          })
-          .from(ONE_ROW),
+        abortIfNoChange(db, FIELD_HIDE_CLEARED_TOKEN),
       ] as BatchTuple);
     } catch (error) {
       if (isClearedSentinel(error)) throw hideClearedError();

@@ -37,7 +37,6 @@ import {
 } from '../lib/field-overrides';
 import { vendorEditHideClears } from '../lib/field-hides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import { authoredColumnsByHash, authoredHashesWithout } from '../lib/vendor-provenance';
 import {
   afterVendorWrite,
@@ -50,7 +49,7 @@ import {
   type OwnedProduct,
   type VendorContext,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 export const AUTHORED_CONTENT_REMOVED_ACTION = 'product.authored_content_removed';
 
@@ -255,9 +254,7 @@ export function createRemovalElectionHandler(
     const liveLicense = sql`EXISTS (SELECT 1 FROM ${licenses} WHERE ${licenses.assignedProductId} = ${product.id} AND ${isNull(licenses.endedAt)})`;
     const lockSentinel = fieldsUnlockedSentinel(db, 'product', product.id, fields);
     const stmts: BatchStmt[] = [
-      db
-        .select({ guard: sql`CASE WHEN ${liveLicense} THEN json('removal-election-closed') END` })
-        .from(ONE_ROW),
+      abortIf(db, sql`${liveLicense}`, 'removal-election-closed', { inline: true }),
       ...(lockSentinel ? [lockSentinel] : []),
       db
         .update(products)

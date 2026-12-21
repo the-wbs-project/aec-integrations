@@ -103,7 +103,6 @@ import { auditActorType } from '../lib/authz';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { sendThreadHelpRequestedNotification } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import {
   hasThreadAcknowledgment,
   isThreadParticipant,
@@ -126,7 +125,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
 
 type ThreadRow = typeof claimThreads.$inferSelect;
 
@@ -387,18 +386,16 @@ const THREAD_RACE_TOKEN = 'thread-changed';
 /** Aborts the batch when the thread closed after the handler read it open. Same
  *  `json()` abort as the contest sentinels (`lib/integration-contests.ts`). */
 function threadOpenSentinel(db: Db, threadId: string) {
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${claimThreads} WHERE ${claimThreads.id} = ${threadId} AND ${claimThreads.closedAt} IS NOT NULL) THEN json(${THREAD_RACE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`EXISTS (SELECT 1 FROM ${claimThreads} WHERE ${claimThreads.id} = ${threadId} AND ${claimThreads.closedAt} IS NOT NULL)`,
+    THREAD_RACE_TOKEN,
+  );
 }
 
 /** Aborts the batch when the guarded UPDATE straight before it matched no row. */
 function changedSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${THREAD_RACE_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, THREAD_RACE_TOKEN);
 }
 
 function causeChainMatches(error: unknown, pattern: RegExp): boolean {
@@ -419,11 +416,11 @@ function causeChainMatches(error: unknown, pattern: RegExp): boolean {
  * missing row aborts too.
  */
 function integrationRowLiveSentinel(db: Db, integrationId: string) {
-  return db
-    .select({
-      guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${integrations} WHERE ${integrations.id} = ${integrationId} AND ${integrations.retiredAt} IS NULL) THEN json(${THREAD_RACE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`NOT EXISTS (SELECT 1 FROM ${integrations} WHERE ${integrations.id} = ${integrationId} AND ${integrations.retiredAt} IS NULL)`,
+    THREAD_RACE_TOKEN,
+  );
 }
 
 /** A sentinel fired: one of the three above. They are the only `json()` calls in a

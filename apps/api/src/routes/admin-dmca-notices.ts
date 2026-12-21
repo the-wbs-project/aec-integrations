@@ -92,7 +92,7 @@ import {
 } from '../lib/dmca-notices';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
-import { runBatch } from '../db/batch';
+import { abortExpr, runBatch } from '../db/batch';
 
 type DmcaContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -566,7 +566,7 @@ export function createUpdateDmcaNoticeHandler(
       .select({
         guard: sql`CASE WHEN COALESCE((SELECT ${dmcaNotices.updatedAt} FROM ${dmcaNotices}
           WHERE ${dmcaNotices.id} = ${current.id}), '') <> ${payload.expected_updated_at}
-          THEN json(${RACE_TOKEN}) END`,
+          THEN ${abortExpr(RACE_TOKEN)} END`,
       })
       .from(sql`(SELECT 1)`);
     // The audit row and the UPDATE share one predicate, so the audit row lands only with

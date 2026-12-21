@@ -49,7 +49,6 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { integrationFieldChallenges } from '../db/schema';
 import { workflowTransitionInsert, type BatchStmt } from '../lib/audit';
-import { ONE_ROW } from '../lib/integration-claims';
 import {
   anchorColumns,
   anchorColumnSql,
@@ -60,6 +59,7 @@ import {
   type ContestRow,
 } from '../lib/integration-contests';
 import { contestWorkflowStmts } from '../lib/workflow-restore';
+import { abortIf, abortIfNoChange } from '../db/batch';
 
 /** The audit action for a contest moved from one anchor table to the other. */
 export const CONTEST_REANCHORED_ACTION = 'integration.contest.reanchored';
@@ -114,9 +114,7 @@ export async function anyContestMoveRaced(
 
 /** Aborts the batch when the UPDATE just before it matched no row. */
 function contestMoveRowSentinel(db: Db) {
-  return db
-    .select({ guard: sql`CASE WHEN changes() = 0 THEN json(${RACE_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIfNoChange(db, RACE_TOKEN);
 }
 
 /**
@@ -125,11 +123,11 @@ function contestMoveRowSentinel(db: Db) {
  * cascaded away. Reads from a one-row constant (ADR 0035), so it always returns a row.
  */
 function noContestLeftOnSourceSentinel(db: Db, from: ContestAnchor) {
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM "integration_field_challenges" WHERE ${anchorColumnSql(from.kind)} = ${from.id}) THEN json(${RACE_TOKEN}) END`,
-    })
-    .from(ONE_ROW);
+  return abortIf(
+    db,
+    sql`EXISTS (SELECT 1 FROM "integration_field_challenges" WHERE ${anchorColumnSql(from.kind)} = ${from.id})`,
+    RACE_TOKEN,
+  );
 }
 
 /**

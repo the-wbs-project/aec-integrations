@@ -180,7 +180,6 @@ import {
   type AttestationSlot,
 } from '../lib/attestation-authority';
 import { auditInsert, landedAuditEntries, type BatchStmt, type BatchTuple } from '../lib/audit';
-import { ONE_ROW } from '../lib/integration-claims';
 import {
   loadThreadsOnClaims,
   openThreadOnClaim,
@@ -209,7 +208,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 /** Live attestations only. `retracted_at` is supersession — the ONLY column that
  *  may gate a read. `deprecated_at` is a version stamp and must never filter
@@ -2007,7 +2006,7 @@ function claimDeleteSentinel(db: Db, claimId: string, vendorId: string) {
           AND a."retracted_at" IS NULL
           AND (a."source" = 'aeci' OR a."attested_by_vendor_id" IS NULL
             OR a."attested_by_vendor_id" <> ${vendorId}))
-        THEN json('claim-not-deletable') END`,
+        THEN ${abortExpr('claim-not-deletable', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

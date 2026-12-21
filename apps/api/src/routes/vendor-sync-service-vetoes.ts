@@ -63,7 +63,6 @@ import { auditInsert, type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
 import { sendVetoObjectionSubmittedNotification } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import {
   closeOpenObjectionStmt,
@@ -91,7 +90,7 @@ import {
   vendorAuditEntry,
   type VendorContext,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 const LIST_CAP = 100;
 
@@ -367,11 +366,11 @@ export function createFileVetoObjectionHandler(
       await runBatch(db, [
         // The gate again, at commit: still in force, and the caller still owns a row on
         // the key or holds the connector. Otherwise nothing is written.
-        db
-          .select({
-            guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${v} WHERE ${v.id} = ${vetoId} AND ${v.endedAt} IS NULL AND ${vetoesOwnedByWhere(vendorId)}) THEN json(${OBJECTION_GATE_TOKEN}) END`,
-          })
-          .from(ONE_ROW),
+        abortIf(
+          db,
+          sql`NOT EXISTS (SELECT 1 FROM ${v} WHERE ${v.id} = ${vetoId} AND ${v.endedAt} IS NULL AND ${vetoesOwnedByWhere(vendorId)})`,
+          OBJECTION_GATE_TOKEN,
+        ),
         db.insert(syncServiceVetoObjections).values({
           id,
           vetoId,

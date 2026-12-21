@@ -136,7 +136,6 @@ import { json } from '../http';
 import { readAdminQueueCounts, type AdminQueueCounts } from '../lib/admin-queue-counts';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { bannedAccountMessage } from '../lib/ban-message';
-import { ONE_ROW } from '../lib/integration-claims';
 import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { VENDOR_ADMIN_ROLE } from '../lib/claimed-vendors';
 import { stackErasureStatements } from '../lib/my-stack';
@@ -157,7 +156,7 @@ import {
   type HandbackBatch,
   type SeatLossOutcome,
 } from '../lib/vendor-handback';
-import { runBatch } from '../db/batch';
+import { abortIf, runBatch } from '../db/batch';
 
 type AuthContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -1126,9 +1125,7 @@ const SELF_ERASURE_BANNED_TOKEN = 'account-erasure-banned';
  */
 function selfErasureUnbannedGuard(db: Db, userId: string): BatchStmt {
   const banned = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.id} = ${userId} AND ${profiles.bannedAt} IS NOT NULL)`;
-  return db
-    .select({ guard: sql`CASE WHEN ${banned} THEN json(${SELF_ERASURE_BANNED_TOKEN}) END` })
-    .from(ONE_ROW);
+  return abortIf(db, sql`${banned}`, SELF_ERASURE_BANNED_TOKEN);
 }
 
 export function createDeleteAccountHandler(

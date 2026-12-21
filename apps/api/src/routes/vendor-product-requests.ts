@@ -52,7 +52,6 @@ import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
 import { sendProductRequestAlert } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import {
   findOpenDuplicate,
   isProductRequestRaceError,
@@ -69,7 +68,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 type RequestRow = typeof productRequests.$inferSelect;
 
@@ -130,7 +129,7 @@ function openDuplicateSentinel(db: Db, vendorId: string, name: string) {
           WHERE ${productRequests.vendorId} = ${vendorId}
             AND ${productRequests.status} = 'open'
             AND ${productRequestNameMatches(name)}) > 1
-        THEN json('product-request-exists') END`,
+        THEN ${abortExpr('product-request-exists', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }

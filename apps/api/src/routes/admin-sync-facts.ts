@@ -52,10 +52,9 @@ import { productAuditStamp } from '../lib/audit-vendor';
 import { auditActorType } from '../lib/authz';
 import { isSentinelJsonAbort } from '../lib/field-overrides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { parseJsonBody, purgeTags, type VendorContext } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
 
 /** The audit `source` facet and forward tag. */
 export const SYNC_FACTS_AUDIT_SOURCE = 'admin-panel';
@@ -78,7 +77,7 @@ function stillSyncServiceSentinel(db: Db, id: string) {
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${products}
         WHERE ${and(eq(products.id, id), eq(products.connectorKind, 'sync_service'))}
           AND ${products.productRole} IN (${roles}))
-        THEN json('sync-facts-not-sync-service') END`,
+        THEN ${abortExpr('sync-facts-not-sync-service', { inline: true })} END`,
     })
     .from(ONE_ROW);
 }
