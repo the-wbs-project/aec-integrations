@@ -134,10 +134,7 @@ const audits = () => t.db.select().from(auditLog).where(eq(auditLog.entityType, 
  * handler's early read and its batch. `after()` runs once that batch has committed and
  * before the handler reads anything else: the write that lands just after this one.
  */
-function racingApp(
-  before: () => unknown,
-  after: () => unknown = () => {},
-) {
+function racingApp(before: () => unknown, after: () => unknown = () => {}) {
   const realFactory = t.factory;
   let fired = false;
   const factory: typeof realFactory = (env, opts) => {
