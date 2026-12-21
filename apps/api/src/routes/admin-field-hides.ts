@@ -63,6 +63,7 @@ import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   auditLog,
   connectorEvidencedPairs,
@@ -217,7 +218,7 @@ function errorText(error: unknown): string {
 }
 
 const isActiveHideConflict = (error: unknown) =>
-  /field_hides_active_key|UNIQUE constraint failed: field_hides/.test(errorText(error));
+  isUniqueViolation(error, ['field_hides', 'field_hides_active_key']);
 const isClearedSentinel = (error: unknown) =>
   new RegExp(`malformed JSON|${FIELD_HIDE_CLEARED_TOKEN}`, 'i').test(errorText(error));
 

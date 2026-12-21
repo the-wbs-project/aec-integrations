@@ -64,6 +64,7 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { getDb, type Db } from '../db/client';
+import { isForeignKeyViolation } from '../db/errors';
 import { productProposals, products, vendors } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
@@ -182,19 +183,6 @@ const vendorMissing = (vendorIds: readonly string[]) =>
     'A company this product would be listed under no longer exists, so it cannot be accepted. Decline it and add the product yourself, or contact us.',
     { details: { vendor_ids: [...vendorIds] } },
   );
-
-/** True for a D1 or SQLite foreign-key failure anywhere on the cause chain. */
-function isForeignKeyViolation(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (/FOREIGN KEY constraint failed/i.test(String((current as { message?: unknown }).message)))
-      return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
 
 /** Rows by id, in chunks under D1's 100-parameter cap. */
 async function loadByIds<T>(

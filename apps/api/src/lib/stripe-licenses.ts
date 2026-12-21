@@ -57,6 +57,7 @@ import { licensePlanSnapshot, type VendorPlanSnapshot } from '@aeci/shared/entit
 import { and, eq, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { billingAccounts, licenses, vendors } from '../db/schema';
 import type { Env } from '../env';
 import { logToPosthog, submitCount } from '../posthog';
@@ -515,7 +516,7 @@ export function bannedSubscriptionSentinel(db: Db, subscriptionId: string): Batc
 
 /** A grant that lost a race to an identical one: the minted ids already exist. */
 export function isStripeLicenseIdConflict(error: unknown): boolean {
-  return causeMatches(error, /UNIQUE constraint failed: licenses\.id/i);
+  return isUniqueViolation(error, 'licenses.id');
 }
 
 /**
@@ -524,21 +525,7 @@ export function isStripeLicenseIdConflict(error: unknown): boolean {
  * re-reads, and the caller's prefix leaves the acceptance out the second time.
  */
 export function isCheckoutAcceptanceConflict(error: unknown): boolean {
-  return causeMatches(
-    error,
-    /UNIQUE constraint failed: agreement_acceptances\.stripe_checkout_session_id/i,
-  );
-}
-
-function causeMatches(error: unknown, pattern: RegExp): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (pattern.test(String((current as { message?: unknown }).message ?? current))) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, 'agreement_acceptances.stripe_checkout_session_id');
 }
 
 /**

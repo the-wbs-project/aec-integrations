@@ -27,6 +27,7 @@ import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   connectorEvidencedPairs,
   integrationMoveRequests,
@@ -208,12 +209,12 @@ export function moveRequestRowLiveSentinel(
 
 /** True for a request sentinel abort, or the open-request unique key. */
 export function isMoveRequestRaceError(error: unknown): 'race' | 'duplicate' | null {
+  if (isUniqueViolation(error, 'integration_move_requests')) return 'duplicate';
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/UNIQUE constraint failed: integration_move_requests/i.test(text)) return 'duplicate';
     if (/malformed JSON/i.test(text) || text.includes(MOVE_REQUEST_RACE_TOKEN)) return 'race';
     current = (current as { cause?: unknown }).cause;
   }

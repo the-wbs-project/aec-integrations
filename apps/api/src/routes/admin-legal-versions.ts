@@ -101,6 +101,7 @@ import { and, eq, gt, inArray } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { legalVersions } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
@@ -262,19 +263,7 @@ export function createAdminLegalVersionsHandler(
 
 /** The unique `(document, version)` index refused the insert: another publish won. */
 export function isDuplicateVersionError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const message = String((current as { message?: unknown }).message ?? current);
-    if (
-      /legal_versions_document_version_key|UNIQUE constraint failed: legal_versions/i.test(message)
-    ) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, ['legal_versions', 'legal_versions_document_version_key']);
 }
 
 const PDF_PROBLEM_TEXT: Record<LegalPdfProblem, string> = {

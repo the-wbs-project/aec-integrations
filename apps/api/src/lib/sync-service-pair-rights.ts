@@ -63,6 +63,7 @@ import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   connectorEvidencedPairs,
   integrations,
@@ -594,12 +595,12 @@ export function vetoRowChangedSentinel(db: Db): BatchStmt {
 
 /** True for a sentinel abort ("malformed JSON") or the open-veto unique index. */
 export function isVetoRaceError(error: unknown): 'changed' | 'duplicate' | null {
+  if (isUniqueViolation(error, 'sync_service_pair_vetoes')) return 'duplicate';
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/UNIQUE constraint failed: sync_service_pair_vetoes/i.test(text)) return 'duplicate';
     if (/malformed JSON/i.test(text) || text.includes(VETO_CHANGED_TOKEN)) return 'changed';
     current = (current as { cause?: unknown }).cause;
   }

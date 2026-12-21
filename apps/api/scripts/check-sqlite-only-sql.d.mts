@@ -12,16 +12,20 @@ export interface SqliteOnlyToken {
 export const DIALECT_FILE: string;
 export const BATCH_FILE: string;
 export const BAN_DB_BATCH: boolean;
+/** AECI-2607: the one file that may read SQLite constraint error text. */
+export const ERRORS_FILE: string;
+export const CONSTRAINT_TEXT: RegExp;
 export const SQLITE_ONLY_TOKENS: readonly SqliteOnlyToken[];
 
 /** True when the gate reads this `apps/api`-relative path. */
 export function isScanned(rel: string): boolean;
 
-/** Token counts from string and template literals, and the lines of `db.batch(` calls. */
+/** Token counts from string and template literals, the lines of `db.batch(` calls, and
+ *  the lines of literals holding SQLite constraint error text (AECI-2607). */
 export function scanSource(
   rel: string,
   contents: string,
-): { tokens: Record<string, number>; batchLines: number[] };
+): { tokens: Record<string, number>; batchLines: number[]; constraintTextLines: number[] };
 
 /** One message per token whose count differs from the allowlist entry. */
 export function compareToAllowlist(

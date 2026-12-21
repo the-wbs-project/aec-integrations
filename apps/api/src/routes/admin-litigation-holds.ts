@@ -54,6 +54,7 @@ import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { litigationHolds, vendors } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
@@ -131,9 +132,11 @@ function causeChain(error: unknown): string {
 
 /** The partial unique indexes' error. D1 names the columns, SQLite may name the index. */
 export function isOpenHoldConflict(error: unknown): boolean {
-  return /UNIQUE constraint failed: litigation_holds\.|litigation_holds_open_(global|vendor)_idx/i.test(
-    causeChain(error),
-  );
+  return isUniqueViolation(error, [
+    'litigation_holds',
+    'litigation_holds_open_global_idx',
+    'litigation_holds_open_vendor_idx',
+  ]);
 }
 
 const holdExists = (scope: LitigationHoldScope) =>

@@ -75,6 +75,7 @@ import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isForeignKeyViolation, isUniqueViolation } from '../db/errors';
 import { getDb } from '../db/client';
 import {
   claimThreadAcknowledgments,
@@ -452,24 +453,21 @@ async function throwIfRowGoneAfterRace(
 /** A first post's thread insert met a claim that a promote or a retraction deleted
  *  between the read and the batch. */
 function isForeignKeyError(error: unknown): boolean {
-  return causeChainMatches(error, /FOREIGN KEY constraint failed/i);
+  return isForeignKeyViolation(error);
 }
 
 /** Two first posts raced, and the other one created the thread. */
 function isThreadCreateConflict(error: unknown): boolean {
-  return causeChainMatches(
-    error,
-    /claim_threads_claim_key|UNIQUE constraint failed: claim_threads\.claim_id/,
-  );
+  return isUniqueViolation(error, ['claim_threads.claim_id', 'claim_threads_claim_key']);
 }
 
 /** Two seats of one company acknowledged at once, and the other one's row landed
  *  first (AECI-1616). The retry finds it and posts without a new row. */
 function isAckCreateConflict(error: unknown): boolean {
-  return causeChainMatches(
-    error,
-    /claim_thread_acknowledgments_key|UNIQUE constraint failed: claim_thread_acknowledgments\./,
-  );
+  return isUniqueViolation(error, [
+    'claim_thread_acknowledgments',
+    'claim_thread_acknowledgments_key',
+  ]);
 }
 
 /** The integration a claim sits on, for the acknowledgment lookup. `null` when the

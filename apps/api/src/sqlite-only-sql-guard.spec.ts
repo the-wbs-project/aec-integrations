@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BAN_DB_BATCH,
   compareToAllowlist,
+  ERRORS_FILE,
   isScanned,
   scanSource,
   SQLITE_ONLY_TOKENS,
@@ -71,6 +72,18 @@ describe('SQLite-only SQL ratchet', () => {
     const src = 'await db.batch([a]);\nawait this.db.batch([b]);\nsink.batch(points);';
     expect(scanSource('src/lib/x.ts', src).batchLines).toEqual([1, 2]);
     expect(BAN_DB_BATCH).toBe(true);
+  });
+
+  it('finds SQLite constraint error text in regex, string and template literals', () => {
+    const src = [
+      'if (/UNIQUE constraint failed: claims/.test(t)) return;',
+      "if (t.includes('FOREIGN KEY constraint failed')) return;",
+      'const re = new RegExp(`CHECK constraint failed: ${name}`);',
+      '// a comment naming UNIQUE constraint failed is fine',
+      "const ok = 'constraint holds';",
+    ].join('\n');
+    expect(scanSource('src/lib/x.ts', src).constraintTextLines).toEqual([1, 2, 3]);
+    expect(ERRORS_FILE).toBe('src/db/errors.ts');
   });
 
   it('bans every token the issue lists', () => {

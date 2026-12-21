@@ -15,6 +15,7 @@ import { eq, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { licenseReleaseRequests, licenses, products, vendors } from '../db/schema';
 import { ONE_ROW } from './integration-claims';
 
@@ -41,13 +42,7 @@ const OPEN_LICENSE_KEY = 'license_release_requests_open_license_key';
  * read and this INSERT. D1 names the index columns, SQLite may name the index.
  */
 export function isOpenReleaseRequestConflict(error: unknown): boolean {
-  return causeChainMatches(
-    error,
-    new RegExp(
-      `UNIQUE constraint failed: license_release_requests\\.license_id|${OPEN_LICENSE_KEY}`,
-      'i',
-    ),
-  );
+  return isUniqueViolation(error, ['license_release_requests.license_id', OPEN_LICENSE_KEY]);
 }
 
 /**

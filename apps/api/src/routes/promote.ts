@@ -234,6 +234,7 @@ import {
   type PlannedContestMove,
 } from './promote-contests';
 import { runBatch } from '../db/batch';
+import { constraintViolations, isUniqueViolation, uniqueViolationColumns } from '../db/errors';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 /**
@@ -378,67 +379,53 @@ export function generateSlug(name: string, existing: Set<string>, vendorSlug?: s
  * conflict, not a server fault — the handler translates it to a documented
  * `409 SLUG_CONFLICT` (AECI-98) instead of a generic 500.
  *
- * Duck-typed across the D1 and better-sqlite3 error shapes (message + code), like
- * `routes/reviews.ts`'s duplicate check. SQLite reports `UNIQUE constraint
- * failed: products.slug`; a non-slug UNIQUE violation returns false and falls
- * through to the generic 500 so unrelated violations are never mislabeled.
+ * Read through `db/errors.ts` (AECI-2607): a unique failure whose named column or
+ * index mentions `slug` (`products.slug`, `slug_redirects.from_slug`,
+ * `vendors_slug_key`), as the text match before it did. A non-slug UNIQUE violation
+ * returns false and falls through to the generic 500 so unrelated violations are
+ * never mislabeled.
  */
 export function isSlugUniqueViolation(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const e = err as { message?: unknown; code?: unknown };
-  const msg =
-    `${typeof e.message === 'string' ? e.message : ''} ${String(e.code ?? '')}`.toLowerCase();
-  return msg.includes('unique') && msg.includes('slug');
+  return constraintViolations(err).some(
+    (v) =>
+      v.kind === 'unique' &&
+      [...v.columns, v.constraint ?? '', v.table ?? ''].some((name) => /slug/i.test(name)),
+  );
 }
 
 /**
  * True when `err` is the `promote_jobs` primary-key violation — i.e. this job id has
  * already committed and the batch we just attempted IS a replay (AECI-571).
  *
- * Sibling of {@link isSlugUniqueViolation}, duck-typed the same way because D1 and
- * better-sqlite3 both report constraint failures only in the message. Note the trap:
- * SQLite reports a conflict on a TEXT PRIMARY KEY as `UNIQUE constraint failed:
- * promote_jobs.job_id` (extended code `SQLITE_CONSTRAINT_PRIMARYKEY`) — the words
- * "primary key" never appear in the message, so this matches on the TABLE name instead.
- * D1 wraps the identical text as `D1_ERROR: UNIQUE constraint failed:
- * promote_jobs.job_id: SQLITE_CONSTRAINT`.
+ * Read through `db/errors.ts` (AECI-2607). Note the trap: SQLite reports a conflict on
+ * a TEXT PRIMARY KEY as a unique failure on `promote_jobs.job_id` (extended code
+ * `SQLITE_CONSTRAINT_PRIMARYKEY`). The words "primary key" never appear, so this asks
+ * for a unique failure on that column. D1 wraps the identical text with a `D1_ERROR:`
+ * prefix and a `: SQLITE_CONSTRAINT` suffix, and the classifier reads both shapes.
  *
- * The message carries no `slug`, and a slug violation carries no `promote_jobs`, so this
- * predicate and {@link isSlugUniqueViolation} are disjoint by construction.
+ * The column is `promote_jobs.job_id`, never a `slug`, so this predicate and
+ * {@link isSlugUniqueViolation} are disjoint by construction.
  */
 export function isPromoteJobDuplicate(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const e = err as { message?: unknown; code?: unknown };
-  const msg =
-    `${typeof e.message === 'string' ? e.message : ''} ${String(e.code ?? '')}`.toLowerCase();
-  return msg.includes('constraint') && msg.includes('promote_jobs');
+  return isUniqueViolation(err, 'promote_jobs.job_id');
 }
 
 /**
  * True when `err` is the `product_proposals_ref_key` violation (AECI-1416): another
  * promote stored a proposal for the same product ref between this one's plan read and
- * its batch. SQLite names the column, `UNIQUE constraint failed: product_proposals.ref`,
- * and D1 wraps the same text. Disjoint from {@link isPromoteJobDuplicate} (no
- * `promote_jobs`) and from {@link isSlugUniqueViolation} (no `slug`).
+ * its batch. SQLite names the column, `product_proposals.ref`, and D1 wraps the same
+ * text. Disjoint from {@link isPromoteJobDuplicate} (another column) and from
+ * {@link isSlugUniqueViolation} (no `slug`).
  */
 export function isProductProposalRefConflict(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const e = err as { message?: unknown; code?: unknown };
-  const msg =
-    `${typeof e.message === 'string' ? e.message : ''} ${String(e.code ?? '')}`.toLowerCase();
-  return msg.includes('unique') && msg.includes('product_proposals.ref');
+  return isUniqueViolation(err, ['product_proposals.ref', 'product_proposals_ref_key']);
 }
 
-/** Columns named in a `UNIQUE constraint failed: <table>.<col>, …` message →
- *  `['slug']` etc. (the `details.target` for the 409 envelope). */
+/** The columns of the unique failure, table dropped → `['slug']` etc. (the
+ *  `details.target` for the 409 envelope). `['slug']` when it named none. */
 function slugConflictTarget(err: unknown): string[] {
-  const msg = String((err as { message?: unknown })?.message ?? '');
-  const m = msg.match(/unique constraint failed:\s*(.+)/i);
-  if (!m) return ['slug'];
-  return m[1]!
-    .split(',')
-    .map((s) => s.trim().split('.').pop() ?? s.trim())
-    .filter(Boolean);
+  const columns = uniqueViolationColumns(err).map((c) => c.split('.').pop() ?? c);
+  return columns.length > 0 ? columns : ['slug'];
 }
 
 function vendorEditableData(v: PromoteVendor): Record<string, unknown> {

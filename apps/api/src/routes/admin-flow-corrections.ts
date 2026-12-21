@@ -60,6 +60,7 @@ import { and, desc, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   attestations,
   claimAeciCorrections,
@@ -370,7 +371,7 @@ export function createCorrectFlowHandler(
         const again = await resolveAdminFlowTarget(db, claimId);
         if (replacement && direction) await planReplacement(db, again, direction, ctx);
       }
-      if (isSentinelAbort(error) || /UNIQUE constraint failed: claims/.test(String(error))) {
+      if (isSentinelAbort(error) || isUniqueViolation(error, 'claims')) {
         throw new ApiError(
           409,
           ApiErrorCode.INTEGRATION_CHANGED_WHILE_SAVING,

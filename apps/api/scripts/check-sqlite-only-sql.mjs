@@ -22,6 +22,10 @@
  * A second rule bans a `db.batch(` call (any receiver whose name ends in `db`) outside
  * `db/batch.ts`. AECI-2603 turned it on once every site called `runBatch`.
  *
+ * A third rule (AECI-2607) bans SQLite constraint error text (`constraint failed`) in a
+ * string, template or regex literal outside `db/errors.ts`. Postgres reports a SQLSTATE,
+ * not that text, so every unique, foreign-key, check or not-null test asks the classifier.
+ *
  * Run: `node scripts/check-sqlite-only-sql.mjs` from `apps/api` (part of its `lint`).
  * `--write-allowlist` regenerates the allowlist from the tree. Use it only to shrink.
  */
@@ -40,6 +44,14 @@ export const BATCH_FILE = 'src/db/batch.ts';
 
 /** On since AECI-2603 moved every site to `runBatch`. */
 export const BAN_DB_BATCH = true;
+
+// ─── AECI-2607: SQLite constraint error text lives in the classifier only ───────────
+
+/** The one file that may read SQLite constraint error text. */
+export const ERRORS_FILE = 'src/db/errors.ts';
+
+/** SQLite's constraint failure text: `UNIQUE constraint failed`, `FOREIGN KEY …` and the rest. */
+export const CONSTRAINT_TEXT = /constraint failed/i;
 
 /**
  * The SQLite-only tokens. `pattern` is tested against each string literal's text.
@@ -80,16 +92,30 @@ export function isScanned(rel) {
 }
 
 /**
- * Count each banned token in one file's string literals, and find `db.batch(` calls.
- * Pure, so the spec exercises the real rule.
+ * Count each banned token in one file's string literals, find `db.batch(` calls, and
+ * find literals holding SQLite constraint error text. Pure, so the spec exercises the
+ * real rule.
  *
- * @returns {{ tokens: Record<string, number>, batchLines: number[] }}
+ * @returns {{ tokens: Record<string, number>, batchLines: number[], constraintTextLines: number[] }}
  */
 export function scanSource(rel, contents) {
   const source = ts.createSourceFile(rel, contents, ts.ScriptTarget.Latest, true);
   const tokens = {};
   const batchLines = [];
+  const constraintTextLines = [];
+  const lineOf = (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const visit = (node) => {
+    if (
+      (ts.isRegularExpressionLiteral(node) ||
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)) &&
+      CONSTRAINT_TEXT.test(node.text)
+    ) {
+      constraintTextLines.push(lineOf(node));
+    }
     if (
       ts.isStringLiteral(node) ||
       ts.isNoSubstitutionTemplateLiteral(node) ||
@@ -109,12 +135,12 @@ export function scanSource(rel, contents) {
       node.expression.name.text === 'batch' &&
       /db$/i.test(node.expression.expression.getText(source).replace(/[!?]+$/, ''))
     ) {
-      batchLines.push(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
+      batchLines.push(lineOf(node));
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { tokens, batchLines };
+  return { tokens, batchLines, constraintTextLines };
 }
 
 /**
@@ -163,11 +189,21 @@ function main() {
   const counts = {};
   const problems = [];
   for (const rel of files) {
-    const { tokens, batchLines } = scanSource(rel, readFileSync(join(apiRoot, rel), 'utf8'));
+    const { tokens, batchLines, constraintTextLines } = scanSource(
+      rel,
+      readFileSync(join(apiRoot, rel), 'utf8'),
+    );
     if (Object.keys(tokens).length > 0) counts[rel] = tokens;
     if (BAN_DB_BATCH && rel !== BATCH_FILE) {
       for (const line of batchLines) {
         problems.push(`${rel}:${line}: call runBatch from ${BATCH_FILE}, not db.batch.`);
+      }
+    }
+    if (rel !== ERRORS_FILE) {
+      for (const line of constraintTextLines) {
+        problems.push(
+          `${rel}:${line}: SQLite constraint error text. Ask ${ERRORS_FILE} (isUniqueViolation, isForeignKeyViolation) instead.`,
+        );
       }
     }
   }

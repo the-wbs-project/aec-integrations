@@ -60,6 +60,7 @@ import {
 import { and, eq, isNull } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { billingAccounts, licenses, productVendors, products, vendors } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
@@ -124,21 +125,7 @@ const notAssigned = () =>
 
 /** True for the partial unique index on `licenses.assigned_product_id`, in D1 or SQLite. */
 export function isLiveProductConflict(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (
-      /UNIQUE constraint failed: licenses\.assigned_product_id|licenses_live_product_idx/i.test(
-        text,
-      )
-    ) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, ['licenses.assigned_product_id', 'licenses_live_product_idx']);
 }
 
 /** The builder's pre-read: the vendor's slug and mirror bit, and every license. */

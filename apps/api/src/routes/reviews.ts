@@ -34,6 +34,7 @@ import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
 import { getDb } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { products, reviews, vendorSuspensions, workflowInstances } from '../db/schema';
 import { submitCount } from '../posthog';
@@ -99,11 +100,7 @@ async function parseJsonBody<T>(c: AuthContext, schema: ZodType<T>): Promise<T> 
  * reviews.reviewer_id`), not the index name.
  */
 function isReviewDuplicateViolation(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const e = err as { message?: unknown; code?: unknown };
-  const msg =
-    `${typeof e.message === 'string' ? e.message : ''} ${String(e.code ?? '')}`.toLowerCase();
-  return msg.includes('unique') && /reviewer_id|reviews_unique_per_user_product/.test(msg);
+  return isUniqueViolation(err, ['reviews.reviewer_id', 'reviews_unique_per_user_product']);
 }
 
 const reviewDuplicateError = (): ApiError =>

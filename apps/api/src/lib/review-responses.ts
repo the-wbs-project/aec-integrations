@@ -41,6 +41,7 @@ import {
 } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { productVendors, reviewResponses, reviews, vendors } from '../db/schema';
 import { ownedProductIds } from '../routes/vendor-shared';
 import { ONE_ROW } from './integration-claims';
@@ -143,10 +144,7 @@ export function isReviewResponseRaceError(error: unknown): boolean {
 /** Did a first-submit INSERT lose to another seat of the same vendor on the
  *  `(review_id, vendor_id)` unique index? */
 export function isReviewResponseUniqueConflict(error: unknown): boolean {
-  return causeChainMatches(
-    error,
-    /review_responses_review_vendor_key|UNIQUE constraint failed: review_responses/,
-  );
+  return isUniqueViolation(error, ['review_responses', 'review_responses_review_vendor_key']);
 }
 
 function causeChainMatches(error: unknown, pattern: RegExp): boolean {

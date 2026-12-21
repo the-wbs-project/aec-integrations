@@ -61,6 +61,7 @@ import type { VendorPlanSnapshot } from '@aeci/shared/entitlements';
 import { and, eq, isNull } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { billingAccounts } from '../db/schema';
 import { auditInsert, auditInsertWhere, type BatchStmt } from './audit';
 
@@ -143,21 +144,7 @@ export const BILLING_ACCOUNT_ATTEMPTS = 2;
  * (AECI-1380). Walks the `cause` chain, because D1 and Drizzle wrap the SQLite text.
  */
 export function isBillingAccountRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (
-      /billing_accounts_vendor_key|UNIQUE constraint failed: billing_accounts\.vendor_id/i.test(
-        text,
-      )
-    ) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, ['billing_accounts.vendor_id', 'billing_accounts_vendor_key']);
 }
 
 /**

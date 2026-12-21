@@ -31,6 +31,7 @@ import type {
 import { and, asc, eq, inArray, isNotNull, sql, type SQLWrapper } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { reviewUpdates, reviews } from '../db/schema';
 import { toPublicReview, type RawPublicReviewRow } from './drizzle-helpers';
 import { ONE_ROW } from './integration-claims';
@@ -87,10 +88,7 @@ export function isReviewUpdateRaceError(error: unknown): boolean {
  *  unique index `review_updates_one_pending_key`? SQLite names the column, not the
  *  index. */
 export function isReviewUpdatePendingConflict(error: unknown): boolean {
-  return causeChainMatches(
-    error,
-    /review_updates_one_pending_key|UNIQUE constraint failed: review_updates\.review_id/,
-  );
+  return isUniqueViolation(error, ['review_updates.review_id', 'review_updates_one_pending_key']);
 }
 
 function causeChainMatches(error: unknown, pattern: RegExp): boolean {

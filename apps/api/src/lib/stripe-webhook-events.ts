@@ -41,6 +41,7 @@ import type { VendorPlanSnapshot } from '@aeci/shared/entitlements';
 import { eq } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { agreementAcceptances, billingAccounts, stripeEvents } from '../db/schema';
 import { ApiError } from '../errors';
 import { logToPosthog } from '../posthog';
@@ -126,15 +127,7 @@ export { StripeTransientError };
 
 /** True for the primary-key failure a replayed event raises on `stripe_events`. */
 export function isStripeEventReplay(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const message = String((current as { message?: unknown }).message ?? current);
-    if (/UNIQUE constraint failed: stripe_events\.id/i.test(message)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, 'stripe_events.id');
 }
 
 export type SendPaymentFailed = typeof sendPaymentFailedEmail;

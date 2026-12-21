@@ -43,6 +43,7 @@ import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   vendorAbuseCostEntries,
   vendors,
@@ -520,14 +521,7 @@ async function respondWith(
 
 /** True for the partial unique index: a second open suspension. */
 function isOpenSuspensionConflict(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (String((current as Error).message ?? '').includes('vendor_suspensions')) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, ['vendor_suspensions', 'vendor_suspensions_open_idx']);
 }
 
 export function createSuspendVendorHandler(

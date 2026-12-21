@@ -33,6 +33,7 @@ import type { MiddlewareHandler } from 'hono';
 import { ZodError } from 'zod';
 
 import type { Db } from '../db/client';
+import { isForeignKeyViolation } from '../db/errors';
 import { productVendors, products, profiles, stackGroups, stackItems, vendors } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError } from '../errors';
@@ -376,7 +377,7 @@ export function scrubStackError(error: unknown): unknown {
     .split(/params:/i)[0]!
     .split(/Failed query:/i)[0]!
     .trim();
-  if (/FOREIGN KEY constraint failed/i.test(text)) {
+  if (isForeignKeyViolation(root)) {
     // A group or product the request named was deleted between the read and the write.
     return new ApiError(404, ApiErrorCode.NOT_FOUND, 'Stack group or product not found');
   }

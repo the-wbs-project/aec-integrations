@@ -24,6 +24,7 @@ import {
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   claimAeciCorrections,
   claims,
@@ -321,10 +322,7 @@ export function noLiveCorrectionSentinel(db: Db, claimIds: readonly string[]): B
 
 /** True for the unique-index refusal a racing second correction trips. */
 export function isLiveCorrectionConflict(error: unknown): boolean {
-  return errorTextMatches(
-    error,
-    /claim_aeci_corrections_live_key|UNIQUE constraint failed: claim_aeci_corrections/,
-  );
+  return isUniqueViolation(error, ['claim_aeci_corrections', 'claim_aeci_corrections_live_key']);
 }
 
 /** True for any `json()` sentinel abort. */

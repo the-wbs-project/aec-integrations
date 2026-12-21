@@ -66,6 +66,7 @@ import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { eq, isNotNull } from 'drizzle-orm';
 
 import { getDb } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { connectorEvidencedPairs, integrations, vendors } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
@@ -188,12 +189,13 @@ export function laneRefusal(check: IntegrationMoveCheck, expectedLane: 1 | 2): A
 
 /** True for a sentinel abort (every one raises "malformed JSON") or a unique-key loss. */
 function isMoveRaceError(error: unknown): boolean {
+  if (isUniqueViolation(error)) return true;
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || /UNIQUE constraint failed/i.test(text)) return true;
+    if (/malformed JSON/i.test(text)) return true;
     current = (current as { cause?: unknown }).cause;
   }
   return false;

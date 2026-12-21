@@ -83,6 +83,7 @@ import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
 import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   integrationFieldChallenges,
   productVendors,
@@ -411,10 +412,10 @@ function contestNotOpen(status: string): ApiError {
 }
 
 function isOpenContestConflict(error: unknown): boolean {
-  const text = String((error as { cause?: unknown })?.cause ?? '') + String(error);
-  return /integration_field_challenges_open_key|UNIQUE constraint failed: integration_field_challenges/.test(
-    text,
-  );
+  return isUniqueViolation(error, [
+    'integration_field_challenges',
+    'integration_field_challenges_open_key',
+  ]);
 }
 
 // ─── POST /api/vendor/integrations/:id/contests ──────────────────────────────

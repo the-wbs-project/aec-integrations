@@ -90,6 +90,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   agreementAcceptances,
   billingAccounts,
@@ -198,15 +199,7 @@ function grantConflict(): ApiError {
 
 /** True for the primary-key violation a racing grant with the same ids raises. */
 function isLicenseIdConflict(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/UNIQUE constraint failed: licenses\.id/i.test(text)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, 'licenses.id');
 }
 
 interface StoredGrantRow {
@@ -240,15 +233,7 @@ export type SendLicenseGrantPending = typeof sendLicenseGrantPendingEmail;
 
 /** True for the primary-key violation a racing create with the same grant id raises. */
 function isGrantIdConflict(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/UNIQUE constraint failed: license_grants\.id/i.test(text)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, 'license_grants.id');
 }
 
 /** The stored grant with this id, and whether any license already carries one of its

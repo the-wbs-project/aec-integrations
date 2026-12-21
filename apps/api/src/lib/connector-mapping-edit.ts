@@ -45,6 +45,7 @@ import {
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { connectorCatalogs, connectorStubMappings, products } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { isPublishable } from './admin-connectors';
@@ -190,10 +191,6 @@ function catalogStillVendorManagedSentinel(db: Db, catalogId: string) {
 
 function isSentinelAbort(error: unknown): boolean {
   return /malformed JSON/i.test(causeChain(error));
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return /UNIQUE constraint failed/i.test(causeChain(error));
 }
 
 function causeChain(error: unknown): string {

@@ -81,6 +81,7 @@ import { licensePlanSnapshot } from '@aeci/shared/entitlements';
 import { asc, count, desc, eq, inArray, max } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   connectorEvidencedPairs,
   integrationEndpointMoves,
@@ -209,13 +210,13 @@ export async function adminMoveRefusal(
 
 /** True for a sentinel abort (every one raises "malformed JSON") or a unique-key loss. */
 function isRaceError(error: unknown): boolean {
-  if (isMoveRequestRaceError(error)) return true;
+  if (isMoveRequestRaceError(error) || isUniqueViolation(error)) return true;
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || /UNIQUE constraint failed/i.test(text)) return true;
+    if (/malformed JSON/i.test(text)) return true;
     current = (current as { cause?: unknown }).cause;
   }
   return false;

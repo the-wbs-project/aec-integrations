@@ -55,6 +55,7 @@ import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import { getDb } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import { syncServicePairVetoes, syncServiceVetoObjections, vendors } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
@@ -287,15 +288,7 @@ const OBJECTION_GATE_TOKEN = 'veto-objection-gate';
 
 /** True when the open-objection unique index refused the INSERT (any depth of cause). */
 function isObjectionDuplicateError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/UNIQUE constraint failed: sync_service_veto_objections/i.test(text)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, 'sync_service_veto_objections');
 }
 
 function objectionDuplicateError(): ApiError {

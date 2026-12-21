@@ -75,6 +75,7 @@ import { compareText } from '@aeci/shared/text-sort';
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
+import { isUniqueViolation } from '../db/errors';
 import {
   connectorEvidencedPairs,
   fieldHides,
@@ -262,17 +263,7 @@ function toAdminOverride(
 }
 
 function isActiveLockConflict(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/field_overrides_active_key|UNIQUE constraint failed: field_overrides/.test(text)) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isUniqueViolation(error, ['field_overrides', 'field_overrides_active_key']);
 }
 
 function overrideActiveError(): ApiError {
