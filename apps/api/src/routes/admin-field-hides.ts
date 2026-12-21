@@ -107,6 +107,7 @@ import {
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
 import { abortIfNoChange, isAbortError, runBatch } from '../db/batch';
+import { jsonExtract } from '../db/dialect';
 
 /** The token the restore and status-reply sentinels raise on a lost race. */
 const FIELD_HIDE_CLEARED_TOKEN = 'field-hide-cleared';
@@ -164,11 +165,11 @@ async function lastStatusReplies(
 ): Promise<Map<string, AdminFieldHideStatusReplyEntry>> {
   const out = new Map<string, AdminFieldHideStatusReplyEntry>();
   if (hideIds.length === 0) return out;
-  const hideIdOf = sql<string>`json_extract(${auditLog.metadata}, '$.fieldHideId')`;
+  const hideIdOf = sql<string>`${jsonExtract(auditLog.metadata, '$.fieldHideId')}`;
   const rows = await db
     .select({
       hideId: hideIdOf,
-      note: sql<string>`json_extract(${auditLog.metadata}, '$.note')`,
+      note: sql<string>`${jsonExtract(auditLog.metadata, '$.note')}`,
       at: auditLog.createdAt,
       by: auditLog.actorId,
     })

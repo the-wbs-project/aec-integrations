@@ -55,6 +55,7 @@ import {
   vendorEntityRows,
   type PerformanceWindowQuery,
 } from './vendor-performance';
+import { jsonExtract } from '../db/dialect';
 
 export interface CompositionReadInput {
   vendorId: string;
@@ -90,7 +91,7 @@ export function compositionWalkQuery(
       ? sql<string | null>`null`
       : sql<string | null>`(select pvc.class from ${pageViewClassifications} as pvc
            where pvc.page_view_id = "page_views"."id"
-             and pvc.classifier_version = json_extract(${map}, '$."' || substr("page_views"."created_at", 1, 10) || '"'))`;
+             and pvc.classifier_version = ${jsonExtract(map, sql`'$."' || substr("page_views"."created_at", 1, 10) || '"'`)})`;
   // Each flag is the negation of the report's own predicate, so the two cannot drift.
   const internal = sql<number>`case when ${NOT_INTERNAL} then 0 else 1 end`;
   const ownerVisit = sql<number>`case when ${NOT_OWNER_VISIT} then 0 else 1 end`;

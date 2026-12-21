@@ -67,6 +67,7 @@ import {
 } from '../db/schema';
 import { isConnectorPoweredEdge } from './connector-powered';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
+import { jsonEach } from '../db/dialect';
 
 /** What the report already read, handed over so this module adds no view walk. */
 export interface SuggestionInputs {
@@ -105,7 +106,7 @@ interface Candidate {
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
-const inIds = (col: SQL, ids: string) => sql`${col} in (select value from json_each(${ids}))`;
+const inIds = (col: SQL, ids: string) => sql`${col} in (select value from ${jsonEach(ids)})`;
 
 interface MechanismRow {
   /** `integrations` or `connector_evidenced_pairs`. */

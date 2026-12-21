@@ -120,6 +120,7 @@ import { VENDOR_ADMIN_ROLE } from '../lib/claimed-vendors';
 import { pendingModerationCountStatements } from '../lib/ban-reject-pending';
 import { accountCountStatements } from '../lib/dmca-notices';
 import { runBatch } from '../db/batch';
+import { jsonExtract } from '../db/dialect';
 
 type AdminUserContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -700,7 +701,7 @@ export function userAuditWhere(userId: string, scope: AdminUserAuditScope): SQL 
   const entityLeg = and(eq(auditLog.entityType, 'profile'), eq(auditLog.entityId, userId));
   const metadataLeg = and(
     inArray(auditLog.action, [...USER_METADATA_ACTIONS]),
-    sql`json_extract(${auditLog.metadata}, '$.seat_user_id') = ${userId}`,
+    sql`${jsonExtract(auditLog.metadata, '$.seat_user_id')} = ${userId}`,
   );
   const actorLeg = eq(auditLog.actorId, userId);
 

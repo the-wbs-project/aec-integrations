@@ -50,6 +50,7 @@ import { connectorEvidencedPairs, fieldHides, integrations, products, vendors } 
 import { auditInsertWhere, type BatchStmt } from './audit';
 import { NO_VENDOR_STAMP, type VendorAuditStamp } from './audit-vendor';
 import { chunked } from './promote-claims';
+import { jsonQuote } from '../db/dialect';
 
 /** The audit action prefix: `integration.*` covers both anchor tables. */
 export function fieldHideActionPrefix(
@@ -137,7 +138,7 @@ function liveJsonIn(entityType: FieldHideEntityType, field: SQLWrapper, id: SQLW
     ([name, column]) =>
       sql.raw(`WHEN '${name}' THEN "${HIDE_TABLE_NAMES[entityType]}"."${column.name}"`),
   );
-  return sql`(SELECT json_quote(CASE ${field} ${sql.join(arms, sql` `)} END) FROM ${t} WHERE ${t}."id" = ${id})`;
+  return sql`(SELECT ${jsonQuote(sql`CASE ${field} ${sql.join(arms, sql` `)} END`)} FROM ${t} WHERE ${t}."id" = ${id})`;
 }
 
 /**

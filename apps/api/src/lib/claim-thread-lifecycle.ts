@@ -48,6 +48,14 @@ import {
   ONE_ROW,
   runBatch,
 } from '../db/batch';
+import { jsonExtract, jsonObject, jsonSet, jsonValue } from '../db/dialect';
+
+/** The thread's data object as a nested JSON object in `thread.closed` metadata, or
+ *  JSON null when the claim has none. Reads the joined `taxonomy_data_objects` row. */
+const DATA_OBJECT_JSON = jsonValue(
+  sql`CASE WHEN ${taxonomyDataObjects.id} IS NULL THEN NULL
+        ELSE ${jsonObject({ slug: taxonomyDataObjects.slug, name: taxonomyDataObjects.name })} END`,
+);
 
 export { THREAD_ENTITY_TYPE };
 
@@ -96,7 +104,7 @@ export function threadClosedNoticeStatements(
     action: NOTIFICATION_SENT_ACTION,
     notificationId: args.notification,
   };
-  const dataObjectKey = sql`coalesce(${claims.dataObjectId}, json_extract(${claimThreads.anchorSnapshot}, '$.dataObjectId'))`;
+  const dataObjectKey = sql`coalesce(${claims.dataObjectId}, ${jsonExtract(claimThreads.anchorSnapshot, '$.dataObjectId')})`;
   const where: SQL = args.onlyIfOpen
     ? and(eq(claimThreads.id, args.threadId), isNull(claimThreads.closedAt))!
     : eq(claimThreads.id, args.threadId);
@@ -106,21 +114,20 @@ export function threadClosedNoticeStatements(
   ];
   const val = (v: string | null) => sql`${v}`;
   return sides.map(({ recipient, other }) => {
-    const metadata = sql`json_object(
-      'kind', ${THREAD_CLOSED_NOTIFICATION_KIND},
-      'notificationId', ${row.notificationId},
-      'vendorId', ${recipient},
-      'otherVendorId', ${other},
-      'otherVendorName', ${noticeOtherVendor.companyName},
-      'threadId', ${claimThreads.id},
-      'claimId', ${args.claimId},
-      'closedReason', ${args.reason},
-      'dataObject', json(CASE WHEN ${taxonomyDataObjects.id} IS NULL THEN NULL
-        ELSE json_object('slug', ${taxonomyDataObjects.slug}, 'name', ${taxonomyDataObjects.name}) END)
-    )`;
+    const metadata = jsonObject({
+      kind: THREAD_CLOSED_NOTIFICATION_KIND,
+      notificationId: row.notificationId,
+      vendorId: recipient,
+      otherVendorId: other,
+      otherVendorName: noticeOtherVendor.companyName,
+      threadId: claimThreads.id,
+      claimId: args.claimId,
+      closedReason: args.reason,
+      dataObject: DATA_OBJECT_JSON,
+    });
     // AECI-2452: the cause joins the object only when there is one, so every other
     // close writes the same JSON as before.
-    const withCause = args.cause ? sql`json_set(${metadata}, '$.cause', ${args.cause})` : metadata;
+    const withCause = args.cause ? jsonSet(metadata, [['$.cause', args.cause]]) : metadata;
     return db.insert(auditLog).select(
       db
         .select({
@@ -305,7 +312,7 @@ const SQL_UUID = sql`lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2)
  *  claim's anchor id and data object, read off the claim while it still exists. The
  *  same JSON {@link planClaimRemovedThreadCloses} stringifies. Correlated on the
  *  unaliased `claim_threads`. */
-const ANCHOR_SNAPSHOT_FROM_CLAIM = sql`(SELECT json_object('anchorId', c."anchor_id", 'dataObjectId', c."data_object_id") FROM "claims" c WHERE c."id" = "claim_threads"."claim_id")`;
+const ANCHOR_SNAPSHOT_FROM_CLAIM = sql`(SELECT ${jsonObject({ anchorId: sql`c."anchor_id"`, dataObjectId: sql`c."data_object_id"` })} FROM "claims" c WHERE c."id" = "claim_threads"."claim_id")`;
 
 /**
  * The set-based twin of {@link planClaimRemovedThreadCloses}, for a delete that does not
@@ -336,7 +343,10 @@ export function claimRemovedThreadDetachWhere(
   },
 ): BatchStmt[] {
   const inScope = sql`${claimThreads.claimId} IN (${args.claimIds})`;
-  const metadata = sql`json_set(${JSON.stringify(args.metadata)}, '$.claimId', ${claimThreads.claimId}, '$.closedReason', 'claim_removed')`;
+  const metadata = jsonSet(JSON.stringify(args.metadata), [
+    ['$.claimId', claimThreads.claimId],
+    ['$.closedReason', sql`'claim_removed'`],
+  ]);
   const val = (v: string | null) => sql`${v}`;
   const audit = db.insert(auditLog).select(
     db
@@ -403,18 +413,17 @@ function claimRemovedNoticesWhere(
   };
   const val = (v: string | null) => sql`${v}`;
   return sides.map(({ recipient, other }) => {
-    const metadata = sql`json_object(
-      'kind', ${THREAD_CLOSED_NOTIFICATION_KIND},
-      'notificationId', ${row.notificationId},
-      'vendorId', ${recipient},
-      'otherVendorId', ${other},
-      'otherVendorName', ${noticeOtherVendor.companyName},
-      'threadId', ${claimThreads.id},
-      'claimId', ${claimThreads.claimId},
-      'closedReason', 'claim_removed',
-      'dataObject', json(CASE WHEN ${taxonomyDataObjects.id} IS NULL THEN NULL
-        ELSE json_object('slug', ${taxonomyDataObjects.slug}, 'name', ${taxonomyDataObjects.name}) END)
-    )`;
+    const metadata = jsonObject({
+      kind: THREAD_CLOSED_NOTIFICATION_KIND,
+      notificationId: row.notificationId,
+      vendorId: recipient,
+      otherVendorId: other,
+      otherVendorName: noticeOtherVendor.companyName,
+      threadId: claimThreads.id,
+      claimId: claimThreads.claimId,
+      closedReason: sql`'claim_removed'`,
+      dataObject: DATA_OBJECT_JSON,
+    });
     return db.insert(auditLog).select(
       db
         .select({

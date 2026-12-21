@@ -82,6 +82,7 @@ import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration
 import { integrationCountRecomputeStmt } from './recompute-counts';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
 import { abortExpr, abortIfNoChange, isAbortError, ONE_ROW } from '../db/batch';
+import { jsonArray, jsonEach } from '../db/dialect';
 
 /** `audit_log.entity_type` of a veto row. */
 export const VETO_ENTITY_TYPE = 'sync_service_pair_veto';
@@ -348,7 +349,7 @@ export async function rowsOnPairKeys(
   const byKey = new Map<string, PairKeyRow[]>();
   if (keys.length === 0) return byKey;
   const keyJson = JSON.stringify([...new Set(keys.map(pairKeyString))].map((k) => k.split('|')));
-  const inKeys = (expr: SQL) => sql`${expr} IN (SELECT value FROM json_each(${keyJson}))`;
+  const inKeys = (expr: SQL) => sql`${expr} IN (SELECT value FROM ${jsonEach(keyJson)})`;
   // The connector narrows each read through its index first; the key match runs on the
   // few rows each connector delivers, never on the whole table.
   const connectorIds = [...new Set(keys.map((k) => k.connectorProductId))];
@@ -371,7 +372,7 @@ export async function rowsOnPairKeys(
       .where(
         and(
           inArray(p.connectorProductId, connectorIds),
-          inKeys(sql`json_array(${p.connectorProductId}, ${p.productAId}, ${p.productBId})`),
+          inKeys(jsonArray(p.connectorProductId, p.productAId, p.productBId)),
         ),
       )
       .orderBy(p.id),
@@ -393,7 +394,11 @@ export async function rowsOnPairKeys(
           isNotNull(i.poweredByProductId),
           inArray(i.poweredByProductId, connectorIds),
           inKeys(
-            sql`json_array(${i.poweredByProductId}, min(${i.sourceProductId}, ${i.targetProductId}), max(${i.sourceProductId}, ${i.targetProductId}))`,
+            jsonArray(
+              i.poweredByProductId,
+              sql`min(${i.sourceProductId}, ${i.targetProductId})`,
+              sql`max(${i.sourceProductId}, ${i.targetProductId})`,
+            ),
           ),
         ),
       )
@@ -783,13 +788,13 @@ export async function vetoWireRows(
     db
       .select({ id: products.id, slug: products.slug, name: products.name })
       .from(products)
-      .where(sql`${products.id} IN (SELECT value FROM json_each(${JSON.stringify(productIds)}))`),
+      .where(sql`${products.id} IN (SELECT value FROM ${jsonEach(JSON.stringify(productIds))})`),
     integrationIds.length
       ? db
           .select({ id: integrations.id, name: integrations.name })
           .from(integrations)
           .where(
-            sql`${integrations.id} IN (SELECT value FROM json_each(${JSON.stringify(integrationIds)}))`,
+            sql`${integrations.id} IN (SELECT value FROM ${jsonEach(JSON.stringify(integrationIds))})`,
           )
       : Promise.resolve([]),
     pairIds.length
@@ -797,7 +802,7 @@ export async function vetoWireRows(
           .select({ id: connectorEvidencedPairs.id, name: connectorEvidencedPairs.name })
           .from(connectorEvidencedPairs)
           .where(
-            sql`${connectorEvidencedPairs.id} IN (SELECT value FROM json_each(${JSON.stringify(pairIds)}))`,
+            sql`${connectorEvidencedPairs.id} IN (SELECT value FROM ${jsonEach(JSON.stringify(pairIds))})`,
           )
       : Promise.resolve([]),
     db
@@ -811,7 +816,7 @@ export async function vetoWireRows(
       .where(
         and(
           isNull(syncServicePairVetoes.endedAt),
-          sql`json_array(${syncServicePairVetoes.connectorProductId}, ${syncServicePairVetoes.productAId}, ${syncServicePairVetoes.productBId}) IN (SELECT value FROM json_each(${keyJson}))`,
+          sql`${jsonArray(syncServicePairVetoes.connectorProductId, syncServicePairVetoes.productAId, syncServicePairVetoes.productBId)} IN (SELECT value FROM ${jsonEach(keyJson)})`,
         ),
       ),
   ]);
@@ -884,7 +889,7 @@ export async function latestObjectionsFor(
     .select()
     .from(syncServiceVetoObjections)
     .where(
-      sql`${syncServiceVetoObjections.vetoId} IN (SELECT value FROM json_each(${JSON.stringify(vetoIds)}))`,
+      sql`${syncServiceVetoObjections.vetoId} IN (SELECT value FROM ${jsonEach(JSON.stringify(vetoIds))})`,
     )
     // Newest first, id as tie-breaker: timestamp and id orderings stay BINARY.
     .orderBy(desc(syncServiceVetoObjections.createdAt), desc(syncServiceVetoObjections.id));

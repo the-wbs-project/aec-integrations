@@ -68,6 +68,7 @@ import {
 } from './sync-service-pair-rights';
 import { pairContestWorkflowStmts } from './workflow-restore';
 import { abortIf, abortIfNoChange, isAbortError } from '../db/batch';
+import { jsonEach, jsonExtract } from '../db/dialect';
 
 export const PAIR_CONTEST_ENTITY_TYPE = 'sync_service_pair_contest';
 
@@ -110,7 +111,7 @@ export function pairKeyUnchangedSentinel(
   );
   const p = connectorEvidencedPairs;
   const i = integrations;
-  const field = (name: string) => sql`json_extract(e.value, ${'$.' + name})`;
+  const field = (name: string) => jsonExtract(sql`e.value`, sql`${'$.' + name}`);
   const matches = (
     table: SQL,
     cols: { id: SQL; owner: SQL; claimed: SQL; origin: SQL; retired: SQL },
@@ -140,7 +141,7 @@ export function pairKeyUnchangedSentinel(
     integrationsOnPairKeyWhere(key),
   );
   const onKeyCount = sql`((SELECT count(*) FROM ${p} WHERE ${evidencedPairsOnPairKeyWhere(key)}) + (SELECT count(*) FROM ${i} WHERE ${integrationsOnPairKeyWhere(key)}))`;
-  const matched = sql`(SELECT count(*) FROM json_each(${expected}) AS e WHERE (${field('t')} = 'p' AND ${pairMatch}) OR (${field('t')} = 'i' AND ${intMatch}))`;
+  const matched = sql`(SELECT count(*) FROM ${jsonEach(expected)} AS e WHERE (${field('t')} = 'p' AND ${pairMatch}) OR (${field('t')} = 'i' AND ${intMatch}))`;
   return abortIf(
     db,
     sql`${onKeyCount} <> ${snapshot.length} OR ${matched} <> ${snapshot.length}`,
@@ -533,7 +534,7 @@ export async function pairContestWireRows(
     ),
   ];
   const each = (ids: readonly string[]) =>
-    sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+    sql`(SELECT value FROM ${jsonEach(JSON.stringify(ids))})`;
   const [intRows, pairRows, claimRows, vendorRows] = await Promise.all([
     intIds.length
       ? db

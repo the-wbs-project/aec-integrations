@@ -158,6 +158,7 @@ import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { foldOutboundClicks, readOutboundClicks, type OutboundClicksFold } from './outbound-clicks';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
+import { jsonEach } from '../db/dialect';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -442,9 +443,9 @@ export function vendorEntityRows(scope: {
   const arms: SQL[] = [];
   if (scope.vendorId !== null) arms.push(arm(sql`pv_e.vendor_id = ${scope.vendorId}`));
   arms.push(
-    arm(sql`pv_e.product_id in (select value from json_each(${ids}))`),
-    arm(sql`pv_e.pair_product_a_id in (select value from json_each(${ids}))`),
-    arm(sql`pv_e.pair_product_b_id in (select value from json_each(${ids}))`),
+    arm(sql`pv_e.product_id in (select value from ${jsonEach(ids)})`),
+    arm(sql`pv_e.pair_product_a_id in (select value from ${jsonEach(ids)})`),
+    arm(sql`pv_e.pair_product_b_id in (select value from ${jsonEach(ids)})`),
   );
   return sql`(${sql.join(arms, sql` union `)}) as "e"`;
 }
@@ -855,7 +856,7 @@ async function readCatalogPairs(
   const out: Catalog = { live: [], delisted: new Map() };
   if (scopeIds.length === 0) return out;
   const ids = JSON.stringify(scopeIds);
-  const inIds = (col: SQL) => sql`${col} in (select value from json_each(${ids}))`;
+  const inIds = (col: SQL) => sql`${col} in (select value from ${jsonEach(ids)})`;
   const flag = (cond: SQL) => sql<number>`case when ${cond} then 1 else 0 end`;
   // Retired by the owner (NULL predates 0046 and is an owner retire), and the owner is
   // this vendor (`built_by_vendor_id`, the §8.10 owner).
@@ -995,7 +996,7 @@ async function productRefs(db: Db, ids: readonly string[]): Promise<ProductRefs>
       visible: sql<number>`case when ${visibleProductWhere} then 1 else 0 end`,
     })
     .from(products)
-    .where(inArray(products.id, sql`(select value from json_each(${JSON.stringify(ids)}))`));
+    .where(inArray(products.id, sql`(select value from ${jsonEach(JSON.stringify(ids))})`));
   const visible = new Map<string, PerformanceProductRef>();
   const hidden = new Map<string, PerformanceProductRef>();
   for (const r of rows) {

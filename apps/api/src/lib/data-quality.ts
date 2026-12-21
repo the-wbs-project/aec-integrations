@@ -135,6 +135,7 @@ import {
   vendorTerminationRefunds,
   syncServicePairVetoes,
 } from '../db/schema';
+import { jsonExtract } from '../db/dialect';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -414,7 +415,7 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
             AND al."entity_id" = ${fieldHides.entityId}
             AND al."action" IN ('vendor.field_hide_status_reply',
               'product.field_hide_status_reply', 'integration.field_hide_status_reply')
-            AND json_extract(al."metadata", '$.fieldHideId') = ${fieldHides.id})`,
+            AND ${jsonExtract(sql`al."metadata"`, '$.fieldHideId')} = ${fieldHides.id})`,
       ),
     )
     .orderBy(asc(fieldHides.receivedAt), asc(fieldHides.id));

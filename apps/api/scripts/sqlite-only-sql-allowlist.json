@@ -1,16 +1,11 @@
 {
   "src/lib/admin-classification.ts": {
-    "json_each": 3,
-    "json_extract": 1,
     "group_concat": 1
   },
   "src/lib/api-cache-drift.ts": {
     "random()": 2
   },
   "src/lib/claim-thread-lifecycle.ts": {
-    "json_extract": 1,
-    "json_object": 5,
-    "json(": 2,
     "randomblob(": 5,
     "hex(": 5,
     "random()": 1
@@ -23,24 +18,11 @@
     "rowid": 1
   },
   "src/lib/data-quality.ts": {
-    "json_extract": 1,
     "group_concat": 4,
     "ifnull": 4
   },
-  "src/lib/flow-corrections.ts": {
-    "json_each": 2
-  },
-  "src/lib/gsc-inspect-job.ts": {
-    "json_each": 1
-  },
   "src/lib/integration-contests.ts": {
     "ifnull": 1
-  },
-  "src/lib/integration-move-write.ts": {
-    "json_each": 1
-  },
-  "src/lib/job-runs.ts": {
-    "json_extract": 2
   },
   "src/lib/legal-retention-prune.ts": {
     "json_extract": 5,
@@ -51,36 +33,20 @@
   "src/lib/metrics-backfill.ts": {
     "strftime": 2
   },
-  "src/lib/my-stack-matches.ts": {
-    "json_each": 1
-  },
   "src/lib/my-stack.ts": {
     "collate nocase": 1
   },
   "src/lib/outbound-clicks-export.ts": {
     "ifnull": 1
   },
-  "src/lib/outbound-clicks.ts": {
-    "json_each": 2
-  },
-  "src/lib/owner-flows.ts": {
-    "json_each": 5
-  },
   "src/lib/page-view-predicates.ts": {
     "strftime": 2
-  },
-  "src/lib/pair-contest-retractions.ts": {
-    "json_each": 1
-  },
-  "src/lib/profile-provisioning.ts": {
-    "json_extract": 2
   },
   "src/lib/rename-slug.ts": {
     "instr(": 1
   },
   "src/lib/retention-prune.ts": {
-    "rowid": 1,
-    "json_each": 1
+    "rowid": 1
   },
   "src/lib/retract-product.ts": {
     "sqlite_master": 14,
@@ -101,68 +67,13 @@
     "strftime": 2
   },
   "src/lib/sync-service-pair-contests.ts": {
-    "json_extract": 1,
-    "ifnull": 1,
-    "json_each": 2
-  },
-  "src/lib/sync-service-pair-rights.ts": {
-    "json_each": 6,
-    "json_array": 3,
     "ifnull": 1
   },
-  "src/lib/traffic-classification-writer.ts": {
-    "json_extract": 3,
-    "json_each": 2
-  },
-  "src/lib/vendor-history.ts": {
-    "json_valid": 3,
-    "json_type": 4,
-    "json_extract": 4,
-    "json_each": 1
-  },
-  "src/lib/vendor-performance-composition.ts": {
-    "json_extract": 1
-  },
-  "src/lib/vendor-performance-suggestions.ts": {
-    "json_each": 1
-  },
-  "src/lib/vendor-performance.ts": {
-    "json_each": 5
-  },
-  "src/routes/account.ts": {
-    "json_valid": 5,
-    "json_type": 1,
-    "json_extract": 1
-  },
-  "src/routes/admin-field-hides.ts": {
-    "json_extract": 2
-  },
-  "src/routes/admin-sync-service-vetoes.ts": {
-    "json_each": 2
+  "src/lib/sync-service-pair-rights.ts": {
+    "ifnull": 1
   },
   "src/routes/admin-system.ts": {
     "sqlite_master": 1,
     "rowid": 2
-  },
-  "src/routes/admin-threads.ts": {
-    "json_extract": 1
-  },
-  "src/routes/admin-users.ts": {
-    "json_extract": 1
-  },
-  "src/routes/admin-vendors.ts": {
-    "json_extract": 1
-  },
-  "src/routes/vendor-attestations.ts": {
-    "json_each": 1
-  },
-  "src/routes/vendor-notifications.ts": {
-    "json_extract": 6
-  },
-  "src/routes/vendor-product-create.ts": {
-    "json_extract": 1
-  },
-  "src/routes/vendor-thread-by-id.ts": {
-    "json_extract": 1
   }
 }

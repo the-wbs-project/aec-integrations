@@ -141,6 +141,7 @@ import {
   type LicensePlanRow,
 } from '@aeci/shared/entitlements';
 import { runBatch } from '../db/batch';
+import { jsonGroupArray } from '../db/dialect';
 
 /** `audit_log.action` for a delivered warning (§7.3). Audited — rather than
  *  following the `stats_cache` no-audit precedent — because "we warned them on
@@ -401,18 +402,18 @@ async function loadExpiring(
       vendorSlug: vendors.slug,
       vendorName: vendors.companyName,
       endsAt: licenses.endsAt,
-      licenseIds: sql<string>`json_group_array(${licenses.id})`,
-      sources: sql<string>`json_group_array(distinct ${licenses.source})`,
-      references: sql<string>`json_group_array(distinct ${licenses.reference})`,
+      licenseIds: sql<string>`${jsonGroupArray(licenses.id)}`,
+      sources: sql<string>`${jsonGroupArray(licenses.source, { distinct: true })}`,
+      references: sql<string>`${jsonGroupArray(licenses.reference, { distinct: true })}`,
       // One entry per assigned license, NOT distinct: two products may share a name,
       // and the email compares this count with the license count. NULL for an
       // unassigned license; `productNamesOf` drops it.
-      productNames: sql<string>`json_group_array(${products.name})`,
+      productNames: sql<string>`${jsonGroupArray(products.name)}`,
       renewing:
         sql<number>`sum(case when ${licenses.source} = 'stripe' and ${licenses.cancelAtTermEnd} = 0 then 1 else 0 end)`.mapWith(
           Number,
         ),
-      renewingVersions: sql<string>`json_group_array(distinct case when ${licenses.source} = 'stripe' and ${licenses.cancelAtTermEnd} = 0 then ${licenses.termsVersion} end)`,
+      renewingVersions: sql<string>`${jsonGroupArray(sql`case when ${licenses.source} = 'stripe' and ${licenses.cancelAtTermEnd} = 0 then ${licenses.termsVersion} end`, { distinct: true })}`,
       termsMismatched: termsMismatched.mapWith(Number),
       unstamped: unstamped.mapWith(Number),
       oldestStamp: sql<string | null>`min(${licenses.expiryNoticeSentAt})`,

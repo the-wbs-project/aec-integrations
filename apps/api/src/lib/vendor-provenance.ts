@@ -21,6 +21,7 @@ import { LogoPathSchema } from '@aeci/shared';
 import { eq, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { jsonRemove, jsonSet } from '../db/dialect';
 import { products, vendorLogoUploads } from '../db/schema';
 import type { BatchStmt } from './audit';
 import { sha256Hex } from './hash';
@@ -55,21 +56,21 @@ export function authoredValueHash(value: string): Promise<string> {
 export async function authoredHashesOnSave(
   written: Partial<Record<string, unknown>>,
 ): Promise<SQL | null> {
-  const sets: SQL[] = [];
+  const sets: Array<[SQL, string]> = [];
   const removes: SQL[] = [];
   for (const [column, value] of Object.entries(written)) {
     if (!isAuthoredColumn(column) || value === undefined) continue;
     const path = `$.${AUTHORED_HASH_KEYS[column]}`;
     if (typeof value === 'string') {
-      sets.push(sql`${path}, ${await authoredValueHash(value)}`);
+      sets.push([sql`${path}`, await authoredValueHash(value)]);
     } else {
       removes.push(sql`${path}`);
     }
   }
   if (sets.length === 0 && removes.length === 0) return null;
   let expr = sql`COALESCE(${products.vendorAuthoredHashes}, '{}')`;
-  if (removes.length) expr = sql`json_remove(${expr}, ${sql.join(removes, sql`, `)})`;
-  if (sets.length) expr = sql`json_set(${expr}, ${sql.join(sets, sql`, `)})`;
+  if (removes.length) expr = jsonRemove(expr, removes);
+  if (sets.length) expr = jsonSet(expr, sets);
   return expr;
 }
 
@@ -79,7 +80,7 @@ export function authoredHashesWithout(columns: readonly string[]): SQL | null {
     .filter(isAuthoredColumn)
     .map((column) => sql`${`$.${AUTHORED_HASH_KEYS[column]}`}`);
   if (paths.length === 0) return null;
-  return sql`json_remove(COALESCE(${products.vendorAuthoredHashes}, '{}'), ${sql.join(paths, sql`, `)})`;
+  return jsonRemove(sql`COALESCE(${products.vendorAuthoredHashes}, '{}')`, paths);
 }
 
 /** The authored columns whose stored value is still the one a vendor saved. */

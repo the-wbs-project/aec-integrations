@@ -40,6 +40,7 @@ import { isConnectorPoweredEdge } from './connector-powered';
 import { integrationRetiredError, integrationVetoedError } from './live-integration';
 import type { OwnerFlowTarget } from './owner-flows';
 import { abortIf, abortIfNoChange, isAbortError } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 /** The claim a correction addresses, with its row. */
 export interface AdminFlowClaim {
@@ -200,7 +201,7 @@ export async function anyLiveCorrection(db: Db, claimIds: readonly string[]): Pr
     .from(claimAeciCorrections)
     .where(
       and(
-        sql`${claimAeciCorrections.claimId} IN (SELECT value FROM json_each(${JSON.stringify(claimIds)}))`,
+        sql`${claimAeciCorrections.claimId} IN (SELECT value FROM ${jsonEach(JSON.stringify(claimIds))})`,
         isNull(claimAeciCorrections.retractedAt),
       ),
     )
@@ -310,7 +311,7 @@ export function pairCorrectionSentinel(
 export function noLiveCorrectionSentinel(db: Db, claimIds: readonly string[]): BatchStmt {
   return abortIf(
     db,
-    sql`EXISTS (SELECT 1 FROM ${claimAeciCorrections} WHERE ${claimAeciCorrections.claimId} IN (SELECT value FROM json_each(${JSON.stringify(claimIds)})) AND ${claimAeciCorrections.retractedAt} IS NULL)`,
+    sql`EXISTS (SELECT 1 FROM ${claimAeciCorrections} WHERE ${claimAeciCorrections.claimId} IN (SELECT value FROM ${jsonEach(JSON.stringify(claimIds))}) AND ${claimAeciCorrections.retractedAt} IS NULL)`,
     'flow-corrected-by-aeci',
     { inline: true },
   );

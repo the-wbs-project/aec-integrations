@@ -69,6 +69,7 @@ import { pairCacheTag } from '../routes/promote-pair';
 
 import { isConnectorPoweredEdge } from './connector-powered';
 import { claimedAndLiveRefusal, ownershipRefusal } from './integration-owner-writes';
+import { jsonEach } from '../db/dialect';
 
 /** What decides whether an owner answer counts on one row. */
 export interface OwnerFlowContext {
@@ -481,13 +482,13 @@ export async function loadOwnedFlows(
     integrationIds.length
       ? db.query.claims.findMany({
           ...claimConfig,
-          where: sql`${claims.integrationId} IN (SELECT value FROM json_each(${JSON.stringify(integrationIds)}))`,
+          where: sql`${claims.integrationId} IN (SELECT value FROM ${jsonEach(JSON.stringify(integrationIds))})`,
         })
       : Promise.resolve([]),
     pairIds.length
       ? db.query.claims.findMany({
           ...claimConfig,
-          where: sql`${claims.connectorEvidencedPairId} IN (SELECT value FROM json_each(${JSON.stringify(pairIds)}))`,
+          where: sql`${claims.connectorEvidencedPairId} IN (SELECT value FROM ${jsonEach(JSON.stringify(pairIds))})`,
         })
       : Promise.resolve([]),
   ]);
@@ -626,7 +627,7 @@ export async function loadOwnerFlowHistoryRows(
       createdAt: true,
       retractedAt: true,
     },
-    where: sql`${claimOwnerAnswers.claimId} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+    where: sql`${claimOwnerAnswers.claimId} IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))})`,
   });
   const retractedIds = answers.filter((a) => a.retractedAt !== null).map((a) => a.id);
   const audits = await db
@@ -638,8 +639,8 @@ export async function loadOwnerFlowHistoryRows(
     })
     .from(auditLog)
     .where(
-      sql`(${auditLog.entityType} = 'claim' AND ${auditLog.action} = 'claim.converted' AND ${auditLog.entityId} IN (SELECT value FROM json_each(${JSON.stringify(ids)})))
-        OR (${auditLog.entityType} = 'claim_owner_answer' AND ${auditLog.action} = 'claim_owner_answer.retracted' AND ${auditLog.entityId} IN (SELECT value FROM json_each(${JSON.stringify(retractedIds)})))`,
+      sql`(${auditLog.entityType} = 'claim' AND ${auditLog.action} = 'claim.converted' AND ${auditLog.entityId} IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))}))
+        OR (${auditLog.entityType} = 'claim_owner_answer' AND ${auditLog.action} = 'claim_owner_answer.retracted' AND ${auditLog.entityId} IN (SELECT value FROM ${jsonEach(JSON.stringify(retractedIds))}))`,
     );
   const converted = new Set<string>();
   const retractors = new Map<string, OwnerFlowHistoryRetractor>();

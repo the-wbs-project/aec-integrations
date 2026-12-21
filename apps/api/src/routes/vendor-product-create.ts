@@ -89,6 +89,7 @@ import {
   vendorAuditEntry,
 } from './vendor-shared';
 import { runBatch } from '../db/batch';
+import { jsonExtract } from '../db/dialect';
 
 const OWNER_ONLY = 'Only a vendor account owner can add a product';
 
@@ -144,7 +145,7 @@ export function createCreateVendorProductHandler(
       db
         .select({
           id: productProposals.id,
-          name: sql<string | null>`json_extract(${productProposals.payload}, '$.product.name')`,
+          name: sql<string | null>`${jsonExtract(productProposals.payload, '$.product.name')}`,
         })
         .from(productProposals)
         .where(openProposalsFor(vendorId)),

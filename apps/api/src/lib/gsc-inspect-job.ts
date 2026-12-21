@@ -68,6 +68,7 @@ import {
   type InspectResult,
 } from './gsc-inspection';
 import { runBatch } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 /** Inspections per run. Google allows 2,000 a day per property; the rest is
  *  headroom for an operator inspecting by hand in the Search Console UI, whose
@@ -192,7 +193,7 @@ export async function runGscInspectChunk(
         or(isNull(gscRecrawlQueue.inspectedAt), lt(gscRecrawlQueue.inspectedAt, recheckBefore)),
         // One bound parameter however long the list: D1 caps a query at 100.
         skipIds.length > 0
-          ? sql`${gscRecrawlQueue.id} not in (select value from json_each(${JSON.stringify(skipIds)}))`
+          ? sql`${gscRecrawlQueue.id} not in (select value from ${jsonEach(JSON.stringify(skipIds))})`
           : undefined,
       ),
     )

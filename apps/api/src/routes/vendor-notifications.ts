@@ -165,6 +165,7 @@ import {
   type ThreadMessageNotificationMetadata,
 } from '../lib/thread-notification';
 import { sessionVendorId, type VendorContext } from './vendor-shared';
+import { jsonExtract } from '../db/dialect';
 
 const DAY_MS = 86_400_000;
 
@@ -205,7 +206,7 @@ export function vendorNotificationLedgerWhere(vendorId: string, now: number = Da
     // NULL in both, which never equals a caller's id.
     or(
       eq(auditLog.vendorId, vendorId),
-      sql`json_extract(${auditLog.metadata}, '$.vendorId') = ${vendorId}`,
+      sql`${jsonExtract(auditLog.metadata, '$.vendorId')} = ${vendorId}`,
     ),
   );
 }
@@ -220,12 +221,12 @@ export function vendorNotificationLedgerWhere(vendorId: string, now: number = Da
  * matches the outer row's, which the ledger predicate already pins to `notification.sent`.
  */
 function newestThreadMessageOnlyWhere(vendorId: string) {
-  return sql`NOT (json_extract(${auditLog.metadata}, '$.kind') IS ${THREAD_MESSAGE_NOTIFICATION_KIND} AND EXISTS (
+  return sql`NOT (${jsonExtract(auditLog.metadata, '$.kind')} IS ${THREAD_MESSAGE_NOTIFICATION_KIND} AND EXISTS (
     SELECT 1 FROM "audit_log" n
     WHERE n."action" = ${auditLog.action}
-      AND json_extract(n."metadata", '$.kind') = ${THREAD_MESSAGE_NOTIFICATION_KIND}
-      AND (n."vendor_id" = ${vendorId} OR json_extract(n."metadata", '$.vendorId') = ${vendorId})
-      AND json_extract(n."metadata", '$.threadId') = json_extract(${auditLog.metadata}, '$.threadId')
+      AND ${jsonExtract(sql`n."metadata"`, '$.kind')} = ${THREAD_MESSAGE_NOTIFICATION_KIND}
+      AND (n."vendor_id" = ${vendorId} OR ${jsonExtract(sql`n."metadata"`, '$.vendorId')} = ${vendorId})
+      AND ${jsonExtract(sql`n."metadata"`, '$.threadId')} = ${jsonExtract(auditLog.metadata, '$.threadId')}
       AND (n."created_at" > ${auditLog.createdAt}
         OR (n."created_at" = ${auditLog.createdAt} AND n."id" > ${auditLog.id}))
   ))`;

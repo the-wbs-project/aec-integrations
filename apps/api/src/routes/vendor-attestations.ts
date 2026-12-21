@@ -209,6 +209,7 @@ import {
   stampCauseProductPlan,
 } from './vendor-shared';
 import { abortExpr, isAbortError, ONE_ROW, runBatch } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 /** Live attestations only. `retracted_at` is supersession — the ONLY column that
  *  may gate a read. `deprecated_at` is a version stamp and must never filter
@@ -516,7 +517,7 @@ async function conflictStarts(db: Db, claimIds: readonly string[]): Promise<Map<
     .from(attestations)
     .where(
       and(
-        sql`${attestations.claimId} IN (SELECT value FROM json_each(${JSON.stringify(claimIds)}))`,
+        sql`${attestations.claimId} IN (SELECT value FROM ${jsonEach(JSON.stringify(claimIds))})`,
         ne(attestations.source, 'aeci'),
       ),
     );

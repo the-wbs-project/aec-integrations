@@ -50,6 +50,7 @@ import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
 import type { StripeReconcileCounts } from './stripe-reconcile';
 import type { NudgeSkipReason } from './vendor-claim-nudge';
+import { jsonExtract } from '../db/dialect';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -998,7 +999,7 @@ export async function hasRecordedIndexNowSend(db: Db, batchId: string): Promise<
       .where(
         and(
           eq(jobRuns.job, INDEXNOW_SEND_JOB),
-          sql`json_extract(${jobRuns.detail}, '$.batchId') = ${batchId}`,
+          sql`${jsonExtract(jobRuns.detail, '$.batchId')} = ${batchId}`,
         ),
       )
       .limit(1);
@@ -1175,7 +1176,7 @@ export async function latestCompletedJobRun(
   ];
   if (opts?.requireDetailKey) {
     conditions.push(
-      sql`json_extract(${jobRuns.detail}, ${`$.${opts.requireDetailKey}`}) is not null`,
+      sql`${jsonExtract(jobRuns.detail, sql`${`$.${opts.requireDetailKey}`}`)} is not null`,
     );
   }
   const [row] = await db

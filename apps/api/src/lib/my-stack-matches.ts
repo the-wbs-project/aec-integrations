@@ -66,6 +66,7 @@ import {
 import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
 import { stackListedOn } from './my-stack';
 import { runBatch } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 /** The saved product, under its own name so it never shadows an outer `products`. */
 const stackProduct = alias(products, 'stack_product');
@@ -91,7 +92,7 @@ export function listedStackProductIds(db: Db, profileId: string, groupIds?: read
 
 /** `column IN (the JSON array's values)`: one bound parameter, whatever the length. */
 function inJsonIds(column: Column, ids: readonly string[]): SQL {
-  return sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+  return sql`${column} IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))})`;
 }
 
 /** One live edge's two endpoint columns, for each arm. */

@@ -157,6 +157,7 @@ import {
   type SeatLossOutcome,
 } from '../lib/vendor-handback';
 import { abortIf, runBatch } from '../db/batch';
+import { jsonExtract, jsonReplace, jsonSet, jsonType, jsonValid } from '../db/dialect';
 
 type AuthContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -659,19 +660,21 @@ export function auditNameErasure(db: Db, userId: string): BatchStmt[] {
   // would otherwise throw "malformed JSON", which `isSeatsChangedError` reads as a
   // lost seat race, and the erasure would fail. Such a row is left as it is.
   const holdsText = (column: JsonColumn, path: string) =>
-    sql`(CASE WHEN json_valid(${column}) THEN json_type(${column}, ${path}) END) = 'text'`;
+    sql`(CASE WHEN ${jsonValid(column)} THEN ${jsonType(column, sql`${path}`)} END) = 'text'`;
   const cleared = (column: JsonColumn, path: string) =>
-    sql`CASE WHEN json_valid(${column}) THEN json_replace(${column}, ${path}, NULL) ELSE ${column} END`;
+    sql`CASE WHEN ${jsonValid(column)} THEN ${jsonReplace(column, sql`${path}`, sql`NULL`)} ELSE ${column} END`;
   const meta = auditLog.metadata;
-  const marked = sql`json_set(coalesce(${meta}, '{}'), '$.names_cleared', ${NAMES_CLEARED_BY_ERASURE})`;
-  const markedValid = sql`CASE WHEN json_valid(coalesce(${meta}, '{}')) THEN ${marked} ELSE ${meta} END`;
+  const marked = jsonSet(sql`coalesce(${meta}, '{}')`, [
+    ['$.names_cleared', NAMES_CLEARED_BY_ERASURE],
+  ]);
+  const markedValid = sql`CASE WHEN ${jsonValid(sql`coalesce(${meta}, '{}')`)} THEN ${marked} ELSE ${meta} END`;
   return [
     db
       .update(auditLog)
       .set({
         beforeState: cleared(auditLog.beforeState, profileStates),
         afterState: cleared(auditLog.afterState, profileStates),
-        metadata: sql`CASE WHEN json_valid(coalesce(${meta}, '{}')) THEN json_replace(${marked}, ${profileMetadata}, NULL) ELSE ${meta} END`,
+        metadata: sql`CASE WHEN ${jsonValid(sql`coalesce(${meta}, '{}')`)} THEN ${jsonReplace(marked, sql`${profileMetadata}`, sql`NULL`)} ELSE ${meta} END`,
       })
       .where(
         and(
@@ -694,7 +697,7 @@ export function auditNameErasure(db: Db, userId: string): BatchStmt[] {
       .where(
         and(
           eq(auditLog.action, 'vendor_claim.granted'),
-          sql`(CASE WHEN json_valid(${meta}) THEN json_extract(${meta}, '$.seat_user_id') END) = ${userId}`,
+          sql`(CASE WHEN ${jsonValid(meta)} THEN ${jsonExtract(meta, '$.seat_user_id')} END) = ${userId}`,
           or(
             holdsText(auditLog.beforeState, grantStates),
             holdsText(auditLog.afterState, grantStates),

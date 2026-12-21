@@ -43,6 +43,7 @@ import { ApiError } from '../errors';
 import { logToPosthog, submitCount } from '../posthog';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { abortIf, isAbortError, runBatch } from '../db/batch';
+import { jsonExtract } from '../db/dialect';
 
 /** The slice of a Hono context this module needs. Narrow on purpose, so every
  *  router's context (whatever its `Variables`) satisfies it. */
@@ -67,7 +68,7 @@ const OPERATOR_ERASED_TOKEN = 'profile-operator-erased';
  * login starts a fresh account, as before.
  */
 export function operatorErasedFence(db: Db, userId: string): BatchStmt {
-  const erased = sql`EXISTS (SELECT 1 FROM ${auditLog} WHERE ${auditLog.entityType} = 'profile' AND ${auditLog.entityId} = ${userId} AND ${auditLog.action} = 'account.deleted' AND json_extract(${auditLog.metadata}, '$.operator_run') = 1)`;
+  const erased = sql`EXISTS (SELECT 1 FROM ${auditLog} WHERE ${auditLog.entityType} = 'profile' AND ${auditLog.entityId} = ${userId} AND ${auditLog.action} = 'account.deleted' AND ${jsonExtract(auditLog.metadata, '$.operator_run')} = 1)`;
   return abortIf(db, sql`${erased}`, OPERATOR_ERASED_TOKEN);
 }
 
@@ -85,7 +86,7 @@ export async function wasOperatorErased(db: Db, userId: string): Promise<boolean
         eq(auditLog.entityType, 'profile'),
         eq(auditLog.entityId, userId),
         eq(auditLog.action, 'account.deleted'),
-        sql`json_extract(${auditLog.metadata}, '$.operator_run') = 1`,
+        sql`${jsonExtract(auditLog.metadata, '$.operator_run')} = 1`,
       ),
     )
     .limit(1);

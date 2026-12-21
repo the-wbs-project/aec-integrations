@@ -74,11 +74,12 @@ import { isLiveIntegration } from '../lib/live-integration';
 import { logToPosthog } from '../posthog';
 import { loadThreadView, requireAttestableRow } from './vendor-threads';
 import { sessionVendorId, type VendorContext } from './vendor-shared';
+import { jsonExtract } from '../db/dialect';
 
 type ThreadRow = typeof claimThreads.$inferSelect;
 
 /** The data object: the live claim's, else the one the `claim_removed` detach stamped. */
-const dataObjectKey = sql`coalesce(${claims.dataObjectId}, json_extract(${claimThreads.anchorSnapshot}, '$.dataObjectId'))`;
+const dataObjectKey = sql`coalesce(${claims.dataObjectId}, ${jsonExtract(claimThreads.anchorSnapshot, '$.dataObjectId')})`;
 
 /**
  * Rule 2: whether a post, a delete and a help ask by this caller would pass the

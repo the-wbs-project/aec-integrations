@@ -23,6 +23,7 @@ import {
   type PairKey,
   type PairKeyRow,
 } from './sync-service-pair-rights';
+import { jsonEach } from '../db/dialect';
 
 /** The business days AECi has to retract an AECi-held row after an accept. The Listing
  *  Accuracy Policy's "within five business days". */
@@ -82,7 +83,7 @@ export async function adminPairContestWireRows(
     ? await db
         .select({ id: vendors.id, name: vendors.companyName })
         .from(vendors)
-        .where(sql`${vendors.id} IN (SELECT value FROM json_each(${JSON.stringify(ownerIds)}))`)
+        .where(sql`${vendors.id} IN (SELECT value FROM ${jsonEach(JSON.stringify(ownerIds))})`)
     : [];
   const ownerName = new Map(owners.map((o) => [o.id, o.name]));
   return wire.map((w, n) => {

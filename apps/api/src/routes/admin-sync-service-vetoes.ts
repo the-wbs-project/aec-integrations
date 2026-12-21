@@ -77,6 +77,7 @@ import {
 import { commitVetoChange, vetoWriteBody } from '../lib/sync-service-veto-write';
 import { parseJsonBody, type VendorContext } from './vendor-shared';
 import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 export const ADMIN_VETO_AUDIT_SOURCE = 'admin-moderation';
 
@@ -110,7 +111,7 @@ export function createAdminListVetoesHandler(
             .leftJoin(vendors, eq(vendors.id, integrations.builtByVendorId))
             .where(
               // json_each, not inArray: D1 caps bound parameters per query.
-              sql`${integrations.id} IN (SELECT value FROM json_each(${JSON.stringify(intIds)}))`,
+              sql`${integrations.id} IN (SELECT value FROM ${jsonEach(JSON.stringify(intIds))})`,
             )
         : Promise.resolve([]),
       pairIds.length
@@ -119,7 +120,7 @@ export function createAdminListVetoesHandler(
             .from(connectorEvidencedPairs)
             .leftJoin(vendors, eq(vendors.id, connectorEvidencedPairs.builtByVendorId))
             .where(
-              sql`${connectorEvidencedPairs.id} IN (SELECT value FROM json_each(${JSON.stringify(pairIds)}))`,
+              sql`${connectorEvidencedPairs.id} IN (SELECT value FROM ${jsonEach(JSON.stringify(pairIds))})`,
             )
         : Promise.resolve([]),
     ]);

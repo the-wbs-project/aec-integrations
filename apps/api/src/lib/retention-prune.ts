@@ -161,6 +161,7 @@ import {
 import { shiftDay } from './admin-analytics';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { abortIf, isAbortError, runBatch } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 // ---------------------------------------------------------------------------
 // Configuration (§7.4: "the window lives in a config constant, not a literal")
@@ -823,9 +824,9 @@ async function planLedgerPrune(
         .where(
           and(
             before,
-            sql`${pageViewClassificationDays.viewDay} in (select value from json_each(${JSON.stringify(
-              pageViewsPlan.touchedDays,
-            )}))`,
+            sql`${pageViewClassificationDays.viewDay} in (select value from ${jsonEach(
+              JSON.stringify(pageViewsPlan.touchedDays),
+            )})`,
           ),
         ),
     );

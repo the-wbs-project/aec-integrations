@@ -62,6 +62,7 @@ import {
   type TrafficClass,
 } from './traffic-classifier';
 import { runBatch } from '../db/batch';
+import { jsonEach, jsonExtract } from '../db/dialect';
 
 /** The heartbeat, emitted on every run including failures (`scheduled.ts`). */
 export const TRAFFIC_CLASSIFY_RUN_METRIC = 'aeci.traffic_classify.run';
@@ -204,10 +205,10 @@ function insertChunkStmt(
     .insert(pageViewClassifications)
     .select(
       sql`SELECT
-        NULL, json_extract(value, '$.i'), json_extract(value, '$.c'), json_extract(value, '$.r'),
+        NULL, ${jsonExtract(sql`value`, '$.i')}, ${jsonExtract(sql`value`, '$.c')}, ${jsonExtract(sql`value`, '$.r')},
         ${TRAFFIC_CLASSIFIER_VERSION}, ${run.evaluatedAt},
         ${run.evidenceFrom}, ${run.evidenceTo}, ${run.day}, ${run.evaluatedAt}
-      FROM json_each(${JSON.stringify(chunk)})
+      FROM ${jsonEach(JSON.stringify(chunk))}
       WHERE true`,
     )
     .onConflictDoNothing({
@@ -236,7 +237,7 @@ function ledgerUpsertChunkStmt(db: Db, ids: readonly number[]): BatchStmt {
     .insert(pageViewClassificationDays)
     .select(
       sql`SELECT pvc.view_day, pvc.classifier_version, max(pvc.evaluated_at)
-        FROM json_each(${JSON.stringify(ids)}) AS j
+        FROM ${jsonEach(JSON.stringify(ids))} AS j
         JOIN ${pageViewClassifications} AS pvc
           ON pvc.page_view_id = j.value AND pvc.classifier_version = ${TRAFFIC_CLASSIFIER_VERSION}
        WHERE true

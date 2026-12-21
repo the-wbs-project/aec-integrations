@@ -181,6 +181,7 @@ import { liveLicenseCountSql, loadVendorLicenses } from '../lib/license';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
 import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
 import { runBatch } from '../db/batch';
+import { jsonExtract } from '../db/dialect';
 
 type AdminVendorContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -833,7 +834,7 @@ function auditScopeWhere(db: Db, vendorId: string, scope: AdminVendorAuditScope)
     ),
     and(
       inArray(auditLog.action, [...VENDOR_METADATA_ACTIONS]),
-      sql`json_extract(${auditLog.metadata}, '$.vendor_id') = ${vendorId}`,
+      sql`${jsonExtract(auditLog.metadata, '$.vendor_id')} = ${vendorId}`,
       notASeatActor(),
     ),
     and(

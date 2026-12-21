@@ -81,6 +81,7 @@ import {
   OPERATOR_PAIR_CANDIDATE,
 } from './page-view-predicates';
 import { TRAFFIC_CLASSES } from './traffic-classifier';
+import { jsonEach, jsonExtract } from '../db/dialect';
 
 /**
  * The share of classified, non-internal views above which the overview warns
@@ -223,7 +224,7 @@ export async function latestVersionPerDay(
 async function scanUnledgeredDays(db: Db, days: readonly string[]): Promise<DayVersionRow[]> {
   const classified = await db
     .select({ day: sql<string>`d.value` })
-    .from(sql`json_each(${JSON.stringify(days)}) as d`)
+    .from(sql`${jsonEach(JSON.stringify(days))} as d`)
     .where(
       sql`exists (select 1 from ${pageViewClassifications} as pvc where pvc.view_day = d.value)`,
     );
@@ -236,9 +237,9 @@ async function scanUnledgeredDays(db: Db, days: readonly string[]): Promise<DayV
     })
     .from(pageViewClassifications)
     .where(
-      sql`${pageViewClassifications.viewDay} in (select value from json_each(${JSON.stringify(
-        classified.map((r) => r.day),
-      )}))`,
+      sql`${pageViewClassifications.viewDay} in (select value from ${jsonEach(
+        JSON.stringify(classified.map((r) => r.day)),
+      )})`,
     )
     .groupBy(pageViewClassifications.viewDay, pageViewClassifications.classifierVersion);
 }
@@ -611,7 +612,7 @@ export async function automationClassFilterForWindow(
     predicate: sql`not exists (
       select 1 from ${pageViewClassifications} as pvc
        where pvc.page_view_id = "page_views"."id"
-         and pvc.classifier_version = json_extract(${map}, '$."' || substr("page_views"."created_at", 1, 10) || '"')
+         and pvc.classifier_version = ${jsonExtract(map, sql`'$."' || substr("page_views"."created_at", 1, 10) || '"'`)}
          and pvc.class in (${a}, ${b})
     )`,
     ...facts,
@@ -1032,7 +1033,7 @@ export async function readRowClassifications(
     })
     .from(pageViewClassifications)
     .where(
-      sql`${pageViewClassifications.pageViewId} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+      sql`${pageViewClassifications.pageViewId} IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))})`,
     );
 
   const latest = new Map<number, (typeof rows)[number]>();

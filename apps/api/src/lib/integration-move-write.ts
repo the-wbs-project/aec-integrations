@@ -97,6 +97,7 @@ import {
 import { syncServicePairCreateSentinels } from './sync-service-pair-create';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
 import { abortIf } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 /** The action promote writes for an endpoint re-point. The move writes the same one. */
 export const INTEGRATION_ENDPOINT_MOVED_ACTION = 'integration.endpoint_moved';
@@ -237,7 +238,7 @@ function exactIdSetSentinel(
   const list = JSON.stringify([...ids]);
   return abortWhen(
     db,
-    sql`(SELECT count(*) FROM ${table} WHERE ${where}) <> ${ids.length} OR (SELECT count(*) FROM ${table} WHERE ${where} AND ${idColumn} IN (SELECT value FROM json_each(${list}))) <> ${ids.length}`,
+    sql`(SELECT count(*) FROM ${table} WHERE ${where}) <> ${ids.length} OR (SELECT count(*) FROM ${table} WHERE ${where} AND ${idColumn} IN (SELECT value FROM ${jsonEach(list)})) <> ${ids.length}`,
     MOVE_CHANGED_TOKEN,
   );
 }

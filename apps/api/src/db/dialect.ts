@@ -1,0 +1,123 @@
+/**
+ * The dialect module (ADR 0065 §2.4, epic AECI-2594).
+ *
+ * Every SQL construct that differs between SQLite (D1, today) and Postgres (after the
+ * flip) lives here. Code outside this file builds its SQL from these helpers, so the
+ * flip rewrites this file and not every call site. The SQLite-only ratchet
+ * (`scripts/check-sqlite-only-sql.mjs`) exempts this file and bans the tokens elsewhere.
+ *
+ * Every builder emits, on SQLite, exactly the SQL its call sites wrote by hand before.
+ * `dialect.spec.ts` pins each one with a `toSQL()` snapshot.
+ *
+ * Rules for the builders:
+ * - A JS value passed as an operand is a bound parameter. A Drizzle `SQL` or column is
+ *   inlined. That is Drizzle's own `sql` template rule.
+ * - A JSON path or object key given as a `string` is inlined as a quoted SQL literal,
+ *   as the hand-written SQL did, and is checked first so it cannot carry a quote. Pass a
+ *   path as `sql\`${path}\`` to bind it instead.
+ */
+
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+
+/** A JSON path: a literal string (inlined), or SQL (a bound value or an expression). */
+export type JsonPath = string | SQLWrapper;
+
+const SAFE_PATH = /^\$[A-Za-z0-9_.[\]"$-]*$/;
+const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function pathSql(path: JsonPath): SQLWrapper {
+  if (typeof path !== 'string') return path;
+  if (!SAFE_PATH.test(path)) throw new Error(`dialect: unsafe JSON path literal ${path}`);
+  return sql.raw(`'${path}'`);
+}
+
+function keySql(key: string): SQL {
+  if (!SAFE_KEY.test(key)) throw new Error(`dialect: unsafe JSON object key ${key}`);
+  return sql.raw(`'${key}'`);
+}
+
+function list(parts: readonly unknown[]): SQL {
+  return sql.join(
+    parts.map((p) => sql`${p}`),
+    sql`, `,
+  );
+}
+
+// ─── AECI-2608: JSON functions ──────────────────────────────────────────────
+
+/**
+ * `json_each(doc)`: a table-valued source with one row per element of a JSON array
+ * (or member of an object), in a `value` column (`key` for an object). Callers write
+ * `IN (SELECT value FROM ${jsonEach(ids)})`. Pass a JSON string (bound) or SQL.
+ */
+export function jsonEach(doc: unknown): SQL {
+  return sql`json_each(${doc})`;
+}
+
+/** `json_extract(doc, path)`: the value at `path`, as SQL text, number or NULL. */
+export function jsonExtract(doc: unknown, path: JsonPath): SQL {
+  return sql`json_extract(${doc}, ${pathSql(path)})`;
+}
+
+/** `json_valid(doc)`: 1 when `doc` is well-formed JSON text. */
+export function jsonValid(doc: unknown): SQL {
+  return sql`json_valid(${doc})`;
+}
+
+/** `json_type(doc[, path])`: `'object'`, `'array'`, `'text'`, `'integer'` and so on. */
+export function jsonType(doc: unknown, path?: JsonPath): SQL {
+  return path === undefined ? sql`json_type(${doc})` : sql`json_type(${doc}, ${pathSql(path)})`;
+}
+
+/**
+ * `json_object('k1', v1, 'k2', v2, …)`, keys in insertion order. Keys are inlined
+ * literals. A value is bound unless it is SQL; pass `sql\`'literal'\`` for an inline
+ * string literal.
+ */
+export function jsonObject(entries: Readonly<Record<string, unknown>>): SQL {
+  return sql`json_object(${sql.join(
+    Object.entries(entries).map(([k, v]) => sql`${keySql(k)}, ${v}`),
+    sql`, `,
+  )})`;
+}
+
+/** `json_array(a, b, …)`. */
+export function jsonArray(...items: readonly unknown[]): SQL {
+  return sql`json_array(${list(items)})`;
+}
+
+/** The aggregate `json_group_array([distinct] expr)`: one JSON array per group. */
+export function jsonGroupArray(expr: unknown, opts: { distinct?: boolean } = {}): SQL {
+  return opts.distinct ? sql`json_group_array(distinct ${expr})` : sql`json_group_array(${expr})`;
+}
+
+/** `json_set(doc, path1, value1, …)`: `doc` with each path set, created if absent. */
+export function jsonSet(doc: unknown, pairs: ReadonlyArray<readonly [JsonPath, unknown]>): SQL {
+  return sql`json_set(${doc}, ${sql.join(
+    pairs.map(([path, value]) => sql`${pathSql(path)}, ${value}`),
+    sql`, `,
+  )})`;
+}
+
+/** `json_replace(doc, path, value)`: `doc` with `path` overwritten only if present. */
+export function jsonReplace(doc: unknown, path: JsonPath, value: unknown): SQL {
+  return sql`json_replace(${doc}, ${pathSql(path)}, ${value})`;
+}
+
+/** `json_remove(doc, path1, …)`: `doc` without the given paths. */
+export function jsonRemove(doc: unknown, paths: readonly JsonPath[]): SQL {
+  return sql`json_remove(${doc}, ${sql.join(paths.map(pathSql), sql`, `)})`;
+}
+
+/** `json_quote(value)`: `value` as JSON text (a string is quoted, NULL is `null`). */
+export function jsonQuote(value: unknown): SQL {
+  return sql`json_quote(${value})`;
+}
+
+/**
+ * `json(value)`: `value` read as JSON, so `json_object` nests it as an object rather
+ * than a string. Not an abort sentinel: those belong to the abort helpers (AECI-2604).
+ */
+export function jsonValue(value: unknown): SQL {
+  return sql`json(${value})`;
+}

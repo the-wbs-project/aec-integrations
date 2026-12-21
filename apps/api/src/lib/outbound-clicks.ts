@@ -64,6 +64,7 @@ import { outboundClickDaily, outboundClickPulls, products, vendors } from '../db
 import { shiftDay } from './admin-analytics';
 import type { BatchStmt, BatchTuple } from './audit';
 import { runBatch } from '../db/batch';
+import { jsonEach } from '../db/dialect';
 
 /** Statements per `db.batch`, as in `search-console-pages.ts`. */
 const STATEMENTS_PER_BATCH = 50;
@@ -83,7 +84,7 @@ async function existingIds(
   const rows = await db
     .select({ id: table.id })
     .from(table)
-    .where(sql`${table.id} in (select value from json_each(${JSON.stringify([...ids])}))`);
+    .where(sql`${table.id} in (select value from ${jsonEach(JSON.stringify([...ids]))})`);
   return new Set(rows.map((r) => r.id));
 }
 
@@ -253,7 +254,7 @@ export async function readOutboundClicks(
   toDay: string,
 ): Promise<{ rows: OutboundClickGroup[]; coverage: OutboundClickCoverage }> {
   const ids = JSON.stringify(scope.productIds);
-  const inIds = (col: SQLiteColumn) => sql`${col} in (select value from json_each(${ids}))`;
+  const inIds = (col: SQLiteColumn) => sql`${col} in (select value from ${jsonEach(ids)})`;
   const arms = [
     inIds(outboundClickDaily.productId),
     inIds(outboundClickDaily.pairProductAId),

@@ -49,6 +49,7 @@ import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
+import { jsonExtract } from '../db/dialect';
 
 type AdminContext = Context<{ Bindings: Env }>;
 
@@ -66,7 +67,7 @@ const lastMessageAt = sql<
 >`(SELECT max("m"."created_at") FROM "claim_thread_messages" AS "m" WHERE "m"."thread_id" = "claim_threads"."id")`;
 
 /** The data object: the live claim's, else the one the `claim_removed` close stamped. */
-const dataObjectKey = sql`coalesce(${claims.dataObjectId}, json_extract(${claimThreads.anchorSnapshot}, '$.dataObjectId'))`;
+const dataObjectKey = sql`coalesce(${claims.dataObjectId}, ${jsonExtract(claimThreads.anchorSnapshot, '$.dataObjectId')})`;
 
 function selectThreadRows(db: Db) {
   return db

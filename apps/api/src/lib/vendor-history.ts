@@ -45,6 +45,7 @@ import {
   products,
   vendors,
 } from '../db/schema';
+import { jsonEach, jsonExtract, jsonGroupArray, jsonType, jsonValid } from '../db/dialect';
 
 /** The receipt actions. The outer filter, whatever `kind` asks for. */
 export function historyActions(): string[] {
@@ -276,13 +277,13 @@ export async function resolveEntityNames(
  * have stored the object JSON-encoded as a string. Nested CASEs, not AND, so
  * `json_type` never sees text `json_valid` rejected (it would throw).
  */
-const AFTER_STATE_OBJECT = sql`CASE WHEN json_valid(${auditLog.afterState}) THEN
-  CASE json_type(${auditLog.afterState})
+const AFTER_STATE_OBJECT = sql`CASE WHEN ${jsonValid(auditLog.afterState)} THEN
+  CASE ${jsonType(auditLog.afterState)}
     WHEN 'object' THEN ${auditLog.afterState}
     WHEN 'text' THEN
-      CASE WHEN json_valid(json_extract(${auditLog.afterState}, '$')) THEN
-        CASE WHEN json_type(json_extract(${auditLog.afterState}, '$')) = 'object'
-          THEN json_extract(${auditLog.afterState}, '$') END
+      CASE WHEN ${jsonValid(jsonExtract(auditLog.afterState, '$'))} THEN
+        CASE WHEN ${jsonType(jsonExtract(auditLog.afterState, '$'))} = 'object'
+          THEN ${jsonExtract(auditLog.afterState, '$')} END
       END
   END
 END`;
@@ -290,14 +291,14 @@ END`;
 /** The top-level key names of `after_state`, as a JSON array (`[]` when none). */
 const AFTER_STATE_KEYS = sql<
   string | null
->`(SELECT json_group_array(je.key) FROM json_each(${AFTER_STATE_OBJECT}) AS je)`;
+>`(SELECT ${jsonGroupArray(sql`je.key`)} FROM ${jsonEach(AFTER_STATE_OBJECT)} AS je)`;
 
 /** `metadata` when it is a JSON object, guarded the same way. */
 const metadataPath = (path: string, type?: string) =>
-  sql`CASE WHEN json_valid(${auditLog.metadata}) THEN
-    CASE WHEN json_type(${auditLog.metadata}) = 'object'${
-      type ? sql` AND json_type(${auditLog.metadata}, ${path}) = ${type}` : sql``
-    } THEN json_extract(${auditLog.metadata}, ${path}) END
+  sql`CASE WHEN ${jsonValid(auditLog.metadata)} THEN
+    CASE WHEN ${jsonType(auditLog.metadata)} = 'object'${
+      type ? sql` AND ${jsonType(auditLog.metadata, sql`${path}`)} = ${type}` : sql``
+    } THEN ${jsonExtract(auditLog.metadata, sql`${path}`)} END
   END`;
 
 /** The page of raw rows, newest first, `id DESC` as the tiebreaker. */
