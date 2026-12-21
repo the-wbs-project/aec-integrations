@@ -216,7 +216,33 @@ Prices are per month, quoted 2026-12-21. "With HA" means a standby with automati
 
 ## 7. Spike results
 
-Empty until AECI-2597 and AECI-2598 report. At the go ruling (AECI-2600) this section records the production cluster size, the batch shape, the test and local-dev engines, the isolation level and retry rule, and the freeze windows.
+AECI-2597 has not run. At the go ruling (AECI-2600) this section records the production cluster size, the batch shape, the test and local-dev engines, the isolation level and retry rule, and the freeze windows.
+
+### 7.1 AECI-2598 local harness spike (2026-12-21, local half only)
+
+The spike recorded 16,198 statements from 20 specs (752 tests) and ported all 114 tables from `schema.ts` to Postgres DDL. It replayed them on PGlite 0.6.3 and on a native Postgres 18.7 server. No container was used. The PlanetScale comparison waits for the test cluster (AECI-2596).
+
+| Engine | Full API unit lane vs today |
+|---|---|
+| Postgres server, one database per vitest worker | 1.16x to 1.37x |
+| PGlite | 2.40x to 2.67x |
+
+The 2x blocker in §3.1 is not hit, because the server option stays under it. Only `DELETE` reset (4.2 ms per test) and rollback reset (under 0.1 ms) are cheap enough to run per test. A database per spec file costs 1.68x to 2.12x.
+
+Proposed for the go ruling. These are not decided.
+
+1. The test engine is a Postgres server, not PGlite. PGlite returns `bigint` as a JS number where `pg` returns a string, so a PGlite suite would pass code that breaks in production. It also holds about 650 MB per instance.
+2. Reset is `DELETE` per test, so `runBatch` keeps real SERIALIZABLE commits. Rollback reset is opt-in for read-only specs.
+3. Tests and production use the same `drizzle-orm/node-postgres` driver. `runBatch` retries up to 3 times on 40001 or 40P01.
+4. Local dev uses one shared Postgres server per machine, with one database per workspace and per test worker.
+5. Race specs (AECI-2634) open two `pg` clients with a barrier. The spike showed a licence count-then-insert race that breaks under READ COMMITTED and REPEATABLE READ and holds under SERIALIZABLE with retry.
+
+Findings for the port:
+
+- §2.2 says the `C` collation but does not say how `lower()` treats non-ASCII letters. `LOCALE 'C'` matches SQLite today. The built-in `C.UTF-8` keeps byte order but folds all Unicode case. This needs a ruling, and AECI-2596 asks PlanetScale which it allows.
+- Ten foreign-key names exceed Postgres's 63-byte limit and would be cut silently. The baseline gives them short names.
+- Five constraints need rewriting. Two partial indexes compare a boolean to `1`. Three anchor checks add booleans and become `num_nonnulls(...) = 1`.
+- 87% of the recorded statements ran on Postgres unchanged. The failures are the SQLite-only forms Phase 1 already fenced.
 
 ## 8. Amendments due at acceptance
 
