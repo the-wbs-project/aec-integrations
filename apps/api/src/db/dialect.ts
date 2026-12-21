@@ -199,3 +199,21 @@ export function isFalse(expr: unknown): SQL {
 export function isNotTrue(expr: unknown): SQL {
   return sql`${expr} is not 1`;
 }
+
+// ─── AECI-2611: JSON array walks for the legal retention prune ──────────────
+
+/**
+ * `json_each(doc, path)`: one row per element of the JSON array at `path` of `doc`, in a
+ * `value` column. The two-argument form of {@link jsonEach}. A string `path` is inlined
+ * (checked first); pass `sql\`${path}\`` to bind it.
+ */
+export function jsonEachAt(doc: unknown, path: JsonPath): SQL {
+  return sql`json_each(${doc}, ${pathSql(path)})`;
+}
+
+/** `json_array_length(doc[, path])`: the element count of the JSON array at `path`. */
+export function jsonArrayLength(doc: unknown, path?: JsonPath): SQL {
+  return path === undefined
+    ? sql`json_array_length(${doc})`
+    : sql`json_array_length(${doc}, ${pathSql(path)})`;
+}

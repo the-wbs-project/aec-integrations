@@ -259,6 +259,14 @@ import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { TERMS_ACCEPTANCE_ENTITY_TYPE, TERMS_ACCEPTED_ACTION } from './reader-legal-acceptance';
 import { cutoffFor, MAX_CHUNKS_PER_TABLE, PRUNE_CHUNK_ROWS } from './retention-prune';
 import { abortExpr, abortIf, isAbortError, runBatch } from '../db/batch';
+import {
+  jsonArrayLength,
+  jsonEach,
+  jsonEachAt,
+  jsonExtract,
+  jsonType,
+  jsonValid,
+} from '../db/dialect';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -279,6 +287,11 @@ export const LEGAL_PRUNABLE = [
   'dmca_notices',
 ] as const;
 export type LegalPrunableTable = (typeof LEGAL_PRUNABLE)[number];
+
+/** `audit_log.metadata` and `audit_log.after_state`, qualified, for the JSON tests. Fixed
+ *  text with no bind, so the statements read exactly as they did when written by hand. */
+const AUDIT_METADATA = sql`"audit_log"."metadata"`;
+const AUDIT_AFTER_STATE = sql`"audit_log"."after_state"`;
 
 /** The `audit_log` action `lib/retract-vendor.ts` writes when it deletes a vendor row. Its
  *  `entity_id` is the vendor id and its `created_at` dates the deletion. */
@@ -755,9 +768,9 @@ export function auditRowOfVendor(vendorId: SQL): SQL {
   // depth of 100. A CASE adds one level whatever its branch count (AECI-2191).
   return sql`(
     "audit_log"."vendor_id" = ${vendorId}
-    OR (CASE WHEN json_valid("audit_log"."metadata") THEN
-          json_extract("audit_log"."metadata", '$.vendor_id') = ${vendorId}
-          OR json_extract("audit_log"."metadata", '$.vendorId') = ${vendorId}
+    OR (CASE WHEN ${jsonValid(AUDIT_METADATA)} THEN
+          ${jsonExtract(AUDIT_METADATA, '$.vendor_id')} = ${vendorId}
+          OR ${jsonExtract(AUDIT_METADATA, '$.vendorId')} = ${vendorId}
         ELSE 0 END)
     OR "audit_log"."product_id" IN (${productsOf(vendorId)})
     OR "audit_log"."actor_id" IN (${seatsOf(vendorId)})
@@ -1283,9 +1296,9 @@ export function dmcaNoticePrunePredicate(cutoffs: { dmca: string }): SQL {
   )`;
 }
 
-/** `<column> IN (SELECT value FROM json_each(?))`: one bind, whatever the list length. */
+/** `<column> IN (SELECT value FROM json_each(?))` ({@link jsonEach}): one bind, whatever the list length. */
 function inJsonList(column: SQL, ids: readonly string[]): SQL {
-  return sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+  return sql`${column} IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))})`;
 }
 
 /** A sentinel that aborts the batch when `condition` is true at commit time. */
@@ -1344,12 +1357,14 @@ function acceptanceIdsAllGone(
   const source = sql.raw(`"${table}"`);
   const stillKept =
     planned.length > 0
-      ? sql`"aa_keep"."id" NOT IN (SELECT value FROM json_each(${JSON.stringify(planned)}))`
+      ? sql`"aa_keep"."id" NOT IN (SELECT value FROM ${jsonEach(JSON.stringify(planned))})`
       : sql`1`;
-  return sql`(CASE WHEN json_valid(${column}) THEN
-      CASE WHEN json_type(${column}, ${path}) = 'array' AND json_array_length(${column}, ${path}) > 0
+  // The path is a bound value, as it always was, so the statement text does not change.
+  const at = sql`${path}`;
+  return sql`(CASE WHEN ${jsonValid(column)} THEN
+      CASE WHEN ${jsonType(column, at)} = 'array' AND ${jsonArrayLength(column, at)} > 0
       THEN NOT EXISTS (
-        SELECT 1 FROM json_each(${column}, ${path}) "aa_j"
+        SELECT 1 FROM ${jsonEachAt(column, at)} "aa_j"
         WHERE "aa_j"."value" IN (SELECT "aa_keep"."id" FROM ${source} "aa_keep" WHERE ${stillKept})
       )
       ELSE 0 END
@@ -1364,11 +1379,13 @@ function acceptanceIdsAllGone(
  * {@link acceptanceIdsAllGone}. One bind, whatever the list length.
  */
 function namesAnyOf(column: SQL, path: string, ids: readonly string[]): SQL {
-  return sql`(CASE WHEN json_valid(${column}) THEN
-      CASE WHEN json_type(${column}, ${path}) = 'array'
+  // The path is a bound value, as it always was, so the statement text does not change.
+  const at = sql`${path}`;
+  return sql`(CASE WHEN ${jsonValid(column)} THEN
+      CASE WHEN ${jsonType(column, at)} = 'array'
       THEN EXISTS (
-        SELECT 1 FROM json_each(${column}, ${path}) "an_j"
-        WHERE "an_j"."value" IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+        SELECT 1 FROM ${jsonEachAt(column, at)} "an_j"
+        WHERE "an_j"."value" IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))})
       )
       ELSE 0 END
     ELSE 0 END)`;
@@ -1421,11 +1438,11 @@ function vendorDeletedWhere(
 ): SQL {
   const keptAcceptance =
     plannedAcceptances.length > 0
-      ? sql`AND "vd_a"."id" NOT IN (SELECT value FROM json_each(${JSON.stringify(plannedAcceptances)}))`
+      ? sql`AND "vd_a"."id" NOT IN (SELECT value FROM ${jsonEach(JSON.stringify(plannedAcceptances))})`
       : sql``;
   const keptGrant =
     plannedGrants.length > 0
-      ? sql`AND "vd_g"."id" NOT IN (SELECT value FROM json_each(${JSON.stringify(plannedGrants)}))`
+      ? sql`AND "vd_g"."id" NOT IN (SELECT value FROM ${jsonEach(JSON.stringify(plannedGrants))})`
       : sql``;
   return and(
     eq(auditLog.action, VENDOR_DELETED_ACTION),
@@ -1468,7 +1485,7 @@ function accountDeletedWhere(
 ): SQL {
   const kept =
     planned.length > 0
-      ? sql`AND "ad_t"."id" NOT IN (SELECT value FROM json_each(${JSON.stringify(planned)}))`
+      ? sql`AND "ad_t"."id" NOT IN (SELECT value FROM ${jsonEach(JSON.stringify(planned))})`
       : sql``;
   return and(
     eq(auditLog.action, ACCOUNT_DELETED_ACTION),
@@ -1488,10 +1505,10 @@ function accountDeletedWhere(
 function namesLiveAcceptance(column: SQL, table: AcceptanceTable): SQL {
   // `table` is one of two fixed names, never input, so `sql.raw` binds nothing unsafe.
   const source = sql.raw(`"${table}"`);
-  return sql`(CASE WHEN json_valid(${column}) THEN
-      CASE WHEN json_type(${column}, '$.acceptance_ids') = 'array'
+  return sql`(CASE WHEN ${jsonValid(column)} THEN
+      CASE WHEN ${jsonType(column, '$.acceptance_ids')} = 'array'
       THEN EXISTS (
-        SELECT 1 FROM json_each(${column}, '$.acceptance_ids') "ol_j"
+        SELECT 1 FROM ${jsonEachAt(column, '$.acceptance_ids')} "ol_j"
         WHERE "ol_j"."value" IN (SELECT "ol_keep"."id" FROM ${source} "ol_keep")
       )
       ELSE 0 END
@@ -1508,17 +1525,17 @@ function namesLiveAcceptance(column: SQL, table: AcceptanceTable): SQL {
  */
 const ACCEPTED_ROW_UNDER_VENDOR_HOLD = sql`(
   "audit_log"."action" = ${AGREEMENT_ACCEPTED_ACTION}
-  AND (CASE WHEN json_valid("audit_log"."after_state") THEN EXISTS (
+  AND (CASE WHEN ${jsonValid(AUDIT_AFTER_STATE)} THEN EXISTS (
     SELECT 1 FROM "litigation_holds" "lh_oa"
     WHERE "lh_oa"."released_at" IS NULL
       AND "lh_oa"."scope" = 'vendor'
       AND "lh_oa"."vendor_id" IS NOT NULL
-      AND (json_extract("audit_log"."after_state", '$.vendor_id') = "lh_oa"."vendor_id"
+      AND (${jsonExtract(AUDIT_AFTER_STATE, '$.vendor_id')} = "lh_oa"."vendor_id"
         OR EXISTS (
           SELECT 1 FROM "billing_accounts" "oa_b"
-          WHERE "oa_b"."id" = json_extract("audit_log"."after_state", '$.billing_account_id')
+          WHERE "oa_b"."id" = ${jsonExtract(AUDIT_AFTER_STATE, '$.billing_account_id')}
             AND "oa_b"."vendor_id" = "lh_oa"."vendor_id")
-        OR ${vendorRequestOfVendor(sql`"lh_oa"."vendor_id"`, sql`json_extract("audit_log"."after_state", '$.vendor_request_id')`)})
+        OR ${vendorRequestOfVendor(sql`"lh_oa"."vendor_id"`, jsonExtract(AUDIT_AFTER_STATE, '$.vendor_request_id'))})
   ) ELSE 0 END)
 )`;
 
@@ -2011,7 +2028,7 @@ export async function runLegalRetentionPrune(
   statements.push(
     abortWhen(
       db,
-      sql`EXISTS (SELECT 1 FROM "litigation_holds" "lh_new" WHERE "lh_new"."released_at" IS NULL AND "lh_new"."id" NOT IN (SELECT value FROM json_each(${JSON.stringify(holds.map((h) => h.id))})))`,
+      sql`EXISTS (SELECT 1 FROM "litigation_holds" "lh_new" WHERE "lh_new"."released_at" IS NULL AND "lh_new"."id" NOT IN (SELECT value FROM ${jsonEach(JSON.stringify(holds.map((h) => h.id)))}))`,
     ),
   );
   // The orphan rows first, before any acceptance, grant or Terms statement (AECI-1971). Their

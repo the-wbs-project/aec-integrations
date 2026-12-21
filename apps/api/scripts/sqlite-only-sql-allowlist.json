@@ -9,12 +9,6 @@
     "json_array": 1,
     "rowid": 1
   },
-  "src/lib/legal-retention-prune.ts": {
-    "json_extract": 5,
-    "json_valid": 5,
-    "json_each": 10,
-    "json_type": 3
-  },
   "src/lib/metrics-backfill.ts": {
     "strftime": 2
   },
