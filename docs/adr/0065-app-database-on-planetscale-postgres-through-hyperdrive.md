@@ -103,7 +103,7 @@ Main moves fast. In 30 days the schema grew from 91 to 114 tables and `sql` line
 
 1. One `pg` client per invocation, created on first use, cached on the request context, and closed after background work ends. Never a pool, and never a client at global scope.
 2. `count` and `sum` results parse to numbers in the client, because `pg` returns `bigint` and `numeric` as strings.
-3. The write freeze (AECI-2618) is enforced in the client. A frozen tier refuses every write with `WRITE_FROZEN`, mapped to 503.
+3. The write freeze (AECI-2618) is enforced in the client. A frozen tier refuses every write with `WRITE_FROZEN`, mapped to 503. On D1 the check sits in a wrapper around the binding that `getDb` hands Drizzle (`apps/api/src/db/write-freeze-guard.ts`). The switch is the `ops:write-freeze` key in `TAXONOMY_KV` (`docs/runbooks/write-freeze.md`).
 4. Lint bans `pg` and `drizzle-orm/node-postgres` until this record is Accepted.
 
 ### 2.6 What stays during the move

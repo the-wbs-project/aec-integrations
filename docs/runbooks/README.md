@@ -18,6 +18,7 @@ them by name.
 | [`claim-offers.md`](./claim-offers.md) | You want to invite a vendor to claim a company with a link: make an offer (in admin or from Claude through the admin MCP server), copy the link, cancel it, read the results per label, or an approve offer fell back to the queue |
 | [`gsc-reindex.md`](./gsc-reindex.md) | Working the Google Search Console re-crawl queue |
 | [`hosts-and-keys.md`](./hosts-and-keys.md) | A hostname starts or stops serving the app and must be added to or removed from the WAF rules, or `INDEXNOW_KEY` must be rotated |
+| [`write-freeze.md`](./write-freeze.md) | A tier must stop every database write for a maintenance window, such as the database cutover (ADR 0065), or a freeze must be lifted. Also how to check the queue backlog and running promote Workflows |
 | [`launch-cutover.md`](./launch-cutover.md) | Historical. The record of the one-time 2026-07 go-live. Do not run it again as written |
 
 ## Procedures with no file of their own

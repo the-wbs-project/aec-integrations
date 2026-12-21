@@ -136,6 +136,7 @@ import {
   LINK_CHECK_CRON,
 } from './lib/cron-schedules';
 import { runVendorClaimNudgeSweep } from './lib/vendor-claim-nudge';
+import { readWriteFreeze } from './lib/write-freeze';
 import { isProductionTier } from './lib/notifications/delivery-policy';
 import { runClaimOwnerFallback } from './lib/claim-owner-fallback';
 import {
@@ -4160,9 +4161,9 @@ async function enqueueSearchIngestTick(env: Env, ctx: ExecutionContext): Promise
         });
       }
       try {
-        await runScheduledJob(env, ctx, 'search_ingest');
+        await runInlineUnlessFrozen(env, ctx, 'search_ingest');
       } finally {
-        await runScheduledJob(env, ctx, 'search_console_pages');
+        await runInlineUnlessFrozen(env, ctx, 'search_console_pages');
       }
       return;
     }
@@ -4606,11 +4607,40 @@ function errorReason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Run a job inline, unless the tier is in a write freeze (AECI-2618). A frozen tick skips
+ * the job and logs `aeci.write_freeze.cron_skipped`, so a cron does no database work
+ * during the freeze. The job runs again at its next tick. A queue-backed job is not
+ * skipped by {@link enqueueOrRun}: its message is still sent, waits in the paused queue,
+ * and runs after the freeze (`docs/runbooks/write-freeze.md`).
+ */
+async function runInlineUnlessFrozen(
+  env: Env,
+  ctx: ExecutionContext,
+  job: ScheduledJob,
+): Promise<void> {
+  const freeze = await readWriteFreeze(env);
+  if (freeze.frozen) {
+    console.warn(`scheduled: "${job}" skipped, the tier is in a write freeze`);
+    logToPosthog(ctx, env, cronRequest(`/cron/${job}`), {
+      level: 'warn',
+      message: 'aeci.write_freeze.cron_skipped',
+      source: 'scheduled-cron',
+      job,
+      ...(freeze.reason === undefined ? {} : { reason: freeze.reason }),
+    });
+    return;
+  }
+  await runScheduledJob(env, ctx, job);
+}
+
 /** Run a job, or — preferably — enqueue it. On a deployed tier a queue-backed job's
  *  binding is present, so we `send` a message and return immediately; the `queue`
  *  consumer below does the work (ADR 0013). A refused send is retried once after
  *  {@link ENQUEUE_RETRY_BACKOFF_MS} (AECI-2457). Every other path runs the job inline,
- *  so a tick is never silently dropped, and logs which path it took (AECI-1423):
+ *  so a tick is never silently dropped, and logs which path it took (AECI-1423). The one
+ *  exception is a write freeze: the inline run is skipped and logged (AECI-2618,
+ *  {@link runInlineUnlessFrozen}). The paths:
  *  - queue-less by design: an info line, on every tier.
  *  - binding absent on a deployed tier: an error to PostHog, because a binding is missing.
  *  - binding absent locally: the plain warning, because local dev has no job queues. */
@@ -4670,7 +4700,7 @@ async function enqueueOrRun(env: Env, ctx: ExecutionContext, job: ScheduledJob):
   } else {
     console.warn(`scheduled: no queue binding for "${job}", running inline (local)`);
   }
-  await runScheduledJob(env, ctx, job);
+  await runInlineUnlessFrozen(env, ctx, job);
 }
 
 /** Dispatch a job kind to its implementation. Every impl returns a
@@ -4986,6 +5016,26 @@ export const queue: ExportedHandlerQueueHandler<
   | PageViewQueueMessage
   | LinkCheckMessage
 > = async (batch, env, ctx) => {
+  // AECI-2618: on a frozen tier no consumer runs. Every message is retried after the
+  // flag's `retry_after_seconds`, so none is acked unprocessed or dropped. Each retry
+  // spends one of the consumer's attempts, which is why the runbook pauses delivery on
+  // every queue before it sets the flag (`docs/runbooks/write-freeze.md`).
+  const freeze = await readWriteFreeze(env);
+  if (freeze.frozen) {
+    console.warn(
+      `queue: ${batch.messages.length} message(s) on ${batch.queue} retried, the tier is in a write freeze`,
+    );
+    logToPosthog(ctx, env, cronRequest('/queue/write-freeze'), {
+      level: 'warn',
+      message: 'aeci.write_freeze.queue_deferred',
+      source: 'queue-consumer',
+      queue: batch.queue,
+      messages: batch.messages.length,
+      delaySeconds: freeze.retryAfterSeconds,
+    });
+    batch.retryAll({ delaySeconds: freeze.retryAfterSeconds });
+    return;
+  }
   // AECI-1418: the ownership queue is not a scheduled-job queue. Routed by queue NAME
   // before the job path, so its messages never reach `normalizeJobMessage` and a job
   // message never reaches the ownership consumer. `deliverOwnershipSync` acks or

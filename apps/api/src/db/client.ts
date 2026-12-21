@@ -24,12 +24,18 @@
 // `wrangler dev` has `withSession` over a single un-replicated SQLite. So the perf
 // win is prod-only by design (ADR 0016), and read replication must additionally be enabled
 // per-database (dashboard/REST `read_replication:{mode:"auto"}`) before it appears.
+//
+// Write freeze (AECI-2618, ADR 0065 §2.5 item 3): both paths hand Drizzle the binding
+// through `guardWrites`, so every write statement asks the freeze flag first and throws
+// `WRITE_FROZEN` on a frozen tier. Reads never ask. `db/write-freeze-guard.ts`.
 
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
 
 import type { Env } from '../env';
+import { writeFreezeCheck } from '../lib/write-freeze';
 import { withD1QueryLog } from './d1-query-log';
 import { schema } from './schema';
+import { guardWrites } from './write-freeze-guard';
 
 export type Db = DrizzleD1Database<typeof schema>;
 
@@ -77,9 +83,10 @@ export function getDb(env: Env, opts?: GetDbOptions): DbContext {
   // Fallback: no Sessions API (the in-memory test harness). Read-your-writes is
   // automatic on a single DB, so this is correct — only the replica-latency win is
   // absent (prod-only by design).
+  const check = writeFreezeCheck(env);
   if (typeof env.DB.withSession !== 'function') {
     return {
-      db: drizzle(env.DB, { schema }),
+      db: drizzle(guardWrites(env.DB, check) as unknown as D1Database, { schema }),
       getBookmark: () => null,
     };
   }
@@ -90,7 +97,10 @@ export function getDb(env: Env, opts?: GetDbOptions): DbContext {
     // See the header comment: Drizzle reaches only `.prepare()` / `.batch()`,
     // both present on `D1DatabaseSession`, so the cast is runtime-safe. The wrapper
     // logs the start and finish of each statement and exposes only those two methods.
-    db: drizzle(withD1QueryLog(session) as unknown as D1Database, { schema }),
+    // Beneath it, `guardWrites` refuses a write on a frozen tier (AECI-2618).
+    db: drizzle(withD1QueryLog(guardWrites(session, check)) as unknown as D1Database, {
+      schema,
+    }),
     getBookmark: () => session.getBookmark(),
   };
 }

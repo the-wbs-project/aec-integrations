@@ -503,6 +503,7 @@ import {
 } from './lib/api-cache';
 import { submitCount } from './posthog';
 import { queue, scheduled } from './scheduled';
+import { writeFreezeGate } from './write-freeze-middleware';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -532,6 +533,12 @@ app.use('*', activityMiddleware());
 // Webhooks, promote and the IndexNow runner carry no cookie or a Bearer token, so they
 // pass. `write-origin.registration.spec.ts` sweeps every write in this file.
 app.use('/api/*', requireNonForgeableWrite());
+
+// AECI-2618 (`API_CONTRACTS.md` §4.1b): on a frozen tier every write route answers
+// `503 WRITE_FROZEN` with `Retry-After` before its guard runs, the three webhooks included,
+// so their senders retry. Reads pass and never read the flag. The database guard in
+// `getDb` refuses any write this gate does not see. Runbook: `docs/runbooks/write-freeze.md`.
+app.use('*', writeFreezeGate());
 
 // AECI-101 — the root app gets the same `errorHandler()` as the Phase 2.8
 // sub-router, so the legacy routes below and the `*` fall-throughs emit the

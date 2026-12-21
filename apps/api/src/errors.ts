@@ -220,6 +220,20 @@ function causeChain(error: unknown): string | undefined {
 }
 
 /**
+ * The `WRITE_FROZEN` ApiError in `error`'s `cause` chain (AECI-2618), or null. Matched by
+ * class and code rather than by importing `WriteFrozenError`, because `lib/write-freeze.ts`
+ * imports this module. Walks at most 6 links.
+ */
+function writeFrozenInCauseChain(error: unknown): ApiError | null {
+  let current: unknown = (error as { cause?: unknown } | null)?.cause;
+  for (let depth = 0; current != null && depth < 6; depth += 1) {
+    if (current instanceof ApiError && current.code === ApiErrorCode.WRITE_FROZEN) return current;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+/**
  * Extract the most useful field path from a `ZodError`. Returns `undefined` if
  * no issue has a path (top-level error) so the canonical envelope omits the
  * field entirely rather than emitting an empty string.
@@ -265,7 +279,9 @@ export type ErrorHandlerOptions = {
  * Hono `onError` handler producing the `ApiErrorSchema` envelope for any
  * error thrown inside a handler. Three branches:
  *
- *   1. `ApiError` → caller intended this; reuse status/code/field/details.
+ *   1. `ApiError` → caller intended this; reuse status/code/field/details. A
+ *      `WRITE_FROZEN` ApiError wrapped in a Drizzle query error (AECI-2618) renders
+ *      the same way, `Retry-After` included.
  *   2. `ZodError` → request validation failed; status 400, code
  *      `VALIDATION_FAILED`, field from the first issue path, details list the
  *      full issues array so the SSR client can render multi-field validation
@@ -313,6 +329,15 @@ export function errorHandler<E extends { Bindings: Env }>(
     if (error instanceof ApiError) {
       if (logClientErrors) logRequestError(c, error, traceId, source);
       return renderApiError(c, error, traceId);
+    }
+
+    // AECI-2618: the database guard refused a write on a frozen tier. Drizzle wraps a
+    // failed query in a `DrizzleQueryError`, so the `WRITE_FROZEN` ApiError can sit one
+    // link down. Answer it as the 503 it is, not as an unknown 500.
+    const frozen = writeFrozenInCauseChain(error);
+    if (frozen) {
+      if (logClientErrors) logRequestError(c, frozen, traceId, source);
+      return renderApiError(c, frozen, traceId);
     }
 
     if (error instanceof ZodError) {

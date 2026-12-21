@@ -531,6 +531,11 @@ export const ApiErrorCode = {
   // again" and never helped this user.
   PROFILE_UNAVAILABLE: 'PROFILE_UNAVAILABLE',
   DEPENDENCY_FAILURE: 'DEPENDENCY_FAILURE',
+  // AECI-2618 (ADR 0065 §2.5 item 3, `API_CONTRACTS.md` §4.1b): the tier is in a write
+  // freeze. 503 with `Retry-After`. Every write route answers it while the
+  // `ops:write-freeze` flag is set, and so does any request whose database write the
+  // client refused. Nothing was written. Try again after the freeze.
+  WRITE_FROZEN: 'WRITE_FROZEN',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 

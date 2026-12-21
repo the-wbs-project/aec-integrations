@@ -167,7 +167,7 @@ function wrapStatement(statement: D1PreparedStatement, sql: string): D1PreparedS
 
 /** Drizzle reaches only `.prepare()` and `.batch()`, see the header of `client.ts`. */
 export function withD1QueryLog(
-  session: D1DatabaseSession,
+  session: Pick<D1DatabaseSession, 'prepare' | 'batch'>,
 ): Pick<D1DatabaseSession, 'prepare' | 'batch'> {
   return {
     prepare: (sql) => wrapStatement(session.prepare(sql), sql),

@@ -423,6 +423,10 @@ export type Env = {
    * Optional: the handler falls back to a direct D1 read when the binding is
    * absent. The 5-minute TTL is the only staleness bound: nothing invalidates
    * this key (`routes/taxonomy.ts`).
+   *
+   * Also holds the `sitemap:*` keys (AECI-1505) and the write-freeze switch
+   * `ops:write-freeze` (AECI-2618, `lib/write-freeze.ts`). Unbound, a tier can never
+   * be frozen.
    */
   TAXONOMY_KV?: KVNamespace;
   /**

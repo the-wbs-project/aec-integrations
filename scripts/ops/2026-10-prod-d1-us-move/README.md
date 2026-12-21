@@ -88,7 +88,7 @@ The SQL time is the same in both. The difference is distance. A US colo will see
 
 ### Facts the plan rests on
 
-- **There is no maintenance or read-only switch.** Nothing in `apps/api` can refuse writes. The freeze is people plus paused crons.
+- **There is no maintenance or read-only switch.** Nothing in `apps/api` can refuse writes. The freeze is people plus paused crons. (True in October 2026. Since AECI-2618 there is one: `docs/runbooks/write-freeze.md`.)
 - **Production deploys only through `promote-to-prod`, by SHA.** It refuses unless demo is at that SHA. `promote-to-demo` refuses unless staging is at it. Staging deploys from `main`. So the rebind commit must be on `main` first.
 - **Demo is not affected.** Its `env.demo` block is unchanged. Promoting the SHA to demo only satisfies the gate.
 - **`promote-to-prod` applies pending migrations** to whatever the binding points at, through the config name. After the rebind that is the new database.

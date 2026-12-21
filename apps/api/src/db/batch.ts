@@ -9,6 +9,11 @@
  * same order, with the same results by index. On Postgres (AECI-2621) it becomes one
  * SERIALIZABLE transaction that retries on a serialization failure.
  *
+ * Write freeze (AECI-2618): on a frozen tier a batch holding a write rejects with
+ * `WriteFrozenError` (503 `WRITE_FROZEN`) before any statement runs. On D1 the refusal
+ * comes from the binding wrapper `getDb` installs (`db/write-freeze-guard.ts`), so this
+ * function needs no check of its own. On Postgres the `pg` client makes the same check.
+ *
  * Invariants every caller keeps (ADR 0021, ADR 0022):
  * - A domain write and its `audit_log` row go in the same `runBatch` call.
  * - The promote Workflow's `promote_jobs` ledger insert stays the first statement.

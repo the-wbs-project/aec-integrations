@@ -13,7 +13,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../env';
+import { resetWriteFreezeCacheForTests, WriteFrozenError } from '../lib/write-freeze';
 import { getDb } from './client';
+import { runBatch } from './batch';
+import { jobRuns } from './schema';
 
 function stubSession(bookmark: string | null) {
   return {
@@ -66,5 +69,41 @@ describe('getDb (AECI-250 Sessions API)', () => {
     const ctx = getDb(env, { constraint: 'first-primary', bookmark: 'bk-1' });
     expect(ctx.getBookmark()).toBeNull();
     expect(typeof ctx.db.query).toBe('object');
+  });
+});
+
+describe('getDb write freeze (AECI-2618)', () => {
+  function frozenEnv(withSession: boolean) {
+    resetWriteFreezeCacheForTests();
+    const run = vi.fn();
+    const batch = vi.fn();
+    const client = {
+      prepare: vi.fn(() => {
+        const stmt = { bind: () => stmt, run, all: run, raw: run, first: run };
+        return stmt;
+      }),
+      batch,
+      getBookmark: () => null,
+    };
+    const kv = { get: vi.fn(async () => '{"reason":"drill"}') } as unknown as KVNamespace;
+    const DB = withSession ? { withSession: () => client } : client;
+    return { env: { ENV: 'staging', DB, TAXONOMY_KV: kv } as unknown as Env, run, batch };
+  }
+
+  it.each([
+    ['a Sessions API session', true],
+    ['the plain binding', false],
+  ])('refuses writes through %s and never reaches D1', async (_label, withSession) => {
+    const { env, run, batch } = frozenEnv(withSession);
+    const { db } = getDb(env, { constraint: 'first-primary' });
+    const row = { id: 'jr', job: 'stats' } as unknown as typeof jobRuns.$inferInsert;
+    await expect(db.insert(jobRuns).values(row)).rejects.toMatchObject({
+      cause: expect.any(WriteFrozenError),
+    });
+    await expect(runBatch(db, [db.insert(jobRuns).values(row)])).rejects.toBeInstanceOf(
+      WriteFrozenError,
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
   });
 });

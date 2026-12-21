@@ -445,6 +445,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `UNUSED_SUBSCRIPTIONS_UNACKNOWLEDGED` | 409 | `POST /api/vendor/billing/checkout` and `POST /api/vendor/billing/licenses/add` (AECI-1865) when the purchase would leave subscriptions on no product (the quantity plus the live pool, less the products holding no live subscription) and the body's `unused_acknowledged` is not exactly that count (§6.14). `details.unused` names the count, with `details.pool` and `details.products_without_subscription`. Raised before any Stripe call. Re-read `GET /api/vendor/billing`, show the warning again and send the new count. Nothing is written |
 | `RATE_LIMITED` | 429 | Rate limit exceeded. Two mechanisms raise it, both in the API Worker and both carrying `Retry-After` (§4.1a): the **`rateLimit()` middleware** (`apps/api/src/rate-limit-middleware.ts`, AECI-773) for burst caps, and a **D1 `count()`** in the handler for the two windows no binding can express — `INVITE_DAILY_LIMIT` (10 per vendor per rolling 24 h) and the review cap (3 per user per rolling hour). The Cloudflare WAF rate-limit rules are a **separate layer** that never produces this code: they mitigate at the edge and return Cloudflare's own 403 block page, not a §3.3 envelope (`docs/waf-rate-limits.md` §6.4). **Reads are never rate-limited**, so no `GET` returns this |
 | `DEPENDENCY_FAILURE` | 503 | Upstream dependency (Supabase, Algolia, Linear, Stripe) failed. The Stripe routes (AECI-1501) log Stripe's request id and write nothing after the failed call. `POST /api/vendor/license-grants/:id/accept` (AECI-1615) answers it when the owner's sign-in email cannot be resolved, before any write. The four seat-grant routes answer it when the account's sign-ins cannot be read from Supabase (AECI-2405), before any write. Any route answers it on a transient platform error: D1 overloaded, a lost connection to D1, KV or another binding, or an internal error (AECI-2472). `error.message` is `Service temporarily unavailable`. A read-only D1 call is retried once before that, so a short D1 blip rarely reaches the caller. A write is never retried. Try again shortly |
+| `WRITE_FROZEN` | 503 | The tier is in a write freeze (AECI-2618, §4.1b). Every write route answers it while the `ops:write-freeze` flag is set, and so does any request whose database write the client refused, a GET included. Carries `Retry-After`. Nothing was written. Try again after the freeze |
 | `INTERNAL_ERROR` | 500 | Unexpected server error. Also `POST /api/internal/indexnow/batch` when `PUBLIC_SITE_URL` does not parse (AECI-1476, §6.12a): a local fault, so the runner goes red |
 
 ### 4.1 HTTP status code conventions
@@ -458,7 +459,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 - `422` — semantically valid but business rule violation
 - `429` — rate limited (always with a `Retry-After` header — see §4.1a)
 - `500` — unexpected server error (emits an error log the alert threshold watches)
-- `503` — dependency failure, including a transient platform error (distinguishes from generic 500s)
+- `503` — dependency failure, including a transient platform error (distinguishes from generic 500s), or a write freeze (`WRITE_FROZEN`, always with a `Retry-After` header — see §4.1b)
 
 ### 4.1a `Retry-After` on 429 (AECI-773)
 
@@ -499,6 +500,37 @@ construct.
 > ever returned carried the header** — including the shipped invite-limit rejection, which
 > AECI-773 fixed in the same change. Worth remembering the next time a contract line reads
 > as settled: nothing tested it.
+
+### 4.1b `503 WRITE_FROZEN`: the write freeze (AECI-2618)
+
+A tier can refuse every write for a maintenance window, such as the database cutover in
+ADR 0065. The switch is the `ops:write-freeze` key in the tier's `TAXONOMY_KV`. It flips
+without a deploy. Operator steps: `docs/runbooks/write-freeze.md`.
+
+While the key is set:
+
+- **Every write route** answers `503` with the §3.3 envelope, `error.code: "WRITE_FROZEN"`,
+  and a `Retry-After` header. A write route is any method but `GET`, `HEAD` and `OPTIONS`.
+  The answer comes before the route's guard, so an unauthenticated or unknown write gets
+  the 503 too. Code: `writeFreezeGate()` in `apps/api/src/write-freeze-middleware.ts`.
+- **Five POSTs are exempt**, because they write nothing on the request: the three
+  page-view beacons (`/api/page-views`, `/turnstile`, `/browser-evidence`), which only
+  queue a message, and the two admin searches (`/api/admin/users/search`,
+  `/api/admin/email/sends/search`), which are reads.
+- **Reads work.** A read never reads the flag.
+- **The Stripe, Resend and Linear webhooks** answer 503 like every other write, so each
+  sender retries on its own schedule.
+- **The database client refuses every write** with the same error, wherever it runs: a GET
+  route that writes (the activity record, the `GET /api/account` profile re-create), a
+  `waitUntil`, a cron, a queue consumer or the promote Workflow
+  (`apps/api/src/db/write-freeze-guard.ts`). A request that reaches such a write answers
+  `503 WRITE_FROZEN` too.
+- **The admin MCP server** (§6.16a) is outside the gate, because its requests never reach
+  the Hono app's middleware. Its read tools work. A tool that writes fails in the database
+  client and reports the error as a tool error.
+
+`Retry-After` is the flag's `retry_after_seconds`, 300 by default. The web app shows its
+existing error state. It has no maintenance page.
 
 ### 4.2 Error throwing pattern
 
