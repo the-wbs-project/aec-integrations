@@ -94,10 +94,17 @@ interface D1ExecResult<T> {
   meta?: { changes?: number };
 }
 
-/** The I/O seam. The spec swaps in a runner over the in-memory test D1. */
-export type RunSql = (target: Target, sql: string) => D1ExecResult<Record<string, unknown>>[];
+/**
+ * The I/O seam. The spec swaps in a runner over the in-memory test D1. Async so that
+ * runner can use the async test harness (AECI-2652). Every call is awaited before the
+ * next one starts, so statements run in the same order as before.
+ */
+export type RunSql = (
+  target: Target,
+  sql: string,
+) => Promise<D1ExecResult<Record<string, unknown>>[]>;
 
-const runWrangler: RunSql = (target, sql) => {
+const runWrangler: RunSql = async (target, sql) => {
   const res = spawnSync(
     'wrangler',
     ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
@@ -161,8 +168,9 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
 
   // Replay listing: read-only, ids one per line, then stop.
   if (args.replaySince) {
-    const rows = io.run(target, renderStatementsSql([replayIdsQuery(db, args.replaySince)]))[0]
-      ?.results;
+    const rows = (
+      await io.run(target, renderStatementsSql([replayIdsQuery(db, args.replaySince)]))
+    )[0]?.results;
     const ids = (rows ?? []).map((r) => String(r.id));
     io.error(
       `${ids.length} account(s) with a whole-list, account or employer deletion after ${args.replaySince} on ${target.db}.`,
@@ -216,13 +224,20 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
   }
 
   // 2. Counts, per account with a profile on this tier.
-  const read = (): ReturnType<typeof parseCounts> =>
-    chunkAccounts(ids).flatMap((chunk) =>
-      parseCounts(
-        io.run(target, renderStatementsSql([stackCountsQuery(db, chunk)]))[0]?.results ?? [],
-      ),
-    );
-  const accounts = read();
+  // One chunk at a time, in order, never in parallel.
+  const read = async (): Promise<ReturnType<typeof parseCounts>> => {
+    const out: ReturnType<typeof parseCounts> = [];
+    for (const chunk of chunkAccounts(ids)) {
+      out.push(
+        ...parseCounts(
+          (await io.run(target, renderStatementsSql([stackCountsQuery(db, chunk)])))[0]?.results ??
+            [],
+        ),
+      );
+    }
+    return out;
+  };
+  const accounts = await read();
   const found = new Set(accounts.map((a) => a.id));
   const notFound = ids.filter((id) => !found.has(id));
 
@@ -255,14 +270,14 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
   const ctx = { reason: args.reason, operator: args.operator!, basis, issue: args.issue };
   const batches = chunkAccounts(accounts);
   for (const [i, chunk] of batches.entries()) {
-    io.run(target, renderStatementsSql(employerDeletionStatements(db, chunk, ctx)));
+    await io.run(target, renderStatementsSql(employerDeletionStatements(db, chunk, ctx)));
     io.log(
       `✓ Batch ${i + 1} of ${batches.length}: ${chunk.length} account(s), one audit row each.`,
     );
   }
 
   // 4. Verify: every account now reads zero.
-  const left = read().filter((a) => a.items > 0 || a.groups > 0);
+  const left = (await read()).filter((a) => a.items > 0 || a.groups > 0);
   if (left.length > 0) {
     io.error(`✗ ${left.length} account(s) still hold rows. Re-run the same command:`);
     for (const a of left) io.error(`  ${a.id}`);

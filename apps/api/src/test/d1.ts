@@ -205,10 +205,9 @@ export interface TestDb {
   onStatement(listener: StatementListener): () => void;
   /**
    * Underlying better-sqlite3 handle. **Migration specs only**
-   * (`migration-NNNN.spec.ts`, retired by AECI-2629), plus the specs named in
-   * `SYNC_HANDLE_ALLOWLIST`. Every other spec and test helper uses the async
-   * methods above, which a Postgres harness can provide. The SQLite-only ratchet
-   * (`scripts/check-sqlite-only-sql.mjs`) fails a new use.
+   * (`migration-NNNN.spec.ts`, retired by AECI-2629). Every other spec and test
+   * helper uses the async methods above, which a Postgres harness can provide. The
+   * SQLite-only ratchet (`scripts/check-sqlite-only-sql.mjs`) fails a new use.
    */
   raw: Database.Database;
   /** Apply one migration file by name, against whatever is already in the DB. */

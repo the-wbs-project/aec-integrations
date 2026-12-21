@@ -216,10 +216,7 @@ describe('synchronous test handle ratchet (AECI-2617)', () => {
     expect(compareSyncHandle('src/lib/clean.spec.ts', [], undefined)).toEqual([]);
   });
 
-  it('allowlists only specs, each with a positive count', () => {
-    for (const [rel, n] of Object.entries(SYNC_HANDLE_ALLOWLIST)) {
-      expect(rel).toMatch(/\.spec\.ts$/);
-      expect(n).toBeGreaterThan(0);
-    }
+  it('allowlists no spec: every spec uses the async harness API (AECI-2652)', () => {
+    expect(SYNC_HANDLE_ALLOWLIST).toEqual({});
   });
 });

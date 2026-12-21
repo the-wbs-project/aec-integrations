@@ -63,17 +63,17 @@ afterEach(() => t.dispose());
 /** Runs rendered SQL as one transaction, the way one `wrangler d1 execute` batch does. */
 function runner(): { run: RunSql; calls: string[] } {
   const calls: string[] = [];
-  const run: RunSql = (_target, sqlText) => {
+  const run: RunSql = async (_target, sqlText) => {
     calls.push(sqlText);
     const statements = sqlText.split(';\n').map((s) => s.replace(/;$/, ''));
-    return t.raw.transaction(() =>
-      statements.map((s) => {
-        const stmt = t.raw.prepare(s);
-        return stmt.reader
-          ? { results: stmt.all() as Record<string, unknown>[], success: true }
-          : { results: [], success: true, meta: { changes: stmt.run().changes } };
-      }),
-    )();
+    return t.transaction(async () => {
+      const results = [];
+      for (const s of statements) {
+        const { rows, changes } = await t.query<Record<string, unknown>>(s);
+        results.push({ results: rows, success: true, meta: { changes } });
+      }
+      return results;
+    });
   };
   return { run, calls };
 }

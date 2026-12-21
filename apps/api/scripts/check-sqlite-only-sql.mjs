@@ -35,8 +35,8 @@
  * `.raw.pragma` or `.raw.transaction` on any receiver. Specs seed and read through the
  * async harness API instead (`await t.run(…)`, `docs/UNIT_TESTING_GUIDE.md`). The
  * `migration-NNNN.spec.ts` files keep the handle until AECI-2629 retires them, and the
- * harness itself (`src/test/d1.ts`) owns it. `SYNC_HANDLE_ALLOWLIST` names the other
- * files that still need it, with their count. That list only shrinks.
+ * harness itself (`src/test/d1.ts`) owns it. `SYNC_HANDLE_ALLOWLIST` would name any other
+ * file that still needs it, with its count. It is empty since AECI-2652 and stays empty.
  *
  * Run: `node scripts/check-sqlite-only-sql.mjs` from `apps/api` (part of its `lint`).
  * `--write-allowlist` regenerates the allowlist from the tree. Use it only to shrink.
@@ -72,14 +72,10 @@ export const BAN_SYNC_TEST_HANDLE = true;
 
 /**
  * Files outside the migration specs that may still use the synchronous handle, and how
- * many uses each holds. Both drive an ops script whose `RunSql` hook is synchronous
- * (`scripts/account-erase.ts`, `scripts/stack-employer-delete.ts`), so the spec's stand-in
- * for `wrangler d1 execute` must answer synchronously too. A count may only shrink.
+ * many uses each holds. Empty since AECI-2652 made the `RunSql` hook of the two ops
+ * scripts async, so no spec needs the handle. Keep it empty.
  */
-export const SYNC_HANDLE_ALLOWLIST = {
-  'src/lib/account-erase-replay.spec.ts': 3,
-  'src/lib/stack-employer-deletion.spec.ts': 2,
-};
+export const SYNC_HANDLE_ALLOWLIST = {};
 
 /** The statements the handle runs SQL with. */
 const SYNC_HANDLE_METHODS = new Set(['prepare', 'exec', 'pragma', 'transaction']);

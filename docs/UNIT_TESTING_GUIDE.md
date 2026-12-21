@@ -176,7 +176,7 @@ const row = await t.get<{ n: number }>('SELECT count(*) AS n FROM page_views WHE
 expect(row).toEqual({ n: 1 });
 ```
 
-`t.raw` is the better-sqlite3 handle itself. The `migration-NNNN.spec.ts` files use it until AECI-2629 retires them. So do two specs whose ops script takes a synchronous SQL runner: `account-erase-replay.spec.ts` and `stack-employer-deletion.spec.ts`. The SQLite-only ratchet (`apps/api/scripts/check-sqlite-only-sql.mjs`) fails any other spec or test helper that uses it (AECI-2617).
+`t.raw` is the better-sqlite3 handle itself. Only the `migration-NNNN.spec.ts` files use it, until AECI-2629 retires them. An ops script's SQL runner is async, so its spec stands in for `wrangler d1 execute` with `await t.transaction(…)` and `await t.query(…)` (AECI-2652). The SQLite-only ratchet (`apps/api/scripts/check-sqlite-only-sql.mjs`) fails any other spec or test helper that uses it (AECI-2617).
 
 **Two reads that pass on better-sqlite3 and break in a real D1 batch (AECI-1506).** The harness's `batch` shim refuses both, so a spec fails where production would. (1) A relational `findFirst` that matches nothing throws inside drizzle 0.45's D1 batch mapper, and the shim throws on that miss too (AECI-1507). Batch `findMany({ limit: 1 })` and take `[0]`. (2) D1's batch path rebuilds each row from its column names, so two output columns with the same name collapse and every later field shifts. The shim rejects a batched statement with a duplicate column name. Alias one with `sql\`…\`.as('name')`. Relational `db.query.*` reads batch fine otherwise. The shim runs them through `.sync()`, which returns the same mapped rows D1 does.
 

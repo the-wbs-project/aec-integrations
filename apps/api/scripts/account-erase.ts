@@ -91,10 +91,17 @@ interface D1ExecResult<T> {
   meta?: { changes?: number };
 }
 
-/** The I/O seam. The spec swaps in a runner over the in-memory test D1. */
-export type RunSql = (target: Target, sql: string) => D1ExecResult<Record<string, unknown>>[];
+/**
+ * The I/O seam. The spec swaps in a runner over the in-memory test D1. Async so that
+ * runner can use the async test harness (AECI-2652). Every call is awaited before the
+ * next one starts, so statements run in the same order as before.
+ */
+export type RunSql = (
+  target: Target,
+  sql: string,
+) => Promise<D1ExecResult<Record<string, unknown>>[]>;
 
-const runWrangler: RunSql = (target, sql) => {
+const runWrangler: RunSql = async (target, sql) => {
   const res = spawnSync(
     'wrangler',
     ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
@@ -156,7 +163,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
   // Listing: read-only, the header then ids one per line, then stop.
   if (args.replaySince) {
     const rows =
-      io.run(target, renderStatementsSql([accountReplayIdsQuery(db, args.replaySince)]))[0]
+      (await io.run(target, renderStatementsSql([accountReplayIdsQuery(db, args.replaySince)])))[0]
         ?.results ?? [];
     const ids = rows.map((r) => String(r.id));
     io.error(`${ids.length} account erasure(s) after ${args.replaySince} on ${target.db}.`);
@@ -177,22 +184,34 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
   }
 
   // Reads one set of accounts and the seats on their companies.
-  const read = (chunk: readonly string[]): { targets: ReplayTarget[]; seats: Seat[] } => {
+  const read = async (
+    chunk: readonly string[],
+  ): Promise<{ targets: ReplayTarget[]; seats: Seat[] }> => {
     const targets = parseTargets(
-      io.run(target, renderStatementsSql([replayTargetsQuery(db, chunk)]))[0]?.results ?? [],
+      (await io.run(target, renderStatementsSql([replayTargetsQuery(db, chunk)])))[0]?.results ??
+        [],
     );
     const vendorIds = [...new Set(targets.flatMap((t) => (t.vendorId ? [t.vendorId] : [])))];
     const seats =
       vendorIds.length === 0
         ? []
         : parseSeats(
-            io.run(target, renderStatementsSql([seatsQuery(db, vendorIds)]))[0]?.results ?? [],
+            (await io.run(target, renderStatementsSql([seatsQuery(db, vendorIds)])))[0]?.results ??
+              [],
           );
     return { targets, seats };
   };
+  // One chunk at a time, in order, never in parallel.
+  const readAll = async (
+    all: readonly string[],
+  ): Promise<{ targets: ReplayTarget[]; seats: Seat[] }[]> => {
+    const out: { targets: ReplayTarget[]; seats: Seat[] }[] = [];
+    for (const chunk of chunkAccounts(all)) out.push(await read(chunk));
+    return out;
+  };
 
   // 1. Plan, in list order (oldest erasure first).
-  const found = chunkAccounts(ids).map(read);
+  const found = await readAll(ids);
   const byId = new Map(found.flatMap((f) => f.targets).map((t) => [t.id, t]));
   const seats = found.flatMap((f) => f.seats);
   const targets = ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
@@ -234,7 +253,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
   const leftForOperator = lastSeats.map((p) => p.target.id);
   for (const planned of toErase) {
     const id = planned.target.id;
-    const fresh = read([id]);
+    const fresh = await read([id]);
     const t = fresh.targets[0];
     if (!t) {
       io.log(`  ${id}  already gone. Nothing to erase.`);
@@ -247,7 +266,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
       continue;
     }
     try {
-      io.run(target, renderStatementsSql(replayStatements(db, plan, ctx)));
+      await io.run(target, renderStatementsSql(replayStatements(db, plan, ctx)));
       erased.push(id);
       io.log(`✓ ${id}  erased.`);
     } catch (err) {
@@ -258,9 +277,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
 
   // 3. Verify: no erased account still has a profile.
   const left =
-    erased.length === 0
-      ? []
-      : chunkAccounts(erased).flatMap((chunk) => read(chunk).targets.map((t) => t.id));
+    erased.length === 0 ? [] : (await readAll(erased)).flatMap((f) => f.targets.map((t) => t.id));
   for (const id of left) io.error(`✗ ${id}  still has a profile after its batch.`);
 
   io.log(`Erased: ${erased.length - left.length}. Failed: ${failed.length + left.length}.`);

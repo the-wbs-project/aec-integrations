@@ -107,27 +107,27 @@ beforeEach(async () => {
 afterEach(() => t.dispose());
 
 /** Runs rendered SQL as one transaction, the way one `wrangler d1 execute` batch does. */
-function runner(before?: (sqlText: string) => void): { run: RunSql; calls: string[] } {
+function runner(before?: (sqlText: string) => Promise<void>): { run: RunSql; calls: string[] } {
   const calls: string[] = [];
-  const run: RunSql = (_target, sqlText) => {
+  const run: RunSql = async (_target, sqlText) => {
     calls.push(sqlText);
-    before?.(sqlText);
+    await before?.(sqlText);
     const statements = sqlText.split(';\n').map((s) => s.replace(/;$/, ''));
-    return t.raw.transaction(() =>
-      statements.map((s) => {
-        const stmt = t.raw.prepare(s);
-        return stmt.reader
-          ? { results: stmt.all() as Record<string, unknown>[], success: true }
-          : { results: [], success: true, meta: { changes: stmt.run().changes } };
-      }),
-    )();
+    return t.transaction(async () => {
+      const results = [];
+      for (const s of statements) {
+        const { rows, changes } = await t.query<Record<string, unknown>>(s);
+        results.push({ results: rows, success: true, meta: { changes } });
+      }
+      return results;
+    });
   };
   return { run, calls };
 }
 
 function io(
   file: string,
-  before?: (sqlText: string) => void,
+  before?: (sqlText: string) => Promise<void>,
 ): Io & { out: string[]; calls: string[] } {
   const out: string[] = [];
   const { run, calls } = runner(before);
@@ -323,11 +323,12 @@ describe('account-erase main(): replay', () => {
   });
 
   it('aborts the whole batch when the account changed after its read', async () => {
-    const x = io(list(READER), (sqlText) => {
+    const x = io(list(READER), async (sqlText) => {
       if (/delete from "profiles"/i.test(sqlText)) {
-        t.raw
-          .prepare(`UPDATE profiles SET banned_at = '2026-12-15T00:00:00.000Z' WHERE id = ?`)
-          .run(READER);
+        await t.run(
+          `UPDATE profiles SET banned_at = '2026-12-15T00:00:00.000Z' WHERE id = ?`,
+          READER,
+        );
       }
     });
     expect(await main([...APPLY, '--confirm-count', '1'], x)).toBe(1);
