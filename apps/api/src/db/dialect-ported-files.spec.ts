@@ -1,6 +1,7 @@
 /**
  * The dialect builders added when the string-built SQL files were ported (ADR 0065 §2.4):
- * AECI-2611 (`lib/legal-retention-prune.ts`). Kept apart from `dialect.spec.ts` so parallel
+ * AECI-2611 (`lib/legal-retention-prune.ts`) and AECI-2613 (`lib/metrics-backfill.ts`,
+ * `lib/rename-slug.ts`, `lib/traffic-shadow.ts`). Kept apart from `dialect.spec.ts` so parallel
  * ports do not collide. Each `toSQL` case pins the SQL a builder emits on SQLite to the SQL
  * its call sites wrote by hand, and the `runs` cases execute it on the harness engine.
  */
@@ -10,7 +11,15 @@ import { sql, type SQL } from 'drizzle-orm';
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
 
-import { jsonArrayLength, jsonEachAt } from './dialect';
+import {
+  containsText,
+  isNotTrue,
+  isoTimestampShift,
+  isTrue,
+  jsonArrayLength,
+  jsonEachAt,
+  sqlText,
+} from './dialect';
 
 const toSQL = (q: SQL) => {
   const { sql: text, params } = new SQLiteSyncDialect().sqlToQuery(q);
@@ -66,5 +75,30 @@ describe('dialect, AECI-2611 builders: run on SQLite', () => {
     expect(scalar(jsonArrayLength(doc, '$.ids'))).toBe(2);
     expect(scalar(jsonArrayLength('[1,2,3]'))).toBe(3);
     expect(scalar(jsonArrayLength(doc, '$.missing'))).toBeNull();
+  });
+});
+
+describe("dialect, AECI-2613 builders: the ops scripts' SQL text", () => {
+  it('sqlText renders raw operands to the text the scripts wrote by hand', () => {
+    expect(sqlText(containsText(sql.raw('"url"'), sql.raw("'/vendors/acme'")))).toBe(
+      `instr("url", '/vendors/acme') > 0`,
+    );
+    expect(sqlText(isTrue(sql.raw('op."is_operator"')))).toBe('op."is_operator" = 1');
+    expect(sqlText(isNotTrue(sql.raw('"is_bot"')))).toBe('"is_bot" is not 1');
+    expect(
+      sqlText(isoTimestampShift(sql.raw('page_views."created_at"'), sql.raw("'-7 days'"))),
+    ).toBe(`strftime('%Y-%m-%dT%H:%M:%fZ', page_views."created_at", '-7 days')`);
+  });
+
+  it('sqlText refuses a bound value, which the text could not carry', () => {
+    expect(() => sqlText(containsText(sql.raw('"url"'), '/vendors/acme'))).toThrow(
+      /cannot render 1 bound value/,
+    );
+  });
+
+  it('containsText matches a substring, case-sensitive, with no pattern characters', () => {
+    expect(scalar(containsText(sql`'/products/acme/x'`, sql`'/products/acme'`))).toBe(1);
+    expect(scalar(containsText(sql`'/products/ACME'`, sql`'/products/acme'`))).toBe(0);
+    expect(scalar(containsText(sql`'/products/a_me'`, sql`'a%'`))).toBe(0);
   });
 });

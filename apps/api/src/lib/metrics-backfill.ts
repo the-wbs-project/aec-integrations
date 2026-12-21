@@ -9,9 +9,11 @@
  *
  * It is the tested **SQL-building core**; `scripts/backfill-metrics-daily.ts` is
  * the Node shell that runs the statements through `wrangler d1 execute` (same
- * split as `retract-product.ts` / `reconcile-product-counts.ts`). SQL rather than
- * Drizzle because a backfill has to run against a *deployed* D1 from a laptop,
- * where there is no Worker and no `DB` binding.
+ * split as `retract-product.ts` / `reconcile-product-counts.ts`). SQL text rather
+ * than a Drizzle query because a backfill has to run against a *deployed* D1 from a
+ * laptop, where there is no Worker and no `DB` binding. The constructs that differ
+ * between SQLite and Postgres (the date shift, the boolean tests) come from
+ * `db/dialect.ts`, rendered to text by `sqlText` (ADR 0065 §2.4, AECI-2613).
  *
  * ─── What is honest to reconstruct, and what is not ──────────────────────────
  *
@@ -86,6 +88,9 @@ import {
   type AdminSnapshotSource,
 } from '@aeci/shared';
 
+import { sql } from 'drizzle-orm';
+
+import { isFalse, isNotTrue, isoTimestampShift, isTrue, sqlText } from '../db/dialect';
 import { shiftDay } from './admin-analytics';
 import { ARRIVAL_NAVIGATION } from './arrival-coverage';
 import { OPERATOR_PAIR_LOOKBACK_DAYS } from './page-view-predicates';
@@ -156,14 +161,17 @@ function notInternalSql(): string {
     `"path" NOT LIKE ${q(prefix)}`,
     `"path" NOT LIKE ${q(`${prefix}/%`)}`,
   ]);
+  // The dialect builders render to the exact text this module wrote by hand (AECI-2613).
+  const at = sql.raw('page_views."created_at"');
+  const shifted = (days: string) => sqlText(isoTimestampShift(at, sql.raw(q(days))));
   return [
     ...paths,
-    `("is_operator" IS NULL OR "is_operator" = 0)`,
-    `NOT EXISTS (SELECT 1 FROM page_views AS op WHERE op."is_operator" = 1 ` +
+    `("is_operator" IS NULL OR ${sqlText(isFalse(sql.raw('"is_operator"')))})`,
+    `NOT EXISTS (SELECT 1 FROM page_views AS op WHERE ${sqlText(isTrue(sql.raw('op."is_operator"')))} ` +
       `AND op."user_agent_hash" = page_views."user_agent_hash" ` +
       `AND op."cf_asn" = page_views."cf_asn" ` +
-      `AND op."created_at" >= strftime('%Y-%m-%dT%H:%M:%fZ', page_views."created_at", ${q(`-${OPERATOR_PAIR_LOOKBACK_DAYS} days`)}) ` +
-      `AND op."created_at" <= strftime('%Y-%m-%dT%H:%M:%fZ', page_views."created_at", ${q(`+${OPERATOR_PAIR_LOOKBACK_DAYS} days`)}))`,
+      `AND op."created_at" >= ${shifted(`-${OPERATOR_PAIR_LOOKBACK_DAYS} days`)} ` +
+      `AND op."created_at" <= ${shifted(`+${OPERATOR_PAIR_LOOKBACK_DAYS} days`)})`,
   ].join(' AND ');
 }
 
@@ -171,7 +179,8 @@ function notInternalSql(): string {
  *  rows count as human rather than vanishing. Mirrors `HUMAN` in
  *  `analytics-digest.ts`; `bot` is its complement. */
 function populationSql(population: 'human' | 'bot'): string {
-  return population === 'human' ? '"is_bot" IS NOT 1' : '"is_bot" = 1';
+  const isBot = sql.raw('"is_bot"');
+  return sqlText(population === 'human' ? isNotTrue(isBot) : isTrue(isBot));
 }
 
 export interface BackfillSeries {

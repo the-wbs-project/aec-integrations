@@ -194,16 +194,19 @@ A third, for every sort on a nullable column, is `API_CONTRACTS.md` §3.2 "NULL 
 
 ### 3.2 SQLite-only SQL lives in the dialect module (ADR 0065 §2.4)
 
-The app database is moving to Postgres (ADR 0065). Every SQL construct that differs between the
-two engines is built in `apps/api/src/db/dialect.ts`, not written inline: the JSON functions
+The app database is moving to Postgres (ADR 0065). Every SQL construct that differs between the two
+engines is built in `apps/api/src/db/dialect.ts`, not written inline: the JSON functions
 (`jsonEach`, `jsonExtract`, `jsonObject` and the rest), the stored-format date shift
 `isoTimestampShift`, `groupConcat`, the two-argument `scalarMin` / `scalarMax`, the SQL-side
-`randomUuidV4`, and the boolean-column comparisons `isTrue` / `isFalse` / `isNotTrue`. On D1 each
-builder emits the SQL its call sites wrote by hand (`dialect.spec.ts` pins it). The boolean
-builders keep `= 1` on SQLite because a partial index (`page_views` `WHERE "is_bot" = 1`) is used
-only when the query repeats its term. Case-insensitive `LIKE` is `likeInsensitive` in
-`apps/api/src/lib/sql-like.ts`. Portable spellings are written inline: `coalesce`, not `ifnull`,
-and `IS [NOT] DISTINCT FROM`, not `IS` with an operand. The ratchet
+`randomUuidV4`, the boolean-column comparisons `isTrue` / `isFalse` / `isNotTrue`, and the substring
+test `containsText`. On D1 each builder emits the SQL its call sites wrote by hand
+(`dialect.spec.ts` and `dialect-ported-files.spec.ts` pin it). The ops scripts that hand SQL text to
+`wrangler d1 execute` (`lib/metrics-backfill.ts`, `lib/rename-slug.ts`, `lib/traffic-shadow.ts`)
+render a builder with `sqlText`, passing every operand as a quoted literal through `sql.raw`
+(AECI-2613). The boolean builders keep `= 1` on SQLite because a partial index (`page_views`
+`WHERE "is_bot" = 1`) is used only when the query repeats its term. Case-insensitive `LIKE` is
+`likeInsensitive` in `apps/api/src/lib/sql-like.ts`. Portable spellings are written inline:
+`coalesce`, not `ifnull`, and `IS [NOT] DISTINCT FROM`, not `IS` with an operand. The ratchet
 `apps/api/scripts/check-sqlite-only-sql.mjs` keeps the inline count from growing.
 
 `products_name_idx` and `vendors_company_name_idx` are `BINARY` indexes and therefore no longer

@@ -9,17 +9,11 @@
     "json_array": 1,
     "rowid": 1
   },
-  "src/lib/metrics-backfill.ts": {
-    "strftime": 2
-  },
   "src/lib/my-stack.ts": {
     "collate nocase": 1
   },
   "src/lib/outbound-clicks-export.ts": {
     "ifnull": 1
-  },
-  "src/lib/rename-slug.ts": {
-    "instr(": 1
   },
   "src/lib/retention-prune.ts": {
     "rowid": 1

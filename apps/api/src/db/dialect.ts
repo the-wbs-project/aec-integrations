@@ -18,6 +18,7 @@
  */
 
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 
 /** A JSON path: a literal string (inlined), or SQL (a bound value or an expression). */
 export type JsonPath = string | SQLWrapper;
@@ -216,4 +217,32 @@ export function jsonArrayLength(doc: unknown, path?: JsonPath): SQL {
   return path === undefined
     ? sql`json_array_length(${doc})`
     : sql`json_array_length(${doc}, ${pathSql(path)})`;
+}
+
+// ─── AECI-2613: SQL text for the ops scripts ────────────────────────────────
+
+/**
+ * `instr(haystack, needle) > 0`: `needle` occurs in `haystack`, case-sensitive, with no
+ * pattern characters. `ops:rename-slug` uses it because D1 rejects a long LIKE pattern.
+ * Postgres spells it `strpos(haystack, needle) > 0`.
+ */
+export function containsText(haystack: unknown, needle: unknown): SQL {
+  return sql`instr(${haystack}, ${needle}) > 0`;
+}
+
+const SQL_TEXT_DIALECT = new SQLiteSyncDialect();
+
+/**
+ * A fragment rendered as SQL text, for the ops scripts that hand SQL to
+ * `wrangler d1 execute` (`lib/metrics-backfill.ts`, `lib/rename-slug.ts`,
+ * `lib/traffic-shadow.ts`). Those scripts write every value in as a quoted literal
+ * already, so they pass operands as `sql.raw(…)`. A bound value has no place in that text,
+ * so one throws rather than leaving a `?` behind.
+ */
+export function sqlText(fragment: SQL): string {
+  const { sql: text, params } = SQL_TEXT_DIALECT.sqlToQuery(fragment);
+  if (params.length > 0) {
+    throw new Error(`dialect: sqlText cannot render ${params.length} bound value(s): ${text}`);
+  }
+  return text;
 }

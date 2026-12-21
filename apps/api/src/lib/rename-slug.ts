@@ -30,8 +30,10 @@
  * Procedure: `docs/runbooks/catalog.md` "Rename a live slug".
  */
 import { slugify, SlugReservedError } from '@aeci/shared/slug';
+import { sql } from 'drizzle-orm';
 
 import { abortExprText, isAbortError } from '../db/batch';
+import { containsText, sqlText } from '../db/dialect';
 import {
   escapeSqlLiteral,
   PRODUCT_FRESHNESS_STAMP_SQL,
@@ -498,14 +500,15 @@ export function oldPaths(entity: RenameEntity, oldSlug: string): string[] {
 }
 
 /** A read of the Search Console queue rows that may name the old slug. The match is a
- *  plain `instr` because D1 rejects long LIKE patterns; {@link isOldSlugUrl} then keeps
- *  only whole path segments. */
+ *  plain substring test ({@link containsText}) because D1 rejects long LIKE patterns;
+ *  {@link isOldSlugUrl} then keeps only whole path segments. */
 export function buildQueuedUrlSql(entity: RenameEntity, oldSlug: string): string {
   const needles =
     entity === 'vendor'
       ? [`/vendors/${oldSlug}`]
       : [`/products/${oldSlug}`, `/integrations/${oldSlug}`];
-  return `SELECT "url" FROM "gsc_recrawl_queue" WHERE ${needles.map((n) => `instr("url", ${lit(n)}) > 0`).join(' OR ')};`;
+  const matches = needles.map((n) => sqlText(containsText(sql.raw('"url"'), sql.raw(lit(n)))));
+  return `SELECT "url" FROM "gsc_recrawl_queue" WHERE ${matches.join(' OR ')};`;
 }
 
 /** Whether `url` is a page under the old slug: the detail page or, for a product, a pair

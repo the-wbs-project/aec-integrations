@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { compareText } from '@aeci/shared/text-sort';
 
 import type { Db } from '../db/client';
+import { isTrue, sqlText } from '../db/dialect';
 import { asnRegistry, pageViews } from '../db/schema';
 import {
   ARRIVAL_CF_COVERAGE_MIN,
@@ -161,7 +162,7 @@ export function buildPageViewChunkSql(opts: {
   return assertSelectOnly(
     `SELECT ${PULL_COLUMNS.join(', ')} FROM page_views` +
       ` WHERE created_at >= ${isoLiteral(opts.fromIso)} AND created_at < ${isoLiteral(opts.toIso)}` +
-      (opts.operatorOnly ? ' AND is_operator = 1' : '') +
+      (opts.operatorOnly ? ` AND ${sqlText(isTrue(sql.raw('is_operator')))}` : '') +
       ` AND id > ${intLiteral(opts.afterId)} ORDER BY id LIMIT ${intLiteral(opts.limit)}`,
   );
 }
