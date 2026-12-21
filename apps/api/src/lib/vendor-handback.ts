@@ -141,7 +141,7 @@ import {
 } from './sync-service-pair-contests';
 import { liveInvitesFor } from './vendor-seat-invites';
 import { contestWorkflowStmts } from './workflow-restore';
-import { abortIf, abortIfNoChange } from '../db/batch';
+import { abortIf, abortIfNoChange, isAbortError } from '../db/batch';
 
 /** Who is acting. The admin on the revoke and the ban. `null` on an account
  *  erasure (AECI-1106): the erased profile is deleted in the same batch, and
@@ -580,15 +580,7 @@ export function seatsChangedError(): ApiError {
 
 /** True for the error {@link seatRaceSentinels} raises, in D1 or SQLite. */
 export function isSeatsChangedError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(SEATS_CHANGED_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, SEATS_CHANGED_TOKEN);
 }
 
 /** Does this vendor hold no unbanned `vendor_admin` seat? The contest submit asks

@@ -49,7 +49,7 @@ import { isClaimed } from './integration-claims';
 import { integrationLiveSentinel } from './live-integration';
 import type { ContestPortalNotificationId } from './notifications/registry';
 import { contestWorkflowStmts } from './workflow-restore';
-import { ONE_ROW, abortExpr, abortIfNoChange, abortCase } from '../db/batch';
+import { abortCase, abortExpr, abortIfNoChange, isAbortError, ONE_ROW } from '../db/batch';
 
 type IntegrationRow = typeof integrations.$inferSelect;
 
@@ -1112,14 +1112,5 @@ export function contestValueUnchangedSentinel(
 
 /** True for the error {@link contestStillOpenSentinel} raises, in D1 or SQLite. */
 export function isContestRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (/malformed JSON/i.test(String((current as { message?: unknown }).message ?? current))) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error);
 }

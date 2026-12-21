@@ -42,7 +42,7 @@ import { auditActorType, type AuthzVariables } from './authz';
 import { claimedProductExtra } from './claimed-vendors';
 import { toProductLink } from './drizzle-helpers';
 import { visibleProductOn } from './listing-visibility';
-import { abortIf, runBatch } from '../db/batch';
+import { abortIf, isAbortError, runBatch } from '../db/batch';
 
 // ─── The release switch ────────────────────────────────────────────────────────
 
@@ -273,21 +273,7 @@ export function stackLimitSentinel(db: Db, profileId: string, kind: StackLimitKi
  *  {@link stackGroupDuplicateSentinel} raises, in D1 or SQLite. Both raise "malformed
  *  JSON". A batch that holds both re-reads to know which fired. */
 export function isStackLimitAbort(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (
-      /malformed JSON/i.test(text) ||
-      text.includes(STACK_LIMIT_TOKEN) ||
-      text.includes(STACK_GROUP_DUPLICATE_TOKEN)
-    ) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, [STACK_LIMIT_TOKEN, STACK_GROUP_DUPLICATE_TOKEN]);
 }
 
 // ─── Duplicate group labels (AECI-2501) ───────────────────────────────────────

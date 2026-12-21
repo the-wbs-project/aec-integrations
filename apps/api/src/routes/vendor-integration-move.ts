@@ -106,7 +106,7 @@ import {
   type VendorContext,
   type VendorRecrawl,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { isAbortError, runBatch } from '../db/batch';
 
 /** An error that carries the new status check, so the wizard re-renders step 3. */
 function moveError(
@@ -195,7 +195,7 @@ function isMoveRaceError(error: unknown): boolean {
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text)) return true;
+    if (isAbortError(text)) return true;
     current = (current as { cause?: unknown }).cause;
   }
   return false;

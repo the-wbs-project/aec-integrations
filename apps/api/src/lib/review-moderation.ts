@@ -47,7 +47,7 @@ import {
   REVIEW_UPDATE_ENTITY_TYPE,
   reviewUpdateChangedSentinel,
 } from './review-updates';
-import { abortIfNoChange } from '../db/batch';
+import { abortIfNoChange, isAbortError } from '../db/batch';
 
 /** The statements of one moderation and the entries they insert, for the
  *  post-commit forward (`forwardAuditBatch`). */
@@ -386,14 +386,5 @@ export function reviewStillInStateSentinel(db: Db) {
  * carries the author-ban sentinel (AECI-2232), so the route re-reads the author first.
  */
 export function isReviewRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (/malformed JSON/i.test(String((current as { message?: unknown }).message ?? current))) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error);
 }

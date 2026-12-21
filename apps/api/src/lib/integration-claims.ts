@@ -28,7 +28,7 @@ import type { Db } from '../db/client';
 import { connectorEvidencedPairs, integrations } from '../db/schema';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import type { PortalNotificationId } from './notifications/registry';
-import { abortCase, abortIfNoChange } from '../db/batch';
+import { abortCase, abortIfNoChange, isAbortError } from '../db/batch';
 
 type IntegrationRow = typeof integrations.$inferSelect;
 
@@ -149,29 +149,16 @@ export function promoteEvidencedClaimFenceSentinel(db: Db, pairId: string) {
     .where(eq(connectorEvidencedPairs.id, pairId));
 }
 
-function raisedMalformedJson(error: unknown, token: string): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text)) return true;
-    if (text.includes(token)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 /** True for the error {@link claimRaceSentinel} raises, in D1 or SQLite. Nothing else
  *  in a claim batch calls `json()`, so the match is unambiguous. */
 export function isClaimRaceError(error: unknown): boolean {
-  return raisedMalformedJson(error, 'integration-already-claimed');
+  return isAbortError(error, 'integration-already-claimed');
 }
 
 /** True for the error {@link promoteClaimFenceSentinel} raises. A promote batch
  *  calls `json()` nowhere else, so the match is unambiguous there too. */
 export function isPromoteClaimFenceError(error: unknown): boolean {
-  return raisedMalformedJson(error, 'integration-claimed-during-promote');
+  return isAbortError(error, 'integration-claimed-during-promote');
 }
 
 /** What a claim `notification.sent` row records. `vendorId` is the RECIPIENT, which

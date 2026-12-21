@@ -104,7 +104,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
-import { abortIfNoChange, runBatch } from '../db/batch';
+import { abortIfNoChange, isAbortError, runBatch } from '../db/batch';
 
 /** `audit_log.action` values. `entity_type` is `integration`, like every other
  *  write that is about one integration row. */
@@ -126,15 +126,7 @@ function linkRemovedSentinel(db: Db) {
 }
 
 function isLinkRemovedRace(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(LINK_GONE_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, LINK_GONE_TOKEN);
 }
 
 interface Target {

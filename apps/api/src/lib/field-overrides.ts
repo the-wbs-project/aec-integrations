@@ -52,7 +52,7 @@ import {
 import { ApiError } from '../errors';
 import { EDIT_FIELD_COLUMNS } from './integration-contests';
 import { chunked } from './promote-claims';
-import { ONE_ROW, abortExpr } from '../db/batch';
+import { abortExpr, isAbortError, ONE_ROW } from '../db/batch';
 
 /** The token the sentinel raises. Its presence in the error is how a handler knows. */
 export const FIELD_LOCKED_TOKEN = 'field-locked-by-aeci';
@@ -326,15 +326,7 @@ export async function lockRaceRefusal(
 
 /** True when a batch error is a sentinel's `json()` abort, in D1 or SQLite. */
 export function isSentinelJsonAbort(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(FIELD_LOCKED_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, FIELD_LOCKED_TOKEN);
 }
 
 /** Whether two slug lists hold the same terms, ignoring order and repeats. */

@@ -42,7 +42,7 @@ import type { Env } from '../env';
 import { ApiError } from '../errors';
 import { logToPosthog, submitCount } from '../posthog';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
-import { abortIf, runBatch } from '../db/batch';
+import { abortIf, isAbortError, runBatch } from '../db/batch';
 
 /** The slice of a Hono context this module needs. Narrow on purpose, so every
  *  router's context (whatever its `Variables`) satisfies it. */
@@ -123,9 +123,9 @@ export async function ensureProfileRow(
     ] as unknown as BatchTuple);
     inserted = (results as unknown[])[1] as { id: string }[];
   } catch (error) {
-    // Same test as `isSeatsChangedError`: D1 reports the sentinel as malformed JSON.
+    // The top-level message only, as before AECI-2606.
     const text = String((error as { message?: unknown }).message ?? error);
-    if (/malformed JSON/i.test(text) || text.includes(OPERATOR_ERASED_TOKEN)) {
+    if (isAbortError(text, OPERATOR_ERASED_TOKEN)) {
       throw new ApiError(
         403,
         ApiErrorCode.FORBIDDEN,

@@ -106,7 +106,7 @@ import {
 } from './admin-field-overrides';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
-import { abortIfNoChange, runBatch } from '../db/batch';
+import { abortIfNoChange, isAbortError, runBatch } from '../db/batch';
 
 /** The token the restore and status-reply sentinels raise on a lost race. */
 const FIELD_HIDE_CLEARED_TOKEN = 'field-hide-cleared';
@@ -218,8 +218,7 @@ function errorText(error: unknown): string {
 
 const isActiveHideConflict = (error: unknown) =>
   isUniqueViolation(error, ['field_hides', 'field_hides_active_key']);
-const isClearedSentinel = (error: unknown) =>
-  new RegExp(`malformed JSON|${FIELD_HIDE_CLEARED_TOKEN}`, 'i').test(errorText(error));
+const isClearedSentinel = (error: unknown) => isAbortError(error, FIELD_HIDE_CLEARED_TOKEN);
 
 /**
  * The record a stored hide names. An integration-like hide is looked up in both tables,

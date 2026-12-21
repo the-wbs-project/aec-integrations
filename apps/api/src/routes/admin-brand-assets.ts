@@ -34,7 +34,7 @@ import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-u
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { CLAIM_ENDED_ACTION } from '../lib/vendor-handback';
 import { parseJsonBody } from './vendor-shared';
-import { abortIfNoChange, runBatch } from '../db/batch';
+import { abortIfNoChange, isAbortError, runBatch } from '../db/batch';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -176,7 +176,7 @@ function createHoldHandler(set: boolean, dbFor: DbFactory) {
         auditInsert(db, entry),
       ] as BatchTuple);
     } catch (error) {
-      if (!/malformed JSON|brand-asset-hold-race/i.test(causeText(error))) throw error;
+      if (!isAbortError(error, HOLD_RACE_TOKEN)) throw error;
       throw set
         ? new ApiError(
             409,
@@ -190,16 +190,6 @@ function createHoldHandler(set: boolean, dbFor: DbFactory) {
     validateResponseInDev(c.env, () => AdminBrandAssetHoldResponseSchema.parse(body));
     return json(body);
   };
-}
-
-function causeText(error: unknown): string {
-  const parts: string[] = [];
-  let current: unknown = error;
-  for (let depth = 0; current && depth < 5; depth += 1) {
-    parts.push(String((current as { message?: unknown }).message ?? current));
-    current = (current as { cause?: unknown }).cause;
-  }
-  return parts.join(' ');
 }
 
 export function createSetBrandAssetHoldHandler(dbFor: DbFactory = getDb) {

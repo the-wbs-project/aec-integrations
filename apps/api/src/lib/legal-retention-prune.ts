@@ -258,7 +258,7 @@ import {
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { TERMS_ACCEPTANCE_ENTITY_TYPE, TERMS_ACCEPTED_ACTION } from './reader-legal-acceptance';
 import { cutoffFor, MAX_CHUNKS_PER_TABLE, PRUNE_CHUNK_ROWS } from './retention-prune';
-import { abortExpr, abortIf, runBatch } from '../db/batch';
+import { abortExpr, abortIf, isAbortError, runBatch } from '../db/batch';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -1316,15 +1316,7 @@ function abortUnlessCount(db: Db, table: SentinelTable, where: SQL, expected: nu
 
 /** True when a batch failed because one of this module's sentinels fired. */
 export function isLegalRetentionRaceError(error: unknown): boolean {
-  const parts: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    parts.push(String((current as { message?: unknown }).message ?? current));
-    current = (current as { cause?: unknown }).cause;
-  }
-  return /malformed JSON/i.test(parts.join(' | '));
+  return isAbortError(error);
 }
 
 /** The two acceptance tables whose ids an `*.evidence_removed` audit row lists. */

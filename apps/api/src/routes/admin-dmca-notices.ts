@@ -92,7 +92,7 @@ import {
 } from '../lib/dmca-notices';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
-import { abortExpr, runBatch } from '../db/batch';
+import { abortExpr, isAbortError, runBatch } from '../db/batch';
 
 type DmcaContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -444,15 +444,7 @@ export function createCreateDmcaNoticeHandler(
 
 /** True when a batch failed because the sentinel fired. */
 export function isDmcaRaceError(error: unknown): boolean {
-  const parts: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    parts.push(String((current as { message?: unknown }).message ?? current));
-    current = (current as { cause?: unknown }).cause;
-  }
-  return /malformed JSON/i.test(parts.join(' | '));
+  return isAbortError(error);
 }
 
 /** The next `updated_at`: now, or one millisecond past the old value if now is not later,

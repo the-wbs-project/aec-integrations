@@ -43,6 +43,22 @@ describe('SQLite-only SQL ratchet', () => {
     });
   });
 
+  it('counts D1 abort text in a regex, a string or a template (AECI-2606)', () => {
+    const src = [
+      'const a = /malformed JSON/i.test(text);',
+      "const b = new RegExp('malformed  json|x', 'i');",
+      'const c = `Malformed JSON: ${x}`;',
+      '// malformed JSON in a comment is fine',
+    ].join('\n');
+    expect(scanSource('src/lib/x.ts', src).tokens).toEqual({ 'malformed JSON': 3 });
+  });
+
+  it('counts other tokens inside a regex literal too', () => {
+    expect(scanSource('src/lib/x.ts', 'const r = /from json_each/;').tokens).toEqual({
+      json_each: 1,
+    });
+  });
+
   it('fails a new use in a file with no allowlist entry', () => {
     expect(compareToAllowlist('src/lib/new.ts', { strftime: 1 }, undefined)).toHaveLength(1);
   });
@@ -110,6 +126,7 @@ describe('SQLite-only SQL ratchet', () => {
         'hex(',
         'instr(',
         'random()',
+        'malformed JSON',
       ].sort(),
     );
   });

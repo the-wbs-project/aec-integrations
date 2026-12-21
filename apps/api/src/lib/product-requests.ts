@@ -25,7 +25,7 @@ import {
 } from './email';
 import type { PortalNotificationId } from './notifications/registry';
 import type { FetchSeatEmails } from './vendor-seat-recipients';
-import { abortIfNoChange } from '../db/batch';
+import { abortIfNoChange, isAbortError } from '../db/batch';
 
 /** The registry id a decision's feed row records. */
 export type ProductRequestPortalNotificationId = Extract<
@@ -137,16 +137,7 @@ export function productRequestStillOpenSentinel(db: Db) {
 
 /** True for the error {@link productRequestStillOpenSentinel} raises, in D1 or SQLite. */
 export function isProductRequestRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (/malformed JSON/i.test(String((current as { message?: unknown }).message ?? current))) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error);
 }
 
 /**

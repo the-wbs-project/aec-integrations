@@ -45,7 +45,7 @@ import { auditInsert, workflowTransitionInsert, type BatchStmt } from './audit';
 import type { GrantableAccount } from './authz';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
 import { ownerSeatExistsSql } from './owner-seat';
-import { ONE_ROW, abortExpr } from '../db/batch';
+import { abortExpr, isAbortError, ONE_ROW } from '../db/batch';
 
 /** The role a granted seat drops back to on revoke — the `profiles` default. */
 const REVIEWER_ROLE = 'reviewer';
@@ -475,15 +475,7 @@ export function claimUndecidedSentinel(
  *  `json()` sentinel raises the same "malformed JSON", so a batch that carries
  *  another one must re-read the claim to know which fired. */
 export function isClaimDecidedAbort(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(CLAIM_DECIDED_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, CLAIM_DECIDED_TOKEN);
 }
 
 /**

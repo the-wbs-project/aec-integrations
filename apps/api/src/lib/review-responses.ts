@@ -34,7 +34,7 @@ import { isUniqueViolation } from '../db/errors';
 import { productVendors, reviewResponses, reviews, vendors } from '../db/schema';
 import { ownedProductIds } from '../routes/vendor-shared';
 import { chunked } from './promote-claims';
-import { abortIfNoChange } from '../db/batch';
+import { abortIfNoChange, isAbortError } from '../db/batch';
 
 /** `audit_log.entity_type` on every reply transition (§11c.7). */
 export const REVIEW_RESPONSE_ENTITY_TYPE = 'review_response';
@@ -123,7 +123,7 @@ export function reviewResponseChangedSentinel(db: Db) {
  *  reports only "malformed JSON". An approve batch also carries the author-ban
  *  sentinel (AECI-2232), so the route re-reads the author before trusting this. */
 export function isReviewResponseRaceError(error: unknown): boolean {
-  return causeChainMatches(error, /malformed JSON/i);
+  return isAbortError(error);
 }
 
 /** Did a first-submit INSERT lose to another seat of the same vendor on the

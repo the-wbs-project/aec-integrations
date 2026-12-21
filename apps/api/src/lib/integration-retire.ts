@@ -25,7 +25,7 @@ import {
   toContestAnchor,
   type ContestAnchor,
 } from './integration-contests';
-import { ONE_ROW, abortExpr, abortIfNoChange } from '../db/batch';
+import { abortExpr, abortIfNoChange, isAbortError, ONE_ROW } from '../db/batch';
 
 /** `audit_log.entity_type` for every write to a `connector_evidenced_pairs` row
  *  (AECI-1091), as promote records a pair write (`routes/promote.ts`). */
@@ -83,15 +83,7 @@ export function noOpenContestsSentinel(db: Db, anchor: ContestAnchor | string) {
  *  batch. The handler re-reads and re-derives the refusal, so it need not tell them
  *  apart. */
 export function isRetireRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes('integration-retire-race')) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, 'integration-retire-race');
 }
 
 /** The open contests on one row, oldest first. What a retire closes. Either anchor

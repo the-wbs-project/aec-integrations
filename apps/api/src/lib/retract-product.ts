@@ -165,7 +165,7 @@
 
 import { TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
 
-import { abortExprText } from '../db/batch';
+import { abortExprText, isAbortError } from '../db/batch';
 import { pairCacheTag } from '../routes/promote-pair';
 import type { PortalNotificationId } from './notifications/registry';
 
@@ -998,7 +998,7 @@ export const RETRACT_VENDOR_HELD_TOKEN = 'retract-product-vendor-held-row-in-sco
  * `output` is whatever the failed execute printed, stderr and stdout together.
  */
 export function isVendorHeldAbort(output: string): boolean {
-  return /malformed JSON/i.test(output) || output.includes(RETRACT_VENDOR_HELD_TOKEN);
+  return isAbortError(output, RETRACT_VENDOR_HELD_TOKEN);
 }
 
 /** What the CLI prints when {@link isVendorHeldAbort} is true, instead of the generic

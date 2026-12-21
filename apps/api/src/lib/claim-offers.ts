@@ -30,7 +30,7 @@ import type { Db } from '../db/client';
 import { claimOffers, emailOptOuts, vendors } from '../db/schema';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { confirmationTokenHash, newConfirmationToken } from './request-confirmations';
-import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
+import { abortExpr, isAbortError, ONE_ROW, runBatch } from '../db/batch';
 
 export const CLAIM_OFFER_ENTITY_TYPE = 'claim_offer';
 export const CLAIM_OFFER_CREATED_ACTION = 'claim_offer.created';
@@ -186,15 +186,7 @@ export async function stampClaimOffer(
 /** True for the error the offer sentinels raise, in D1 or SQLite. Any `json()`
  *  sentinel raises "malformed JSON", so a batch with another one re-reads to know. */
 export function isClaimOfferGuardAbort(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(CLAIM_OFFER_SENTINEL_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, CLAIM_OFFER_SENTINEL_TOKEN);
 }
 
 // ─── Create and cancel ──────────────────────────────────────────────────────

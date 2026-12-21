@@ -160,7 +160,7 @@ import {
 } from '../db/schema';
 import { shiftDay } from './admin-analytics';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
-import { abortIf, runBatch } from '../db/batch';
+import { abortIf, isAbortError, runBatch } from '../db/batch';
 
 // ---------------------------------------------------------------------------
 // Configuration (§7.4: "the window lives in a config constant, not a literal")
@@ -840,15 +840,7 @@ function abortWhen(db: Db, condition: SQL): BatchStmt {
 
 /** True when a batch failed because one of this module's sentinels fired. */
 export function isRetentionRaceError(error: unknown): boolean {
-  const parts: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    parts.push(String((current as { message?: unknown }).message ?? current));
-    current = (current as { cause?: unknown }).cause;
-  }
-  return /malformed JSON/i.test(parts.join(' | '));
+  return isAbortError(error);
 }
 
 // ---------------------------------------------------------------------------

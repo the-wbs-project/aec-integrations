@@ -121,7 +121,7 @@ import {
   type TaxonomySlugs,
 } from './vendor';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
-import { abortIfNoChange, runBatch } from '../db/batch';
+import { abortIfNoChange, isAbortError, runBatch } from '../db/batch';
 
 /** `metadata.source` on the audit rows and the forward, as every admin moderation write. */
 export const FIELD_OVERRIDE_AUDIT_SOURCE = 'admin-moderation';
@@ -878,13 +878,7 @@ export function createLiftFieldOverrideHandler(
         ...audits.map((entry) => auditInsert(db, entry)),
       ] as BatchTuple);
     } catch (error) {
-      if (
-        /malformed JSON|field-override-lifted/i.test(
-          String(error) + String((error as { cause?: unknown })?.cause ?? ''),
-        )
-      ) {
-        throw liftedError();
-      }
+      if (isAbortError(error, 'field-override-lifted')) throw liftedError();
       throw error;
     }
 

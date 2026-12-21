@@ -36,7 +36,7 @@ import { reviewUpdates, reviews } from '../db/schema';
 import { toPublicReview, type RawPublicReviewRow } from './drizzle-helpers';
 import { chunked } from './promote-claims';
 import { loadPublishedVendorResponses } from './review-responses';
-import { abortIfNoChange } from '../db/batch';
+import { abortIfNoChange, isAbortError } from '../db/batch';
 
 /** `audit_log.entity_type` on every update transition. */
 export const REVIEW_UPDATE_ENTITY_TYPE = 'review_update';
@@ -77,7 +77,7 @@ export function reviewUpdateChangedSentinel(db: Db) {
  *  reports only "malformed JSON". An approve batch also carries the author-ban
  *  sentinel (AECI-2232), so the route re-reads the author before trusting this. */
 export function isReviewUpdateRaceError(error: unknown): boolean {
-  return causeChainMatches(error, /malformed JSON/i);
+  return isAbortError(error);
 }
 
 /** Did a submit INSERT lose to another submit of the same review on the partial

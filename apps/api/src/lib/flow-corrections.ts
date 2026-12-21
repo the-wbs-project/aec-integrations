@@ -39,7 +39,7 @@ import type { BatchStmt } from './audit';
 import { isConnectorPoweredEdge } from './connector-powered';
 import { integrationRetiredError, integrationVetoedError } from './live-integration';
 import type { OwnerFlowTarget } from './owner-flows';
-import { abortIf, abortIfNoChange } from '../db/batch';
+import { abortIf, abortIfNoChange, isAbortError } from '../db/batch';
 
 /** The claim a correction addresses, with its row. */
 export interface AdminFlowClaim {
@@ -323,7 +323,7 @@ export function isLiveCorrectionConflict(error: unknown): boolean {
 
 /** True for any `json()` sentinel abort. */
 export function isSentinelAbort(error: unknown): boolean {
-  return errorTextMatches(error, /malformed JSON|flow-correction-|flow-corrected-by-aeci/i);
+  return isAbortError(error, ['flow-correction-', 'flow-corrected-by-aeci']);
 }
 
 function errorTextMatches(error: unknown, pattern: RegExp): boolean {

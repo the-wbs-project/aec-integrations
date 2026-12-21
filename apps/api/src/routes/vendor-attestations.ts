@@ -208,7 +208,7 @@ import {
   vendorAuditEntry,
   stampCauseProductPlan,
 } from './vendor-shared';
-import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
+import { abortExpr, isAbortError, ONE_ROW, runBatch } from '../db/batch';
 
 /** Live attestations only. `retracted_at` is supersession — the ONLY column that
  *  may gate a read. `deprecated_at` is a version stamp and must never filter
@@ -2017,15 +2017,7 @@ function claimDeleteSentinel(db: Db, claimId: string, vendorId: string) {
  * the row changed under the delete, so they share one answer.
  */
 function isClaimDeleteRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error);
 }
 
 function claimNotDeletableError(): ApiError {

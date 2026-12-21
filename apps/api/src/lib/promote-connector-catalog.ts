@@ -100,7 +100,7 @@ import {
 import { loadDataObjectResolver, type DataObjectResolver } from './data-object-vocabulary';
 import { liveAttestationsWhere } from './drizzle-helpers';
 import { chunked } from './promote-claims';
-import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
+import { abortExpr, isAbortError, ONE_ROW, runBatch } from '../db/batch';
 
 /**
  * The one `attestations.source` promote may write, on either arm. Vendor slots belong to
@@ -228,15 +228,7 @@ export function catalogNotVendorManagedSentinel(db: Db, catalogId: string) {
  * arm's two sentinels. Walks the `cause` chain because D1 wraps the SQLite error.
  */
 export function isSentinelAbort(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (/malformed JSON/i.test(String((current as { message?: unknown }).message ?? current)))
-      return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error);
 }
 
 /** The post-failure re-read for {@link catalogNotVendorManagedSentinel}. */

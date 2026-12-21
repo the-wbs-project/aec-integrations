@@ -49,7 +49,7 @@ import { auditInsert, type BatchStmt } from './audit';
 import type { VendorAuditStamp } from './audit-vendor';
 import { integrationCountRecomputeStmts } from './recompute-counts';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
-import { abortIf, abortIfNoChange } from '../db/batch';
+import { abortIf, abortIfNoChange, isAbortError } from '../db/batch';
 
 /** Ids per `IN (…)` read. D1 caps bound parameters per query at 100. */
 const ID_CHUNK = 80;
@@ -118,15 +118,7 @@ function raceSentinel(db: Db) {
 
 /** True for the error {@link raceSentinel} raises, in D1 or SQLite. */
 export function isListingHideRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(LISTING_HIDE_RACE_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, LISTING_HIDE_RACE_TOKEN);
 }
 
 // ─── Reads ───────────────────────────────────────────────────────────────────

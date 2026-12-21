@@ -33,7 +33,7 @@ import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { vendorAuditStamp } from './audit-vendor';
 import { loadProductsClaimedByAnother } from './claimed-vendors';
 import { vendorUploadedLogoPaths } from './vendor-provenance';
-import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
+import { abortIf, abortIfNoChange, isAbortError, runBatch } from '../db/batch';
 
 export const BRAND_ASSET_REMOVAL_RUN_METRIC = 'aeci.brand_assets.removal.run';
 export const BRAND_ASSET_REMOVAL_SOURCE = 'brand-asset-removal';
@@ -286,15 +286,7 @@ function raceGuard(db: Db, vendorId: string, claimEndedAt: string): BatchStmt {
 }
 
 function isRaceAbort(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(RACED_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, RACED_TOKEN);
 }
 
 export interface BrandAssetRemovalCounts {

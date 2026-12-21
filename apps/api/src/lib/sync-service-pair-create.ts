@@ -36,7 +36,7 @@ import {
   type SyncServicePairCandidate,
 } from './integration-twins';
 import { visibleProductWhere } from './listing-visibility';
-import { abortIf } from '../db/batch';
+import { abortIf, isAbortError } from '../db/batch';
 
 /** The token the connector and endpoint sentinels raise. */
 export const SYNC_SERVICE_PAIR_CHANGED_TOKEN = 'sync-service-pair-changed';
@@ -181,13 +181,5 @@ export function syncServicePairCreateSentinels(
 
 /** True for the error one of the sentinels raises, in D1 or SQLite. */
 export function isSyncServicePairRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error);
 }

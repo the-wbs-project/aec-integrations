@@ -51,7 +51,7 @@ import { ApiError, notFoundError } from '../errors';
 import { isPublishable } from './admin-connectors';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import type { VendorPlanSnapshot } from '@aeci/shared/entitlements';
-import { abortExpr, ONE_ROW, runBatch } from '../db/batch';
+import { abortExpr, isAbortError, ONE_ROW, runBatch } from '../db/batch';
 
 // ─── The row as the edit sees it ─────────────────────────────────────────────
 
@@ -189,7 +189,7 @@ function catalogStillVendorManagedSentinel(db: Db, catalogId: string) {
 }
 
 function isSentinelAbort(error: unknown): boolean {
-  return /malformed JSON/i.test(causeChain(error));
+  return isAbortError(error);
 }
 
 function causeChain(error: unknown): string {

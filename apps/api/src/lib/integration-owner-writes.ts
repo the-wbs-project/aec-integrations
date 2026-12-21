@@ -44,7 +44,7 @@ import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import type { PortalNotificationId } from './notifications/registry';
 import { isClaimed } from './integration-claims';
 import { assertIntegrationLive, notRetiredIntegrationWhere } from './live-integration';
-import { abortIfNoChange } from '../db/batch';
+import { abortIfNoChange, isAbortError } from '../db/batch';
 
 type IntegrationRow = typeof integrations.$inferSelect;
 export type EvidencedPairRow = typeof connectorEvidencedPairs.$inferSelect;
@@ -229,15 +229,7 @@ export function ownerWriteSentinel(db: Db) {
 /** True for the error {@link ownerWriteSentinel} raises, in D1 or SQLite. Nothing
  *  else in an owner-write batch calls `json()`, so the match is unambiguous. */
 export function isOwnerWriteRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes('integration-owner-write-lost')) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, 'integration-owner-write-lost');
 }
 
 // ─── The edit notification (AECI-1006) ───────────────────────────────────────

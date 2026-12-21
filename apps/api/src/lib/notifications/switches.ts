@@ -33,7 +33,7 @@ import type { Db } from '../../db/client';
 import { notificationSettings } from '../../db/schema';
 import { auditInsert, type BatchStmt } from '../audit';
 import { NOTIFICATIONS, type NotificationEntry } from './registry';
-import { abortExpr } from '../../db/batch';
+import { abortExpr, isAbortError } from '../../db/batch';
 
 /** The reserved key for the `EMAIL_BCC` blind copy and the separate operator `COPY:`. No
  *  registry id may equal it (`registry.spec.ts`). */
@@ -198,13 +198,5 @@ export function switchWriteStatements(
 
 /** True when a batch failed because the sentinel fired. */
 export function isSwitchRaceError(error: unknown): boolean {
-  const parts: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    parts.push(String((current as { message?: unknown }).message ?? current));
-    current = (current as { cause?: unknown }).cause;
-  }
-  return /malformed JSON/i.test(parts.join(' | '));
+  return isAbortError(error);
 }

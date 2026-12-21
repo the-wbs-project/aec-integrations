@@ -6,9 +6,10 @@
  * shipped API code must be ported or moved behind `apps/api/src/db/dialect.ts` before the
  * flip. This gate stops the count from growing while that work runs.
  *
- * What it reads: the text of every string literal and template literal in
- * `apps/api/src/**\/*.ts`, parsed with the TypeScript compiler, so code and comments never
- * match. Specs (`*.spec.ts`) and the test harness (`src/test/**`) are skipped. They run on
+ * What it reads: the text of every string literal, template literal and regular-expression
+ * literal in `apps/api/src/**\/*.ts`, parsed with the TypeScript compiler, so code and
+ * comments never match. Regular expressions count since AECI-2606, because the abort
+ * detectors matched D1's error text with `/malformed JSON/i`. Specs (`*.spec.ts`) and the test harness (`src/test/**`) are skipped. They run on
  * the SQLite harness until the flip rewrites them (AECI-2623 to AECI-2628).
  *
  * What it bans: the tokens in `SQLITE_ONLY_TOKENS`, matched case-insensitively.
@@ -80,6 +81,9 @@ export const SQLITE_ONLY_TOKENS = [
   { id: 'hex(', pattern: /\bhex\s*\(/i },
   { id: 'instr(', pattern: /\binstr\s*\(/i },
   { id: 'random()', pattern: /\brandom\s*\(\s*\)/i },
+  // Not SQL: the text D1 gives a guard's abort. Only `isAbortError` in db/batch.ts may
+  // read it, so every abort detector goes through the one helper (AECI-2606).
+  { id: 'malformed JSON', pattern: /\bmalformed\s+JSON\b/i },
 ];
 
 /** True when the gate reads this file. `rel` is relative to `apps/api`. */
@@ -125,7 +129,8 @@ export function scanSource(rel, contents) {
       ts.isNoSubstitutionTemplateLiteral(node) ||
       ts.isTemplateHead(node) ||
       ts.isTemplateMiddle(node) ||
-      ts.isTemplateTail(node)
+      ts.isTemplateTail(node) ||
+      ts.isRegularExpressionLiteral(node)
     ) {
       const text = node.text;
       for (const token of SQLITE_ONLY_TOKENS) {

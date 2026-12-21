@@ -39,7 +39,7 @@ import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import { pairPathFor } from './integration-contests';
 import type { PortalNotificationId } from './notifications/registry';
 import { moveRequestWorkflowStmts } from './workflow-restore';
-import { ONE_ROW, abortExpr, abortIf, abortIfNoChange } from '../db/batch';
+import { abortExpr, abortIf, abortIfNoChange, isAbortError, ONE_ROW } from '../db/batch';
 
 export type MoveRequestRow = typeof integrationMoveRequests.$inferSelect;
 
@@ -211,7 +211,7 @@ export function isMoveRequestRaceError(error: unknown): 'race' | 'duplicate' | n
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(MOVE_REQUEST_RACE_TOKEN)) return 'race';
+    if (isAbortError(text, MOVE_REQUEST_RACE_TOKEN)) return 'race';
     current = (current as { cause?: unknown }).cause;
   }
   return null;

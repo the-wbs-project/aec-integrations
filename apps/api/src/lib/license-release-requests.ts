@@ -17,7 +17,7 @@ import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../db/client';
 import { isUniqueViolation } from '../db/errors';
 import { licenseReleaseRequests, licenses, products, vendors } from '../db/schema';
-import { abortIfNoChange } from '../db/batch';
+import { abortIfNoChange, isAbortError } from '../db/batch';
 
 /** `audit_log.action` for each step. The approve row is written by the license builder. */
 export const LICENSE_RELEASE_ACTION = {
@@ -61,7 +61,7 @@ export function changedOneRowSentinel(db: Db) {
 
 /** True for the error {@link changedOneRowSentinel} raises, in D1 or SQLite. */
 export function isReleaseRaceError(error: unknown): boolean {
-  return causeChainMatches(error, /malformed JSON/i);
+  return isAbortError(error);
 }
 
 function causeChainMatches(error: unknown, pattern: RegExp): boolean {

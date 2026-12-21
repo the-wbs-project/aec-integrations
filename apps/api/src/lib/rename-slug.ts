@@ -31,7 +31,7 @@
  */
 import { slugify, SlugReservedError } from '@aeci/shared/slug';
 
-import { abortExprText } from '../db/batch';
+import { abortExprText, isAbortError } from '../db/batch';
 import {
   escapeSqlLiteral,
   PRODUCT_FRESHNESS_STAMP_SQL,
@@ -399,7 +399,7 @@ export function buildRenameStatements(i: RenamePlanInput): string[] {
 /** Did an `--apply` execute fail because the batch's sentinel fired? SQLite reports
  *  only "malformed JSON", and the sentinel is the batch's only `json()` call on text. */
 export function isPreconditionAbort(output: string): boolean {
-  return /malformed JSON/i.test(output) || output.includes(RENAME_PRECONDITION_TOKEN);
+  return isAbortError(output, RENAME_PRECONDITION_TOKEN);
 }
 
 export const PRECONDITION_ABORT_MESSAGE =

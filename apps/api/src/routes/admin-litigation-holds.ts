@@ -63,7 +63,7 @@ import { auditInsert, type BatchTuple } from '../lib/audit';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
-import { abortExpr, runBatch } from '../db/batch';
+import { abortExpr, isAbortError, runBatch } from '../db/batch';
 
 type HoldContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type HoldRow = typeof litigationHolds.$inferSelect;
@@ -258,7 +258,7 @@ export function createPlaceLitigationHoldHandler(
 
 /** True when the release batch failed because its sentinel fired. */
 function isReleaseRace(error: unknown): boolean {
-  return /malformed JSON/i.test(causeChain(error));
+  return isAbortError(error);
 }
 
 /** `POST /api/admin/litigation-holds/:id/release`. */

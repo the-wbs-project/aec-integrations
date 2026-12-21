@@ -81,7 +81,7 @@ import type { PortalNotificationId } from './notifications/registry';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
 import { integrationCountRecomputeStmt } from './recompute-counts';
 import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
-import { ONE_ROW, abortExpr, abortIfNoChange } from '../db/batch';
+import { abortExpr, abortIfNoChange, isAbortError, ONE_ROW } from '../db/batch';
 
 /** `audit_log.entity_type` of a veto row. */
 export const VETO_ENTITY_TYPE = 'sync_service_pair_veto';
@@ -599,7 +599,7 @@ export function isVetoRaceError(error: unknown): 'changed' | 'duplicate' | null 
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(VETO_CHANGED_TOKEN)) return 'changed';
+    if (isAbortError(text, VETO_CHANGED_TOKEN)) return 'changed';
     current = (current as { cause?: unknown }).cause;
   }
   return null;

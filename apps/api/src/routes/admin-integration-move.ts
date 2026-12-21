@@ -129,7 +129,7 @@ import {
   type VendorContext,
   type VendorRecrawl,
 } from './vendor-shared';
-import { runBatch } from '../db/batch';
+import { isAbortError, runBatch } from '../db/batch';
 
 /** `metadata.source` on every row the AECi move writes (§4.9.9). The feed reads it to
  *  title the generic notice "AEC Integrations moved". */
@@ -216,7 +216,7 @@ function isRaceError(error: unknown): boolean {
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text)) return true;
+    if (isAbortError(text)) return true;
     current = (current as { cause?: unknown }).cause;
   }
   return false;

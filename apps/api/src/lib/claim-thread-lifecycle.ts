@@ -44,6 +44,7 @@ import {
   abortExpr,
   abortIfChangeCountIsNot,
   abortIfNoChange,
+  isAbortError,
   ONE_ROW,
   runBatch,
 } from '../db/batch';
@@ -902,13 +903,5 @@ export async function runThreadRetentionSweep(
 }
 
 function isMalformedJson(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(RETENTION_RACE_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, RETENTION_RACE_TOKEN);
 }

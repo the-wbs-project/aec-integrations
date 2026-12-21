@@ -67,7 +67,7 @@ import {
   type PairKeyRow,
 } from './sync-service-pair-rights';
 import { pairContestWorkflowStmts } from './workflow-restore';
-import { abortIf, abortIfNoChange } from '../db/batch';
+import { abortIf, abortIfNoChange, isAbortError } from '../db/batch';
 
 export const PAIR_CONTEST_ENTITY_TYPE = 'sync_service_pair_contest';
 
@@ -169,15 +169,7 @@ export function pairContestDuplicateSentinel(
 }
 
 export function isPairContestRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(PAIR_CONTEST_CHANGED_TOKEN)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, PAIR_CONTEST_CHANGED_TOKEN);
 }
 
 /** The open report the vendor already has on this target, if any. */

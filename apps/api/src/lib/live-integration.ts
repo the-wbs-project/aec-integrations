@@ -46,7 +46,7 @@ import type { Db } from '../db/client';
 import { connectorEvidencedPairs, integrations, products } from '../db/schema';
 import { ApiError } from '../errors';
 import { noHiddenEndpointOn } from './listing-visibility';
-import { abortCase } from '../db/batch';
+import { abortCase, isAbortError } from '../db/batch';
 
 /**
  * **Liveness includes endpoint visibility (AECI-1238, ADR 0052).** A row touching a
@@ -306,13 +306,5 @@ export function integrationLiveSentinel(db: Db, integrationId: string) {
 /** True for the error {@link integrationLiveSentinel} raises, in D1 or SQLite. Use it
  *  only in a batch whose other statements call `json()` nowhere else. */
 export function isIntegrationRetiredRaceError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes('integration-retired')) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return isAbortError(error, 'integration-retired');
 }

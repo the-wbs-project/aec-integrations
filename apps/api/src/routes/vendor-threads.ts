@@ -125,7 +125,7 @@ import {
   type VendorContext,
   vendorAuditEntry,
 } from './vendor-shared';
-import { abortIf, abortIfNoChange, runBatch } from '../db/batch';
+import { abortIf, abortIfNoChange, isAbortError, runBatch } from '../db/batch';
 
 type ThreadRow = typeof claimThreads.$inferSelect;
 
@@ -426,7 +426,7 @@ function integrationRowLiveSentinel(db: Db, integrationId: string) {
 /** A sentinel fired: one of the three above. They are the only `json()` calls in a
  *  thread batch. {@link throwIfRowGoneAfterRace} tells the row guard apart. */
 function isThreadRaceError(error: unknown): boolean {
-  return causeChainMatches(error, /malformed JSON/i);
+  return isAbortError(error);
 }
 
 /** After a sentinel fired, ask the row whether a retire or a move landed. Every
