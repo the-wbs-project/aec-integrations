@@ -3460,7 +3460,7 @@ was checked on 2026-11-24 (follow-up). "Reads" means it joins the owner's answer
 | Algolia records, JSON-LD, sitemap, IndexNow, home stats | Safely ignore it. None of them carries a claim or a data object. JSON-LD and the pair page's meta read the pair response, which already applies the answers. |
 | Admin counts, metrics snapshot, admin catalog usage, vendor snapshot | Safely ignore it. Operator-only totals of every claim row, not a public statement. |
 | Private row threads, retention prune, handback, promote | Safely ignore it. Threads are between the two companies. Promote writes nothing to a claimed row. A promote delete of a claim on an unclaimed row cascades its answers, which no longer count there. |
-| Retraction lanes | `retract-product` deletes the answers explicitly before the claims. `retract-vendor` nulls `vendor_id`. Both CLIs probe for the table (`CLAIM_OWNER_ANSWERS_TABLE_SQL`), the convention for every table a later migration added. |
+| Retraction lanes | `retract-product` deletes the answers explicitly before the claims. `retract-vendor` nulls `vendor_id`. Both CLIs name it behind a table flag (`claimOwnerAnswersTable`), the convention for every table a later migration added. Since AECI-2612 the flag comes from the Drizzle schema, and a preflight read proves the tier has the table. |
 
 **AECi corrects one flow (AECI-2139 — 2026-11-26).** Ruled by Chris on 2026-11-26: a public
 caption, an admin lift, and the Listing Accuracy Policy 1.0 draft edited in place. Before this,
@@ -3670,7 +3670,7 @@ As built (AECI-1536):
   reason. The connector-catalog path cannot fire today, because a reach claim sits on a
   connector-powered edge, which gets no thread (§15.2).
 - **`retract-product.ts`** does the same in raw SQL before its claims DELETE (outcome
-  `detach`), set-based, so it needs no race guard. Probed by `CLAIM_THREADS_TABLE_SQL`. Its
+  `detach`), set-based, so it needs no race guard. Behind the `claimThreadsTable` flag. Its
   `thread.closed` rows carry `metadata.claimId` and `metadata.closedReason`, the keys every
   other close writes (AECI-1544).
 - **A thread write that loses to a claim delete** re-reads the thread by its own id, because

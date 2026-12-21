@@ -16,13 +16,17 @@ import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 
 import * as schema from './schema';
 
+/**
+ * Every schema table, by its SQL name (AECI-2612). The one walk over `./schema`:
+ * {@link SCHEMA_TABLE_NAMES} and `./schema-introspection` both read this map.
+ */
+export const SCHEMA_TABLES: ReadonlyMap<string, SQLiteTable> = new Map(
+  (Object.values(schema) as unknown[])
+    .filter((value): value is SQLiteTable => is(value, SQLiteTable))
+    .map((table) => [getTableConfig(table).name, table] as const),
+);
+
 /** Every schema table's SQL name, in BINARY order (table names are identifiers). */
 export const SCHEMA_TABLE_NAMES: readonly string[] = Object.freeze(
-  [
-    ...new Set(
-      (Object.values(schema) as unknown[])
-        .filter((value): value is SQLiteTable => is(value, SQLiteTable))
-        .map((table) => getTableConfig(table).name),
-    ),
-  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  [...SCHEMA_TABLES.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
 );

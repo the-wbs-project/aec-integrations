@@ -73,7 +73,7 @@
  *
  * `product_proposals` (AECI-1416, migration 0084) refuses too. A proposal exists only on a
  * vendor that owns its record, and its `vendor_id` is NO ACTION. Probed like billing
- * accounts (`productProposalsTable`, {@link PRODUCT_PROPOSALS_TABLE_SQL}).
+ * accounts (`productProposalsTable`, from {@link retractVendorSchemaOptions}).
  *
  * The three private-thread FKs (AECI-1534, migration 0100, `STAGE_2_ATTESTATIONS_SPEC.md`
  * §15.5) refuse. A thread is the record of BOTH companies, so a delete of one must not
@@ -83,12 +83,12 @@
  * names the vendor on either side or carries a message it wrote), so the dry run names
  * the refusal instead of the apply failing on the FK. A vendor with a thread almost
  * always trips the `profiles` refusal first, because only a seat can post. Probed like
- * billing accounts (`claimThreadsTable`, {@link CLAIM_THREADS_TABLE_SQL}).
+ * billing accounts (`claimThreadsTable`, from {@link retractVendorSchemaOptions}).
  *
  * `billing_accounts` (AECI-1350, migration 0073) refuses. It is a commercial record with
  * licenses under it, and its `vendor_id` is NO ACTION, so the vendor DELETE would fail
  * on it anyway. The footprint names the table only where it exists
- * (`billingAccountsTable`, probed by {@link BILLING_ACCOUNTS_TABLE_SQL}): migration 0073
+ * (`billingAccountsTable`, from {@link retractVendorSchemaOptions}): migration 0073
  * reaches each tier at its next deploy, and a tier without it has no account to count.
  *
  * D1 ENFORCES FOREIGN KEYS. `PRAGMA foreign_keys = on|off` is not available on D1 (only
@@ -104,6 +104,11 @@
  * shape `scripts/ops/2026-09-retraction-consumer/consume.mjs` writes. A vendor delete is
  * catalog domain state and the row is the only surviving account of it.
  *
+ * HOW THE SQL IS BUILT (AECI-2612). As in `retract-product.ts`: Drizzle `sql` templates
+ * with every value bound, rendered to text by `renderSqlText` (`db/dialect.ts`). The
+ * table and column flags come from the Drizzle schema ({@link retractVendorSchemaOptions}),
+ * and the CLI proves the tier carries them before it reads the footprint.
+ *
  * WHAT THIS LANE DOES NOT DO:
  *   - It does not touch the review app. Clearing `supabase_vendor_id` upstream and
  *     deleting the upstream record is a separate, manual step (§5.1).
@@ -114,34 +119,50 @@
  *     `POST /admin/purge` command for the operator to run on each cached tier.
  */
 
-import {
-  AUDIT_LOG_DDL_SQL,
-  CLAIM_OWNER_ANSWERS_TABLE_SQL,
-  CLAIM_THREADS_TABLE_SQL,
-  ddlHasAuditVendorColumns,
-  escapeSqlLiteral,
-  REVIEW_RESPONSES_TABLE_SQL,
-} from './retract-product';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
-import { tableExistsQuery } from '../db/dialect';
+import { sql, type SQL } from 'drizzle-orm';
 
-/** AECI-1623: does `vendor_suspensions` exist on the target tier (migration 0102)? */
-export const VENDOR_SUSPENSIONS_TABLE_SQL = tableExistsQuery('vendor_suspensions');
+import { renderSqlText } from '../db/dialect';
+import { escapeSqlLiteral, schemaMeets, type SchemaRequirement } from './retract-product';
 
-/** AECI-1350: does `billing_accounts` exist on the target tier (migration 0073)? */
-export const BILLING_ACCOUNTS_TABLE_SQL = tableExistsQuery('billing_accounts');
+export { escapeSqlLiteral };
 
-/** AECI-1416: does `product_proposals` exist on the target tier (migration 0084)? */
-export const PRODUCT_PROPOSALS_TABLE_SQL = tableExistsQuery('product_proposals');
+/**
+ * Every optional table or column the vendor plan names, keyed by the plan option it
+ * sets (AECI-2612). The CLI reads each answer off the Drizzle schema
+ * ({@link retractVendorSchemaOptions}) and proves the tier carries them with
+ * `buildSchemaPreflightStatements(RETRACT_VENDOR_SCHEMA)` before any read. Until
+ * AECI-2612 it probed `sqlite_master` on the tier instead.
+ */
+export const RETRACT_VENDOR_SCHEMA = {
+  /** AECI-1226: migration 0058's vendor replies. */
+  reviewResponsesTable: { table: 'review_responses' },
+  /** AECI-1350: migration 0073's billing accounts. */
+  billingAccountsTable: { table: 'billing_accounts' },
+  /** AECI-1416: migration 0084's product proposals. */
+  productProposalsTable: { table: 'product_proposals' },
+  /** AECI-1536: migration 0100's private row threads. */
+  claimThreadsTable: { table: 'claim_threads' },
+  /** AECI-1623: migration 0102's suspension records. */
+  vendorSuspensionsTable: { table: 'vendor_suspensions' },
+  /** AECI-2039: migration 0131's owner answers. */
+  claimOwnerAnswersTable: { table: 'claim_owner_answers' },
+  /** AECI-1192: migration 0063's columns on `audit_log`. */
+  auditVendorColumns: {
+    table: 'audit_log',
+    columns: ['vendor_id', 'vendor_tier', 'vendor_entitlement_status'],
+  },
+} as const satisfies Record<string, SchemaRequirement>;
 
-export {
-  AUDIT_LOG_DDL_SQL,
-  CLAIM_OWNER_ANSWERS_TABLE_SQL,
-  CLAIM_THREADS_TABLE_SQL,
-  ddlHasAuditVendorColumns,
-  escapeSqlLiteral,
-  REVIEW_RESPONSES_TABLE_SQL,
-};
+/** Every vendor plan option the schema sets, one boolean per {@link RETRACT_VENDOR_SCHEMA} key. */
+export type RetractVendorSchemaOptions = Record<keyof typeof RETRACT_VENDOR_SCHEMA, boolean>;
+
+/** The vendor plan options, read off the Drizzle schema. */
+export function retractVendorSchemaOptions(): RetractVendorSchemaOptions {
+  return Object.fromEntries(
+    Object.entries(RETRACT_VENDOR_SCHEMA).map(([k, req]) => [k, schemaMeets(req)]),
+  ) as RetractVendorSchemaOptions;
+}
 
 // ─── FK handling (the table in the header, as data) ─────────────────────────
 
@@ -217,10 +238,8 @@ export const VENDOR_ORIGIN_RESIDUE_NOTE =
 /** How the operator named the vendor(s) to retract: by slug (one) or by id (one or many). */
 export type RetractVendorTarget = { slug: string } | { id: string };
 
-function targetPredicate(target: RetractVendorTarget): string {
-  return 'slug' in target
-    ? `"slug" = '${escapeSqlLiteral(target.slug)}'`
-    : `"id" = '${escapeSqlLiteral(target.id)}'`;
+function targetPredicate(target: RetractVendorTarget): SQL {
+  return 'slug' in target ? sql`"slug" = ${target.slug}` : sql`"id" = ${target.id}`;
 }
 
 /** The identity row read first — resolves a target to a concrete id + slug and surfaces
@@ -233,10 +252,12 @@ export interface VendorRow {
   verified: number;
 }
 
-const VENDOR_COLUMNS = `"id", "slug", "company_name", "promotion_status", "verified"`;
+const VENDOR_COLUMNS = sql.raw(`"id", "slug", "company_name", "promotion_status", "verified"`);
 
 export function buildVendorLookupSql(target: RetractVendorTarget): string {
-  return `SELECT ${VENDOR_COLUMNS} FROM "vendors" WHERE ${targetPredicate(target)} LIMIT 1;`;
+  return renderSqlText(
+    sql`SELECT ${VENDOR_COLUMNS} FROM "vendors" WHERE ${targetPredicate(target)} LIMIT 1;`,
+  );
 }
 
 /**
@@ -245,14 +266,20 @@ export function buildVendorLookupSql(target: RetractVendorTarget): string {
  * by id so the plan, the report and `--confirm-count` all see the same sequence.
  */
 export function buildVendorLookupSqlForIds(ids: readonly string[]): string {
-  const list = ids.map((id) => `'${escapeSqlLiteral(id)}'`).join(', ');
-  return `SELECT ${VENDOR_COLUMNS} FROM "vendors" WHERE "id" IN (${list}) ORDER BY "id";`;
+  const list = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  return renderSqlText(
+    sql`SELECT ${VENDOR_COLUMNS} FROM "vendors" WHERE "id" IN (${list}) ORDER BY "id";`,
+  );
 }
 
 /**
  * One-row footprint: every table that references the vendor. All scalar subqueries in a
- * single SELECT (not a compound UNION — D1 caps compound-SELECT terms at 5). The escaped
- * vendor id is interpolated as a quoted literal into every subquery.
+ * single SELECT (not a compound UNION — D1 caps compound-SELECT terms at 5). The vendor
+ * id is a bound value, written into every subquery as an escaped literal by
+ * `renderSqlText` (AECI-2612).
  *
  * `products` is counted through `product_vendors`, which is the ownership edge; there is
  * no `products.vendor_id`. `integrations` and `connector_evidenced_pairs` are counted
@@ -271,46 +298,47 @@ export function buildVendorFootprintSql(
   id: string,
   opts: {
     /** AECI-1226: `review_responses` exists (migration 0058). Defaults to true, the
-     *  schema at HEAD; the CLI passes its {@link REVIEW_RESPONSES_TABLE_SQL} probe. */
+     *  schema at HEAD; the CLI passes the schema's answer
+     *  ({@link retractVendorSchemaOptions}). */
     reviewResponsesTable?: boolean;
     /** AECI-1350: `billing_accounts` exists (migration 0073). Defaults to true; the CLI
-     *  passes its {@link BILLING_ACCOUNTS_TABLE_SQL} probe. */
+     *  passes the schema's answer ({@link retractVendorSchemaOptions}). */
     billingAccountsTable?: boolean;
     /** AECI-1416: `product_proposals` exists (migration 0084). Defaults to true; the CLI
-     *  passes its {@link PRODUCT_PROPOSALS_TABLE_SQL} probe. */
+     *  passes the schema's answer ({@link retractVendorSchemaOptions}). */
     productProposalsTable?: boolean;
     /** AECI-1536: `claim_threads` exists (migration 0100). Defaults to true; the CLI
-     *  passes its {@link CLAIM_THREADS_TABLE_SQL} probe. */
+     *  passes the schema's answer ({@link retractVendorSchemaOptions}). */
     claimThreadsTable?: boolean;
     /** AECI-1623: `vendor_suspensions` exists (migration 0102). Defaults to true; the CLI
-     *  passes its {@link VENDOR_SUSPENSIONS_TABLE_SQL} probe. */
+     *  passes the schema's answer ({@link retractVendorSchemaOptions}). */
     vendorSuspensionsTable?: boolean;
   } = {},
 ): string {
-  const v = `'${escapeSqlLiteral(id)}'`;
+  const v = sql`${id}`;
   const reviewResponses =
     (opts.reviewResponsesTable ?? true)
-      ? `(SELECT count(*) FROM "review_responses" WHERE "vendor_id" = ${v})`
-      : '0';
+      ? sql`(SELECT count(*) FROM "review_responses" WHERE "vendor_id" = ${v})`
+      : sql`0`;
   const billingAccounts =
     (opts.billingAccountsTable ?? true)
-      ? `(SELECT count(*) FROM "billing_accounts" WHERE "vendor_id" = ${v})`
-      : '0';
+      ? sql`(SELECT count(*) FROM "billing_accounts" WHERE "vendor_id" = ${v})`
+      : sql`0`;
   const productProposals =
     (opts.productProposalsTable ?? true)
-      ? `(SELECT count(*) FROM "product_proposals" WHERE "vendor_id" = ${v})`
-      : '0';
+      ? sql`(SELECT count(*) FROM "product_proposals" WHERE "vendor_id" = ${v})`
+      : sql`0`;
   const vendorSuspensions =
     (opts.vendorSuspensionsTable ?? true)
-      ? `(SELECT count(*) FROM "vendor_suspensions" WHERE "vendor_id" = ${v})`
-      : '0';
+      ? sql`(SELECT count(*) FROM "vendor_suspensions" WHERE "vendor_id" = ${v})`
+      : sql`0`;
   // All three NO ACTION thread FKs in one count of threads. A message's author vendor
   // is one of the thread's two in practice, so the third arm adds nothing but safety.
   const claimThreads =
     (opts.claimThreadsTable ?? true)
-      ? `(SELECT count(*) FROM "claim_threads" WHERE "vendor_a_id" = ${v} OR "vendor_b_id" = ${v} OR "id" IN (SELECT "thread_id" FROM "claim_thread_messages" WHERE "author_vendor_id" = ${v}))`
-      : '0';
-  return `SELECT
+      ? sql`(SELECT count(*) FROM "claim_threads" WHERE "vendor_a_id" = ${v} OR "vendor_b_id" = ${v} OR "id" IN (SELECT "thread_id" FROM "claim_thread_messages" WHERE "author_vendor_id" = ${v}))`
+      : sql`0`;
+  return renderSqlText(sql`SELECT
     (SELECT count(*) FROM "product_vendors" WHERE "vendor_id" = ${v}) AS products,
     (SELECT count(*) FROM "integrations" WHERE "built_by_vendor_id" = ${v}) AS integrations,
     (SELECT count(*) FROM "connector_evidenced_pairs" WHERE "built_by_vendor_id" = ${v}) AS evidenced_pairs,
@@ -325,7 +353,7 @@ export function buildVendorFootprintSql(
     (SELECT count(*) FROM "page_views" WHERE "vendor_id" = ${v}) AS page_views,
     ${reviewResponses} AS review_responses,
     (SELECT count(*) FROM "integration_field_challenges" WHERE "submitter_vendor_id" = ${v}) AS field_contests_submitted,
-    (SELECT count(*) FROM "integration_field_challenges" WHERE "owner_vendor_id" = ${v} AND "submitter_vendor_id" <> ${v}) AS field_contests_owned;`;
+    (SELECT count(*) FROM "integration_field_challenges" WHERE "owner_vendor_id" = ${v} AND "submitter_vendor_id" <> ${v}) AS field_contests_owned;`);
 }
 
 /** Raw footprint row as D1 returns it. */
@@ -443,13 +471,6 @@ export function classifyVendorRetraction(
 
 // ─── The audit row ───────────────────────────────────────────────────────────
 
-/** `scripts/ops/2026-09-retraction-consumer/consume.mjs` sqlLiteral, same semantics. */
-function sqlLiteral(v: string | number | null | undefined): string {
-  if (v === null || v === undefined) return 'NULL';
-  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
-  return `'${escapeSqlLiteral(String(v))}'`;
-}
-
 export const RETRACT_VENDOR_TOOL_PATH = 'apps/api/scripts/retract-vendor.ts';
 export const RETRACT_VENDOR_ISSUE = 'AECI-1024';
 export const RETRACT_VENDOR_REASON =
@@ -463,16 +484,15 @@ export interface VendorAuditInsertArgs {
   /** ISO-8601, injected for the same reason. */
   now: string;
   operator?: string;
-  /** AECI-1226: whether `review_responses` exists on the target tier (migration 0058).
-   *  Defaults to true; the CLI passes its {@link REVIEW_RESPONSES_TABLE_SQL} probe so a
-   *  tier without the table gets a plan that never names it. */
+  /** AECI-1226: `review_responses` exists (migration 0058). Defaults to true; the CLI
+   *  passes the schema's answer ({@link retractVendorSchemaOptions}). A false flag gets
+   *  a plan that never names the table. */
   reviewResponsesTable?: boolean;
-  /** AECI-1192: whether `audit_log` has migration 0063's columns on the target tier.
-   *  Defaults to true; the CLI passes its {@link AUDIT_LOG_DDL_SQL} probe. */
+  /** AECI-1192: `audit_log` has migration 0063's columns. Defaults to true; the CLI
+   *  passes the schema's answer. */
   auditVendorColumns?: boolean;
-  /** AECI-2039: whether `claim_owner_answers` exists on the target tier (migration
-   *  0131). Defaults to true; the CLI passes its {@link CLAIM_OWNER_ANSWERS_TABLE_SQL}
-   *  probe so a tier without the table gets a plan that never names it. */
+  /** AECI-2039: `claim_owner_answers` exists (migration 0131). Defaults to true; the CLI
+   *  passes the schema's answer. */
   claimOwnerAnswersTable?: boolean;
 }
 
@@ -537,21 +557,26 @@ export function buildVendorAuditInsert({
   // vendor holds no billing account (one refuses the retraction), so it holds no
   // license and its plan is `none`, the value `licensePlanSnapshot([])` gives.
   const plan = licensePlanSnapshot([], now);
-  const vals = [
-    sqlLiteral(auditId),
-    'NULL',
-    sqlLiteral('system'),
-    sqlLiteral('vendor.deleted'),
-    sqlLiteral('vendor'),
-    sqlLiteral(vendor.id),
-    sqlLiteral(JSON.stringify(beforeState)),
-    sqlLiteral(JSON.stringify(metadata)),
-    ...(auditVendorColumns
-      ? [sqlLiteral(vendor.id), sqlLiteral(plan.tier), sqlLiteral(plan.status)]
-      : []),
-    sqlLiteral(now),
+  // Every value is bound, and written in as an escaped literal by `renderSqlText`. The
+  // text matches `consume.mjs`'s `buildAuditInsert`, commas without spaces.
+  const vals: SQL[] = [
+    sql`${auditId}`,
+    sql`NULL`,
+    sql`'system'`,
+    sql`'vendor.deleted'`,
+    sql`'vendor'`,
+    sql`${vendor.id}`,
+    sql`${JSON.stringify(beforeState)}`,
+    sql`${JSON.stringify(metadata)}`,
+    ...(auditVendorColumns ? [sql`${vendor.id}`, sql`${plan.tier}`, sql`${plan.status}`] : []),
+    sql`${now}`,
   ];
-  return `INSERT INTO "audit_log" (${cols.map((c) => `"${c}"`).join(',')}) VALUES (${vals.join(',')});`;
+  return renderSqlText(
+    sql`INSERT INTO "audit_log" (${sql.join(
+      cols.map((c) => sql.identifier(c)),
+      sql`,`,
+    )}) VALUES (${sql.join(vals, sql`,`)});`,
+  );
 }
 
 // ─── The delete plan ─────────────────────────────────────────────────────────
@@ -574,26 +599,29 @@ export function buildVendorAuditInsert({
  * deletion that did not happen.
  */
 export function buildVendorDeleteStatements(args: VendorAuditInsertArgs): string[] {
-  const v = `'${escapeSqlLiteral(args.vendor.id)}'`;
+  const v = sql`${args.vendor.id}`;
   return [
     // AECI-1226: the vendor's own rows, explicitly, counted on the tombstone.
     ...((args.reviewResponsesTable ?? true)
-      ? [`DELETE FROM "review_responses" WHERE "vendor_id" = ${v};`]
+      ? [sql`DELETE FROM "review_responses" WHERE "vendor_id" = ${v};`]
       : []),
-    `DELETE FROM "integration_field_challenges" WHERE "submitter_vendor_id" = ${v};`,
+    sql`DELETE FROM "integration_field_challenges" WHERE "submitter_vendor_id" = ${v};`,
     // Detach, never destroy.
-    `UPDATE "integration_field_challenges" SET "owner_vendor_id" = NULL WHERE "owner_vendor_id" = ${v};`,
-    `UPDATE "page_views" SET "vendor_id" = NULL WHERE "vendor_id" = ${v};`,
-    `UPDATE "claims" SET "created_by_vendor_id" = NULL WHERE "created_by_vendor_id" = ${v};`,
-    `UPDATE "attestations" SET "attested_by_vendor_id" = NULL WHERE "attested_by_vendor_id" = ${v};`,
+    sql`UPDATE "integration_field_challenges" SET "owner_vendor_id" = NULL WHERE "owner_vendor_id" = ${v};`,
+    sql`UPDATE "page_views" SET "vendor_id" = NULL WHERE "vendor_id" = ${v};`,
+    sql`UPDATE "claims" SET "created_by_vendor_id" = NULL WHERE "created_by_vendor_id" = ${v};`,
+    sql`UPDATE "attestations" SET "attested_by_vendor_id" = NULL WHERE "attested_by_vendor_id" = ${v};`,
     ...((args.claimOwnerAnswersTable ?? true)
-      ? [`UPDATE "claim_owner_answers" SET "vendor_id" = NULL WHERE "vendor_id" = ${v};`]
+      ? [sql`UPDATE "claim_owner_answers" SET "vendor_id" = NULL WHERE "vendor_id" = ${v};`]
       : []),
     // The vendor itself. Everything else that references it was a refusal.
-    `DELETE FROM "vendors" WHERE "id" = ${v};`,
-    // §26.1 — same batch as the mutation.
-    buildVendorAuditInsert(args),
-  ];
+    sql`DELETE FROM "vendors" WHERE "id" = ${v};`,
+  ]
+    .map(renderSqlText)
+    .concat(
+      // §26.1 — same batch as the mutation.
+      buildVendorAuditInsert(args),
+    );
 }
 
 /**

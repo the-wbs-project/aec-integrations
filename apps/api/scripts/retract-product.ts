@@ -87,30 +87,15 @@ import {
   buildEdgeScopeSql,
   parseEdgeScope,
   type EdgeScopeRow,
-  CONTESTS_DDL_SQL,
-  ddlHasEvidencedContestAnchor,
   buildFootprintSql,
-  ddlHasVendorHeldColumns,
-  EVIDENCED_PAIRS_DDL_SQL,
-  tableDdlOrThrow,
   isVendorHeldAbort,
   VENDOR_HELD_ABORT_MESSAGE,
-  VENDOR_LINKS_TABLE_SQL,
-  REVIEW_RESPONSES_TABLE_SQL,
-  REVIEW_UPDATES_TABLE_SQL,
-  PRODUCT_DATA_OBJECTS_TABLE_SQL,
-  CLAIM_THREADS_TABLE_SQL,
-  CLAIM_OWNER_ANSWERS_TABLE_SQL,
-  CLAIM_AECI_CORRECTIONS_TABLE_SQL,
-  TAXONOMY_STORED_COUNTS_SQL,
   taxonomyRecountStatements,
-  AUDIT_LOG_DDL_SQL,
-  PAGE_VIEWS_DDL_SQL,
-  ddlHasPageViewPairColumns,
-  ddlHasAuditVendorColumns,
-  INTEGRATIONS_DDL_SQL,
-  LICENSES_TABLE_SQL,
   buildProductLookupSql,
+  buildSchemaPreflightStatements,
+  RETRACT_PRODUCT_SCHEMA,
+  retractSchemaOptions,
+  SCHEMA_PREFLIGHT_MESSAGE,
   buildConnectorPairListingSql,
   classifyRetraction,
   DELETE_EVIDENCED_PAIRS_FLAG,
@@ -377,6 +362,21 @@ export async function main(argv: string[]): Promise<number> {
   );
   console.log('');
 
+  // 0. AECI-2612: prove the tier carries every table and column the schema says the plan
+  // may name. A tier behind this checkout fails here, before any read of its rows and
+  // before any write. Until AECI-2612 the CLI probed `sqlite_master` and narrowed the
+  // plan instead; a missing column could then switch the vendor-held refusal off.
+  try {
+    runD1(target, buildSchemaPreflightStatements(RETRACT_PRODUCT_SCHEMA).join('\n'));
+  } catch (err) {
+    if (err instanceof D1ExecError) {
+      console.error(SCHEMA_PREFLIGHT_MESSAGE);
+      console.error(err.message);
+      return 1;
+    }
+    throw err;
+  }
+
   // 1. Resolve the product.
   const product = runD1<ProductRow>(target, buildProductLookupSql(productTarget))[0]?.results[0];
   if (!product) {
@@ -384,62 +384,24 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
-  // 2. Footprint + report.
-  // AECI-1005: probe for the vendor-held columns first. Migration 0044 reaches each
-  // tier only at its next deploy, and naming a missing column would fail the read.
-  // An empty read THROWS (could not check), never reads as "no columns", which would
-  // count 0 vendor-held rows and switch the refusal off silently (AECI-1088 review).
-  const integrationsDdl = tableDdlOrThrow(
-    runD1<{ sql: string }>(target, INTEGRATIONS_DDL_SQL)[0]?.results[0]?.sql,
-    'integrations',
-  );
-  // AECI-1088: the same for migration 0049's columns on `connector_evidenced_pairs`.
-  const evidencedPairsDdl = tableDdlOrThrow(
-    runD1<{ sql: string }>(target, EVIDENCED_PAIRS_DDL_SQL)[0]?.results[0]?.sql,
-    'connector_evidenced_pairs',
-  );
-  const vendorHeldColumns = ddlHasVendorHeldColumns(integrationsDdl);
-  const vendorHeldPairColumns = ddlHasVendorHeldColumns(evidencedPairsDdl);
-  // AECI-1007: the same for migration 0045's per-side links table.
-  const vendorLinksTable =
-    (runD1<{ name: string }>(target, VENDOR_LINKS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1175: the same for migration 0058's vendor-reply table.
-  const reviewResponsesTable =
-    (runD1<{ name: string }>(target, REVIEW_RESPONSES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1613: the same for migration 0108's reviewer-update table.
-  const reviewUpdatesTable =
-    (runD1<{ name: string }>(target, REVIEW_UPDATES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-2343: the same for migration 0147's data-object list table.
-  const productDataObjectsTable =
-    (runD1<{ name: string }>(target, PRODUCT_DATA_OBJECTS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1536: the same for migration 0100's private-thread table.
-  const claimThreadsTable =
-    (runD1<{ name: string }>(target, CLAIM_THREADS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-2039: the same for migration 0131's owner-answer table.
-  const claimOwnerAnswersTable =
-    (runD1<{ name: string }>(target, CLAIM_OWNER_ANSWERS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-2139: the same for migration 0138's AECi flow-correction table.
-  const claimAeciCorrectionsTable =
-    (runD1<{ name: string }>(target, CLAIM_AECI_CORRECTIONS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-2257: the same for migration 0143's stored taxonomy counts.
-  const taxonomyStoredCounts =
-    (runD1<{ name: string }>(target, TAXONOMY_STORED_COUNTS_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1350: the same for migration 0073's `licenses` table.
-  const licensesTable =
-    (runD1<{ name: string }>(target, LICENSES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1192: the same for migration 0063's `audit_log` columns. A tier without them
-  // gets tombstones that never name them.
-  const auditVendorColumns = ddlHasAuditVendorColumns(
-    runD1<{ sql: string }>(target, AUDIT_LOG_DDL_SQL)[0]?.results[0]?.sql,
-  );
-  // AECI-929: the same for migration 0067's `page_views` pair columns.
-  const pageViewPairColumns = ddlHasPageViewPairColumns(
-    runD1<{ sql: string }>(target, PAGE_VIEWS_DDL_SQL)[0]?.results[0]?.sql,
-  );
-  // AECI-1092: the same for migration 0050's evidenced-pair contest anchor.
-  const evidencedContestAnchor = ddlHasEvidencedContestAnchor(
-    runD1<{ sql: string }>(target, CONTESTS_DDL_SQL)[0]?.results[0]?.sql ?? null,
-  );
+  // 2. Footprint + report. Every optional table and column the plan names comes from the
+  // Drizzle schema (AECI-2612). The preflight in step 0 proved the tier carries them.
+  const {
+    vendorHeldColumns,
+    vendorHeldPairColumns,
+    vendorLinksTable,
+    reviewResponsesTable,
+    reviewUpdatesTable,
+    productDataObjectsTable,
+    claimThreadsTable,
+    claimOwnerAnswersTable,
+    claimAeciCorrectionsTable,
+    taxonomyStoredCounts,
+    licensesTable,
+    auditVendorColumns,
+    pageViewPairColumns,
+    evidencedContestAnchor,
+  } = retractSchemaOptions();
   const rawFootprint = runD1<RawFootprintRow>(
     target,
     buildFootprintSql(product.id, {

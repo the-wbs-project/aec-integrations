@@ -84,20 +84,18 @@ import {
   classifyVendorRetraction,
   formatVendorFootprintReport,
   parseVendorFootprint,
-  REVIEW_RESPONSES_TABLE_SQL,
-  BILLING_ACCOUNTS_TABLE_SQL,
-  PRODUCT_PROPOSALS_TABLE_SQL,
-  CLAIM_THREADS_TABLE_SQL,
-  CLAIM_OWNER_ANSWERS_TABLE_SQL,
-  VENDOR_SUSPENSIONS_TABLE_SQL,
-  AUDIT_LOG_DDL_SQL,
-  ddlHasAuditVendorColumns,
+  RETRACT_VENDOR_SCHEMA,
+  retractVendorSchemaOptions,
   VENDOR_ORIGIN_RESIDUE_NOTE,
   type RawVendorFootprintRow,
   type RetractVendorTarget,
   type VendorPlanEntry,
   type VendorRow,
 } from '../src/lib/retract-vendor';
+import {
+  buildSchemaPreflightStatements,
+  SCHEMA_PREFLIGHT_MESSAGE,
+} from '../src/lib/retract-product';
 import {
   formatFollowUps,
   sitemapDirtyWranglerArgs,
@@ -338,6 +336,20 @@ export async function main(argv: string[]): Promise<number> {
   );
   console.log('');
 
+  // 0. AECI-2612: prove the tier carries every table and column the schema says the plan
+  //    may name, before any read of its rows and before any write. Until AECI-2612 the
+  //    CLI probed `sqlite_master` and narrowed the plan instead.
+  try {
+    runD1(target, buildSchemaPreflightStatements(RETRACT_VENDOR_SCHEMA).join('\n'));
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('wrangler d1 execute failed')) {
+      console.error(SCHEMA_PREFLIGHT_MESSAGE);
+      console.error(err.message);
+      return 1;
+    }
+    throw err;
+  }
+
   // 1. Resolve every vendor. Ids go in one statement; a slug is its own lookup.
   const byId = vendorTargets.filter((t): t is { id: string } => 'id' in t).map((t) => t.id);
   const vendors: VendorRow[] = [];
@@ -369,30 +381,18 @@ export async function main(argv: string[]): Promise<number> {
   const algolia = skipAlgolia ? undefined : resolveAlgolia(target);
   if (skipAlgolia) console.log('Algolia: skipped (--skip-algolia).\n');
 
-  // 3. Footprint + classification, per vendor. AECI-1226: probe for the reply table
-  //    first. Migration 0058 reaches each tier at its next deploy, and naming a missing
-  //    table would fail the read and the delete batch.
-  const reviewResponsesTable =
-    (runD1<{ name: string }>(target, REVIEW_RESPONSES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1350: the same for migration 0073's `billing_accounts`.
-  const billingAccountsTable =
-    (runD1<{ name: string }>(target, BILLING_ACCOUNTS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1416: the same for migration 0084's `product_proposals`.
-  const productProposalsTable =
-    (runD1<{ name: string }>(target, PRODUCT_PROPOSALS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1536: the same for migration 0100's `claim_threads`.
-  const claimThreadsTable =
-    (runD1<{ name: string }>(target, CLAIM_THREADS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-2039: the same for migration 0131's `claim_owner_answers`.
-  const claimOwnerAnswersTable =
-    (runD1<{ name: string }>(target, CLAIM_OWNER_ANSWERS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1623: the same for migration 0102's `vendor_suspensions`.
-  const vendorSuspensionsTable =
-    (runD1<{ name: string }>(target, VENDOR_SUSPENSIONS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-1192: the same for migration 0063's `audit_log` columns.
-  const auditVendorColumns = ddlHasAuditVendorColumns(
-    runD1<{ sql: string }>(target, AUDIT_LOG_DDL_SQL)[0]?.results[0]?.sql,
-  );
+  // 3. Footprint + classification, per vendor. Every optional table and column comes
+  //    from the Drizzle schema (AECI-2612). The preflight in step 0 proved the tier
+  //    carries them.
+  const {
+    reviewResponsesTable,
+    billingAccountsTable,
+    productProposalsTable,
+    claimThreadsTable,
+    claimOwnerAnswersTable,
+    vendorSuspensionsTable,
+    auditVendorColumns,
+  } = retractVendorSchemaOptions();
   const plan: VendorPlanEntry[] = [];
   for (const vendor of vendors) {
     const raw = runD1<RawVendorFootprintRow>(

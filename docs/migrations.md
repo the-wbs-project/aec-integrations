@@ -576,8 +576,9 @@ this section's dangerous case. `d1.spec.ts` pins the `claims` child list.
 `CREATE TABLE` with two indexes and no CHECK. Its `claim_id` is `ON DELETE CASCADE` and its
 `replacement_claim_id` is `ON DELETE SET NULL`, so a recreate of `claims` empties it. Carry it. It exists
 because a new `claims.origin` or `attestations.source` value would have been a CHECK change on a cascade
-parent. `retract-product` probes it (`CLAIM_AECI_CORRECTIONS_TABLE_SQL`), the 0131 convention for a table a
-later migration added. `d1.spec.ts` pins the `claims` child list.
+parent. `retract-product` names it behind a table flag (`claimAeciCorrectionsTable`), the 0131 convention for a
+table a later migration added. Since AECI-2612 the flag comes from the Drizzle schema, and the CLI's preflight read
+proves the tier has the table. `d1.spec.ts` pins the `claims` child list.
 
 **Both edge tables and `claims` gained children on 2026-11-24.** AECI-2042's `0132_brown_banshee.sql`
 added `sync_service_pair_contests` (CASCADE from `integrations`, `connector_evidenced_pairs` and `claims`) and

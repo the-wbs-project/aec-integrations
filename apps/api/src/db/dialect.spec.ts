@@ -15,6 +15,7 @@ import {
   groupConcat,
   isFalse,
   isNotTrue,
+  isoTimestampNow,
   isoTimestampShift,
   isTrue,
   jsonArray,
@@ -30,11 +31,13 @@ import {
   jsonValid,
   jsonValue,
   randomUuidV4,
+  renderSqlText,
   scalarMax,
   scalarMin,
   tableDdlQuery,
   tableExistsQuery,
   tableRowEstimate,
+  timestampInstant,
 } from './dialect';
 import { auditLog, pageViews } from './schema';
 
@@ -300,5 +303,29 @@ describe('dialect, AECI-2614 table introspection: the SQL the call sites wrote b
     expect(() => tableExistsQuery("x' OR '1'='1")).toThrow(/unsafe identifier/);
     expect(() => tableRowEstimate('page_views"; DROP TABLE x; --')).toThrow(/unsafe identifier/);
     expect(() => columnExistsQuery('t', 'C')).toThrow(/unsafe identifier/);
+  });
+});
+
+describe('dialect, AECI-2612 builders: the SQL the retract lanes wrote by hand', () => {
+  it('renderSqlText writes every bound value in as an escaped literal', () => {
+    expect(renderSqlText(sql`SELECT 1 FROM "t" WHERE "id" = ${"a'b"} AND "n" = ${3};`)).toBe(
+      `SELECT 1 FROM "t" WHERE "id" = 'a''b' AND "n" = 3;`,
+    );
+    // Nested SQL renders inline too.
+    const inner = sql`"slug" = ${'box-2'}`;
+    expect(renderSqlText(sql`SELECT "id" FROM "products" WHERE ${inner} LIMIT 1;`)).toBe(
+      `SELECT "id" FROM "products" WHERE "slug" = 'box-2' LIMIT 1;`,
+    );
+  });
+
+  it('timestampInstant and isoTimestampNow', () => {
+    expect(toSQL(timestampInstant(sql`x."ends_at"`)).sql).toBe('julianday(x."ends_at")');
+    expect(toSQL(isoTimestampNow()).sql).toBe(`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`);
+  });
+
+  it('run on SQLite', () => {
+    expect(scalar(timestampInstant('2026-01-02T00:00:00.000Z'))).toBe(2461042.5);
+    expect(scalar(timestampInstant('not a date'))).toBeNull();
+    expect(scalar(isoTimestampNow())).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   });
 });

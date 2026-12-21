@@ -1105,7 +1105,7 @@ create index claim_aeci_corrections_claim_idx on claim_aeci_corrections(claim_id
 - **Why its own table.** `claim_owner_answers` counts an answer only while its vendor is the owner now. A correction is AECi's finding and counts whoever owns the row. A new `claims.origin` or `attestations.source` value would be a CHECK change on a cascade parent (`docs/migrations.md` §0).
 - **Effect.** A live row withholds `claim_id` from every public read. Readers append an in-memory `source = 'aeci_correction'` entry through `withOwnerVote` (`apps/api/src/lib/owner-flows.ts`). It is never written to `attestations`.
 - **One live row per claim.** A lift stamps `retracted_at`, `retracted_by` and `retracted_reason`. Nothing deletes a row except `retract-product` and the `claims` cascade.
-- **A child of `claims`, twice.** `claim_id` cascades, so a recreate of `claims` empties it. `replacement_claim_id` is SET NULL. `retract-product` deletes rows on either FK before the claims, and probes the table (`CLAIM_AECI_CORRECTIONS_TABLE_SQL`).
+- **A child of `claims`, twice.** `claim_id` cascades, so a recreate of `claims` empties it. `replacement_claim_id` is SET NULL. `retract-product` deletes rows on either FK before the claims, behind a table flag (`claimAeciCorrectionsTable`, read off the Drizzle schema since AECI-2612).
 - **Two FKs to `profiles`**, both SET NULL and nulled explicitly by the `DELETE /api/account` batch (`AUTH_AND_RLS.md` §8). The correction survives as AECi's record.
 - **Writers.** `routes/admin-flow-corrections.ts` only. Promote never writes it.
 
@@ -3338,7 +3338,7 @@ create index product_proposals_vendor_open_idx
   table (`docs/migrations.md` §0). Nothing references this table, so a later recreate of it cascades
   into nothing. `src/test/migration-0084.spec.ts` pins both facts. The vendor retraction lane
   refuses a vendor with any proposal (`VENDOR_FK_HANDLING` outcome `refuse` in
-  `apps/api/src/lib/retract-vendor.ts`, probed per tier like `billing_accounts`).
+  `apps/api/src/lib/retract-vendor.ts`, behind a table flag like `billing_accounts`).
 - **The CHECK on `decision` is deliberate.** This table is new, so the CHECK costs nothing today. A
   later vocabulary change is a table recreate.
 - **Erasure.** `decided_by` has no FK, so the `DELETE /api/account` batch nulls it, with
@@ -4014,7 +4014,7 @@ create unique index integration_vendor_links_side_kind_key
 - **`product_id` has no FK on purpose.** Deleting an endpoint product cascades the integration,
   which cascades the link. A link left on a row the product no longer sits on (an endpoint
   re-point) has no cascade to reach it, so `retract-product.ts` deletes every link WHERE
-  `product_id` = the retracted product as well, behind the same table probe, and counts both
+  `product_id` = the retracted product as well, behind the same table flag, and counts both
   kinds on the product tombstone (`removed.vendor_links`).
 - **No profile id is stored**, so GDPR erasure has nothing to null here. The acting seat is
   on the `audit_log` row. `vendor_id` is `SET NULL` so a vendor retraction detaches the link
@@ -4202,7 +4202,7 @@ create index vendor_termination_refunds_suspension_idx on vendor_termination_ref
 - **One open suspension per vendor.** The partial unique index is the guard. The vendor guard reads it per request (`lib/authz.ts`, `AUTH_AND_RLS.md` §4.2), and the suspend handler maps its violation to `409 VENDOR_SUSPENSION_STATE`.
 - **The window is never stored.** It is 7 business days from `notice_sent_at`, or from `stage_2_notice_sent_at` once stage 2 has started, computed by `lib/business-days.ts`. A NULL stamp means no clock.
 - **The cost log is append-only.** An entry is voided (`voided_at`, `voided_by`, `void_reason`), never edited. `logged_at` is stamped by the server, which is what makes the log contemporaneous. Terminate reads the non-voided rows and nothing else. Staff cost is `minutes` x 250 cents. A `recovery` counts negative.
-- **No CHECK and no cascade.** A CHECK change on D1 is a table recreate, and a recreate's DROP fires `ON DELETE CASCADE` (`migrations.md` §0). So `kind`, `resolution` and `status` are validated in the API, the actor ids carry no FK, and every FK into `vendors` or `vendor_suspensions` is NO ACTION. A suspension is a legal record, so D1 refuses the vendor DELETE and `retract-vendor.ts` classifies `vendor_suspensions.vendor_id` as `refuse` (its footprint counts the rows, probed per tier). `vendor_abuse_cost_entries` and `vendor_termination_refunds` hang off the suspension, so they follow it.
+- **No CHECK and no cascade.** A CHECK change on D1 is a table recreate, and a recreate's DROP fires `ON DELETE CASCADE` (`migrations.md` §0). So `kind`, `resolution` and `status` are validated in the API, the actor ids carry no FK, and every FK into `vendors` or `vendor_suspensions` is NO ACTION. A suspension is a legal record, so D1 refuses the vendor DELETE and `retract-vendor.ts` classifies `vendor_suspensions.vendor_id` as `refuse` (its footprint counts the rows, behind a table flag). `vendor_abuse_cost_entries` and `vendor_termination_refunds` hang off the suspension, so they follow it.
 - **No `workflow_instances` row.** Its `workflow_type` is CHECK-constrained, as `listing_requests` found. The `audit_log` rows are the history: `vendor.suspended`, `vendor.suspension_notice_sent`, `vendor.suspension_stage_2_started`, `vendor.abuse_cost_logged`, `vendor.abuse_cost_voided`, `vendor.suspension_lifted`, `vendor.terminated`, `vendor.termination_refund_paid` and `vendor.termination_refund_failed`, all with `entity_type = 'vendor_suspension'`. Terminate's seat bans keep using the `reviewer_ban` workflow.
 - **Refund rows.** One per payment refunded. `pending` is written in the Terminate batch and settled after commit. `manual` is an invoice-paid subscription that the operator pays by hand. `failed` is retried under the same idempotency key, so a retry cannot pay twice. The `termination_refund_unsettled` digest check lists a `pending` or `failed` row older than a day.
 - **Never public, never ranked.** No public read carries any of these columns. `apps/api/src/lib/ranking-firewall.spec.ts` is the place to list them if it grows a table list.

@@ -62,7 +62,7 @@
  * Neither changes whether a license is live, so `vendors.verified` cannot move and no
  * mirror reconcile is needed. Every license statement is guarded on the product
  * DELETE's own refusal guard, so a refused retraction never frees a slot. The table is
- * named only where it exists (`licensesTable`, probed by {@link LICENSES_TABLE_SQL}),
+ * named only where it exists (`licensesTable`, from {@link retractSchemaOptions}),
  * because a tier without 0073 would fail the whole batch.
  *
  * The rows this lane deletes have children of their own, and those are covered the
@@ -75,8 +75,8 @@
  * data object, so the admin read can still name the row). An open one also closes
  * `claim_removed`, with one `thread.closed` audit row each, written before the UPDATE,
  * and one `portal-thread-closed` notice per company (AECI-1548). A thread already closed keeps its reason. The table is named only where it exists
- * (`claimThreadsTable`, probed by {@link CLAIM_THREADS_TABLE_SQL}): migration 0100
- * reaches each tier at its next deploy.
+ * (`claimThreadsTable`, from {@link retractSchemaOptions}): migration 0100 reached each
+ * tier at its next deploy.
  *
  * A THIRD REFUSAL, also under --force: a vendor-held integration (AECI-1005 / ADR 0035).
  * An endpoint integration its owner has CLAIMED (`claimed_at` set) or a vendor CREATED
@@ -144,6 +144,14 @@
  * before parents and writes every SET NULL explicitly rather than leaning on the FK
  * action, so the list reads the same as it behaves.
  *
+ * HOW THE SQL IS BUILT (AECI-2612, ADR 0065 §2.4). Every statement is a Drizzle `sql`
+ * template with every value bound, rendered to SQLite text by `renderSqlText` for
+ * `wrangler d1 execute`, which takes no parameters. Every SQLite-only construct (JSON,
+ * `group_concat`, dates, the per-row uuid) comes from `db/dialect.ts`. The CLI takes the
+ * table and column flags from the Drizzle schema ({@link retractSchemaOptions}), not
+ * from `sqlite_master`. It first runs {@link buildSchemaPreflightStatements}, so a tier
+ * behind the schema refuses before any write instead of getting a narrower plan.
+ *
  * AUDIT (§26.1, AECI-687). Every row this lane removes that §26.1 calls domain state
  * gets a tombstone, in the SAME `wrangler d1 execute` batch as the delete:
  *   - `product.deleted`, one row, whose `before_state` carries the product row plus
@@ -164,18 +172,38 @@
  */
 
 import { TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
+import { sql, type SQL } from 'drizzle-orm';
 
-import { abortExprText, isAbortError } from '../db/batch';
-import { columnExistsQuery, tableDdlQuery, tableExistsQuery } from '../db/dialect';
+import { abortExpr, isAbortError } from '../db/batch';
+import {
+  groupConcat,
+  isoTimestampNow,
+  isoTimestampShift,
+  jsonExtract,
+  jsonObject,
+  jsonSet,
+  jsonValue,
+  randomUuidV4,
+  renderSqlText,
+  scalarMax,
+  tableDdlQuery,
+  tableExistsQuery,
+  timestampInstant,
+} from '../db/dialect';
+import { schemaHasColumns, schemaHasTable } from '../db/schema-introspection';
 import { pairCacheTag } from '../routes/promote-pair';
 import type { PortalNotificationId } from './notifications/registry';
 
-/** SQLite string-literal escape: double any single quote. Ids/slugs are the only
- *  interpolated values and are matched against `products` rows, but escape anyway
- *  so a slug with an apostrophe can't break (or inject) the statement. */
+/** SQL string-literal escape: double any single quote. The plan builders below no
+ *  longer call it: every value is a bound Drizzle parameter, written in as an escaped
+ *  literal by `renderSqlText` (AECI-2612). Kept for the callers that still build text by
+ *  hand (`algolia-watermark-reset.ts`, `rename-slug.ts`). */
 export function escapeSqlLiteral(value: string): string {
   return value.replace(/'/g, "''");
 }
+
+/** Text already written as SQL (an expression, a column, a literal), as a Drizzle chunk. */
+const raw = (text: string): SQL => sql.raw(text);
 
 // ─── FK handling (the table in the header, as data) ─────────────────────────
 
@@ -313,7 +341,7 @@ export const CASCADE_CHILD_HANDLING: Readonly<Record<string, FkOutcome>> = {
   // AECI-1534 (0100): a private row thread on a claim this lane deletes. The thread
   // must survive its claim (§15.5). AECI-1536: NULLed explicitly with its anchor
   // snapshot, and an open one closed `claim_removed` with a `thread.closed` row, in the
-  // same batch, behind a table probe (`claimThreadsTable`). See the header.
+  // same batch, behind a table flag (`claimThreadsTable`). See the header.
   'claim_threads.claim_id': 'detach',
   'attestations.introduced_version_id': 'detach',
   'attestations.deprecated_version_id': 'detach',
@@ -322,11 +350,9 @@ export const CASCADE_CHILD_HANDLING: Readonly<Record<string, FkOutcome>> = {
 /** How the operator named the product to retract: by slug (usual) or raw id. */
 export type RetractTarget = { slug: string } | { id: string };
 
-/** Column of `products` a target resolves against, quoted-escaped literal value. */
-function targetPredicate(target: RetractTarget): string {
-  return 'slug' in target
-    ? `"slug" = '${escapeSqlLiteral(target.slug)}'`
-    : `"id" = '${escapeSqlLiteral(target.id)}'`;
+/** Column of `products` a target resolves against, the value bound. */
+function targetPredicate(target: RetractTarget): SQL {
+  return 'slug' in target ? sql`"slug" = ${target.slug}` : sql`"id" = ${target.id}`;
 }
 
 /** The identity row read first — resolves the target to a concrete id + slug and
@@ -339,39 +365,165 @@ export interface ProductRow {
 }
 
 export function buildProductLookupSql(target: RetractTarget): string {
-  return `SELECT "id", "slug", "name", "promotion_status" FROM "products" WHERE ${targetPredicate(
-    target,
-  )} LIMIT 1;`;
+  return renderSqlText(
+    sql`SELECT "id", "slug", "name", "promotion_status" FROM "products" WHERE ${targetPredicate(
+      target,
+    )} LIMIT 1;`,
+  );
 }
 
 /** Subqueries shared by the footprint read and the delete plan, so the two can never
  *  disagree about which rows "belong to" the product. `includePairs: false` is the
  *  delete plan without `--delete-evidenced-pairs`: the claims on a pair are then out of
  *  scope, so a pair that appeared after the check keeps its curation data. */
-function scopes(p: string, opts: { includePairs: boolean } = { includePairs: true }) {
-  const integrations = `SELECT "id" FROM "integrations" WHERE "source_product_id" = ${p} OR "target_product_id" = ${p}`;
-  const pairs = `SELECT "id" FROM "connector_evidenced_pairs" WHERE "connector_product_id" = ${p} OR "product_a_id" = ${p} OR "product_b_id" = ${p}`;
+function scopes(p: SQL, opts: { includePairs: boolean } = { includePairs: true }) {
+  const integrations = sql`SELECT "id" FROM "integrations" WHERE "source_product_id" = ${p} OR "target_product_id" = ${p}`;
+  const pairs = sql`SELECT "id" FROM "connector_evidenced_pairs" WHERE "connector_product_id" = ${p} OR "product_a_id" = ${p} OR "product_b_id" = ${p}`;
   const claims = opts.includePairs
-    ? `SELECT "id" FROM "claims" WHERE "integration_id" IN (${integrations}) OR "connector_evidenced_pair_id" IN (${pairs})`
-    : `SELECT "id" FROM "claims" WHERE "integration_id" IN (${integrations})`;
-  const versions = `SELECT "id" FROM "product_versions" WHERE "product_id" = ${p}`;
+    ? sql`SELECT "id" FROM "claims" WHERE "integration_id" IN (${integrations}) OR "connector_evidenced_pair_id" IN (${pairs})`
+    : sql`SELECT "id" FROM "claims" WHERE "integration_id" IN (${integrations})`;
+  const versions = sql`SELECT "id" FROM "product_versions" WHERE "product_id" = ${p}`;
   // A `powered_by` row that is ALSO an endpoint integration is deleted, not detached,
   // so it gets the `integration.deleted` tombstone and not a second one.
-  const poweredOnly = `"powered_by_product_id" = ${p} AND "source_product_id" <> ${p} AND "target_product_id" <> ${p}`;
+  const poweredOnly = sql`"powered_by_product_id" = ${p} AND "source_product_id" <> ${p} AND "target_product_id" <> ${p}`;
   return { integrations, pairs, claims, versions, poweredOnly };
 }
 
+/** The product id as a bound value: written in as an escaped literal when rendered. */
+function productParam(id: string): SQL {
+  return sql`${id}`;
+}
+
+// ─── Schema facts (AECI-2612) ───────────────────────────────────────────────
+
 /**
- * One-row footprint: every table that references the product, plus the taxonomy
- * slugs needed to build the cache-tag purge set. All scalar subqueries in a single
- * SELECT (not a compound UNION — D1 caps compound-SELECT terms low). The escaped
- * product id is interpolated as a quoted literal into every subquery.
+ * A table, or a table with columns, that one plan option depends on. A migration that
+ * added it reached each tier at that tier's next deploy, so the plan names it only
+ * where it exists.
  */
+export interface SchemaRequirement {
+  table: string;
+  /** Absent: the table alone. Present: the table with every one of these columns. */
+  columns?: readonly string[];
+}
+
 /**
- * Does this `CREATE TABLE` text (from a {@link tableDdlQuery} read) declare both vendor-held
- * columns? The TypeScript twin of `ddlHasColumn` in
- * `scripts/ops/2026-09-retraction-consumer/vendor-held.mjs`, which this package cannot
- * import. A declared type must follow the name, so a CHECK expression does not count.
+ * Every optional table or column the retraction plan names, keyed by the plan option it
+ * sets. Until AECI-2612 the CLI read each one off the live tier, from `sqlite_master` and
+ * the table's `CREATE TABLE` text. Now the Drizzle schema answers
+ * ({@link retractSchemaOptions}), and {@link buildSchemaPreflightStatements} proves the
+ * tier carries the same before any write.
+ */
+export const RETRACT_PRODUCT_SCHEMA = {
+  /** AECI-1005: migration 0044's vendor-held columns on `integrations`. */
+  vendorHeldColumns: { table: 'integrations', columns: ['claimed_at', 'origin'] },
+  /** AECI-1088: migration 0049's vendor-held columns on `connector_evidenced_pairs`. */
+  vendorHeldPairColumns: {
+    table: 'connector_evidenced_pairs',
+    columns: ['claimed_at', 'origin'],
+  },
+  /** AECI-1007: migration 0045's per-side links. */
+  vendorLinksTable: { table: 'integration_vendor_links' },
+  /** AECI-1175: migration 0058's vendor replies. */
+  reviewResponsesTable: { table: 'review_responses' },
+  /** AECI-1613: migration 0108's reviewer updates. */
+  reviewUpdatesTable: { table: 'review_updates' },
+  /** AECI-2343: migration 0147's data-object list. */
+  productDataObjectsTable: { table: 'product_data_objects' },
+  /** AECI-929: migration 0067's pair columns on `page_views`. */
+  pageViewPairColumns: { table: 'page_views', columns: ['pair_product_a_id', 'pair_product_b_id'] },
+  /** AECI-1192: migration 0063's columns on `audit_log`. */
+  auditVendorColumns: {
+    table: 'audit_log',
+    columns: ['vendor_id', 'product_id', 'vendor_tier', 'vendor_entitlement_status'],
+  },
+  /** AECI-1092: migration 0050's evidenced-pair anchor on contests. */
+  evidencedContestAnchor: { table: 'integration_field_challenges', columns: ['evidenced_pair_id'] },
+  /** AECI-1350: migration 0073's `licenses`. */
+  licensesTable: { table: 'licenses' },
+  /** AECI-1536: migration 0100's private row threads. */
+  claimThreadsTable: { table: 'claim_threads' },
+  /** AECI-2039: migration 0131's owner answers. */
+  claimOwnerAnswersTable: { table: 'claim_owner_answers' },
+  /** AECI-2139: migration 0138's AECi flow corrections. */
+  claimAeciCorrectionsTable: { table: 'claim_aeci_corrections' },
+  /** AECI-2257: migration 0143's stored taxonomy counts. */
+  taxonomyStoredCounts: { table: 'taxonomy_categories', columns: ['product_count'] },
+} as const satisfies Record<string, SchemaRequirement>;
+
+/** Does the Drizzle schema carry this requirement? */
+export function schemaMeets(req: SchemaRequirement): boolean {
+  return req.columns ? schemaHasColumns(req.table, req.columns) : schemaHasTable(req.table);
+}
+
+/** Every plan option the schema sets, one boolean per {@link RETRACT_PRODUCT_SCHEMA} key. */
+export type RetractSchemaOptions = Record<keyof typeof RETRACT_PRODUCT_SCHEMA, boolean>;
+
+/**
+ * Flags the schema must set. Without them the vendor-held refusal (ADR 0035) would
+ * switch off silently, so a schema that lacks them is an error, never a narrower plan.
+ */
+const REQUIRED_SCHEMA_OPTIONS = ['vendorHeldColumns', 'vendorHeldPairColumns'] as const;
+
+/** The plan options, read off the Drizzle schema. The CLI passes them to every builder.
+ *  Throws when the schema lacks a {@link REQUIRED_SCHEMA_OPTIONS} requirement. */
+export function retractSchemaOptions(): RetractSchemaOptions {
+  const options = Object.fromEntries(
+    Object.entries(RETRACT_PRODUCT_SCHEMA).map(([k, req]) => [k, schemaMeets(req)]),
+  ) as RetractSchemaOptions;
+  for (const key of REQUIRED_SCHEMA_OPTIONS) {
+    if (!options[key]) {
+      throw new Error(
+        `the Drizzle schema lacks ${RETRACT_PRODUCT_SCHEMA[key].table}'s vendor-held columns, ` +
+          'so the vendor-held refusal cannot be checked. Refusing to continue.',
+      );
+    }
+  }
+  return options;
+}
+
+/**
+ * The reads that prove a tier carries what the schema says, one per requirement the
+ * schema meets: `SELECT 1 FROM "t" WHERE 1 = 0;` for a table, the named columns for a
+ * column requirement. Each returns no row. A missing table or column fails the read, so
+ * the CLI refuses before the footprint and before any write. Portable SQL: the same
+ * text runs on Postgres. This replaces the per-tier `sqlite_master` probes, which let a
+ * plan degrade quietly on a tier behind the schema. It now refuses instead.
+ */
+export function buildSchemaPreflightStatements(
+  requirements: Readonly<Record<string, SchemaRequirement>>,
+): string[] {
+  return Object.values(requirements)
+    .filter(schemaMeets)
+    .map((req) => {
+      const cols = req.columns?.length
+        ? sql.join(
+            req.columns.map((c) => sql.identifier(c)),
+            sql`, `,
+          )
+        : sql`1`;
+      return renderSqlText(sql`SELECT ${cols} FROM ${sql.identifier(req.table)} WHERE 1 = 0;`);
+    });
+}
+
+/** What the CLIs print when a preflight read fails, above wrangler's own output. */
+export const SCHEMA_PREFLIGHT_MESSAGE =
+  '✗ Refused before any read or write: the schema preflight failed. Nothing was written.\n' +
+  '  Either this tier lacks a table or column the plan names, because the checkout is\n' +
+  '  ahead of the tier (deploy the tier first, or run the CLI from the commit it runs),\n' +
+  '  or wrangler could not reach the database. The output below says which.';
+
+// ─── The probes the CLI ran before AECI-2612 (oracles for the specs) ─────────
+
+/**
+ * Does this `CREATE TABLE` text declare both vendor-held columns? The TypeScript twin of
+ * `ddlHasColumn` in `scripts/ops/2026-09-retraction-consumer/vendor-held.mjs`, which this
+ * package cannot import. A declared type must follow the name, so a CHECK expression does
+ * not count.
+ *
+ * Since AECI-2612 the CLI takes this fact from the schema ({@link retractSchemaOptions}).
+ * This parse, and the probe constants below, stay as the oracle that
+ * `retract-schema-facts.spec.ts` checks the schema against.
  */
 export function ddlHasVendorHeldColumns(ddl: string | null | undefined): boolean {
   // Used for both anchor tables: `integrations` (migration 0044) and
@@ -403,76 +555,41 @@ export function tableDdlOrThrow(sql: string | null | undefined, table: string): 
   return sql;
 }
 
-/** The DDL probe the CLI runs before {@link buildFootprintSql}. */
+/** The `integrations` DDL read. An oracle for the specs (see {@link ddlHasVendorHeldColumns}). */
 export const INTEGRATIONS_DDL_SQL = tableDdlQuery('integrations');
 
-/** AECI-1088: the same probe for `connector_evidenced_pairs`, whose vendor-held columns
- *  arrive with migration 0049. */
+/** AECI-1088: the same read for `connector_evidenced_pairs`. */
 export const EVIDENCED_PAIRS_DDL_SQL = tableDdlQuery('connector_evidenced_pairs');
 
-/** AECI-1007: does the per-side links table exist on this tier yet? One row when it
- *  does, none when migration 0045 has not reached it. */
+/** AECI-1007: one row when `integration_vendor_links` exists. An oracle for the specs. */
 export const VENDOR_LINKS_TABLE_SQL = tableExistsQuery('integration_vendor_links');
 
-/** AECI-1175: does the vendor-reply table exist on this tier yet? One row when it
- *  does, none when migration 0058 has not reached it. */
+/** AECI-1175: one row when `review_responses` exists. An oracle for the specs. */
 export const REVIEW_RESPONSES_TABLE_SQL = tableExistsQuery('review_responses');
 
-/** AECI-1613: does the reviewer-update table exist on this tier yet? One row when it
- *  does, none when migration 0108 has not reached it. */
-export const REVIEW_UPDATES_TABLE_SQL = tableExistsQuery('review_updates');
-
-/** AECI-2343: does the data-object list table exist on this tier yet? One row when it
- *  does, none when migration 0147 has not reached it. */
+/** AECI-2343: one row when `product_data_objects` exists. An oracle for the specs. */
 export const PRODUCT_DATA_OBJECTS_TABLE_SQL = tableExistsQuery('product_data_objects');
 
-/** AECI-1536: does the private-thread table exist on this tier yet? One row when it
- *  does, none when migration 0100 has not reached it. */
-export const CLAIM_THREADS_TABLE_SQL = tableExistsQuery('claim_threads');
-
-/** AECI-2039: does `claim_owner_answers` exist on the target tier (migration 0131)? */
-export const CLAIM_OWNER_ANSWERS_TABLE_SQL = tableExistsQuery('claim_owner_answers');
-
-/** AECI-2139: does `claim_aeci_corrections` exist on the target tier (migration 0138)? */
-export const CLAIM_AECI_CORRECTIONS_TABLE_SQL = tableExistsQuery('claim_aeci_corrections');
-
-/** AECI-2257: do the taxonomy tables carry migration 0143's stored counts yet? One row
- *  when they do, none before 0143 reaches the tier. */
-export const TAXONOMY_STORED_COUNTS_SQL = columnExistsQuery('taxonomy_categories', 'product_count');
-
-/** AECI-1350: does the `licenses` table exist on this tier yet? One row when it does,
- *  none when migration 0073 has not reached it. */
+/** AECI-1350: one row when `licenses` exists. An oracle for the specs. */
 export const LICENSES_TABLE_SQL = tableExistsQuery('licenses');
 
-/** AECI-1092: the contest table's DDL. It carries `evidenced_pair_id` on a tier
- *  migration 0050 has reached, and not before. */
-export const CONTESTS_DDL_SQL = tableDdlQuery('integration_field_challenges');
-
-/** AECI-1192: the `audit_log` DDL. It carries `vendor_id`, `product_id`, `vendor_tier`
- *  and `vendor_entitlement_status` on a tier migration 0063 has reached, and not before.
- *  SQLite appends an `ADD COLUMN` to the stored `CREATE TABLE` text, so the DDL shows it. */
+/** AECI-1192: the `audit_log` DDL read. SQLite appends an `ADD COLUMN` to the stored
+ *  `CREATE TABLE` text, so the DDL shows migration 0063's columns. An oracle. */
 export const AUDIT_LOG_DDL_SQL = tableDdlQuery('audit_log');
 
-/** AECI-929: the `page_views` DDL. It carries `pair_product_a_id` / `_b_id` on a tier
- *  migration 0067 has reached, and not before. Same `ADD COLUMN` reasoning as
- *  {@link AUDIT_LOG_DDL_SQL}. */
+/** AECI-929: the `page_views` DDL read, for migration 0067's pair columns. An oracle. */
 export const PAGE_VIEWS_DDL_SQL = tableDdlQuery('page_views');
 
 /** Does this `page_views` DDL carry 0067's pair columns? The last one added is the
- *  test. A tier without them has no row that can name the product on a pair side,
- *  so leaving them out of the plan loses nothing. */
+ *  test. An oracle for the specs. */
 export function ddlHasPageViewPairColumns(ddl: string | null | undefined): boolean {
   return typeof ddl === 'string' && /[`"[]?pair_product_b_id[`"\]]?\s+text\b/i.test(ddl);
 }
 
-/** Does this `audit_log` DDL carry 0063's columns? The last one added is the test. */
+/** Does this `audit_log` DDL carry 0063's columns? The last one added is the test. An
+ *  oracle for the specs. */
 export function ddlHasAuditVendorColumns(ddl: string | null | undefined): boolean {
   return typeof ddl === 'string' && /[`"[]?vendor_entitlement_status[`"\]]?\s+text\b/i.test(ddl);
-}
-
-/** Does this contest-table DDL carry 0050's evidenced-pair anchor? */
-export function ddlHasEvidencedContestAnchor(ddl: string | null): boolean {
-  return ddl !== null && ddl.includes('evidenced_pair_id');
 }
 
 /**
@@ -480,11 +597,8 @@ export function ddlHasEvidencedContestAnchor(ddl: string | null): boolean {
  * this product's own vendors. The one class `--withdraw-connector` may delete. A bare
  * predicate over `connector_evidenced_pairs`, unaliased, for a `WHERE`.
  */
-function ownConnectorHeldPairSql(p: string): string {
-  return (
-    `"connector_product_id" = ${p} AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')` +
-    ` AND "built_by_vendor_id" IN (SELECT "vendor_id" FROM "product_vendors" WHERE "product_id" = ${p})`
-  );
+function ownConnectorHeldPairSql(p: SQL): SQL {
+  return sql`"connector_product_id" = ${p} AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor') AND "built_by_vendor_id" IN (SELECT "vendor_id" FROM "product_vendors" WHERE "product_id" = ${p})`;
 }
 
 /**
@@ -494,18 +608,23 @@ function ownConnectorHeldPairSql(p: string): string {
  * count. Ordered by id, so two runs print the same list.
  */
 export function buildConnectorPairListingSql(id: string): string {
-  const p = `'${escapeSqlLiteral(id)}'`;
-  return (
-    `SELECT e."id" AS id, pa."slug" AS a_slug, pb."slug" AS b_slug, pc."slug" AS connector_slug, ` +
-    `CASE WHEN e."connector_product_id" = ${p} THEN 'connector' WHEN e."product_a_id" = ${p} THEN 'endpoint A' ELSE 'endpoint B' END AS role, ` +
-    `e."built_by_vendor_id" AS built_by_vendor_id, e."claimed_at" AS claimed_at, e."origin" AS origin, e."retired_at" AS retired_at, ` +
-    `(SELECT count(*) FROM "claims" c WHERE c."connector_evidenced_pair_id" = e."id") AS claims ` +
-    `FROM "connector_evidenced_pairs" e ` +
-    `JOIN "products" pa ON pa."id" = e."product_a_id" ` +
-    `JOIN "products" pb ON pb."id" = e."product_b_id" ` +
-    `JOIN "products" pc ON pc."id" = e."connector_product_id" ` +
-    `WHERE e."connector_product_id" = ${p} OR e."product_a_id" = ${p} OR e."product_b_id" = ${p} ` +
-    `ORDER BY e."id";`
+  const p = productParam(id);
+  return renderSqlText(
+    sql.join(
+      [
+        sql`SELECT e."id" AS id, pa."slug" AS a_slug, pb."slug" AS b_slug, pc."slug" AS connector_slug, `,
+        sql`CASE WHEN e."connector_product_id" = ${p} THEN 'connector' WHEN e."product_a_id" = ${p} THEN 'endpoint A' ELSE 'endpoint B' END AS role, `,
+        sql`e."built_by_vendor_id" AS built_by_vendor_id, e."claimed_at" AS claimed_at, e."origin" AS origin, e."retired_at" AS retired_at, `,
+        sql`(SELECT count(*) FROM "claims" c WHERE c."connector_evidenced_pair_id" = e."id") AS claims `,
+        sql`FROM "connector_evidenced_pairs" e `,
+        sql`JOIN "products" pa ON pa."id" = e."product_a_id" `,
+        sql`JOIN "products" pb ON pb."id" = e."product_b_id" `,
+        sql`JOIN "products" pc ON pc."id" = e."connector_product_id" `,
+        sql`WHERE e."connector_product_id" = ${p} OR e."product_a_id" = ${p} OR e."product_b_id" = ${p} `,
+        sql`ORDER BY e."id";`,
+      ],
+      sql``,
+    ),
   );
 }
 
@@ -542,6 +661,12 @@ export function formatConnectorPairListing(rows: readonly ConnectorPairListingRo
   ].join('\n');
 }
 
+/**
+ * One-row footprint: every table that references the product, plus the taxonomy
+ * slugs needed to build the cache-tag purge set. All scalar subqueries in a single
+ * SELECT (not a compound UNION — D1 caps compound-SELECT terms low). The product id is
+ * a bound value, written into every subquery as an escaped literal by `renderSqlText`.
+ */
 export function buildFootprintSql(
   id: string,
   opts: {
@@ -559,59 +684,64 @@ export function buildFootprintSql(
     productDataObjectsTable?: boolean;
   } = {},
 ): string {
-  const p = `'${escapeSqlLiteral(id)}'`;
+  const p = productParam(id);
   // AECI-2343: a module's or platform's data list. Deleted with the product, every row.
   const productDataObjects =
     (opts.productDataObjectsTable ?? true)
-      ? `(SELECT count(*) FROM "product_data_objects" WHERE "product_id" = ${p})`
-      : '0';
+      ? sql`(SELECT count(*) FROM "product_data_objects" WHERE "product_id" = ${p})`
+      : sql`0`;
   const s = scopes(p);
   // AECI-1007: per-side links the delete removes. Those on an endpoint integration
   // (the cascade), plus any link that names this product on a row it no longer sits
   // on (an endpoint re-point leaves the old product's link stored, and `product_id`
   // has no FK to clear it). The schema at HEAD has the table, so the default is
-  // true; the CLI passes its probe.
+  // true; the CLI passes the schema's answer.
   const vendorLinks =
     (opts.vendorLinksTable ?? true)
-      ? `(SELECT count(*) FROM "integration_vendor_links" WHERE "integration_id" IN (${s.integrations}) OR "product_id" = ${p})`
-      : '0';
+      ? sql`(SELECT count(*) FROM "integration_vendor_links" WHERE "integration_id" IN (${s.integrations}) OR "product_id" = ${p})`
+      : sql`0`;
   // AECI-1175: vendor replies on the reviews the delete removes.
   const reviewResponses =
     (opts.reviewResponsesTable ?? true)
-      ? `(SELECT count(*) FROM "review_responses" WHERE "review_id" IN (SELECT "id" FROM "reviews" WHERE "product_id" = ${p}))`
-      : '0';
+      ? sql`(SELECT count(*) FROM "review_responses" WHERE "review_id" IN (SELECT "id" FROM "reviews" WHERE "product_id" = ${p}))`
+      : sql`0`;
   // AECI-929: pair-page views that name the product on either side. One row is
   // counted once even if it could match both sides; it cannot, since `a ≠ b`.
   const pageViewPairs =
     (opts.pageViewPairColumns ?? true)
-      ? `(SELECT count(*) FROM "page_views" WHERE "pair_product_a_id" = ${p} OR "pair_product_b_id" = ${p})`
-      : '0';
+      ? sql`(SELECT count(*) FROM "page_views" WHERE "pair_product_a_id" = ${p} OR "pair_product_b_id" = ${p})`
+      : sql`0`;
   // AECI-1350: licenses assigned to the product, live and ended. Live ones refuse
   // without --force; both are NULLed and audited.
   const licensesTable = opts.licensesTable ?? true;
   const licensesLive = licensesTable
-    ? `(SELECT count(*) FROM "licenses" WHERE "assigned_product_id" = ${p} AND "ended_at" IS NULL)`
-    : '0';
+    ? sql`(SELECT count(*) FROM "licenses" WHERE "assigned_product_id" = ${p} AND "ended_at" IS NULL)`
+    : sql`0`;
   const licensesEnded = licensesTable
-    ? `(SELECT count(*) FROM "licenses" WHERE "assigned_product_id" = ${p} AND "ended_at" IS NOT NULL)`
-    : '0';
+    ? sql`(SELECT count(*) FROM "licenses" WHERE "assigned_product_id" = ${p} AND "ended_at" IS NOT NULL)`
+    : sql`0`;
   // AECI-1005: endpoint integrations the delete would cascade that are vendor-held,
   // plus `powered_by` rows it would detach. NULL-safe 0 when the columns are absent.
   const vendorHeld = opts.vendorHeldColumns
-    ? `(SELECT count(*) FROM "integrations" WHERE ("id" IN (${s.integrations}) OR ${s.poweredOnly}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor'))`
-    : '0';
+    ? sql`(SELECT count(*) FROM "integrations" WHERE ("id" IN (${s.integrations}) OR ${s.poweredOnly}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor'))`
+    : sql`0`;
   // AECI-1088: pairs the product touches, in any of the three roles, that are
   // vendor-held. Counted whatever `--delete-evidenced-pairs` says, because that flag
   // never authorises deleting one.
   const vendorHeldPairs = opts.vendorHeldPairColumns
-    ? `(SELECT count(*) FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor'))`
-    : '0';
+    ? sql`(SELECT count(*) FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor'))`
+    : sql`0`;
   // AECI-2047: the subset `--withdraw-connector` may delete. Held by the connector's own
   // vendor, on a pair this product delivers.
   const ownConnectorHeldPairs = opts.vendorHeldPairColumns
-    ? `(SELECT count(*) FROM "connector_evidenced_pairs" WHERE ${ownConnectorHeldPairSql(p)})`
-    : '0';
-  return `SELECT
+    ? sql`(SELECT count(*) FROM "connector_evidenced_pairs" WHERE ${ownConnectorHeldPairSql(p)})`
+    : sql`0`;
+  const slugs = (
+    expr: string,
+    from: SQL,
+    opts: { distinct: true } | { separator?: string } = {},
+  ): SQL => sql`(SELECT ${groupConcat(raw(expr), opts)} ${from})`;
+  return renderSqlText(sql`SELECT
     ${vendorHeld} AS vendor_held_integrations,
     ${vendorHeldPairs} AS vendor_held_evidenced_pairs,
     ${ownConnectorHeldPairs} AS vendor_held_own_connector_pairs,
@@ -641,13 +771,13 @@ export function buildFootprintSql(
     (SELECT count(*) FROM "product_trades" WHERE "product_id" = ${p}) AS product_trades,
     ${productDataObjects} AS product_data_objects,
     (SELECT count(*) FROM "product_extensions" WHERE "product_id" = ${p} OR "host_product_id" = ${p}) AS product_extensions,
-    (SELECT group_concat(tc."slug") FROM "product_categories" pc JOIN "taxonomy_categories" tc ON tc."id" = pc."category_id" WHERE pc."product_id" = ${p}) AS category_slugs,
-    (SELECT group_concat(ta."slug") FROM "product_audiences" pa JOIN "taxonomy_audiences" ta ON ta."id" = pa."audience_id" WHERE pa."product_id" = ${p}) AS audience_slugs,
-    (SELECT group_concat(tp."slug") FROM "product_phases" pp JOIN "taxonomy_phases" tp ON tp."id" = pp."phase_id" WHERE pp."product_id" = ${p}) AS phase_slugs,
-    (SELECT group_concat(tt."slug") FROM "product_trades" pt JOIN "taxonomy_trades" tt ON tt."id" = pt."trade_id" WHERE pt."product_id" = ${p}) AS trade_slugs,
-    (SELECT group_concat(DISTINCT po."slug") FROM "integrations" i JOIN "products" po ON po."id" = CASE WHEN i."source_product_id" = ${p} THEN i."target_product_id" ELSE i."source_product_id" END WHERE i."id" IN (${s.integrations})) AS integration_partner_slugs,
-    (SELECT group_concat(pa."slug" || ' ' || pb."slug" || ' ' || pc."slug") FROM "connector_evidenced_pairs" e JOIN "products" pa ON pa."id" = e."product_a_id" JOIN "products" pb ON pb."id" = e."product_b_id" JOIN "products" pc ON pc."id" = e."connector_product_id" WHERE e."id" IN (${s.pairs})) AS evidenced_pair_slugs,
-    (SELECT group_concat(v."slug") FROM "vendors" v WHERE v."id" IN (${vendorReachScopeSql(p, { includePairs: true })})) AS vendor_slugs;`;
+    ${slugs('tc."slug"', sql`FROM "product_categories" pc JOIN "taxonomy_categories" tc ON tc."id" = pc."category_id" WHERE pc."product_id" = ${p}`)} AS category_slugs,
+    ${slugs('ta."slug"', sql`FROM "product_audiences" pa JOIN "taxonomy_audiences" ta ON ta."id" = pa."audience_id" WHERE pa."product_id" = ${p}`)} AS audience_slugs,
+    ${slugs('tp."slug"', sql`FROM "product_phases" pp JOIN "taxonomy_phases" tp ON tp."id" = pp."phase_id" WHERE pp."product_id" = ${p}`)} AS phase_slugs,
+    ${slugs('tt."slug"', sql`FROM "product_trades" pt JOIN "taxonomy_trades" tt ON tt."id" = pt."trade_id" WHERE pt."product_id" = ${p}`)} AS trade_slugs,
+    ${slugs('po."slug"', sql`FROM "integrations" i JOIN "products" po ON po."id" = CASE WHEN i."source_product_id" = ${p} THEN i."target_product_id" ELSE i."source_product_id" END WHERE i."id" IN (${s.integrations})`, { distinct: true })} AS integration_partner_slugs,
+    ${slugs(`pa."slug" || ' ' || pb."slug" || ' ' || pc."slug"`, sql`FROM "connector_evidenced_pairs" e JOIN "products" pa ON pa."id" = e."product_a_id" JOIN "products" pb ON pb."id" = e."product_b_id" JOIN "products" pc ON pc."id" = e."connector_product_id" WHERE e."id" IN (${s.pairs})`)} AS evidenced_pair_slugs,
+    ${slugs('v."slug"', sql`FROM "vendors" v WHERE v."id" IN (${vendorReachScopeSql(p, { includePairs: true })})`)} AS vendor_slugs;`);
 }
 
 /** Raw footprint row as D1 returns it (`group_concat` → comma string or null). */
@@ -932,52 +1062,39 @@ export interface ProductDeleteArgs {
   /** `--withdraw-connector` (AECI-2047). Implies `deleteEvidencedPairs`, and lets the
    *  plan delete the pairs this product delivers that its own vendor holds. */
   withdrawConnector?: boolean;
-  /** AECI-1007: whether `integration_vendor_links` exists on the target tier. Defaults
-   *  to true, the schema at HEAD; the CLI passes its {@link VENDOR_LINKS_TABLE_SQL}
-   *  probe so a tier without migration 0045 gets a plan that never names the table. */
+  /*
+   * The table and column flags below say whether a later migration's table or columns
+   * exist. Each defaults to true, the schema at HEAD. The CLI passes
+   * {@link retractSchemaOptions}, read off the Drizzle schema, after
+   * {@link buildSchemaPreflightStatements} proved the tier carries them (AECI-2612).
+   * A false flag gets a plan that never names the table or column.
+   */
+  /** AECI-1007: `integration_vendor_links` exists (migration 0045). */
   vendorLinksTable?: boolean;
-  /** AECI-1175: whether `review_responses` exists on the target tier (migration
-   *  0058). Defaults to true; the CLI passes its {@link REVIEW_RESPONSES_TABLE_SQL}. */
+  /** AECI-1175: `review_responses` exists (migration 0058). */
   reviewResponsesTable?: boolean;
-  /** AECI-1613: whether `review_updates` exists on the target tier (migration 0108).
-   *  Defaults to true; the CLI passes its {@link REVIEW_UPDATES_TABLE_SQL}. */
+  /** AECI-1613: `review_updates` exists (migration 0108). */
   reviewUpdatesTable?: boolean;
-  /** AECI-2343: whether `product_data_objects` exists on the target tier (migration
-   *  0147). Defaults to true; the CLI passes its {@link PRODUCT_DATA_OBJECTS_TABLE_SQL}. */
+  /** AECI-2343: `product_data_objects` exists (migration 0147). */
   productDataObjectsTable?: boolean;
-  /** AECI-929: whether `page_views` has migration 0067's pair columns on the target
-   *  tier. Defaults to true; the CLI passes its {@link PAGE_VIEWS_DDL_SQL} probe. */
+  /** AECI-929: `page_views` has migration 0067's pair columns. */
   pageViewPairColumns?: boolean;
-  /** AECI-1088 review: whether `integrations` has migration 0044's vendor-held columns.
-   *  Defaults to true, the schema at HEAD; the CLI passes its probe. */
+  /** AECI-1088 review: `integrations` has migration 0044's vendor-held columns. */
   vendorHeldColumns?: boolean;
   /** AECI-1088 review: the same for `connector_evidenced_pairs` and migration 0049. */
   vendorHeldPairColumns?: boolean;
-  /** AECI-1192: whether `audit_log` has migration 0063's columns on the target tier.
-   *  Defaults to true, the schema at HEAD; the CLI passes its {@link AUDIT_LOG_DDL_SQL}
-   *  probe so a tier without them gets tombstones that never name them. */
+  /** AECI-1192: `audit_log` has migration 0063's columns. Without them the tombstones
+   *  never name them. */
   auditVendorColumns?: boolean;
-  /** AECI-1092: whether `integration_field_challenges.evidenced_pair_id` exists on
-   *  the target tier (migration 0050). Defaults to true, the schema at HEAD; the CLI
-   *  passes its {@link CONTESTS_DDL_SQL} probe. */
+  /** AECI-1092: `integration_field_challenges.evidenced_pair_id` exists (migration 0050). */
   evidencedContestAnchor?: boolean;
-  /** AECI-1350: whether `licenses` exists on the target tier (migration 0073). Defaults
-   *  to true, the schema at HEAD; the CLI passes its {@link LICENSES_TABLE_SQL} probe so
-   *  a tier without it gets a plan that never names the table. */
+  /** AECI-1350: `licenses` exists (migration 0073). */
   licensesTable?: boolean;
-  /** AECI-1536: whether `claim_threads` exists on the target tier (migration 0100).
-   *  Defaults to true, the schema at HEAD; the CLI passes its
-   *  {@link CLAIM_THREADS_TABLE_SQL} probe so a tier without it gets a plan that never
-   *  names the table. */
+  /** AECI-1536: `claim_threads` exists (migration 0100). */
   claimThreadsTable?: boolean;
-  /** AECI-2039: whether `claim_owner_answers` exists on the target tier (migration
-   *  0131). Defaults to true, the schema at HEAD. The CLI passes its
-   *  {@link CLAIM_OWNER_ANSWERS_TABLE_SQL} probe, as for every table a later migration
-   *  added, so a tier without it gets a plan that never names the table. */
+  /** AECI-2039: `claim_owner_answers` exists (migration 0131). */
   claimOwnerAnswersTable?: boolean;
-  /** AECI-2139: whether `claim_aeci_corrections` exists on the target tier (migration
-   *  0138). Defaults to true, the schema at HEAD. The CLI passes its
-   *  {@link CLAIM_AECI_CORRECTIONS_TABLE_SQL} probe. */
+  /** AECI-2139: `claim_aeci_corrections` exists (migration 0138). */
   claimAeciCorrectionsTable?: boolean;
   /** AECI-2249: the endpoint products to recount and stamp after the product DELETE
    *  ({@link buildEdgeScopeSql}), and the reconciler's `recomputeSql(columns)` with its
@@ -1011,19 +1128,6 @@ export const VENDOR_HELD_ABORT_MESSAGE =
   '  Re-run without --apply to see it. The owner retires the row, or AECi rules on it first\n' +
   '  (ADR 0035).';
 
-function sqlLiteral(v: string | number | boolean | null | undefined): string {
-  if (v === null || v === undefined) return 'NULL';
-  if (typeof v === 'number') return String(v);
-  if (typeof v === 'boolean') return v ? '1' : '0';
-  return `'${escapeSqlLiteral(v)}'`;
-}
-
-/** A v4-shaped UUID minted in SQLite, one per selected row. */
-const SQL_UUID =
-  `lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || ` +
-  `substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || ` +
-  `substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))`;
-
 const AUDIT_COLS = `"id","actor_id","actor_type","action","entity_type","entity_id","before_state","metadata","created_at"`;
 
 /**
@@ -1032,11 +1136,11 @@ const AUDIT_COLS = `"id","actor_id","actor_type","action","entity_type","entity_
  * `product_vendors` rows before the product's own tombstone, and an owned product is
  * retracted only with `--force`. Omitted on a tier without migration 0063.
  */
-function auditCols(args: ProductDeleteArgs): string {
-  return (args.auditVendorColumns ?? true) ? `${AUDIT_COLS},"product_id"` : AUDIT_COLS;
+function auditCols(args: ProductDeleteArgs): SQL {
+  return raw((args.auditVendorColumns ?? true) ? `${AUDIT_COLS},"product_id"` : AUDIT_COLS);
 }
-function auditProductVal(args: ProductDeleteArgs): string {
-  return (args.auditVendorColumns ?? true) ? `, ${sqlLiteral(args.product.id)}` : '';
+function auditProductVal(args: ProductDeleteArgs): SQL {
+  return (args.auditVendorColumns ?? true) ? sql`, ${args.product.id}` : sql``;
 }
 
 function metadataJson(args: ProductDeleteArgs, table: string, reason: string): string {
@@ -1057,30 +1161,26 @@ function metadataJson(args: ProductDeleteArgs, table: string, reason: string): s
   });
 }
 
-/** One `INSERT … SELECT` that writes a tombstone per row the `FROM`/`WHERE` selects. */
+/** One `INSERT … SELECT` that writes a tombstone per row the `FROM`/`WHERE` selects.
+ *  Each row mints its own id in SQL ({@link randomUuidV4}). */
 function tombstoneSelect(o: {
   args: ProductDeleteArgs;
   action: string;
   entityType: string;
   table: string;
   reason: string;
-  beforeState: string;
-  from: string;
-}): string {
-  return (
-    `INSERT INTO "audit_log" (${auditCols(o.args)}) SELECT ${SQL_UUID}, NULL, 'system', ` +
-    `${sqlLiteral(o.action)}, ${sqlLiteral(o.entityType)}, "id", ${o.beforeState}, ` +
-    `${sqlLiteral(metadataJson(o.args, o.table, o.reason))}, ${sqlLiteral(o.args.now)}` +
-    `${auditProductVal(o.args)} ${o.from};`
-  );
+  beforeState: SQL;
+  from: SQL;
+}): SQL {
+  return sql`INSERT INTO "audit_log" (${auditCols(o.args)}) SELECT ${randomUuidV4()}, NULL, 'system', ${o.action}, ${o.entityType}, "id", ${o.beforeState}, ${metadataJson(o.args, o.table, o.reason)}, ${o.args.now}${auditProductVal(o.args)} ${o.from};`;
 }
 
 /** `json_object('col', "col", …)` over the named columns of the selected row. */
-function rowJson(cols: string[]): string {
-  return `json_object(${cols.map((c) => `'${c}', "${c}"`).join(', ')})`;
+function rowJson(cols: readonly string[]): SQL {
+  return jsonObject(Object.fromEntries(cols.map((c) => [c, raw(`"${c}"`)])));
 }
 
-function productTombstone(args: ProductDeleteArgs, guard: string): string {
+function productTombstone(args: ProductDeleteArgs, guard: SQL): SQL {
   const f = args.footprint;
   const beforeState = {
     table: 'products',
@@ -1118,54 +1218,47 @@ function productTombstone(args: ProductDeleteArgs, guard: string): string {
       licenses_ended: f.licensesEnded,
     },
   };
-  const vals = [
-    sqlLiteral(args.auditId),
-    'NULL',
-    sqlLiteral('system'),
-    sqlLiteral('product.deleted'),
-    sqlLiteral('product'),
-    sqlLiteral(args.product.id),
-    sqlLiteral(JSON.stringify(beforeState)),
-    sqlLiteral(metadataJson(args, 'products', 'retracted')),
-    sqlLiteral(args.now),
-  ];
   // Gated on the same predicate as the product DELETE, so a row that was not deleted
   // is never tombstoned.
-  return `INSERT INTO "audit_log" (${auditCols(args)}) SELECT ${vals.join(', ')}${auditProductVal(args)} WHERE ${guard};`;
+  return sql`INSERT INTO "audit_log" (${auditCols(args)}) SELECT ${args.auditId}, NULL, 'system', 'product.deleted', 'product', ${args.product.id}, ${JSON.stringify(beforeState)}, ${metadataJson(args, 'products', 'retracted')}, ${args.now}${auditProductVal(args)} WHERE ${guard};`;
 }
 
 // ─── Licenses (AECI-1350) ────────────────────────────────────────────────────
 
 /** `lib/license.ts`'s `LICENSE_ENTITY_TYPE` and `LICENSE_ACTION.unassigned`. Not
- *  imported: that module pulls in Drizzle, and this one is pure SQL text. The spec
- *  pins the two against it. */
+ *  imported: that module pulls in the app's routes and services, and this one only
+ *  builds SQL. The spec pins the two against it. */
 export const LICENSE_AUDIT_ENTITY_TYPE = 'billing_account';
 export const LICENSE_UNASSIGNED_ACTION = 'license.unassigned';
 
+/** The JSON constants `true` and `false`, as nested JSON rather than text. */
+const JSON_TRUE = jsonValue(raw(`'true'`));
+const JSON_FALSE = jsonValue(raw(`'false'`));
+
 /** A SQLite integer flag as a JSON boolean, the way `JSON.stringify` writes it. */
-function jsonBool(col: string): string {
-  return `CASE WHEN ${col} THEN json('true') ELSE json('false') END`;
+function jsonBool(col: string): SQL {
+  return sql`CASE WHEN ${raw(col)} THEN ${JSON_TRUE} ELSE ${JSON_FALSE} END`;
 }
 
 /**
  * `licenseState` in `lib/license.ts`, as SQL over the row aliased `l`. `overrides`
  * replaces a key's value expression, for the after-state.
  */
-function licenseStateJson(overrides: Record<string, string> = {}): string {
-  const cols: Array<[string, string]> = [
-    ['source', 'l."source"'],
-    ['starts_at', 'l."starts_at"'],
-    ['ends_at', 'l."ends_at"'],
-    ['ended_at', 'l."ended_at"'],
-    ['end_reason', 'l."end_reason"'],
-    ['reference', 'l."reference"'],
-    ['stripe_subscription_id', 'l."stripe_subscription_id"'],
-    ['assigned_product_id', 'l."assigned_product_id"'],
+function licenseStateJson(overrides: Readonly<Record<string, SQL>> = {}): SQL {
+  const cols: Array<[string, SQL]> = [
+    ['source', raw('l."source"')],
+    ['starts_at', raw('l."starts_at"')],
+    ['ends_at', raw('l."ends_at"')],
+    ['ended_at', raw('l."ended_at"')],
+    ['end_reason', raw('l."end_reason"')],
+    ['reference', raw('l."reference"')],
+    ['stripe_subscription_id', raw('l."stripe_subscription_id"')],
+    ['assigned_product_id', raw('l."assigned_product_id"')],
     ['release_at_renewal', jsonBool('l."release_at_renewal"')],
     ['cancel_at_term_end', jsonBool('l."cancel_at_term_end"')],
-    ['cancel_reason', 'l."cancel_reason"'],
+    ['cancel_reason', raw('l."cancel_reason"')],
   ];
-  return `json_object(${cols.map(([k, v]) => `'${k}', ${overrides[k] ?? v}`).join(', ')})`;
+  return jsonObject(Object.fromEntries(cols.map(([k, v]) => [k, overrides[k] ?? v])));
 }
 
 /**
@@ -1174,19 +1267,16 @@ function licenseStateJson(overrides: Record<string, string> = {}): string {
  * UPDATEs (the plan before the write, as `lib/license.ts` records it). The tier is
  * always `verified`: the vendor holds at least the license being audited, and every
  * license snapshot records that one paid rung. Dates compare as parsed instants
- * (`julianday`); an unparseable `ends_at` keeps a license live, as in the TypeScript.
- * A latest ended license ended `revoked` or `banned` reads `revoked`, the snapshot's
- * split (`retract-product.spec.ts` pins the two).
+ * ({@link timestampInstant}); an unparseable `ends_at` keeps a license live, as in the
+ * TypeScript. A latest ended license ended `revoked` or `banned` reads `revoked`, the
+ * snapshot's split (`retract-product.spec.ts` pins the two).
  */
-function licensePlanStatusSql(vendorExpr: string, now: string): string {
-  const ofVendor = `FROM "licenses" x JOIN "billing_accounts" xb ON xb."id" = x."billing_account_id" WHERE xb."vendor_id" = ${vendorExpr}`;
-  const notPastTerm = `(x."ends_at" IS NULL OR julianday(x."ends_at") IS NULL OR julianday(x."ends_at") > julianday(${now}))`;
-  return (
-    `CASE WHEN EXISTS (SELECT 1 ${ofVendor} AND x."ended_at" IS NULL) THEN ` +
-    `CASE WHEN EXISTS (SELECT 1 ${ofVendor} AND x."ended_at" IS NULL AND ${notPastTerm}) THEN 'active' ELSE 'expired' END ` +
-    `WHEN (SELECT x."end_reason" ${ofVendor} ORDER BY julianday(x."ended_at") IS NULL, julianday(x."ended_at") DESC LIMIT 1) IN ('revoked', 'banned') THEN 'revoked' ` +
-    `ELSE 'expired' END`
-  );
+function licensePlanStatusSql(vendorExpr: SQL, now: string): SQL {
+  const ofVendor = sql`FROM "licenses" x JOIN "billing_accounts" xb ON xb."id" = x."billing_account_id" WHERE xb."vendor_id" = ${vendorExpr}`;
+  const endsAt = timestampInstant(raw('x."ends_at"'));
+  const endedAt = timestampInstant(raw('x."ended_at"'));
+  const notPastTerm = sql`(x."ends_at" IS NULL OR ${endsAt} IS NULL OR ${endsAt} > ${timestampInstant(now)})`;
+  return sql`CASE WHEN EXISTS (SELECT 1 ${ofVendor} AND x."ended_at" IS NULL) THEN CASE WHEN EXISTS (SELECT 1 ${ofVendor} AND x."ended_at" IS NULL AND ${notPastTerm}) THEN 'active' ELSE 'expired' END WHEN (SELECT x."end_reason" ${ofVendor} ORDER BY ${endedAt} IS NULL, ${endedAt} DESC LIMIT 1) IN ('revoked', 'banned') THEN 'revoked' ELSE 'expired' END`;
 }
 
 /**
@@ -1196,46 +1286,43 @@ function licensePlanStatusSql(vendorExpr: string, now: string): string {
  * `licenseState`. `live` picks the live or the ended arm (see the header). Gated on
  * `guard`, the product DELETE's own, so a refused retraction writes none.
  */
-function licenseUnassignAudit(args: ProductDeleteArgs, guard: string, live: boolean): string {
-  const p = sqlLiteral(args.product.id);
-  const now = sqlLiteral(args.now);
+function licenseUnassignAudit(args: ProductDeleteArgs, guard: SQL, live: boolean): SQL {
+  const p = args.product.id;
+  const now = args.now;
   const after = live
-    ? licenseStateJson({ assigned_product_id: 'NULL', release_at_renewal: "json('false')" })
-    : licenseStateJson({ assigned_product_id: 'NULL' });
+    ? licenseStateJson({ assigned_product_id: raw('NULL'), release_at_renewal: JSON_FALSE })
+    : licenseStateJson({ assigned_product_id: raw('NULL') });
   const reason = live
     ? 'assigned product retracted; live license unassigned and kept on its billing account'
     : "assigned product retracted; ended license's history pointer set to NULL";
-  const metadata = `json_set(${sqlLiteral(
+  const metadata = jsonSet(
     JSON.stringify({
       ...JSON.parse(metadataJson(args, 'licenses', reason)),
       // Unassigning never changes whether a license is live, so the mirror cannot move.
       verified_flipped: false,
     }),
-  )}, '$.license_id', l."id")`;
-  const vendorCols = args.auditVendorColumns ?? true;
-  const cols =
-    `"id","actor_id","actor_type","action","entity_type","entity_id","before_state","after_state","metadata","created_at"` +
-    (vendorCols ? `,"vendor_id","product_id","vendor_tier","vendor_entitlement_status"` : '');
-  const vendorVals = vendorCols
-    ? `, ba."vendor_id", ${p}, 'verified', ${licensePlanStatusSql('ba."vendor_id"', now)}`
-    : '';
-  return (
-    `INSERT INTO "audit_log" (${cols}) SELECT ${SQL_UUID}, NULL, 'system', ` +
-    `${sqlLiteral(LICENSE_UNASSIGNED_ACTION)}, ${sqlLiteral(LICENSE_AUDIT_ENTITY_TYPE)}, l."billing_account_id", ` +
-    `${licenseStateJson()}, ${after}, ${metadata}, ${now}${vendorVals} ` +
-    `FROM "licenses" l JOIN "billing_accounts" ba ON ba."id" = l."billing_account_id" ` +
-    `WHERE l."assigned_product_id" = ${p} AND l."ended_at" IS ${live ? '' : 'NOT '}NULL AND ${guard};`
+    [['$.license_id', raw('l."id"')]],
   );
+  const vendorCols = args.auditVendorColumns ?? true;
+  const cols = raw(
+    `"id","actor_id","actor_type","action","entity_type","entity_id","before_state","after_state","metadata","created_at"` +
+      (vendorCols ? `,"vendor_id","product_id","vendor_tier","vendor_entitlement_status"` : ''),
+  );
+  const vendorVals = vendorCols
+    ? sql`, ba."vendor_id", ${p}, 'verified', ${licensePlanStatusSql(raw('ba."vendor_id"'), now)}`
+    : sql``;
+  const endedIs = raw(live ? 'IS NULL' : 'IS NOT NULL');
+  return sql`INSERT INTO "audit_log" (${cols}) SELECT ${randomUuidV4()}, NULL, 'system', ${LICENSE_UNASSIGNED_ACTION}, ${LICENSE_AUDIT_ENTITY_TYPE}, l."billing_account_id", ${licenseStateJson()}, ${after}, ${metadata}, ${now}${vendorVals} FROM "licenses" l JOIN "billing_accounts" ba ON ba."id" = l."billing_account_id" WHERE l."assigned_product_id" = ${p} AND l."ended_at" ${endedIs} AND ${guard};`;
 }
 
 /** The license UPDATEs the audit rows above describe. Live: what
  *  `unassignLicenseStatements` writes. Ended: only the pointer, as the FK would. */
-function licenseUnassignUpdates(args: ProductDeleteArgs, guard: string): string[] {
-  const p = sqlLiteral(args.product.id);
-  const now = sqlLiteral(args.now);
+function licenseUnassignUpdates(args: ProductDeleteArgs, guard: SQL): SQL[] {
+  const p = args.product.id;
+  const now = args.now;
   return [
-    `UPDATE "licenses" SET "assigned_product_id" = NULL, "assigned_at" = NULL, "release_at_renewal" = 0, "updated_at" = ${now} WHERE "assigned_product_id" = ${p} AND "ended_at" IS NULL AND ${guard};`,
-    `UPDATE "licenses" SET "assigned_product_id" = NULL, "updated_at" = ${now} WHERE "assigned_product_id" = ${p} AND "ended_at" IS NOT NULL AND ${guard};`,
+    sql`UPDATE "licenses" SET "assigned_product_id" = NULL, "assigned_at" = NULL, "release_at_renewal" = 0, "updated_at" = ${now} WHERE "assigned_product_id" = ${p} AND "ended_at" IS NULL AND ${guard};`,
+    sql`UPDATE "licenses" SET "assigned_product_id" = NULL, "updated_at" = ${now} WHERE "assigned_product_id" = ${p} AND "ended_at" IS NOT NULL AND ${guard};`,
   ];
 }
 
@@ -1253,21 +1340,22 @@ export const THREAD_AUDIT_ENTITY_TYPE = 'claim_thread';
  * text). `metadata.claimId` names the claim that went and `metadata.closedReason` the
  * reason, the keys every other close writes (`threadCloseStatements`, AECI-1544).
  */
-function threadCloseAudit(args: ProductDeleteArgs, claimScope: string): string {
-  const now = sqlLiteral(args.now);
-  const metadata = `json_set(${sqlLiteral(
+function threadCloseAudit(args: ProductDeleteArgs, claimScope: SQL): SQL {
+  const now = args.now;
+  const metadata = jsonSet(
     metadataJson(args, 'claim_threads', 'claim deleted with its retracted product'),
-  )}, '$.claimId', t."claim_id", '$.closedReason', 'claim_removed')`;
-  const cols = `"id","actor_id","actor_type","action","entity_type","entity_id","after_state","metadata","created_at"${
-    (args.auditVendorColumns ?? true) ? ',"product_id"' : ''
-  }`;
-  return (
-    `INSERT INTO "audit_log" (${cols}) SELECT ${SQL_UUID}, NULL, 'system', ` +
-    `${sqlLiteral(THREAD_CLOSED_ACTION)}, ${sqlLiteral(THREAD_AUDIT_ENTITY_TYPE)}, t."id", ` +
-    `json_object('closedAt', ${now}, 'closedReason', 'claim_removed'), ${metadata}, ${now}` +
-    `${auditProductVal(args)} FROM "claim_threads" t ` +
-    `WHERE t."claim_id" IN (${claimScope}) AND t."closed_at" IS NULL;`
+    [
+      ['$.claimId', raw('t."claim_id"')],
+      ['$.closedReason', raw(`'claim_removed'`)],
+    ],
   );
+  const cols = raw(
+    `"id","actor_id","actor_type","action","entity_type","entity_id","after_state","metadata","created_at"${
+      (args.auditVendorColumns ?? true) ? ',"product_id"' : ''
+    }`,
+  );
+  const after = jsonObject({ closedAt: now, closedReason: raw(`'claim_removed'`) });
+  return sql`INSERT INTO "audit_log" (${cols}) SELECT ${randomUuidV4()}, NULL, 'system', ${THREAD_CLOSED_ACTION}, ${THREAD_AUDIT_ENTITY_TYPE}, t."id", ${after}, ${metadata}, ${now}${auditProductVal(args)} FROM "claim_threads" t WHERE t."claim_id" IN (${claimScope}) AND t."closed_at" IS NULL;`;
 }
 
 /** `lib/claim-thread-lifecycle.ts`'s close-notice kind and registry id (AECI-1548).
@@ -1286,35 +1374,40 @@ export const NOTIFICATION_SENT_ACTION = 'notification.sent';
  */
 function threadCloseNotices(
   args: ProductDeleteArgs,
-  claimScope: string,
+  claimScope: SQL,
   notification: Extract<PortalNotificationId, 'portal-thread-closed'>,
-): string[] {
+): SQL[] {
   const row = { action: NOTIFICATION_SENT_ACTION, notificationId: notification };
-  const now = sqlLiteral(args.now);
+  const now = args.now;
   const withVendor = args.auditVendorColumns ?? true;
-  const cols = `"id","actor_id","actor_type","action","entity_type","entity_id","metadata","created_at"${
-    withVendor ? ',"vendor_id"' : ''
-  }`;
+  const cols = raw(
+    `"id","actor_id","actor_type","action","entity_type","entity_id","metadata","created_at"${
+      withVendor ? ',"vendor_id"' : ''
+    }`,
+  );
   return [
     ['vendor_a_id', 'vendor_b_id'],
     ['vendor_b_id', 'vendor_a_id'],
   ].map(([recipient, other]) => {
-    const metadata =
-      `json_object('kind', ${sqlLiteral(THREAD_CLOSED_NOTIFICATION_KIND)}, ` +
-      `'notificationId', ${sqlLiteral(row.notificationId)}, ` +
-      `'vendorId', t."${recipient}", 'otherVendorId', t."${other}", ` +
-      `'otherVendorName', (SELECT v."company_name" FROM "vendors" v WHERE v."id" = t."${other}"), ` +
-      `'threadId', t."id", 'claimId', t."claim_id", 'closedReason', 'claim_removed', ` +
-      // json() keeps the nested object: SQLite drops the JSON subtype at a subquery
+    const metadata = jsonObject({
+      kind: THREAD_CLOSED_NOTIFICATION_KIND,
+      notificationId: row.notificationId,
+      vendorId: raw(`t."${recipient}"`),
+      otherVendorId: raw(`t."${other}"`),
+      otherVendorName: raw(
+        `(SELECT v."company_name" FROM "vendors" v WHERE v."id" = t."${other}")`,
+      ),
+      threadId: raw('t."id"'),
+      claimId: raw('t."claim_id"'),
+      closedReason: raw(`'claim_removed'`),
+      // jsonValue keeps the nested object: SQLite drops the JSON subtype at a subquery
       // boundary, so without it `dataObject` lands as an escaped string.
-      `'dataObject', json((SELECT json_object('slug', d."slug", 'name', d."name") FROM "claims" c ` +
-      `JOIN "taxonomy_data_objects" d ON d."id" = c."data_object_id" WHERE c."id" = t."claim_id")))`;
-    return (
-      `INSERT INTO "audit_log" (${cols}) SELECT ${SQL_UUID}, NULL, 'system', ` +
-      `${sqlLiteral(row.action)}, ${sqlLiteral(THREAD_AUDIT_ENTITY_TYPE)}, t."id", ` +
-      `${metadata}, ${now}${withVendor ? `, t."${recipient}"` : ''} FROM "claim_threads" t ` +
-      `WHERE t."claim_id" IN (${claimScope}) AND t."closed_at" IS NULL;`
-    );
+      dataObject: jsonValue(
+        sql`(SELECT ${jsonObject({ slug: raw('d."slug"'), name: raw('d."name"') })} FROM "claims" c JOIN "taxonomy_data_objects" d ON d."id" = c."data_object_id" WHERE c."id" = t."claim_id")`,
+      ),
+    });
+    const recipientVal = withVendor ? sql`, ${raw(`t."${recipient}"`)}` : sql``;
+    return sql`INSERT INTO "audit_log" (${cols}) SELECT ${randomUuidV4()}, NULL, 'system', ${row.action}, ${THREAD_AUDIT_ENTITY_TYPE}, t."id", ${metadata}, ${now}${recipientVal} FROM "claim_threads" t WHERE t."claim_id" IN (${claimScope}) AND t."closed_at" IS NULL;`;
   });
 }
 
@@ -1326,15 +1419,12 @@ function threadCloseNotices(
  * close time (both `coalesce`, so the CHECK that pairs them always holds), and an
  * existing snapshot is kept.
  */
-function threadDetachUpdate(args: ProductDeleteArgs, claimScope: string): string {
-  const now = sqlLiteral(args.now);
-  return (
-    `UPDATE "claim_threads" SET "claim_id" = NULL, ` +
-    `"anchor_snapshot" = coalesce("anchor_snapshot", (SELECT json_object('anchorId', c."anchor_id", 'dataObjectId', c."data_object_id") FROM "claims" c WHERE c."id" = "claim_threads"."claim_id")), ` +
-    `"closed_at" = coalesce("closed_at", ${now}), ` +
-    `"closed_reason" = coalesce("closed_reason", 'claim_removed') ` +
-    `WHERE "claim_id" IN (${claimScope});`
-  );
+function threadDetachUpdate(args: ProductDeleteArgs, claimScope: SQL): SQL {
+  const snapshot = jsonObject({
+    anchorId: raw('c."anchor_id"'),
+    dataObjectId: raw('c."data_object_id"'),
+  });
+  return sql`UPDATE "claim_threads" SET "claim_id" = NULL, "anchor_snapshot" = coalesce("anchor_snapshot", (SELECT ${snapshot} FROM "claims" c WHERE c."id" = "claim_threads"."claim_id")), "closed_at" = coalesce("closed_at", ${args.now}), "closed_reason" = coalesce("closed_reason", 'claim_removed') WHERE "claim_id" IN (${claimScope});`;
 }
 
 /**
@@ -1343,29 +1433,33 @@ function threadDetachUpdate(args: ProductDeleteArgs, claimScope: string): string
  *   - **The database clock, at the write.** A timestamp taken in the CLI before the
  *     batch commits can fall at or before a sync's cutoff while the row is still
  *     invisible to that sync's read. The sync then advances past it and never reads it.
- *     `strftime('now')` is the commit's own time, so a row the sync could not see is
- *     newer than its cutoff and lands in the next window.
+ *     {@link isoTimestampNow} is the commit's own time, so a row the sync could not see
+ *     is newer than its cutoff and lands in the next window.
  *   - **Never at or behind the stored `vendors` watermark.** One millisecond past it
  *     when it is ahead of the clock, because the window is `updated_at > watermark`.
  * Same ISO-8601 millisecond `Z` form as `toISOString()`, so text order is time order.
  * The retraction consumer (`scripts/ops/2026-09-retraction-consumer/consume.mjs`) cannot
  * import this module and carries the same text; `retract-product.spec.ts` pins the copy.
  */
-export const VENDOR_FRESHNESS_STAMP_SQL = freshnessStampSql('vendors');
+export const VENDOR_FRESHNESS_STAMP_SQL = renderSqlText(freshnessStamp('vendors'));
 
 /**
  * The `products.updated_at` twin of {@link VENDOR_FRESHNESS_STAMP_SQL} (AECI-2249). The
  * same two rules, against the `$.products` field of the same watermark row. The retract
  * writes it on every product whose `integration_count` it recomputes.
  */
-export const PRODUCT_FRESHNESS_STAMP_SQL = freshnessStampSql('products');
+export const PRODUCT_FRESHNESS_STAMP_SQL = renderSqlText(freshnessStamp('products'));
 
 /** The watermark-safe freshness stamp for one sync entity. Both exported constants are
  *  built here, so the two rules cannot drift apart. */
-function freshnessStampSql(entity: 'vendors' | 'products'): string {
-  return (
-    `max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(sc."value", '$.${entity}'), '+0.001 seconds') ` +
-    `FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), ''))`
+function freshnessStamp(entity: 'vendors' | 'products'): SQL {
+  const pastWatermark = isoTimestampShift(
+    jsonExtract(raw('sc."value"'), `$.${entity}`),
+    '+0.001 seconds',
+  );
+  return scalarMax(
+    isoTimestampNow(),
+    sql`coalesce((SELECT ${pastWatermark} FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), '')`,
   );
 }
 
@@ -1376,20 +1470,16 @@ function freshnessStampSql(entity: 'vendors' | 'products'): string {
  * each pair. The vendor reach stamp and the edge-scope read share it, so the vendors
  * stamped and the products recounted are the same set.
  */
-function edgeEndpointPredicates(
-  col: string,
-  productIdLiteral: string,
-  opts: { includePairs: boolean },
-): string[] {
-  const s = scopes(productIdLiteral, opts);
-  const edgeScope = `SELECT "id" FROM "integrations" WHERE "id" IN (${s.integrations}) OR (${s.poweredOnly})`;
+function edgeEndpointPredicates(col: SQL, p: SQL, opts: { includePairs: boolean }): SQL[] {
+  const s = scopes(p, opts);
+  const edgeScope = sql`SELECT "id" FROM "integrations" WHERE "id" IN (${s.integrations}) OR (${s.poweredOnly})`;
   return [
-    `${col} IN (SELECT "source_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
-    `${col} IN (SELECT "target_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
+    sql`${col} IN (SELECT "source_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
+    sql`${col} IN (SELECT "target_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
     ...(opts.includePairs
       ? ['product_a_id', 'product_b_id', 'connector_product_id'].map(
           (c) =>
-            `${col} IN (SELECT "${c}" FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}))`,
+            sql`${col} IN (SELECT ${raw(`"${c}"`)} FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}))`,
         )
       : []),
   ];
@@ -1414,15 +1504,16 @@ function edgeEndpointPredicates(
  * `wrangler d1 execute`, with no Drizzle handle. No `audit_log` row: the stamp is a
  * freshness bump, like the retraction consumer's `products.updated_at` bump, and the
  * tombstones in this batch already record the change.
+ *
+ * `productId` is bound, and written in as an escaped literal (AECI-2612). Before, it
+ * took a quoted literal as SQL text.
  */
-export function vendorReachStampSql(
-  productIdLiteral: string,
-  opts: { includePairs: boolean },
-): string {
-  return (
-    `UPDATE "vendors" SET "updated_at" = ${VENDOR_FRESHNESS_STAMP_SQL} WHERE "id" IN ` +
-    `(${vendorReachScopeSql(productIdLiteral, opts)});`
-  );
+export function vendorReachStampSql(productId: string, opts: { includePairs: boolean }): string {
+  return renderSqlText(vendorReachStamp(productParam(productId), opts));
+}
+
+function vendorReachStamp(p: SQL, opts: { includePairs: boolean }): SQL {
+  return sql`UPDATE "vendors" SET "updated_at" = ${freshnessStamp('vendors')} WHERE "id" IN (${vendorReachScopeSql(p, opts)});`;
 }
 
 /**
@@ -1431,12 +1522,10 @@ export function vendorReachStampSql(
  * and the footprint reads their slugs for the `vendor:` purge (AECI-2221), so the
  * vendors re-indexed and the vendor pages purged are the same set.
  */
-function vendorReachScopeSql(productIdLiteral: string, opts: { includePairs: boolean }): string {
-  const touched = [
-    `pv."product_id" = ${productIdLiteral}`,
-    ...edgeEndpointPredicates('pv."product_id"', productIdLiteral, opts),
-  ];
-  return `SELECT pv."vendor_id" FROM "product_vendors" pv WHERE ${touched.join(' OR ')}`;
+function vendorReachScopeSql(p: SQL, opts: { includePairs: boolean }): SQL {
+  const col = raw('pv."product_id"');
+  const touched = [sql`${col} = ${p}`, ...edgeEndpointPredicates(col, p, opts)];
+  return sql`SELECT pv."vendor_id" FROM "product_vendors" pv WHERE ${sql.join(touched, sql` OR `)}`;
 }
 
 /**
@@ -1451,18 +1540,18 @@ function vendorReachScopeSql(productIdLiteral: string, opts: { includePairs: boo
  * feed {@link ProductDeleteArgs.recount}. Three compound terms, under D1's cap of five.
  */
 export function buildEdgeScopeSql(id: string, opts: { includePairs: boolean }): string {
-  const p = `'${escapeSqlLiteral(id)}'`;
+  const p = productParam(id);
   const s = scopes(p, opts);
   const terms = [
-    `SELECT 'integration' AS kind, "id" AS id FROM "integrations" WHERE "id" IN (${s.integrations})`,
+    sql`SELECT 'integration' AS kind, "id" AS id FROM "integrations" WHERE "id" IN (${s.integrations})`,
     ...(opts.includePairs
       ? [
-          `SELECT 'pair' AS kind, "id" AS id FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs})`,
+          sql`SELECT 'pair' AS kind, "id" AS id FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs})`,
         ]
       : []),
-    `SELECT 'product' AS kind, "id" AS id FROM "products" WHERE "id" <> ${p} AND (${edgeEndpointPredicates('"id"', p, opts).join(' OR ')})`,
+    sql`SELECT 'product' AS kind, "id" AS id FROM "products" WHERE "id" <> ${p} AND (${sql.join(edgeEndpointPredicates(raw('"id"'), p, opts), sql` OR `)})`,
   ];
-  return `${terms.join(' UNION ALL ')} ORDER BY kind, id;`;
+  return renderSqlText(sql`${sql.join(terms, sql` UNION ALL `)} ORDER BY kind, id;`);
 }
 
 /** One row of {@link buildEdgeScopeSql}. */
@@ -1504,10 +1593,16 @@ export function parseEdgeScope(rows: readonly EdgeScopeRow[]): EdgeScope {
  */
 export function recountStatements(recount: ProductDeleteArgs['recount']): string[] {
   if (!recount || recount.productIds.length === 0) return [];
-  const ids = recount.productIds.map((id) => sqlLiteral(id)).join(', ');
+  const ids = sql.join(
+    recount.productIds.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  const idsText = renderSqlText(ids);
   return [
-    recount.recomputeSql.replace('__IDS__', () => ids),
-    `UPDATE "products" SET "updated_at" = ${PRODUCT_FRESHNESS_STAMP_SQL} WHERE "id" IN (${ids});`,
+    recount.recomputeSql.replace('__IDS__', () => idsText),
+    renderSqlText(
+      sql`UPDATE "products" SET "updated_at" = ${freshnessStamp('products')} WHERE "id" IN (${ids});`,
+    ),
   ];
 }
 
@@ -1526,15 +1621,24 @@ export function recountStatements(recount: ProductDeleteArgs['recount']): string
  * false while a connector catalogue or stub mapping still points at the product, so a
  * refusal the CLI already checked cannot be undone by a row that appeared since. The
  * license audit rows and UPDATEs carry the same guard (AECI-1350).
+ *
+ * Every statement is a Drizzle `sql` template, rendered to text by `renderSqlText`
+ * (AECI-2612): the product id and every other value is a bound parameter written in as
+ * an escaped literal, and every SQLite-only construct comes from `db/dialect.ts`.
  */
 export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
-  const p = sqlLiteral(args.product.id);
+  return buildDeletePlan(args).map((q) => (typeof q === 'string' ? q : renderSqlText(q)));
+}
+
+function buildDeletePlan(args: ProductDeleteArgs): Array<SQL | string> {
+  const p = productParam(args.product.id);
   const withdraw = args.withdrawConnector ?? false;
   const withPairs = (args.deleteEvidencedPairs ?? false) || withdraw;
   const s = scopes(p, { includePairs: withPairs });
-  const claimCount = (col: string) => `(SELECT count(*) FROM "claims" c WHERE c."${col}" = t."id")`;
+  const claimCount = (col: string) =>
+    sql`(SELECT count(*) FROM "claims" c WHERE c.${raw(`"${col}"`)} = t."id")`;
   const attestationCount = (col: string) =>
-    `(SELECT count(*) FROM "attestations" a JOIN "claims" c ON c."id" = a."claim_id" WHERE c."${col}" = t."id")`;
+    sql`(SELECT count(*) FROM "attestations" a JOIN "claims" c ON c."id" = a."claim_id" WHERE c.${raw(`"${col}"`)} = t."id")`;
   const vendorLinksTable = args.vendorLinksTable ?? true;
   const reviewResponsesTable = args.reviewResponsesTable ?? true;
   const reviewUpdatesTable = args.reviewUpdatesTable ?? true;
@@ -1551,30 +1655,38 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
   // they block the product DELETE anyway. Each arm needs its table's columns.
   const heldIntegrations =
     (args.vendorHeldColumns ?? true)
-      ? `SELECT 1 FROM "integrations" WHERE ("id" IN (${s.integrations}) OR ${s.poweredOnly}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')`
+      ? sql`SELECT 1 FROM "integrations" WHERE ("id" IN (${s.integrations}) OR ${s.poweredOnly}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')`
       : null;
   // AECI-2047: a withdrawal deletes the pairs this product delivers that its own vendor
   // holds, so those alone leave the check. Any other held pair still aborts the run.
   const heldPairs =
     (args.vendorHeldPairColumns ?? true)
-      ? `SELECT 1 FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')` +
-        (withdraw ? ` AND NOT (${ownConnectorHeldPairSql(p)})` : '')
+      ? sql`SELECT 1 FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')${
+          withdraw ? sql` AND NOT (${ownConnectorHeldPairSql(p)})` : sql``
+        }`
       : null;
-  const heldChecks = [heldIntegrations, heldPairs].filter((q): q is string => q !== null);
+  const heldChecks = [heldIntegrations, heldPairs].filter((q): q is SQL => q !== null);
   const evidencedContests = args.evidencedContestAnchor ?? true;
-  const refusalGuard =
-    `NOT EXISTS (SELECT 1 FROM "connector_catalogs" WHERE "connector_product_id" = ${p})` +
-    ` AND NOT EXISTS (SELECT 1 FROM "connector_stub_mappings" WHERE "product_id" = ${p})` +
-    // Without the flag a pair must block the product DELETE, never cascade off it.
-    (withPairs ? '' : ` AND NOT EXISTS (${s.pairs})`) +
-    heldChecks.map((q) => ` AND NOT EXISTS (${q})`).join('');
+  const refusalGuard = sql.join(
+    [
+      sql`NOT EXISTS (SELECT 1 FROM "connector_catalogs" WHERE "connector_product_id" = ${p})`,
+      sql`NOT EXISTS (SELECT 1 FROM "connector_stub_mappings" WHERE "product_id" = ${p})`,
+      // Without the flag a pair must block the product DELETE, never cascade off it.
+      ...(withPairs ? [] : [sql`NOT EXISTS (${s.pairs})`]),
+      ...heldChecks.map((q) => sql`NOT EXISTS (${q})`),
+    ],
+    sql` AND `,
+  );
   // A guard on the product DELETE alone would come too late: the edge, claim and
   // attestation DELETEs run before it. So the plan OPENS with a statement that raises
   // when a vendor-held row is in scope. It errors before any write runs, whether the
   // execute is atomic or not, and the CLI reports the failure.
   const vendorHeldSentinel = heldChecks.length
     ? [
-        `SELECT CASE WHEN ${heldChecks.map((q) => `EXISTS (${q})`).join(' OR ')} THEN ${abortExprText(RETRACT_VENDOR_HELD_TOKEN)} END;`,
+        sql`SELECT CASE WHEN ${sql.join(
+          heldChecks.map((q) => sql`EXISTS (${q})`),
+          sql` OR `,
+        )} THEN ${abortExpr(RETRACT_VENDOR_HELD_TOKEN, { inline: true })} END;`,
       ]
     : [];
 
@@ -1598,21 +1710,27 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
     entityType: 'integration',
     table: 'connector_evidenced_pairs',
     reason: withdraw ? 'connector product withdrawn' : 'connector or endpoint product retracted',
-    beforeState:
-      `json_object('table', 'connector_evidenced_pairs', 'row', ${rowJson(pairRowCols)}, ` +
-      `'cascade', json_object('claims', ${claimCount('connector_evidenced_pair_id')}, 'attestations', ${attestationCount('connector_evidenced_pair_id')}` +
-      (evidencedContests
-        ? `, 'field_challenges', (SELECT count(*) FROM "integration_field_challenges" f WHERE f."evidenced_pair_id" = t."id")`
-        : '') +
-      `))`,
-    from: `FROM "connector_evidenced_pairs" t WHERE t."id" IN (${s.pairs})`,
+    beforeState: jsonObject({
+      table: 'connector_evidenced_pairs',
+      row: rowJson(pairRowCols),
+      cascade: jsonObject({
+        claims: claimCount('connector_evidenced_pair_id'),
+        attestations: attestationCount('connector_evidenced_pair_id'),
+        ...(evidencedContests
+          ? {
+              field_challenges: sql`(SELECT count(*) FROM "integration_field_challenges" f WHERE f."evidenced_pair_id" = t."id")`,
+            }
+          : {}),
+      }),
+    }),
+    from: sql`FROM "connector_evidenced_pairs" t WHERE t."id" IN (${s.pairs})`,
   });
 
   return [
     // 0. Abort before anything runs if a vendor-held row entered scope (AECI-1088).
     ...vendorHeldSentinel,
     // 0a. AECI-2193: stamp the vendors whose reach moves, while the edges still exist.
-    vendorReachStampSql(p, { includePairs: withPairs }),
+    vendorReachStamp(p, { includePairs: withPairs }),
     // 1. Per-row tombstones, before anything they describe is gone.
     tombstoneSelect({
       args,
@@ -1620,15 +1738,31 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
       entityType: 'integration',
       table: 'integrations',
       reason: 'endpoint product retracted',
-      beforeState:
-        `json_object('table', 'integrations', 'row', ${rowJson(['id', 'name', 'source_product_id', 'target_product_id', 'mechanism_kind', 'mechanism_name', 'direction', 'powered_by_product_id', 'created_at'])}, ` +
-        `'cascade', json_object('claims', ${claimCount('integration_id')}, 'attestations', ${attestationCount('integration_id')}, ` +
-        `'field_challenges', (SELECT count(*) FROM "integration_field_challenges" f WHERE f."integration_id" = t."id")` +
-        (vendorLinksTable
-          ? `, 'vendor_links', (SELECT count(*) FROM "integration_vendor_links" l WHERE l."integration_id" = t."id")`
-          : '') +
-        `))`,
-      from: `FROM "integrations" t WHERE t."id" IN (${s.integrations})`,
+      beforeState: jsonObject({
+        table: 'integrations',
+        row: rowJson([
+          'id',
+          'name',
+          'source_product_id',
+          'target_product_id',
+          'mechanism_kind',
+          'mechanism_name',
+          'direction',
+          'powered_by_product_id',
+          'created_at',
+        ]),
+        cascade: jsonObject({
+          claims: claimCount('integration_id'),
+          attestations: attestationCount('integration_id'),
+          field_challenges: sql`(SELECT count(*) FROM "integration_field_challenges" f WHERE f."integration_id" = t."id")`,
+          ...(vendorLinksTable
+            ? {
+                vendor_links: sql`(SELECT count(*) FROM "integration_vendor_links" l WHERE l."integration_id" = t."id")`,
+              }
+            : {}),
+        }),
+      }),
+      from: sql`FROM "integrations" t WHERE t."id" IN (${s.integrations})`,
     }),
     ...(withPairs ? [pairTombstone] : []),
     tombstoneSelect({
@@ -1637,8 +1771,8 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
       entityType: 'integration',
       table: 'integrations',
       reason: 'powered_by product retracted; powered_by_product_id set to NULL',
-      beforeState: `json_object('powered_by_product_id', "powered_by_product_id")`,
-      from: `FROM "integrations" WHERE ${s.poweredOnly}`,
+      beforeState: jsonObject({ powered_by_product_id: raw('"powered_by_product_id"') }),
+      from: sql`FROM "integrations" WHERE ${s.poweredOnly}`,
     }),
     tombstoneSelect({
       args,
@@ -1650,27 +1784,36 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
       // indefinitely (§26.6) and survives erasure (§26.7).
       // AECI-1175: the reply count rides on the review's tombstone, as the contests
       // do on an integration's. No reply body: the same retention reason.
-      beforeState:
-        `json_object('table', 'reviews', 'row', ${rowJson(['id', 'product_id', 'reviewer_id', 'status', 'rating_overall', 'rating_onboarding', 'created_at'])}` +
-        // AECI-1613: the reviewer-update count rides beside it. No update body.
-        (reviewResponsesTable || reviewUpdatesTable
-          ? `, 'cascade', json_object(` +
-            [
-              ...(reviewResponsesTable
-                ? [
-                    `'review_responses', (SELECT count(*) FROM "review_responses" r WHERE r."review_id" = t."id")`,
-                  ]
-                : []),
-              ...(reviewUpdatesTable
-                ? [
-                    `'review_updates', (SELECT count(*) FROM "review_updates" u WHERE u."review_id" = t."id")`,
-                  ]
-                : []),
-            ].join(', ') +
-            `)`
-          : '') +
-        `)`,
-      from: `FROM "reviews" t WHERE t."product_id" = ${p}`,
+      // AECI-1613: the reviewer-update count rides beside it. No update body.
+      beforeState: jsonObject({
+        table: 'reviews',
+        row: rowJson([
+          'id',
+          'product_id',
+          'reviewer_id',
+          'status',
+          'rating_overall',
+          'rating_onboarding',
+          'created_at',
+        ]),
+        ...(reviewResponsesTable || reviewUpdatesTable
+          ? {
+              cascade: jsonObject({
+                ...(reviewResponsesTable
+                  ? {
+                      review_responses: sql`(SELECT count(*) FROM "review_responses" r WHERE r."review_id" = t."id")`,
+                    }
+                  : {}),
+                ...(reviewUpdatesTable
+                  ? {
+                      review_updates: sql`(SELECT count(*) FROM "review_updates" u WHERE u."review_id" = t."id")`,
+                    }
+                  : {}),
+              }),
+            }
+          : {}),
+      }),
+      from: sql`FROM "reviews" t WHERE t."product_id" = ${p}`,
     }),
     tombstoneSelect({
       args,
@@ -1678,8 +1821,19 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
       entityType: 'product_version',
       table: 'product_versions',
       reason: 'product retracted',
-      beforeState: `json_object('table', 'product_versions', 'row', ${rowJson(['id', 'product_id', 'label', 'released_at', 'sunset_at', 'sort_key', 'created_at'])})`,
-      from: `FROM "product_versions" WHERE "product_id" = ${p}`,
+      beforeState: jsonObject({
+        table: 'product_versions',
+        row: rowJson([
+          'id',
+          'product_id',
+          'label',
+          'released_at',
+          'sunset_at',
+          'sort_key',
+          'created_at',
+        ]),
+      }),
+      from: sql`FROM "product_versions" WHERE "product_id" = ${p}`,
     }),
     // AECI-1350: one `license.unassigned` per license on the product, read before the
     // UPDATEs below. Guarded on the product DELETE's predicate, which no statement in
@@ -1698,79 +1852,81 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
 
     // 2. Children before parents, explicitly: attestations → claims → edges. Never
     //    left to the FK cascade, which is two levels deep here (ADR 0018).
-    `DELETE FROM "attestations" WHERE "claim_id" IN (${s.claims});`,
+    sql`DELETE FROM "attestations" WHERE "claim_id" IN (${s.claims});`,
     // AECI-2039: the owner's answers, the other child of `claims`.
     ...(claimOwnerAnswersTable
-      ? [`DELETE FROM "claim_owner_answers" WHERE "claim_id" IN (${s.claims});`]
+      ? [sql`DELETE FROM "claim_owner_answers" WHERE "claim_id" IN (${s.claims});`]
       : []),
     // AECI-2139: AECi's corrections, the third child of `claims`. Both FKs: the
     // corrected claim and the replacement are on the same row, so both are in scope.
     ...(claimAeciCorrectionsTable
       ? [
-          `DELETE FROM "claim_aeci_corrections" WHERE "claim_id" IN (${s.claims}) OR "replacement_claim_id" IN (${s.claims});`,
+          sql`DELETE FROM "claim_aeci_corrections" WHERE "claim_id" IN (${s.claims}) OR "replacement_claim_id" IN (${s.claims});`,
         ]
       : []),
     // AECI-1536: the thread survives its claim, detached and closed (§15.10).
     ...(claimThreadsTable ? [threadDetachUpdate(args, s.claims)] : []),
-    `DELETE FROM "claims" WHERE "id" IN (${s.claims});`,
-    `DELETE FROM "integration_field_challenges" WHERE "integration_id" IN (${s.integrations});`,
+    sql`DELETE FROM "claims" WHERE "id" IN (${s.claims});`,
+    sql`DELETE FROM "integration_field_challenges" WHERE "integration_id" IN (${s.integrations});`,
     // AECI-1092: contests on the pairs about to go, explicitly and before them.
     ...(withPairs && evidencedContests
-      ? [`DELETE FROM "integration_field_challenges" WHERE "evidenced_pair_id" IN (${s.pairs});`]
+      ? [sql`DELETE FROM "integration_field_challenges" WHERE "evidenced_pair_id" IN (${s.pairs});`]
       : []),
     ...(vendorLinksTable
       ? [
-          `DELETE FROM "integration_vendor_links" WHERE "integration_id" IN (${s.integrations});`,
+          sql`DELETE FROM "integration_vendor_links" WHERE "integration_id" IN (${s.integrations});`,
           // `product_id` has no FK, so a link naming this product on a row it no
           // longer sits on (left by an endpoint re-point) would otherwise outlive
           // the product it speaks for.
-          `DELETE FROM "integration_vendor_links" WHERE "product_id" = ${p};`,
+          sql`DELETE FROM "integration_vendor_links" WHERE "product_id" = ${p};`,
         ]
       : []),
     // NULL the no-action `powered_by` ref before deleting the product it points at.
-    `UPDATE "integrations" SET "powered_by_product_id" = NULL WHERE "powered_by_product_id" = ${p};`,
-    `DELETE FROM "integrations" WHERE "id" IN (${s.integrations});`,
-    ...(withPairs ? [`DELETE FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs});`] : []),
+    sql`UPDATE "integrations" SET "powered_by_product_id" = NULL WHERE "powered_by_product_id" = ${p};`,
+    sql`DELETE FROM "integrations" WHERE "id" IN (${s.integrations});`,
+    ...(withPairs
+      ? [sql`DELETE FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs});`]
+      : []),
     // Version refs on surviving attestations are detached, never deleted with them.
-    `UPDATE "attestations" SET "introduced_version_id" = NULL WHERE "introduced_version_id" IN (${s.versions});`,
-    `UPDATE "attestations" SET "deprecated_version_id" = NULL WHERE "deprecated_version_id" IN (${s.versions});`,
-    `DELETE FROM "product_versions" WHERE "product_id" = ${p};`,
+    sql`UPDATE "attestations" SET "introduced_version_id" = NULL WHERE "introduced_version_id" IN (${s.versions});`,
+    sql`UPDATE "attestations" SET "deprecated_version_id" = NULL WHERE "deprecated_version_id" IN (${s.versions});`,
+    sql`DELETE FROM "product_versions" WHERE "product_id" = ${p};`,
     // AECI-1175: vendor replies before their reviews, explicitly, never by cascade.
     ...(reviewResponsesTable
       ? [
-          `DELETE FROM "review_responses" WHERE "review_id" IN (SELECT "id" FROM "reviews" WHERE "product_id" = ${p});`,
+          sql`DELETE FROM "review_responses" WHERE "review_id" IN (SELECT "id" FROM "reviews" WHERE "product_id" = ${p});`,
         ]
       : []),
     // AECI-1613: reviewer updates before their reviews, explicitly, never by cascade.
     ...(reviewUpdatesTable
       ? [
-          `DELETE FROM "review_updates" WHERE "review_id" IN (SELECT "id" FROM "reviews" WHERE "product_id" = ${p});`,
+          sql`DELETE FROM "review_updates" WHERE "review_id" IN (SELECT "id" FROM "reviews" WHERE "product_id" = ${p});`,
         ]
       : []),
-    `DELETE FROM "reviews" WHERE "product_id" = ${p};`,
+    sql`DELETE FROM "reviews" WHERE "product_id" = ${p};`,
     // page_views is log-class traffic history: detach, never delete (the no-action FK
     // would otherwise block the product DELETE).
-    `UPDATE "page_views" SET "product_id" = NULL WHERE "product_id" = ${p};`,
+    sql`UPDATE "page_views" SET "product_id" = NULL WHERE "product_id" = ${p};`,
     // AECI-929: the same for either pair side. Only the side that names this product
     // is NULLed, so the row survives and the other endpoint keeps the view (§13 D25).
     // Both FKs are no-action, so these must also run before the product DELETE.
     ...(pageViewPairColumns
       ? [
-          `UPDATE "page_views" SET "pair_product_a_id" = NULL WHERE "pair_product_a_id" = ${p};`,
-          `UPDATE "page_views" SET "pair_product_b_id" = NULL WHERE "pair_product_b_id" = ${p};`,
+          sql`UPDATE "page_views" SET "pair_product_a_id" = NULL WHERE "pair_product_a_id" = ${p};`,
+          sql`UPDATE "page_views" SET "pair_product_b_id" = NULL WHERE "pair_product_b_id" = ${p};`,
         ]
       : []),
     // Facets.
-    `DELETE FROM "product_categories" WHERE "product_id" = ${p};`,
-    `DELETE FROM "product_audiences" WHERE "product_id" = ${p};`,
-    `DELETE FROM "product_phases" WHERE "product_id" = ${p};`,
-    `DELETE FROM "product_trades" WHERE "product_id" = ${p};`,
+    sql`DELETE FROM "product_categories" WHERE "product_id" = ${p};`,
+    sql`DELETE FROM "product_audiences" WHERE "product_id" = ${p};`,
+    sql`DELETE FROM "product_phases" WHERE "product_id" = ${p};`,
+    sql`DELETE FROM "product_trades" WHERE "product_id" = ${p};`,
     // AECI-2343: a module's or platform's data list goes with the product.
     ...(productDataObjectsTable
-      ? [`DELETE FROM "product_data_objects" WHERE "product_id" = ${p};`]
+      ? [sql`DELETE FROM "product_data_objects" WHERE "product_id" = ${p};`]
       : []),
-    `DELETE FROM "product_vendors" WHERE "product_id" = ${p};`,
-    `DELETE FROM "product_extensions" WHERE "product_id" = ${p} OR "host_product_id" = ${p};`,
+    sql`DELETE FROM "product_vendors" WHERE "product_id" = ${p};`,
+    sql`DELETE FROM "product_extensions" WHERE "product_id" = ${p} OR "host_product_id" = ${p};`,
     // AECI-1350: take every license off the product explicitly, never by the FK's SET
     // NULL, so each change has the audit row written in step 1.
     ...(licensesTable ? licenseUnassignUpdates(args, refusalGuard) : []),
@@ -1778,9 +1934,9 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
     // 3. The product's tombstone, then the product itself.
     productTombstone(
       args,
-      `EXISTS (SELECT 1 FROM "products" WHERE "id" = ${p}) AND ${refusalGuard}`,
+      sql`EXISTS (SELECT 1 FROM "products" WHERE "id" = ${p}) AND ${refusalGuard}`,
     ),
-    `DELETE FROM "products" WHERE "id" = ${p} AND ${refusalGuard};`,
+    sql`DELETE FROM "products" WHERE "id" = ${p} AND ${refusalGuard};`,
     // 4. AECI-2249: the endpoints' counts, now that every edge is gone.
     ...recountStatements(args.recount),
   ];
@@ -1789,7 +1945,8 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
 /**
  * AECI-2257: the stored taxonomy term counts, recomputed over the catalog as the delete
  * plan leaves it. The CLI appends these after {@link buildDeleteStatements} in the same
- * execute, when its {@link TAXONOMY_STORED_COUNTS_SQL} probe finds migration 0143. Kept
+ * execute, when the schema carries migration 0143's stored counts
+ * (`taxonomyStoredCounts` in {@link retractSchemaOptions}). Kept
  * out of the plan itself so the plan still ends with the product row.
  */
 export function taxonomyRecountStatements(): string[] {

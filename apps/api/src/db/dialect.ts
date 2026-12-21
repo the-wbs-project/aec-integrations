@@ -314,3 +314,33 @@ export function tableDdlQuery(table: string): string {
 export function columnExistsQuery(table: string, column: string): string {
   return `SELECT "name" FROM pragma_table_info('${identifier(table)}') WHERE "name" = '${identifier(column)}';`;
 }
+
+// ─── AECI-2612: SQL text with values inlined, and instants ──────────────────
+
+/**
+ * One statement as SQLite text, every bound value written in as a literal. The retract
+ * CLIs (`scripts/retract-product.ts`, `scripts/retract-vendor.ts`) hand their plan to
+ * `wrangler d1 execute --command`, which takes text and no parameters. Drizzle's own
+ * inliner does the quoting: a string doubles its single quotes, a number is written as
+ * is. Pass no `null` and no boolean: write `NULL`, `1` or `0` in the SQL itself.
+ * {@link sqlText} is the strict twin for callers that bind nothing.
+ */
+export function renderSqlText(query: SQLWrapper): string {
+  return SQL_TEXT_DIALECT.sqlToQuery(query.getSQL().inlineParams()).sql;
+}
+
+/**
+ * `julianday(expr)`: an ISO timestamp as a number that orders by instant. NULL when the
+ * text does not parse, so a caller can treat an unparseable value on its own terms.
+ */
+export function timestampInstant(expr: unknown): SQL {
+  return sql`julianday(${expr})`;
+}
+
+/**
+ * The database clock at the statement, in the stored format `YYYY-MM-DDTHH:MM:SS.sssZ`.
+ * The commit's own time, not the caller's, so a watermark read cannot miss the row.
+ */
+export function isoTimestampNow(): SQL {
+  return sql`strftime(${sql.raw(ISO_TIMESTAMP_FORMAT)}, 'now')`;
+}

@@ -415,6 +415,13 @@ sitemap dirty (AECI-1945). They put `sitemap:dirty` in
 15 minutes. A dry run writes nothing. A remote run needs a `CLOUDFLARE_API_TOKEN` with D1 Edit
 and Workers KV Storage Edit. A token with D1 Edit alone deletes the rows but cannot set the flag.
 
+**A run first checks the tier carries the schema (AECI-2612).** Both CLIs read every optional
+table and column off the Drizzle schema in the checkout, then run one zero-row read per table
+before anything else. A run that prints "the schema preflight failed" wrote nothing. Either the
+tier is behind the checkout, or wrangler could not reach it, and the output below the message says
+which. For the first, deploy the tier, or run the CLI from the commit the tier runs. Before
+AECI-2612 the CLIs probed the tier's own DDL and quietly narrowed the plan instead.
+
 Each run then prints the steps it cannot do itself, numbered in run order. Work down that list.
 For a production product it is:
 
