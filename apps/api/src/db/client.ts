@@ -167,7 +167,7 @@ export class AppPgClient {
     const query: pg.QueryConfig =
       typeof config === 'string'
         ? { text: config, values: stripNulParams(values) }
-        : { ...config, values: stripNulParams(config.values ?? values) };
+        : ({ ...config, values: stripNulParams(config.values ?? values) } as pg.QueryConfig);
     const run = async () => {
       const client = await this.connection();
       return timedQuery('query', text, () => client.query(query));
