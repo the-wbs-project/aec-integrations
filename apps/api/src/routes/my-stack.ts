@@ -84,9 +84,10 @@ import {
 } from '../lib/my-stack';
 import {
   readStackMatches,
+  readStackMatchSet,
   readStackProductsByMatches,
-  readStackScopeGroups,
-  stackScopeWhere,
+  stackMatchWhere,
+  type StackMatchSet,
   type StackScope,
 } from '../lib/my-stack-matches';
 import { readProductFacets } from './product-facets';
@@ -294,26 +295,21 @@ export function createStackMatchesHandler(dbFor: DbFactory = getDb): Handler {
 }
 
 /**
- * The scope of a browse read (AECI-2564): the whole stack, or the caller's ticked
+ * The match set of a browse read (AECI-2564): the whole stack, or the caller's ticked
  * groups and how they combine. Every ticked id must be one of the caller's groups,
  * else `404 NOT_FOUND` with `field: 'group_ids'`: another account's id and a missing
  * one answer alike, and a page whose copy is stale (a group deleted in another tab)
- * re-reads the list and drops it. One extra batch, read before the list, as the single
- * `group_id` check read before AECI-2564.
+ * re-reads the list and drops it. Read once per request, before the list or the facets
+ * (AECI-2659).
  */
-async function resolveScope(
-  db: Db,
-  userId: string,
-  scope: StackScope,
-): Promise<{ scope: StackScope; withListed: readonly string[] }> {
-  if (scope.groupIds === undefined) return { scope, withListed: [] };
-  const { found, withListed } = await readStackScopeGroups(db, userId, scope.groupIds);
-  if (found !== scope.groupIds.length) {
+async function resolveMatches(db: Db, userId: string, scope: StackScope): Promise<StackMatchSet> {
+  const matched = await readStackMatchSet(db, userId, scope);
+  if (matched === null) {
     throw new ApiError(404, ApiErrorCode.NOT_FOUND, 'Stack group not found', {
       field: 'group_ids',
     });
   }
-  return { scope, withListed };
+  return matched;
 }
 
 /**
@@ -321,7 +317,7 @@ async function resolveScope(
  * [&stack_sort=matches]`: the "Works with my stack" filter (§13). The same params,
  * paging, sort and shape as `GET /api/products`, through the same builder
  * (`readProductsPage`), narrowed to the products a live edge joins to the stack, or to
- * the ticked groups (`any` or `all`, {@link stackScopeWhere}). The filter changes which
+ * the ticked groups (`any` or `all`, `readStackMatchSet`). The filter changes which
  * products appear, never their order. `stack_sort=matches` is the reader's own "Most
  * matches with my stack" order (AECI-2564, `readStackProductsByMatches`): it replaces
  * `sort`, counts within the same scope, and returns the same shape, filters and total.
@@ -339,13 +335,11 @@ export function createStackProductsHandler(dbFor: DbFactory = getDb): Handler {
       ...query
     } = StackProductsQuerySchema.parse(queryOf(c));
     const { db } = dbFor(c.env);
-    const userId = c.get('auth').userId;
-    const { scope, withListed } = await resolveScope(db, userId, { groupIds, match });
-    const narrow = stackScopeWhere(db, userId, scope, withListed);
+    const matched = await resolveMatches(db, c.get('auth').userId, { groupIds, match });
     const body =
       stackSort === 'matches'
-        ? await readStackProductsByMatches(db, userId, query, scope, narrow)
-        : await readProductsPage(db, query, narrow);
+        ? await readStackProductsByMatches(db, query, matched)
+        : await readProductsPage(db, query, stackMatchWhere(matched));
     validateResponseInDev(c.env, () => {
       ProductsListResponseSchema.parse(body);
     });
@@ -369,9 +363,8 @@ export function createStackProductFacetsHandler(dbFor: DbFactory = getDb): Handl
       ...query
     } = StackProductFacetsQuerySchema.parse(queryOf(c));
     const { db } = dbFor(c.env);
-    const userId = c.get('auth').userId;
-    const { scope, withListed } = await resolveScope(db, userId, { groupIds, match });
-    const body = await readProductFacets(db, query, stackScopeWhere(db, userId, scope, withListed));
+    const matched = await resolveMatches(db, c.get('auth').userId, { groupIds, match });
+    const body = await readProductFacets(db, query, stackMatchWhere(matched));
     validateResponseInDev(c.env, () => {
       ProductFacetsResponseSchema.parse(body);
     });

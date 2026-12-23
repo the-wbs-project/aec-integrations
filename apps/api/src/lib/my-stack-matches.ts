@@ -12,11 +12,30 @@
  * vetoed by an endpoint vendor, and no endpoint or connector hidden. A self-edge (the
  * same product at both ends) is never a match. A connector that only powers an edge is
  * not an endpoint of it, so powering does not count. Only LISTED stack products count
- * (`stackListedOn`, §3): a saved product that left the catalog matches nothing.
+ * (`stackListedOn`, §3): a saved product that left the catalog matches nothing. Listed
+ * and "not a hidden endpoint" are the same test, so the edge rule covers it.
  *
- * The filter and the match set read the same edges ({@link EDGE_SIDES}). The filter is
- * a WHERE clause handed to `readProductsPage`. It narrows the set and never touches the
- * ORDER BY (§13), which is why the stack tables stay off the ranking firewall's modules
+ * ── HOW IT READS (AECI-2659) ───────────────────────────────────────────────────
+ *
+ * D1 bills every row a statement reads, and a probe into another table or a subquery's
+ * result is a row too. Until AECI-2659 the filter was a WHERE clause of four edge
+ * subqueries. The list ran it twice (rows and total), the facets five times and "all"
+ * once more per group, and each run probed `products` for every edge. 200 saved products
+ * read 35,000 rows a page. Now each request reads the edges ONCE:
+ *
+ *  1. {@link readStackMatchSet}, one batch: the reader's saved products in scope, the
+ *     few hidden product ids, and four edge statements, one per arm and direction. Each
+ *     seeks its endpoint index with the saved products and reads about one row per edge.
+ *  2. The match set is worked out here in the Worker, "any" and "all" alike.
+ *  3. The list, its total and every facet count take the matched ids as one JSON
+ *     parameter ({@link stackMatchWhere}).
+ *
+ * The match set lives for one request. It is never stored or cached: it is the reader's
+ * own list (§4). `my-stack-read-cost.spec.ts` holds every statement to the D1 budget, and
+ * `my-stack-equivalence.spec.ts` holds the answers to those of the single-statement form.
+ *
+ * The filter narrows the set and never touches the ORDER BY of `readProductsPage` (§13),
+ * which is why the stack tables stay off the ranking firewall's modules
  * (`ranking-firewall.spec.ts`).
  *
  * The one exception is the reader's own "Most matches with my stack" order (AECI-2564,
@@ -26,7 +45,7 @@
  * record or cached page ever reads it.
  *
  * Every id list goes in as ONE JSON bound parameter through `json_each(?)`: D1 caps a
- * statement at 100 bound parameters and a page is up to 100 ids.
+ * statement at 100 bound parameters, and a page is up to 100 ids.
  *
  * Nothing here logs. The route wraps every handler in `withScrubbedErrors` (§4.6).
  */
@@ -41,11 +60,11 @@ import {
   type StackMatchesResponse,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
-import { and, asc, count, desc, eq, ne, or, sql, type Column, type SQL } from 'drizzle-orm';
-import { alias, unionAll } from 'drizzle-orm/sqlite-core';
+import { and, asc, count, desc, eq, inArray, ne, sql, type Column, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import {
+  claims,
   connectorEvidencedPairs,
   integrations,
   products,
@@ -54,89 +73,68 @@ import {
 } from '../db/schema';
 import { textAsc } from './collation';
 import {
+  agreementClaimConfig,
   buildProductsWhere,
-  connectorEvidencedPairDetailConfig,
-  partnerProductLinkConfig,
+  edgeAgreement,
+  evidencedPairOwnerFlowContext,
+  integrationOwnerFlowContext,
   productListConfig,
   toProductListItem,
-  productDetailIntegrationConfig,
-  toProductIntegrationItem,
-  toProductIntegrationItemFromEvidencedPair,
 } from './drizzle-helpers';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
-import { stackListedOn } from './my-stack';
-
-/** The saved product, under its own name so it never shadows an outer `products`. */
-const stackProduct = alias(products, 'stack_product');
-
-/**
- * The caller's LISTED stack product ids, as a subquery. `groupIds` scopes it to the
- * union of some of the caller's groups. A product in two of them appears twice, which
- * an `IN` does not mind. The profile id is the session's and nothing else (§4.1).
- */
-export function listedStackProductIds(db: Db, profileId: string, groupIds?: readonly string[]) {
-  return db
-    .select({ id: stackItems.productId })
-    .from(stackItems)
-    .innerJoin(stackProduct, eq(stackProduct.id, stackItems.productId))
-    .where(
-      and(
-        eq(stackItems.profileId, profileId),
-        stackListedOn(stackProduct),
-        groupIds === undefined ? undefined : inJsonIds(stackItems.groupId, groupIds),
-      ),
-    );
-}
+import { hiddenProductIds, notEndedOn } from './live-integration';
 
 /** `column IN (the JSON array's values)`: one bound parameter, whatever the length. */
 function inJsonIds(column: Column, ids: readonly string[]): SQL {
   return sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
 }
 
-/** One live edge's two endpoint columns, for each arm. */
-const EDGE_SIDES = [
-  {
-    table: integrations,
-    live: liveIntegrationWhere,
-    a: integrations.sourceProductId,
-    b: integrations.targetProductId,
-  },
-  {
-    table: connectorEvidencedPairs,
-    live: liveEvidencedPairWhere,
-    a: connectorEvidencedPairs.productAId,
-    b: connectorEvidencedPairs.productBId,
-  },
+// ─── The edges ─────────────────────────────────────────────────────────────────
+
+/** An edge seen from one end. Read from both ends, one edge is two of these. */
+interface EdgeEnd {
+  readonly near: string;
+  readonly far: string;
+  readonly connector: string | null;
+}
+
+/** The two ways round an edge can be read, per arm. */
+const INTEGRATION_ENDS = [
+  { near: integrations.sourceProductId, far: integrations.targetProductId },
+  { near: integrations.targetProductId, far: integrations.sourceProductId },
+] as const;
+const PAIR_ENDS = [
+  { near: connectorEvidencedPairs.productAId, far: connectorEvidencedPairs.productBId },
+  { near: connectorEvidencedPairs.productBId, far: connectorEvidencedPairs.productAId },
 ] as const;
 
+type Ends = (typeof INTEGRATION_ENDS | typeof PAIR_ENDS)[number];
+
+/** {@link EdgeEnd}'s columns. Aliased: a D1 batch rebuilds rows by column name. */
+const endColumns = ({ near, far }: Ends, connector: Column) => ({
+  near: sql<string>`${near}`.as('near_id'),
+  far: sql<string>`${far}`.as('far_id'),
+  connector: sql<string | null>`${connector}`.as('connector_id'),
+});
+
 /**
- * The filter: `products.id` is the far end of a live edge whose near end is in the
- * stack (or the union of the given groups). Four `IN` legs, one per arm and side, so
- * each leg reads its endpoint index. It removes products and orders nothing.
+ * The edges with `near` among `nearIds`, less the retired, the vetoed and the self-edges.
+ * Not live yet: {@link touchesHidden} is the other half. Each arm is read as two
+ * statements, one per end. An `OR` over the two columns has scanned the whole table on
+ * production (AECI-2257), and as one `UNION ALL` they would share one budget.
  */
-export function stackPartnerWhere(db: Db, profileId: string, groupIds?: readonly string[]): SQL {
-  const legs: SQL[] = [];
-  for (const { table, live, a, b } of EDGE_SIDES) {
-    for (const [near, far] of [
-      [a, b],
-      [b, a],
-    ] as const) {
-      legs.push(
-        sql`${products.id} IN (${db
-          .select({ id: far })
-          .from(table)
-          .where(
-            and(
-              live,
-              ne(a, b),
-              sql`${near} IN (${listedStackProductIds(db, profileId, groupIds)})`,
-            ),
-          )})`,
-      );
-    }
-  }
-  return or(...legs)!;
-}
+const endsWhere = (
+  table: typeof integrations | typeof connectorEvidencedPairs,
+  { near, far }: Ends,
+  nearIds: (near: Column) => SQL,
+): SQL => and(nearIds(near), ne(near, far), notEndedOn(table))!;
+
+/** The half of the live rule {@link notEndedOn} leaves out: a hidden end or connector. */
+const touchesHidden = (hidden: ReadonlySet<string>, edge: EdgeEnd): boolean =>
+  hidden.has(edge.near) ||
+  hidden.has(edge.far) ||
+  (edge.connector !== null && hidden.has(edge.connector));
+
+// ─── The match set ─────────────────────────────────────────────────────────────
 
 /**
  * What the browse reads are scoped to (AECI-2564). `groupIds` absent is the whole
@@ -148,162 +146,150 @@ export interface StackScope {
 }
 
 /**
- * The ticked groups as the caller holds them now, read in one batch: how many are the
- * caller's, and which of those hold at least one listed product. Another account's
- * group and a missing one both count as not found, so the two answer alike.
+ * The products that match a scope. Each maps to the number of distinct listed stack
+ * products in scope that a live edge joins it to: the number its row's match line shows.
+ * For one request only (see the header).
  */
-export async function readStackScopeGroups(
+export type StackMatchSet = ReadonlyMap<string, number>;
+
+/**
+ * The match set for a scope, or `null` when a ticked group is not the caller's. Another
+ * account's group and a missing one both answer `null`, so the two are indistinguishable.
+ * One D1 round trip. The profile id is the session's and nothing else (§4.1).
+ *
+ *  - The whole stack, or `any`: every product joined to a stack product in scope.
+ *  - `all` with two or more groups that hold a listed product: only those joined to at
+ *    least one product of each such group. A ticked group with no listed product is left
+ *    out, so it can never empty the list on its own (the page never offers one, but
+ *    another tab can empty it). With one such group `all` is that group, and with none
+ *    it matches nothing.
+ */
+export async function readStackMatchSet(
   db: Db,
   profileId: string,
-  groupIds: readonly string[],
-): Promise<{ readonly found: number; readonly withListed: readonly string[] }> {
-  const [own, listed] = await db.batch([
+  scope: StackScope,
+): Promise<StackMatchSet | null> {
+  const { groupIds } = scope;
+  const inScope = and(
+    eq(stackItems.profileId, profileId),
+    groupIds === undefined ? undefined : inJsonIds(stackItems.groupId, groupIds),
+  );
+  const saved = db.select({ id: stackItems.productId }).from(stackItems).where(inScope);
+  const nearIds = (near: Column) => inArray(near, saved);
+  const integrationEnds = (ends: (typeof INTEGRATION_ENDS)[number]) =>
+    db
+      .select(endColumns(ends, integrations.poweredByProductId))
+      .from(integrations)
+      .where(endsWhere(integrations, ends, nearIds));
+  const pairEnds = (ends: (typeof PAIR_ENDS)[number]) =>
+    db
+      .select(endColumns(ends, connectorEvidencedPairs.connectorProductId))
+      .from(connectorEvidencedPairs)
+      .where(endsWhere(connectorEvidencedPairs, ends, nearIds));
+
+  const [ownGroups, items, hiddenRows, ...edges] = await db.batch([
     db
       .select({ id: stackGroups.id })
       .from(stackGroups)
-      .where(and(eq(stackGroups.profileId, profileId), inJsonIds(stackGroups.id, groupIds))),
+      .where(and(eq(stackGroups.profileId, profileId), inJsonIds(stackGroups.id, groupIds ?? []))),
     db
-      .selectDistinct({ id: stackItems.groupId })
+      .select({ productId: stackItems.productId, groupId: stackItems.groupId })
       .from(stackItems)
-      .innerJoin(stackProduct, eq(stackProduct.id, stackItems.productId))
-      .where(
-        and(
-          eq(stackItems.profileId, profileId),
-          stackListedOn(stackProduct),
-          inJsonIds(stackItems.groupId, groupIds),
-        ),
-      ),
+      .where(inScope),
+    hiddenProductIds(db),
+    integrationEnds(INTEGRATION_ENDS[0]),
+    integrationEnds(INTEGRATION_ENDS[1]),
+    pairEnds(PAIR_ENDS[0]),
+    pairEnds(PAIR_ENDS[1]),
   ]);
-  const withListed = new Set(listed.flatMap((r) => (r.id === null ? [] : [r.id])));
-  // The request's order, so the SQL built from it is the same for the same request.
-  return { found: own.length, withListed: groupIds.filter((id) => withListed.has(id)) };
-}
+  if (groupIds !== undefined && ownGroups.length !== groupIds.length) return null;
 
-/**
- * The filter for a scope. `withListed` is the ticked groups that hold a listed product
- * ({@link readStackScopeGroups}).
- *
- *  - The whole stack, or `any`: the union of the groups, one {@link stackPartnerWhere}.
- *  - `all` with two or more groups that hold a listed product: one
- *    {@link stackPartnerWhere} per such group, ANDed. A ticked group with no listed
- *    product is left out, so it can never empty the list on its own (the page never
- *    offers one, but another tab can empty it). With one such group `all` is that
- *    group, and with none it is the union, which matches nothing.
- */
-export function stackScopeWhere(
-  db: Db,
-  profileId: string,
-  scope: StackScope,
-  withListed: readonly string[],
-): SQL {
-  if (scope.groupIds === undefined) return stackPartnerWhere(db, profileId);
-  if (scope.match === 'all' && withListed.length >= 2) {
-    return and(...withListed.map((id) => stackPartnerWhere(db, profileId, [id])))!;
+  const hidden = new Set(hiddenRows.map((r) => r.id));
+  const groupsOf = new Map<string, Array<string | null>>();
+  for (const { productId, groupId } of items) {
+    if (hidden.has(productId)) continue; // not listed (`stackListedOn`)
+    const groups = groupsOf.get(productId);
+    if (groups) groups.push(groupId);
+    else groupsOf.set(productId, [groupId]);
   }
-  return stackPartnerWhere(db, profileId, scope.groupIds);
+
+  const nearOf = new Map<string, Set<string>>();
+  for (const edge of edges.flat()) {
+    if (touchesHidden(hidden, edge)) continue;
+    const near = nearOf.get(edge.far);
+    if (near) near.add(edge.near);
+    else nearOf.set(edge.far, new Set([edge.near]));
+  }
+
+  const groupsWithListed = new Set([...groupsOf.values()].flat()).size;
+  const needsEach = groupIds !== undefined && scope.match === 'all' && groupsWithListed >= 2;
+  const matched = new Map<string, number>();
+  for (const [productId, near] of nearOf) {
+    if (needsEach) {
+      const reached = new Set([...near].flatMap((id) => groupsOf.get(id) ?? []));
+      if (reached.size !== groupsWithListed) continue;
+    }
+    matched.set(productId, near.size);
+  }
+  return matched;
 }
 
 /**
- * The edges in scope as two CTEs (AECI-2564): `stack_edge` is every live edge with a
- * listed stack product in scope at its near end, one row per edge and direction (four
- * `UNION ALL` legs, one per arm and side, each reading its endpoint index for the
- * reader's stack products only). `stack_count` is, per far-end product, the number of
- * distinct stack products those edges reach: the number its row's match line shows.
+ * The filter: `products.id` is in the match set. It removes products and orders nothing.
+ * The clause `readProductsPage` and `readProductFacets` take as `narrow`.
  */
-function stackCountCtes(db: Db, profileId: string, scope: StackScope) {
-  const legs = EDGE_SIDES.flatMap(({ table, live, a, b }) =>
-    (
-      [
-        [a, b],
-        [b, a],
-      ] as const
-    ).map(([near, far]) =>
-      db
-        .select({ far: sql<string>`${far}`.as('far'), near: sql<string>`${near}`.as('near') })
-        .from(table)
-        .where(
-          and(
-            live,
-            ne(a, b),
-            sql`${near} IN (${listedStackProductIds(db, profileId, scope.groupIds)})`,
-          ),
-        ),
-    ),
-  );
-  const [first, second, ...rest] = legs;
-  const edges = db.$with('stack_edge').as(unionAll(first!, second!, ...rest));
-  const counts = db.$with('stack_count').as(
-    db
-      .select({
-        far: edges.far,
-        matches: sql<number>`count(DISTINCT ${edges.near})`.as('matches'),
-      })
-      .from(edges)
-      .groupBy(sql`${edges.far}`),
-  );
-  return { edges, counts };
+export function stackMatchWhere(matched: StackMatchSet): SQL {
+  return inJsonIds(products.id, [...matched.keys()]);
 }
+
+// ─── Most matches ──────────────────────────────────────────────────────────────
 
 /**
  * One page of the filtered list in "Most matches with my stack" order (AECI-2564, ruled
- * 2026-12-16): the reader's own order. A product's key is the number of distinct listed
- * stack products in scope (the union of the ticked groups, or the whole stack) a live
- * edge joins it to. The most first, then `textAsc(name)`, then `id ASC`, so the order
- * is total and pages cleanly (`API_CONTRACTS.md` §3.2). It reads nothing about a plan,
- * a vendor or another reader.
+ * 2026-12-16): the reader's own order. The most matches first, then `textAsc(name)`,
+ * then `id ASC`, so the order is total and pages cleanly (`API_CONTRACTS.md` §3.2). It
+ * reads nothing about a plan, a vendor or another reader.
  *
  * Same answer as `readProductsPage` with this order: the same filters
- * (`buildProductsWhere`), the same `narrow` clause for the total, the same row config
- * and mapper. Built here rather than as an ORDER BY handed to that builder, because the
- * relational query cannot carry a CTE, and a correlated count there read the stack's
- * edges twice (once for the filter, once for the order): 7,651 rows against 4,020
- * unsorted for a 40-product stack on a production-sized catalog. Here the edges are
- * read once:
+ * (`buildProductsWhere`), the same total, the same row config and mapper. It is built
+ * here and not as an ORDER BY handed to that builder, which takes its order from
+ * `query.sort` alone.
  *
- *  1. In one batch: the page's ids in order, from the CTEs joined to `products` (the
- *     join is the filter for the whole stack and `any`; `all` adds `narrow`), and the
- *     total, the same statement `readProductsPage` runs.
- *  2. The rows for those ids, mapped as the public list maps them, put in that order.
- *
- * Two round trips, no query per row.
+ * The page is picked first, from the match set joined to `products` (`CROSS JOIN`, so
+ * SQLite walks the set and never the catalog). Only its rows load their vendors. The
+ * outer ORDER BY repeats the inner one: it puts the page's few rows in that order.
  */
 export async function readStackProductsByMatches(
   db: Db,
-  profileId: string,
   query: ProductsListQuery,
-  scope: StackScope,
-  narrow: SQL,
+  matched: StackMatchSet,
 ): Promise<ProductsListResponse> {
   const filters = buildProductsWhere(db, query);
-  const where = and(filters, narrow);
-  const { edges, counts } = stackCountCtes(db, profileId, scope);
-  const offset = (query.page - 1) * query.perPage;
-  // `all` needs a match in each group, which the join alone does not say.
-  const allMode = scope.match === 'all' && (scope.groupIds?.length ?? 0) >= 2;
+  const matchesById = JSON.stringify(Object.fromEntries(matched));
+  const pageIds = db
+    .select({ id: products.id })
+    .from(sql`json_each(${matchesById}) AS stack_match`)
+    .crossJoin(products)
+    .where(and(sql`${products.id} = stack_match.key`, filters))
+    .orderBy(desc(sql`stack_match.value`), textAsc(products.name), asc(products.id))
+    .limit(query.perPage)
+    .offset((query.page - 1) * query.perPage);
 
-  const [pageRows, countRows] = await db.batch([
+  const [rows, countRows] = await db.batch([
+    db.query.products.findMany({
+      ...productListConfig,
+      where: inArray(products.id, pageIds),
+      orderBy: [
+        desc(sql`json_extract(${matchesById}, '$."' || ${products.id} || '"')`),
+        textAsc(products.name),
+        asc(products.id),
+      ],
+    }),
     db
-      .with(edges, counts)
-      .select({ id: products.id })
-      .from(counts)
-      .innerJoin(products, eq(products.id, counts.far))
-      .where(allMode ? where : filters)
-      .orderBy(desc(counts.matches), textAsc(products.name), asc(products.id))
-      .limit(query.perPage)
-      .offset(offset),
-    db.select({ value: count() }).from(products).where(where),
+      .select({ value: count() })
+      .from(products)
+      .where(and(filters, stackMatchWhere(matched))),
   ]);
-
-  const ids = pageRows.map((r) => r.id);
-  const rows =
-    ids.length === 0
-      ? []
-      : await db.query.products.findMany({
-          ...productListConfig,
-          where: inJsonIds(products.id, ids),
-        });
-  const position = new Map(ids.map((id, i) => [id, i]));
-  rows.sort((x, y) => position.get(x.id)! - position.get(y.id)!);
 
   return {
     data: rows.map(toProductListItem),
@@ -313,134 +299,135 @@ export async function readStackProductsByMatches(
   };
 }
 
-/** The integration read the match set maps: the product page's endpoint config, with
- *  both endpoints loaded as partners, because either one can be the stack side. */
-const matchIntegrationConfig = {
-  ...productDetailIntegrationConfig,
-  with: {
-    ...productDetailIntegrationConfig.with,
-    sourceProduct: partnerProductLinkConfig,
-    targetProduct: partnerProductLinkConfig,
-  },
-} as const;
-
-/** The evidenced-pair twin of {@link matchIntegrationConfig}. */
-const matchEvidencedPairConfig = {
-  ...connectorEvidencedPairDetailConfig,
-  with: {
-    ...connectorEvidencedPairDetailConfig.with,
-    productA: partnerProductLinkConfig,
-    productB: partnerProductLinkConfig,
-  },
-} as const;
-
-interface PartnerLink {
-  readonly id: string;
-  readonly name: string;
-  readonly slug: string;
-}
+// ─── The match count on a page ─────────────────────────────────────────────────
 
 /**
  * `GET /api/account/stack/matches`: for each page product, the stack products a live
- * edge joins it to, each with the roll-up of the edges' agreement states. One D1 round
- * trip: the caller's listed stack ids and both arms' edges in one batch.
+ * edge joins it to, each with the roll-up of the edges' agreement states. Two D1 round
+ * trips: the page products' edges with the caller's stack, then the partners and the
+ * claims of the edges that matched, and of no others.
  *
- * The agreement per edge is the product page row's own (`toProductIntegrationItem`,
- * `toProductIntegrationItemFromEvidencedPair`): `computeAgreement` per public, unrefuted
- * claim, then `integrationAgreement`. Two edges to one stack product roll up the same
- * way, so the weakest decides and a conflict wins (AECI-1781).
+ * The agreement per edge is the product page row's own rule (`edgeAgreement`):
+ * `computeAgreement` per public, unrefuted claim, then `integrationAgreement`. Two edges
+ * to one stack product roll up the same way, so the weakest decides and a conflict wins
+ * (AECI-1781).
  */
 export async function readStackMatches(
   db: Db,
   profileId: string,
   pageIds: readonly string[],
 ): Promise<StackMatchesResponse> {
-  const stack = () => listedStackProductIds(db, profileId);
-  const [stackRows, integrationRows, pairRows] = await db.batch([
-    stack(),
-    db.query.integrations.findMany({
-      ...matchIntegrationConfig,
-      where: and(
-        liveIntegrationWhere,
-        ne(integrations.sourceProductId, integrations.targetProductId),
-        or(
-          and(
-            inJsonIds(integrations.sourceProductId, pageIds),
-            sql`${integrations.targetProductId} IN (${stack()})`,
-          ),
-          and(
-            inJsonIds(integrations.targetProductId, pageIds),
-            sql`${integrations.sourceProductId} IN (${stack()})`,
-          ),
-        ),
-      ),
-    }),
-    db.query.connectorEvidencedPairs.findMany({
-      ...matchEvidencedPairConfig,
-      where: and(
-        liveEvidencedPairWhere,
-        ne(connectorEvidencedPairs.productAId, connectorEvidencedPairs.productBId),
-        or(
-          and(
-            inJsonIds(connectorEvidencedPairs.productAId, pageIds),
-            sql`${connectorEvidencedPairs.productBId} IN (${stack()})`,
-          ),
-          and(
-            inJsonIds(connectorEvidencedPairs.productBId, pageIds),
-            sql`${connectorEvidencedPairs.productAId} IN (${stack()})`,
-          ),
-        ),
-      ),
-    }),
+  const nearIds = (near: Column) => inJsonIds(near, pageIds);
+  const integrationEnds = (ends: (typeof INTEGRATION_ENDS)[number]) =>
+    db
+      .select({
+        ...endColumns(ends, integrations.poweredByProductId),
+        id: integrations.id,
+        mechanismKind: integrations.mechanismKind,
+        claimedAt: integrations.claimedAt,
+        builtByVendorId: integrations.builtByVendorId,
+      })
+      .from(integrations)
+      .where(endsWhere(integrations, ends, nearIds));
+  const pairEnds = (ends: (typeof PAIR_ENDS)[number]) =>
+    db
+      .select({
+        ...endColumns(ends, connectorEvidencedPairs.connectorProductId),
+        id: connectorEvidencedPairs.id,
+        claimedAt: connectorEvidencedPairs.claimedAt,
+        builtByVendorId: connectorEvidencedPairs.builtByVendorId,
+      })
+      .from(connectorEvidencedPairs)
+      .where(endsWhere(connectorEvidencedPairs, ends, nearIds));
+
+  const [items, hiddenRows, asSource, asTarget, asA, asB] = await db.batch([
+    db
+      .select({ productId: stackItems.productId })
+      .from(stackItems)
+      .where(eq(stackItems.profileId, profileId)),
+    hiddenProductIds(db),
+    integrationEnds(INTEGRATION_ENDS[0]),
+    integrationEnds(INTEGRATION_ENDS[1]),
+    pairEnds(PAIR_ENDS[0]),
+    pairEnds(PAIR_ENDS[1]),
   ]);
+  const hidden = new Set(hiddenRows.map((r) => r.id));
+  const inStack = new Set(items.map((r) => r.productId));
+  const isMatch = (edge: EdgeEnd) => inStack.has(edge.far) && !touchesHidden(hidden, edge);
+  const integrationMatches = [...asSource, ...asTarget].filter(isMatch);
+  const pairMatches = [...asA, ...asB].filter(isMatch);
 
-  const inStack = new Set(stackRows.map((r) => r.id));
-  const onPage = new Set(pageIds);
-  // page product id → stack product id → the partner and its edges' states.
-  const found = new Map<
-    string,
-    Map<string, { partner: PartnerLink; states: Array<AgreementState | null> }>
-  >();
-  const record = (pageId: string, partner: PartnerLink, agreement: AgreementState | null): void => {
-    let byPartner = found.get(pageId);
-    if (!byPartner) found.set(pageId, (byPartner = new Map()));
-    const entry = byPartner.get(partner.id);
-    if (entry) entry.states.push(agreement);
-    else
-      byPartner.set(partner.id, {
-        partner: { id: partner.id, name: partner.name, slug: partner.slug },
-        states: [agreement],
+  // page product id → stack product id → its edges' states.
+  const found = new Map<string, Map<string, Array<AgreementState | null>>>();
+  const partners = new Map<string, { id: string; name: string; slug: string }>();
+  if (integrationMatches.length + pairMatches.length > 0) {
+    const linked = new Set<string>();
+    for (const edge of [...integrationMatches, ...pairMatches]) {
+      linked.add(edge.far);
+      if (edge.connector !== null) linked.add(edge.connector);
+    }
+    const idsOf = (edges: ReadonlyArray<{ id: string }>) => [...new Set(edges.map((e) => e.id))];
+    const [productRows, integrationClaims, pairClaims] = await db.batch([
+      db
+        .select({
+          id: products.id,
+          name: products.name,
+          slug: products.slug,
+          productRole: products.productRole,
+          connectorKind: products.connectorKind,
+        })
+        .from(products)
+        .where(inJsonIds(products.id, [...linked])),
+      db.query.claims.findMany({
+        ...agreementClaimConfig,
+        where: inJsonIds(claims.integrationId, idsOf(integrationMatches)),
+      }),
+      db.query.claims.findMany({
+        ...agreementClaimConfig,
+        where: inJsonIds(claims.connectorEvidencedPairId, idsOf(pairMatches)),
+      }),
+    ]);
+    const productById = new Map(productRows.map((r) => [r.id, r]));
+    const claimsByEdge = new Map<string | null, Array<(typeof integrationClaims)[number]>>();
+    for (const claim of [...integrationClaims, ...pairClaims]) {
+      const edgeId = claim.integrationId ?? claim.connectorEvidencedPairId;
+      const ofEdge = claimsByEdge.get(edgeId);
+      if (ofEdge) ofEdge.push(claim);
+      else claimsByEdge.set(edgeId, [claim]);
+    }
+    const record = (edge: EdgeEnd, agreement: AgreementState | null): void => {
+      const partner = productById.get(edge.far);
+      if (!partner) return; // deleted between the two reads
+      partners.set(partner.id, { id: partner.id, name: partner.name, slug: partner.slug });
+      let byPartner = found.get(edge.near);
+      if (!byPartner) found.set(edge.near, (byPartner = new Map()));
+      const states = byPartner.get(partner.id);
+      if (states) states.push(agreement);
+      else byPartner.set(partner.id, [agreement]);
+    };
+    const connectorOf = (edge: EdgeEnd) =>
+      edge.connector === null ? null : (productById.get(edge.connector) ?? null);
+    for (const edge of integrationMatches) {
+      const ctx = integrationOwnerFlowContext({
+        ...edge,
+        poweredByProductId: edge.connector,
+        poweredByProduct: connectorOf(edge),
       });
-  };
-
-  for (const raw of integrationRows) {
-    const { sourceProduct: source, targetProduct: target } = raw;
-    // Both orientations: when both endpoints are on the page and in the stack, each
-    // matches the other.
-    if (onPage.has(source.id) && inStack.has(target.id)) {
-      record(source.id, target, toProductIntegrationItem(raw, true).agreement);
+      record(edge, edgeAgreement(claimsByEdge.get(edge.id) ?? [], ctx));
     }
-    if (onPage.has(target.id) && inStack.has(source.id)) {
-      record(target.id, source, toProductIntegrationItem(raw, false).agreement);
-    }
-  }
-  for (const raw of pairRows) {
-    const { productA: a, productB: b } = raw;
-    if (onPage.has(a.id) && inStack.has(b.id)) {
-      record(a.id, b, toProductIntegrationItemFromEvidencedPair(raw, a.id).agreement);
-    }
-    if (onPage.has(b.id) && inStack.has(a.id)) {
-      record(b.id, a, toProductIntegrationItemFromEvidencedPair(raw, b.id).agreement);
+    for (const edge of pairMatches) {
+      const ctx = evidencedPairOwnerFlowContext({ ...edge, connectorProduct: connectorOf(edge) });
+      record(edge, edgeAgreement(claimsByEdge.get(edge.id) ?? [], ctx));
     }
   }
 
   return {
     data: pageIds.map((productId) => ({
       product_id: productId,
-      matches: [...(found.get(productId)?.values() ?? [])]
+      matches: [...(found.get(productId) ?? [])]
         .map(
-          ({ partner, states }): StackMatch => ({
-            product: partner,
+          ([partnerId, states]): StackMatch => ({
+            product: partners.get(partnerId)!,
             agreement: integrationAgreement(
               states.flatMap((agreement) => (agreement ? [{ agreement }] : [])),
             ),

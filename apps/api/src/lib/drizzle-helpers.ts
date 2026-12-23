@@ -44,6 +44,7 @@ import {
 import { visibleProductSql } from '@aeci/shared/listing-visibility';
 import { compareText } from '@aeci/shared/text-sort';
 import type {
+  AgreementState,
   ConnectorKind,
   FieldCaption,
   FieldCorrection,
@@ -2555,10 +2556,57 @@ function productRowFacts(
       .map(({ slug, name }) => ({ slug, name })),
     partner_vendor_name: partnerVendor?.companyName ?? null,
     partner_vendor_slug: partnerVendor?.slug ?? null,
-    agreement: integrationAgreement(
-      listed.map((claim) => ({ agreement: computeAgreement(claim.attestations) })),
-    ),
+    agreement: listedClaimsAgreement(listed),
   };
+}
+
+/** One edge's agreement state, from the claims its row lists. */
+function listedClaimsAgreement(
+  listed: ReadonlyArray<{ attestations: readonly RawAgreementVoteRow[] }>,
+): AgreementState | null {
+  return integrationAgreement(
+    listed.map((claim) => ({ agreement: computeAgreement(claim.attestations) })),
+  );
+}
+
+/**
+ * What {@link edgeAgreement} reads of a claim, and nothing else (AECI-2659). My stack's
+ * match count needs one state per edge for up to 100 products, so it must not load the
+ * captions, vendors and data objects a product row shows.
+ */
+export const agreementClaimConfig = {
+  columns: { integrationId: true, connectorEvidencedPairId: true, origin: true },
+  with: {
+    attestations: {
+      columns: { source: true, asserted: true, attestedByVendorId: true, retractedAt: true },
+      where: liveAttestationsWhere,
+    },
+    ownerAnswers: ownerAnswersRelationConfig,
+    aeciCorrections: liveAeciCorrectionsConfig,
+  },
+} as const;
+
+/**
+ * The `agreement` of the product row for one edge, from that edge's claims alone. The
+ * same steps as {@link toProductIntegrationItem} and
+ * {@link toProductIntegrationItemFromEvidencedPair}: the owner's answers and AECi's
+ * corrections join, then the public claims, then the ones not refuted.
+ * `my-stack-equivalence.spec.ts` holds the two together.
+ */
+export function edgeAgreement(
+  claims: ReadonlyArray<{
+    origin: string;
+    attestations: readonly RawAgreementVoteRow[];
+    ownerAnswers?: readonly RawOwnerAnswer[];
+    aeciCorrections?: readonly RawAeciCorrection[];
+  }>,
+  ctx: OwnerFlowContext,
+): AgreementState | null {
+  return listedClaimsAgreement(
+    publicClaims(withOwnerVotes(claims, ctx)).filter(
+      (claim) => !isClaimRefuted(claim.attestations),
+    ),
+  );
 }
 
 /**

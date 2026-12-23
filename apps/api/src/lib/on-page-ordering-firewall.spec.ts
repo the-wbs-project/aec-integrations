@@ -2042,8 +2042,11 @@ const ORDER_SITES: readonly OrderSite[] = [
     allowed: `reviews newest first, id breaking a tie; ${NEVER_PLAN}`,
   },
   {
+    // AECI-2659: 5 to 7, and no new order. For the signed-in stack filter `readProductsPage`
+    // picks the page's ids first, then loads those rows. Both steps take the one `orderBy`
+    // that `resolveProductOrderBy(query.sort)` returns.
     file: 'apps/api/src/routes/products.ts',
-    count: 5,
+    count: 7,
     registered: ['related-products'],
     allowed: `the public ?sort= key on GET /api/products and reviews newest first; ${NEVER_PLAN}`,
   },

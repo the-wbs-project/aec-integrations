@@ -8,21 +8,16 @@
  * each statement the way `live-integration-count.spec.ts` does, and plans the same
  * statements on the schema before `0153` to prove the pin fails without the index.
  * The reads that name a group could already use the partial unique index. AECI-2564
- * adds several groups, the scope check and the "Most matches" order to them.
+ * added several groups. Since AECI-2659 one read, `readStackMatchSet`, serves the list,
+ * the facets and the "Most matches" order.
  */
-import { ProductsListQuerySchema } from '@aeci/shared';
 import { count, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { stackItems } from '../db/schema';
 import { makeTestDb, migrationFiles, type TestDb } from '../test/d1';
 import { readMyStack, stackErasureStatements, stackLimitSentinel } from './my-stack';
-import {
-  listedStackProductIds,
-  readStackProductsByMatches,
-  readStackScopeGroups,
-  stackPartnerWhere,
-} from './my-stack-matches';
+import { readStackMatches, readStackMatchSet } from './my-stack-matches';
 import { stackCountsQuery } from './stack-employer-deletion';
 
 const INDEX = 'stack_items_profile_group_idx';
@@ -79,25 +74,16 @@ async function accountReads(t: TestDb): Promise<Record<string, Planned[]>> {
     'the item cap (stackLimitSentinel)': [
       explain(t, (stackLimitSentinel(t.db, ME, 'items') as unknown as Sqlable).toSQL()),
     ],
-    'the match subquery (listedStackProductIds)': [
-      explain(t, listedStackProductIds(t.db, ME).toSQL()),
-    ],
-    'the match subquery, one group': [explain(t, listedStackProductIds(t.db, ME, [GROUP]).toSQL())],
-    // AECI-2564: several ticked groups, the scope check, and "Most matches" order.
-    'the match subquery, several groups': [
-      explain(t, listedStackProductIds(t.db, ME, [GROUP, GROUP_2]).toSQL()),
-    ],
-    'the scope check (readStackScopeGroups)': await plansOf(t, () =>
-      readStackScopeGroups(t.db, ME, [GROUP, GROUP_2]),
+    // AECI-2659: the reader's items and the four edge reads that seek with them.
+    'the match set (readStackMatchSet)': await plansOf(t, () =>
+      readStackMatchSet(t.db, ME, { match: 'any' }),
     ),
-    'the most-matches page (readStackProductsByMatches)': await plansOf(t, () =>
-      readStackProductsByMatches(
-        t.db,
-        ME,
-        ProductsListQuerySchema.parse({ stack_sort: 'matches' }),
-        { groupIds: [GROUP, GROUP_2], match: 'any' },
-        stackPartnerWhere(t.db, ME, [GROUP, GROUP_2]),
-      ),
+    'the match count (readStackMatches)': await plansOf(t, () =>
+      readStackMatches(t.db, ME, [GROUP]),
+    ),
+    // AECI-2564: several ticked groups.
+    'the match set, several groups': await plansOf(t, () =>
+      readStackMatchSet(t.db, ME, { groupIds: [GROUP, GROUP_2], match: 'all' }),
     ),
     "the employer script's count (stackCountsQuery)": [
       explain(t, stackCountsQuery(t.db, [ME]).toSQL()),
@@ -112,12 +98,7 @@ async function accountReads(t: TestDb): Promise<Record<string, Planned[]>> {
  * The reads that name a group. They reach `stack_items` by `profile_id` through the
  * partial unique index, which they could before 0153 too.
  */
-const NAMES_A_GROUP = [
-  'the match subquery, one group',
-  'the match subquery, several groups',
-  'the scope check (readStackScopeGroups)',
-  'the most-matches page (readStackProductsByMatches)',
-];
+const NAMES_A_GROUP = ['the match set, several groups'];
 
 interface Sqlable {
   toSQL(): { sql: string; params: unknown[] };

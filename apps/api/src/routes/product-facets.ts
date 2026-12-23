@@ -28,7 +28,8 @@ import {
   type ProductFacetsQuery,
   type ProductFacetsResponse,
 } from '@aeci/shared';
-import { and, asc, count, eq, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, sql, type SQL } from 'drizzle-orm';
+import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Context } from 'hono';
 
 import { getDb, type Db } from '../db/client';
@@ -75,6 +76,11 @@ function withCounts(terms: TermRow[], counts: Array<{ termId: string; value: num
  * `narrow` is an extra WHERE clause ANDed onto every count, the same clause
  * `readProductsPage` takes. It can only lower a count. The term lists and their order
  * never read it.
+ *
+ * With `narrow` the terms are counted here, not by a `GROUP BY` (AECI-2659). SQLite sorts
+ * to group, and D1 bills the sorted rows as rows read, so grouping cost a second read of
+ * every product-to-term row. `CROSS JOIN` holds SQLite to walking the narrowed products
+ * and then their terms, never the whole link table.
  */
 export async function readProductFacets(
   db: Db,
@@ -85,6 +91,33 @@ export async function readProductFacets(
   // public endpoint's own, unchanged.
   const where = (dim: Parameters<typeof buildProductsWhere>[2]) =>
     and(buildProductsWhere(db, query, dim), narrow);
+
+  /** One dimension's counts: its products per term, under every other active filter. */
+  const termCounts = async (
+    dim: 'category' | 'audience' | 'phase' | 'trade',
+    link: SQLiteTable,
+    productId: SQLiteColumn,
+    termId: SQLiteColumn,
+  ): Promise<Array<{ termId: string; value: number }>> => {
+    const term = sql<string>`${termId}`;
+    const joined = eq(products.id, productId);
+    if (!narrow) {
+      return db
+        .select({ termId: term, value: count() })
+        .from(link)
+        .innerJoin(products, joined)
+        .where(where(dim))
+        .groupBy(termId);
+    }
+    const links = await db
+      .select({ termId: term })
+      .from(products)
+      .crossJoin(link)
+      .where(and(joined, where(dim)));
+    const tally = new Map<string, number>();
+    for (const row of links) tally.set(row.termId, (tally.get(row.termId) ?? 0) + 1);
+    return [...tally].map(([id, value]) => ({ termId: id, value }));
+  };
 
   const [
     catTerms,
@@ -110,12 +143,12 @@ export async function readProductFacets(
         ...displayOrderAsc(taxonomyCategories.displayOrder),
         textAsc(taxonomyCategories.name),
       ),
-    db
-      .select({ termId: productCategories.categoryId, value: count() })
-      .from(productCategories)
-      .innerJoin(products, eq(products.id, productCategories.productId))
-      .where(where('category'))
-      .groupBy(productCategories.categoryId),
+    termCounts(
+      'category',
+      productCategories,
+      productCategories.productId,
+      productCategories.categoryId,
+    ),
     db
       .select({
         id: taxonomyAudiences.id,
@@ -128,12 +161,12 @@ export async function readProductFacets(
       // Audiences read A to Z, not in curated `display_order` (AECI-1242): that
       // order is disciplines then job titles, which reads as unsorted here.
       .orderBy(textAsc(taxonomyAudiences.name), asc(taxonomyAudiences.slug)),
-    db
-      .select({ termId: productAudiences.audienceId, value: count() })
-      .from(productAudiences)
-      .innerJoin(products, eq(products.id, productAudiences.productId))
-      .where(where('audience'))
-      .groupBy(productAudiences.audienceId),
+    termCounts(
+      'audience',
+      productAudiences,
+      productAudiences.productId,
+      productAudiences.audienceId,
+    ),
     db
       .select({
         id: taxonomyPhases.id,
@@ -144,12 +177,7 @@ export async function readProductFacets(
       })
       .from(taxonomyPhases)
       .orderBy(...displayOrderAsc(taxonomyPhases.displayOrder), textAsc(taxonomyPhases.name)),
-    db
-      .select({ termId: productPhases.phaseId, value: count() })
-      .from(productPhases)
-      .innerJoin(products, eq(products.id, productPhases.productId))
-      .where(where('phase'))
-      .groupBy(productPhases.phaseId),
+    termCounts('phase', productPhases, productPhases.productId, productPhases.phaseId),
     db
       .select({
         id: taxonomyTrades.id,
@@ -160,12 +188,7 @@ export async function readProductFacets(
       })
       .from(taxonomyTrades)
       .orderBy(...displayOrderAsc(taxonomyTrades.displayOrder), textAsc(taxonomyTrades.name)),
-    db
-      .select({ termId: productTrades.tradeId, value: count() })
-      .from(productTrades)
-      .innerJoin(products, eq(products.id, productTrades.productId))
-      .where(where('trade'))
-      .groupBy(productTrades.tradeId),
+    termCounts('trade', productTrades, productTrades.productId, productTrades.tradeId),
     db
       .select({ kind: products.connectorKind, value: count() })
       .from(products)

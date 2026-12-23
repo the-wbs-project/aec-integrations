@@ -2421,8 +2421,8 @@ export const StackMatchesResponseSchema = z.object({
     `400`.
   - `stack_sort=matches` orders by the number of distinct listed stack products in scope each
     product works with, highest first, then `textAsc(name)`, then `id ASC`. It replaces `sort`.
-    The count is two CTEs (named subqueries) over the live edges, one statement per page, then a
-    read of that page's rows by id (`readStackProductsByMatches`). Any other value is `400`.
+    The count comes from the request's one match set (`readStackMatchSet`), and the page is read in
+    that order by `readStackProductsByMatches`. Any other value is `400`.
   - An empty stack answers an empty page. It
   does not report missing vendors to PostHog, because those product ids would be the match set
   (`MY_STACK_SPEC.md` §4.4).
