@@ -100,6 +100,8 @@ Under **Download my stack**, choose **Download CSV** or **Download JSON**. Eithe
 
 At the foot of your list, choose **Delete my stack**, then **Delete my stack** again to confirm. This deletes every product and group on your list. Your account stays. It cannot be undone.
 
+An employer that shows us who it is may ask us to delete lists that hold its information. The [Privacy Policy](/legal/privacy) says which lists that covers.
+
 Deleting your account also deletes your list. Deleted data stays in our database backups for up to 30 days and is then overwritten. See [Your account and your data](/docs/account/your-data).
 
 ## If a change does not save
