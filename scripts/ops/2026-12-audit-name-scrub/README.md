@@ -1,5 +1,21 @@
 # Audit name scrub (AECI-2396)
 
+**Postgres: use `apps/api/scripts/audit-name-scrub.ts` (`pnpm --filter @aeci/api
+ops:audit-name-scrub`).** AECI-2636 ported it. The `.sql` files and the `wrangler` steps below
+are the D1 version, kept as history. They do not run on Postgres. If the scrub was not run on a
+tier before the flip, run the ported script there:
+
+```bash
+pnpm --filter @aeci/api ops:audit-name-scrub -- --env staging
+```
+
+```bash
+pnpm --filter @aeci/api ops:audit-name-scrub -- --env staging --apply
+```
+
+It reads `AECI_PG_URL_<TIER>_APP`. Production also needs `--allow-production`. Record the
+counts in the table below.
+
 **Status: not run.** A read-only count on 2026-12-06, before the AECI-2396 code was deployed, found nothing to clear on any environment. Run it after the deploy anyway, so the count is recorded on the deployed code.
 
 | Environment | Deployed with the AECI-2396 code | Bookmark | Count before | Count after |

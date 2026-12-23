@@ -51,6 +51,7 @@
     "ops:retract-vendor": "tsx scripts/retract-vendor.ts",
     "ops:stack-employer-delete": "tsx scripts/stack-employer-delete.ts",
     "ops:account-erase": "tsx scripts/account-erase.ts",
+    "ops:audit-name-scrub": "tsx scripts/audit-name-scrub.ts",
     "ops:rename-slug": "tsx scripts/rename-slug.ts",
     "ops:backfill-metrics-daily": "tsx scripts/backfill-metrics-daily.ts",
     "ops:backfill-ownership-sync": "tsx scripts/backfill-ownership-sync.ts",
