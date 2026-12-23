@@ -211,7 +211,11 @@ const deal = (over: Record<string, unknown> = {}) => ({
   signed_at: '2026-11-01',
   ...over,
 });
-const readAudit = () => t.db.select().from(auditLog);
+// Postgres returns an unordered read in heap order, and the harness's DELETE reset lets a
+// new row take an earlier slot, so the order depended on the specs that ran before on the
+// worker. `created_at` orders rows across requests. Rows written in one batch share it to
+// the millisecond and have no order between them, so those tests compare them sorted.
+const readAudit = () => t.db.select().from(auditLog).orderBy(auditLog.createdAt);
 
 async function seedSeats() {
   await t.db.insert(profiles).values([
@@ -407,8 +411,9 @@ describe('POST /api/admin/vendors/:id/licenses: a recorded signed deal (ruling R
     expect(stored).toMatchObject({ status: 'accepted', acceptanceId: acceptance!.id });
 
     const actions = (await readAudit()).map((a) => a.action);
-    expect(actions).toEqual([
-      'license_grant.created',
+    // The create request first, then the accept's one batch, which has no order inside it.
+    expect(actions[0]).toBe('license_grant.created');
+    expect(actions.slice(1).sort()).toEqual([
       'agreement.accepted',
       'license.granted',
       'license.granted',
@@ -1323,7 +1328,7 @@ describe('PATCH /api/admin/licenses/:id: extend, reference, revoke', () => {
     expect(status).toBe(200);
     expect(batches).toBe(1);
     expect((await contestRow(contestId)).routedTo).toBe('owner');
-    expect((await readAudit()).map((a) => a.action)).toEqual([
+    expect((await readAudit()).map((a) => a.action).sort()).toEqual([
       'license.revoked',
       'notification.sent',
     ]);
