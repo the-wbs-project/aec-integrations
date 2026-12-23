@@ -291,8 +291,8 @@ describe('the consumer', () => {
 
   it('a D1 overload retries the batch with backoff and drops nothing', async () => {
     const sent = await views(2);
-    const overloaded: DbFactory = (env, o) => {
-      const real = t.factory(env, o);
+    const overloaded: DbFactory = (env) => {
+      const real = t.factory(env);
       const db = withFailingBatches(
         real.db,
         () => new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed.'),
@@ -348,8 +348,8 @@ describe('the consumer', () => {
   it('a failed role read retries the batch instead of storing an operator as a visitor', async () => {
     const [body] = await views(1);
     const withUser = { ...(body as PageViewViewMessage), userId: u(99) };
-    const profileDown: DbFactory = (env, o) => {
-      const real = t.factory(env, o);
+    const profileDown: DbFactory = (env) => {
+      const real = t.factory(env);
       const db = Object.create(real.db) as typeof real.db;
       Object.defineProperty(db, 'query', {
         value: {

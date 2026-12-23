@@ -61,8 +61,8 @@ afterEach(() => {
 /** A factory whose `db.insert` throws while `broken.on` is true — stands in for a
  *  D1 write outage during the self-heal. Reads keep working. */
 function flakyFactory(broken: { on: boolean }): DbFactory {
-  return ((env: Env, opts?: never) => {
-    const ctx = t.factory(env, opts);
+  return ((env: Env) => {
+    const ctx = t.factory(env);
     const db = new Proxy(ctx.db, {
       get(target, prop, receiver) {
         if (prop === 'insert' && broken.on) {
