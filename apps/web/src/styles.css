@@ -1531,14 +1531,17 @@ hr {
   color: var(--text-on-brand-secondary);
 }
 
-/* The default focus ring colour (AECI-1845). In `@layer base` for the anchor
-   reason above: unlayered, it beat every `focus-visible:outline-(--x)` utility,
-   so a Bone ring on Forest could not be set. Now a plain
-   `focus-visible:outline-(--focus-ring-on-brand)` wins with no `!`. Width,
-   style and offset still come from each control's utilities. */
+/* The default focus ring (AECI-1845, AECI-2197): the DESIGN.md §4 ring, 3px solid Forest
+   at a 3px offset. The style and the width matter as much as the colour. A control with
+   no ring utility of its own kept the browser's `outline-style: auto`, which Safari draws
+   as its own system ring, 2.1:1 on white, and Linux Chromium draws 1px thin. In
+   `@layer base` for the anchor reason above: unlayered, it beat every
+   `focus-visible:outline-(--x)` utility, so a Bone ring on Forest could not be set. Now a
+   control's own colour, width, offset or `outline-none` utility wins with no `!`. */
 @layer base {
   :focus-visible {
-    outline-color: var(--accent-primary);
+    outline: 3px solid var(--accent-primary);
+    outline-offset: 3px;
   }
 }
 

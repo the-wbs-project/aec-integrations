@@ -210,11 +210,15 @@ describe('design tokens', () => {
       return out;
     }
 
-    it('declares the global :focus-visible colour inside @layer base', () => {
+    // AECI-2197: style and width too. A control left on `outline-style: auto` gets
+    // Safari's own ring, about 2.1:1 on white.
+    it('declares the whole default :focus-visible ring inside @layer base', () => {
       const inBase = baseLayerBlocks(css).some((b) =>
-        /(^|[\s,}]):focus-visible\s*\{\s*outline-color:\s*var\(--accent-primary\);\s*\}/.test(b),
+        /(^|[\s,}]):focus-visible\s*\{\s*outline:\s*3px solid var\(--accent-primary\);\s*outline-offset:\s*3px;\s*\}/.test(
+          b,
+        ),
       );
-      expect(inBase, ':focus-visible { outline-color } must sit in @layer base').toBe(true);
+      expect(inBase, 'the 3px solid Forest ring must sit in @layer base').toBe(true);
     });
 
     it('has no unlayered bare :focus-visible rule left to beat the utilities', () => {
