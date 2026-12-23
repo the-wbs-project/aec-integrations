@@ -13,6 +13,8 @@
 > removal of every Slack reference. Claims below were verified against
 > `.github/workflows/*.yml`, `apps/web/wrangler.jsonc`, and live HTTP probes.
 
+> **Draft for the Postgres flip (AECI-2594), pending the go ruling AECI-2600. Production runs on D1 until the cutover (`docs/runbooks/postgres-cutover.md`).** This plan describes the flip branch. The app database is Postgres on PlanetScale. Each Worker reaches it through a `HYPERDRIVE` binding. CI and ops scripts reach it over direct `AECI_PG_URL_<TIER>_<ROLE>` connection strings (ADR 0065).
+
 ---
 
 ## 1. Platform: GitHub Actions
@@ -73,17 +75,18 @@ Three permanent deployed environments, all on Cloudflare, plus local:
 
 | Environment | URL pattern | Triggered by | Auto/Manual | Data |
 |---|---|---|---|---|
-| **Staging** | `staging.aecintegrations.com` | Merge to `main` | Auto | `aeci-app-staging` D1 |
-| **Demo** | `demo.aecintegrations.com` | Manual, after staging | Manual | `aeci-app-demo` D1 |
-| **Production** | `aecintegrations.com` + `www.` (public, canonical) | Manual approval, after demo | Manual | `aeci-app-production` D1 |
+| **Staging** | `staging.aecintegrations.com` | Merge to `main` | Auto | Staging Postgres database (shared non-prod cluster) |
+| **Demo** | `demo.aecintegrations.com` | Manual, after staging | Manual | Demo Postgres database (shared non-prod cluster) |
+| **Production** | `aecintegrations.com` + `www.` (public, canonical) | Manual approval, after demo | Manual | Production Postgres cluster |
 
 > **The promotion chain has three deployed tiers.** A temporary `stage2` tier sat outside it 2026-08 → 2026-09 (AECI-637) and was torn down under **AECI-808** — no `promote-to-stage2.yml` ever existed, and no GH Environment or secret named it. `docs/environments.md` §10 keeps the bootstrap procedure as the pattern for any future throwaway tier.
 
-> **One Supabase project, one D1 database per tier.** Per **ADR 0017** every tier shares a *single*
+> **One Supabase project, one app database per tier.** Per **ADR 0017** every tier shares a *single*
 > Supabase project (`ktuhnlypztujpsseujzx`, verified in every `env.*` block of both
 > `wrangler.jsonc` files) and Supabase is **auth only** — hence the single un-suffixed
 > `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` (§7.1). The application database is
-> Cloudflare D1 (ADR 0016) and *that* is what is per-tier. Earlier revisions of this table said
+> PlanetScale Postgres (ADR 0065) and *that* is what is per-tier. Staging and demo share one
+> single-node cluster, one database each, pending Chris's ruling (ADR 0065 §2.1 item 3). Earlier revisions of this table said
 > "Staging Supabase project" / "Production D1 + Supabase", implying per-env Supabase projects;
 > they do not exist.
 
@@ -94,7 +97,7 @@ The per-PR preview tier is gone. Chris ruled to use staging for human review and
 E2E and axe run **on every PR** against a local `dev:bound` server in `deploy.yml`. Lighthouse has its own workflow ([`lighthouse.yml`](../.github/workflows/lighthouse.yml)). It runs nightly and as the demo promote gate (§11c), against the local config.
 
 - **Local dev** runs the top-level block of each `wrangler.jsonc` with no `--env`. Its `ENV` is `development`. The `dev:preview` package scripts kept their names but no longer pass `--env preview`.
-- **The top-level API block keeps** the names `aeci-app-preview` (D1), `aeci-uploads-preview` (R2), `aeci-promote-preview` (Workflow) and the two preview KV ids as local-only names, so existing `.wrangler/state` carries over.
+- **The top-level API block keeps** the names `aeci-uploads-preview` (R2), `aeci-promote-preview` (Workflow) and the two preview KV ids as local-only names, so existing `.wrangler/state` carries over. Its `HYPERDRIVE` id is all zeros. Local dev connects it to the workspace's local Postgres database (`docs/local-dev.md` §1a).
 - **Local SSR is uncached.** The top-level web block has no `exports` cache block.
 - **PostHog:** the top-level blocks carry the committed `phc_` token for `aec-integrations-dev` (525793), so local still reports analytics, now with `env=development`.
 - **Algolia:** there is no preview index set. Local and the Lighthouse run read `staging_*` (§7.5). The Algolia write guard (§7.5) stops a local Worker writing to them.
@@ -105,7 +108,7 @@ E2E and axe run **on every PR** against a local `dev:bound` server in `deploy.ym
 Mirror of production, but with test data and isolated from real users.
 
 - Always reflects the latest `main` branch
-- Own D1 database (`aeci-app-staging`); shares the single Supabase **auth** project with every other tier (ADR 0017)
+- Own Postgres database, reached through the `HYPERDRIVE` binding; shares the single Supabase **auth** project with every other tier (ADR 0017)
 - Algolia connects to dedicated staging indexes (`staging_*`; physical naming per §7.5)
 - PostHog under the non-prod project `aec-integrations-dev` (525793), separated from the other non-prod tiers by `$host` / `env`
 - Resend sends real emails, but every app email goes to `support@aecintegrations.com`, with the intended recipient in the subject (`docs/email.md` §Tier delivery policy, 2026-10-09)
@@ -118,10 +121,10 @@ Mirror of production, but with test data and isolated from real users.
 The showcase tier (`demo.aecintegrations.com`), inserted between staging and production. Promoted from staging via [`promote-to-demo.yml`](../.github/workflows/promote-to-demo.yml) — see `docs/environments.md` → "Promote-to-demo runbook".
 
 - Gated by Cloudflare Access from 2026-10-29 (AECI-1530), on the same app and allowlist as staging, so Turnstile can be tested there. A separate bypass app covers `/api/webhooks/*` so the Stripe and Resend webhooks still arrive (`docs/access.md`). It was public before that. `ALLOW_INDEXING="false"` (no-index), unlike production.
-- **Shares the prod Supabase auth project** (one admin login works on demo + prod; the app DB is Cloudflare D1 per ADR 0016), but has its **own** D1 (`aeci-app-demo`), KV, queues (`aeci-*-demo`), and Algolia (`demo_*`) index set.
+- **Shares the prod Supabase auth project** (one admin login works on demo + prod; the app DB is PlanetScale Postgres per ADR 0065), but has its **own** database, KV, queues (`aeci-*-demo`), and Algolia (`demo_*`) index set.
 - `ENV=demo` → PostHog `env` dimension `demo`, `demo_*` Algolia prefix. Recognised as a public site by `isPublicSite()` alongside production (blocks `/preview/*` etc.).
 - **PostHog: the non-prod project** (`aec-integrations-dev`, 525793) since AECI-640. Before that, `promote-to-demo.yml` pushed `POSTHOG_KEY_PRODUCTION` to the demo Worker, so synthetic demo traffic landed in the **production** project and skewed every production number. Events in 354071 from before that change carry mixed tiers — filter by `$host` when reading history.
-- Touches no Postgres on promote — `promote-to-demo.yml` is the light sibling of promote-to-prod.
+- Touches no Supabase on promote. `promote-to-demo.yml` is the light sibling of promote-to-prod.
 
 ### 2.4 Production environment
 
@@ -129,7 +132,7 @@ The real site. **Launched** — the AECI-247/277 apex cutover is done, so produc
 
 - Deployed only after the demo deployment is verified (the pre-promotion check asserts demo is at the SHA)
 - Manual approval gate in GitHub Environments (Chris clicks "Approve" button on the `deploy-prod-workers` job in `.github/workflows/promote-to-prod.yml`). Active since AECI-1239 (2026-10-14); before that the environment had no reviewer and promotes ran unattended.
-- Own D1 (`aeci-app-production`); shares the single Supabase auth project (ADR 0017)
+- Own Postgres cluster, reached through the `HYPERDRIVE` binding; shares the single Supabase auth project (ADR 0017)
 - Production Algolia indexes (`production_*`)
 - PostHog under the production project `aec-integrations` (354071), with deployment markers — the live alerting plane (ADR 0024; the Datadog plane was retired at AECI-651)
 - **PostHog: the only tier on the production project** `aec-integrations` (**354071**). Every other tier reports to `aec-integrations-dev` (525793), which is what makes a production number a production number
@@ -207,9 +210,9 @@ Runs in parallel where possible to minimize wall time. Goal: under 10 minutes to
 > | A change under | Also selects | Why |
 > |---|---|---|
 > | `docs/` | apps/api | The notifications registry spec checks every `docs/X.md §Y` pointer |
-> | `apps/datatool/` | apps/agent, apps/api | `access.spec.ts` byte-compares the datatool copy. Three api specs import or scan datatool source |
 > | `apps/agent/` | apps/api | The count-lockstep spec scans agent source |
-> | `apps/api/migrations/` | apps/datatool, apps/agent | Their test D1 applies the api migrations |
+> | `apps/api/migrations-pg/` | apps/agent | Its test database is cloned from the api migrations |
+> | `apps/api/src/test/pg-server` | apps/agent | Its tests reuse the api's embedded Postgres server module |
 > | `apps/api/src/`, `apps/web/src/` | packages/shared | The version-diff consult-sites spec scans both trees |
 > | `apps/api/eslint.config.mjs` | apps/web | `eslint-config.spec.ts` resolves the api ESLint config for api fixture files |
 >
@@ -262,7 +265,7 @@ Step 5 runs `typecheck` for the affected packages. apps/web has had a `typecheck
 AECI-1652 (`tsc -p tsconfig.spec.json --noEmit`, the spec + e2e graph), so both lanes check it.
 Its app code is still covered by `ng build` in the Build SSR Worker lane.
 
-This job is where the non-negotiable constraints are enforced (AECI-549), not just style: the Drizzle/D1 data-layer ban, zoneless, light-theme-only, and the `Vary` discipline all fail here. Because `lint-and-types` is a required check on `main`, a PR cannot merge while violating one. See `ANGULAR_STYLE_GUIDE.md` §24 for the rule-to-constraint map.
+This job is where the non-negotiable constraints are enforced (AECI-549), not just style: the data-layer driver ban (Drizzle over `pg` only; the D1 and SQLite drivers are banned), zoneless, light-theme-only, and the `Vary` discipline all fail here. Because `lint-and-types` is a required check on `main`, a PR cannot merge while violating one. See `ANGULAR_STYLE_GUIDE.md` §24 for the rule-to-constraint map.
 
 **Jobs: `unit-api` (two shards), `unit-api-coverage`, `unit-web`, and the `unit-tests` gate** (split 2026-10, sharded AECI-1709)
 
@@ -274,7 +277,7 @@ vitest and `ng test` (207 s) under one `pnpm -r`. Each now has its own runner.
 |---|---|---|
 | `unit-api` (matrix `shard: [1, 2]`) | `Unit tests (api 1/2)`, `Unit tests (api 2/2)` | apps/api vitest, `--shard=N/2`. On push, with coverage and `--reporter=blob`; each shard uploads `apps/api/.vitest-reports` as `blob-api-N` |
 | `unit-api-coverage` | `Unit tests (api coverage)` | Sets up and plans on PRs; coverage steps run only on push. Downloads both blobs and runs `vitest run --merge-reports --coverage`, then the coverage advisory. Re-reports the shards' results, so a red shard turns it red too |
-| `unit-web` | `Unit tests (web + shared)` | root `scripts/*.test.mjs`, apps/web vitest + `ng test`, packages/shared, apps/agent, apps/datatool |
+| `unit-web` | `Unit tests (web + shared)` | root `scripts/*.test.mjs`, apps/web vitest + `ng test`, packages/shared, apps/agent |
 | `unit-tests` | `Unit tests` (**required**) | Nothing. Passes only when `unit-api`, `unit-api-coverage` and `unit-web` all report `success` |
 
 The gate has `if: always()` and checks each `needs.<job>.result` explicitly. Without that, a red
@@ -311,7 +314,7 @@ PRs skip coverage entirely (AECI-917). There is no Codecov integration today.
 2. Boot a full local Supabase stack on the runner (`supabase start`)
 3. Map `supabase status -o env` → the spec env vars; mint a
    `SUPABASE_TEST_USER_JWT`
-4. Run the `apps/api` `src/integration/**` lane — post-D1 a **single** spec,
+4. Run the `apps/api` `src/integration/**` lane — since the Supabase Postgres decommission a **single** spec,
    `user-auth.jwks.spec.ts` (live ES256 JWKS regression guard for
    `requireUserAuth()`; auth is retained on Supabase) — via `test:integration:ci`.
    No ORM client-generation step is needed (Drizzle requires none; Prisma was removed in AECI-278).
@@ -321,7 +324,7 @@ PRs skip coverage entirely (AECI-917). There is no Codecov integration today.
    `TESTING_STRATEGY.md` §6.5.
 
 > **ADR 0016 / AECI-234:** the reviews/profiles authorization deny-matrix is **not** in this
-> job — under D1 (no RLS) it is an app-layer **no-leakage matrix in the unit lane**
+> job. With no RLS on app tables it is an app-layer **no-leakage matrix in the unit lane**
 > (`apps/api/src/routes/reviews.authz-matrix.spec.ts` / `profiles.authz-matrix.spec.ts`), run by
 > the `unit` job on every PR. The Postgres/PostgREST suites this lane once planned (RLS deny
 > matrices, GDPR delete trigger, Airtable bulk migrate, count/backfill checks) were removed in
@@ -339,7 +342,7 @@ apps/web is in scope. It stays in that lane because it is cheap and catches temp
 breaks that lint and unit tests miss. It exposes `outputs.lane`, which `e2e-shard` and its `e2e-and-integration` gate read
 to skip themselves in the lite lane.
 
-**Per-PR preview deploy** — retired 2026-10-10 (AECI-1268). `pr-preview.yml` is deleted and no PR deploys a Worker. A PR runs lint, typecheck, unit tests, build, and E2E plus axe against a local `dev:bound` server. Migration safety on a PR is the D1 schema drift check (`drift-check.yml`). Review happens on staging after merge.
+**Per-PR preview deploy** — retired 2026-10-10 (AECI-1268). `pr-preview.yml` is deleted and no PR deploys a Worker. A PR runs lint, typecheck, unit tests, build, and E2E plus axe against a local `dev:bound` server. Migration safety on a PR is the schema drift check (`drift-check.yml`). Review happens on staging after merge.
 
 **Job: `e2e-tests`** (as originally planned against a preview URL; never built that way)
 1. Run the Playwright E2E suite against the local `dev:bound` server
@@ -355,7 +358,7 @@ to skip themselves in the lite lane.
 >
 > | Job | Check name | What it does |
 > |---|---|---|
-> | `e2e-shard` (matrix `shard: [1, 2, 3, 4]`) | `E2E (shard N/4)` | Runs in the Playwright container image (AECI-2372, below). Boots its own `dev:bound` and local D1, runs `playwright test --shard=N/4 --reporter=github,blob`, uploads `blob-e2e-N`. Shard 1 also runs the edge-cache script. `fail-fast: false`, `timeout-minutes: 15` |
+> | `e2e-shard` (matrix `shard: [1, 2, 3, 4]`) | `E2E (shard N/4)` | Runs in the Playwright container image (AECI-2372, below). Starts its own local Postgres (`.github/actions/local-postgres`), boots its own `dev:bound`, runs `playwright test --shard=N/4 --reporter=github,blob`, uploads `blob-e2e-N`. Shard 1 also runs the edge-cache script. `fail-fast: false`, `timeout-minutes: 15` |
 > | `e2e-and-integration` | `E2E + axe + edge-cache (local)` | The gate. Same `if:` as the shards, plus `!cancelled()`. Fails unless the shards' result is `success`. `deploy-staging` needs this job |
 > | `e2e-report` | `E2E report (merge shards)` | Merges the blobs into one HTML report, uploaded as `playwright-report`. Nothing needs it, and the gate does not wait for it |
 >
@@ -388,7 +391,7 @@ to skip themselves in the lite lane.
 > change measured it per shard (see AECI-2372). The accessibility nightly and `legal-pdf.yml`
 > use the same image (§11a-ter, §11a-quater).
 >
-> **AECI-2409 (2026-12): CI prepares the migrated database before boot.** Every job that boots
+> **AECI-2409 (2026-12, history on D1): CI prepares the migrated database before boot.** Every job that boots
 > `dev:bound` (the E2E shards, the accessibility nightly, the Lighthouse shards) waited for
 > `/api/health` while the boot migrated and seeded a fresh local D1. That took 57 to 87 s of a
 > 90 s wait. Wrangler starts a Miniflare per migration and a wrangler process per seed file, so
@@ -400,7 +403,7 @@ to skip themselves in the lite lane.
 >   which is a no-op, and runs the seeds every time.
 > - `db:seed:local` applies the seed files in one wrangler call (`docs/migrations.md`).
 >
-> **Draft (AECI-2632, AECI-2594 Postgres move, pending the go ruling AECI-2600):**
+> **On the flip branch (AECI-2632, draft):**
 > `.github/actions/local-postgres` replaces `local-d1` in the same four places. It starts the
 > `postgres:18` image with `docker run` on 127.0.0.1 (a composite action cannot declare a service
 > container, and the runner's own PostgreSQL 16 has no built-in `C.UTF-8`). It exports
@@ -470,7 +473,7 @@ Re-runs all PR checks against the merged code (in case of merge conflicts), then
 1. All PR checks repeat (lint, types, tests, build) — via `needs:` (explicit `needs: [lint-and-types, unit-tests, build-web, e2e-and-integration]` since AECI-917; previously lint/unit were inherited through `build-web`)
 2. `scripts/require-secrets.sh` preflight — refuse to deploy a half-provisioned staging
 3. Provision the staging queues — the scheduled-job set (`aeci-algolia-sync-staging`, `aeci-algolia-drift-staging`, `aeci-stats-staging`, `aeci-reconcile-staging`, `aeci-data-quality-staging`, the AECI-302 `aeci-attestation-notify-staging`, the AECI-1210 `aeci-vendor-snapshot-staging`, the AECI-1236 `aeci-gsc-inspect-staging`, the AECI-1345 `aeci-traffic-classify-staging`, the AECI-1503 `aeci-stripe-reconcile-staging`, and the AECI-1618 `aeci-brand-assets-staging`) plus the WC-5 `aeci-cache-purge-staging` purge queue and its AECI-2053 dead-letter queue `aeci-cache-purge-dlq-staging`, the AECI-1418 `aeci-ownership-sync-staging` queue the AECI-1620 `aeci-legal-notice-staging` queue, the AECI-2260 `aeci-page-view-ingest-staging` queue with its `aeci-page-view-ingest-dlq-staging` dead-letter queue, and the AECI-1060 `aeci-link-check-staging` queue with its `aeci-link-check-dlq-staging` dead-letter queue; idempotent
-4. Apply **Cloudflare D1** migrations — `scripts/d1-apply-migrations.sh aeci-app-staging staging`. *(**Draft (AECI-2633, AECI-2594 Postgres move, pending the go ruling AECI-2600):** Postgres migrations instead, `pnpm exec tsx scripts/pg-migrate.ts --env staging --apply` from `apps/api`, with the `staging` environment secret `AECI_PG_URL_STAGING_MIGRATOR`.)* *(Not Supabase: the app DB is D1 per ADR 0016 and the `supabase db push` path was decommissioned in AECI-278 — see §5.)*
+4. Apply the **Postgres** migrations and upsert the three reference seeds: `pnpm exec tsx scripts/pg-migrate.ts --env staging --apply` from `apps/api`, as the `migrator` role (`staging` environment secret `AECI_PG_URL_STAGING_MIGRATOR`, AECI-2633). *(Not Supabase: the `supabase db push` path was decommissioned in AECI-278. See §5.)*
 
 The former independent `migrate-preview` job (AECI-828) was deleted on 2026-10-10 (AECI-1268) with the preview tier.
 5. `wrangler deploy --env staging` for the API Worker, then push its runtime secrets (`REVIEW_APP_TOKEN`, Algolia, `ANTHROPIC_API_KEY`, `RESEND_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `CF_ANALYTICS_API_TOKEN` — the optional ones warn-and-skip)
@@ -484,7 +487,7 @@ The former independent `migrate-preview` job (AECI-828) was deleted on 2026-10-1
    replicas, see §7.4/§7.5. Since AECI-636 PR-B those are the two `name_asc` replicas only.
    The apply detaches the retired `*_integration_count_desc` pair without deleting it, per
    `SEARCH_RANKING.md` §5a), then run the **report-only**
-   Algolia ↔ D1 index-drift check (AECI-140, `scripts/reconcile-algolia-drift.ts`,
+   Algolia ↔ database index-drift check (AECI-140, `scripts/reconcile-algolia-drift.ts`, as the `readonly` role `AECI_PG_URL_STAGING_READONLY`,
    `continue-on-error`) — surfaces drift via the `aeci.algolia.index_drift` gauge without
    blocking the deploy. The scheduled (daily 09:00 UTC = 04:00 EST) drift check runs as the API Worker
    cron (`apps/api/src/scheduled.ts`, §23.1); this step is the immediate post-deploy check.
@@ -511,7 +514,7 @@ Triggered by Chris (workflow_dispatch with an optional `commit_sha` input). The 
 
 **Job: `deploy-prod-workers`** (targets GH Environment `production`, the approval gate; Chris is the required reviewer, AECI-1239)
 1. Provision the prod scheduled-job queues — six as of AECI-302 (`aeci-{algolia-sync,algolia-drift,stats,reconcile,data-quality,attestation-notify}-production`), plus `aeci-gsc-inspect-production` since AECI-1236 `aeci-traffic-classify-production` since AECI-1345 `aeci-stripe-reconcile-production` since AECI-1503 and `aeci-brand-assets-production` since AECI-1618 — **and the WC-5 cross-Worker `aeci-cache-purge-production` queue** with its AECI-2053 dead-letter queue `aeci-cache-purge-dlq-production`, plus the AECI-1418 `aeci-ownership-sync-production`, AECI-1620 `aeci-legal-notice-production` AECI-2260 `aeci-page-view-ingest-production` / `aeci-page-view-ingest-dlq-production` and AECI-1060 `aeci-link-check-production` / `aeci-link-check-dlq-production` queues (idempotent; before both Worker deploys, because the cache-purge consumer is on the SSR Worker; the ownership-sync and legal-notice consumers are on the API Worker)
-2. Apply the app DB migrations to **Cloudflare D1** + reconcile the D1 taxonomy seed via `scripts/d1-apply-migrations.sh aeci-app-production production` (wraps `wrangler d1 migrations apply … --remote` + the two `wrangler d1 execute … --file=seed/*.sql` reconciles, **retrying each on a transient Cloudflare D1 `[code: 7500]` internal error** — safe because all three are idempotent), then purge the taxonomy cache tags. *(**Draft (AECI-2633, AECI-2594 Postgres move, pending the go ruling AECI-2600):** `pnpm exec tsx scripts/pg-migrate.ts --env production --apply --allow-production` from `apps/api`, with the `production` environment secret `AECI_PG_URL_PRODUCTION_MIGRATOR`, after a step that records the pre-migration time for the failure runbook.)* This is the **only** data migration — the app DB is D1 (ADR 0016); the promote touches no Supabase Postgres (auth is the single shared project, ADR 0017, whose auth-only baseline is maintained out of band). No pg_dump → R2 snapshot, no `supabase db push`, no drift/RLS gate (mirrors `promote-to-demo.yml` — AECI-256/278)
+2. Record the pre-migration time for the failure runbook. Then apply the app DB's pending **Postgres** migrations and upsert the three reference seeds: `pnpm exec tsx scripts/pg-migrate.ts --env production --apply --allow-production` from `apps/api`, as the `migrator` role (`production` environment secret `AECI_PG_URL_PRODUCTION_MIGRATOR`, AECI-2633). It retries transient connection errors only, and a re-run applies only what is pending. The taxonomy cache tags are purged after the SSR deploy. This is the **only** data migration; the promote touches no Supabase Postgres (auth is the single shared project, ADR 0017, whose auth-only baseline is maintained out of band). No pg_dump → R2 snapshot, no `supabase db push`, no drift/RLS gate (mirrors `promote-to-demo.yml` — AECI-256/278)
 3. Deploy `apps/api` with `--env production --var COMMIT_SHA --var DEPLOYED_AT`, then push the Worker runtime secrets
 4. **Inject + upload the PostHog source maps** (`scripts/ci/posthog-sourcemaps.sh`, prod project `354071`) and then **assert `apps/web/dist/browser` holds no `.map` file** — the one source-map step that fails the promote rather than warn-skipping (§9.1a). Then deploy `apps/web` with `--env production --var COMMIT_SHA --var DEPLOYED_AT` and push the Worker runtime secrets
 5. Post the deployment marker — the PostHog annotation + `deployment` event (§9.1). (A Datadog `/api/v1/events` marker ran alongside it until AECI-651.)
@@ -522,7 +525,7 @@ Triggered by Chris (workflow_dispatch with an optional `commit_sha` input). The 
 
 **After the job: operator steps the release may need.** A release that changes the ownership record's shape should get a full ownership re-send before the next 04:00 UTC run, or `review_mirror_drift` pages once. That run then re-sends the stale vendors itself (AECI-1651). The workflow does not run the re-send. The checklist is `environments.md` "Promote runbook" → "After the promote" (AECI-1650).
 
-The **demo** tier is deployed by the light sibling [`promote-to-demo.yml`](../.github/workflows/promote-to-demo.yml): pick the commit (blank `commit_sha` → staging's SHA, else it must match `^[0-9a-f]{40}$`) and check that a Lighthouse override carries a reason → assert **staging** is at the SHA → Lighthouse gate (reuse a `lighthouse: success` status on the SHA, else measure it now through `lighthouse.yml`; §11c) → (GH Environment `demo`) provision `aeci-*-demo` queues (the ten-queue scheduled-job set, incl. the AECI-302 `aeci-attestation-notify-demo`, the AECI-1210 `aeci-vendor-snapshot-demo`, the AECI-1236 `aeci-gsc-inspect-demo`, the AECI-1345 `aeci-traffic-classify-demo` and the AECI-1503 `aeci-stripe-reconcile-demo`, + the WC-5 `aeci-cache-purge-demo` queue and its AECI-2053 dead-letter queue `aeci-cache-purge-dlq-demo`, the AECI-1418 `aeci-ownership-sync-demo` queue, the AECI-1620 `aeci-legal-notice-demo` queue and the AECI-2260 `aeci-page-view-ingest-demo` / `aeci-page-view-ingest-dlq-demo` queues and the AECI-1060 `aeci-link-check-demo` / `aeci-link-check-dlq-demo` queues) → apply `aeci-app-demo` D1 migrations (`scripts/d1-apply-migrations.sh`, which retries a transient D1 `[code: 7500]` internal error; draft AECI-2633: `scripts/pg-migrate.ts --env demo --apply` with `AECI_PG_URL_DEMO_MIGRATOR`) → deploy `aeci-{api,web}-demo` → push demo Worker secrets → smoke `demo.aecintegrations.com` → auto-rollback on smoke failure → Algolia demo index settings → the blocking crawler check (`scripts/check-ssr-listings.sh` with the Access service token, AECI-840, §9.2). The `demo` GH Environment has no required reviewer by default (add one to gate it). It touches no Postgres (demo shares the prod Supabase project, which production owns).
+The **demo** tier is deployed by the light sibling [`promote-to-demo.yml`](../.github/workflows/promote-to-demo.yml): pick the commit (blank `commit_sha` → staging's SHA, else it must match `^[0-9a-f]{40}$`) and check that a Lighthouse override carries a reason → assert **staging** is at the SHA → Lighthouse gate (reuse a `lighthouse: success` status on the SHA, else measure it now through `lighthouse.yml`; §11c) → (GH Environment `demo`) provision `aeci-*-demo` queues (the ten-queue scheduled-job set, incl. the AECI-302 `aeci-attestation-notify-demo`, the AECI-1210 `aeci-vendor-snapshot-demo`, the AECI-1236 `aeci-gsc-inspect-demo`, the AECI-1345 `aeci-traffic-classify-demo` and the AECI-1503 `aeci-stripe-reconcile-demo`, + the WC-5 `aeci-cache-purge-demo` queue and its AECI-2053 dead-letter queue `aeci-cache-purge-dlq-demo`, the AECI-1418 `aeci-ownership-sync-demo` queue, the AECI-1620 `aeci-legal-notice-demo` queue and the AECI-2260 `aeci-page-view-ingest-demo` / `aeci-page-view-ingest-dlq-demo` queues and the AECI-1060 `aeci-link-check-demo` / `aeci-link-check-dlq-demo` queues) → apply the demo database's Postgres migrations and reference seeds (`scripts/pg-migrate.ts --env demo --apply` with `AECI_PG_URL_DEMO_MIGRATOR`, AECI-2633) → deploy `aeci-{api,web}-demo` → push demo Worker secrets → smoke `demo.aecintegrations.com` → auto-rollback on smoke failure → Algolia demo index settings → the blocking crawler check (`scripts/check-ssr-listings.sh` with the Access service token, AECI-840, §9.2). The `demo` GH Environment has no required reviewer by default (add one to gate it). It touches no Supabase (demo shares the prod Supabase project, which production owns).
 
 Algolia index updates **are** wired (step 9 of `deploy-staging` above, and the equivalent in both promote workflows). **Slack was dropped from the project entirely**, not deferred — there is no Slack integration anywhere in `.github/workflows/` or `scripts/` (the only mention was a comment recording that an alert-grade Datadog *event* replaced it on rollback — removed with the Datadog leg at AECI-651). Release-tag automation remains unbuilt — see §3.4.
 
@@ -552,7 +555,7 @@ Wrangler is the only deployment tool. Single source of truth for Worker configur
 - Compatibility date locked per environment to prevent surprise Worker runtime changes
 - SSR Worker requires `"compatibility_flags": ["nodejs_compat"]` — needed for `@angular/ssr` runtime Node polyfills. This is unrelated to database access; see `DATABASE_SCHEMA.md` §1a.
 - API Worker sets `"compatibility_flags": ["temporal"]` in all four blocks (AECI-2336). It turns on the `Temporal` API for `src/lib/business-days.ts` without moving the 2026-07-10 compatibility date. `src/lib/business-days.spec.ts` pins it.
-- API Worker does not need `nodejs_compat` for the DB path — it reaches Cloudflare D1 through its native `DB` binding (Drizzle), no pg adapter, no Accelerate (ADR 0016).
+- API Worker sets `nodejs_compat` in every block for the DB path. It reaches Postgres through its `HYPERDRIVE` binding with Drizzle's `node-postgres` driver over `pg`, which needs sockets, `Buffer` and `AsyncLocalStorage` (ADR 0065, AECI-2620). No Accelerate.
 - Custom domain routing uses `routes` with `"custom_domain": true` per the `apps/web/wrangler.jsonc:78-85` pattern, not zone-level `route` strings.
 
 **Pattern (SSR Worker — `apps/web/wrangler.jsonc`):**
@@ -594,7 +597,7 @@ The multi-locale Angular build emits a single `server.mjs` that dispatches by UR
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
 
 - The `nodejs_compat` flag on the SSR Worker is the validated pattern in `apps/web/wrangler.jsonc`. CLAUDE.md cited it as line 43. As of 2026-09-23 the flag sits at line 73, with the explanation in the file's header note.
-- The API Worker needs no pg adapter, no Accelerate and no `nodejs_compat`. It reaches D1 through its native `DB` binding with Drizzle.
+- On the flip branch the API Worker needs `nodejs_compat` too, for `pg` (AECI-2620). It reaches Postgres through its `HYPERDRIVE` binding with Drizzle. One `pg` client per invocation, connected lazily, no pool.
 
 ### 4.2 Service bindings
 
@@ -616,14 +619,15 @@ Implementation: deploy API Worker first, run health check, deploy SSR Worker, ru
 
 ### 4.4 Workers that are deliberately NOT deployed by CI
 
-Two Workers in this repo are **hand-deployed**. No job builds, deploys or version-gates them. They are **not** outside the PR suite: `apps/*` is a pnpm workspace glob and the root `pnpm lint` / `pnpm typecheck` / `pnpm test:unit` are `pnpm -r` fan-outs, so the required `Lint & typecheck` and `Unit tests` checks run each package's own `lint`, `typecheck` and `test:unit`, and the root Prettier `format:check` covers their files. A failure there blocks a merge to `main`. Both are internal tools behind Cloudflare Access, neither serves public traffic, and neither is part of the atomic SSR+API deploy in §4.3.
+One Worker in this repo is **hand-deployed**. (A second, `apps/datatool`, is deleted on the flip branch, AECI-2637.) No job builds, deploys or version-gates them. They are **not** outside the PR suite: `apps/*` is a pnpm workspace glob and the root `pnpm lint` / `pnpm typecheck` / `pnpm test:unit` are `pnpm -r` fan-outs, so the required `Lint & typecheck` and `Unit tests` checks run each package's own `lint`, `typecheck` and `test:unit`, and the root Prettier `format:check` covers their files. A failure there blocks a merge to `main`. Both are internal tools behind Cloudflare Access, neither serves public traffic, and neither is part of the atomic SSR+API deploy in §4.3.
 
 | Worker | What it is | Deploy |
 | --- | --- | --- |
-| `apps/datatool` | Internal admin Worker: clone D1 data env→env (full mirror), seed reviews, reindex Algolia, and (WC-7 / AECI-321) enqueue a bulk cache purge. | `pnpm --filter @aeci/datatool deploy` |
-| `apps/agent` | Catalog question-answering **spike** on Flue (ADR 0034). Reads D1 read-only, writes only its own R2 corpus. | `pnpm --filter @aeci/agent deploy` / `deploy:production` |
+| `apps/agent` | Catalog question-answering **spike** on Flue (ADR 0034). Reads Postgres through its own read-only `HYPERDRIVE` binding (AECI-2637), writes only its own R2 corpus. | `pnpm --filter @aeci/agent deploy` / `deploy:production` |
 
-Both deploy scripts pass `--var COMMIT_SHA` and `--var DEPLOYED_AT` per the AECI-74 convention, so a hand deploy still reports a real SHA.
+The datatool's copy, prune, seed and reindex now live in `apps/api` scripts: `ops:tier-copy` and the dispatch-only `tier-copy` workflow, `ops:prune-integrations`, `db:seed-reviews` and `ops:algolia-full-reindex` (`docs/environments.md` "Refresh-staging runbook").
+
+The deploy scripts pass `--var COMMIT_SHA` and `--var DEPLOYED_AT` per the AECI-74 convention, so a hand deploy still reports a real SHA.
 
 **`apps/agent` deploys differently from every other Worker here, and this is the part that bites.** Its build is Vite, not bare wrangler: Flue's plugin contributes `main` and one Durable Object binding per agent, and `@cloudflare/vite-plugin` writes the merged result to `dist/aeci_agent/wrangler.json`. So `wrangler deploy` reads that **emitted** file with `-c`, not the hand-authored `apps/agent/wrangler.jsonc` (which declares no `main` and cannot be deployed). The tier is chosen at **build** time by `CLOUDFLARE_ENV`, not at deploy time by `--env` — `CLOUDFLARE_ENV=production vite build` is what flattens `env.production` in. Passing `--env production` to a preview build does not switch tiers.
 
@@ -633,13 +637,13 @@ The cost of staying out of the deploy pipeline is real and accepted for a spike:
 
 ## 5. Database migrations
 
-The application database is **Cloudflare D1**, with migrations generated by **drizzle-kit** and applied by **`wrangler d1 migrations apply`** (ADR 0016). The full workflow is `docs/migrations.md` §0.
+The application database is **PlanetScale Postgres**, with migrations generated by **drizzle-kit** and applied by **`apps/api/scripts/pg-migrate.ts`** (`db:migrate:pg`, ADR 0065, AECI-2633). The full workflow is `docs/migrations.md` §0. The 164 SQLite migrations that built D1 are archived read-only in `apps/api/migrations-sqlite-archive/`.
 
 ### 5.1 Migration source
 
-The schema source of truth is the Drizzle schema `apps/api/src/db/schema.ts`. Migration SQL is generated by `pnpm --filter @aeci/api db:generate` (drizzle-kit) into `apps/api/migrations/`, committed alongside the schema change. Applied with `wrangler d1 migrations apply <db> [--remote]` — locally via `pnpm db:migrate:local`, in CI via `deploy.yml` and `refresh-staging.yml` (**staging**) / `promote-to-demo.yml` (**demo**) / `promote-to-prod.yml` (**production**). All three deployed tiers go through `scripts/d1-apply-migrations.sh`, and so do the manual `apps/api` `deploy:<env>` scripts, through `scripts/api-manual-deploy.sh` (merged-revision guard, then a no-pending-migrations check before deploy). Every path that deploys the API Worker, and whether it migrates first, is listed in `docs/migrations.md` §0 "Every path that deploys the API Worker" (AECI-2069). There is no `DATABASE_URL` / `DIRECT_URL` / `supabase db push` — Prisma was removed entirely (AECI-278) and the API Worker reaches D1 through its native `DB` binding.
+The schema source of truth is the Drizzle schema `apps/api/src/db/schema.ts`. Migration SQL is generated by `pnpm --filter @aeci/api db:generate` (drizzle-kit) into `apps/api/migrations-pg/`, committed alongside the schema change. It is applied by `apps/api/scripts/pg-migrate.ts`: locally via `pnpm db:migrate:local`, in CI via `deploy.yml` and `refresh-staging.yml` (**staging**) / `promote-to-demo.yml` (**demo**) / `promote-to-prod.yml` (**production**). The manual `apps/api` `deploy:<env>` scripts go through `scripts/api-manual-deploy.sh` (merged-revision guard, then `pg-migrate.ts --check` as the no-pending-migrations guard before deploy). Every path that deploys the API Worker, and whether it migrates first, is listed in `docs/migrations.md` §0 "Every path that deploys the API Worker" (AECI-2069). There is no `DATABASE_URL` / `DIRECT_URL` / `supabase db push`. Prisma was removed entirely (AECI-278).
 
-> **Draft (AECI-2633, AECI-2594 Postgres move, pending the go ruling AECI-2600):** every path above calls `apps/api/scripts/pg-migrate.ts` instead of `scripts/d1-apply-migrations.sh`. It applies the Drizzle Postgres migrations in `apps/api/migrations-pg` (a `--migrations` flag overrides the folder) over a direct connection as the migrator role, then upserts the three reference seeds. The connection string is a per-tier GitHub environment secret: `AECI_PG_URL_STAGING_MIGRATOR` (environments `staging` and `staging-refresh`), `AECI_PG_URL_DEMO_MIGRATOR` (`demo`) and `AECI_PG_URL_PRODUCTION_MIGRATOR` (`production`). The Worker never holds one: it uses its Hyperdrive binding. Lint refuses any `AECI_PG_URL_*` name outside a `scripts/` folder (`eslint.config.base.mjs`). Ops scripts reach Postgres through the shared helper `apps/api/scripts/lib/pg-script.ts`, which reads `AECI_PG_URL_<TIER>_<ROLE>` (roles `app`, `migrator`, `readonly`), refuses production without `--allow-production` and never prints the string.
+> **The runner (AECI-2633).** `pg-migrate.ts` replaced `scripts/d1-apply-migrations.sh` on every path. It applies the Drizzle Postgres migrations in `apps/api/migrations-pg` (a `--migrations` flag overrides the folder) over a direct connection as the migrator role, under a session advisory lock, all pending migrations in one transaction. Then it upserts the three reference seeds. It is a dry run without `--apply`, and `--check` exits 3 when anything is pending. The connection string is a per-tier GitHub environment secret: `AECI_PG_URL_STAGING_MIGRATOR` (environments `staging` and `staging-refresh`), `AECI_PG_URL_DEMO_MIGRATOR` (`demo`) and `AECI_PG_URL_PRODUCTION_MIGRATOR` (`production`). The Worker never holds one: it uses its Hyperdrive binding. Lint refuses any `AECI_PG_URL_*` name outside a `scripts/` folder (`eslint.config.base.mjs`). Ops scripts reach Postgres through the shared helper `apps/api/scripts/lib/pg-script.ts`, which reads `AECI_PG_URL_<TIER>_<ROLE>` (roles `app`, `migrator`, `readonly`), refuses production without `--allow-production` and never prints the string.
 
 ### 5.2 Forward-only
 
@@ -654,19 +658,19 @@ Migrations are forward-only. No automated rollback. If a migration is bad:
 - Migrations apply to **staging** at merge-to-main (`deploy.yml` `deploy-staging`) and on every `refresh-staging` dispatch. The separate preview apply (`migrate-preview`) was retired in AECI-1268
 - Migrations apply to demo at the demo promote
 - Migrations apply to production at production approval
-- Migrations are always applied **before** the new API Worker code is deployed, on every path. The manual scripts refuse to deploy while any migration is still pending, including after a declined Wrangler prompt. Code that pins an index with `INDEXED BY` fails every query until its migration runs (AECI-2069)
+- Migrations are always applied **before** the new API Worker code is deployed, on every path. The manual scripts refuse to deploy while any migration is still pending, including after a declined Wrangler prompt. Code that reads a new column or table fails every query until its migration runs (AECI-2069)
 - Migrations that can't be safely run with old code still deployed require feature flags or a two-phase migration:
   1. Phase 1: Migration adds new column (nullable), code reads old + new
   2. Phase 2: Code writes only to new column; backfill old data
   3. Phase 3: Migration drops old column
 
-### 5.4 No RLS / GRANT policies on D1
+### 5.4 No RLS policies on app tables
 
-D1 (SQLite) has no PostgREST, no GRANTs, and no row-level security. Authorization for app tables is **app-layer only** — the Worker request guard (`docs/AUTH_AND_RLS.md` Layer 1). The former Postgres GRANT/RLS migration and its `scripts/verify-rls.sql` hard-stop gate were **deleted with the Postgres-app-DB decommission (AECI-278)**; there is no Postgres schema/RLS drift gate anymore. The live PR gate is the drizzle-kit schema-drift check (`drift-check.yml`, AECI-264). App-layer visibility (promoted-only, approved-only, own-row) is covered by the no-leakage authz-matrix specs (`apps/api/src/routes/*.authz-matrix.spec.ts`).
+The app database has no PostgREST and no row-level security. Authorization for app tables is **app-layer only** — the Worker request guard (`docs/AUTH_AND_RLS.md` Layer 1). The three Postgres roles (`app`, `migrator`, `readonly`, AECI-2642) separate who may run DDL and who may write. They do not decide which rows a user sees. The former Postgres GRANT/RLS migration and its `scripts/verify-rls.sql` hard-stop gate were **deleted with the Postgres-app-DB decommission (AECI-278)**; there is no Postgres schema/RLS drift gate anymore. The live PR gate is the drizzle-kit schema-drift check (`drift-check.yml`, AECI-264). App-layer visibility (promoted-only, approved-only, own-row) is covered by the no-leakage authz-matrix specs (`apps/api/src/routes/*.authz-matrix.spec.ts`).
 
 ### 5.5 Schema-drift gate
 
-`drift-check.yml` (AECI-264) runs on any PR touching `apps/api/src/db/schema.ts`, `apps/api/drizzle.config.ts`, or `apps/api/migrations/**`: it re-runs `db:generate` and fails if that leaves `apps/api/migrations/` dirty (you edited the schema but didn't commit the generated migration).
+`drift-check.yml` (AECI-264) runs on any PR touching `apps/api/src/db/schema.ts`, `apps/api/drizzle.config.ts`, or `apps/api/migrations-pg/**`: it re-runs `db:generate` and fails if that leaves `apps/api/migrations-pg/` dirty (you edited the schema but didn't commit the generated migration). It then applies every migration to an empty embedded Postgres (`scripts/pg-baseline-check.ts`).
 
 ---
 
@@ -689,7 +693,7 @@ Not supported. Migrations are forward-only.
 
 If a migration broke something, you write a new migration that fixes it (could be a revert if the original was additive). Workers may need to be rolled back to a version compatible with the database state.
 
-The last resort is a D1 Time Travel restore (`docs/environments.md` "Recovering from a bad promote"). A restore brings back deleted rows, including saved software lists. Before any restore, follow `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions" (AECI-2220). Its first step must run before the restore.
+The last resort is a PlanetScale point-in-time restore (`docs/runbooks/postgres-restore-repoint.md`, and `docs/environments.md` "Recovering from a bad promote"). It reaches back about **2 days**, not D1's 30 (ADR 0065 §4.2). A restore creates a new database, so Hyperdrive must be repointed at it. Every write after the restore point is lost. A restore also brings back deleted rows, including saved software lists. Before any restore, follow the re-run of recorded deletions in `docs/runbooks/legal.md` (AECI-2220). Its first step must run before the restore.
 
 ### 6.3 Cache invalidation on rollback
 
@@ -709,7 +713,7 @@ Stored in GitHub Settings → Secrets and Variables → Actions. Scoped per envi
 
 | Secret | Purpose | Environments |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | Wrangler auth + queue provisioning. Scope: the **Workers Scripts edit** `wrangler deploy` requires, **`Account → Queues → Edit`** (ADR 0013 + ADR 0020 §3 — the deploy provisions + binds the scheduled-job queues **and the WC-5 `aeci-cache-purge-{env}` cross-Worker purge queue**; without it `wrangler queues create` and the consumer-binding deploy fail), **and — since AECI-955 — `Account → Workers R2 Storage → Edit`** (the API Worker binds `UPLOADS`, and `wrangler deploy` resolves every `r2_buckets` entry against the API *before* it uploads, so without this grant every tier's deploy fails outright). **Diagnosing that one: `Authentication error [code: 10000]` on `/r2/buckets/<name>` is the TOKEN, not a missing bucket.** The cheap disambiguator is `wrangler r2 bucket list`, which names no bucket at all — if that also returns 10000, the token cannot see R2 and creating buckets will not help. The former **`Zone.Cache Purge`** grant is no longer needed — the HTTP purge transport was retired in WC-10 (AECI-324) and native `ctx.cache.purge()` needs no token — so it can be dropped on the next rotation. **On the WBS account it also needs three zone grants on `aecintegrations.com`: `Zone → Zone → Read`, `Zone → Workers Routes → Edit` and `Zone → DNS → Edit`.** `wrangler deploy` binds each tier's custom domain through `/zones/…/workers/routes` and creates its DNS record. Without these grants the promote uploads the Worker, then fails with `No access to the specified resource`. That stopped the first demo promote at the 2026-10-04 cutover (AECI-1166). Keep it as narrow as these need; issue a new token at the same scope and rotate rather than broadening reactively. | All |
+| `CLOUDFLARE_API_TOKEN` | Wrangler auth + queue provisioning. Scope: the **Workers Scripts edit** `wrangler deploy` requires, **`Account → Queues → Edit`** (ADR 0013 + ADR 0020 §3 — the deploy provisions + binds the scheduled-job queues **and the WC-5 `aeci-cache-purge-{env}` cross-Worker purge queue**; without it `wrangler queues create` and the consumer-binding deploy fail), **and — since AECI-955 — `Account → Workers R2 Storage → Edit`** (the API Worker binds `UPLOADS`, and `wrangler deploy` resolves every `r2_buckets` entry against the API *before* it uploads, so without this grant every tier's deploy fails outright). **Diagnosing that one: `Authentication error [code: 10000]` on `/r2/buckets/<name>` is the TOKEN, not a missing bucket.** The cheap disambiguator is `wrangler r2 bucket list`, which names no bucket at all — if that also returns 10000, the token cannot see R2 and creating buckets will not help. The former **`Zone.Cache Purge`** grant is no longer needed — the HTTP purge transport was retired in WC-10 (AECI-324) and native `ctx.cache.purge()` needs no token — so it can be dropped on the next rotation. **On the WBS account it also needs three zone grants on `aecintegrations.com`: `Zone → Zone → Read`, `Zone → Workers Routes → Edit` and `Zone → DNS → Edit`.** `wrangler deploy` binds each tier's custom domain through `/zones/…/workers/routes` and creates its DNS record. Without these grants the promote uploads the Worker, then fails with `No access to the specified resource`. That stopped the first demo promote at the 2026-10-04 cutover (AECI-1166). **Unverified on the flip branch:** whether `wrangler deploy` needs a Hyperdrive grant to bind `HYPERDRIVE`. The proof deploy (AECI-2644) answers it. The D1 grant goes when D1 is deleted (AECI-2649). Keep it as narrow as these need; issue a new token at the same scope and rotate rather than broadening reactively. | All |
 | `CLOUDFLARE_ACCOUNT_ID` | Account identifier. **`004dc1af737b22a8aa83b3550fa9b9d3` (The WBS Project) from the 2026-10-04 cutover** (AECI-1161); it was `e62ec9d8012c3e0c225f8e4dbab76b79`. The wrangler files carry the same `account_id`, so the secret and the files must change together. Swapped on 2026-10-01, when the config PR merged, with `CLOUDFLARE_API_TOKEN`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. `CF_ZONE_ID` and `CF_ANALYTICS_API_TOKEN` were swapped on 2026-10-04, once the zone was Active on WBS. Each was re-minted on the new account. | All |
 | `CF_ZONE_ID` | Zone ID for `aecintegrations.com` (single shared value — one zone). **Re-minted on the WBS account at the cutover.** Pushed to the **API Worker only** by `deploy.yml` / `promote-to-demo.yml` / `promote-to-prod.yml`, as the zone the AECI-262 WAF firewall-event analytics poll queries — paired with `CF_ANALYTICS_API_TOKEN` (see `docs/waf-rate-limits.md` §5). It no longer backs cache purge: `/admin/purge` is native `ctx.cache.purge()` since WC-6 and the HTTP purge token was retired in WC-10. Graceful warn-and-skip. (Earlier drafts of this table called it `CLOUDFLARE_ZONE_ID`; the live secret name is `CF_ZONE_ID`.) | All |
 | `CF_PURGE_API_TOKEN` | **RETIRED (WC-10 / AECI-324).** Was the `Zone.Cache Purge`-scoped token behind the ADR 0028 HTTP purge. Native Workers Cache made a zone purge inert, so invalidation moved to the `aeci-cache-purge-{env}` Queue (WC-5) and in-process `ctx.cache.purge()` (WC-6). No workflow pushes it; delete it from the GH repo secrets and from each Worker. | — |
@@ -719,8 +723,9 @@ Stored in GitHub Settings → Secrets and Variables → Actions. Scoped per envi
 | ~~`POSTHOG_PROJECT_ID`~~ | **Retired at AECI-1466.** Was the numeric project id paired with `POSTHOG_QUERY_API_KEY`. Same removal, same hand-delete of `POSTHOG_PROJECT_ID_NONPROD` / `_PRODUCTION` and the Worker secret. Not the `POSTHOG_PROJECT_ID_PROD` / `_NONPROD` repo **variables** below, which are live. | — (retired) |
 | `PEERINGDB_API_KEY` | PeeringDB API key (free account) for the weekly `asn_registry` refresh (AECI-661). **Optional + fail-open:** absent → the fetch stays anonymous, exactly as before. Worth setting because anonymous whole-list reads are throttled hard: production's only run of that job (2026-08-23) came back `429` and `asn_registry` has held 0 rows since, so every read-time ASN annotation silently resolves to nothing. Un-suffixed (the upstream is env-independent). That 429 was **transient, not a standing block** — an anonymous whole-list read verified clean on 2026-08-26 — so the durable fix is the query shape (`?asn__in=` batches over the ASNs actually seen), not the key. | staging, demo, production |
 | `SUPABASE_ACCESS_TOKEN` — **orphaned** | Was for the Supabase CLI app-DB migrations; the Postgres `supabase db push` machinery was decommissioned (AECI-278). Only manual auth-baseline reconciliation uses the CLI now. | — |
-| `SUPABASE_DB_URL` / `DIRECT_URL` — **retired** | The Postgres app-DB `supabase db push` path is gone (AECI-278). No DB connection URL is needed — the app DB is Cloudflare D1, reached via the Worker's `DB` binding. | — |
-| `DATABASE_URL` — **retired** | Prisma Accelerate was removed (AECI-253/278). The app DB is Cloudflare D1 (ADR 0016) via the `DB` binding; there is no DB connection secret. | — |
+| `SUPABASE_DB_URL` / `DIRECT_URL` — **retired** | The Supabase Postgres app-DB `supabase db push` path is gone (AECI-278). | — |
+| `DATABASE_URL` — **retired** | Prisma Accelerate was removed (AECI-253/278). A Worker reaches the app DB through its `HYPERDRIVE` binding and holds no DB connection secret. | — |
+| `AECI_PG_URL_<TIER>_<ROLE>` (draft, AECI-2633, AECI-2636) | Direct Postgres connection strings for CI and ops scripts, never pushed to a Worker. Roles `APP`, `MIGRATOR`, `READONLY`. Migrator strings are environment secrets in `staging`, `staging-refresh`, `demo` and `production` for `pg-migrate.ts`. Readonly strings feed `deploy.yml`'s drift step, `reconcile-counts.yml` (repository secrets), `promote-strand-audit.yml` and `tier-copy.yml`. The `tier-copy` environment holds no production write string. The roles and strings are created in AECI-2642. | `docs/environments.md` §Secrets |
 | `SUPABASE_SERVICE_ROLE_KEY` | GoTrue Admin API key for the **split-identity seams** (register: `AUTH_AND_RLS.md` §3.1 — `auth.users` email reads, GDPR erasure of the `auth.users` row, vendor-claimant lookup + provisioning). **Single shared, un-suffixed key** — one Supabase auth project backs every env (ADR 0017), like `SUPABASE_ANON_KEY` / `RESEND_API_KEY` / `CF_ANALYTICS_API_TOKEN`. Pushed to the **API Worker** as `SUPABASE_SERVICE_ROLE_KEY` by `deploy.yml` (staging), `promote-to-demo.yml` (demo), and `promote-to-prod.yml` (production) — reconciling CI with ADR 0016 §6 (AECI-530). **Optional + fail-open on every env** (prod included — warn-and-skip, never in `REQUIRED_WORKER_SECRETS`): absent → reviewer emails read `null`, the erasure `auth.users` delete is silently skipped, and vendor-claim resolution reports `unavailable`. **API Worker only, and deliberately NOT on local dev (the per-PR preview tier it was also withheld from was retired, AECI-1268)** (§7.2). Not involved in sign-in. Unrelated to `integration-db-tests`, which mints its own key from a local `supabase start` stack. See `environments.md` §Secrets. | staging, demo, production (optional) |
 | `SUPABASE_ANON_KEY` | Public Supabase key | All |
 | `ALGOLIA_ADMIN_KEY` | **Single shared management** key (one value, every env) — search + index-mutation ACLs; one Algolia app spans all envs and the key reaches every index (`--env` is only an index-name prefix). Sync pipeline (3.5/3.6) + CI. Pushed to the API Worker as `ALGOLIA_ADMIN_KEY` by `deploy.yml` / `promote-to-prod.yml` / `promote-to-demo.yml`. The former `_STAGING`/`_PRODUCTION` secrets are retired. | All |
@@ -842,7 +847,7 @@ Local secrets live in `.dev.vars` at the root of each Worker package. **Never co
 
 `pnpm dev` or `wrangler dev` reads `.dev.vars` automatically.
 
-The API Worker reaches the app DB through its native D1 `DB` binding — there is **no** `DATABASE_URL` / `DIRECT_URL` (Prisma was removed, AECI-278). The local D1 is a per-workspace SQLite that `pnpm dev` auto-migrates + seeds via `db:setup:local`; `.dev.vars` only needs the **Auth** values (`SUPABASE_URL` + the anon key) and the other runtime secrets (`DD_*`, Algolia, etc.). See `docs/environments.md` → "Local dev: running the API Worker (Postgres)".
+The API Worker reaches the app DB through its `HYPERDRIVE` binding — there is **no** `DATABASE_URL` / `DIRECT_URL` (Prisma was removed, AECI-278). Locally that binding points at one database per workspace on a shared embedded Postgres server. `pnpm dev:agent` starts the server if it is down, creates the database, and exports `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`; `db:setup:local` migrates and seeds it (`docs/local-dev.md` §1a); `.dev.vars` only needs the **Auth** values (`SUPABASE_URL` + the anon key) and the other runtime secrets (`DD_*`, Algolia, etc.). See `docs/environments.md` → "Local dev: running the API Worker (Postgres)".
 
 > **Leave `POSTHOG_PROJECT_KEY` empty locally.** It is an *optional* override in
 > `apps/web/.dev.vars.example`, not a secret to go fetch: an absent project key is a total
@@ -897,9 +902,9 @@ The per-env mode below still works and mints `aeci:<role>:<prefix>` keys scoped 
 | `production` | `production_products`, `production_vendors`, `production_integrations` | production |
 | docs (AECI-1270) | `staging_docs`, `production_docs` | `staging_docs`: staging and anything that folds onto staging. `production_docs`: production **and demo** |
 
-The prefix is derived from the Worker `ENV` label (matching the Datadog tags + `/api/version` convention); `development`, and any label that is not staging, demo or production (for example a stale `ENV=preview` in a local `.dev.vars`), folds onto `staging`, so local runs **read** `staging_*`. There is no fourth set. The preview set (`preview_*`) was retired on 2026-10-10 (AECI-1268). `demo` and `production` keep separate sets so the showcase never reads or writes the live `production_*` entity indexes. **One exception: the docs index (AECI-1270).** Demo reads `production_docs` (`docsIndexNameFor`) because the docs are the same Markdown on every tier, and a `demo_docs` would only spend an index slot. Demo never writes it: `docsIndexWriterFor` throws for demo and development, and `push-docs.mjs` accepts only `staging|production`. The docs index helpers sit beside `INDEX_ENTITIES`, never inside it, so the D1 sync, the drift check, the orphan sweep and `applyIndexSettingsTo` never touch it. Its records are pushed by `scripts/algolia/push-docs.mjs` in `deploy.yml` (deploy-staging, warn-and-skip on missing secrets) and `promote-to-prod.yml` (deploy-prod-workers, red without rollback, like the settings step), each after the settings step. `promote-to-demo.yml` has no push step. The names and the key shapes are defined once in `packages/shared/src/algolia.ts` and consumed by the Workers and the provision script alike.
+The prefix is derived from the Worker `ENV` label (matching the Datadog tags + `/api/version` convention); `development`, and any label that is not staging, demo or production (for example a stale `ENV=preview` in a local `.dev.vars`), folds onto `staging`, so local runs **read** `staging_*`. There is no fourth set. The preview set (`preview_*`) was retired on 2026-10-10 (AECI-1268). `demo` and `production` keep separate sets so the showcase never reads or writes the live `production_*` entity indexes. **One exception: the docs index (AECI-1270).** Demo reads `production_docs` (`docsIndexNameFor`) because the docs are the same Markdown on every tier, and a `demo_docs` would only spend an index slot. Demo never writes it: `docsIndexWriterFor` throws for demo and development, and `push-docs.mjs` accepts only `staging|production`. The docs index helpers sit beside `INDEX_ENTITIES`, never inside it, so the database-to-Algolia sync, the drift check, the orphan sweep and `applyIndexSettingsTo` never touch it. Its records are pushed by `scripts/algolia/push-docs.mjs` in `deploy.yml` (deploy-staging, warn-and-skip on missing secrets) and `promote-to-prod.yml` (deploy-prod-workers, red without rollback, like the settings step), each after the settings step. `promote-to-demo.yml` has no push step. The names and the key shapes are defined once in `packages/shared/src/algolia.ts` and consumed by the Workers and the provision script alike.
 
-**Algolia write guard (AECI-1268).** One shared admin key reaches every index, and a developer's `apps/api/.dev.vars` holds it. `apps/api/src/lib/algolia-write-guard.ts` therefore makes every Worker Algolia mutation a no-op, with one warning per isolate, whenever `ENV` is not `staging`, `demo` or `production`. That covers local, unset and stale labels. It covers the daily sync cron (`runAlgoliaSync`, job outcome `skipped`, reason `local_writes_disabled`), the orphan-sweep half of the drift cron, the promote post-commit `algolia-sync` hook, and `syncOwnerWriteSearch` (the tail of the owner writes). The drift measurement half is a read and still runs. Set `ALGOLIA_ALLOW_LOCAL_WRITES=true` in `apps/api/.dev.vars` to opt in. Operator scripts and `apps/datatool` take an explicit named tier and are not guarded. `provision.mjs`, `apply-settings.mjs` and `purge-algolia-orphans` accept only `staging|demo|production`. `reconcile-algolia-drift --local` reads `staging_*` and refuses `--apply` unless `ALGOLIA_ALLOW_LOCAL_WRITES=true`.
+**Algolia write guard (AECI-1268).** One shared admin key reaches every index, and a developer's `apps/api/.dev.vars` holds it. `apps/api/src/lib/algolia-write-guard.ts` therefore makes every Worker Algolia mutation a no-op, with one warning per isolate, whenever `ENV` is not `staging`, `demo` or `production`. That covers local, unset and stale labels. It covers the daily sync cron (`runAlgoliaSync`, job outcome `skipped`, reason `local_writes_disabled`), the orphan-sweep half of the drift cron, the promote post-commit `algolia-sync` hook, and `syncOwnerWriteSearch` (the tail of the owner writes). The drift measurement half is a read and still runs. Set `ALGOLIA_ALLOW_LOCAL_WRITES=true` in `apps/api/.dev.vars` to opt in. Operator scripts take an explicit named tier and are not guarded. `provision.mjs`, `apply-settings.mjs` and `purge-algolia-orphans` accept only `staging|demo|production`. `reconcile-algolia-drift --local` reads `staging_*` and refuses `--apply` unless `ALGOLIA_ALLOW_LOCAL_WRITES=true`.
 
 **Three kinds of key per app.** GitHub carries the **shared** pair since AECI-1270 (below the list):
 
@@ -952,7 +957,7 @@ The push scan does not stop at the pushed commits. A bad commit whose run failed
 
 Two checks run **advisory / non-blocking** rather than as merge gates: coverage is generated and reported but never fails a build (target: 70% line coverage — see §3.1 and `TESTING_STRATEGY.md` §3.3; **push-only since AECI-917**, so it is not part of the PR lane at all), and the `integration-db-tests` lane reports red/green without gating the staging deploy until it's promoted to a required check (`TESTING_STRATEGY.md` §6.5).
 
-**axe + Lighthouse wiring (AECI-65 / Phase 2.19).** Both harnesses (scaffolded in AECI-33) run against **every Phase 2 page type** on a local `dev:bound` server, using committed seed fixtures (`apps/api/seed/phase2-fixtures.sql`, seeded into the local D1 by `dev:bound`'s `db:setup:local` → `db:seed:fixtures:local`):
+**axe + Lighthouse wiring (AECI-65 / Phase 2.19).** Both harnesses (scaffolded in AECI-33) run against **every Phase 2 page type** on a local `dev:bound` server, using committed seed fixtures (`apps/api/seed/phase2-fixtures.sql`, seeded into the local Postgres database by `dev:bound`'s `db:setup:local` → `db:seed:fixtures:local`):
 
 - **axe** runs in the `e2e-shard` jobs of `deploy.yml`, behind the `e2e-and-integration` gate (AECI-2026) (`apps/web/e2e/phase2-a11y.spec.ts`) across all **14 page types** — the 13 originals plus the product-PAIR page added by AECI-303 — plus the open taxonomy-flyout state, for **15 axe assertions**. One pass per URL in the **sole light theme**: AECI-226 removed the dark theme, so there is no second pass and no `emulateMedia` (`AGENTS.md` §"Light only (Stage 1)"). **Zero AA violations**, with **no carve-outs** — header and footer are both fully in scope, the footer's former `.exclude('aec-site-footer')` went away with the dark theme it existed for, and AECI-166 removed the contrast-debt foreground allowlist by fixing the tokens. On **gating**: a red run fails the job and `deploy-staging` needs it, so it **blocks the staging deploy** — but it is **not a required merge check** (see the branch-protection table below, which lists only `Lint & typecheck` / `Unit tests` / `Build SSR Worker`), and the job is **skipped on docs-only PRs** by the `changes` paths filter. So "runs on every code PR", not every PR. The accessibility statement (`/accessibility`, AECI-1673, hidden until AECI-1687) says "we test each release with automated accessibility checks (axe)" on the strength of this job and its staging block. Removing or weakening either is a legal-impact change (`docs/LEGAL_IMPACT_REVIEW.md` §3). Every run attempt that starts the shards, on a PR or after merge, also gets one durable line on the `axe-records` branch with every URL scanned and every violation axe returned (AECI-1682, §11a-quater), so the per-run record outlives the 7-day artifacts.
 - **Lighthouse** (mobile, simulated throttle, median of 3 runs) runs in its own [`lighthouse.yml`](../.github/workflows/lighthouse.yml) workflow. It runs nightly at 09:00 UTC and as the promote-to-demo gate. It never runs on PRs or merges. §11c has the triggers, the `lighthouse` commit status, and the alert. Budgets (§12 of `STAGE_1_PHASE_2_SPEC.md`: scores ≥ 90, LCP ≤ 2.5s, CLS ≤ 0.1, detail-page JS ≤ 200 KB) are **partially enforced**. Accessibility, Best-Practices, SEO and the `/search` TTFB assert at `'error'`. Performance, LCP, CLS, TBT and the JS budgets stay `'warn'` (`.lighthouserc.cjs`). Budgets must not be lowered to pass, per the AECI-65 note. A red nightly means `main` regressed. Fix forward or revert.
@@ -1172,7 +1177,7 @@ Checking both (AECI-92) proves the whole site — not just the API behind the pr
 If the smoke check fails, the deployment is marked failed and:
 
 - **Staging:** the red CI run is the signal. No Slack notification and no auto-rollback — a developer investigates and re-runs.
-- **Production:** the `deploy-prod-workers` job auto-rolls-back **both** Workers to the previous deployment (`wrangler rollback --env production` for `apps/web` then `apps/api`, the reverse of deploy order, so API stays ahead of SSR on the way down), emits an alert-grade **Datadog event** (`alert_type: error`, `event:auto_rollback`) **and a PostHog marker with `deploy_kind: auto_rollback`** (AECI-640, so a HogQL query can separate releases from rollbacks), and writes an operator runbook to the run summary. The runbook carries the manual `wrangler rollback` commands and the **Cloudflare D1 time-travel** restore block (`wrangler d1 time-travel info|restore aeci-app-production`) — the app DB is D1 with 30-day time-travel (AECI-256), so a bad migration is reverted to a point just before the promote without any pre-promote dump. *(**Draft (AECI-2633, AECI-2594 Postgres move, pending the go ruling AECI-2600):** the runbook prints the migration step's outcome, the time just before it, and the PlanetScale point-in-time restore and Hyperdrive repoint steps from `docs/runbooks/postgres-restore-repoint.md`. The restore window is about 2 days, not 30.)* The **database is not auto-restored** — migrations are forward-only (§6.2), so restoring is an operator decision made with the surfaced commands in hand. (Auth lives in the single shared Supabase project, ADR 0017, and is not touched by the promote.)
+- **Production:** the `deploy-prod-workers` job auto-rolls-back **both** Workers to the previous deployment (`wrangler rollback --env production` for `apps/web` then `apps/api`, the reverse of deploy order, so API stays ahead of SSR on the way down), emits an alert-grade **Datadog event** (`alert_type: error`, `event:auto_rollback`) **and a PostHog marker with `deploy_kind: auto_rollback`** (AECI-640, so a HogQL query can separate releases from rollbacks), and writes an operator runbook to the run summary. The runbook carries the manual `wrangler rollback` commands, the migration step's outcome, the time just before it, and the PlanetScale point-in-time restore and Hyperdrive repoint steps from `docs/runbooks/postgres-restore-repoint.md` (AECI-2633). The restore window is about 2 days, not D1's 30. The **database is not auto-restored** — migrations are forward-only (§6.2), so restoring is an operator decision made with the surfaced commands in hand. (Auth lives in the single shared Supabase project, ADR 0017, and is not touched by the promote.)
 
 **The crawler check (AECI-840).** Both promote workflows then run `scripts/check-ssr-listings.sh` against the host just deployed. It asks the AECI-746 question: do five listing pages ship product links in the raw HTML a crawler reads? Local `wrangler dev` cannot reproduce that bug, so this is the only automated check that can. The edge cache key includes the Worker version, so the check reads freshly rendered HTML.
 
@@ -1214,7 +1219,7 @@ wrangler deploy --env staging \
 > development happens on a **long-lived `stage-2` integration branch**. This is a deliberate,
 > time-boxed exception to the original single-trunk rule below — see ADR 0019 for the full
 > rationale (the short version: the promote chain is a single linear trunk gated by SHA, and
-> `promote-to-prod` applies **forward-only** D1 migrations, so any Stage 2 commit or migration
+> `promote-to-prod` applied **forward-only** D1 migrations, so any Stage 2 commit or migration
 > on `main` would ship to prod on the next promote — feature flags hide UI, not migrations).
 
 - **`main` = the line.** Since `stage-2` merged and was retired (2026-09-03) every feature branch
@@ -1267,8 +1272,8 @@ wrangler deploy --env staging \
 - **Migration-journal reconciliation.** Stage 2 migrations accumulate on `stage-2` while hotfix
   migrations may land on `main`. The rule is **`main` keeps its numbers, the integration branch
   renumbers** — `main`'s are already applied in production, and a production ledger cannot be
-  rewritten. **Do not "re-run `db:generate` and let it reconcile":** drizzle-kit answers a CHECK
-  change on SQLite with a full table recreate whose `DROP` fires `ON DELETE CASCADE` (measured:
+  rewritten. **Do not "re-run `db:generate` and let it reconcile":** drizzle-kit answered a CHECK
+  change on SQLite (the D1 era) with a full table recreate whose `DROP` fires `ON DELETE CASCADE` (measured:
   1,697 claims + 1,697 attestations). Snapshots are **recomposed, keeping every hand-authored SQL
   body byte-identical** — `docs/migrations.md` §0 has the procedure and AECI-750's worked example at
   seven migrations. Two checks close it: `db:generate` must report *"No schema changes"* with a
@@ -1400,6 +1405,21 @@ name, such as `aeci-1234-...`. It may move a sub-issue to Done when its sub-PR m
 branch, even without a `Closes` line. If it does, move the issue back to In Review. The fix is a
 Linear branch rule that ignores merges into `batch/*`.
 
+**When a child issue goes Done. Open: Chris to rule (AECI-2638).** The steps above and the team's
+working rule disagree. The steps close every child from the batch → `main` PR. The working rule
+moves a child to Done when its PR merges into the batch or epic branch, and keeps the parent open.
+This applies to batch branches and to long-lived epic branches such as the Postgres flip branch.
+Pick one. Until Chris rules, neither is the rule.
+
+| Option | When the child goes Done | Consequence |
+|---|---|---|
+| **A** | When its PR merges into the batch or epic branch. The parent stays open until the branch merges to `main`. | The board shows real progress inside a long epic. Linear auto-closes only on a merge to `main` with a `Closes` line, so the operator moves each child by hand or lets Linear's branch-name link do it. A child is Done while none of its code is on `main`. |
+| **B** | It stays In Review until the batch or epic branch merges to `main`, then goes Done. | Done always means "on `main`", and the batch → `main` PR's `Closes` lines close every child at once (step 6). A long epic shows a column of In Review children for weeks. A branch-name auto-move to Done must be undone by hand, as the paragraph above says. |
+
+If Chris picks A, step 2's `Part of AECI-N` stays, step 6 lists only the children still open, and
+`docs/linear-issue-conventions.md` §6 gains the same rule. If he picks B, the procedure stands as
+written.
+
 ---
 
 ## 11. Build performance
@@ -1503,7 +1523,7 @@ The accessibility nightly is a scheduled test lane, not a data guard. It has its
 | Workflow | Cron (UTC) | What it checks | On red |
 |---|---|---|---|
 | [`reconcile-counts.yml`](../.github/workflows/reconcile-counts.yml) | `0 8 * * *` | Denormalized product aggregates (`integration_count`, `review_count`, `rating_*_avg`) against their source rows, on staging + production | A write path mutated rows without `recomputeProductCounts()` landing. Repair with `db:reconcile-counts -- --fix`. |
-| [`promote-strand-audit.yml`](../.github/workflows/promote-strand-audit.yml) | `0 9 * * *` | Production D1 against the **review app's curation catalog**, read over the `aeci-review` MCP — every public row no upstream record claims, across seven stock buckets (`productRejectedUpstream`, `productDeletedUpstream`, `vendorNoLiveProducts`, `vendorSourceGone`, `integrationSourceGone`, `evidencedPairSourceGone`, `integrationEndpointStranded`) plus `pendingRetractions`. Runs `scripts/ops/2026-09-stranded-row-audit/audit.mjs`. Production only: one curation catalog serves all tiers and holds production uuids. | Usually a curator deleted or edited a record whose D1 row is still live; promote cannot retract, so that strands the row forever. **`evidencedPairSourceGone` is new in AECI-897** — the sweep previously counted `connector_evidenced_pairs` without classifying it and so read green on 2026-09-10 and 2026-09-11 with 215 retracted pairs live and public. That bucket has **no repair tool**; see `docs/runbooks/alerts.md`. **Exit 1 and exit 2 are different problems** — 1 is a real finding, 2 means the audit could not run (missing credential, incomplete sweep, crash) and the catalog is unverified rather than clean. Recipes in `docs/runbooks/catalog.md` §"Promote strand audit is red". **Rewritten 2026-09-08 (AECI-796):** it previously read Airtable and skipped green without `AIRTABLE_TOKEN`, so 25 consecutive runs reported success having audited nothing. There is no skip branch now. |
+| [`promote-strand-audit.yml`](../.github/workflows/promote-strand-audit.yml) | `0 9 * * *` | The production database (read as the `readonly` role, `AECI_PG_URL_PRODUCTION_READONLY`) against the **review app's curation catalog**, read over the `aeci-review` MCP — every public row no upstream record claims, across seven stock buckets (`productRejectedUpstream`, `productDeletedUpstream`, `vendorNoLiveProducts`, `vendorSourceGone`, `integrationSourceGone`, `evidencedPairSourceGone`, `integrationEndpointStranded`) plus `pendingRetractions`. Runs `scripts/ops/2026-09-stranded-row-audit/audit.mjs`. Production only: one curation catalog serves all tiers and holds production uuids. | Usually a curator deleted or edited a record whose D1 row is still live; promote cannot retract, so that strands the row forever. **`evidencedPairSourceGone` is new in AECI-897** — the sweep previously counted `connector_evidenced_pairs` without classifying it and so read green on 2026-09-10 and 2026-09-11 with 215 retracted pairs live and public. That bucket has **no repair tool**; see `docs/runbooks/alerts.md`. **Exit 1 and exit 2 are different problems** — 1 is a real finding, 2 means the audit could not run (missing credential, incomplete sweep, crash) and the catalog is unverified rather than clean. Recipes in `docs/runbooks/catalog.md` §"Promote strand audit is red". **Rewritten 2026-09-08 (AECI-796):** it previously read Airtable and skipped green without `AIRTABLE_TOKEN`, so 25 consecutive runs reported success having audited nothing. There is no skip branch now. |
 
 ---
 
@@ -1536,7 +1556,7 @@ and a green run. The concurrency group is also what keeps two posts of one day f
 the route must not run while the job runs (`API_CONTRACTS.md` §6.12b).
 
 **Why a runner.** Outbound clicks exist only as a PostHog event, and ADR 0024 keeps every PostHog key out
-of the Workers. The key lives here as a GitHub secret and only totals reach D1
+of the Workers. The key lives here as a GitHub secret and only totals reach the app database
 (`VENDOR_PERFORMANCE_SPEC.md` §3.8). Production only: staging and demo hold no token.
 
 **Liveness.** The route emits `aeci.outbound_clicks.ingest` for every stored day, and the CI liveness
@@ -1724,7 +1744,7 @@ onto the workflow the issue named, `promote-to-prod.yml`:
 | Failure point | Mutated before it fails? | Recovery today | Would restart-from-step help? |
 |---|---|---|---|
 | `pre-promotion-checks` — `require-secrets.sh`, the demo SHA gate | **Nothing** | `Re-run failed jobs` re-runs only this ~2-min job; `deploy-prod-workers` then re-enters the `production` approval gate | **No — already job-scoped.** This *is* the "version gate" the issue complained about |
-| Provision queues → `d1 migrations apply` → purge taxonomy tags | Queues + D1 | Full job re-run; all three are idempotent (`scripts/d1-apply-migrations.sh` even retries a transient D1 `[code: 7500]`; draft AECI-2633: `scripts/pg-migrate.ts` retries transient connection errors and applies only what is pending) | Marginal |
+| Provision queues → `pg-migrate.ts` → purge taxonomy tags | Queues + database | Full job re-run; all three are idempotent (`scripts/pg-migrate.ts` retries transient connection errors and applies only what is pending, AECI-2633) | Marginal |
 | `Deploy API` → the Worker secret pushes → `Deploy SSR` → `verify-worker-secrets.sh` | Workers live | Full job re-run; `wrangler deploy` and `wrangler secret put` are idempotent | Marginal |
 | **Smoke gate** (`verify-version.sh` + `verify-health.sh`) | Workers went live, then were **auto-rolled-back** (AECI-91) | Full job re-run | **No — resuming would be wrong.** The rollback reverted the deploy, so a fresh deploy is the only correct recovery |
 | **`Update Algolia production index settings`** — runs *after* the smoke gate, deliberately outside the rollback guard (`steps.smoke.outcome == 'failure'`) | Workers live **and healthy** at the new SHA | Full job re-run — queues, migrations, both deploys and every secret push, to retry one `setSettings` — **or** `pnpm algolia:apply-settings --env production` by hand | **Yes — the only genuine case in the file** |

@@ -9,12 +9,13 @@ doc, not here.
 
 **AEC Integrations (AECi)** is a directory and review platform for software integrations in the
 Architecture, Engineering, and Construction industry: dual-vendor-verified integration reviews,
-AEC-native taxonomy, trust-first positioning (no pay-for-placement), and dual reviews separating
-product quality from onboarding experience.
+AEC-native taxonomy, trust-first positioning, and dual reviews separating product quality from
+onboarding experience.
 
 The site is **live in production** (canonical host `www.aecintegrations.com`). The app database is
-Cloudflare D1; Supabase is Auth-only. Catalog data is curated upstream in the review app and pushed
-into D1 by async promote.
+Postgres on PlanetScale through Hyperdrive (ADR 0065). Unmerged flip draft: production stays on
+D1 until cutover. Supabase is Auth-only. Catalog data is curated upstream in the review app and
+pushed in by async promote.
 
 ## Sibling repos — check you're in the right one
 
@@ -23,7 +24,7 @@ AECi spans three GitHub repos under `the-wbs-project`. All three file Linear iss
 
 | Repo | What it holds | Linear routing |
 |---|---|---|
-| **`aec-integrations`** (this one) | The app: Angular SSR + Workers + D1, and the specs that govern it | Default. No prefix; project per `docs/ROADMAP.md` |
+| **`aec-integrations`** (this one) | The app: Angular SSR + Workers + Postgres, and the specs that govern it | Default. No prefix; project per `docs/ROADMAP.md` |
 | **`aec-integrations-review`** | The curation/review app upstream of promote: catalog, connector catalogues/stubs/mappings, `docs/connector-vendors.md`. Read-only from here via the `aeci-review` MCP | Title prefixed **`REVIEW - `**, no project |
 | **`aec-integrations-marketing`** | All Markdown: positioning, strategy, content plan, outreach under `docs/outreach/`. Stricter copy rules (sentence case, no em dashes) | Project **"Marketing"**, no prefix |
 
@@ -37,8 +38,7 @@ your task.**
 
 1. For any AECI-* task, **invoke the `spec-anchor` skill.** It fetches the Linear issue, resolves
    its `**Spec section:**` line (grammar: `docs/linear-issue-conventions.md`), loads that section,
-   and follows cross-references. An anchor to a missing heading is reported, never silently
-   re-pointed.
+   and follows cross-references.
 2. **Once you have a plan, run the same skill's plan check (step 4.5) before writing code.**
    The check opens with a `**Legal impact:**` verdict (`docs/LEGAL_IMPACT_REVIEW.md`); a
    `decision` verdict stops the plan until Chris rules. A `**Help impact:**` verdict follows.
@@ -87,22 +87,22 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Vendor claim, subscriptions, billing process; pricing, discounts, refunds; operator steps | `docs/VENDOR_SIGNUP_PROCESS.md`; `docs/PRICING_RULES.md`; `docs/runbooks/subscriptions.md` |
 | Stripe billing: card checkout, webhook-owned subscriptions, daily reconcile | `docs/VENDOR_SIGNUP_PROCESS.md` §5; ADR 0047 |
 | Inbound listing submissions: who lists what, identity proof, reply templates | `docs/runbooks/listing-submissions.md`; `/docs/trust/listing-submissions` |
-| Retired stages 2.1 (activation), 2.5, 3 (trust ladder): cited sections govern | `docs/STAGE_2_1_SPEC.md`, `docs/STAGE_2_1_REHEARSAL.md`, `docs/STAGE_2_5_SPEC.md`, `docs/STAGE_3_SPEC.md` |
+| Retired stages 2.1 (activation), 2.5, 3 (trust ladder): cited sections govern | `docs/STAGE_{2_1,2_5,3}_SPEC.md`, `docs/STAGE_2_1_REHEARSAL.md` |
 | `data_object` controlled vocabulary | `docs/DATA_OBJECT_VOCABULARY.md` (+ generated JSON mirror) |
 | `trade` controlled vocabulary (fourth taxonomy facet) | `docs/TRADES_VOCABULARY.md`; facet behaviour `docs/STAGE_1_SPEC.md` §5.5a |
 | API endpoint shapes, validation, errors, sort collation | `docs/API_CONTRACTS.md` |
 | Review-app → app-DB promote (async kick-off/poll/collect, idempotency keys, connector-catalog arm §3a, retraction consumer §5.1, cross-table moves) | `docs/REVIEW_APP_PROMOTE_API.md`; ADR 0021, ADR 0030; operator steps `docs/runbooks/catalog.md` |
 | Database schema (§12 is the app-layer authorization model; no RLS on app tables) | `docs/DATABASE_SCHEMA.md` |
-| Migration workflow, D1 recreate hazards, cascade data-loss controls | `docs/migrations.md` §0 |
+| Migration workflow, Postgres rules, D1 hazard history | `docs/migrations.md` §0 |
 | Local dev: ports, Conductor workspaces, service binding, version reporting | `docs/local-dev.md` |
 | Local dev tracing (OTel traces over a SQL endpoint in `wrangler dev`) | `docs/local-tracing.md` |
-| Drizzle/D1 data layer (client, schema, `runBatch` audit/workflow builders) | `apps/api/src/db/`, `apps/api/src/lib/{audit,drizzle-helpers,recompute-counts}.ts`; ADR 0016 |
+| Drizzle/Postgres data layer (client, schema, `runBatch`, errors, audit builders); the move's open items | `apps/api/src/db/`, `apps/api/src/lib/{audit,drizzle-helpers,recompute-counts}.ts`; ADR 0065 |
 | CI/CD, environments, deployment, branch model | `docs/CICD_PLAN.md`; topology + runbook `docs/environments.md` |
 | Cloudflare Access for non-prod | `docs/access.md` |
 | Rate limiting, both layers (zone WAF + bot settings §0–§5; in-Worker limiter §6; which layer stopped a caller §6.4) | `docs/waf-rate-limits.md`; ADR 0026 |
-| Testing tools, coverage, patterns; unit tests | `docs/TESTING_STRATEGY.md`; `docs/UNIT_TESTING_GUIDE.md` |
+| Testing tools, coverage, patterns; unit tests | `docs/{TESTING_STRATEGY,UNIT_TESTING_GUIDE}.md` |
 | Manual accessibility testing; audit results | `docs/a11y-manual-testing-checklist.md`; `docs/ACCESSIBILITY_AUDIT.md` |
-| Reviewing code; accepted exemptions | `docs/CODE_REVIEW_CHECKLIST.md`; `docs/CODE_REVIEW_EXEMPTIONS.md` |
+| Reviewing code; accepted exemptions | `docs/CODE_REVIEW_{CHECKLIST,EXEMPTIONS}.md` |
 | Edge caching: tags, TTLs, invalidation, native Workers Cache, SEO headers | `docs/CACHE_STRATEGY.md`; ADR 0020 |
 | Search ranking: Algolia settings and signals | `docs/SEARCH_RANKING.md` |
 | Observability (PostHog only): metrics, dashboards, alerts | `docs/OBSERVABILITY.md`; ADR 0024 |
@@ -111,7 +111,7 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Transactional email transport, house layout, magic-link SMTP, deliverability | `docs/email.md` |
 | Every notification we send: channels, audience, tier rule, dedupe, ledger, opt-out | `docs/NOTIFICATIONS.md` (generated from `apps/api/src/lib/notifications/registry.ts`; `pnpm docs:notifications`); ADR 0038 |
 | Runbooks: every operator procedure, indexed by event | `docs/runbooks/README.md` |
-| Incident runbooks; post-launch monitoring and health log | `docs/runbooks/alerts.md`; `docs/POST_LAUNCH_MONITORING.md`; `docs/POST_LAUNCH_HEALTH_REPORT.md` |
+| Incident runbooks; post-launch monitoring and health log | `docs/runbooks/alerts.md`; `docs/POST_LAUNCH_{MONITORING,HEALTH_REPORT}.md` |
 | Legal events with a deadline: data breach, accessibility barrier report and demand letter, subpoena, litigation hold | `docs/runbooks/legal.md` |
 | Admin panel / operator console | `docs/ADMIN_PANEL_SPEC.md`; admin MCP server: ADR 0064 |
 | SEO console `/admin/seo` (three panels; no SEO email) | `docs/ADMIN_PANEL_SPEC.md` §5.24 |
@@ -122,7 +122,7 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Visual design system (tokens, components) | `DESIGN.md` |
 | Angular / TypeScript conventions and the lint-rule map (§24) | `ANGULAR_STYLE_GUIDE.md` |
 | Brand book; logo construction | `docs/BRAND_GUIDELINES.md`; `branding/logo-construction.md` |
-| v0.dev → Angular design workflow, porting rules, system prompt | `docs/design/workflow.md`, `docs/design/v0-porting-rules.md`, `docs/design/v0-system-prompt.md` |
+| v0.dev → Angular design workflow, porting rules, system prompt | `docs/design/{workflow,v0-porting-rules,v0-system-prompt}.md` |
 | Linear issue conventions (anchor grammar, title-prefix routing, templates, §6 close rules) | `docs/linear-issue-conventions.md` |
 | The curation store upstream of promote (review app's own D1; `rec…` ids are format only) | ADR 0029 |
 | Catalog agent spike (`apps/agent` on Flue) | ADR 0034; `apps/agent/README.md` |
@@ -134,9 +134,9 @@ For a topic below, that document is the truth, not your prior knowledge.
   CDK; new form-control patterns use Angular Aria, Spartan stays for overlays (ADR 0010).
 - **Hosting:** Cloudflare Workers: SSR Worker + private API Worker over a service binding. The API
   Worker also runs the `PromoteWorkflow` Workflow (ADR 0021).
-- **Database:** Cloudflare D1 via Drizzle over the `DB` binding (ADR 0016). Supabase is Auth only.
-  Lead capture lives in D1 (`/api/feedback`, `/api/subscribe`, tokenized soft-delete unsubscribe);
-  `docs/email.md`.
+- **Database:** Postgres on PlanetScale via the `HYPERDRIVE` binding; Drizzle over `pg` (ADR 0065).
+  Supabase is Auth only. Lead capture lives in Postgres (`/api/feedback`, `/api/subscribe`,
+  tokenized soft-delete unsubscribe); `docs/email.md`.
 - **Search:** Algolia + InstantSearch Angular. **Auth:** Supabase: email, Microsoft, LinkedIn, Google.
 - **Observability:** PostHog only (ADR 0024). No observability secret in Workers; the `phc_` key
   is a committed per-env wrangler var. `docs/OBSERVABILITY.md`.
@@ -153,7 +153,8 @@ These recur and are tempting to violate. Don't. Several are enforced by `pnpm li
 - **Drizzle over Postgres via Hyperdrive; no Prisma, no driver but `pg`.** `Lint: ✅`. Get the
   invocation's client via `getDb(env)`; schema truth is `apps/api/src/db/schema.ts`. Atomic writes
   go through `runBatch` (`db/batch.ts`), one SERIALIZABLE transaction, and every domain-state write
-  emits its `audit_log` row into the same batch (`apps/api/src/lib/audit.ts`). ADR 0065.
+  emits its `audit_log` row into the same batch (`apps/api/src/lib/audit.ts`). Guards raise
+  SQLSTATE `AE001`; match errors by SQLSTATE (`db/errors.ts`), never by text. ADR 0065.
 - **Promote is async; never commit on the request.** `Lint: 🟡`. `POST /api/promote` validates,
   starts the Workflow, returns `202 { jobId }`. The ingest runs in one non-retried `step.do`, takes
   a narrow `PromoteRunCtx`, and writes the `promote_jobs` ledger row as the first statement of the
@@ -163,10 +164,11 @@ These recur and are tempting to violate. Don't. Several are enforced by `pnpm li
   connector-catalog arm shares the binding on a `kind` field that must stay optional. Promote
   never infers a delete from absence (ADR 0030); id-directed cross-table moves re-home claims
   before dropping the source. `docs/REVIEW_APP_PROMOTE_API.md`, ADR 0021.
-- **drizzle-kit + `wrangler d1` own migrations.** Edit `schema.ts`, `pnpm db:generate`,
-  `pnpm db:migrate:local`, `pnpm db:seed:local`. A drizzle-kit table recreate on D1 fires
-  `ON DELETE CASCADE` two levels deep and `PRAGMA defer_foreign_keys` does not stop it; statement
-  order in a recreate migration is a data-loss control. `docs/migrations.md` §0.
+- **drizzle-kit writes migrations; `db:migrate:pg` applies them.** Edit `schema.ts`,
+  `pnpm db:generate` (into `apps/api/migrations-pg/`), `pnpm db:migrate:local`,
+  `pnpm db:seed:local`. Read every generated file. No column `COLLATE`: the locale is
+  `AECI_PG_LOCALE`, open until AECI-2596. Ops scripts reach a tier only through
+  `scripts/lib/pg-script.ts`. `docs/migrations.md` §0.
 - **Release every `fetch` body you don't read, and batch fan-out.** `Lint: 🟡`. A Worker holds
   about six pending connections; a cancelled `fetch` returns a never-settling promise, so the loss
   is silent. Call `discardResponseBody(res)` on every unread path, prefer one batched request,
@@ -196,10 +198,10 @@ These recur and are tempting to violate. Don't. Several are enforced by `pnpm li
   without new information (`ANGULAR_STYLE_GUIDE.md` §24).
 - **Light only.** `Lint: ✅` (ESLint for `.ts`, `apps/web/scripts/check-source-constraints.mjs`
   for `.html`/`.css`). No `dark:` variants, no `.theme-dark`, no toggle. Tokens stay in place.
-- **Case never decides an alphabetical order.** `Lint: 🟡`. D1 uses `textAsc`/`textDesc`
+- **Case never decides an alphabetical order.** `Lint: 🟡`. SQL uses `textAsc`/`textDesc`
   (`apps/api/src/lib/collation.ts`); in memory use `compareText` from `@aeci/shared/text-sort`,
   never a bare `.sort()` or unpinned `localeCompare`; Algolia ranks on `name_sort` keys. The
-  `id ASC` tiebreaker is load-bearing; slug/id/enum/timestamp orderings stay `BINARY`.
+  `id ASC` tiebreaker is load-bearing; slug/id/enum/timestamp orderings stay byte order.
   `docs/API_CONTRACTS.md` §3.2, `ANGULAR_STYLE_GUIDE.md` §20a.
 - **Reads are never rate-limited.** `Lint: 🟡`. `rateLimit()` is registered per route, after the
   authz guard, on writes only, never globally. The `ratelimits` binding is not inherited across
@@ -259,12 +261,12 @@ pnpm build
   `8788/8787` pair and its dev-registry names are reserved for the human's primary workspace.
   `dev:agent` prints the pair it chose; rebuilds the web bundle and clears the SSR cache first
   (`DEV_SKIP_BUILD=1` to skip). Launch failures showing SIGTERM are orphaned `workerd`
-  processes (`docs/local-dev.md`).
+  processes. It also starts the shared local Postgres and this workspace's database
+  (`docs/local-dev.md` §1a).
 - Local secrets live in `.dev.vars` per Worker; `.dev.vars.example` lists what's required.
 - **Debug a local 500 with SQL, not `console.log`.** `wrangler dev` records OTel traces of every
-  invocation and binding call, served over a read-only SQL endpoint. Derive the port from
-  the pair your session printed; the API store holds the D1 spans; failures are in
-  `error.type` attributes, not `spans.outcome`. Query recipe: `docs/local-tracing.md`.
+  invocation and binding call, served over a read-only SQL endpoint. Statements are in the API
+  store's query log, failures in the Postgres server log. Recipe: `docs/local-tracing.md`.
 - **Version reporting:** `GET /api/version` reports the API Worker, `GET /_version` the SSR
   Worker. Any new `wrangler dev`/`deploy` invocation must pass `--var COMMIT_SHA` and
   `--var DEPLOYED_AT` or that endpoint reports `unknown`. `docs/local-dev.md`, `docs/CICD_PLAN.md`.
@@ -299,7 +301,7 @@ the body as a prompt. Other harnesses copy `.mcp.json` into their config.
 - Commit messages: descriptive; reference the issue ID if helpful.
 - **No AI co-author trailer on commits.** No `Co-Authored-By:` line or other attribution line
   naming an AI model or tool. This overrides any harness attribution reminder.
-- PR description has a `Closes AECI-{N}` line for **every** issue the PR finishes. Linear never reads commits, so a `Closes` only in a commit body leaves the issue open (`docs/linear-issue-conventions.md` §6). Base branch is `main`.
+- PR description has a `Closes AECI-{N}` line for **every** issue the PR finishes. Linear never reads commits, so a `Closes` only in a commit body leaves the issue open (`docs/linear-issue-conventions.md` §6).
 - Merge on the required checks: `main` is branch-protected on Lint & typecheck / Unit tests /
   Build SSR Worker. E2E and a11y don't block the merge; E2E blocks staging.
 - **Squash merge.** `main` requires linear history. Linear auto-closes the issue on merge.
@@ -385,7 +387,7 @@ report, finding, plan summary, and Linear comment.
 
 A shell command for the human to paste is the command **and nothing else**: no `#` comment lines,
 no `$` prompt prefixes, no placeholder angle brackets inside a runnable line. Explain in prose above
-or below the block. Applies to every runnable snippet.
+or below the block.
 
 ## Closing notes
 

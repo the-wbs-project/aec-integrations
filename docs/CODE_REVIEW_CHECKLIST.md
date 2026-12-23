@@ -1,5 +1,7 @@
 # AEC Integrations — Code Review Checklist
 
+> Draft for the Postgres flip (AECI-2594), pending the go ruling AECI-2600. Production runs on D1 until the cutover (`docs/runbooks/postgres-cutover.md`).
+
 **Audience:** LLMs and humans performing pre-merge code review.
 **Scope:** All changes in this branch against the base branch.
 **Companion documents:** `STAGE_1_SPEC.md` (intent), `API_CONTRACTS.md` (contracts), `DATABASE_SCHEMA.md` (data layer), `AGENTS.md` (stack constraints), `ANGULAR_STYLE_GUIDE.md` (Angular + TypeScript conventions, lint enforcement), `UNIT_TESTING_GUIDE.md` (test standards), `CODE_REVIEW_EXEMPTIONS.md` (findings the team has consciously accepted or deferred).
@@ -37,7 +39,7 @@ The most distinctive concern for this codebase. Code that diverges from the spec
 - If the diff changes how traffic is classified, does `docs/BOT_TRAFFIC_CLASSIFICATION.md` change in the same PR, including Part 1 where it is affected? `classification-doc-check.yml` goes red when a watched file (`WATCHED_FILES` in `scripts/ci/check-classification-doc.mjs`) changes without the doc, but it cannot judge the edit or the opt-out. Missing, or a `**Classification doc:** no rule impact` line on a change that has one, is a **MAJOR**.
 - If the diff changes a surface the product docs describe (`apps/web/src/content/docs/**`, rendered at `/docs/*`), does the matching docs page change in the same PR? The vendor guide names portal controls by their labels, so a relabelled button makes it wrong. Walk the diff against the `docs/HELP_IMPACT_REVIEW.md` §3 trigger map and read the PR's `**Help impact:**` line (`none` / `text`). A diff that makes a help page wrong with no page change, or a missing or placeholder verdict, is **MAJOR**; `help-impact-check.yml` reads the line, not the diff. A `text` verdict on Plans or How ranking works is also a legal `text` verdict (see "Legal documents"). This is the sync rule of `STAGE_2_PRODUCT_DOCS_SPEC.md` §4 (vendor tranche AECI-1104; verdict AECI-2441).
 - Does the code use the entity types, error codes, and field names defined in `API_CONTRACTS.md` and `DATABASE_SCHEMA.md`?
-- Does the code respect the constraints in `AGENTS.md` (DB access is Drizzle over the D1 `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter; atomic writes use `runBatch(db, [...])` from `apps/api/src/db/batch.ts`, never `db.batch` directly; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / pg adapter / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
+- Does the code respect the constraints in `AGENTS.md` (DB access is Drizzle `node-postgres` over the `HYPERDRIVE` binding via `getDb(env)`: no Prisma, no Accelerate, no D1 or SQLite driver, no `DATABASE_URL`; atomic writes use `runBatch(db, [...])` from `apps/api/src/db/batch.ts`, never `db.batch` directly; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / D1 or SQLite driver / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
 
 - Does the diff add a form opened from a button in a list row, a table row or a card, and show it inline under that row or card? It opens in a dialog instead, in the vendor portal and the admin console alike (`DESIGN.md` "The Detached-Form Rule", ruled 2026-11-27, extended to the console by AECI-2482). The model is a Spartan `BrnDialog` that opens on its title, cannot be dismissed while it sends, closes on success and announces once closed (`vendor/components/vendor-logo-field.ts`). In the console, reuse the shared `AdminFormDialog` (`admin/console/admin-form-dialog.ts`, AECI-2483), never a hand copy. A new inline one is **MAJOR**. A confirmation that asks for no entry may stay inline beside its button.
 
@@ -131,7 +133,7 @@ Connection budget and fan-out (AECI-666, ADR 0021's 2026-08-27 amendment). `Lint
 ### Data integrity and audit
 
 - Write path that mutates state but emits no `audit_log` row at all (the builders are `auditInsert` / `workflowTransitionInsert` in `apps/api/src/lib/audit.ts`)
-- Write path that mutates an entity and writes `audit_log` outside the **same** `runBatch(db, [...])` call — both must commit together (see `DATABASE_SCHEMA.md` §18). D1 has no interactive transactions, so a separate statement is not atomic
+- Write path that mutates an entity and writes `audit_log` outside the **same** `runBatch(db, [...])` call — both must commit together (see `DATABASE_SCHEMA.md` §18). `runBatch` is the one transaction. A statement outside it commits on its own
 - Cache purge (`POST /admin/purge`) fired inside the `runBatch(db, [...])` call instead of after it commits, or not wrapped in `ctx.waitUntil()` on the response path
 - Write path that affects cached pages but doesn't purge the relevant cache tags (see `CACHE_STRATEGY.md` §5)
 - Migration that's not forward-only safe (drops a column the old code still reads)
@@ -188,23 +190,54 @@ Connection budget and fan-out (AECI-666, ADR 0021's 2026-08-27 amendment). `Lint
 - HTTP status code that doesn't match the conventions in `API_CONTRACTS.md` §4.1
 - Breaking change to a contract without updating both the schema and the consumers
 
+### Postgres SQL and transactions (draft, ADR 0065)
+
+These replace the D1 limits (5 compound-SELECT terms, the bound-parameter cap, expression depth
+100, the table-recreate cascade). None of those limits exist on Postgres. The checks below do.
+
+- **MAJOR**: A check-then-write guard that is safe only because writes run one at a time. `runBatch`
+  runs one SERIALIZABLE transaction and retries the whole unit up to 3 times on SQLSTATE 40001 or
+  40P01 (`apps/api/src/db/batch.ts`). Code inside the unit must be safe to re-run: no side effect
+  (a `fetch`, a queue send, a purge) may sit between its statements.
+- **MAJOR**: A guard that aborts by any means other than the abort helpers (`abortIf`,
+  `abortIfNoChange`, `abortIfChangeCountIsNot`). They raise SQLSTATE `AE001` with the guard token.
+  The caller detects it with `isAbortError(error)`, passing the error itself, not its message text.
+- **MAJOR**: Constraint errors matched on message text. Use `isUniqueViolation`,
+  `isForeignKeyViolation` or `constraintViolation` from `apps/api/src/db/errors.ts`. They read
+  SQLSTATE 23505, 23503, 23514 and 23502.
+- **MAJOR**: A SQLite-only form in SQL. `apps/api/scripts/check-sqlite-only-sql.mjs` refuses
+  `json_extract`, `group_concat`, `strftime`, `GLOB`, `INDEXED BY`, `PRAGMA` and `NOCASE` in lint.
+  It does not catch `INSERT OR IGNORE` or a two-argument `min(a, b)` / `max(a, b)`, so review must.
+  Dialect differences go through `apps/api/src/db/dialect.ts` (`scalarMin`, `scalarMax`).
+- **MAJOR**: A boolean column compared to `1` or `0`, or written as an integer. Booleans are
+  `boolean` on Postgres.
+- **MAJOR**: An integer that can pass 2^31 on an `integer` column: epoch milliseconds, sort keys,
+  ASNs. Use `bigint`.
+- **MAJOR**: An `INSERT ... SELECT` that writes an explicit `NULL` into an identity column. Postgres
+  refuses it. Omit the column or draw `nextval`.
+- **MINOR**: A read with no `ORDER BY` whose result a test compares in order. Postgres returns heap
+  order, and the test harness's `DELETE` reset reuses slots, so the test flakes.
+- **MINOR**: A query that fans out with `Promise.all` on one request. All queries share one `pg`
+  connection per invocation, so they run one after another.
+
 ### Text sorting and collation (AECI-825)
 
 Every default in this stack sorts by byte or code unit, so case decides the order unless something
 overrides it. Every regression below is **silent** — the sort still returns 200 and still
 looks sorted, so nothing but review or a test catches them.
 
-- **MAJOR** — A D1 `ORDER BY` on a name/title/label column that is not `textAsc` / `textDesc` /
-  `textDir` (`apps/api/src/lib/collation.ts`). `BINARY` ranks `ADP Workforce Now` above
-  `Access Coins Evo`. Slugs, ids, enum tokens and ISO timestamps are exempt — `BINARY` is correct
-  and cheaper there.
-- **MAJOR** — A D1 sort on a column or expression that can be NULL, written as a bare `asc` /
+- **MAJOR** — An `ORDER BY` on a name/title/label column that is not `textAsc` / `textDesc` /
+  `textDir` (`apps/api/src/lib/collation.ts`). Byte order ranks `ADP Workforce Now` above
+  `Access Coins Evo`. Slugs, ids, enum tokens and ISO timestamps are exempt: byte order is correct
+  and cheaper there. A column-level `COLLATE` is never the fix (the database locale is open, ADR 0065
+  §5.1).
+- **MAJOR** — A sort on a column or expression that can be NULL, written as a bare `asc` /
   `desc`, with no `WHERE` or earlier term that places the NULLs. Use `ascNullsFirst` /
-  `descNullsLast` (`apps/api/src/lib/collation.ts`). SQLite and Postgres put NULLs at opposite
-  ends, so the order would flip silently on the move (AECI-2610, `API_CONTRACTS.md` §3.2 "NULL
-  order"). Never `asc nulls last` or `desc nulls first`: each changes today's order.
+  `descNullsLast` (`apps/api/src/lib/collation.ts`). Postgres puts NULLs last ascending, where
+  SQLite put them first, so a bare sort flips the order silently (AECI-2610, `API_CONTRACTS.md` §3.2
+  "NULL order"). Never `asc nulls last` or `desc nulls first`: each changes the established order.
 - **MAJOR** — A case-folded `ORDER BY` on a `LIMIT`/`OFFSET` query with no unique trailing term.
-  `NOCASE` reports `ADP` and `adp` as equal, so the AECI-99 `id ASC` tiebreaker is now load-bearing:
+  `lower()` reports `ADP` and `adp` as equal, so the AECI-99 `id ASC` tiebreaker is now load-bearing:
   without it, a row on a page boundary can appear twice or not at all.
 - **MAJOR** — An in-memory sort of display text using a bare `.sort()`, `a < b`, or an unpinned
   `localeCompare`. Use `compareText` from `@aeci/shared/text-sort`. An unpinned `localeCompare`
@@ -273,7 +306,7 @@ looks sorted, so nothing but review or a test catches them.
 - Missing cleanup of subscriptions, timers, observers, or event listeners
 - API request payload that doesn't match the documented contract
 - **A merge left git conflict markers** (AECI-1720). A merge of `main` into a long-lived branch once left them in a published archive of "How ranking works", and no gate read that file. `pnpm lint` now runs `scripts/check-conflict-markers.mjs` over every tracked file. Still check by eye that a PR with a merge commit changes no archived version file (`apps/web/src/content/legal/versions/`, `apps/web/src/content/docs/*/versions/`). The freeze specs hold their hashes, and an edit there is a **BLOCKER**.
-- Promote mappings (review app → D1) that break the overwrite rules in `DATABASE_SCHEMA.md` §13.4. No column is protected by name. A push overwrites a field it sends, leaves an omitted key untouched, and clears on an explicit `null` (`REVIEW_APP_PROMOTE_API.md` §3.1, §5). What protects a value set in D1 is the per-record fences: owned vendors (§4a), claimed and vendor-created integrations (§4b, §4c). Two columns also carry their own fence: `logo_source` and `usefulness_source` (§3.2, §3.3). Flag a change that weakens any of them.
+- Promote mappings (review app → app database) that break the overwrite rules in `DATABASE_SCHEMA.md` §13.4. No column is protected by name. A push overwrites a field it sends, leaves an omitted key untouched, and clears on an explicit `null` (`REVIEW_APP_PROMOTE_API.md` §3.1, §5). What protects a value set in the app database is the per-record fences: owned vendors (§4a), claimed and vendor-created integrations (§4b, §4c). Two columns also carry their own fence: `logo_source` and `usefulness_source` (§3.2, §3.3). Flag a change that weakens any of them.
 
 ### AI-authored code red flags
 
@@ -287,8 +320,8 @@ Be especially vigilant about these in AI-authored PRs. They are easy to miss bec
 - **Copy-paste from outside this codebase.** Style, naming, or patterns that don't match the rest of the codebase signal copy-paste from training data — review extra carefully.
 - **Comments that confidently describe wrong behavior.** "// This handles the bot-score check" on code that doesn't check bot score.
 - **Stub or placeholder code committed.** `// TODO: implement actual logic` left in alongside passing tests — the tests are testing the stub, not real behavior.
-- **DB client reached by any path other than the D1 binding.** `Lint: ✅` Any reach for Prisma / Accelerate / a pg adapter / a `DATABASE_URL` is wrong — DB access is Drizzle over the native `DB` binding via `getDb(env)` (ADR 0016, AECI-278). See `DATABASE_SCHEMA.md` §1a. Enforced by `no-restricted-imports` (`@prisma/*`, `pg`, `postgres`, `@neondatabase/serverless`, `drizzle-orm/node-postgres`, `drizzle-orm/postgres-js`) plus `no-restricted-syntax` on the `getPrisma` / `PrismaClient` identifiers and the `DATABASE_URL` / `DIRECT_URL` vars (AECI-549). Unlike the value bans, this one applies to test files too. *(Draft, AECI-2633/2636, pending AECI-2600: files under a `scripts/` folder may import `pg` and `drizzle-orm/node-postgres` and read an `AECI_PG_URL_<TIER>_<ROLE>` connection string through `apps/api/scripts/lib/pg-script.ts`. Lint refuses an `AECI_PG_URL_*` name anywhere else.)*
-- **Module-level DB client.** Constructed once at import time and reused across requests. Should be per-request via the `getDb(env)` factory injected into the handler. Breaks request isolation and testability.
+- **DB client reached by any path other than the Hyperdrive binding.** `Lint: ✅` Any reach for Prisma / Accelerate / a D1 or SQLite driver / Postgres.js / a `DATABASE_URL` is wrong. DB access is `drizzle-orm/node-postgres` over `pg`, connected through the `HYPERDRIVE` binding via `getDb(env)` (ADR 0065, draft). See `DATABASE_SCHEMA.md` §1a. Enforced by `no-restricted-imports` (`@prisma/*`, `postgres`, `@neondatabase/serverless`, `drizzle-orm/postgres-js`, `drizzle-orm/d1`, `drizzle-orm/sqlite-core`, `drizzle-orm/better-sqlite3`) plus `no-restricted-syntax` on the `getPrisma` / `PrismaClient` identifiers and the `DATABASE_URL` / `DIRECT_URL` vars (AECI-549). Unlike the value bans, this one applies to test files too. *(Draft, AECI-2633/2636, pending AECI-2600: files under a `scripts/` folder may import `pg` and `drizzle-orm/node-postgres` and read an `AECI_PG_URL_<TIER>_<ROLE>` connection string through `apps/api/scripts/lib/pg-script.ts`. Lint refuses an `AECI_PG_URL_*` name anywhere else.)*
+- **Module-level DB client or a pool.** Constructed once at import time and reused across requests. Should be one lazy `pg` connection per invocation via the `getDb(env)` factory, scoped by `withDbInvocation` (`apps/api/src/db/client.ts`). Breaks request isolation and testability.
 - **Angular-decorator carryover.** `@HostBinding` / `@HostListener` / `@Input` / `@Output` / `ngClass` / `ngStyle` / `*ngIf` / `*ngFor` / `*ngSwitch` / `[(ngModel)]` in a form context — all banned. Use the `host: { ... }` metadata object, `input()` / `output()` / `model()`, `[class.X]` / `[style.X]` bindings, `@if` / `@for` / `@switch`, and reactive forms. `pnpm lint` catches most of these; if one slips past lint, flag it as a BLOCKER. See `ANGULAR_STYLE_GUIDE.md` for the full enforcement matrix.
 
 ---

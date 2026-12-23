@@ -1,6 +1,6 @@
 # ADR 0023: Vendor-portal live updates ride scoped client revalidation, not Durable-Object WebSockets
 
-**Status:** Accepted
+**Status:** Accepted. Amended 2026-12-23 for the Postgres flip (ADR 0065), in effect when the flip merges.
 **Date:** 2026-08-19
 **Context owner:** chrisw@thewbsproject.com
 **Relates to:** AECI-516 (the Real-Time / Live Portal epic) and AECI-626 (this record); closes the third open item of `docs/STAGE_2_SPEC.md` §8.2, recorded there as §8.6. Build contract: `docs/STAGE_2_REALTIME_SPEC.md`. Follows the polling precedent set by ADR 0021 (`GET /api/promote/jobs/:id`); narrows ADR 0013's cron→queue posture not at all (no queue is involved). Builds on ADR 0016 (D1/Drizzle — the cursor is six SELECTs in one `db.batch`).
@@ -92,3 +92,9 @@ Adopt Durable-Object WebSockets when **any one** of the following holds. Each is
 If any trigger fires, this ADR is superseded rather than amended — the endpoint, store, and sync loop all survive a socket adoption as the fallback path for a client whose connection is down, so the successor is additive.
 
 **Amendment 2026-10-10 (AECI-1268):** The `preview` wrangler environment named above no longer exists. The Durable Object binding and `migrations` block ship in `staging`, `demo` and `production`. The "verify on a deployed preview" route is now staging.
+
+## Amendment 2026-12-23: the cursor is one transaction on Postgres (AECI-2638)
+
+**Takes effect when the Postgres flip merges (ADR 0065).** Until then the cursor is one D1 round trip.
+
+The no-sockets ruling and its re-open trigger are unchanged. The `GET /api/vendor/updates` cursor stays one atomic unit of SELECTs, now through `runBatch`. "One D1 round trip per poll" becomes one transaction on the request's client. The client sends the statements one at a time. Whether Hyperdrive can pipeline them is open (ADR 0065 §5.1). "Polls D1" in the SSE alternatives reads as "polls the database". The argument does not change.

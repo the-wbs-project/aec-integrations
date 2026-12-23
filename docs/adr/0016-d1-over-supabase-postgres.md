@@ -2,7 +2,7 @@
 
 > **Dated note (AECI-797, 2026-09-13).** The Airtable references in this record are correct for their date. The review app moved off Airtable onto its own Cloudflare D1 on **2026-08-25**, so "Airtable" below means "the curation store as it was then". Superseded as to the *store* by [ADR 0029](0029-curation-store-is-the-review-apps-own-d1.md); the decision itself is unchanged.
 
-- **Status:** Accepted (AECI-257) — the API Worker runtime is Drizzle/D1 only; Supabase retained for Auth (and the separately-tracked landing-Postgres path).
+- **Status:** **Superseded for the database path by ADR 0065 when the Postgres flip merges** (2026-12-23 amendment, at the end). Until then: Accepted (AECI-257) — the API Worker runtime is Drizzle/D1 only; Supabase retained for Auth (and the separately-tracked landing-Postgres path).
 - **Date:** 2026-06-13 (proposed), 2026-06-22 (accepted)
 - **Context owner:** chrisw@thewbsproject.com
 - **Note:** the proposal was filed 2026-06-13 with the AECI-248 issue tree and the
@@ -285,3 +285,9 @@ guaranteed, or if provisioning can't be made reliably idempotent, the migration 
 **Amendment 2026-10-23 (AECI-599):** The batch builder this record calls `appendAuditLog()` shipped as `auditInsert()`, with a sibling `workflowTransitionInsert()`. Both live in `apps/api/src/lib/audit.ts`, not `packages/shared`. The shared package holds only the post-commit forward (`forwardAuditLog`). The forward goes to PostHog Logs. Datadog is gone (ADR 0024).
 
 **Amendment 2026-11-02 (AECI-839):** The trial ended and the pin stays, unless evidence shows the location is wrong. API handler p50 and p95 both fell on the three endpoints measured, and D1 analytics show the ENAM primary serving every read. Handler times are in `docs/runbooks/alerts.md` ("High p95 detail render", step 0b). The D1 reading is on AECI-839 (comment of 2026-11-02).
+
+## Amendment 2026-12-23: superseded for the database path by ADR 0065 (AECI-2638)
+
+**Takes effect when the Postgres flip merges.** Until then production runs on D1 and this record governs.
+
+ADR 0065 moves the app database from D1 to PlanetScale Postgres, reached only through Hyperdrive. On the flip branch the schema is on `drizzle-orm/pg-core`, the driver is `pg` with `drizzle-orm/node-postgres`, and `runBatch` runs one SERIALIZABLE transaction. Drizzle stays. Supabase stays for Auth only (ADR 0015, ADR 0017), as this record decided. The D1 rules this record set (no interactive transactions, `db.batch` as the atomic unit, drizzle-kit SQLite migrations) are history from the merge on. The current rules are in ADR 0065 §2 and `docs/DATABASE_SCHEMA.md`.

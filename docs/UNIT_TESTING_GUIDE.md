@@ -196,7 +196,7 @@ Each transition is a test:
 
 Any change that writes domain state builds its audit row with `auditInsert()` (and `workflowTransitionInsert()` for a workflow step) from `apps/api/src/lib/audit.ts`. Both return a statement that goes into the same `runBatch(db, [...])` call as the mutation. The test must assert:
 
-- The batch carries both statements. Drive the route against the real D1 harness, then read `audit_log` (and `workflow_transitions`) back alongside the mutated row. `routes/reviews.spec.ts` is the pattern.
+- The batch carries both statements. Drive the route against the Postgres harness, then read `audit_log` (and `workflow_transitions`) back alongside the mutated row. `routes/reviews.spec.ts` is the pattern.
 - `action`, `entity_type`, `entity_id`, and `actor_id` are correct
 - For updates: `before_state` and `after_state` contain the changed fields
 - For a guarded write (`auditInsertWhere`, or an `UPDATE … WHERE <expected>`): a request that matches no row writes no audit row

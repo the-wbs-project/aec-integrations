@@ -1,7 +1,7 @@
 # ADR 0065: App database on PlanetScale Postgres through Hyperdrive
 
-- Status: **Proposed.** Nothing is built on main. Preparation runs on the branch `chris-walton-wbs/d1-to-planetscale-pg-prep`. It moves to Accepted only at the go or no-go ruling (AECI-2600), after the spikes and the legal check.
-- Date: 2026-12-21
+- Status: **Proposed.** Nothing is built on main. Phase 1 ran on the branch `chris-walton-wbs/d1-to-planetscale-pg-prep`. The phase 2 flip is drafted on `chris-walton-wbs/pg-flip-draft`, which is not merged and not live. Production still runs on D1. The record moves to Accepted only at the go or no-go ruling (AECI-2600), after the spikes and the legal check.
+- Date: 2026-12-21. Amended 2026-12-23 (AECI-2638): §2 records the design as built on the flip draft, and §7 records the results so far.
 - Issue: AECI-2595 (this record). Epic AECI-2594, children AECI-2595 to AECI-2650.
 - Rulings: Chris, 2026-12-21: plan a move off D1; PlanetScale Postgres is the pick; no HA until revenue; "no AWS or Google" means not buying from them directly, a vendor hosted there is fine; all work stays off main until he says so; production go-live is not before 2027-01-10.
 - Supersedes at acceptance: ADR 0016, for the database path only. Supabase Auth (ADR 0015) is unchanged.
@@ -65,6 +65,8 @@ Main moves fast. In 30 days the schema grew from 91 to 114 tables and `sql` line
 
 ## 2. Decision
 
+Items marked **as built** describe the flip draft branch (`chris-walton-wbs/pg-flip-draft`, AECI-2619 to AECI-2637). Items marked **open** wait for a ruling or a spike. Everything else is the plan of 2026-12-21.
+
 ### 2.1 Target
 
 1. **PlanetScale Postgres** in AWS us-east-1, bought through the Cloudflare dashboard and billed on the Cloudflare invoice. The production API Worker is already placed at `aws:us-east-1`.
@@ -82,9 +84,18 @@ Main moves fast. In 30 days the schema grew from 91 to 114 tables and `sql` line
 2. JSON-mode columns become `jsonb`, except a column whose text is hashed or compared byte for byte. That one stays `json`, because `jsonb` reorders keys.
 3. Boolean-mode integers become `boolean`. `real` becomes `double precision`.
 4. Autoincrement keys become integer identity columns.
-5. Each database is created with the `C` collation, so ids, slugs and timestamps order as they do today. Case-insensitive ordering stays in `apps/api/src/lib/collation.ts`, as `lower(col)` under `C`.
+5. Each database is created with a byte-order locale, so ids, slugs and timestamps order as they do today. Case-insensitive ordering stays in `apps/api/src/lib/collation.ts`, as `lower(col)`. **Open:** the locale is libc `LOCALE 'C'` or the built-in `C.UTF-8`, pending PlanetScale's answer (AECI-2596, §5.1). **As built:** the one setting is `AECI_PG_LOCALE` in `apps/api/src/db/pg-locale.ts`. It takes either value. Tooling defaults to `C` as a provisional test-only value. No column carries a `COLLATE` clause, and no test asserts non-ASCII case folding.
 6. Every nullable sort states its NULL order, because SQLite sorts NULL first ascending and Postgres sorts it last.
 7. Postgres starts from one baseline migration generated from the Postgres schema. The 164 SQLite migrations are archived read-only.
+
+**As built (AECI-2619).** `apps/api/src/db/schema.ts` is on `drizzle-orm/pg-core`, 114 tables. The baseline is `apps/api/migrations-pg/0000_baseline.sql`. It also creates the VOLATILE plpgsql function `aeci_abort`, which raises SQLSTATE `AE001`. The SQLite migrations sit in `apps/api/migrations-sqlite-archive/` without their snapshots. Choices the build made:
+
+- `promote_jobs.result` stays `json`, because its envelope is replayed byte for byte. Other JSON-mode columns are `jsonb`.
+- `bigint` columns: `legal_versions.effective_at`, the three ASN columns, `product_versions.sort_key` and `ownership_sync_deliveries.record_version`. Each holds values past 2^31.
+- Ten foreign keys and three composite primary keys get short explicit names under the 63-byte limit.
+- The two boolean partial indexes compare with `true`. The three anchor CHECKs use `num_nonnulls(...) = 1`.
+- `scripts/pg-baseline-check.ts` applies the migrations to an empty embedded Postgres, and the drift check runs it.
+- The three `slug_redirects` rows that only the SQLite migrations 0039 and 0112 wrote now live in `seed/taxonomy.sql`.
 
 ### 2.3 Atomic writes
 
@@ -95,9 +106,26 @@ Main moves fast. In 30 days the schema grew from 91 to 114 tables and `sql` line
 5. **Every domain write keeps its `audit_log` row in the same transaction.** ADR 0022 holds.
 6. **The `promote_jobs` ledger insert stays the first statement of the promote transaction.** A replay trips the primary key, and the recorded result is returned. ADR 0021 holds.
 
+**As built (AECI-2621).**
+
+- `runBatch` has only the Postgres body. It sends `BEGIN ISOLATION LEVEL SERIALIZABLE`, runs the statements in order, and commits. On 40001 or 40P01 it runs the whole batch again, up to 3 retries after the first attempt.
+- The abort helpers call `aeci_abort(token)`, which raises `AE001` with the guard token in the message. The row-count guards check `rowCount` in JS.
+- `isAbortError` reads the SQLSTATE down the error's cause chain. It keeps the D1 rule that any abort matches any token. Five race detectors used to pass message text. They now pass the error, so a guard with another token is a 409 again, not a 500.
+- `apps/api/src/db/errors.ts` reads SQLSTATE in `readLink()`: 23505 with the constraint name, 23503, 23514 and 23502.
+- The transient-error classifier reads Postgres SQLSTATEs, for example 53300 "too many clients". The D1 "overloaded" text is no longer transient.
+
 ### 2.4 The dialect module
 
 `apps/api/src/db/dialect.ts` holds every SQL construct that differs between SQLite and Postgres: JSON functions, dates, `group_concat`, comparisons, `LIKE`, `changes()`, table introspection and random values. Code outside it may not use a SQLite-only token. The lint ratchet from AECI-2601 enforces that, and its allowlist only shrinks.
+
+**As built (AECI-2621).** The module holds Postgres bodies only. The ratchet (`check-sqlite-only-sql.mjs`) now bans every SQLite-only token outright, with no allowlist, and also bans `INDEXED BY`. Ports the lane found:
+
+- Case-insensitive `LIKE` is `ILIKE`. Case folding is `lower()`.
+- Scalar two-argument `min` and `max` go through `scalarMin`, `scalarMax` or `GREATEST`.
+- An `INSERT ... SELECT` into an identity column draws `nextval`, because Postgres refuses NULL there.
+- An endpoint read with OR'd `IN (subquery)` legs becomes `col = ANY (ARRAY(subquery))`, so each leg seeks its index (`docs/STAGE_1_5_SPEC.md` §14.8).
+- D1 planner hints are gone: the unary plus on `mechanism_kind` and `INDEXED BY`.
+- JSON true reads as the text `'true'`, not 1. Erasure clears an audit name with a JSON null and skips a JSON scalar.
 
 ### 2.5 Client
 
@@ -106,16 +134,46 @@ Main moves fast. In 30 days the schema grew from 91 to 114 tables and `sql` line
 3. The write freeze (AECI-2618) is enforced in the client. A frozen tier refuses every write with `WRITE_FROZEN`, mapped to 503. On D1 the check sits in a wrapper around the binding that `getDb` hands Drizzle (`apps/api/src/db/write-freeze-guard.ts`). The switch is the `ops:write-freeze` key in `TAXONOMY_KV` (`docs/runbooks/write-freeze.md`).
 4. Lint bans `pg` and `drizzle-orm/node-postgres` until this record is Accepted.
 
+**As built (AECI-2620, AECI-2621).**
+
+- `getDb` builds the client from `env.HYPERDRIVE.connectionString`. `withDbInvocation` scopes one lazy connection per invocation and closes it after `waitUntil` work settles. The four wrangler env blocks bind `HYPERDRIVE` with fake placeholder ids and turn on `nodejs_compat`.
+- The wrapper in `apps/api/src/db/pg-client.ts` runs statements one at a time. Whether Hyperdrive passes pipelined queries is still open (§5.1).
+- The client sets a 50-second `statement_timeout`, under Hyperdrive's 60-second limit. AECI-2597 must confirm Hyperdrive passes it through.
+- All `int8` and `numeric` values parse to JS numbers, not only `count` and `sum`. `json` and `jsonb` come back as text for Drizzle to parse.
+- The client strips U+0000 from string parameters.
+- The write freeze check runs in the `pg` client, before any write, inside or outside `runBatch`. The check and the queue entry happen in one synchronous step, so a write cannot slip in while the check is pending.
+- On the flip branch, lint allows `pg` and `drizzle-orm/node-postgres` and bans the D1 and SQLite drivers. Ops scripts under `scripts/` may also read `AECI_PG_URL_*` names. Lint refuses those names everywhere else.
+
 ### 2.6 What stays during the move
 
 1. D1 limit workarounds stay in place until phase 4. They are harmless on Postgres.
 2. The D1 query log, the Sessions API wiring and the bookmark header stay until the flip removes them.
+
+**As built (AECI-2620).** The flip draft removes `withSession`, `bookmark-middleware.ts` and the promote bookmark plumbing. The limit workarounds (parameter chunking, `jsonEach`, compound-SELECT splits) are still in code for phase 4 (AECI-2648).
 
 ### 2.7 Where the work lives
 
 1. **Nothing goes to main until Chris says so.** Preparation runs on `chris-walton-wbs/d1-to-planetscale-pg-prep`, which is rebased onto `origin/main` every hour. When main changes the schema, the affected child issues are re-measured and updated.
 2. Spike code never merges.
 3. **Production go-live is not before 2027-01-10**, even if the build is finished sooner. The production write freeze cannot start before that date.
+
+### 2.8 Tooling as built on the flip draft
+
+| Area | As built | Issue |
+|---|---|---|
+| Test harness | A vitest `globalSetup` (`src/test/pg-global-setup.ts`) starts one embedded Postgres, or uses `AECI_TEST_PG_URL`. It builds a template database from `migrations-pg`. Each worker slot clones it once. `makeTestDb()` keeps its async API and signature. It deletes every row in reverse foreign-key order, resets identity sequences, and returns a production client. A spec that changes the schema gets a fresh clone. Race helpers go through `racingFactory` and `$client.exclusive`. A detached watchdog stops the server if vitest dies | AECI-2623, AECI-2624 |
+| Migration specs | The 67 SQLite `migration-NNNN.spec.ts` files are deleted. `src/test/pg-migrations.spec.ts` runs `migrations-pg` through the runner on an empty database | AECI-2629 |
+| Local dev | `dev:agent` and `dev:conductor` start one shared embedded Postgres server on demand and one database per workspace. Archiving a workspace drops its database (`scripts/conductor-archive.sh`) | AECI-2631 |
+| Seeds | All 18 seed files are Postgres SQL and apply twice with no change. `seed-local`, `grant-local-admin` and `grant-local-vendor` run in one transaction | AECI-2630 |
+| CI | `.github/actions/local-postgres` replaces `local-d1`. It starts `postgres:18`, creates the database under `AECI_PG_LOCALE`, and applies the baseline and seeds | AECI-2632 |
+| Migration runner | `pnpm db:migrate:pg` (`apps/api/scripts/pg-migrate.ts`) replaces `d1-apply-migrations.sh` on the four deploy lanes. It connects as the migrator role, takes a session advisory lock, applies pending migrations, then upserts taxonomy, data objects and trades. Dry run by default. `--check` exits 3 when anything is pending | AECI-2633 |
+| Ops scripts | `apps/api/scripts/lib/pg-script.ts` turns a tier and a role into a direct connection from `AECI_PG_URL_<TIER>_<ROLE>`. Roles are app, migrator and readonly. Production is refused without `--allow-production`. The ops scripts in use and the live `scripts/ops/` backfills are ported. The dated one-off folders are marked historical | AECI-2636 |
+| Datatool | `apps/datatool` is deleted. `ops:tier-copy` copies a tier onto staging or demo with `pg_dump` and one `psql` transaction. Production is never a destination. `stack_*` rows are never copied, and log tables arrive empty. `ops:prune-integrations` and `ops:algolia-full-reindex` replace the other routes | AECI-2637 |
+| Catalog agent | `apps/agent` reads through its own read-only Hyperdrive binding | AECI-2637 |
+| Observability | `/api/health` probes Postgres with a 5-second bound and writes no query log on success. The admin system page reads size and row estimates from Postgres. The weekly `d1-insights` cron becomes `query-cost`, a `pg_stat_statements` watch with a provisional budget of 1,000 blocks per call. The public read plan check runs Postgres `EXPLAIN` | AECI-2635 |
+| Retention floor | The 30-day floor in `lib/retention-prune.ts` stays, re-pointed from D1 Time Travel to a typo guard | AECI-2635 |
+| Loader | `pnpm ops:pg-load` reads a `wrangler d1 export` and loads it with preflight, load and verify steps. A synthetic 170 MB export loads in 7.1 s locally | AECI-2641 |
+| Runbooks | Drafted: `docs/runbooks/postgres-cutover.md`, `postgres-restore-repoint.md`, `d1-break-glass.md`, `write-freeze.md`. `api-manual-deploy.sh` accepts a fix from the last D1 tag through `AECI_BREAK_GLASS_TAG` | AECI-2618, AECI-2643 to AECI-2645 |
 
 ## 3. Phasing and the go or no-go gate
 
@@ -244,6 +302,50 @@ Findings for the port:
 - Five constraints need rewriting. Two partial indexes compare a boolean to `1`. Three anchor checks add booleans and become `num_nonnulls(...) = 1`.
 - 87% of the recorded statements ran on Postgres unchanged. The failures are the SQLite-only forms Phase 1 already fenced.
 
+### 7.2 The flip draft on local Postgres (2026-12-23)
+
+The flip draft (`chris-walton-wbs/pg-flip-draft`, tip `ec89d69c8`) runs the full flip lane green on local embedded Postgres: **14,992 tests, 0 failures.** Nothing has run against PlanetScale or Hyperdrive.
+
+The lane found production faults that tests on SQLite could not see. Each is fixed on the branch. Examples: Postgres has no unary plus on text, so every strong twin match failed. `to_jsonb(NULL)` has no type, so every account erasure returned 500. Scalar `max(a, b)` does not exist, so the activity upsert and the legal retention prune failed. Four data-quality checks used `char()`, `trim(x, chars)` or an invalid GROUP BY. Readers with no `ORDER BY` flaked under the `DELETE` reset, because Postgres returns heap order.
+
+Decisions agents made on the branch. Chris has not ruled on these.
+
+1. The connection wrapper runs statements one at a time, with no pipelining.
+2. All `int8` and `numeric` values parse to JS numbers. `json` and `jsonb` come back as text.
+3. The client strips U+0000 from string parameters.
+4. The client sets a 50-second `statement_timeout`.
+5. `isAbortError` keeps the D1 rule that any abort matches any token.
+6. `promote_jobs.result` stays `json`. Five more columns are `bigint` (§2.2).
+7. The page-view archive still writes booleans as 0 or 1. A `jsonb` column now archives as a JSON value, where D1 wrote a string. Readers of archive days from both sides of the cutover must accept both.
+8. Test reset also resets identity sequences. A schema-changing spec gets a fresh clone.
+9. The 67 SQLite migration specs are deleted, not ported.
+10. The query-cost budget is 1,000 blocks per call, provisional.
+11. The 30-day retention floor stays, as a typo guard.
+12. The public read plan check prices out sequential scans, hash joins and merge joins on background rows, then fails on any surviving scan of a watched table.
+13. `ops:prune-integrations` now recomputes the stored taxonomy term counts in its batch. The datatool prune never did.
+14. `ops:tier-copy` never copies `stack_*` rows and leaves log tables empty.
+15. The break-glass deploy is an exception in `api-manual-deploy.sh` keyed on `AECI_BREAK_GLASS_TAG`.
+16. CI runs the `postgres:18` image. Local dev and tests run `embedded-postgres`.
+
+### 7.3 Unresolved
+
+| Item | Waits on |
+|---|---|
+| The database locale, libc `C` or built-in `C.UTF-8` | PlanetScale's answer, AECI-2596 |
+| The Worker spike: batch shape, burst, p95 and distant-region reads on PlanetScale | AECI-2597 |
+| Harness agreement with PlanetScale on ordering and error codes | AECI-2596, AECI-2598 |
+| Production cluster size, and whether staging and demo share a cluster | Chris, AECI-2600 |
+| The §5.1 questions: single-node failure, uptime, maintenance restarts, `max_connections`, pipelining, placement, open transactions at invocation end | PlanetScale support, AECI-2597 |
+| Whether Hyperdrive passes `statement_timeout` | AECI-2597 |
+| Role privileges for app, migrator and readonly. No repo migration creates them | AECI-2646 |
+| Whether `wrangler deploy` needs a Hyperdrive grant on the deploy token | AECI-2644 |
+| `promote-to-prod.yml` does not list the production migrator secret in its required-secrets check, so a missing secret fails at the migrate step | AECI-2633 |
+| Ops scripts and CI jobs that connect through `pg-script.ts` skip the client's write freeze | AECI-2645 |
+| No tool replaces the datatool's hand edit of a vendor lockout | Chris |
+| When a child issue goes Done on a batch branch (`docs/CICD_PLAN.md` §10a) | Chris |
+| The legal check before any real data loads | AECI-2599 |
+| The go or no-go ruling | AECI-2600 |
+
 ## 8. Amendments due at acceptance
 
 | ADR | Amendment |
@@ -254,4 +356,4 @@ Findings for the port:
 | 0023 | No change to the no-sockets ruling. The `GET /api/vendor/updates` cursor stays one atomic unit of seven SELECTs, now through `runBatch`, and "one D1 round trip per poll" becomes one transaction on the request's client |
 | 0060 | "D1 runs one query at a time per database" is no longer the reason for the read model. The Workers Cache layer stays on its own merit |
 
-AGENTS.md is not edited until the flip.
+AECI-2638 wrote each amendment into its ADR on the flip draft, dated 2026-12-23. Each takes effect when the flip merges. AGENTS.md is edited on the flip draft too, so main keeps the D1 text until then.

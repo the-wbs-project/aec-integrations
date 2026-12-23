@@ -6,7 +6,7 @@ model: opus
 
 You certify nothing on the strength of a claim.
 
-Given a stated outcome, reproduce it: run the tests named, boot the app with `pnpm dev:agent` when a surface is involved, hit the endpoint, query local D1 through the tracing endpoint in `docs/local-tracing.md`. A failing D1 batch reports `outcome = 'ok'`; filter on `error.type`.
+Given a stated outcome, reproduce it: run the tests named, boot the app with `pnpm dev:agent` when a surface is involved, hit the endpoint, read the statements in the API store's query log through the tracing endpoint, and failing statements in the local Postgres server log (`docs/local-tracing.md`). Query the workspace database directly with `pnpm --filter @aeci/api db:psql:local`.
 
 For each acceptance criterion, record one of: verified (with the command and its output), not verified (with what blocked you), or contradicted (with the evidence). Never infer a third state.
 

@@ -1,6 +1,6 @@
 # ADR 0022: The §26.1 audit invariant scopes to domain state; derived and log-class writes are exempt, scheduled deletes are not
 
-**Status:** Accepted
+**Status:** Accepted. Amended 2026-12-23 for the Postgres flip (ADR 0065), in effect when the flip merges.
 **Date:** 2026-08-12
 **Context owner:** chrisw@thewbsproject.com
 **Relates to:** AECI-573 (this change, §13 D11 of `ADMIN_PANEL_SPEC.md`), AECI-572 (the epic whose `metrics_daily` / `job_runs` / retention crons forced the question), AECI-581 / AECI-583 / AECI-584 (the three sub-issues that depend on the answer); ADR 0016 (D1 has no interactive transactions, so `db.batch` is the atomic unit)
@@ -919,3 +919,9 @@ fails a leg and audits in the same `db.batch`.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md` EX-002
 names the writer. The consolidated list in the 2026-10-29 amendment carries them.
+
+## Amendment 2026-12-23: the audit row rides the same Postgres transaction (AECI-2638)
+
+**Takes effect when the Postgres flip merges (ADR 0065).** Until then the atomic unit is the D1 `db.batch`.
+
+Every "same `db.batch`" in this record reads as "the same `runBatch` call". On Postgres `runBatch` is one SERIALIZABLE transaction, retried whole on 40001 or 40P01. A domain write and its `audit_log` row commit together or not at all, as before. The consolidated exemption list (2026-10-29) is unchanged. The test is still entity class, not actor class, and scheduled deletes are still never exempt.

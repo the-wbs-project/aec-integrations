@@ -15,7 +15,7 @@ This guide governs every `.ts` and `.html` file under `apps/web/`. It defers to:
 - **`DESIGN.md`** (repo root) for color tokens, typography scales, component visual specs.
 - **`PRODUCT.md`** (repo root) for voice, tone, anti-references.
 - **`docs/design/v0-porting-rules.md`** for v0.dev → Angular porting mechanics.
-- **`AGENTS.md`** (repo root) for stack-wide constraints (Drizzle/D1 data layer, cache invalidation, i18n, light theme only, no pay-for-placement).
+- **`AGENTS.md`** (repo root) for stack-wide constraints (Drizzle data layer, cache invalidation, i18n, light theme only, no pay-for-placement).
 - **`docs/STAGE_1_SPEC.md`** §2a.2 + §16 Phase 1 for the spec contract these rules implement.
 
 If a rule here contradicts one of those, the more-specific document wins.
@@ -398,7 +398,7 @@ No hardcoded colors in templates or component styles. Use the semantic tokens de
 
 For the canonical token list see `DESIGN.md`. For the v0 → token translation table see `docs/design/v0-porting-rules.md` §1. Don't restate either here.
 
-Lint: ✅ (AECI-597). Enforced two ways, split by file type the same way the light-only rule is: `no-restricted-syntax` covers `.ts` including inline templates, and `apps/web/scripts/check-source-constraints.mjs` covers external `.html` and `.css`. Both read their patterns from `eslint.color-patterns.mjs`, which is the single definition — and which explains why `#RGBA` is excluded and why the pure-black carve-out is mandatory rather than convenient. **apps/web only**: `apps/api`'s transactional email HTML is correctly hex (email clients don't support custom properties) and `apps/datatool` is an internal ops Worker with no design system.
+Lint: ✅ (AECI-597). Enforced two ways, split by file type the same way the light-only rule is: `no-restricted-syntax` covers `.ts` including inline templates, and `apps/web/scripts/check-source-constraints.mjs` covers external `.html` and `.css`. Both read their patterns from `eslint.color-patterns.mjs`, which is the single definition — and which explains why `#RGBA` is excluded and why the pure-black carve-out is mandatory rather than convenient. **apps/web only**: `apps/api`'s transactional email HTML is correctly hex (email clients don't support custom properties) and the retired `apps/datatool` was an internal ops Worker with no design system (deleted by AECI-2637).
 
 ---
 
@@ -423,8 +423,9 @@ differently on the two runtimes. `compareText` pins `'en'`.
 Still fine on `BINARY`/code-unit comparison, because they are not display text: slugs (lowercase by
 construction), ids, enum tokens, and ISO-8601 timestamps.
 
-The SQL twin of this rule is `COLLATE NOCASE` in `apps/api/src/lib/collation.ts`; the two produce the
-same order, which `apps/api/src/lib/collation.spec.ts` asserts against real SQLite. Both call two names
+The SQL twin of this rule is the `lower()` fold in `apps/api/src/lib/collation.ts`. It was
+`COLLATE NOCASE` on D1. The two produce the same order for ASCII names, which
+`apps/api/src/lib/collation.spec.ts` asserts against a real Postgres. Both call two names
 that differ only in case a tie (`compareText` returns 0), so the caller breaks it on `id`:
 `compareText(a.name, b.name) || compareId(a, b)` (AECI-1840). A sort with no id term
 keeps a case-only pair in input order.
@@ -434,7 +435,7 @@ Lint: 🟡 review-only.
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
 
 - Every regression of this rule is silent. The sort still returns 200 and still looks sorted.
-- The full three-layer rule (D1, in memory, Algolia), the AECI-99 tiebreaker and the `eSUB` / `iSqFt` / `openBIM` example live in `docs/API_CONTRACTS.md` §3.2 "Collation".
+- The full three-layer rule (database, in memory, Algolia), the AECI-99 tiebreaker and the `eSUB` / `iSqFt` / `openBIM` example live in `docs/API_CONTRACTS.md` §3.2 "Collation".
 
 ---
 
@@ -493,7 +494,7 @@ Lint: 🟡 review-only. The e2e is the enforcement.
 - Visual tokens, colors, typography, spacing scales — see `DESIGN.md`.
 - Voice, tone, anti-references, strategic positioning — see `PRODUCT.md`.
 - v0 → Angular porting mechanics — see `docs/design/v0-porting-rules.md`.
-- Drizzle/D1, Worker, cache invalidation rules — see `AGENTS.md` constraints and `docs/DATABASE_SCHEMA.md`.
+- Drizzle, Postgres, Worker, cache invalidation rules — see `AGENTS.md` constraints and `docs/DATABASE_SCHEMA.md`.
 - Testing patterns — see `docs/TESTING_STRATEGY.md` and `docs/UNIT_TESTING_GUIDE.md`.
 
 ---
@@ -503,7 +504,7 @@ Lint: 🟡 review-only. The e2e is the enforcement.
 Rules enforced by `pnpm lint`. Five layers, and knowing which is which matters when you add a rule:
 
 1. **`angularBase`** (`eslint.config.base.mjs`, consumed by `apps/web/eslint.config.mjs`) — the Angular and brand-voice rules. `apps/web` only.
-2. **`tsBase`** (same file, consumed by all four packages) — the cross-cutting constraint guards from AECI-549. These reach `apps/api`, `apps/datatool`, and `packages/shared` as well.
+2. **`tsBase`** (same file, consumed by all four packages) — the cross-cutting constraint guards from AECI-549. These reach `apps/api`, `apps/agent`, and `packages/shared` as well.
 3. **Package-local file-scoped blocks** (e.g. `packages/shared/eslint.config.mjs`) — a rule that applies to one file, not a tier. See "Package-local guards" below.
 4. **`apps/web/scripts/check-source-constraints.mjs`** — a line scanner for what ESLint structurally cannot read: Tailwind class strings inside external `.html` templates (the template processor parses them into a template AST, not lintable string literals) selectors in `.css` (nothing lints CSS here — there is no stylelint), and em dashes in external `.html` template copy (AECI-1915). Wired into `apps/web`'s `lint` script.
 5. **Root gates in `scripts/`**, run by the root `pnpm lint` before the package lints: `check-agents-md-size.mjs` (`AGENTS.md` at most 30,000 bytes), `check-conflict-markers.mjs` (no tracked file holds git conflict markers, AECI-1720), `check-ai-attribution.mjs` (no tracked file holds the AI attribution footer) and `pnpm docs:notifications:check` (`docs/NOTIFICATIONS.md` matches the registry). See "Root gates" below.
@@ -544,11 +545,11 @@ A constraint that spans layers 1 and 4 keeps its patterns in a **shared leaf mod
 
 Scope note: the em-dash guard is shipped-source only (`**/*.spec.ts`, `**/*.harness.ts`, and `e2e/**` are exempt) because `describe()` / `it()` titles and assertion messages are developer-facing, not rendered copy. The AECI-597 color guard shares that exemption for the same reason, and it is load-bearing: `login.component.spec.ts` pins the four Google brand fills as a fixture. External `.html` templates are outside ESLint's reach, so `apps/web/scripts/check-source-constraints.mjs` carries the same ban as its `no-em-dash` rule (AECI-1915). It reads template copy, attributes and interpolations, and skips `<!-- -->` comments, the same way the ESLint rule skips `.ts` comments.
 
-Scope note on colors: they sit in `angularBase` rather than in a `tsBase` tier, which is the entire **apps/web-only** scoping mechanism. That is a decision, not an oversight. `apps/api/src/lib/{email,analytics-digest}.ts` hold 13 hex literals that are *correct* — email clients do not support CSS custom properties — and `apps/datatool/src/ui.ts` holds 28 more in an internal ops Worker with no design system to migrate to. Promoting these to `CONSTRAINT_SYNTAX_SOURCE_ONLY` would need 41 exemptions on day one. `eslint-config.spec.ts` asserts the rules are ABSENT on `apiSource`, so that promotion fails a test rather than landing quietly.
+Scope note on colors: they sit in `angularBase` rather than in a `tsBase` tier, which is the entire **apps/web-only** scoping mechanism. That is a decision, not an oversight. `apps/api/src/lib/{email,analytics-digest}.ts` hold 13 hex literals that are *correct* — email clients do not support CSS custom properties — and the retired `apps/datatool/src/ui.ts` held 28 more until AECI-2637 deleted it. Promoting these to `CONSTRAINT_SYNTAX_SOURCE_ONLY` would still need 13 exemptions. `eslint-config.spec.ts` asserts the rules are ABSENT on `apiSource`, so that promotion fails a test rather than landing quietly.
 
 ### Cross-cutting constraint guards (`**/*.ts`, all packages — AECI-549)
 
-These live in `tsBase`, so they apply to `apps/api`, `apps/datatool`, and `packages/shared` too. The **dependency** bans apply everywhere including tests; the **value** bans exempt tests, because a fixture legitimately constructs a forbidden value in order to prove the code rejects it (`seo-headers.spec.ts` builds `Vary: Cookie` upstream responses for exactly that reason).
+These live in `tsBase`, so they apply to `apps/api`, `apps/agent`, and `packages/shared` too. The **dependency** bans apply everywhere including tests; the **value** bans exempt tests, because a fixture legitimately constructs a forbidden value in order to prove the code rejects it (`seo-headers.spec.ts` builds `Vary: Cookie` upstream responses for exactly that reason).
 
 | Rule | Bans | Tests exempt? | Constraint |
 |---|---|---|---|
@@ -560,7 +561,7 @@ These live in `tsBase`, so they apply to `apps/api`, `apps/datatool`, and `packa
 | `no-restricted-syntax` | `Vary` set to anything but `Accept-Language`, via `headers.set` / `append` or an object literal | yes | Edge-cache discipline |
 | `no-restricted-syntax` | a `verified` key in `db.update(vendors).set({…})` or `db.insert(vendors).values({…})` | yes | Entitlement mirror sole-writer (`docs/STAGE_2_PAID_TIERS_SPEC.md` §2.1) |
 
-**Scope note on the mirror sole-writer rule (AECI-609).** It is the only guard with a *per-file* exemption, so it lives in its own `CONSTRAINT_SYNTAX_MIRROR` tier and its own `tsBase` block rather than joining the source-only list — folding a file exemption into that list would silently strip `dark:` and `Vary` from the exempted files too. **`MIRROR_WRITE_EXEMPT` holds one entry**: `lib/license.ts` (AECI-1352), whose `reconcileVerifiedMirror` statement ends every subscription batch. *As built (AECI-1358, 2026-10-17): `lib/vendor-entitlement.ts`, the entitlement-era writer, sat beside it during the subscription transition. E1.9 deleted that module, which took the list back to exactly one.* It first shipped with two as well: `lib/vendor-grant.ts` was a **temporary** baseline carve-out because it still emitted the `verified` flip when the rule landed. AECI-612 deleted that statement — `grantSeatStatements` no longer names `vendors` at all, and `approveClaim` composed the entitlement activator into the same `db.batch` instead (until AECI-1367) — so the carve-out was removed in the same commit and the rule now covers that file like any other. **Landing a rule scoped to the clean subset and widening it as the rest is cleaned up is the documented lifecycle below, and this is a worked example of the widening step.** The selector is anchored to the Drizzle *chain* (`.update(vendors).set(…)`), not to the property name, so `columns: { verified: true }` read projections, `db.update(vendors).set(writeColumns)`, and Angular's `signal.set({…})` all stay clean; the `insert`/`values` twin closes the "create a vendor already verified with no entitlement row" hole the `.set` selector alone would miss. Accepted limitation: `db.update(schema.vendors)` would evade it — the `license_mirror_drift` data-quality check (`entitlement_mirror_drift` until its retirement on 2026-10-17, AECI-1375) is the run-time backstop that covers what lint cannot see (raw D1 SQL, `apps/datatool`).
+**Scope note on the mirror sole-writer rule (AECI-609).** It is the only guard with a *per-file* exemption, so it lives in its own `CONSTRAINT_SYNTAX_MIRROR` tier and its own `tsBase` block rather than joining the source-only list — folding a file exemption into that list would silently strip `dark:` and `Vary` from the exempted files too. **`MIRROR_WRITE_EXEMPT` holds one entry**: `lib/license.ts` (AECI-1352), whose `reconcileVerifiedMirror` statement ends every subscription batch. *As built (AECI-1358, 2026-10-17): `lib/vendor-entitlement.ts`, the entitlement-era writer, sat beside it during the subscription transition. E1.9 deleted that module, which took the list back to exactly one.* It first shipped with two as well: `lib/vendor-grant.ts` was a **temporary** baseline carve-out because it still emitted the `verified` flip when the rule landed. AECI-612 deleted that statement — `grantSeatStatements` no longer names `vendors` at all, and `approveClaim` composed the entitlement activator into the same `db.batch` instead (until AECI-1367) — so the carve-out was removed in the same commit and the rule now covers that file like any other. **Landing a rule scoped to the clean subset and widening it as the rest is cleaned up is the documented lifecycle below, and this is a worked example of the widening step.** The selector is anchored to the Drizzle *chain* (`.update(vendors).set(…)`), not to the property name, so `columns: { verified: true }` read projections, `db.update(vendors).set(writeColumns)`, and Angular's `signal.set({…})` all stay clean; the `insert`/`values` twin closes the "create a vendor already verified with no entitlement row" hole the `.set` selector alone would miss. Accepted limitation: `db.update(schema.vendors)` would evade it — the `license_mirror_drift` data-quality check (`entitlement_mirror_drift` until its retirement on 2026-10-17, AECI-1375) is the run-time backstop that covers what lint cannot see (raw SQL against a tier, and ops scripts; `apps/datatool` until AECI-2637).
 
 ### Package-local guards
 
@@ -624,7 +625,7 @@ Run by `apps/api`'s own `lint` script before ESLint.
 | Gate | Scans | Fails on | Constraint |
 |---|---|---|---|
 | `check-sqlite-only-sql.mjs` | the text of every string, template and regular-expression literal in `apps/api/src/**/*.ts`, parsed with the TypeScript compiler. Skips `*.spec.ts`, `src/test/**` and the files in `NOT_APP_SQL` (empty since AECI-2635 deleted `src/lib/d1-insights.ts`) | (1) any SQLite-only token (`json_each`, `json_extract`, `json(`, `group_concat`, `strftime`, `changes()`, `rowid`, `sqlite_master`, `collate nocase`, the JSON editors, and the rest in `SQLITE_ONLY_TOKENS`). Since AECI-2621 there is no allowlist: every use fails. (2) A `db.batch(` call outside `src/db/batch.ts`. (3) The text `malformed JSON`. (4) SQLite constraint error text (`constraint failed`) | The app database is Postgres (ADR 0065). SQLite SQL would fail at run time, so lint stops it first. Batches go through `db/batch.ts`, and constraint failures are classified by SQLSTATE in `db/errors.ts` |
-| `check-sqlite-only-sql.mjs`, synchronous test handle rule | every `*.spec.ts` and `src/test/**` file in `apps/api/src`, parsed with the TypeScript compiler. Skips the `migration-NNNN.spec.ts` files and the harness `src/test/d1.ts` | a use of the better-sqlite3 handle: any `t.raw`, or `.raw.prepare`, `.raw.exec`, `.raw.pragma` or `.raw.transaction` on any receiver. `SYNC_HANDLE_ALLOWLIST` in the script is empty since AECI-2652 and stays empty | The move to Postgres (ADR 0065, AECI-2617): no Postgres test engine has a synchronous handle, so specs seed and read through the async harness API (`docs/UNIT_TESTING_GUIDE.md`) |
+| `check-sqlite-only-sql.mjs`, synchronous test handle rule | every `*.spec.ts` and `src/test/**` file in `apps/api/src`, parsed with the TypeScript compiler. Skips the harness `src/test/d1.ts` | a use of the old better-sqlite3 handle: any `t.raw`, or `.raw.prepare`, `.raw.exec`, `.raw.pragma` or `.raw.transaction` on any receiver. `SYNC_HANDLE_ALLOWLIST` in the script is empty since AECI-2652 and stays empty | The move to Postgres (ADR 0065, AECI-2617): no Postgres test engine has a synchronous handle, so specs seed and read through the async harness API (`docs/UNIT_TESTING_GUIDE.md`) |
 
 ### Spec-enforced guards from the redesign
 

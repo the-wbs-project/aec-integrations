@@ -2,143 +2,213 @@
 
 How to write, test, and ship a schema change in this repo.
 
-> **✅ The application database is now Cloudflare D1 + Drizzle (ADR 0016 / AECI-248).**
-> The Prisma→Drizzle query rewrite (AECI-253) is complete — the Worker reads and
-> writes **D1** through `getDb(env)` (`apps/api/src/db/client.ts`), the schema is
-> authored in **Drizzle** (`apps/api/src/db/schema.ts`), and migrations are applied
-> with `wrangler d1 migrations apply`. **[§0](#0-d1--drizzle-the-target-workflow) is
-> the only workflow for the app database — start there.**
->
-> **Everything below §0 (§§1–10) is the legacy Supabase-CLI workflow, retained as
-> Supabase-Auth-project history.** It no longer governs the app tables (vendors,
-> products, reviews, …), nor — since the AECI-257 landing cut-over — the lead-capture
-> tables (`feedback`, `mailing_list`); all of those are now D1 tables written via the
-> API Worker. **Prisma is fully gone (AECI-278):** no `@prisma/client`, no `prisma`
-> CLI, no `apps/api/prisma/schema.prisma`, no `prisma generate` in CI, no Postgres
-> `schema.prisma` drift gate. **`supabase/migrations/` is now a single auth-only
-> baseline** (`20260626000000_auth_only_baseline.sql` — a minimal `public.profiles`
-> plus the `handle_new_user` / `handle_auth_user_delete` triggers on `auth.users`);
-> the original 15 migrations (the full pre-D1 app schema, GRANT/RLS surface, landing
-> baseline, auth integration) are **archived for history under
-> `supabase/archive/migrations/`**. Reconciling the live shared Auth project's
-> migration history with this baseline (`supabase migration repair`) is a manual
-> decommission step the operator runs.
+> Draft for the Postgres flip (AECI-2594), pending the go ruling AECI-2600. Production runs on D1
+> until the cutover (`docs/runbooks/postgres-cutover.md`). This document describes the flip
+> branch.
 
-The legacy migration system below is **Supabase CLI**, now scoped to the Supabase Auth project. Migration files live in `supabase/migrations/` as numbered SQL files; the live one is the auth-only baseline. The app database's drift gate is the D1/Drizzle check (`drift-check.yml`, AECI-264) described in [§0](#0-d1--drizzle-the-target-workflow); there is no longer a Postgres `schema.prisma` drift gate.
+> **The application database is PlanetScale Postgres through Hyperdrive, with Drizzle
+> (ADR 0065).** The Worker reads and writes it through `getDb(env)`
+> (`apps/api/src/db/client.ts`). The schema is authored in Drizzle pg-core
+> (`apps/api/src/db/schema.ts`). drizzle-kit generates migrations into
+> `apps/api/migrations-pg/`, and `apps/api/scripts/pg-migrate.ts` applies them.
+> **[§0](#0-postgres--drizzle-the-workflow) is the only workflow for the app database.
+> Start there.**
+>
+> **Everything below §0 (§§1 to 10) is the legacy Supabase-CLI workflow, kept as
+> Supabase-Auth-project history.** It does not govern the app tables or the lead-capture
+> tables (`feedback`, `mailing_list`). **Prisma is fully gone (AECI-278).**
+> **`supabase/migrations/` is a single auth-only baseline**
+> (`20260626000000_auth_only_baseline.sql`: a minimal `public.profiles` plus the
+> `handle_new_user` / `handle_auth_user_delete` triggers on `auth.users`). The original 15
+> migrations are archived under `supabase/archive/migrations/`. Reconciling the live shared
+> Auth project's migration history with this baseline (`supabase migration repair`) is a
+> manual decommission step the operator runs.
+
+The legacy migration system below is **Supabase CLI**, scoped to the Supabase Auth project. The
+app database's drift gate is the Drizzle check (`drift-check.yml`, AECI-264) in
+[§0](#0-postgres--drizzle-the-workflow).
 
 This document is the source of truth for the workflow. The constraints in [`AGENTS.md`](../AGENTS.md) ("Constraints that aren't negotiable") incorporate the rules below by reference.
 
 ---
 
-## 0. D1 + Drizzle: the target workflow
+## 0. Postgres + Drizzle: the workflow
 
-The schema source of truth is `apps/api/src/db/schema.ts` (Drizzle SQLite). The
-flow is **generate → apply → seed**, all from `apps/api/`:
+The schema source of truth is `apps/api/src/db/schema.ts` (Drizzle pg-core). The flow is
+**generate, apply, seed**. Each step runs from the repo root.
+
+Generate the migration SQL into `apps/api/migrations-pg/` after editing `schema.ts`:
 
 ```bash
-# 1. Edit apps/api/src/db/schema.ts, then generate migration SQL into apps/api/migrations/
-pnpm --filter @aeci/api db:generate          # drizzle-kit generate
+pnpm --filter @aeci/api db:generate
+```
 
-# 2. Apply to this workspace's local Postgres database (docs/local-dev.md §1a)
+Apply it to this workspace's local Postgres database (`docs/local-dev.md` §1a):
+
+```bash
 pnpm --filter @aeci/api db:migrate:local
+```
 
-# 3. Seed local data (idempotent): taxonomy reference data + a sample catalog
+Seed local data. The seed set is idempotent:
+
+```bash
 pnpm --filter @aeci/api db:seed:local
+```
 
-# Convenience: migrate + seed in one step
+`db:setup:local` creates the workspace database if it is missing, then migrates and seeds in one
+step:
+
+```bash
 pnpm --filter @aeci/api db:setup:local
 ```
 
-Rules:
+### 0.1 The Postgres rules
 
-- **Drizzle generates, `wrangler d1 migrations apply` applies.** Never
-  `drizzle-kit migrate`/`push` — that mirrors the old "CLI owns apply" split.
-  Generated SQL is committed under `apps/api/migrations/` (flat layout = wrangler's
-  default `migrations_dir`, so no `migrations_pattern` is needed).
-- **Reference data** (taxonomy, ADR 0008) lives in `apps/api/seed/taxonomy.sql`
-  as idempotent `INSERT … ON CONFLICT(slug) DO UPDATE` with deterministic
-  UUIDv5 ids. The Stage 1.5 `data_object` vocabulary follows the same pattern in
-  `apps/api/seed/data-objects.sql` (AECI-293; source of truth
-  `docs/DATA_OBJECT_VOCABULARY.md`), as does the `trade` vocabulary in
-  `apps/api/seed/trades.sql` (AECI-540; source of truth
-  `docs/TRADES_VOCABULARY.md`, whose §8 states the UUIDv5 namespace verbatim).
-  The local catalog fixture is
-  `apps/api/seed/catalog.sql` (local-dev only; staging/prod re-promote from
-  the review app via `POST /api/promote`).
-- **Per-env apply** (**all four tiers**) is wired into CI: the deploy lanes
-  (`deploy.yml`, `refresh-staging.yml`, `promote-to-demo.yml`, `promote-to-prod.yml`) run
-  `scripts/d1-apply-migrations.sh <db> <env>`, which
-  applies `wrangler d1 migrations apply aeci-app-<env> --env <env> --remote` and
-  reconciles the three reference-data seeds. The helper **retries each remote D1
-  command** on a transient Cloudflare D1 API internal error (`[code: 7500]`) —
-  a single such blip otherwise aborts the whole deploy (seen on promote-to-demo
-  run 28671935011); retrying is safe because every command is idempotent
-  (`migrations apply` is a tracked no-op once applied; all three seeds are UPSERTs on
-  deterministic UUIDv5 ids).
-  > **Draft (AECI-2633, AECI-2594 Postgres move, pending the go ruling AECI-2600):** the four deploy lanes now run
-  > `pnpm exec tsx scripts/pg-migrate.ts --env <tier> --apply` from `apps/api` instead
-  > (`apps/api/scripts/pg-migrate.ts`). It connects directly as the migrator role, from the
-  > tier's GitHub environment secret `AECI_PG_URL_<TIER>_MIGRATOR`, never through
-  > Hyperdrive. It applies the pending migrations from `apps/api/migrations-pg` with the
-  > `drizzle-orm/node-postgres` migrator in one transaction, under a session advisory lock,
-  > then upserts the same three seeds in the same order. It retries transient connection
-  > errors only; a SQL error fails at once. Dry run without `--apply`; `--check` exits 3
-  > when anything is pending; production needs `--allow-production`.
-  > `scripts/d1-apply-migrations.sh` stays in the tree for the D1 break-glass deploy
-  > (AECI-2643) but no workflow calls it.
-- **How a Postgres migration is tested.**
-  > **Draft (AECI-2629, AECI-2594 Postgres move, pending the go ruling AECI-2600).**
-  > CI applies the baseline plus every later migration to an empty database on each run, twice:
-  >
-  > 1. **The unit lane's harness.** `apps/api/src/test/pg-global-setup.ts` starts a fresh
-  >    embedded Postgres for each `vitest run` and builds the template database from
-  >    `apps/api/migrations-pg/`, every file in order. Every API spec runs on a clone of it.
-  >    A migration that does not apply fails the whole lane. CI sets no `AECI_TEST_PG_URL`,
-  >    so nothing is reused between runs.
-  > 2. **The real runner.** `apps/api/src/test/pg-migrations.spec.ts` applies the same folder
-  >    to another empty database through `scripts/pg-migrate.ts`, the runner every tier uses.
-  >    It fails when `meta/_journal.json` and the `.sql` files disagree, when a migration does
-  >    not apply through the runner, when the ledger misses one, or when the schema differs
-  >    from the harness template.
-  >
-  > The e2e job runs the same runner again, with the three reference seeds, through
-  > `.github/actions/local-postgres` before `dev:bound` boots.
-  >
-  > Test what a migration adds with an ordinary spec on the harness, which is always at the
-  > latest migration: assert the constraint, index, default or row it creates. A migration that
-  > moves or rewrites existing rows needs its own spec. Create an empty database, apply the
-  > migrations before it with `pgMigrationStatements` (`apps/api/src/test/pg-server.ts`), seed
-  > rows, apply the new migration, and assert that every row survives as intended.
-  >
-  > The 164 SQLite files in `apps/api/migrations-sqlite-archive/` are history. Nothing in the
-  > API applies or tests them. AECI-2629 deleted the 67 `migration-NNNN.spec.ts` files that
-  > replayed them, so the worked examples in §3 that cite those specs describe deleted files.
-  > `apps/api/src/lib/pg-load.spec.ts` still builds a D1-shaped SQLite source from the archive
-  > to test the one-time D1 to Postgres load.
-- **No RLS / GRANTs / triggers.** D1/SQLite has none; authorization is app-layer
-  (ADR 0016 §4, `docs/AUTH_AND_RLS.md`), and `updated_at` is refreshed app-side
-  (Drizzle `$onUpdate`), not by a DB trigger.
-- **Drift is CI-gated.** `.github/workflows/drift-check.yml` (AECI-264) fires on any PR
-  touching `apps/api/src/db/schema.ts`, `apps/api/drizzle.config.ts`, or
-  `apps/api/migrations/**`. It runs `pnpm --filter @aeci/api db:generate` and fails if that
-  leaves the tree dirty under `apps/api/migrations/` — i.e. you edited `schema.ts` but forgot
-  to generate + commit the migration. Fix by running `db:generate` and committing the new
-  `apps/api/migrations/*` (including `meta/`).
-- **There is no remote preview D1 any more (AECI-1268, 2026-10-10).** The per-PR preview tier
-  and its shared remote `aeci-app-preview` database are retired, and so is `deploy.yml`'s
-  `migrate-preview` job. A PR's migration is checked by the unit tests and by the local apply
-  (`db:migrate:local`, below). Staging is the first remote tier to receive it, on merge to
-  `main`. Nothing applies a branch's migration to a remote database ahead of `main`. The name
-  `aeci-app-preview` survives only as a name in the top-level `apps/api/wrangler.jsonc` block.
-  Since AECI-2631 (draft) the `db:*:local` scripts target the workspace's local Postgres
-  database, not that binding. A `--remote` call against that block fails once the operator deletes the remote database,
-  which is intended. Delete steps: `docs/environments.md` "Operator steps after merge (AECI-1268)".
+- **drizzle-kit generates, `pg-migrate.ts` applies.** `apps/api/drizzle.config.ts` sets
+  `dialect: 'postgresql'` and `out: './migrations-pg'`. Never run `drizzle-kit migrate` or
+  `push`. Commit the generated `.sql` file and its `meta/` snapshot and journal entry.
+- **One baseline, then one file per change.** `0000_baseline.sql` holds the whole schema as of
+  the flip, plus the hand-appended VOLATILE `aeci_abort` function that raises SQLSTATE `AE001`
+  (`apps/api/src/db/batch.ts`). Every later schema change is one more generated file. Do not
+  edit the baseline after it has run on a tier.
+- **The runner.** `apps/api/scripts/pg-migrate.ts` (`db:migrate:pg`) connects directly as the
+  `migrator` role from `AECI_PG_URL_<TIER>_MIGRATOR`, never through Hyperdrive. It takes a session
+  advisory lock, so two runs on one database apply one after the other. It applies every pending
+  migration with the `drizzle-orm/node-postgres` migrator in one transaction. Then it upserts the
+  three reference seeds (`taxonomy.sql`, `data-objects.sql`, `trades.sql`), each in its own
+  transaction. It re-reads the ledger and fails if anything is still pending. It retries a
+  transient connection error up to 5 times. A SQL error fails at once. Dry run by default.
+  `--check` exits 3 when anything is pending. Production needs `--allow-production`.
+- **DDL is transactional.** A migration that fails part way leaves nothing behind, because the
+  whole pending set runs in one transaction. There is no table recreate and no
+  `ON DELETE CASCADE` hazard from a generated migration. A CHECK change is an
+  `ALTER TABLE … DROP CONSTRAINT` and `ADD CONSTRAINT`. Still read every generated file before you
+  commit it.
+- **The ledger orders by time, not by name.** The migrator applies every journal entry whose
+  `when` is later than the newest `created_at` in `drizzle.__drizzle_migrations`. A migration
+  merged with an older `when` than one already applied on a tier is skipped silently. When two
+  branches each add a migration, regenerate the later one on top of the merged `meta/` so its
+  `when` is the newest. Renaming a file does not re-run it.
+- **Names fit in 63 bytes.** Postgres cuts a longer identifier silently. Ten foreign keys and three
+  composite primary keys in the baseline carry short explicit names for that reason. Give any new
+  constraint or index a short explicit name when the generated one would pass 63 bytes.
+- **No column-level `COLLATE`.** Case-insensitive ordering is `lower(col)` in
+  `apps/api/src/lib/collation.ts`. The database locale is one setting, `AECI_PG_LOCALE`
+  (`apps/api/src/db/pg-locale.ts`), with `C` and `C.UTF-8` both supported. **Which locale the
+  deployed databases use is open, pending PlanetScale's answer on AECI-2596.** No migration may
+  depend on either.
+- **Type rules (ADR 0065 §2.2).** Timestamps stay ISO-8601 `text`. Booleans are `boolean`.
+  JSON-mode columns are `jsonb`, except one whose text is replayed byte for byte, which stays
+  `json` (`promote_jobs.result`). Autoincrement keys are identity columns. `real` is
+  `double precision`. An integer that can pass 2^31 is `bigint`. Compare a boolean with `true`,
+  never `1`, in a partial index or CHECK.
+- **Reference data** (taxonomy, ADR 0008) lives in `apps/api/seed/taxonomy.sql` as idempotent
+  upserts with deterministic UUIDv5 ids. The `data_object` vocabulary follows the same pattern in
+  `apps/api/seed/data-objects.sql` (AECI-293; source of truth `docs/DATA_OBJECT_VOCABULARY.md`),
+  as does the `trade` vocabulary in `apps/api/seed/trades.sql` (AECI-540; source of truth
+  `docs/TRADES_VOCABULARY.md`, whose §8 states the UUIDv5 namespace verbatim). Each upsert writes
+  only when a value differs. The local catalog fixture is `apps/api/seed/catalog.sql`. It is
+  local only. Staging and production re-promote from the review app through `POST /api/promote`.
+- **Per-tier apply** is wired into CI on all four lanes (`deploy.yml`, `refresh-staging.yml`,
+  `promote-to-demo.yml`, `promote-to-prod.yml`). Each runs
+  `pnpm exec tsx scripts/pg-migrate.ts --env <tier> --apply` from `apps/api`, with the tier's
+  GitHub environment secret `AECI_PG_URL_<TIER>_MIGRATOR`. `scripts/d1-apply-migrations.sh` stays
+  in the tree only for the D1 break-glass deploy (AECI-2643, `docs/runbooks/d1-break-glass.md`).
+  No workflow calls it.
+- **How a Postgres migration is tested.** CI applies the baseline plus every later migration to an
+  empty database on each run, twice:
+
+  1. **The unit lane's harness.** `apps/api/src/test/pg-global-setup.ts` starts a fresh
+     embedded Postgres for each `vitest run` and builds the template database from
+     `apps/api/migrations-pg/`, every file in order. Every API spec runs on a clone of it.
+     A migration that does not apply fails the whole lane. CI sets no `AECI_TEST_PG_URL`,
+     so nothing is reused between runs.
+  2. **The real runner.** `apps/api/src/test/pg-migrations.spec.ts` applies the same folder
+     to another empty database through `scripts/pg-migrate.ts`, the runner every tier uses.
+     It fails when `meta/_journal.json` and the `.sql` files disagree, when a migration does
+     not apply through the runner, when the ledger misses one, or when the schema differs
+     from the harness template. Then `--check` must report nothing pending.
+
+  The e2e job runs the same runner again, with the three reference seeds, through
+  `.github/actions/local-postgres` before `dev:bound` boots.
+
+  Test what a migration adds with an ordinary spec on the harness, which is always at the
+  latest migration: assert the constraint, index, default or row it creates. A migration that
+  moves or rewrites existing rows needs its own spec. Create an empty database, apply the
+  migrations before it with `pgMigrationStatements` (`apps/api/src/test/pg-server.ts`), seed
+  rows, apply the new migration, and assert that every row survives as intended.
+- **The baseline check.** `apps/api/scripts/pg-baseline-check.ts` applies every migration to an
+  empty embedded Postgres, under `AECI_PG_LOCALE`, and prints what it built. Run it with
+  `pnpm --filter @aeci/api exec tsx scripts/pg-baseline-check.ts`. `drift-check.yml` runs it too.
+- **Drift is CI-gated.** `.github/workflows/drift-check.yml` (AECI-264) fires on any PR touching
+  `apps/api/src/db/schema.ts`, `apps/api/drizzle.config.ts` or `apps/api/migrations-pg/**`. It
+  runs `db:generate` and fails if that leaves the tree dirty under `apps/api/migrations-pg/`. That
+  means you edited `schema.ts` but did not generate and commit the migration. Fix it by running
+  `db:generate` and committing the new files, `meta/` included. Then it applies every migration to
+  an empty Postgres.
+- **No RLS, no GRANTs to app roles in a migration, no triggers.** Authorization is app-layer
+  (`docs/AUTH_AND_RLS.md`). `updated_at` is refreshed app-side (Drizzle `$onUpdate`), not by a
+  trigger. The three database roles (`app`, `migrator`, `readonly`) are created per database by
+  the cluster setup (AECI-2642), not by a migration.
+- **The SQLite archive is history.** The 164 files in `apps/api/migrations-sqlite-archive/`
+  built D1. Nothing in the API applies or tests them. AECI-2629 deleted the 67
+  `migration-NNNN.spec.ts` files that replayed them, so the worked examples in §0.9 and §3.3a
+  that cite those specs describe deleted files. `apps/api/src/lib/pg-load.spec.ts` still builds
+  a D1-shaped SQLite source from the archive to test the one-time D1 to Postgres load
+  (`ops:pg-load`, `docs/runbooks/postgres-cutover.md`).
+- **There is no remote preview database (AECI-1268, 2026-10-10).** A PR's migration is checked
+  by the unit tests and by the local apply. Staging is the first remote tier to receive it, on
+  merge to `main`. Nothing applies a branch's migration to a remote database ahead of `main`.
   *History worth keeping.* From AECI-828 (2026-09-09) CI migrated the remote preview D1 on every
   push to `main`. Before that the rule was "apply it by hand on any migration-bearing PR", and it
   failed 14 times in a row: preview sat at `0015` against a repo head of `0029`, so
   `page_views.is_operator` did not exist and every surface downstream of it failed on preview
   while reading as a code bug on the PR. AECI-688 lost time to exactly that. A convention nobody
   executes is not a control, and that is why a job replaced it.
+
+### 0.2 Every path that deploys the API Worker (AECI-2069)
+
+Every path that ships API Worker code applies the tier's pending migrations first. The order is
+load-bearing. Code that reads a new column or table fails every such query until the migration that
+creates it has run. Postgres has no index hints, so a missing index slows a query but does not fail
+it. On D1, `lib/seo-queue.ts` pinned `INDEXED BY page_views_crawl_path_idx` and failed outright
+without it. The flip removed every `INDEXED BY`.
+
+| Path | Trigger | Migrates before the API deploys? |
+|---|---|---|
+| `deploy.yml` `deploy-staging` | push to `main` | Yes. "Apply Postgres migrations (staging)", then "Deploy API", same job. A failed migrate stops the job. |
+| `refresh-staging.yml` | dispatch, `main` only | Yes, since AECI-2069. Before that it deployed with no migrate step. Its `staging-refresh` environment needs its own copy of `AECI_PG_URL_STAGING_MIGRATOR`. |
+| `promote-to-demo.yml` `deploy-demo-workers` | dispatch | Yes. "Apply Postgres migrations (demo)", then "Deploy API (demo)". |
+| `promote-to-prod.yml` `deploy-prod-workers` | dispatch + approval | Yes. "Apply Postgres migrations (production)", then "Deploy API (production)". |
+| `apps/api` `deploy:{staging,demo,production}` | manual | Yes, since AECI-2069, through `scripts/api-manual-deploy.sh`. It refuses a dirty tree or a HEAD not merged into `origin/main`, runs `apps/api/scripts/pg-migrate.ts --apply`, then refuses to deploy unless a separate `--check` run reports none pending. The operator's shell must export the tier's `AECI_PG_URL_<TIER>_MIGRATOR`. One exception (draft, AECI-2643): with `AECI_BREAK_GLASS_TAG` set, it accepts a fix branched from that tag and runs `scripts/d1-apply-migrations.sh` and the D1 ledger check instead (`docs/runbooks/d1-break-glass.md`). Tests: `scripts/api-manual-deploy.test.mjs`. The bare `deploy` and root `deploy:api` were removed. |
+| PR preview | none | Retired (AECI-1268). No path deploys a branch's API Worker or applies a branch's migration to a remote database. |
+| `wrangler rollback` (auto-rollback steps, failure runbooks) | failure | Not needed. It ships older code, and §3.2 keeps older code valid on the newer schema. |
+| `scripts/ops/2026-09-wbs-account-move/{cutover,deploy-rehearsal}.sh` | one-off, finished | No. Historical. Do not reuse them as a deploy path. |
+
+A new deploy path must call `apps/api/scripts/pg-migrate.ts --apply` (AECI-2633) before its
+`wrangler deploy` of `apps/api`. Add it to this table.
+
+**No replica lag.** Postgres has one primary and no read replicas (ADR 0065 §2.1), so a read
+sees a migration as soon as the migrate step commits. The D1 replica-lag residual is gone with the
+Sessions API (AECI-2620).
+
+### 0.3 Operating notes
+
+- The same scripts run from the repo root without the filter as `pnpm db:generate`, `pnpm db:migrate:local`, `pnpm db:seed:local` and `pnpm db:setup:local`. `db:setup:local` creates the workspace database, migrates, then seeds.
+- `apps/api`'s `dev` and `dev:preview` scripts run `pnpm db:setup:local` before booting `wrangler dev`, so a dev boot always starts against a migrated and seeded local database. `db:setup:local` runs `apps/api/scripts/local-pg.ts setup`, which starts the shared local Postgres server if needed and creates the workspace database first (AECI-2631, `docs/local-dev.md` §1a).
+- `db:seed:local` applies every seed file in one Postgres transaction (`apps/api/scripts/seed-local.ts`, AECI-2409, AECI-2630). The files and their order are in `apps/api/scripts/lib/local-seeds.mjs`. A new seed file goes in that list as well as getting its own `db:seed:<name>:local` script. `src/seed-local-ci.spec.ts` fails when it is missing, and also when the set does not apply twice without change.
+- CI's e2e lane uses `.github/actions/local-postgres`. It starts a Postgres container, creates the database under `AECI_PG_LOCALE`, and applies the baseline and the reference seeds with `apps/api/scripts/pg-migrate.ts` before boot (AECI-2632, `docs/CICD_PLAN.md` §3.1).
+- `db:migrate:local` runs `apps/api/scripts/pg-migrate.ts --local --apply` through `local-pg.ts migrate`. It never prompts, so a boot under `pnpm --parallel` cannot hang on a hidden confirmation.
+- `pnpm --filter @aeci/api db:psql:local` opens `psql` on the workspace database. `db:reset:local` drops and rebuilds it.
+- The retired Supabase-CLI, `prisma migrate` and `prisma db pull` workflow no longer applies to the app DB.
+
+### 0.9 History: the D1 rules until the flip
+
+The subsections below governed the SQLite migrations on D1, now archived in
+`apps/api/migrations-sqlite-archive/`. They are kept as the record of why the move happened
+(ADR 0065 §1.1 rows 3 and 4). They do not apply to `apps/api/migrations-pg/`. They apply again
+only to a break-glass fix from the last D1 tag (`docs/runbooks/d1-break-glass.md`). File paths
+under `migrations/` below now live under `migrations-sqlite-archive/`.
 
 #### ⚠️ When drizzle-kit wants to recreate a table, hand-author the ALTERs instead
 
@@ -416,40 +486,11 @@ regenerated body was verified byte-identical to the hand-authored original and e
 destructive statements — the check that matters, given the generator has previously re-emitted
 `DROP TABLE claims` when a snapshot chain was renamed rather than regenerated.
 
-### Every path that deploys the API Worker (AECI-2069)
+#### Read replication (D1 Sessions API, AECI-250; removed by the flip, AECI-2620)
 
-Every path that ships API Worker code applies the tier's pending migrations first. The order is
-load-bearing. `lib/seo-queue.ts` pins `INDEXED BY page_views_crawl_path_idx`, created by
-`0134_crawl_path_index.sql`. SQLite refuses a query whose pinned index does not exist. Code ahead
-of that migration 500s `GET /api/admin/seo/queue` and loses the nightly `seo.*` and `queue.*`
-snapshot metrics, which cannot be rebuilt for a missed day. Any later `INDEXED BY`, new column
-read or new table read carries the same dependency.
-
-| Path | Trigger | Migrates before the API deploys? |
-|---|---|---|
-| `deploy.yml` `deploy-staging` | push to `main` | Yes. "Apply Postgres migrations (staging)" (draft; was "Apply D1 migrations (staging)"), then "Deploy API", same job. A failed migrate stops the job. |
-| `refresh-staging.yml` | dispatch, `main` only | Yes, since AECI-2069. Before that it deployed with no migrate step. Draft: its `staging-refresh` environment needs its own copy of `AECI_PG_URL_STAGING_MIGRATOR`. |
-| `promote-to-demo.yml` `deploy-demo-workers` | dispatch | Yes. "Apply Postgres migrations (demo)" (draft), then "Deploy API (demo)". |
-| `promote-to-prod.yml` `deploy-prod-workers` | dispatch + approval | Yes. "Apply Postgres migrations (production)" (draft), then "Deploy API (production)". |
-| `apps/api` `deploy:{staging,demo,production}` | manual | Yes, since AECI-2069, through `scripts/api-manual-deploy.sh`. It refuses a dirty tree or a HEAD not merged into `origin/main`, runs `apps/api/scripts/pg-migrate.ts --apply` (draft; was `scripts/d1-apply-migrations.sh`), then refuses to deploy unless a separate `--check` run reports none pending. The operator's shell must export the tier's `AECI_PG_URL_<TIER>_MIGRATOR`. One exception (draft, AECI-2643): with `AECI_BREAK_GLASS_TAG` set, it accepts a fix branched from that tag and runs `scripts/d1-apply-migrations.sh` and the D1 ledger check instead (`docs/runbooks/d1-break-glass.md`). Tests: `scripts/api-manual-deploy.test.mjs`. The bare `deploy` and root `deploy:api` were removed. |
-| PR preview | — | Retired (AECI-1268). No path deploys a branch's API Worker or applies a branch's migration to a remote D1. |
-| `wrangler rollback` (auto-rollback steps, failure runbooks) | failure | Not needed. It ships older code, and §3.2 keeps older code valid on the newer schema. |
-| `scripts/ops/2026-09-wbs-account-move/{cutover,deploy-rehearsal}.sh` | one-off, finished | No. Historical. Do not reuse them as a deploy path. |
-
-A new deploy path must call `apps/api/scripts/pg-migrate.ts --apply` (draft, AECI-2633; was
-`scripts/d1-apply-migrations.sh`) before its `wrangler deploy` of `apps/api`. Add it to this
-table.
-
-**Residual: replica lag.** Reads use the `'first-unconstrained'` session (§ "Read replication"
-below), and production has read replicas. A replica can trail the primary's new index for a
-short window after the migrate step. The admin SEO route can 500 in that window and then
-recovers on its own. The nightly snapshot runs hours after any deploy, so it is not exposed.
-No code change covers this. If a pinned-index read ever serves a public route, pin that read to
-`'first-primary'` or ship the index one deploy ahead of the code.
-
-### Read replication (D1 Sessions API — AECI-250)
-
-The Worker reads/writes D1 through the **Sessions API**: `getDb(env, opts?)`
+*History.* The flip removed `withSession`, `bookmark-middleware.ts` and the `x-d1-bookmark`
+header. Postgres has no read replicas. Until the flip, the Worker read and wrote D1 through the
+**Sessions API**: `getDb(env, opts?)`
 (`apps/api/src/db/client.ts`) wraps `env.DB.withSession(anchor)`. Reads use the
 `'first-unconstrained'` anchor (served by the nearest replica — the read-latency
 win); write handlers anchor `'first-primary'` and round-trip the `x-d1-bookmark`
@@ -469,21 +510,13 @@ change and no `wrangler.jsonc` change.
   binding (`getBookmark()` → `null`); read-your-writes is automatic there. The
   perf win is **prod-only** and appears only after the per-database flip above.
 
-### Operating notes (moved from CLAUDE.md, 2026-09-23)
-
-- The same four scripts run from the repo root without the filter as `pnpm db:generate`, `pnpm db:migrate:local`, `pnpm db:seed:local` and `pnpm db:setup:local`. `db:setup:local` runs the migrate and then the seed.
-- `apps/api`'s `dev` and `dev:preview` scripts run `pnpm db:setup:local` before booting `wrangler dev`, so `pnpm dev` and `dev:preview` always start against a migrated and seeded local database. *(Draft, AECI-2631: `db:setup:local` runs `apps/api/scripts/local-pg.ts setup`, which creates the workspace database on the shared local Postgres server first. `docs/local-dev.md` §1a.)*
-- `db:seed:local` applies every seed file in one Postgres transaction (`apps/api/scripts/seed-local.ts`, AECI-2409, AECI-2630). The files and their order are in `apps/api/scripts/lib/local-seeds.mjs`. A new seed file goes in that list as well as getting its own `db:seed:<name>:local` script; `src/seed-local-ci.spec.ts` fails when it is missing, and also when the set does not apply twice without change.
-- `migrations apply --local` also starts a Miniflare per migration, so a fresh local D1 takes about a minute to migrate. CI restores a migrated database from the Actions cache when available, or migrates it before boot on a cache miss (`.github/actions/local-d1`, `docs/CICD_PLAN.md` §3.1). Boot still runs the no-op migration check. *(Draft, AECI-2632: CI now uses `.github/actions/local-postgres`, which applies the Postgres baseline and reference seeds with `apps/api/scripts/pg-migrate.ts` before boot. `local-d1` is deleted.)*
-- `db:migrate:local` runs `apps/api/scripts/pg-migrate.ts --local --apply` through `local-pg.ts migrate`. It never prompts, so a boot under `pnpm --parallel` cannot hang on a hidden confirmation (the reason the wrangler-era script set `CI=1`).
-- The retired Supabase-CLI, `prisma migrate` and `prisma db pull` workflow no longer applies to the app DB.
 
 ---
 
 > **⚠️ Legacy — Supabase-CLI workflow (Supabase Auth project only).**
-> Sections §§1–10 below predate the D1 cut-over. They **do not apply to the app
-> database** (now D1 — see [§0](#0-d1--drizzle-the-target-workflow)), nor to the
-> `feedback` / `mailing_list` lead-capture tables (moved to D1 in AECI-257), and
+> Sections §§1–10 below predate the D1 cut-over of June 2026. They **do not apply to the app
+> database** (see [§0](#0-postgres--drizzle-the-workflow)), nor to the
+> `feedback` / `mailing_list` lead-capture tables (app tables since AECI-257), and
 > Prisma is no longer involved anywhere (AECI-278). They are retained only as a
 > record of the Supabase **Auth** project's migration history; the live
 > `supabase/migrations/` is the single auth-only baseline, with the originals archived
@@ -496,11 +529,11 @@ Write a migration when any of these change in Postgres:
 - A table, column, index, constraint, trigger, or sequence.
 - A function, view, or extension.
 - An RLS policy, PostgREST GRANT, or `is_admin()`/`is_active_user()`-style helper. As of AECI-87 the whole authorization surface lives in numbered migrations (see [§5](#5-rls-and-the-public-schema)); there is no separate apply step.
-- A row in a config-shaped table that staging and production must both have (rare). Taxonomy vocabulary → the code-managed reference file `apps/api/seed/taxonomy.sql` (ADR 0008), applied to D1 via `wrangler d1 execute`, not a migration; other curator content → the review app's promote push (`docs/DATABASE_SCHEMA.md` §13).
+- A row in a config-shaped table that staging and production must both have (rare). Taxonomy vocabulary → the code-managed reference file `apps/api/seed/taxonomy.sql` (ADR 0008), applied by `apps/api/scripts/pg-migrate.ts` as a seed, not a migration; other curator content → the review app's promote push (`docs/DATABASE_SCHEMA.md` §13).
 
 **Don't** write a migration for:
 
-- Local test fixtures or seed data — those are the D1 seed SQL under `apps/api/seed/` (applied locally via `pnpm db:seed:local`, whose final step is the non-SQL `grant-local-admin.ts` — AECI-765). Cross-environment reference data (e.g. the taxonomy vocabulary) is `apps/api/seed/taxonomy.sql`, which *is* applied to every environment via `wrangler d1 execute` (ADR 0008).
+- Local test fixtures or seed data — those are the Postgres seed SQL under `apps/api/seed/` (applied locally via `pnpm db:seed:local`, whose final steps are the grant scripts, AECI-765). Cross-environment reference data (e.g. the taxonomy vocabulary) is `apps/api/seed/taxonomy.sql`, which *is* applied to every environment by `apps/api/scripts/pg-migrate.ts` (ADR 0008).
 - One-off data backfills — use a script under `apps/api/scripts/` and run it explicitly per environment.
 - Anything the review app owns (curator-managed content; vendors, products, integrations, reviews — see `docs/DATABASE_SCHEMA.md` §13). *(Taxonomy is no longer in this set — it's code-managed reference data per ADR 0008.)*
 
@@ -551,6 +584,8 @@ Each migration must leave the DB in a state the previously-deployed Worker code 
 `DROP TABLE`, `DROP COLUMN`, type-narrowing (`varchar(255)` → `varchar(64)`), `ADD COLUMN ... NOT NULL` without a backfill, and any change that loses data without a migration path — these require explicit approval in the issue **before** you write the SQL. Not in the PR. In the issue.
 
 ### 3.3a Dropping a column — or changing a CHECK — on SQLite/D1 forces a table recreate
+
+*History.* This section governed the archived SQLite migrations on D1. Postgres alters a CHECK or drops a column in place, inside the migration transaction (§0.1). It is kept as the record behind ADR 0065 §1.1 rows 3 and 4, and for a break-glass fix from the last D1 tag.
 
 SQLite refuses `ALTER TABLE … DROP COLUMN` when the column carries an **index** or appears in a **`FOREIGN KEY`** clause. It has no `ALTER TABLE … ALTER CONSTRAINT` at all, so **widening or narrowing a `CHECK` takes the same path** even though nothing is being dropped. drizzle-kit handles it by emitting a `__new_<table>` copy-and-rename instead of a `DROP COLUMN`, which on a large table is a full row copy — D1 bills rows *written*, and there is no undo.
 
@@ -695,15 +730,15 @@ Prefer `CREATE INDEX IF NOT EXISTS`, `DROP POLICY IF EXISTS ... CREATE POLICY ..
 
 ### 3.5 (removed) Keep `schema.prisma` in sync
 
-No longer applies. Prisma was removed entirely (AECI-278): there is no `apps/api/prisma/schema.prisma`, no `pnpm db:pull`, and no `docs/prisma.md`. The app database's schema source of truth is the Drizzle schema (`apps/api/src/db/schema.ts`), with drift gated by `drift-check.yml` — see [§0](#0-d1--drizzle-the-target-workflow).
+No longer applies. Prisma was removed entirely (AECI-278): there is no `apps/api/prisma/schema.prisma`, no `pnpm db:pull`, and no `docs/prisma.md`. The app database's schema source of truth is the Drizzle schema (`apps/api/src/db/schema.ts`), with drift gated by `drift-check.yml`. See [§0](#0-postgres--drizzle-the-workflow).
 
 ---
 
 ## 4. Local test loop (auth-only Supabase project)
 
-The **app-DB** local loop is §0 (D1 + Drizzle). This section covers the **auth-only**
+The **app-DB** local loop is §0 (Postgres + Drizzle). This section covers the **auth-only**
 Supabase project (`supabase/migrations/`) — it holds no application tables (those live
-in D1, ADR 0016); its local stack issues real GoTrue tokens + a JWKS endpoint for the
+in the app database, ADR 0016, ADR 0065); its local stack issues real GoTrue tokens + a JWKS endpoint for the
 auth integration spec.
 
 ```bash
@@ -737,7 +772,7 @@ environment — there is no separate apply step:
 - **`20260602051513_rls_grants_and_policies.sql`** owns the policy bodies, the PostgREST GRANTs, and the `public.is_admin()` / `public.is_active_user()` helpers. It is idempotent (`DROP POLICY IF EXISTS` + `CREATE POLICY`, `CREATE OR REPLACE FUNCTION`, idempotent REVOKE/GRANT).
 
 This GRANT/RLS surface, and its `scripts/verify-rls.sql` verifier, were **removed with the
-Postgres-app-DB decommission (AECI-278)** — the app tables now live in D1, which has no
+Postgres-app-DB decommission (AECI-278)** — the app tables live in the app database, which has no
 PostgREST/GRANT/RLS, and the GRANT/RLS migrations were archived under
 `supabase/archive/migrations/`. The historical three-layer model is in `docs/AUTH_AND_RLS.md`
 §1 (§§5–6 there are flagged historical). App-table authorization is now app-layer only
@@ -760,8 +795,8 @@ PR review verifies these are all aligned. CI applies the migration to staging at
 
 ## 7. What does not belong in a migration
 
-- **Seed data**: for the app DB, the local D1 seed SQL under `apps/api/seed/` (applied via `pnpm db:seed:local`, which also runs the non-SQL `grant-local-admin.ts` step — AECI-765). (`supabase/seed.sql` is now Supabase-Auth-project-local only.)
-- **Reference data** (applied to *all* environments): the taxonomy vocabulary lives in `apps/api/seed/taxonomy.sql`, the Stage 1.5 `data_object` vocabulary in `apps/api/seed/data-objects.sql`, and the `trade` vocabulary in `apps/api/seed/trades.sql` (all idempotent upserts), applied to D1 via `wrangler d1 execute` — locally via `pnpm db:seed:taxonomy:local` / `pnpm db:seed:data-objects:local` / `pnpm db:seed:trades:local`, in deploy/promote via the matching `wrangler d1 execute … --file=seed/<name>.sql` steps in `scripts/d1-apply-migrations.sh` (draft, AECI-2633: by `apps/api/scripts/pg-migrate.ts --apply`, which runs each seed in its own transaction after the migrations). See ADR 0008.
+- **Seed data**: for the app DB, the local Postgres seed SQL under `apps/api/seed/` (applied via `pnpm db:seed:local`, which also runs the grant scripts, AECI-765). (`supabase/seed.sql` is now Supabase-Auth-project-local only.)
+- **Reference data** (applied to *all* environments): the taxonomy vocabulary lives in `apps/api/seed/taxonomy.sql`, the Stage 1.5 `data_object` vocabulary in `apps/api/seed/data-objects.sql`, and the `trade` vocabulary in `apps/api/seed/trades.sql` (all idempotent upserts). Locally they apply via `pnpm db:seed:taxonomy:local` / `pnpm db:seed:data-objects:local` / `pnpm db:seed:trades:local`. On deploy and promote, `apps/api/scripts/pg-migrate.ts --apply` runs each seed in its own transaction after the migrations (AECI-2633). See ADR 0008.
 - **Curator-managed data**: vendors, products, integrations, reviews come in via `POST /api/promote` (`docs/DATABASE_SCHEMA.md` §13).
 - **One-off backfills**: write a script (`apps/api/scripts/<name>.ts`), run it explicitly per environment. Keep migrations declarative.
 - **RLS policies**: see §5.
@@ -770,7 +805,7 @@ PR review verifies these are all aligned. CI applies the migration to staging at
 
 ## 8. CI / CD
 
-For the **app database (D1)** this is the live story, not this legacy section: CI applies migrations with `wrangler d1 migrations apply` on merge to `main` (**staging**, in the `deploy-staging` job; the `migrate-preview` job was retired 2026-10-10, AECI-1268), on a `refresh-staging` dispatch (**staging**), on demo promote (**demo**) and on prod approval (**production**) — all three remote tiers, all through `scripts/d1-apply-migrations.sh` (draft, AECI-2633: through `apps/api/scripts/pg-migrate.ts`). The per-path table is §0 "Every path that deploys the API Worker". See [§0](#0-d1--drizzle-the-target-workflow) and `docs/CICD_PLAN.md` §5.
+For the **app database** this is the live story, not this legacy section. CI applies migrations with `apps/api/scripts/pg-migrate.ts` on merge to `main` (**staging**, in the `deploy-staging` job), on a `refresh-staging` dispatch (**staging**), on demo promote (**demo**) and on prod approval (**production**). The per-path table is §0.2. See [§0](#0-postgres--drizzle-the-workflow) and `docs/CICD_PLAN.md` §5.
 
 The legacy `supabase db push` flow described here applied to the Postgres app schema and is retired (AECI-278). Any remaining Supabase **Auth** baseline reconciliation is the manual `supabase migration repair` decommission step (§10), not a CI auto-apply.
 
@@ -778,7 +813,7 @@ The legacy `supabase db push` flow described here applied to the Postgres app sc
 
 ## 9. Connection URLs
 
-The former two-URL split (`DATABASE_URL` / `DIRECT_URL`) is **gone** — Prisma Accelerate was retired and Prisma removed entirely (AECI-278). The app database is reached by the API Worker through its native D1 `DB` binding (no `prisma://` URL, no `DATABASE_URL`); the schema source of truth is the Drizzle schema. See `docs/DATABASE_SCHEMA.md` §1a.
+The former two-URL split (`DATABASE_URL` / `DIRECT_URL`) is **gone** — Prisma Accelerate was retired and Prisma removed entirely (AECI-278). The API Worker reaches the app database through its `HYPERDRIVE` binding (`env.HYPERDRIVE.connectionString`). There is no `prisma://` URL and no `DATABASE_URL`. Ops scripts and the migration runner connect directly with `AECI_PG_URL_<TIER>_<ROLE>` (`apps/api/scripts/lib/pg-script.ts`). Those strings are never printed. See `docs/DATABASE_SCHEMA.md` §1a.
 
 For the retained **Supabase Auth** project, the Supabase CLI (when used for the auth-only baseline / `migration repair`) authenticates via the linked project; its link state lives under `supabase/.temp/` and is gitignored.
 
@@ -787,5 +822,5 @@ For the retained **Supabase Auth** project, the Supabase CLI (when used for the 
 ## 10. Common pitfalls
 
 - **Editing a migration after merge.** Never. Write a new forward migration.
-- **Reaching for Prisma / `schema.prisma` / `pnpm db:pull`.** Gone (AECI-278). The app schema is the Drizzle schema (`apps/api/src/db/schema.ts`); run `pnpm --filter @aeci/api db:generate` after editing it and commit the generated `apps/api/migrations/*` — see [§0](#0-d1--drizzle-the-target-workflow).
+- **Reaching for Prisma / `schema.prisma` / `pnpm db:pull`.** Gone (AECI-278). The app schema is the Drizzle schema (`apps/api/src/db/schema.ts`); run `pnpm --filter @aeci/api db:generate` after editing it and commit the generated `apps/api/migrations-pg/*`. See [§0](#0-postgres--drizzle-the-workflow).
 - **Running `supabase migration repair`.** For the shared Supabase **Auth** project, reconciling its live migration history with the new auth-only baseline is a deliberate, coordinated decommission step (AECI-278) — don't repair against the shared project ad hoc.

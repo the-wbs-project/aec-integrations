@@ -1,6 +1,6 @@
 # ADR 0021: Promote ingest runs in a Cloudflare Workflow, keyed by a caller-supplied job ID
 
-**Status:** Accepted (amended 2026-08-13 — the residual at-least-once window is now closed by a D1 job ledger; amended 2026-08-27 — the hook dispatch is now bounded and watchdogged; amended 2026-08-31 — a second job kind rides the same binding, and atomicity stops at the page boundary; see the Amendment sections below)
+**Status:** Accepted (amended 2026-08-13 — the residual at-least-once window is now closed by a D1 job ledger; amended 2026-08-27 — the hook dispatch is now bounded and watchdogged; amended 2026-08-31 — a second job kind rides the same binding, and atomicity stops at the page boundary; amended 2026-12-23, in effect when the Postgres flip merges, for one Postgres transaction per commit; see the Amendment sections below)
 **Date:** 2026-08-12
 **Context owner:** chrisw@thewbsproject.com
 **Relates to:** AECI-563 (this change), AECI-571 / AECI-666 (the amendments), AECI-561 (epic), AECI-567 / AECI-570 (the review-app half, other repo); narrows ADR 0013's cron→queue posture for a *request*-triggered job; ADR 0016 (D1 has no interactive transactions)
@@ -354,3 +354,14 @@ nothing.
 **How to confirm.** Run the next promote batch on the new build. Zero "code had hung" kills
 and zero "RPC stub/result was not disposed" warnings on `PromoteWorkflow` confirm the fix. At
 the observed rate of about 1 in 8, a clean 58-run batch is very unlikely to be chance.
+
+## Amendment 2026-12-23: promote runs in one Postgres transaction (AECI-2638)
+
+**Takes effect when the Postgres flip merges (ADR 0065).** Until then promote runs on D1 as written above.
+
+- The ingest's commit is one `runBatch` call, which on Postgres is one SERIALIZABLE transaction. It retries the whole unit up to 3 times on SQLSTATE 40001 or 40P01.
+- The `promote_jobs` ledger insert stays the first statement of that transaction. A replay trips the primary key, the transaction rolls back, and the recorded result is returned. There is still no `ON CONFLICT DO NOTHING`. `test/batch-statements.ts` pins both rules in the promote specs.
+- `promote_jobs.result` is a `json` column, not `jsonb`, because the envelope is replayed byte for byte.
+- The guards that abort a promote raise SQLSTATE `AE001` through `aeci_abort`. The caller reads the SQLSTATE, not error text.
+- The D1 Sessions bookmark is gone from `PromoteRunCtx` (AECI-2620).
+- "D1 has none to offer" in the 2026-08-31 amendment no longer holds. Postgres has interactive transactions. Atomicity still stops at the page boundary, because one `promote_jobs` row protects one commit. Each page is still its own job, and the cross-page property is still idempotence.
