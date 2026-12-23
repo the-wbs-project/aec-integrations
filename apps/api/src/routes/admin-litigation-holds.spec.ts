@@ -222,8 +222,8 @@ describe('POST /api/admin/litigation-holds/:id/release', () => {
 
   it('writes nothing when another release lands between the read and the batch', async () => {
     const id = await placed();
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (stmts) => {
       await t.db
         .update(litigationHolds)
         .set({ releasedAt: '2026-11-17T14:59:00.000Z', releasedBy: 'other', releaseReason: 'x' })

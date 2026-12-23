@@ -36,6 +36,7 @@ import {
   createAdminEmailSwitchesHandler,
   createSetAdminEmailSwitchHandler,
 } from './admin-email-switches';
+import { runBatch } from '../db/batch';
 
 const NOW = new Date('2026-10-02T12:00:00.000Z');
 const clock = { now: () => NOW };
@@ -257,7 +258,7 @@ describe('switchWriteStatements', () => {
     });
     let error: unknown;
     try {
-      await t.db.batch(stmts as unknown as BatchTuple);
+      await runBatch(t.db, stmts as unknown as BatchTuple);
     } catch (e) {
       error = e;
     }
@@ -275,7 +276,7 @@ describe('switchWriteStatements', () => {
       tier: 'staging',
       now: NOW.toISOString(),
     });
-    await t.db.batch(stmts as unknown as BatchTuple);
+    await runBatch(t.db, stmts as unknown as BatchTuple);
     expect(
       (
         await t.db

@@ -50,6 +50,8 @@ import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
 import type { AuthzVariables } from '../lib/authz';
 import type { DbFactory } from '../lib/handler-utils';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory } from '../test/racing-factory';
+import { runBatch } from '../db/batch';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import {
   createAdminVendorFieldOverridesHandler,
@@ -471,22 +473,16 @@ describe('POST /api/admin/field-overrides', () => {
   it('writes nothing when a racing lock lands between the read and the batch', async () => {
     // The column write and the audit row ride the lock insert's batch: when the
     // partial unique index refuses the lock, none of them commit.
-    factory = (env) => {
-      const handle = t.factory(env);
-      const batch = handle.db.batch.bind(handle.db);
-      handle.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        await t.db.insert(fieldOverrides).values({
-          entityType: 'vendor',
-          entityId: VENDOR_A,
-          field: 'phone_number',
-          value: '+1 555 0300',
-          reason: 'racing',
-          setAt: CLAIMED_AT,
-        });
-        return batch(stmts);
-      }) as unknown as typeof handle.db.batch;
-      return handle;
-    };
+    factory = racingFactory(t.factory, async () => {
+      await t.db.insert(fieldOverrides).values({
+        entityType: 'vendor',
+        entityId: VENDOR_A,
+        field: 'phone_number',
+        value: '+1 555 0300',
+        reason: 'racing',
+        setAt: CLAIMED_AT,
+      });
+    });
     const res = await correct({
       entityType: 'vendor',
       entityId: VENDOR_A,
@@ -592,22 +588,16 @@ describe('the lock on vendor writes', () => {
   });
 
   it('aborts a vendor save when the lock lands between its read and its batch', async () => {
-    factory = (env) => {
-      const handle = t.factory(env);
-      const batch = handle.db.batch.bind(handle.db);
-      handle.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        await t.db.insert(fieldOverrides).values({
-          entityType: 'vendor',
-          entityId: VENDOR_A,
-          field: 'phone_number',
-          value: '+1 555 0100',
-          reason: REASON,
-          setAt: CLAIMED_AT,
-        });
-        return batch(stmts);
-      }) as unknown as typeof handle.db.batch;
-      return handle;
-    };
+    factory = racingFactory(t.factory, async () => {
+      await t.db.insert(fieldOverrides).values({
+        entityType: 'vendor',
+        entityId: VENDOR_A,
+        field: 'phone_number',
+        value: '+1 555 0100',
+        reason: REASON,
+        setAt: CLAIMED_AT,
+      });
+    });
     const res = await call(AUTH_A, '/api/vendor/profile', 'PATCH', { phone_number: '+1 555 9999' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('FIELD_LOCKED_BY_AECI');
@@ -720,7 +710,7 @@ describe('POST /api/admin/field-overrides/:id/lift', () => {
 // record a correction as a row born lifted. It must caption, never lock.
 describe('a record-only correction is not a lock (AECI-1628)', () => {
   const record = (entityType: 'integration' | 'vendor', entityId: string, field: string) =>
-    t.db.batch([
+    runBatch(t.db, [
       correctionRecordInsert(t.db, {
         id: uuid(500),
         entityType,
@@ -984,29 +974,20 @@ describe('a product facet lock (AECI-1382)', () => {
   });
 
   it('aborts a vendor facet save when the lock lands between its read and its batch', async () => {
-    factory = (env) => {
-      const handle = t.factory(env);
-      const batch = handle.db.batch.bind(handle.db);
-      // One-shot: the lock lands on the handler's first batch after its lock read. Since
-      // AECI-2345 that is the relation read of the pre-write wave, so the write batch's
-      // sentinel is what refuses the save.
-      let landed = false;
-      handle.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        if (!landed) {
-          landed = true;
-          await t.db.insert(fieldOverrides).values({
-            entityType: 'product',
-            entityId: P_REVIT,
-            field: 'category_slugs',
-            value: ['bim'],
-            reason: REASON,
-            setAt: CLAIMED_AT,
-          });
-        }
-        return batch(stmts);
-      }) as unknown as typeof handle.db.batch;
-      return handle;
-    };
+    // One-shot: the lock lands on the handler's first batch after its lock read. Since
+    // AECI-2345 that is the relation read of the pre-write wave, so the write batch's
+    // sentinel is what refuses the save.
+    factory = racingFactory(t.factory, async (attempt) => {
+      if (attempt > 1) return;
+      await t.db.insert(fieldOverrides).values({
+        entityType: 'product',
+        entityId: P_REVIT,
+        field: 'category_slugs',
+        value: ['bim'],
+        reason: REASON,
+        setAt: CLAIMED_AT,
+      });
+    });
     const res = await call(AUTH_A, `/api/vendor/products/${P_REVIT}`, 'PATCH', {
       category_slugs: ['structural'],
     });

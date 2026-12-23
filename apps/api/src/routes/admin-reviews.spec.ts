@@ -40,6 +40,12 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { stubPosthogIntake } from '../test/posthog-intake';
 import { createAdminReviewsListHandler, createModerateReviewHandler } from './admin-reviews';
+import { runBatch } from '../db/batch';
+import { batchSpy as spyOnBatches, batchesSql } from '../test/batch-spy';
+
+vi.mock('../db/batch', async (importOriginal) =>
+  (await import('../test/batch-spy')).spiedBatchModule(await importOriginal()),
+);
 
 // The §11.1 reviewer notifications are fire-and-forget; mock them so we can assert
 // the right template fires with the product + reason without a real Resend call.
@@ -316,18 +322,20 @@ describe('PATCH /api/admin/reviews/:id', () => {
     // the other has committed, so the guarded UPDATE in the late batch matches no row
     // and the real SQLite `changes()` sentinel aborts it.
     await seedReview(u(11), 'pending');
-    const original = t.db.batch.bind(t.db);
+    const original = t.db.$client.exclusive.bind(t.db.$client);
     let releaseFirst!: () => void;
     const firstMayRun = new Promise<void>((resolve) => (releaseFirst = resolve));
     let calls = 0;
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (
+      fn: () => Promise<unknown>,
+    ) => {
       calls++;
       if (calls === 1) {
         await firstMayRun;
-        return original(stmts);
+        return original(fn);
       }
       try {
-        return await original(stmts);
+        return await original(fn);
       } finally {
         releaseFirst();
       }
@@ -765,13 +773,8 @@ describe('PATCH /api/admin/reviews/:id — remove a published review (AECI-1643)
 
   it('writes the audit row and the transition in the SAME batch as the update', async () => {
     await seedApproved(u(11));
-    const batches: string[][] = [];
-    const spying = wrappedFactory(t.factory, async (_attempt, run, stmts) => {
-      batches.push(
-        (stmts as unknown as Array<{ toSQL: () => { sql: string } }>).map((st) => st.toSQL().sql),
-      );
-      return run();
-    });
+    const spy = spyOnBatches(runBatch);
+    const spying = t.factory;
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());
     a.use('*', async (c, next) => {
@@ -797,6 +800,7 @@ describe('PATCH /api/admin/reviews/:id — remove a published review (AECI-1643)
       fakeExecutionContext(),
     );
     expect(res.status).toBe(200);
+    const batches = batchesSql(spy);
     expect(batches).toHaveLength(1);
     const [batch] = batches;
     expect(batch![0]).toMatch(/^update "reviews"/);
@@ -848,18 +852,20 @@ describe('PATCH /api/admin/reviews/:id — remove a published review (AECI-1643)
 
   it('two admins removing at once: the loser rolls back and answers 409', async () => {
     await seedApproved(u(11));
-    const original = t.db.batch.bind(t.db);
+    const original = t.db.$client.exclusive.bind(t.db.$client);
     let releaseFirst!: () => void;
     const firstMayRun = new Promise<void>((resolve) => (releaseFirst = resolve));
     let calls = 0;
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (
+      fn: () => Promise<unknown>,
+    ) => {
       calls++;
       if (calls === 1) {
         await firstMayRun;
-        return original(stmts);
+        return original(fn);
       }
       try {
-        return await original(stmts);
+        return await original(fn);
       } finally {
         releaseFirst();
       }
@@ -1005,10 +1011,12 @@ describe('PATCH /api/admin/reviews/:id — a banned reviewer (AECI-2232)', () =>
 
   it('a ban that commits after the pre-read still stops the approve', async () => {
     await seedReview(u(11), 'pending');
-    const original = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await ban();
-      return original(stmts);
+      return original(fn);
     }) as never);
     const res = await patch(u(11), { action: 'approve' });
     spy.mockRestore();
@@ -1175,13 +1183,8 @@ describe("PATCH /api/admin/reviews/:id — withdraw at the reviewer's request (A
   it('writes the audit row, the transition and the vendor row in the SAME batch as the update', async () => {
     await seedOwner();
     await seedApproved(u(11));
-    const batches: string[][] = [];
-    const spying = wrappedFactory(t.factory, async (_attempt, run, stmts) => {
-      batches.push(
-        (stmts as unknown as Array<{ toSQL: () => { sql: string } }>).map((st) => st.toSQL().sql),
-      );
-      return run();
-    });
+    const spy = spyOnBatches(runBatch);
+    const spying = t.factory;
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());
     a.use('*', async (c, next) => {
@@ -1207,6 +1210,7 @@ describe("PATCH /api/admin/reviews/:id — withdraw at the reviewer's request (A
       fakeExecutionContext(),
     );
     expect(res.status).toBe(200);
+    const batches = batchesSql(spy);
     expect(batches).toHaveLength(1);
     const [batch] = batches;
     expect(batch![0]).toMatch(/^update "reviews"/);
@@ -1388,18 +1392,20 @@ describe("PATCH /api/admin/reviews/:id — withdraw at the reviewer's request (A
 
   it('two admins withdrawing at once: the loser rolls back and answers 409', async () => {
     await seedApproved(u(11));
-    const original = t.db.batch.bind(t.db);
+    const original = t.db.$client.exclusive.bind(t.db.$client);
     let releaseFirst!: () => void;
     const firstMayRun = new Promise<void>((resolve) => (releaseFirst = resolve));
     let calls = 0;
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (
+      fn: () => Promise<unknown>,
+    ) => {
       calls++;
       if (calls === 1) {
         await firstMayRun;
-        return original(stmts);
+        return original(fn);
       }
       try {
-        return await original(stmts);
+        return await original(fn);
       } finally {
         releaseFirst();
       }

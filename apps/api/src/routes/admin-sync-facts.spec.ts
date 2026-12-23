@@ -221,8 +221,8 @@ describe('PATCH /api/admin/products/:id/sync-facts', () => {
   });
 
   it('refuses when the kind changes between the read and the batch', async () => {
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (queries) => {
       await t.run("UPDATE products SET connector_kind = 'integration_platform' WHERE id = ?", SYNC);
       return original(queries);
     });

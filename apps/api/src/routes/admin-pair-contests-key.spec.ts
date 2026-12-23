@@ -231,14 +231,11 @@ const retireNotices = async () =>
 /** Run a statement just before the handler's batch, once: a write that lands between
  *  the accept's reads and its commit. */
 function raceBeforeBatch(statement: string, ...params: unknown[]): void {
-  type BatchFn = (s: unknown[]) => Promise<unknown[]>;
-  const holder = t.db as unknown as { batch: BatchFn };
-  const realBatch = holder.batch.bind(t.db) as BatchFn;
-  holder.batch = async (stmts) => {
-    holder.batch = realBatch;
+  const exclusive = t.db.$client.exclusive.bind(t.db.$client);
+  vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (fn) => {
     await t.run(statement, ...params);
-    return realBatch(stmts);
-  };
+    return exclusive(fn);
+  });
 }
 
 describe('an existence accept retires every vendor-held row on the key', () => {

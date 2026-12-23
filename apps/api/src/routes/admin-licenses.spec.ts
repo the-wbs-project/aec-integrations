@@ -58,6 +58,12 @@ import {
   type SendLicensesGranted,
   type SendManagedEnded,
 } from './admin-licenses';
+import { runBatch } from '../db/batch';
+import { batchSpy as spyOnBatches, batchesSql } from '../test/batch-spy';
+
+vi.mock('../db/batch', async (importOriginal) =>
+  (await import('../test/batch-spy')).spiedBatchModule(await importOriginal()),
+);
 
 // AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
 vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
@@ -1201,20 +1207,16 @@ describe('PATCH /api/admin/licenses/:id: extend, reference, revoke', () => {
     await ownProduct();
     const id = await license({ productId: PRODUCT });
     const [productBefore] = await t.db.select().from(products);
-    const sqls: string[] = [];
-    const capturing = wrappedFactory(t.factory, (_attempt, run, stmts) => {
-      for (const stmt of stmts as unknown as { toSQL(): { sql: string } }[]) {
-        sqls.push(stmt.toSQL().sql);
-      }
-      return run();
-    });
+    const spy = spyOnBatches(runBatch);
+    const capturing = t.factory;
     expect((await patch(id, { action: 'revoke', reason: 'Abuse.' }, capturing)).status).toBe(200);
+    const sqls = batchesSql(spy).flat();
     expect(sqls.length).toBeGreaterThan(0);
     // AECI-1614: the one `products` statement sets the mirror and pins `updated_at`.
     const productWrites = sqls.filter((sql) => /"products"/.test(sql));
     expect(productWrites).toHaveLength(1);
     expect(productWrites[0]).toMatch(
-      /^update "products" set "updated_at" = "updated_at", "managed_ended_at" = \?|^update "products" set "managed_ended_at" = \?, "updated_at" = "updated_at"/,
+      /^update "products" set "updated_at" = "updated_at", "managed_ended_at" = \$\d+|^update "products" set "managed_ended_at" = \$\d+, "updated_at" = "updated_at"/,
     );
     const licenseUpdate = sqls.find((sql) => /^update "licenses"/.test(sql))!;
     expect(licenseUpdate).not.toContain('"assigned_product_id" =');

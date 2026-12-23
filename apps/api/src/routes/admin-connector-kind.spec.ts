@@ -196,8 +196,8 @@ describe('PATCH /api/admin/products/:id/connector-kind', () => {
   });
 
   it('refuses when a promote moves the product off a connector role mid-request', async () => {
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (queries) => {
       await t.run("UPDATE products SET product_role = 'application' WHERE id = ?", CONNECTOR);
       return original(queries);
     });
@@ -287,8 +287,8 @@ describe('PATCH /api/admin/products/:id/connector-kind', () => {
 
     it('refuses when a subscription lands on the product between the read and the batch', async () => {
       await setKind(CONNECTOR, 'sync_service');
-      const original = t.db.batch.bind(t.db);
-      vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
+      const original = t.db.$client.exclusive.bind(t.db.$client);
+      vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (queries) => {
         await seedLicense(t.db, VENDOR, { productId: CONNECTOR });
         return original(queries);
       });

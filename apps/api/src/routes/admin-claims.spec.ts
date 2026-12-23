@@ -72,6 +72,12 @@ import {
   type SendClaimDecisionEmail,
 } from './admin-claims';
 import { CLEAN_LOGINS_FOR_TEST, loginsCheckForTest } from '../lib/grantable-account.testing';
+import { runBatch } from '../db/batch';
+import { batchSpy as spyOnBatches } from '../test/batch-spy';
+
+vi.mock('../db/batch', async (importOriginal) =>
+  (await import('../test/batch-spy')).spiedBatchModule(await importOriginal()),
+);
 
 // The moderation metric rides the shared transport; mock it so we can assert the
 // per-action count. The handler also imports `logToPosthog`.
@@ -330,7 +336,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
       entityId: CLAIMANT_ID,
       metadata: { source: 'admin', operator_run: true },
     });
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches(runBatch);
     const { status } = await patchClaim(moderateApp(resolveLinked(null)), { action: 'approve' });
     expect(status).toBe(422);
     expect(batchSpy).not.toHaveBeenCalled();
@@ -342,7 +348,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     await seedRequest();
     await seedWorkflow();
     const email = vi.fn<SendClaimDecisionEmail>(async () => {});
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches(runBatch);
 
     const { status, body, send } = await patchClaim(moderateApp(resolveLinked(null), email), {
       action: 'approve',
@@ -383,7 +389,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     expect(batchSpy).toHaveBeenCalledTimes(1);
     // AECI-1618 adds the products' `updated_at` stamp and the claim-end guard.
     // AECI-2356 adds the operator-erased fence, first.
-    expect(batchSpy.mock.calls[0]![0]).toHaveLength(13);
+    expect(batchSpy.mock.calls[0]![1]).toHaveLength(13);
     batchSpy.mockRestore();
 
     const req = await requestOf(REQUEST_ID);
@@ -490,7 +496,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     const THEIRS = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
     await seedAcceptance(MINE);
     await seedAcceptance(THEIRS, REQUEST2_ID);
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches(runBatch);
 
     const { status } = await patchClaim(moderateApp(resolveLinked(null)), { action: 'approve' });
 
@@ -500,7 +506,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     // AECI-1374 flag sentinel.
     expect(batchSpy).toHaveBeenCalledTimes(1);
     // AECI-2356: one more, the operator-erased fence.
-    expect(batchSpy.mock.calls[0]![0]).toHaveLength(15);
+    expect(batchSpy.mock.calls[0]![1]).toHaveLength(15);
     batchSpy.mockRestore();
 
     const account = (await t.db.select().from(billingAccounts))[0]!;
@@ -527,7 +533,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
   it('fills an empty vendors.legal_name from the claim, with its audit row in the grant batch', async () => {
     await seedVendor();
     await seedRequest({ companyLegalName: 'Acme Software, Inc.' });
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches(runBatch);
 
     const { status } = await patchClaim(moderateApp(resolveLinked(null)), { action: 'approve' });
 
@@ -594,14 +600,14 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     await seedRequest();
     const MINE = 'abababab-abab-4bab-8bab-abababababab';
     await seedAcceptance(MINE);
-    const batch = t.db.batch.bind(t.db);
-    const batchSpy = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (
-      stmts: Parameters<typeof batch>[0],
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    const batchSpy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
     ) => {
       // What the rival approval's batch commits: the account and the ownership stamp.
       await seedBillingAccount();
       await t.db.update(vendors).set({ ownedAt: OLD_TS }).where(eq(vendors.id, VENDOR_ID));
-      return batch(stmts);
+      return batch(fn);
     }) as unknown as typeof batch);
 
     const { status } = await patchClaim(moderateApp(resolveLinked(null)), { action: 'approve' });
@@ -818,7 +824,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     });
     const seeds = await seedCancelFlags(t.db, VENDOR_ID);
     await seedRequest();
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches(runBatch);
 
     const { status } = await patchClaim(moderateApp(resolveLinked(null)), { action: 'approve' });
 
@@ -848,8 +854,10 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     const license = await seedLicense(t.db, VENDOR_ID);
     await seedRequest();
     const auditsBefore = (await t.db.select().from(auditLog)).length;
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: Parameters<typeof batch>[0]) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       // What the ban's batch commits for the vendor's last unbanned seat.
       await t.db
         .update(profiles)
@@ -859,7 +867,7 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
         .update(licenses)
         .set({ cancelAtTermEnd: true, cancelReason: 'vendor-banned' })
         .where(eq(licenses.id, license));
-      return batch(stmts);
+      return batch(fn);
     }) as unknown as typeof batch);
 
     const { status, body } = await patchClaim(moderateApp(resolveLinked(null)), {
@@ -1391,10 +1399,12 @@ describe('PATCH /api/admin/claims/:id — the ownership message (AECI-1418)', ()
     await seedVendor();
     await seedRequest();
     await seedWorkflow();
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: Parameters<typeof batch>[0]) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await patchClaim(moderateApp(resolveThrows()), { action: 'reject' });
-      return batch(stmts);
+      return batch(fn);
     }) as unknown as typeof batch);
     const { status, ownershipSend } = await patchClaim(moderateApp(resolveLinked(null)), {
       action: 'approve',
@@ -1407,10 +1417,12 @@ describe('PATCH /api/admin/claims/:id — the ownership message (AECI-1418)', ()
 describe('PATCH /api/admin/claims/:id — decision race (AECI-1333)', () => {
   /** Run `first` right before the next `db.batch`, then let that batch run. */
   function beforeNextBatch(first: () => Promise<unknown>) {
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: Parameters<typeof batch>[0]) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await first();
-      return batch(stmts);
+      return batch(fn);
     }) as unknown as typeof batch);
   }
   const actions = async () => (await t.db.select().from(auditLog)).map((a) => a.action).sort();
@@ -1583,10 +1595,12 @@ describe('PATCH /api/admin/claims/:id — the Linear push (AECI-1421)', () => {
     await seedWorkflow();
     const winner = syncSpy();
     const loser = syncSpy();
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: Parameters<typeof batch>[0]) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await patchClaim(moderateApp(resolveThrows(), undefined, winner), { action: 'reject' });
-      return batch(stmts);
+      return batch(fn);
     }) as unknown as typeof batch);
 
     const { status } = await patchClaim(moderateApp(resolveLinked(null), undefined, loser), {
@@ -1620,7 +1634,7 @@ describe('revokeSeatStatements', () => {
       now: new Date().toISOString(),
       profileBefore: { role: 'vendor_admin', vendorId: VENDOR_ID },
     });
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     const seat = await profileOf(CLAIMANT_ID);
     expect(seat!.role).toBe('reviewer');
@@ -2643,13 +2657,13 @@ describe('PATCH /api/admin/claims/:id/notes — the operator note (AECI-739)', (
     await seedVendor();
     await seedRequest();
 
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches(runBatch);
     const res = await patchNotes(REQUEST_ID, { notes: '  Routed to the partnership track.  ' });
     expect(res.status).toBe(200);
 
     // ONE batch, carrying both statements.
     expect(batchSpy).toHaveBeenCalledTimes(1);
-    expect((batchSpy.mock.calls[0]![0] as BatchTuple).length).toBe(2);
+    expect((batchSpy.mock.calls[0]![1] as BatchTuple).length).toBe(2);
     batchSpy.mockRestore();
 
     const body = await parseDetail(res);
@@ -2738,7 +2752,7 @@ describe('PATCH /api/admin/claims/:id/notes — the operator note (AECI-739)', (
     await seedVendor();
     await seedRequest({ adminNotes: 'Parked.' });
 
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches(runBatch);
     const res = await patchNotes(REQUEST_ID, { notes: '  Parked.  ' }); // same after trimming
     expect(res.status).toBe(200);
     expect(batchSpy).not.toHaveBeenCalled();

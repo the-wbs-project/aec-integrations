@@ -36,6 +36,7 @@ import type { AuthzVariables } from '../lib/authz';
 import type { DbFactory } from '../lib/handler-utils';
 import { buildOwnershipRecordV2 } from '../lib/ownership-sync';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory } from '../test/racing-factory';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import {
   createAdminFlowsHandler,
@@ -667,22 +668,11 @@ describe('the owner cannot undo it', () => {
 });
 
 describe('the races', () => {
-  /** A factory whose next `db.batch` runs `before` first, as a write racing the request. */
-  const racing = (before: () => Promise<unknown>): DbFactory => {
-    let armed = true;
-    return (env) => {
-      const handle = t.factory(env);
-      const batch = handle.db.batch.bind(handle.db);
-      handle.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        if (armed) {
-          armed = false;
-          await before();
-        }
-        return batch(stmts);
-      }) as unknown as typeof handle.db.batch;
-      return handle;
-    };
-  };
+  /** A factory whose next batch runs `before` first, as a write racing the request. */
+  const racing = (before: () => Promise<unknown>): DbFactory =>
+    racingFactory(t.factory, async (attempt) => {
+      if (attempt === 1) await before();
+    });
 
   it('a correction landing after the owner read aborts the owner write', async () => {
     factory = racing(() =>

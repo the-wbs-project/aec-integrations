@@ -410,7 +410,8 @@ describe('GET /api/admin/reindex/submissions', () => {
       .map(([query]) => String(query))
       .find((q) => q.includes('from "recrawl_submission_causes"') && q.includes(' in ('));
     expect(causeRead).toBeDefined();
-    expect(causeRead!.match(/\?/g)).toHaveLength(3);
+    // Postgres numbers its placeholders: `$1`, `$2`, `$3`.
+    expect(causeRead!.match(/\$\d+/g)).toHaveLength(3);
     stopPrepare();
   });
 

@@ -30,6 +30,7 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import { createAdminVendorAcceptancesHandler } from './admin-vendor-acceptances';
 import { toVendorAcceptance } from './vendor-billing-acceptances';
+import { runBatch } from '../db/batch';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const VENDOR = uuid(1);
@@ -80,7 +81,7 @@ describe('GET /api/admin/vendors/:id/acceptances', () => {
       acceptedAt: '2026-10-02T00:00:00.000Z',
       actorType: 'user',
     });
-    await t.db.batch([...mine.stmts, ...foreign.stmts] as BatchTuple);
+    await runBatch(t.db, [...mine.stmts, ...foreign.stmts] as BatchTuple);
 
     const { status, headers, body } = await call(VENDOR);
     expect(status).toBe(200);
@@ -113,7 +114,7 @@ describe('GET /api/admin/vendors/:id/acceptances', () => {
       requestHeaders: new Headers({ 'cf-connecting-ip': '203.0.113.7', 'user-agent': 'UA/1' }),
       actorType: 'user',
     });
-    await t.db.batch(row.stmts as BatchTuple);
+    await runBatch(t.db, row.stmts as BatchTuple);
     const before = AdminAgreementAcceptancesResponseSchema.parse((await call(VENDOR)).body);
     expect(before.acceptances[0]).toMatchObject({ ip: '203.0.113.7', evidence_removed_at: null });
 

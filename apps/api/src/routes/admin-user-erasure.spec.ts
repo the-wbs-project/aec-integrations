@@ -42,6 +42,12 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { createDeleteAccountHandler } from './account';
 import { BAN_ERASED_STATE, createAdminEraseUserHandler } from './admin-user-erasure';
+import { runBatch } from '../db/batch';
+import { batchSpy as spyOnBatches } from '../test/batch-spy';
+
+vi.mock('../db/batch', async (importOriginal) =>
+  (await import('../test/batch-spy')).spiedBatchModule(await importOriginal()),
+);
 
 vi.mock('../lib/email', () => ({
   sendAccountDeletionEmail: vi.fn(() => Promise.resolve('sent')),
@@ -401,7 +407,7 @@ describe('POST /api/admin/users/:id/erase', () => {
   it('closes the reviewer_ban workflow as erased in the same batch', async () => {
     await seedPerson(t.db);
     const workflowId = await seedBan(t.db);
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches(runBatch);
     const res = await erase(createAdminEraseUserHandler(t.factory, knows(), okAuthDelete()));
     expect(res.status).toBe(200);
     expect(batch).toHaveBeenCalledTimes(1);

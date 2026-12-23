@@ -7,9 +7,9 @@
  * same-millisecond tiebreak, the inclusive day range, the 400 refinements, blank
  * params, keyset paging both ways and in both orders (ADR 0046), the count flag,
  * the GoTrue seam's failure path, and that the read writes no `audit_log` row.
- * The last block runs `EXPLAIN QUERY PLAN` on every allowed filter shape, in
- * both orders and with each cursor, and fails on any `SCAN audit_log` outside
- * the unfiltered count.
+ * The last block plans every allowed filter shape, in both orders and with each
+ * cursor, and fails on any `SCAN audit_log` outside the unfiltered count. On
+ * Postgres, `planLines` (`test/plan-lines.ts`) prints the plan in SQLite's words.
  */
 
 import {
@@ -28,6 +28,7 @@ import { errorHandler } from '../errors';
 import { adminAuditPageQueries, type FetchAuthEmails } from '../lib/admin-audit-page';
 import type { AuthzVariables } from '../lib/authz';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { planLines } from '../test/plan-lines';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { adminAuditLogPaging, adminAuditLogWhere, createAdminAuditLogHandler } from './admin-audit';
 
@@ -484,9 +485,10 @@ describe('GET /api/admin/audit — keyset paging (ADR 0046)', () => {
 });
 
 /**
- * Index discipline, measured. `EXPLAIN QUERY PLAN` runs on the exact page and
- * count SQL `readAdminAuditPage` sends, for every filter shape the schema allows,
- * in both orders, and with an `after` or `before` cursor (ADR 0046).
+ * Index discipline, measured. The plan of the exact page and count SQL
+ * `readAdminAuditPage` sends (Postgres `EXPLAIN`, read by `planLines`) is checked
+ * for every filter shape the schema allows, in both orders, and with an `after` or
+ * `before` cursor (ADR 0046).
  *
  * The rule is stricter than "no bare `SCAN audit_log`". A lone `entity_id` plans
  * as `SCAN audit_log USING COVERING INDEX audit_log_entity_idx`: it names an
@@ -544,10 +546,7 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
   );
 
   async function plan(sql: { sql: string; params: unknown[] }): Promise<string[]> {
-    const rows = (await t.all(`EXPLAIN QUERY PLAN ${sql.sql}`, ...sql.params)) as {
-      detail: string;
-    }[];
-    return rows.map((r) => r.detail);
+    return planLines(t, sql, 'audit_log');
   }
 
   async function plans(
@@ -614,20 +613,20 @@ describe('GET /api/admin/audit — every allowed filter shape uses an index', ()
     expect((await plans({ ...params, count: '0' })).total).toEqual([]);
   });
 
-  // The control: the two shapes the schema refuses DO plan as a SCAN, which is
-  // why they are refused, and it proves the assertion above can fail.
-  it.each([
-    ['actor_type alone', { actorType: 'system' }],
-    ['entity_id alone', { entityId: VENDOR_1 }],
-  ] as const)('%s plans as a SCAN, so the schema refuses it', async (_name, filter) => {
-    await seedLedger();
-    const where =
-      'actorType' in filter
-        ? eq(auditLog.actorType, filter.actorType)
-        : eq(auditLog.entityId, filter.entityId);
-    const lines = await plan(
-      adminAuditPageQueries(t.db, where, { page: 1, perPage: 25 }).total.toSQL(),
-    );
-    expect(scans(lines), lines.join('\n')).not.toEqual([]);
-  });
+  // The control: a shape the schema refuses DOES plan as a SCAN, which is why it is
+  // refused, and it proves the assertion above can fail. `entity_id` alone was the
+  // second control on SQLite. Postgres 18 seeks it with a skip scan of
+  // `audit_log_entity_idx`, so it no longer plans as a SCAN on every server version
+  // and cannot serve as a control. The schema still refuses it.
+  it.each([['actor_type alone', { actorType: 'system' }]] as const)(
+    '%s plans as a SCAN, so the schema refuses it',
+    async (_name, filter) => {
+      await seedLedger();
+      const where = eq(auditLog.actorType, filter.actorType);
+      const lines = await plan(
+        adminAuditPageQueries(t.db, where, { page: 1, perPage: 25 }).total.toSQL(),
+      );
+      expect(scans(lines), lines.join('\n')).not.toEqual([]);
+    },
+  );
 });

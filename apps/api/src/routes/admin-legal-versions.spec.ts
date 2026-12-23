@@ -215,8 +215,8 @@ async function expectRefused(res: Response, status: number, code: string): Promi
 
 /** A factory whose existence read always misses: the other publish has not committed yet. */
 function lostRaceFactory(): DbFactory {
-  return (env, opts) => {
-    const ctx = t.factory(env, opts);
+  return (env) => {
+    const ctx = t.factory(env);
     const query = new Proxy(ctx.db.query, {
       get(target, prop, receiver) {
         if (prop === 'legalVersions') return { findFirst: async () => undefined };
@@ -590,11 +590,16 @@ describe('GET /api/admin/legal-versions', () => {
 
 describe('isDuplicateVersionError', () => {
   it('finds the index name through a cause chain, and nothing else', () => {
-    const inner = new Error('D1_ERROR: UNIQUE constraint failed: legal_versions.document');
+    // The Postgres shape: SQLSTATE 23505 with the table and constraint the error names.
+    const unique = (table: string, constraint: string) =>
+      Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+        table,
+        constraint,
+      });
+    const inner = unique('legal_versions', 'legal_versions_document_version_key');
     expect(isDuplicateVersionError(new Error('batch failed', { cause: inner }))).toBe(true);
-    expect(isDuplicateVersionError(new Error('UNIQUE constraint failed: audit_log.id'))).toBe(
-      false,
-    );
+    expect(isDuplicateVersionError(unique('audit_log', 'audit_log_pkey'))).toBe(false);
   });
 });
 

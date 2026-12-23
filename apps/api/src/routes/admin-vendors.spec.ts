@@ -2164,14 +2164,14 @@ describe('POST /api/admin/vendors/:id/seats', () => {
   // The first batch trips `billing_accounts_vendor_key`; the re-plan writes no account.
   it('re-plans once when a billing account lands between the read and the batch', async () => {
     const RIVAL_TS = '2026-01-01T00:00:00.000Z';
-    const batch = t.db.batch.bind(t.db);
-    const batchSpy = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (
-      stmts: Parameters<typeof batch>[0],
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    const batchSpy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
     ) => {
       // What the rival seat's batch commits: the account and the ownership stamp.
       await t.db.insert(billingAccounts).values({ id: u(90), vendorId: VENDOR, name: 'MindCloud' });
       await t.db.update(vendors).set({ ownedAt: RIVAL_TS }).where(eq(vendors.id, VENDOR));
-      return batch(stmts);
+      return batch(fn);
     }) as unknown as typeof batch);
 
     const res = await provision(VENDOR, linked());

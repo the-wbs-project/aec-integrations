@@ -54,6 +54,7 @@ import type {
   ListAllAuthRecords,
 } from '../lib/supabase-admin';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { planLines } from '../test/plan-lines';
 import { seedLicense } from '../test/licenses';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import {
@@ -1286,13 +1287,12 @@ describe('GET /api/admin/users/:id/audit (AECI-693)', () => {
    * leg must be an index SEARCH and nothing may SCAN `audit_log`. An OR term that
    * no single index can serve, such as AECI-1484's `AND(OR(...), OR(...))`, makes
    * SQLite give up on the MULTI-INDEX OR and walk the table. Do not weaken this.
+   * On Postgres the plan is read with `seekOnly` (`test/plan-lines.ts`): an OR leg no
+   * index can seek still plans as a SCAN.
    */
   describe('every scope uses an index (EXPLAIN QUERY PLAN)', () => {
     async function plan(q: { sql: string; params: unknown[] }): Promise<string[]> {
-      const rows = (await t.all(`EXPLAIN QUERY PLAN ${q.sql}`, ...q.params)) as {
-        detail: string;
-      }[];
-      return rows.map((r) => r.detail);
+      return planLines(t, q, 'audit_log', { seekOnly: true });
     }
 
     async function plansFor(scope: 'all' | 'entity' | 'actor') {

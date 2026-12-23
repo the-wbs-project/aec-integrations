@@ -44,6 +44,12 @@ import {
   createDecideLicenseReleaseRequestHandler,
 } from './admin-license-release-requests';
 import { createListVendorNotificationsHandler } from './vendor-notifications';
+import { runBatch } from '../db/batch';
+import { batchSpy as spyOnBatches } from '../test/batch-spy';
+
+vi.mock('../db/batch', async (importOriginal) =>
+  (await import('../test/batch-spy')).spiedBatchModule(await importOriginal()),
+);
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -253,7 +259,7 @@ describe('PATCH /api/admin/license-release-requests/:id: approve', () => {
   it('frees the license in one batch: still live, term dates unchanged, purge and a notice', async () => {
     await t.db.insert(licenseReleaseRequests).values(request());
     const before = await readLicense();
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches(runBatch);
     const { status, body } = await patch(REQ, { action: 'approve' });
     expect(status).toBe(200);
     const parsed = AdminLicenseReleaseRequestSchema.parse(body);
@@ -266,7 +272,7 @@ describe('PATCH /api/admin/license-release-requests/:id: approve', () => {
     expect(batch).toHaveBeenCalledTimes(1);
     // request UPDATE, sentinel, license UPDATE, sentinel, audit, product mirror,
     // plan-change evidence rows (AECI-1621), reconcile, notice.
-    expect(batch.mock.calls[0]![0]).toHaveLength(9);
+    expect(batch.mock.calls[0]![1]).toHaveLength(9);
     batch.mockRestore();
 
     const after = await readLicense();
@@ -388,7 +394,7 @@ describe('PATCH /api/admin/license-release-requests/:id: approve', () => {
 describe('PATCH /api/admin/license-release-requests/:id: decline', () => {
   it('records the reason and a notice, and leaves the license and the cache alone', async () => {
     await t.db.insert(licenseReleaseRequests).values(request());
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches(runBatch);
     const { status, body } = await patch(REQ, {
       action: 'decline',
       reason: '  Not before renewal.  ',
@@ -400,7 +406,7 @@ describe('PATCH /api/admin/license-release-requests/:id: decline', () => {
       decision_note: 'Not before renewal.',
     });
     // request UPDATE, sentinel, audit, notice.
-    expect(batch.mock.calls[0]![0]).toHaveLength(4);
+    expect(batch.mock.calls[0]![1]).toHaveLength(4);
     batch.mockRestore();
 
     expect(await readRequest()).toMatchObject({

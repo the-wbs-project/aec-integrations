@@ -36,6 +36,7 @@ import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
 import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory, wrappedFactory } from '../test/racing-factory';
 import { fakeExecutionContext } from '../test/helpers';
 import {
   createAdminDmcaNoticesHandler,
@@ -130,28 +131,18 @@ async function createNotice(over: Record<string, unknown> = {}) {
 const audits = () => t.db.select().from(auditLog).where(eq(auditLog.entityType, 'dmca_notice'));
 
 /**
- * An app whose first `db.batch` runs `before()` first: the write that lands between the
+ * An app whose first batch runs `before()` first: the write that lands between the
  * handler's early read and its batch. `after()` runs once that batch has committed and
  * before the handler reads anything else: the write that lands just after this one.
  */
 function racingApp(before: () => unknown, after: () => unknown = () => {}) {
-  const realFactory = t.factory;
-  let fired = false;
-  const factory: typeof realFactory = (env, opts) => {
-    const ctx = realFactory(env, opts);
-    const batch = ctx.db.batch.bind(ctx.db) as (stmts: unknown) => Promise<unknown>;
-    (ctx.db as unknown as { batch: (stmts: unknown) => Promise<unknown> }).batch = async (
-      stmts,
-    ) => {
-      if (fired) return batch(stmts);
-      fired = true;
-      await before();
-      const out = await batch(stmts);
-      await after();
-      return out;
-    };
-    return ctx;
-  };
+  const factory = wrappedFactory(t.factory, async (attempt, run) => {
+    if (attempt > 1) return run();
+    await before();
+    const out = await run();
+    await after();
+    return out;
+  });
   const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
   a.onError(errorHandler());
   a.use('*', async (c, next) => {
@@ -487,26 +478,14 @@ describe('PATCH /api/admin/dmca-notices/:id', () => {
     const created = await createNotice();
     // Another tab saves between this request's read and its batch: simulated by moving
     // updated_at under a factory whose first read still sees the old value.
-    const realFactory = t.factory;
-    let moved = false;
-    const factory: typeof realFactory = (env, opts) => {
-      const ctx = realFactory(env, opts);
-      const batch = ctx.db.batch.bind(ctx.db) as (stmts: unknown) => Promise<unknown>;
-      (ctx.db as unknown as { batch: (stmts: unknown) => Promise<unknown> }).batch = async (
-        stmts,
-      ) => {
-        if (!moved) {
-          moved = true;
-          await t.run(
-            'UPDATE dmca_notices SET updated_at = ? WHERE id = ?',
-            '2026-11-23T15:00:00.500Z',
-            created.id,
-          );
-        }
-        return batch(stmts);
-      };
-      return ctx;
-    };
+    const factory = racingFactory(t.factory, async (attempt) => {
+      if (attempt > 1) return;
+      await t.run(
+        'UPDATE dmca_notices SET updated_at = ? WHERE id = ?',
+        '2026-11-23T15:00:00.500Z',
+        created.id,
+      );
+    });
     const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     a.onError(errorHandler());
     a.use('*', async (c, next) => {
@@ -702,9 +681,12 @@ describe('PATCH /api/admin/dmca-notices/:id', () => {
   });
 
   it('recognises the sentinel abort through a cause chain, and nothing else', () => {
-    const inner = new Error('malformed JSON');
+    // The Postgres shapes: `aeci_abort` raises SQLSTATE AE001, a unique key 23505.
+    const inner = Object.assign(new Error('dmca-notice-changed'), { code: 'AE001' });
     expect(isDmcaRaceError(new Error('batch failed', { cause: inner }))).toBe(true);
-    expect(isDmcaRaceError(new Error('UNIQUE constraint failed'))).toBe(false);
+    expect(
+      isDmcaRaceError(Object.assign(new Error('duplicate key value'), { code: '23505' })),
+    ).toBe(false);
   });
 });
 

@@ -115,15 +115,17 @@ describe('PATCH /api/admin/reviewers/:id', () => {
       currentState: 'banned',
     });
     // The erasure commits between the reinstate's read and its batch.
-    const real = t.db.batch.bind(t.db);
-    const batch = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const real = t.db.$client.exclusive.bind(t.db.$client);
+    const batch = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db.update(workflowInstances).set({
         currentState: 'erased',
         finalOutcome: 'completed',
         completedAt: '2026-12-03T00:00:00Z',
       });
       await t.db.delete(profiles).where(eq(profiles.id, u(1)));
-      return real(stmts);
+      return real(fn);
     }) as never);
     const res = await patch(u(1), { action: 'unban' });
     batch.mockRestore();
@@ -139,12 +141,14 @@ describe('PATCH /api/admin/reviewers/:id', () => {
 
   it('a second ban that loses a double-click race writes nothing (422)', async () => {
     await t.db.insert(profiles).values({ id: u(1) });
-    const real = t.db.batch.bind(t.db);
-    const batch = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const real = t.db.$client.exclusive.bind(t.db.$client);
+    const batch = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db
         .update(profiles)
         .set({ bannedAt: '2026-12-03T00:00:00.000Z', banReason: 'first click' });
-      return real(stmts);
+      return real(fn);
     }) as never);
     const res = await patch(u(1), { action: 'ban', reason: 'second click' });
     batch.mockRestore();

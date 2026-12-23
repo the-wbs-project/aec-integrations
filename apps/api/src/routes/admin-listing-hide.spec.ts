@@ -42,6 +42,7 @@ import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
 import type { AuthzVariables } from '../lib/authz';
 import { checkProductLiveUnderHiddenVendor } from '../lib/data-quality';
 import type { DbFactory } from '../lib/handler-utils';
+import { racingFactory as racingBatches } from '../test/racing-factory';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import {
@@ -371,24 +372,12 @@ describe('POST /api/admin/vendors/:id/hide', () => {
 
   it('answers LISTING_CHANGED_WHILE_SAVING on a lost race and writes nothing', async () => {
     // A product of the company is hidden on its own between the read and the batch.
-    const racing: DbFactory = (env, opts) => {
-      const ctx = t.factory(env, opts);
-      const db = new Proxy(ctx.db, {
-        get(target, prop, receiver) {
-          if (prop === 'batch') {
-            return async (stmts: Parameters<typeof target.batch>[0]) => {
-              await t.run(
-                `UPDATE products SET hidden_at = '2026-11-09T00:00:00.000Z', hidden_hide_id = 'x' WHERE id = ?`,
-                P_REVIT,
-              );
-              return target.batch(stmts);
-            };
-          }
-          return Reflect.get(target, prop, receiver);
-        },
-      });
-      return { ...ctx, db };
-    };
+    const racing: DbFactory = racingBatches(t.factory, async () => {
+      await t.run(
+        `UPDATE products SET hidden_at = '2026-11-09T00:00:00.000Z', hidden_hide_id = 'x' WHERE id = ?`,
+        P_REVIT,
+      );
+    });
     const res = await call(`/api/admin/vendors/${VENDOR_A}/hide`, HIDE_BODY, { factory: racing });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('LISTING_CHANGED_WHILE_SAVING');
@@ -467,27 +456,10 @@ describe('POST /api/admin/vendors/:id/restore', () => {
 
   /** A factory whose first `batch` runs `before` first: a write landing between this
    *  request's read and its batch. */
-  const racingFactory = (before: () => Promise<unknown>): DbFactory => {
-    let fired = false;
-    return (env, opts) => {
-      const ctx = t.factory(env, opts);
-      const db = new Proxy(ctx.db, {
-        get(target, prop, receiver) {
-          if (prop === 'batch') {
-            return async (stmts: Parameters<typeof target.batch>[0]) => {
-              if (!fired) {
-                fired = true;
-                await before();
-              }
-              return target.batch(stmts);
-            };
-          }
-          return Reflect.get(target, prop, receiver);
-        },
-      });
-      return { ...ctx, db };
-    };
-  };
+  const racingFactory = (before: () => Promise<unknown>): DbFactory =>
+    racingBatches(t.factory, async (attempt) => {
+      if (attempt === 1) await before();
+    });
   const restoreWith = (id: string, factory: DbFactory) =>
     call(`/api/admin/vendors/${id}/restore`, { reason: 'The order was lifted.' }, { factory });
 
@@ -644,11 +616,12 @@ describe('product_live_under_hidden_vendor (data quality)', () => {
     expect(finding.lines).toEqual(['Revit (revit) under hidden vendor autodesk']);
     // AECI-1951: the hidden vendor's page, where Listing visibility restores it.
     expect(finding.links).toEqual([expect.stringMatching(/^\/admin\/vendors\/.+/)]);
-    // A clean seed has no hidden vendor at all.
+    expect(await t.db.select().from(vendors).where(isNull(vendors.hiddenAt))).toHaveLength(1);
+    // A clean seed has no hidden vendor at all. Last: on Postgres a second `makeTestDb`
+    // resets the worker's one database, so `t` reads the fresh state after this.
     const fresh = await makeTestDb();
     expect(await checkProductLiveUnderHiddenVendor(fresh.db)).toEqual({ lines: [], links: [] });
-    fresh.dispose();
-    expect(await t.db.select().from(vendors).where(isNull(vendors.hiddenAt))).toHaveLength(1);
+    await fresh.dispose();
   });
 
   it('flags a product left hidden by a child row whose company hide was restored', async () => {

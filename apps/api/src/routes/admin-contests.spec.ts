@@ -283,13 +283,15 @@ describe('PATCH /api/admin/contests/:id', () => {
       transitions: (await t.db.select().from(workflowTransitions)).length,
     });
     const before = await count();
-    const original = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db
         .update(integrationFieldChallenges)
         .set({ status: 'withdrawn', updatedAt: new Date(Date.now() + 1000).toISOString() })
         .where(eq(integrationFieldChallenges.id, id));
-      return original(stmts);
+      return original(fn);
     }) as never);
     const res = await call(ADMIN, 'PATCH', `/api/admin/contests/${id}`, { decision: 'accept' });
     spy.mockRestore();

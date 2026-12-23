@@ -197,8 +197,8 @@ describe('PUT /api/admin/products/:id/module-of', () => {
   });
 
   it('refuses when the platform became a module between the read and the batch', async () => {
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (queries) => {
       await t.db
         .insert(productExtensions)
         .values({ productId: PLATFORM_2, hostProductId: PLATFORM, kind: 'module' });

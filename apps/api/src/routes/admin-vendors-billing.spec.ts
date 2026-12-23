@@ -50,6 +50,12 @@ import {
   createAdminUpdateBillingEmailHandler,
   createAdminVendorBillingHandler,
 } from './admin-vendors-billing';
+import { runBatch } from '../db/batch';
+import { batchSpy as spyOnBatches, batchesSql } from '../test/batch-spy';
+
+vi.mock('../db/batch', async (importOriginal) =>
+  (await import('../test/batch-spy')).spiedBatchModule(await importOriginal()),
+);
 
 const ADMIN_USER = '00000000-0000-4000-8000-000000000105';
 
@@ -177,7 +183,7 @@ describe('GET /api/admin/vendors/:id/billing', () => {
       requestHeaders: new Headers({ 'cf-connecting-ip': '203.0.113.7' }),
       actorType: 'user',
     });
-    await t.db.batch([...acceptance.stmts] as BatchTuple);
+    await runBatch(t.db, [...acceptance.stmts] as BatchTuple);
     const auditBefore = (await t.db.select().from(auditLog)).length;
 
     const { status, headers, body } = await call(VENDOR);
@@ -615,11 +621,8 @@ describe('PUT /api/admin/vendors/:id/billing/email', () => {
   it('sets the address in one batch: the UPDATE and one admin audit row', async () => {
     const account = await seedBillingAccount(t.db, VENDOR);
     await seedLicense(t.db, VENDOR, { endsAt: '2099-01-01' });
-    const sqls: string[][] = [];
-    const capturing = wrappedFactory(t.factory, (_attempt, run, stmts) => {
-      sqls.push((stmts as unknown as { toSQL(): { sql: string } }[]).map((s) => s.toSQL().sql));
-      return run();
-    });
+    const spy = spyOnBatches(runBatch);
+    const capturing = t.factory;
 
     const { status, body } = await put(VENDOR, { billing_email: 'ap@acme.example' }, capturing);
 
@@ -629,6 +632,7 @@ describe('PUT /api/admin/vendors/:id/billing/email', () => {
     });
     expect(await stored(account)).toBe('ap@acme.example');
 
+    const sqls = batchesSql(spy);
     expect(sqls).toHaveLength(1);
     expect(sqls[0]).toHaveLength(2);
     expect(sqls[0]![0]).toMatch(/^update "billing_accounts"/);

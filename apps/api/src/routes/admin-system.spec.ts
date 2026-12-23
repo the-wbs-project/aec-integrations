@@ -756,12 +756,19 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
     // read-side guard. Belt and braces on purpose: the column and the wire enum
     // are two vocabularies that a future migration could let drift, and the
     // screen must degrade to "no outcome" rather than emit an unvalidatable one.
-    await t.exec('PRAGMA ignore_check_constraints = ON');
-    await seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
-      finishedAt: '2026-08-13T04:00:01.000Z',
-      outcome: 'partial',
-    });
-    await t.exec('PRAGMA ignore_check_constraints = OFF');
+    // On Postgres: drop the CHECK, seed, and put it back `NOT VALID`, so it holds for
+    // new rows and leaves this one alone (SQLite's `ignore_check_constraints`).
+    await t.run('ALTER TABLE job_runs DROP CONSTRAINT job_runs_outcome_check');
+    try {
+      await seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
+        finishedAt: '2026-08-13T04:00:01.000Z',
+        outcome: 'partial',
+      });
+    } finally {
+      await t.run(
+        "ALTER TABLE job_runs ADD CONSTRAINT job_runs_outcome_check CHECK (outcome IN ('ok', 'failed', 'skipped')) NOT VALID",
+      );
+    }
 
     const row = cron(await system(), 'waf-poll');
     expect(row.last_outcome).toBeNull();
@@ -857,10 +864,12 @@ describe('GET /api/admin/system — D1 footprint', () => {
     expect(Object.keys(byTable).some((n) => n.startsWith('_cf_'))).toBe(false);
   });
 
-  // AECI-1484: the default load reads `page_views` and `audit_log` off their rowid
-  // range rather than a `COUNT(*)` that walks every index entry. The estimate must
-  // agree with the count on an append-only table and after an oldest-first prune
-  // (the §7.4 retention shape), and only `?recompute=1` may count them.
+  // AECI-1484: the default load reads `page_views` and `audit_log` from an estimate
+  // rather than a `COUNT(*)` that walks the whole table. On Postgres the estimate is the
+  // planner's `pg_class.reltuples` as of the last `ANALYZE` (`tableRowEstimate`), so the
+  // specs `ANALYZE` where the old ones relied on the rowid range. It matches the count
+  // once analyzed, a delete shows only at the next `ANALYZE`, and only `?recompute=1`
+  // counts the two tables.
   describe('estimated big tables (AECI-1484)', () => {
     async function seedBigTables(): Promise<void> {
       const pv = 'INSERT INTO page_views (path, created_at) VALUES (?, ?)';
@@ -875,11 +884,14 @@ describe('GET /api/admin/system — D1 footprint', () => {
         );
       }
     }
+    /** What autovacuum does on a deployed tier: refresh the planner's row counts. */
+    const analyze = () => t.exec('ANALYZE page_views; ANALYZE audit_log');
     const rowFor = (body: AdminSystemResponse, table: string) =>
       body.database.tables.find((r) => r.table === table);
 
-    it('marks both as estimated and matches the true count on an append-only table', async () => {
+    it('marks both as estimated and matches the true count once analyzed', async () => {
       await seedBigTables();
+      await analyze();
       const body = await system();
       expect(rowFor(body, 'page_views')).toEqual({ table: 'page_views', rows: 6, estimated: true });
       expect(rowFor(body, 'audit_log')).toEqual({ table: 'audit_log', rows: 4, estimated: true });
@@ -890,20 +902,24 @@ describe('GET /api/admin/system — D1 footprint', () => {
       ]);
     });
 
-    it('still matches the count after an oldest-first prune', async () => {
+    it('matches the count after an oldest-first prune, once analyzed', async () => {
       await seedBigTables();
       await t.exec("DELETE FROM page_views WHERE created_at < '2026-10-03'");
+      await analyze();
       expect(rowFor(await system(), 'page_views')?.rows).toBe(4);
     });
 
     it('reads 0 for an empty table, not null', async () => {
+      // The reset DELETEs rows but keeps the planner's counts, so analyze the empty tables.
+      await analyze();
       const body = await system();
       expect(rowFor(body, 'page_views')).toEqual({ table: 'page_views', rows: 0, estimated: true });
       expect(rowFor(body, 'audit_log')).toEqual({ table: 'audit_log', rows: 0, estimated: true });
     });
 
-    it('is an upper bound after a middle delete; ?recompute=1 counts exactly, unmarked', async () => {
+    it('lags a delete until the next ANALYZE; ?recompute=1 counts exactly, unmarked', async () => {
       await seedBigTables();
+      await analyze();
       await t.exec("DELETE FROM page_views WHERE path = '/p/2'");
       expect(rowFor(await system(), 'page_views')?.rows).toBe(6);
       const exact = await system('?recompute=1');
@@ -914,22 +930,16 @@ describe('GET /api/admin/system — D1 footprint', () => {
 
     it('issues no COUNT(*) over either table on the default load', async () => {
       const statements: string[] = [];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reading drizzle's dialect to recover the built SQL text is the only way to assert query shape.
-      const anyDb = t.db as any;
-      const originalAll = anyDb.all.bind(anyDb);
-      anyDb.all = (query: unknown) => {
-        statements.push(anyDb.dialect.sqlToQuery(query).sql);
-        return originalAll(query);
-      };
+      const stop = t.onStatement((query) => statements.push(query));
       try {
         await system();
       } finally {
-        anyDb.all = originalAll;
+        stop();
       }
       const counted = statements.join('\n');
       expect(counted).not.toMatch(/COUNT\(\*\) AS n, 0 AS e FROM "page_views"/);
       expect(counted).not.toMatch(/COUNT\(\*\) AS n, 0 AS e FROM "audit_log"/);
-      expect(counted).toContain('SELECT max(rowid) FROM "page_views"');
+      expect(counted).toContain("FROM pg_class WHERE oid = to_regclass('page_views')");
     });
   });
 
@@ -961,14 +971,7 @@ describe('GET /api/admin/system — D1 footprint', () => {
    */
   it('never emits a compound SELECT wider than D1 allows (5 terms)', async () => {
     const statements: string[] = [];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reading drizzle's dialect to recover the built SQL text is the only way to assert query shape.
-    const anyDb = t.db as any;
-    const dialect = anyDb.dialect;
-    const originalAll = anyDb.all.bind(anyDb);
-    anyDb.all = (query: unknown) => {
-      statements.push(dialect.sqlToQuery(query).sql);
-      return originalAll(query);
-    };
+    const stop = t.onStatement((query) => statements.push(query));
 
     try {
       const body = await system();
@@ -982,7 +985,7 @@ describe('GET /api/admin/system — D1 footprint', () => {
         expect(s.split('UNION ALL').length).toBeLessThanOrEqual(5);
       }
     } finally {
-      anyDb.all = originalAll;
+      stop();
     }
   });
 });

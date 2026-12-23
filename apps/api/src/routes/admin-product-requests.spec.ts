@@ -35,6 +35,12 @@ import {
   createDecideProductRequestHandler,
 } from './admin-product-requests';
 import { createListVendorNotificationsHandler } from './vendor-notifications';
+import { runBatch } from '../db/batch';
+import { batchSpy as spyOnBatches } from '../test/batch-spy';
+
+vi.mock('../db/batch', async (importOriginal) =>
+  (await import('../test/batch-spy')).spiedBatchModule(await importOriginal()),
+);
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -216,7 +222,7 @@ describe('PATCH /api/admin/product-requests/:id', () => {
     '%s links the promoted product, with its audit and portal rows in one batch',
     async (outcome, action) => {
       await t.db.insert(productRequests).values(row());
-      const batch = vi.spyOn(t.db, 'batch');
+      const batch = spyOnBatches(runBatch);
       const { status, body } = await patch(REQ, { outcome, product_id: P_PROMOTED });
       expect(status).toBe(200);
       const parsed = AdminProductRequestSchema.parse(body);
@@ -228,7 +234,7 @@ describe('PATCH /api/admin/product-requests/:id', () => {
       });
       expect(batch).toHaveBeenCalledTimes(1);
       // UPDATE, sentinel, audit row, portal row.
-      expect(batch.mock.calls[0]![0]).toHaveLength(4);
+      expect(batch.mock.calls[0]![1]).toHaveLength(4);
       batch.mockRestore();
 
       const [stored] = await t.db.select().from(productRequests);
