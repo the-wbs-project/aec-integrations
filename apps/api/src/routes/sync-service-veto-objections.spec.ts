@@ -229,10 +229,17 @@ const FALSE_ON_ITS_FACE = {
   source_url: 'https://marketplace.procore.example/apps/rivets',
 };
 const pairPage = () => call(AUTH_NOBODY, '/api/products/procore/integrations/acumatica', 'GET');
+// Ordered, because tests slice off the rows written before a request. Postgres returns an
+// unordered read in heap order, and the harness DELETE reset lets a new row take an
+// earlier slot.
 const pairNotices = async () =>
-  (await t.db.select().from(auditLog).where(eq(auditLog.action, NOTIFICATION_SENT_ACTION))).filter(
-    (r) => (r.metadata as { kind?: string } | null)?.kind === 'pair_right',
-  );
+  (
+    await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, NOTIFICATION_SENT_ACTION))
+      .orderBy(auditLog.createdAt)
+  ).filter((r) => (r.metadata as { kind?: string } | null)?.kind === 'pair_right');
 const vetoRow = async (id: string) =>
   (await t.db.query.syncServicePairVetoes.findFirst({ where: eq(syncServicePairVetoes.id, id) }))!;
 
