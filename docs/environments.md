@@ -1816,7 +1816,8 @@ that a bare catalog does not:
 Four things they do **not** cover, all of which had to be applied by hand:
 
 - **Reviews.** Only the fixtures on Dynamo for Revit are seeded, so most review sections and the moderation queue render empty.
-  `db:seed-reviews -- --remote --env <tier> --apply` writes a deterministic set; every row
+  `db:seed-reviews -- --env <tier> --apply` writes a deterministic set (from
+  `AECI_PG_URL_<TIER>_APP`, AECI-2636); every row
   carries the `aeceed00-…` id prefix so `--teardown --apply` removes exactly those. Its rows
   have `reviewer_id` NULL and an `anonymized_at` stamp at their moderation time, so the daily
   `reviews_missing_anonymized_at` check (error severity) stays at zero (AECI-1936). They keep

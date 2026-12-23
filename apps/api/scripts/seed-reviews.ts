@@ -1,5 +1,5 @@
 /**
- * Review seeder — DEV/DEMO ONLY (Node CLI; not a migration, not Worker runtime).
+ * Review seeder: DEV/DEMO ONLY (Node CLI; not a migration, not Worker runtime).
  *
  * Inserts ~150–200 realistic, AEC-flavored reviews across the EXISTING products
  * so an operator can preview a "fully going" catalog: rating summaries, the
@@ -9,36 +9,29 @@
  * so no Supabase auth / profiles seeding is needed and the public review cards
  * (which render no reviewer name) look identical to real ones.
  *
- * The deterministic PLAN + SQL generation now lives in `@aeci/shared/seed-reviews`
- * (so the `apps/datatool` Worker can reuse it against a D1 binding); this file is
- * the Node CLI shell around it — arg parsing, the `wrangler d1 execute` I/O, and
- * the `.sql` artifact. The same `--seed` produces byte-identical reviews here and
- * in the Worker because both call the shared `buildPlan`.
+ * The deterministic PLAN + SQL generation lives in `@aeci/shared/seed-reviews` (the
+ * `apps/datatool` Worker reuses it); this file is the Node CLI shell around it: arg
+ * parsing, the Postgres I/O (`scripts/lib/pg-script.ts`, AECI-2636, as the `app` role)
+ * and the `.sql` artifact.
  *
- * Stack: the app database is Cloudflare D1 (SQLite) + Drizzle (ADR 0016). This is
- * a Node CLI that does NOT touch the Worker — it works the same way the committed
- * seed files do (`seed/taxonomy.sql`, `seed/catalog.sql`, `seed/phase2-fixtures.sql`):
- * it reads the catalog from, and writes the reviews to, the LOCAL D1 via the
- * Wrangler CLI. It is NOT wired into `db:seed:local` on purpose — 150–200 random
- * reviews would move the Lighthouse/e2e fixtures and review-count assertions; this
- * is an on-demand preview tool, run by hand.
+ * It is NOT wired into `db:seed:local` on purpose: 150–200 random reviews would move
+ * the Lighthouse/e2e fixtures and review-count assertions. It is an on-demand preview
+ * tool, run by hand.
  *
- * Target defaults to the LOCAL D1 (`aeci-app-preview`, the `--local` SQLite under
- * .wrangler/). A remote env (`--remote --env staging`) is also supported, for
- * populating a deployed catalog with realistic reviews against its REAL products:
- * reviews are user content, NOT promoted catalog data, so they neither come from
- * nor conflict with the `POST /api/promote` refresh. Remote runs need
- * CLOUDFLARE_API_TOKEN (Account→D1→Edit) + CLOUDFLARE_ACCOUNT_ID; production is
- * guarded behind an explicit `--allow-production`. Run
- * `pnpm --filter @aeci/api db:setup:local` first if the LOCAL DB is empty.
+ * Target defaults to the LOCAL database (`AECI_PG_URL_LOCAL_APP`). `--env staging` (or
+ * `--env demo`) populates a deployed catalog with realistic reviews against its REAL
+ * products, from `AECI_PG_URL_<TIER>_APP`: reviews are user content, NOT promoted
+ * catalog data, so they neither come from nor conflict with the `POST /api/promote`
+ * refresh. `--remote` is still accepted beside `--env`. Production is guarded behind
+ * an explicit `--allow-production`.
  *
  * What it does:
- *   1. reads products (+ their category slugs) from the target D1,
+ *   1. reads products (+ their category slugs) from the target database,
  *   2. builds a deterministic plan (seeded PRNG → stable output per `--seed`),
  *   3. emits an idempotent SQL file (`seed/reviews.sql`, gitignored): a
  *      `DELETE … WHERE id LIKE 'aeceed00-%'` header, the review `INSERT`s, then an
  *      `UPDATE products` recompute of `review_count` + both rating averages,
- *   4. on `--apply`, runs the file through `wrangler d1 execute`.
+ *   4. on `--apply`, runs the file in one SERIALIZABLE transaction.
  *
  * Idempotent + reversible: every seeded row gets a recognizable id prefix
  * (`aeceed00-…`). The file delete-then-inserts that block, so re-running never
@@ -46,18 +39,16 @@
  *
  * Usage (from repo root or apps/api):
  *   pnpm --filter @aeci/api db:seed-reviews                       # dry-run: plan + write seed/reviews.sql
- *   pnpm --filter @aeci/api db:seed-reviews -- --apply            # write + execute against local D1
+ *   pnpm --filter @aeci/api db:seed-reviews -- --apply            # write + execute against the local database
  *   pnpm --filter @aeci/api db:seed-reviews -- --teardown --apply # remove seeded rows + recompute
  *   pnpm --filter @aeci/api db:seed-reviews -- --seed=42 --apply  # a different deterministic set
  *
- *   # against a deployed env — reads THAT env's real catalog, then writes to it:
- *   CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… \
- *     pnpm --filter @aeci/api db:seed-reviews -- --remote --env staging            # dry-run
- *     pnpm --filter @aeci/api db:seed-reviews -- --remote --env staging --apply    # write
- *     pnpm --filter @aeci/api db:seed-reviews -- --remote --env staging --teardown --apply
+ *   # against a deployed env: reads THAT env's real catalog, then writes to it:
+ *   pnpm --filter @aeci/api db:seed-reviews -- --env staging            # dry-run
+ *   pnpm --filter @aeci/api db:seed-reviews -- --env staging --apply    # write
+ *   pnpm --filter @aeci/api db:seed-reviews -- --env staging --teardown --apply
  */
 
-import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 
 import {
@@ -68,14 +59,23 @@ import {
   buildSeedSql,
   buildTeardownSql,
   mulberry32,
-  PRODUCTS_QUERY,
+  PRODUCTS_QUERY_POSTGRES,
   type Plan,
   type ProductInput,
 } from '@aeci/shared/seed-reviews';
 
-/** Local D1 database name (the `--local` SQLite). Matches apps/api/wrangler.jsonc
- * + the `db:seed:*:local` scripts. */
-const DEFAULT_DB = 'aeci-app-preview';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
+import {
+  describePgTarget,
+  PG_TIERS,
+  pgRows,
+  pgTargetFor,
+  pgTransaction,
+  productionRefusal,
+  type PgTier,
+} from './lib/pg-script';
+
 /** Generated, gitignored SQL artifact. */
 const OUT_FILE = 'seed/reviews.sql';
 
@@ -87,7 +87,7 @@ interface Args {
   remote: boolean;
   env: string | undefined;
   allowProduction: boolean;
-  db: string;
+  dbFlag: string | undefined;
   out: string;
   seed: number;
 }
@@ -105,15 +105,7 @@ function parseArgs(argv: string[]): Args {
 
   const seed = seedFlag !== undefined ? Number.parseInt(seedFlag, 10) : 0x5eed;
 
-  // Default DB name follows the env when remote (aeci-app-<env>), else the local DB.
-  const db = dbFlag ?? (env ? `aeci-app-${env}` : DEFAULT_DB);
-
-  return { apply, teardown, remote, env, allowProduction, db, out: outFlag ?? OUT_FILE, seed };
-}
-
-/** Wrangler flags selecting the target DB: the local SQLite, or a remote env. */
-function targetFlags(args: Args): string[] {
-  return args.remote ? ['--env', args.env as string, '--remote'] : ['--local'];
+  return { apply, teardown, remote, env, allowProduction, dbFlag, out: outFlag ?? OUT_FILE, seed };
 }
 
 /** Reads `--name=value` or `--name value`. Returns undefined if absent. */
@@ -163,7 +155,7 @@ function printPlanSummary(plan: Plan, products: ProductInput[]): void {
   }
 }
 
-// ─── Local D1 I/O (via Wrangler) ──────────────────────────────────────────────────
+// ─── Postgres I/O ───────────────────────────────────────────────────────────────
 
 interface RawProductRow {
   id: string;
@@ -172,48 +164,9 @@ interface RawProductRow {
   category_slugs: string | null;
 }
 
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
-}
-
-/** `wrangler d1 execute --json` prints `[{results, success, meta}, …]` to stdout;
- * tolerate any leading banner by parsing from the first `[`. */
-function parseWranglerJson<T>(stdout: string): D1ExecResult<T>[] {
-  const start = stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${stdout}`);
-  return JSON.parse(stdout.slice(start)) as D1ExecResult<T>[];
-}
-
-function wranglerMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-}
-
-const WRANGLER_HINT =
-  'Run it through pnpm so wrangler is on PATH:\n  pnpm --filter @aeci/api db:seed-reviews';
-
-/** Read the catalog from the target D1 (local or `--remote --env`). Throws with a
- * helpful hint if wrangler is missing, the DB is empty/unmigrated, or auth fails. */
-function readProductsFromD1(args: Args): ProductInput[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', args.db, ...targetFlags(args), '--json', '--command', PRODUCTS_QUERY],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    const hint = args.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Edit) + CLOUDFLARE_ACCOUNT_ID, and that "${args.db}" exists for --env ${args.env}.`
-      : `Set the local DB up first:  pnpm --filter @aeci/api db:setup:local`;
-    throw new Error(
-      `Could not read products from D1 "${args.db}" (wrangler exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-    );
-  }
-  const parsed = parseWranglerJson<RawProductRow>(res.stdout);
-  const rows = parsed[0]?.results ?? [];
+/** Read the catalog from the target database. */
+async function readProducts(sdb: ScriptDb): Promise<ProductInput[]> {
+  const rows = await pgRows<RawProductRow>(sdb.client, PRODUCTS_QUERY_POSTGRES);
   return rows.map((r) => ({
     id: r.id,
     slug: r.slug,
@@ -222,64 +175,84 @@ function readProductsFromD1(args: Args): ProductInput[] {
   }));
 }
 
-/** Execute a generated `.sql` file against the target D1 (local or `--remote --env`). */
-function applySqlFile(args: Args, file: string): void {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', args.db, ...targetFlags(args), `--file=${file}`],
-    {
-      stdio: 'inherit',
-    },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    throw new Error(`wrangler d1 execute --file=${file} failed (exit ${res.status}).`);
-  }
+/** Run a generated `.sql` file in one transaction: every statement lands or none does. */
+async function applySql(sdb: ScriptDb, sql: string): Promise<void> {
+  await pgTransaction(sdb.client, async () => {
+    await sdb.client.query(sql);
+  });
 }
 
 // ─── Main ──────────────────────────────────────────────────────────────────────────
 
-export async function main(): Promise<number> {
-  const args = parseArgs(process.argv.slice(2));
+export interface SeedReviewsIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connection the caller owns (a spec's test database). Not ended here. */
+  sdb?: ScriptDb;
+}
+
+export async function main(
+  argv: string[] = process.argv.slice(2),
+  io: SeedReviewsIo = {},
+): Promise<number> {
+  const args = parseArgs(argv);
 
   if (args.remote && !args.env) {
-    console.error('--remote requires --env <staging|demo|production> (the wrangler.jsonc env).');
+    console.error('--remote requires --env <staging|demo|production>.');
     return 1;
   }
-  const targetingProd = args.remote && (args.env === 'production' || /prod/i.test(args.db));
-  if (targetingProd && !args.allowProduction) {
+  if (args.dbFlag !== undefined) {
+    console.error(
+      '--db is gone (AECI-2636). The tier picks the database: --env <tier>, or none for local.',
+    );
+    return 1;
+  }
+  if (args.env !== undefined && !(PG_TIERS as readonly string[]).includes(args.env)) {
+    console.error(`--env must be one of ${PG_TIERS.join(', ')}. Got: ${args.env}`);
+    return 1;
+  }
+  const tier = (args.env ?? 'local') as PgTier;
+  if (productionRefusal(tier, args.allowProduction)) {
     console.error(
       'Refusing to seed PRODUCTION. These are synthetic reviews and production carries real\n' +
         'user content. Pass --allow-production only if you are absolutely certain.',
     );
     return 1;
   }
+  const target = pgTargetFor(tier, 'app');
+  const remote = tier !== 'local';
 
   const mode = args.teardown ? 'TEARDOWN' : args.apply ? 'APPLY' : 'DRY RUN';
-  const target = args.remote ? `${args.db} (REMOTE --env ${args.env})` : `${args.db} (local D1)`;
   console.log('── seed-reviews ───────────────────────────────────────────');
   console.log(`Mode:   ${mode}`);
-  console.log(`Target: ${target}`);
+  console.log(`Target: ${describePgTarget(target)}`);
   console.log(`Seed:   ${args.seed}`);
   console.log(`Out:    ${args.out}`);
 
-  const products = readProductsFromD1(args);
+  const sdb =
+    io.sdb ?? (await openScriptDb(target, { env: io.env, applicationName: 'seed-reviews' }));
+  try {
+    return await run(sdb, args, tier, remote);
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
+}
+
+async function run(sdb: ScriptDb, args: Args, tier: PgTier, remote: boolean): Promise<number> {
+  const label = { db: tier, seed: args.seed };
+  const products = await readProducts(sdb);
   if (products.length === 0) {
     console.error(
-      args.remote
-        ? `\nNo products found in "${args.db}" (--env ${args.env}). Has the catalog been promoted there?`
-        : '\nNo products found in the local D1 — seed the catalog first:\n' +
-            '  pnpm --filter @aeci/api db:setup:local',
+      remote
+        ? `\nNo products found on ${tier}. Has the catalog been promoted there?`
+        : '\nNo products found in the local database. Seed the catalog first.',
     );
     return 1;
   }
 
   // ── Teardown: remove the seeded block + recompute ─────────────────────────────
   if (args.teardown) {
-    writeFileSync(args.out, buildTeardownSql({ db: args.db, seed: args.seed }));
+    const teardownSql = buildTeardownSql(label);
+    writeFileSync(args.out, teardownSql);
     console.log(`\nWrote teardown SQL → ${args.out}`);
     if (!args.apply) {
       console.log(
@@ -288,7 +261,7 @@ export async function main(): Promise<number> {
       );
       return 0;
     }
-    applySqlFile(args, args.out);
+    await applySql(sdb, teardownSql);
     console.log('\nRemoved seeded reviews and recomputed product aggregates.');
     return 0;
   }
@@ -298,21 +271,18 @@ export async function main(): Promise<number> {
   const plan = buildPlan(products, rng, Date.now());
   printPlanSummary(plan, products);
 
-  writeFileSync(args.out, buildSeedSql(plan, { db: args.db, seed: args.seed }));
+  const seedSql = buildSeedSql(plan, label);
+  writeFileSync(args.out, seedSql);
   console.log(`\nWrote ${plan.reviews.length} review(s) → ${args.out}`);
 
   if (!args.apply) {
-    const how = args.remote ? `--remote --env ${args.env} --apply` : '--apply';
-    console.log(`DRY RUN — nothing executed. Re-run with ${how} to write to ${args.db}.`);
+    console.log(`DRY RUN: nothing executed. Re-run with --apply to write to ${tier}.`);
     return 0;
   }
 
-  applySqlFile(args, args.out);
-  console.log(
-    `\nApplied ${plan.reviews.length} approved review(s) to ${args.db}` +
-      `${args.remote ? ` (--env ${args.env})` : ' (local)'}.`,
-  );
-  if (args.remote) {
+  await applySql(sdb, seedSql);
+  console.log(`\nApplied ${plan.reviews.length} approved review(s) to ${tier}.`);
+  if (remote) {
     console.log(
       'Edge cache: detail pages are s-maxage=900 (15-min TTL) — purge product cache tags\n' +
         '(POST /admin/purge, see docs/CACHE_STRATEGY.md) or wait it out for rating summaries.\n' +
@@ -325,18 +295,13 @@ export async function main(): Promise<number> {
   return 0;
 }
 
-const invokedDirectly =
-  typeof process !== 'undefined' &&
-  process.argv[1] !== undefined &&
-  process.argv[1].endsWith('seed-reviews.ts');
-
-if (invokedDirectly) {
+if (isEntryPoint(import.meta.url)) {
   main()
     .then((code) => {
       process.exitCode = code;
     })
     .catch((err: unknown) => {
-      console.error('seed-reviews: fatal', err);
+      console.error('seed-reviews: fatal', err instanceof Error ? err.message : err);
       process.exitCode = 1;
     });
 }
