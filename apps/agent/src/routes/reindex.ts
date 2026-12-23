@@ -9,14 +9,14 @@
  * ── IT WRITES NO DOMAIN STATE, SO IT EMITS NO AUDIT ROW ─────────────────────
  * `STAGE_1_SPEC.md` §26.1 requires every write that changes DOMAIN STATE to emit
  * its `audit_log` row inside the SAME `db.batch()` as the mutation. This route
- * changes no domain state. It READS D1 and writes R2 objects that are a derived
+ * changes no domain state. It READS the database and writes R2 objects that are a derived
  * projection of rows promote already wrote and already audited — the same class
  * as the Algolia index, `stats_cache` and `recompute-counts`, all of which ADR
  * 0022 exempts explicitly. Re-deriving the corpus twice produces the identical
  * bytes and changes nothing anybody could dispute.
  *
  * **Do not "fix" this by adding an audit write.** There is no batch to put it in
- * — this Worker holds D1 read-only and never opens one — so an audit row here
+ * — this Worker reads through a read-only role and never opens one — so an audit row here
  * would have to be a separate, non-atomic INSERT, which is precisely the
  * anti-pattern §26.1 exists to prevent. The operator identity is already
  * captured: `requireAccess()` sets `c.get('operator')` and the response echoes it.
@@ -37,6 +37,7 @@ import { Hono } from 'hono';
 
 import type { AccessVariables } from '../access';
 import type { Env } from '../env';
+import { type CatalogBinding, withCatalogDb } from '../lib/catalog-db';
 import {
   buildCorpus,
   CORPUS_PREFIX,
@@ -58,7 +59,7 @@ export type ReindexSkip = { slug: string; reason: string };
 /** The operator-facing summary. Every number answers "did this do what I asked". */
 export type ReindexSummary = {
   ok: boolean;
-  /** Published products read from D1. */
+  /** Published products read from the database. */
   products_read: number;
   /** Documents successfully written to R2. */
   documents_written: number;
@@ -74,7 +75,7 @@ export type ReindexSummary = {
 };
 
 /** The narrow slice of `Env` the engine needs, so a spec can stub it. */
-export type ReindexDeps = Pick<Env, 'DB' | 'CORPUS'>;
+export type ReindexDeps = Pick<Env, 'CORPUS'> & { HYPERDRIVE: CatalogBinding };
 
 /**
  * Rebuild the corpus. Exported separately from the route so it is testable
@@ -83,7 +84,9 @@ export type ReindexDeps = Pick<Env, 'DB' | 'CORPUS'>;
 export async function runReindex(env: ReindexDeps): Promise<ReindexSummary> {
   const started = Date.now();
 
-  const documents = await buildCorpus(env.DB);
+  // The database client closes as soon as the corpus is read, so it does not hold
+  // one of the invocation's connections through the R2 writes below.
+  const documents = await withCatalogDb(env.HYPERDRIVE, buildCorpus);
 
   const skipped: ReindexSkip[] = [];
   const writable: CorpusDocument[] = [];

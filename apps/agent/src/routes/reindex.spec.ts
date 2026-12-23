@@ -43,13 +43,13 @@ describe('POST /admin/reindex — the gate', () => {
     const res = await app.request(
       '/admin/reindex',
       { method: 'POST', headers: { ...JSON_TYPE, Authorization: 'Bearer secret' } },
-      { ...ENV, DB: t.db, CORPUS: r2.bucket } as unknown as Env,
+      { ...ENV, HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket } as unknown as Env,
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as { operator: string; documents_written: number };
     expect(body.operator).toBe('tool-token');
     expect(body.documents_written).toBe(8);
-    t.dispose();
+    await t.dispose();
   });
 });
 
@@ -57,7 +57,7 @@ describe('runReindex', () => {
   it('writes one markdown object per published product, with metadata', async () => {
     const t = await seedCatalog();
     const r2 = makeR2Stub();
-    const summary = await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    const summary = await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
 
     expect(summary.ok).toBe(true);
     expect(summary.products_read).toBe(8);
@@ -75,7 +75,7 @@ describe('runReindex', () => {
       updated_at: '2026-01-01T00:00:00.000Z',
     });
     expect([...r2.objects.keys()]).not.toContain(corpusKey('hidden-product'));
-    t.dispose();
+    await t.dispose();
   });
 
   it('RESPECTS the connection cap — peak in-flight puts never exceeds 6', async () => {
@@ -86,10 +86,10 @@ describe('runReindex', () => {
     // the failure is silent in both directions.
     const t = await seedCatalog();
     const r2 = makeR2Stub();
-    await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
     expect(r2.peakInFlight()).toBeGreaterThan(1);
     expect(r2.peakInFlight()).toBeLessThanOrEqual(6);
-    t.dispose();
+    await t.dispose();
   });
 
   it('reports a failed write instead of throwing, and stays ok: false', async () => {
@@ -99,11 +99,11 @@ describe('runReindex', () => {
     const r2 = makeR2Stub();
     r2.failOn(corpusKey('zoho'), 'R2 said no');
 
-    const summary = await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    const summary = await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
     expect(summary.ok).toBe(false);
     expect(summary.documents_written).toBe(7);
     expect(summary.failed).toEqual([{ slug: 'zoho', reason: 'R2 said no' }]);
-    t.dispose();
+    await t.dispose();
   });
 
   it('DELETES a stale object for a product that is no longer published', async () => {
@@ -114,12 +114,12 @@ describe('runReindex', () => {
     const r2 = makeR2Stub();
     await r2.bucket.put('products/retracted-thing.md', '# Gone');
 
-    const summary = await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    const summary = await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
     expect(summary.stale_deleted).toBe(1);
     expect(summary.stale_keys).toEqual(['products/retracted-thing.md']);
     expect(r2.deleted).toEqual(['products/retracted-thing.md']);
     expect(r2.objects.has('products/retracted-thing.md')).toBe(false);
-    t.dispose();
+    await t.dispose();
   });
 
   it('SKIPS deletion entirely when any write failed', async () => {
@@ -132,11 +132,11 @@ describe('runReindex', () => {
     await r2.bucket.put('products/retracted-thing.md', '# Gone');
     r2.failOn(corpusKey('zoho'), 'R2 said no');
 
-    const summary = await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    const summary = await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
     expect(summary.stale_deleted).toBe(0);
     expect(r2.deleted).toEqual([]);
     expect(r2.objects.has('products/retracted-thing.md')).toBe(true);
-    t.dispose();
+    await t.dispose();
   });
 
   it('never touches an object outside the corpus prefix', async () => {
@@ -144,37 +144,37 @@ describe('runReindex', () => {
     const r2 = makeR2Stub();
     await r2.bucket.put('somewhere-else/keep-me.md', '# Keep');
 
-    await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
     expect(r2.deleted).toEqual([]);
     expect(r2.objects.has('somewhere-else/keep-me.md')).toBe(true);
-    t.dispose();
+    await t.dispose();
   });
 
   it('writes NO audit_log row — this route changes no domain state', async () => {
     // Guards: §26.1 is about DOMAIN state. The corpus is a derived projection of
     // rows promote already wrote and already audited, in the same exempt class
-    // as the Algolia index (ADR 0022). This Worker holds D1 read-only and opens
+    // as the Algolia index (ADR 0022). This Worker reads through a read-only role and opens
     // no batch, so an audit row here could only be a separate non-atomic INSERT
     // — the exact anti-pattern the invariant exists to prevent.
     const t = await seedCatalog();
-    addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
+    await addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
     const r2 = makeR2Stub();
-    await runReindex({ DB: t.db, CORPUS: r2.bucket });
-    const rows = t.raw.prepare('SELECT COUNT(*) AS n FROM audit_log').get() as { n: number };
-    expect(rows.n).toBe(0);
-    t.dispose();
+    await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
+    const [rows] = await t.all<{ n: number }>('SELECT COUNT(*)::int AS n FROM audit_log');
+    expect(rows!.n).toBe(0);
+    await t.dispose();
   });
 
   it('is idempotent — a second run rewrites the same bytes and deletes nothing', async () => {
     const t = await seedCatalog();
     const r2 = makeR2Stub();
-    const first = await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    const first = await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
     const before = r2.objects.get(corpusKey('zoho'))?.body;
-    const second = await runReindex({ DB: t.db, CORPUS: r2.bucket });
+    const second = await runReindex({ HYPERDRIVE: t.hyperdrive, CORPUS: r2.bucket });
 
     expect(second.documents_written).toBe(first.documents_written);
     expect(second.stale_deleted).toBe(0);
     expect(r2.objects.get(corpusKey('zoho'))?.body).toBe(before);
-    t.dispose();
+    await t.dispose();
   });
 });

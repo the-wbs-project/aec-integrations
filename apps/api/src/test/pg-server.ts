@@ -77,15 +77,17 @@ export async function withAdmin<T>(url: string, fn: (c: pg.Client) => Promise<T>
 
 /**
  * Create `name` with the configured locale and apply every Postgres migration to it,
- * unless a database of that name already exists. Returns true when it built one.
+ * unless a database of that name already exists. `migrationsDir` defaults to this
+ * package's `migrations-pg/`; `apps/agent`'s test setup passes the path from its own cwd. Returns true when it built one.
  * Built under a temporary name and renamed, so a crash never leaves a half-built
  * template behind under the real name.
  */
 export async function ensureBaselineDatabase(
   url: string,
   name: string,
-  opts: { isTemplate?: boolean } = {},
+  opts: { isTemplate?: boolean; migrationsDir?: string } = {},
 ): Promise<boolean> {
+  const dir = opts.migrationsDir ?? PG_MIGRATIONS_DIR;
   dbName(name);
   return withAdmin(url, async (admin) => {
     const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name]);
@@ -96,8 +98,8 @@ export async function ensureBaselineDatabase(
     const client = new pg.Client({ connectionString: withDatabase(url, building) });
     await client.connect();
     try {
-      for (const file of pgMigrationFiles()) {
-        for (const stmt of pgMigrationStatements(file)) await client.query(stmt);
+      for (const file of pgMigrationFiles(dir)) {
+        for (const stmt of pgMigrationStatements(file, dir)) await client.query(stmt);
       }
       await client.query('ANALYZE');
     } finally {

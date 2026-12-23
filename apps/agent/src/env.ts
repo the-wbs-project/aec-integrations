@@ -11,11 +11,11 @@
  */
 
 export type Env = {
-  // ── D1: the application database (ADR 0016), read-only for this Worker ─────
-  //    Default wrangler env → `aeci-app-preview`; `env.production` →
-  //    `aeci-app-production`. This Worker never migrates the schema; apps/api
-  //    owns it, which is why there is no `migrations_dir` in wrangler.jsonc.
-  DB: D1Database;
+  // ── Hyperdrive: the application database (ADR 0065), read-only ─────────────
+  //    This Worker's OWN Hyperdrive config, which connects as the tier's
+  //    read-only role (AECI-2637). `src/lib/catalog-db.ts` opens one client per
+  //    invocation. This Worker never migrates the schema; apps/api owns it.
+  HYPERDRIVE: Hyperdrive;
 
   // ── Workers AI ─────────────────────────────────────────────────────────────
   //    Flue reaches Workers AI models (`cloudflare/...` specifiers) through

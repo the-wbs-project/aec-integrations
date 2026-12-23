@@ -10,7 +10,7 @@ function caller(stub: ReturnType<typeof makeApiStub>) {
 describe('get_product', () => {
   it('calls the public product endpoint and returns its payload', async () => {
     // Guards: it must go through the API Worker, which owns the allowlist and
-    // the mappers — not through D1.
+    // the mappers — not through the database.
     const stub = makeApiStub(() => ({ status: 200, body: { slug: 'zoho', name: 'Zoho' } }));
     const out = await getProduct(caller(stub), { slug: 'zoho' });
     expect(stub.calls).toEqual(['/api/products/zoho']);

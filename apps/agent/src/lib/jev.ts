@@ -45,7 +45,7 @@
  *
  * The user's question is the ONLY non-corpus datum that crosses the boundary.
  * No user identity, no session or conversation id, no agent instance id, no IP,
- * no D1 row, and no internal column goes with it. The request carries no
+ * no database row, and no internal column goes with it. The request carries no
  * headers beyond `authorization` and `content-type`. Nothing in this module
  * reads `Env` beyond the API key, which is why it takes the key by argument.
  *

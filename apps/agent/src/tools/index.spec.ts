@@ -4,7 +4,7 @@ import { createCatalogTools } from './index';
 import { DENIED_COLUMNS, DENIED_TABLES, findDeniedKeys } from '../lib/columns';
 import { makeApiStub } from '../test/api-stub';
 import { addEvidencedPair, addIntegration, IDS, seedCatalog } from '../test/catalog-fixture';
-import type { ShimHandle } from '../test/d1';
+import type { PgHandle } from '../test/pg';
 
 /**
  * The privacy assertion, and the reason the tools live behind a registry.
@@ -79,11 +79,11 @@ function publicApiStub() {
 }
 
 async function invokeEveryTool(
-  t: ShimHandle,
+  t: PgHandle,
   stub: ReturnType<typeof makeApiStub>,
 ): Promise<{ name: string; output: unknown }[]> {
   const tools = createCatalogTools({
-    DB: t.db,
+    HYPERDRIVE: t.hyperdrive,
     AI_SEARCH: aiSearchStub(),
     API: stub.fetcher as unknown as Fetcher,
   });
@@ -115,7 +115,7 @@ describe('catalog tool registry', () => {
     // a runtime failure in the agent rather than a build one.
     const stub = publicApiStub();
     const names = createCatalogTools({
-      DB: {} as D1Database,
+      HYPERDRIVE: { connectionString: 'postgres://unused.invalid/none' },
       AI_SEARCH: aiSearchStub(),
       API: stub.fetcher as unknown as Fetcher,
     }).map((t) => t.name);
@@ -137,7 +137,7 @@ describe('catalog tool registry', () => {
     const stub = publicApiStub();
     let fetched = 0;
     const tools = createCatalogTools({
-      DB: {} as D1Database,
+      HYPERDRIVE: { connectionString: 'postgres://unused.invalid/none' },
       AI_SEARCH: aiSearchStub(),
       API: stub.fetcher as unknown as Fetcher,
       TYPESAFE_API_KEY: 'a-real-looking-key',
@@ -167,7 +167,7 @@ describe('catalog tool registry', () => {
     const stub = publicApiStub();
     const tools = createCatalogTools(
       {
-        DB: {} as D1Database,
+        HYPERDRIVE: { connectionString: 'postgres://unused.invalid/none' },
         AI_SEARCH: aiSearchStub(),
         API: stub.fetcher as unknown as Fetcher,
         TYPESAFE_API_KEY: 'k',
@@ -186,7 +186,7 @@ describe('catalog tool registry', () => {
     // Guards: the description is the model's ONLY documentation for a tool.
     const stub = publicApiStub();
     for (const tool of createCatalogTools({
-      DB: {} as D1Database,
+      HYPERDRIVE: { connectionString: 'postgres://unused.invalid/none' },
       AI_SEARCH: aiSearchStub(),
       API: stub.fetcher as unknown as Fetcher,
     })) {
@@ -195,19 +195,19 @@ describe('catalog tool registry', () => {
   });
 
   it('NO tool emits any denied column name', async () => {
-    // Guards: the point of the spike. Every row in D1 is public; the risk is an
-    // INTERNAL COLUMN on a public table. The two D1 tools build their own output
+    // Guards: the point of the spike. Every row in the database is public; the risk is an
+    // INTERNAL COLUMN on a public table. The two database tools build their own output
     // here, so this catches a widened SELECT directly; the three entity tools are
     // checked for a wrapper that adds a key of its own.
     const t = await seedCatalog();
-    addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
-    addEvidencedPair(t, 'e1', IDS.zoho, IDS.isqft);
+    await addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
+    await addEvidencedPair(t, 'e1', IDS.zoho, IDS.isqft);
     const stub = publicApiStub();
 
     for (const { name, output } of await invokeEveryTool(t, stub)) {
       expect(findDeniedKeys(output), `tool "${name}" leaked a denied column`).toEqual([]);
     }
-    t.dispose();
+    await t.dispose();
   });
 
   it.each(DENIED_COLUMNS)('no tool output contains the denied column "%s"', async (column) => {
@@ -215,14 +215,14 @@ describe('catalog tool registry', () => {
     // column rather than the tool. Adding a name to DENIED_COLUMNS extends the
     // suite without touching it.
     const t = await seedCatalog();
-    addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
+    await addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
     const stub = publicApiStub();
 
     for (const { name, output } of await invokeEveryTool(t, stub)) {
       const leaked = findDeniedKeys(output).filter((path) => path.endsWith(`.${column}`));
       expect(leaked, `tool "${name}" leaked "${column}"`).toEqual([]);
     }
-    t.dispose();
+    await t.dispose();
   });
 
   it.each(DENIED_TABLES)('no tool names the denied table "%s" in its SQL', async (table) => {

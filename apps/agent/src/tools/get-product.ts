@@ -1,7 +1,7 @@
 /**
  * `get_product` — the public product detail record, fetched from the API Worker.
  *
- * It does NOT query D1. `GET /api/products/:slug` already applies the shipped
+ * It does NOT query the database. `GET /api/products/:slug` already applies the shipped
  * column allowlist and mappers in `apps/api/src/lib/drizzle-helpers.ts`, so the
  * agent gets exactly the payload the public product page renders and nothing
  * else. See `src/lib/api-client.ts` for why that seam exists and for the

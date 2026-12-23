@@ -26,7 +26,7 @@
  *
  * ── SQL RULES (the same four `find_products` obeys) ─────────────────────────
  * Hand-written, parameterised, explicit column lists, no `SELECT *`. Name
- * ordering is `COLLATE NOCASE` with an id tiebreaker (AECI-825 / AECI-99) via
+ * ordering is case-folded with an id tiebreaker (AECI-825 / AECI-99) via
  * `src/lib/collation.ts`. The model never reaches this module at all — the
  * reindex route is operator-triggered — but the rules are the same so that a
  * future reader does not have to work out which file is allowed to relax them.
@@ -45,6 +45,7 @@ import { liveEvidencedPairSql, liveIntegrationSql } from '@aeci/shared/live-inte
 import { visibleProductSql, visibleVendorSql } from '@aeci/shared/listing-visibility';
 
 import { CONNECTOR_EVIDENCED_BUCKET, UNKNOWN_MECHANISM_BUCKET } from '../tools/count-integrations';
+import type { CatalogDb } from './catalog-db';
 import { orderByTextThenId, textThenIdTerms } from './collation';
 
 /**
@@ -175,52 +176,55 @@ SELECT p.id AS id,
        p.website AS website,
        p.api_docs_url AS api_docs_url,
        p.product_role AS product_role,
-       p.usefulness AS usefulness,
+       p.usefulness::text AS usefulness,
        p.updated_at AS updated_at,
        v.slug AS vendor_slug,
        v.company_name AS vendor_name
 FROM products p
-LEFT JOIN product_vendors pv ON pv.product_id = p.id AND pv.is_primary = 1
-LEFT JOIN vendors v ON v.id = pv.vendor_id AND v.promotion_status = ? AND ${visibleVendorSql('v')}
-WHERE p.promotion_status = ? AND ${visibleProductSql('p')}
+LEFT JOIN product_vendors pv ON pv.product_id = p.id AND pv.is_primary = true
+LEFT JOIN vendors v ON v.id = pv.vendor_id AND v.promotion_status = $1 AND ${visibleVendorSql('v')}
+WHERE p.promotion_status = $1 AND ${visibleProductSql('p')}
 ${orderByTextThenId('p.name', 'p.id')}
 `;
 
 /**
  * All four taxonomy facets for all published products, in ONE statement.
  *
- * Per-product queries would be four D1 round trips per product; on a catalogue
- * of hundreds that is the shape that turns a reindex into a timeout. Four
- * compound terms, under D1's five-term ceiling on a compound SELECT.
+ * Per-product queries would be four round trips per product; on a catalogue
+ * of hundreds that is the shape that turns a reindex into a timeout. The union
+ * is wrapped in an outer SELECT because Postgres sorts a UNION by output column
+ * names only, and the name sort is an expression (`lib/collation.ts`).
  */
 const TERMS_SQL = `
-SELECT pc.product_id AS product_id, 'categories' AS facet, tc.name AS term_name, tc.slug AS term_slug
-FROM product_categories pc
-JOIN taxonomy_categories tc ON tc.id = pc.category_id
-JOIN products p ON p.id = pc.product_id AND p.promotion_status = ? AND ${visibleProductSql('p')}
+SELECT u.product_id AS product_id, u.facet AS facet, u.term_name AS term_name, u.term_slug AS term_slug
+FROM (
+  SELECT pc.product_id AS product_id, 'categories'::text AS facet, tc.name AS term_name, tc.slug AS term_slug
+  FROM product_categories pc
+  JOIN taxonomy_categories tc ON tc.id = pc.category_id
+  JOIN products p ON p.id = pc.product_id AND p.promotion_status = $1 AND ${visibleProductSql('p')}
 
-UNION ALL
+  UNION ALL
 
-SELECT pa.product_id, 'audiences', ta.name, ta.slug
-FROM product_audiences pa
-JOIN taxonomy_audiences ta ON ta.id = pa.audience_id
-JOIN products p ON p.id = pa.product_id AND p.promotion_status = ? AND ${visibleProductSql('p')}
+  SELECT pa.product_id, 'audiences', ta.name, ta.slug
+  FROM product_audiences pa
+  JOIN taxonomy_audiences ta ON ta.id = pa.audience_id
+  JOIN products p ON p.id = pa.product_id AND p.promotion_status = $1 AND ${visibleProductSql('p')}
 
-UNION ALL
+  UNION ALL
 
-SELECT pp.product_id, 'phases', tp.name, tp.slug
-FROM product_phases pp
-JOIN taxonomy_phases tp ON tp.id = pp.phase_id
-JOIN products p ON p.id = pp.product_id AND p.promotion_status = ? AND ${visibleProductSql('p')}
+  SELECT pp.product_id, 'phases', tp.name, tp.slug
+  FROM product_phases pp
+  JOIN taxonomy_phases tp ON tp.id = pp.phase_id
+  JOIN products p ON p.id = pp.product_id AND p.promotion_status = $1 AND ${visibleProductSql('p')}
 
-UNION ALL
+  UNION ALL
 
-SELECT pt.product_id, 'trades', tt.name, tt.slug
-FROM product_trades pt
-JOIN taxonomy_trades tt ON tt.id = pt.trade_id
-JOIN products p ON p.id = pt.product_id AND p.promotion_status = ? AND ${visibleProductSql('p')}
-
-ORDER BY product_id ASC, facet ASC, ${textThenIdTerms('term_name', 'term_slug')}
+  SELECT pt.product_id, 'trades', tt.name, tt.slug
+  FROM product_trades pt
+  JOIN taxonomy_trades tt ON tt.id = pt.trade_id
+  JOIN products p ON p.id = pt.product_id AND p.promotion_status = $1 AND ${visibleProductSql('p')}
+) u
+ORDER BY u.product_id ASC, u.facet ASC, ${textThenIdTerms('u.term_name', 'u.term_slug')}
 `;
 
 /**
@@ -229,15 +233,19 @@ ORDER BY product_id ASC, facet ASC, ${textThenIdTerms('term_name', 'term_slug')}
  *
  * Four arms, not two: an edge is a fact about both of its endpoints, so each of
  * the two tables contributes a source-side and a target-side row. Written as a
- * UNION rather than an `OR` across the endpoint columns for the reason
- * `apps/api/src/lib/connector-reach.ts` records — SQLite uses neither index
- * through that kind of OR.
+ * UNION rather than an `OR` across the endpoint columns, so each arm can use its
+ * own endpoint column's index. Wrapped in an outer SELECT for the name sort, as
+ * {@link TERMS_SQL} is.
  *
- * The CONNECTOR is joined with `LEFT JOIN … AND promotion_status = ?` on
+ * The CONNECTOR is joined with `LEFT JOIN … AND promotion_status = $2` on
  * purpose. Its own promotion is deliberately not part of membership (the edge
  * still counts), but naming an unpromoted product in a published document would
  * surface a record the site does not show. An unpromoted connector therefore
  * yields a NULL name and the document says "via a connector".
+ *
+ * Placeholders: `$1` the unknown-mechanism bucket, `$2` the promoted status, `$3`
+ * the connector bucket. The bucket labels are cast to `text` so the union's
+ * column type does not hang on an untyped parameter.
  *
  * Every branch reads LIVE rows only: the `integrations` branches since AECI-1010,
  * the evidenced branches since AECI-1091. A retired edge stays
@@ -245,44 +253,47 @@ ORDER BY product_id ASC, facet ASC, ${textThenIdTerms('term_name', 'term_slug')}
  * only on demand.
  */
 const EDGES_SQL = `
-SELECT src.id AS product_id,
-       tgt.slug AS partner_slug,
-       tgt.name AS partner_name,
-       COALESCE(i.mechanism_kind, ?) AS mechanism,
-       NULL AS connector_name,
-       i.id AS edge_id
-FROM integrations i
-JOIN products src ON src.id = i.source_product_id AND src.promotion_status = ?
-JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = ?
-WHERE ${liveIntegrationSql('i')}
+SELECT e.product_id AS product_id, e.partner_slug AS partner_slug, e.partner_name AS partner_name,
+       e.mechanism AS mechanism, e.connector_name AS connector_name, e.edge_id AS edge_id
+FROM (
+  SELECT src.id AS product_id,
+         tgt.slug AS partner_slug,
+         tgt.name AS partner_name,
+         COALESCE(i.mechanism_kind, $1::text) AS mechanism,
+         NULL::text AS connector_name,
+         i.id AS edge_id
+  FROM integrations i
+  JOIN products src ON src.id = i.source_product_id AND src.promotion_status = $2
+  JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = $2
+  WHERE ${liveIntegrationSql('i')}
 
-UNION ALL
+  UNION ALL
 
-SELECT tgt.id, src.slug, src.name, COALESCE(i.mechanism_kind, ?), NULL, i.id
-FROM integrations i
-JOIN products src ON src.id = i.source_product_id AND src.promotion_status = ?
-JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = ?
-WHERE ${liveIntegrationSql('i')}
+  SELECT tgt.id, src.slug, src.name, COALESCE(i.mechanism_kind, $1::text), NULL::text, i.id
+  FROM integrations i
+  JOIN products src ON src.id = i.source_product_id AND src.promotion_status = $2
+  JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = $2
+  WHERE ${liveIntegrationSql('i')}
 
-UNION ALL
+  UNION ALL
 
-SELECT pa.id, pb.slug, pb.name, ?, conn.name, cep.id
-FROM connector_evidenced_pairs cep
-JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = ?
-JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = ?
-LEFT JOIN products conn ON conn.id = cep.connector_product_id AND conn.promotion_status = ?
-WHERE ${liveEvidencedPairSql('cep')}
+  SELECT pa.id, pb.slug, pb.name, $3::text, conn.name, cep.id
+  FROM connector_evidenced_pairs cep
+  JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = $2
+  JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = $2
+  LEFT JOIN products conn ON conn.id = cep.connector_product_id AND conn.promotion_status = $2
+  WHERE ${liveEvidencedPairSql('cep')}
 
-UNION ALL
+  UNION ALL
 
-SELECT pb.id, pa.slug, pa.name, ?, conn.name, cep.id
-FROM connector_evidenced_pairs cep
-JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = ?
-JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = ?
-LEFT JOIN products conn ON conn.id = cep.connector_product_id AND conn.promotion_status = ?
-WHERE ${liveEvidencedPairSql('cep')}
-
-ORDER BY product_id ASC, ${textThenIdTerms('partner_name', 'edge_id')}
+  SELECT pb.id, pa.slug, pa.name, $3::text, conn.name, cep.id
+  FROM connector_evidenced_pairs cep
+  JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = $2
+  JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = $2
+  LEFT JOIN products conn ON conn.id = cep.connector_product_id AND conn.promotion_status = $2
+  WHERE ${liveEvidencedPairSql('cep')}
+) e
+ORDER BY e.product_id ASC, ${textThenIdTerms('e.partner_name', 'e.edge_id')}
 `;
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -290,43 +301,25 @@ ORDER BY product_id ASC, ${textThenIdTerms('partner_name', 'edge_id')}
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Read D1 and assemble one {@link ProductCorpusInput} per published product.
+ * Read the database and assemble one {@link ProductCorpusInput} per published
+ * product.
  *
  * Three statements for the whole catalogue, grouped in memory. Ordering comes
  * from SQL, so the grouping preserves it and nothing re-sorts here.
  */
-export async function readCorpusInputs(db: D1Database): Promise<ProductCorpusInput[]> {
-  const products = await db.prepare(PRODUCTS_SQL).bind(PROMOTED, PROMOTED).all<ProductRow>();
+export async function readCorpusInputs(db: CatalogDb): Promise<ProductCorpusInput[]> {
+  const products = await db.query<ProductRow>(PRODUCTS_SQL, [PROMOTED]);
+  const terms = await db.query<TermRow>(TERMS_SQL, [PROMOTED]);
+  const edges = await db.query<EdgeRow>(EDGES_SQL, [
+    UNKNOWN_MECHANISM_BUCKET,
+    PROMOTED,
+    CONNECTOR_EVIDENCED_BUCKET,
+  ]);
 
-  const terms = await db
-    .prepare(TERMS_SQL)
-    .bind(PROMOTED, PROMOTED, PROMOTED, PROMOTED)
-    .all<TermRow>();
+  const termsByProduct = groupBy(terms, (r) => r.product_id);
+  const edgesByProduct = groupBy(edges, (r) => r.product_id);
 
-  const edges = await db
-    .prepare(EDGES_SQL)
-    .bind(
-      UNKNOWN_MECHANISM_BUCKET,
-      PROMOTED,
-      PROMOTED,
-      UNKNOWN_MECHANISM_BUCKET,
-      PROMOTED,
-      PROMOTED,
-      CONNECTOR_EVIDENCED_BUCKET,
-      PROMOTED,
-      PROMOTED,
-      PROMOTED,
-      CONNECTOR_EVIDENCED_BUCKET,
-      PROMOTED,
-      PROMOTED,
-      PROMOTED,
-    )
-    .all<EdgeRow>();
-
-  const termsByProduct = groupBy(terms.results, (r) => r.product_id);
-  const edgesByProduct = groupBy(edges.results, (r) => r.product_id);
-
-  return products.results.map((product) => ({
+  return products.map((product) => ({
     product,
     terms: termsByProduct.get(product.id) ?? [],
     edges: edgesByProduct.get(product.id) ?? [],
@@ -344,8 +337,8 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
   return out;
 }
 
-/** Read D1 and render every published product's document. */
-export async function buildCorpus(db: D1Database): Promise<CorpusDocument[]> {
+/** Read the database and render every published product's document. */
+export async function buildCorpus(db: CatalogDb): Promise<CorpusDocument[]> {
   return (await readCorpusInputs(db)).map(renderProductDocument);
 }
 
@@ -360,8 +353,9 @@ type UsefulnessGroup = { slug: string; name: string; points: string[] };
  * Parse `products.usefulness`, the vendor-authored "How teams use it" narrative
  * (AECI-963, `STAGE_2_5_SPEC.md` §12).
  *
- * Tolerant on purpose: the column is `text(mode: 'json')` and a malformed or
- * partially-shaped blob must drop the SECTION, never the whole document. The
+ * Tolerant on purpose: the column is `jsonb`, read back as text, so it is
+ * always valid JSON, but its SHAPE is not enforced. A partially-shaped or
+ * non-object value must drop the SECTION, never the whole document. The
  * group `name` is rendered rather than the slug because `name` is
  * server-resolved from the taxonomy row on every write path and is the label the
  * public product page interpolates verbatim.

@@ -10,7 +10,7 @@ import {
 
 describe('column denylist', () => {
   it('matches a denied column in snake_case AND camelCase', () => {
-    // Guards: a mapper between D1 and the model can change the key shape, and a
+    // Guards: a mapper between the database and the model can change the key shape, and a
     // denylist that only knew one spelling would miss the other.
     expect(isDeniedColumn('admin_notes')).toBe(true);
     expect(isDeniedColumn('adminNotes')).toBe(true);

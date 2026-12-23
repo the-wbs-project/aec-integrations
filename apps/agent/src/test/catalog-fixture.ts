@@ -3,21 +3,22 @@
  *
  * The product NAMES are chosen, not arbitrary. `ADP Workforce Now` /
  * `Access Coins Evo` / `eSUB` / `iSqFt` / `openBIM` / `Zoho` are the exact set
- * that exposes AECI-825: under SQLite's default `BINARY` collation `ADP` beats
- * `Access` on `D` vs `c`, and the three lowercase-initial names sort after
- * `Zoho`. A fixture of evenly-cased names would let a regression pass.
+ * that exposes AECI-825: in byte order `ADP` beats `Access` on `D` vs `c`, and
+ * the three lowercase-initial names sort after `Zoho`. A fixture of evenly-cased
+ * names would let a regression pass.
  *
  * `ADP Workforce Now` and `adp workforce now` are both present, and they are
- * EQUAL under `NOCASE` — that pair is what makes the `id` tiebreaker testable.
+ * EQUAL once case is folded — that pair is what makes the `id` tiebreaker
+ * testable.
  */
-import { makeShimDb, type ShimHandle } from './d1';
+import { makePgDb, type PgHandle } from './pg';
 
 /** Fixed timestamp: the schema's `created_at`/`updated_at` are NOT NULL with no
  *  SQL-side default (Drizzle supplies them), and this fixture writes raw SQL. */
 const NOW = '2026-01-01T00:00:00.000Z';
 
 export const IDS = {
-  // Ordered so the id tiebreaker has a deterministic answer for the NOCASE tie.
+  // Ordered so the id tiebreaker has a deterministic answer for the folded tie.
   adpUpper: 'p-adp-1',
   adpLower: 'p-adp-2',
   access: 'p-access',
@@ -33,23 +34,26 @@ export const IDS = {
   tradeRoofing: 't-roofing',
 } as const;
 
-/** A migrated shim seeded with the catalog above. Caller must `dispose()`. */
-export async function seedCatalog(): Promise<ShimHandle> {
-  const handle = makeShimDb();
-  const { raw } = handle;
+/** A migrated database seeded with the catalog above. Caller must `dispose()`. */
+export async function seedCatalog(): Promise<PgHandle> {
+  const handle = await makePgDb();
 
-  const insertVendor = raw.prepare(
-    `INSERT INTO vendors (id, slug, company_name, promotion_status, contact_email, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, '${NOW}', '${NOW}')`,
-  );
-  insertVendor.run(IDS.vendorAcme, 'acme', 'Acme Software', 'promoted', 'ops@acme.test');
-  insertVendor.run(IDS.vendorHidden, 'hidden-co', 'Hidden Co', 'pending', null);
+  const insertVendor = (...values: unknown[]) =>
+    handle.run(
+      `INSERT INTO vendors (id, slug, company_name, promotion_status, contact_email, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, '${NOW}', '${NOW}')`,
+      ...values,
+    );
+  await insertVendor(IDS.vendorAcme, 'acme', 'Acme Software', 'promoted', 'ops@acme.test');
+  await insertVendor(IDS.vendorHidden, 'hidden-co', 'Hidden Co', 'pending', null);
 
-  const insertProduct = raw.prepare(
-    `INSERT INTO products (id, slug, name, product_role, promotion_status, priority_tier, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, '${NOW}', '${NOW}')`,
-  );
-  insertProduct.run(
+  const insertProduct = (...values: unknown[]) =>
+    handle.run(
+      `INSERT INTO products (id, slug, name, product_role, promotion_status, priority_tier, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, '${NOW}', '${NOW}')`,
+      ...values,
+    );
+  await insertProduct(
     IDS.adpUpper,
     'adp-workforce-now',
     'ADP Workforce Now',
@@ -57,7 +61,7 @@ export async function seedCatalog(): Promise<ShimHandle> {
     'promoted',
     'tier_2',
   );
-  insertProduct.run(
+  await insertProduct(
     IDS.adpLower,
     'adp-workforce-now-eu',
     'adp workforce now',
@@ -65,7 +69,7 @@ export async function seedCatalog(): Promise<ShimHandle> {
     'promoted',
     null,
   );
-  insertProduct.run(
+  await insertProduct(
     IDS.access,
     'access-coins-evo',
     'Access Coins Evo',
@@ -73,11 +77,11 @@ export async function seedCatalog(): Promise<ShimHandle> {
     'promoted',
     null,
   );
-  insertProduct.run(IDS.esub, 'esub', 'eSUB', 'application', 'promoted', null);
-  insertProduct.run(IDS.isqft, 'isqft', 'iSqFt', 'application', 'promoted', null);
-  insertProduct.run(IDS.openbim, 'openbim', 'openBIM', 'hybrid', 'promoted', null);
-  insertProduct.run(IDS.zoho, 'zoho', 'Zoho', 'application', 'promoted', null);
-  insertProduct.run(
+  await insertProduct(IDS.esub, 'esub', 'eSUB', 'application', 'promoted', null);
+  await insertProduct(IDS.isqft, 'isqft', 'iSqFt', 'application', 'promoted', null);
+  await insertProduct(IDS.openbim, 'openbim', 'openBIM', 'hybrid', 'promoted', null);
+  await insertProduct(IDS.zoho, 'zoho', 'Zoho', 'application', 'promoted', null);
+  await insertProduct(
     IDS.connector,
     'agave-erp-sync',
     'Agave ERP Sync',
@@ -85,7 +89,7 @@ export async function seedCatalog(): Promise<ShimHandle> {
     'promoted',
     null,
   );
-  insertProduct.run(
+  await insertProduct(
     IDS.unpromoted,
     'hidden-product',
     'Hidden Product',
@@ -94,76 +98,78 @@ export async function seedCatalog(): Promise<ShimHandle> {
     null,
   );
 
-  raw
-    .prepare(
-      `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES (?, ?, 1, '${NOW}')`,
-    )
-    .run(IDS.zoho, IDS.vendorAcme);
-  raw
-    .prepare(
-      `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES (?, ?, 1, '${NOW}')`,
-    )
-    .run(IDS.esub, IDS.vendorHidden);
+  await handle.run(
+    `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES (?, ?, true, '${NOW}')`,
+    IDS.zoho,
+    IDS.vendorAcme,
+  );
+  await handle.run(
+    `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES (?, ?, true, '${NOW}')`,
+    IDS.esub,
+    IDS.vendorHidden,
+  );
 
-  raw
-    .prepare(
-      `INSERT INTO taxonomy_categories (id, slug, name, created_at, updated_at)
+  await handle.run(
+    `INSERT INTO taxonomy_categories (id, slug, name, created_at, updated_at)
        VALUES (?, 'estimating', 'Estimating', '${NOW}', '${NOW}')`,
-    )
-    .run(IDS.categoryEstimating);
-  raw
-    .prepare(
-      `INSERT INTO product_categories (product_id, category_id, created_at) VALUES (?, ?, '${NOW}')`,
-    )
-    .run(IDS.isqft, IDS.categoryEstimating);
+    IDS.categoryEstimating,
+  );
+  await handle.run(
+    `INSERT INTO product_categories (product_id, category_id, created_at) VALUES (?, ?, '${NOW}')`,
+    IDS.isqft,
+    IDS.categoryEstimating,
+  );
 
-  raw
-    .prepare(
-      `INSERT INTO taxonomy_trades (id, slug, name, description, created_at, updated_at)
+  await handle.run(
+    `INSERT INTO taxonomy_trades (id, slug, name, description, created_at, updated_at)
        VALUES (?, 'roofing', 'Roofing', 'Roofing work.', '${NOW}', '${NOW}')`,
-    )
-    .run(IDS.tradeRoofing);
-  raw
-    .prepare(
-      `INSERT INTO product_trades (product_id, trade_id, created_at) VALUES (?, ?, '${NOW}')`,
-    )
-    .run(IDS.esub, IDS.tradeRoofing);
+    IDS.tradeRoofing,
+  );
+  await handle.run(
+    `INSERT INTO product_trades (product_id, trade_id, created_at) VALUES (?, ?, '${NOW}')`,
+    IDS.esub,
+    IDS.tradeRoofing,
+  );
 
   return handle;
 }
 
 /** Add a direct `integrations` edge between two promoted products. */
-export function addIntegration(
-  handle: ShimHandle,
+export async function addIntegration(
+  handle: PgHandle,
   id: string,
   sourceId: string,
   targetId: string,
   mechanismKind: string | null,
-): void {
-  handle.raw
-    .prepare(
-      `INSERT INTO integrations (id, source_product_id, target_product_id, mechanism_kind, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'curation internal', '${NOW}', '${NOW}')`,
-    )
-    .run(id, sourceId, targetId, mechanismKind);
+): Promise<void> {
+  await handle.run(
+    `INSERT INTO integrations (id, source_product_id, target_product_id, mechanism_kind, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'curation internal', '${NOW}', '${NOW}')`,
+    id,
+    sourceId,
+    targetId,
+    mechanismKind,
+  );
 }
 
 /** Add a `connector_evidenced_pairs` row. Endpoints are sorted to satisfy the
  *  canonical-order CHECK; the connector must differ from both. */
-export function addEvidencedPair(
-  handle: ShimHandle,
+export async function addEvidencedPair(
+  handle: PgHandle,
   id: string,
   endpointOne: string,
   endpointTwo: string,
   connectorId: string = IDS.connector,
-): void {
+): Promise<void> {
   const [a, b] = [endpointOne, endpointTwo].sort();
-  handle.raw
-    .prepare(
-      `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'curation internal', '${NOW}', '${NOW}')`,
-    )
-    .run(id, connectorId, a, b);
+  await handle.run(
+    `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'curation internal', '${NOW}', '${NOW}')`,
+    id,
+    connectorId,
+    a,
+    b,
+  );
 }
 
 /**
@@ -176,8 +182,8 @@ export function addEvidencedPair(
  * narrative (AECI-963) — `{ audiences: [...], phases: [...] }`, each group
  * carrying `slug`, the server-resolved `name`, and >= 1 `points` entry.
  */
-export function enrichProduct(
-  handle: ShimHandle,
+export async function enrichProduct(
+  handle: PgHandle,
   id: string,
   fields: {
     description?: string | null;
@@ -185,23 +191,20 @@ export function enrichProduct(
     apiDocsUrl?: string | null;
     usefulness?: unknown;
   },
-): void {
-  handle.raw
-    .prepare(
-      `UPDATE products
-          SET description = COALESCE(?, description),
-              website = COALESCE(?, website),
-              api_docs_url = COALESCE(?, api_docs_url),
-              usefulness = COALESCE(?, usefulness)
-        WHERE id = ?`,
-    )
-    .run(
-      fields.description ?? null,
-      fields.website ?? null,
-      fields.apiDocsUrl ?? null,
-      fields.usefulness === undefined ? null : JSON.stringify(fields.usefulness),
-      id,
-    );
+): Promise<void> {
+  await handle.run(
+    `UPDATE products
+        SET description = COALESCE(?, description),
+            website = COALESCE(?, website),
+            api_docs_url = COALESCE(?, api_docs_url),
+            usefulness = COALESCE(?::jsonb, usefulness)
+      WHERE id = ?`,
+    fields.description ?? null,
+    fields.website ?? null,
+    fields.apiDocsUrl ?? null,
+    fields.usefulness === undefined ? null : JSON.stringify(fields.usefulness),
+    id,
+  );
 }
 
 /** The fixed `updated_at` every fixture row carries. */

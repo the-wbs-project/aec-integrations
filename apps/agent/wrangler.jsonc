@@ -23,8 +23,8 @@
   //     `new_sqlite_classes`, never the legacy `new_classes`.
   //   - every application-owned binding below.
   //
-  // No `migrations_dir`: this Worker must NEVER run D1 migrations — apps/api
-  // owns the schema.
+  // No `migrations_dir`: this Worker must NEVER run migrations — apps/api owns
+  // the schema.
   //
   // Two wrangler environments only: the default block (preview tier) and
   // `env.production`. Bindings are NOT inherited into a named environment, so
@@ -72,11 +72,17 @@
     "COMMIT_SHA": "unknown",
     "DEPLOYED_AT": "1970-01-01T00:00:00.000Z",
   },
-  "d1_databases": [
+  // ADR 0065 / AECI-2637: the application database is Postgres, read through this
+  // Worker's OWN Hyperdrive config, never the API Worker's. That config connects as
+  // the tier's read-only role (AECI-2642), so a query here cannot write even if the
+  // code tried. `src/lib/catalog-db.ts` opens one `pg` client per invocation.
+  // `vite dev` connects the binding to the local Postgres named by the env var
+  // `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`. The id is a
+  // placeholder: local dev never uses it.
+  "hyperdrive": [
     {
-      "binding": "DB",
-      "database_name": "aeci-app-preview",
-      "database_id": "40b2021f-9023-4f4a-affb-9d2c657bb7e3",
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000",
     },
   ],
   "ai": {
@@ -130,12 +136,13 @@
         },
         "traces": { "enabled": true, "head_sampling_rate": 1 },
       },
-      "d1_databases": [
+      "hyperdrive": [
         {
-          "binding": "DB",
-          "database_name": "aeci-app-production",
-          // AECI-839: ENAM copy, Cloudflare name aeci-app-production-us
-          "database_id": "1f4378db-dabb-4724-b5b8-d0a9ab6c6a3b",
+          // FAKE PLACEHOLDER. Chris creates a production Hyperdrive config that
+          // connects as the production read-only role, and records its id on
+          // AECI-2637 (coordinate with AECI-2486). Never deploy with this value.
+          "binding": "HYPERDRIVE",
+          "id": "fake-hyperdrive-id-agent-production",
         },
       ],
       "ai": {

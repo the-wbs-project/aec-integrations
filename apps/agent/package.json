@@ -24,15 +24,16 @@
     "@flue/runtime": "2.1.0",
     "hono": "4.13.26",
     "jose": "^6.2.3",
+    "pg": "^8.23.1",
     "valibot": "^1.1.0"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.70.2",
     "@cloudflare/workers-types": "^5.20260918.1",
     "@flue/vite": "2.1.0",
-    "@types/better-sqlite3": "^7.6.13",
+    "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "^4.1.12",
-    "better-sqlite3": "^12.11.1",
+    "embedded-postgres": "18.7.0-beta.19",
     "typescript": "~5.9.2",
     "vite": "8.4.1",
     "vitest": "^4.1.12",

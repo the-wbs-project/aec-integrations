@@ -15,12 +15,14 @@ export default defineConfig({
     },
   },
   test: {
-    // Node env: the agent's tools are plain functions over the D1 binding, so
-    // they are exercised the same way apps/api does it — against the in-memory
-    // better-sqlite3 shim in `src/test/d1.ts`, which applies the REAL apps/api
-    // migrations, so schema, foreign keys and CHECK constraints are real.
+    // Node env: the agent's tools are plain functions over a `pg` client, so
+    // they run against a real Postgres (AECI-2637). The globalSetup starts one
+    // embedded server per run (or uses `AECI_TEST_PG_URL`) and builds a template
+    // from the REAL apps/api Postgres migrations, so schema, foreign keys and
+    // CHECK constraints are real. Each spec clones it (`src/test/pg.ts`).
     environment: 'node',
     include: ['src/**/*.spec.ts'],
+    globalSetup: ['src/test/pg-global-setup.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],

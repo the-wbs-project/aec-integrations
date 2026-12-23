@@ -14,11 +14,12 @@
  *     there is no way to ship one the test has not seen.
  *
  * Tools take their bindings by argument, never from module scope, so a spec can
- * pass the in-memory D1 shim and a stub fetcher.
+ * pass a test Postgres binding and a stub fetcher.
  */
 import type { ToolDefinition } from '@flue/runtime';
 
 import type { ApiCaller } from '../lib/api-client';
+import type { CatalogBinding } from '../lib/catalog-db';
 import { countIntegrationsTool } from './count-integrations';
 import { findProductsTool } from './find-products';
 import { getPairTool } from './get-pair';
@@ -35,7 +36,8 @@ import { searchCatalogTool } from './search-catalog';
  * trust a hand-written guess.
  */
 export type CatalogToolDeps = {
-  DB: D1Database;
+  /** The read-only Hyperdrive binding (`lib/catalog-db.ts`). */
+  HYPERDRIVE: CatalogBinding;
   AI_SEARCH: unknown;
   ENV?: string;
   /** Optional. Absent → the Jev relevance filter cannot run at all. */
@@ -69,7 +71,7 @@ export type CatalogToolOptions = {
 };
 
 /**
- * The six catalog tools: two straight over D1, three over the API Worker's
+ * The six catalog tools: two straight over the database, three over the API Worker's
  * public endpoints, and one over AI Search.
  */
 export function createCatalogTools(
@@ -77,8 +79,8 @@ export function createCatalogTools(
   options: CatalogToolOptions = {},
 ): ToolDefinition[] {
   return [
-    findProductsTool(env.DB),
-    countIntegrationsTool(env.DB),
+    findProductsTool(env.HYPERDRIVE),
+    countIntegrationsTool(env.HYPERDRIVE),
     getProductTool(env),
     getVendorTool(env),
     getPairTool(env),

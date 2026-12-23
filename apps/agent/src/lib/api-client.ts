@@ -1,11 +1,11 @@
 /**
  * The agent's read seam onto the API Worker's PUBLIC endpoints.
  *
- * ── WHY THE ENTITY TOOLS DO NOT TOUCH D1 ─────────────────────────────────────
+ * ── WHY THE ENTITY TOOLS DO NOT TOUCH THE DATABASE ───────────────────────────
  * `get_product`, `get_vendor` and `get_pair` call `GET /api/products/:slug`,
  * `GET /api/vendors/:slug` and
  * `GET /api/products/:slug/integrations/:otherSlug` over the `API` service
- * binding rather than querying D1 themselves. That is the whole point: those
+ * binding rather than querying the database themselves. That is the whole point: those
  * handlers already run the shipped column allowlists and mappers in
  * `apps/api/src/lib/drizzle-helpers.ts`, including the rule that no attestation
  * note is reader-facing (AECI-779, AECI-1139), so the agent cannot surface a

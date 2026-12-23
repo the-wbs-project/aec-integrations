@@ -16,7 +16,7 @@ import {
   IDS,
   seedCatalog,
 } from '../test/catalog-fixture';
-import type { ShimHandle } from '../test/d1';
+import type { PgHandle } from '../test/pg';
 
 /**
  * The corpus is the largest leak surface in the spike: a document is written
@@ -28,9 +28,9 @@ import type { ShimHandle } from '../test/d1';
  */
 
 /** Seed a catalog with narrative, taxonomy and edges on BOTH integration tables. */
-async function seedRichCatalog(): Promise<ShimHandle> {
+async function seedRichCatalog(): Promise<PgHandle> {
   const t = await seedCatalog();
-  enrichProduct(t, IDS.zoho, {
+  await enrichProduct(t, IDS.zoho, {
     description: 'Zoho is a business suite used on construction back offices.',
     website: 'https://zoho.test',
     apiDocsUrl: 'https://zoho.test/api',
@@ -46,14 +46,15 @@ async function seedRichCatalog(): Promise<ShimHandle> {
     },
   });
   // Category on zoho so the taxonomy block has a populated facet.
-  t.raw
-    .prepare(
-      `INSERT INTO product_categories (product_id, category_id, created_at) VALUES (?, ?, ?)`,
-    )
-    .run(IDS.zoho, IDS.categoryEstimating, FIXTURE_TIMESTAMP);
+  await t.run(
+    `INSERT INTO product_categories (product_id, category_id, created_at) VALUES (?, ?, ?)`,
+    IDS.zoho,
+    IDS.categoryEstimating,
+    FIXTURE_TIMESTAMP,
+  );
 
-  addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
-  addEvidencedPair(t, 'e1', IDS.zoho, IDS.access);
+  await addIntegration(t, 'i1', IDS.zoho, IDS.esub, 'api');
+  await addEvidencedPair(t, 'e1', IDS.zoho, IDS.access);
   return t;
 }
 
@@ -106,7 +107,7 @@ describe('buildCorpus', () => {
     const docs = await buildCorpus(t.db);
     const zoho = docs.find((d) => d.slug === 'zoho');
     expect(zoho?.markdown).toBe(EXPECTED_ZOHO);
-    t.dispose();
+    await t.dispose();
   });
 
   it('keys each document under the corpus prefix', async () => {
@@ -114,7 +115,7 @@ describe('buildCorpus', () => {
     const docs = await buildCorpus(t.db);
     expect(corpusKey('zoho')).toBe('products/zoho.md');
     for (const doc of docs) expect(doc.key).toBe(`${CORPUS_PREFIX}${doc.slug}.md`);
-    t.dispose();
+    await t.dispose();
   });
 
   it('EXCLUDES an unpublished product', async () => {
@@ -125,7 +126,7 @@ describe('buildCorpus', () => {
     const docs = await buildCorpus(t.db);
     expect(docs.map((d) => d.slug)).not.toContain('hidden-product');
     expect(docs.every((d) => !d.markdown.includes('Hidden Product'))).toBe(true);
-    t.dispose();
+    await t.dispose();
   });
 
   it('lists integrations from BOTH tables — AECI-721', async () => {
@@ -140,7 +141,7 @@ describe('buildCorpus', () => {
     expect(zoho?.markdown).toContain(
       '- Access Coins Evo (access-coins-evo) — connector-evidenced, via Agave ERP Sync',
     );
-    t.dispose();
+    await t.dispose();
   });
 
   it('lists an edge from BOTH of its endpoints', async () => {
@@ -152,22 +153,22 @@ describe('buildCorpus', () => {
     expect(docs.find((d) => d.slug === 'access-coins-evo')?.markdown).toContain(
       '- Zoho (zoho) — connector-evidenced, via Agave ERP Sync',
     );
-    t.dispose();
+    await t.dispose();
   });
 
   it('requires BOTH endpoints promoted for an edge to be listed', async () => {
     const t = await seedCatalog();
-    addIntegration(t, 'i1', IDS.zoho, IDS.unpromoted, 'api');
+    await addIntegration(t, 'i1', IDS.zoho, IDS.unpromoted, 'api');
     const zoho = (await buildCorpus(t.db)).find((d) => d.slug === 'zoho');
     expect(zoho?.markdown).toContain('## Integrations (0)');
     expect(zoho?.markdown).toContain('No integrations on record.');
-    t.dispose();
+    await t.dispose();
   });
 
   it('orders products and partners case-insensitively with a tiebreaker (AECI-825)', async () => {
-    // Guards: under BINARY collation `ADP` beats `Access`, and eSUB / iSqFt /
-    // openBIM sort after Zoho. The `id` tiebreaker is what separates the two
-    // `adp workforce now` rows, which NOCASE calls EQUAL.
+    // Guards: in byte order `ADP` beats `Access`, and eSUB / iSqFt / openBIM
+    // sort after Zoho. The `id` tiebreaker is what separates the two
+    // `adp workforce now` rows, which folding calls EQUAL.
     const t = await seedCatalog();
     const slugs = (await buildCorpus(t.db)).map((d) => d.slug);
     expect(slugs).toEqual([
@@ -180,7 +181,7 @@ describe('buildCorpus', () => {
       'openbim',
       'zoho',
     ]);
-    t.dispose();
+    await t.dispose();
   });
 
   it('never names an unpromoted vendor, and says so instead', async () => {
@@ -190,18 +191,24 @@ describe('buildCorpus', () => {
     const esub = (await buildCorpus(t.db)).find((d) => d.slug === 'esub');
     expect(esub?.markdown).toContain('- Vendor: Not on record');
     expect(esub?.markdown).not.toContain('Hidden Co');
-    t.dispose();
+    await t.dispose();
   });
 
   it('drops a malformed usefulness blob rather than the whole document', async () => {
-    // Guards: `usefulness` is a JSON text column. A partially-shaped blob must
-    // cost the SECTION, never the product.
+    // Guards: `usefulness` is a `jsonb` column, so it always parses, but its shape
+    // is not enforced. A wrongly-shaped value must cost the SECTION, never the
+    // product. (On D1 the column was text and could hold `{not json`; Postgres
+    // refuses that at write time.)
     const t = await seedCatalog();
-    t.raw.prepare(`UPDATE products SET usefulness = ? WHERE id = ?`).run('{not json', IDS.zoho);
+    await t.run(
+      `UPDATE products SET usefulness = ?::jsonb WHERE id = ?`,
+      JSON.stringify({ audiences: 'not a list', phases: [{ name: 'No points' }] }),
+      IDS.zoho,
+    );
     const zoho = (await buildCorpus(t.db)).find((d) => d.slug === 'zoho');
     expect(zoho?.markdown).toContain('# Zoho');
     expect(zoho?.markdown).not.toContain('## How teams use it');
-    t.dispose();
+    await t.dispose();
   });
 });
 
@@ -215,7 +222,7 @@ describe('corpus metadata', () => {
     for (const doc of await buildCorpus(t.db)) {
       expect(Object.keys(doc.metadata).sort()).toEqual([...CORPUS_METADATA_KEYS].sort());
     }
-    t.dispose();
+    await t.dispose();
   });
 
   it('fills every key with a filterable string', async () => {
@@ -228,14 +235,14 @@ describe('corpus metadata', () => {
       role: 'application',
       updated_at: FIXTURE_TIMESTAMP,
     });
-    t.dispose();
+    await t.dispose();
   });
 
   it('falls back to a named value when a product has no promoted vendor', async () => {
     const t = await seedCatalog();
     const esub = (await buildCorpus(t.db)).find((d) => d.slug === 'esub');
     expect(esub?.metadata.vendor).toBe('unknown');
-    t.dispose();
+    await t.dispose();
   });
 });
 
@@ -251,7 +258,7 @@ describe('corpus privacy fence', () => {
         expect(doc.markdown, `document "${doc.slug}" mentions "${column}"`).not.toContain(column);
         expect(JSON.stringify(doc.metadata)).not.toContain(column);
       }
-      t.dispose();
+      await t.dispose();
     },
   );
 
@@ -272,7 +279,7 @@ describe('corpus privacy fence', () => {
         expect(doc.markdown, `document "${doc.slug}" leaked "${value}"`).not.toContain(value);
       }
     }
-    t.dispose();
+    await t.dispose();
   });
 
   it.each(DENIED_TABLES)('does not read the denied table "%s"', async (table) => {

@@ -25,8 +25,8 @@ The six tools:
 
 | Tool | Reads |
 | --- | --- |
-| `find_products` | D1 directly, parameterised SQL, explicit column list. |
-| `count_integrations` | D1 directly. Reads both delivered-tier tables. |
+| `find_products` | Postgres directly, through the read-only Hyperdrive binding. Parameterised SQL, explicit column list. |
+| `count_integrations` | Postgres directly, the same way. Reads both delivered-tier tables. |
 | `get_product` | The API Worker's `GET /api/products/:slug`. |
 | `get_vendor` | The API Worker's `GET /api/vendors/:slug`. |
 | `get_pair` | The API Worker's `GET /api/products/:slug/integrations/:otherSlug`. |
@@ -83,7 +83,7 @@ There are only two wrangler environments: the default block (preview) and `env.p
 
 `STAGE_1_SPEC.md` §26.1 requires every write that changes domain state to emit its `audit_log` row inside the same `db.batch()` as the mutation. **That invariant does not apply here, because this Worker never changes domain state.**
 
-It holds D1 read-only. It runs no migrations, and `wrangler.jsonc` deliberately declares no `migrations_dir`. The only thing it writes anywhere is the R2 corpus, which is a derived projection of rows promote already wrote and already audited. That is the same class as the Algolia index and `stats_cache`, both of which ADR 0022 exempts by name.
+It reads Postgres through its own Hyperdrive config, which connects as the tier's read-only role, so a write fails at the database (ADR 0065, AECI-2637). It runs no migrations, and `wrangler.jsonc` deliberately declares no `migrations_dir`. The only thing it writes anywhere is the R2 corpus, which is a derived projection of rows promote already wrote and already audited. That is the same class as the Algolia index and `stats_cache`, both of which ADR 0022 exempts by name.
 
 Do not "fix" this by adding an audit write. There is no batch to put it in, so an audit row here would have to be a separate non-atomic INSERT, which is the exact anti-pattern §26.1 exists to prevent. Operator identity is already captured: `requireAccess()` sets `c.get('operator')` and the reindex response echoes it.
 
@@ -91,14 +91,14 @@ Do not "fix" this by adding an audit write. There is no batch to put it in, so a
 
 ## Privacy model
 
-Every row in the app D1 is already public. Promote is the only INSERT path into `products`, `vendors` and `integrations`, and a retraction is a hard delete. So "the agent read a row it should not have" is not the failure mode.
+Every row in the app database is already public. Promote is the only INSERT path into `products`, `vendors` and `integrations`, and a retraction is a hard delete. So "the agent read a row it should not have" is not the failure mode.
 
 The failure mode is **an internal column on an otherwise-public table**. `vendors.contact_email` and `products.priority_tier` sit in the same row as `name` and `slug`, one `SELECT *` away from a model that will quote them back. AECI-779 is the prior art: `attestations.note` leaked into a public response from two mappers before anyone noticed.
 
 Three defences.
 
 1. **`src/lib/columns.ts`** holds `DENIED_TABLES` (whole tables no tool may read) and `DENIED_COLUMNS` (names that must never reach any tool's output, in both `snake_case` and `camelCase`). `src/tools/index.spec.ts` runs every registered tool and asserts no denied name appears anywhere in its output. The test is data-driven off the denylist and the registry, so a new tool is covered the moment it is registered.
-2. **The entity tools go through the API Worker**, not D1. `get_product`, `get_vendor` and `get_pair` call the shipped public endpoints over the `API` service binding, so the shipped allowlists and mappers keep applying. Reimplementing them here would mean maintaining a second copy of a rule that has already leaked once.
+2. **The entity tools go through the API Worker**, not the database. `get_product`, `get_vendor` and `get_pair` call the shipped public endpoints over the `API` service binding, so the shipped allowlists and mappers keep applying. Reimplementing them here would mean maintaining a second copy of a rule that has already leaked once.
 3. **No `SELECT *` anywhere in `src/tools/`.** The model never supplies SQL, a table name, a column name or a sort direction. It supplies bound values only.
 
 **The corpus is the largest leak surface.** A tool result is transient. A corpus document is written to R2, indexed, and served back as a retrieved passage on every future question, so a column that leaks in there persists until the next reindex and leaks into conversations nobody was watching. `renderProductDocument` therefore names every field it renders one at a time, and never iterates a row object. Adding a field to a document must be an edit to that file.
@@ -130,7 +130,7 @@ Three things are honestly unmeasured, and this is a spike, so say so.
 
 One doc conflict is unresolved and pinned by a test: the TypeSafe API reference gives the model field as `"model": "jev-latest"`, while the `noul` primitives page shows `"selectedModels": ["jev-latest"]`. We send `model`, and `jev.spec.ts` names the line to change if that is wrong.
 
-If the key is set, passage text and the user's question leave Cloudflare for `api.typesafe.ai`. Nothing else does. No user identity, no session or conversation id, no IP, no D1 row, no internal column.
+If the key is set, passage text and the user's question leave Cloudflare for `api.typesafe.ai`. Nothing else does. No user identity, no session or conversation id, no IP, no database row, no internal column.
 
 ---
 
@@ -196,7 +196,17 @@ The name is pinned rather than read from a var on purpose. An unset var would si
 
 Cloudflare dashboard → **AI** → **AI Gateway** → **Unified Billing**, then purchase credits. Credit purchases carry a **5% fee**. Without credits the Claude mount fails at the gateway and the Workers AI mount is unaffected, so a half-working comparison is the symptom.
 
-### 5. Set the access token and deploy
+### 5. Create the read-only Hyperdrive configs
+
+The agent reads the app database through its **own** Hyperdrive config, never the API Worker's (ADR 0065, AECI-2637). Each config connects as that tier's read-only role, one of the three roles AECI-2642 creates per database. The read-only role is the write fence: the code issues only `SELECT`s, and the role makes that true at the database too.
+
+1. Create one Hyperdrive config per deployed block, with caching disabled, whose origin connection string uses the read-only role.
+2. Put each config's id in `wrangler.jsonc`. The production block holds the placeholder `fake-hyperdrive-id-agent-production` and the default block holds a zero id. A deploy with either value fails.
+3. Record the ids on AECI-2637. AECI-2486 (the agent reads the production database) owns the production read, so coordinate the production config with it.
+
+`src/lib/catalog-db.ts` opens one `pg` client per tool call or reindex request and closes it at the end. There is no pool and no client at module scope.
+
+### 6. Set the access token and deploy
 
 The Worker fails closed. With neither a `TOOL_TOKEN` nor a verifiable Cloudflare Access assertion, every request is 403.
 
@@ -208,7 +218,7 @@ pnpm --filter @aeci/agent exec wrangler secret put TOOL_TOKEN -c dist/aeci_agent
 pnpm --filter @aeci/agent deploy
 ```
 
-**Do not run `deploy:production` before migration `0049` is applied to production D1.** Since AECI-1091 the agent's queries filter `connector_evidenced_pairs.retired_at` without probing for the column, so on a database without `0049` every catalog query fails.
+**Do not run `deploy:production` before production is on Postgres and step 5 has a real config id.** The queries are Postgres SQL with `$n` placeholders over a `pg` client, so they cannot run against D1.
 
 For production, build the production config first so the secret and the deploy both target `aeci-agent-production`:
 
@@ -220,7 +230,7 @@ pnpm --filter @aeci/agent deploy:production
 
 The deployed hostnames are `https://aeci-agent.thewbsproject.workers.dev` and `https://aeci-agent-production.thewbsproject.workers.dev`. Both already sit behind the existing `AECi Non-Prod` Access app, which lists `aeci-*.thewbsproject.workers.dev` as a destination. No new Access app is needed, and per `docs/access.md` a second overlapping app has been observed to break Worker requests.
 
-### 6. Build the corpus and index it
+### 7. Build the corpus and index it
 
 A `curl` has to clear **two** gates: Cloudflare Access at the edge, and `requireAccess()` in the Worker. A browser behind Access clears the first for free; a script needs the `aeci-gh-actions` service token.
 
@@ -242,7 +252,7 @@ AI Search indexes the bucket on its own schedule. Check it with:
 pnpm --filter @aeci/agent exec wrangler ai-search get aeci-catalog-preview
 ```
 
-### 7. Open the chat page
+### 8. Open the chat page
 
 Open `https://aeci-agent.thewbsproject.workers.dev/` in a browser on the Access allowlist. Leave the token box empty; the edge injects the Access assertion.
 
@@ -279,6 +289,8 @@ pnpm --filter @aeci/agent dev
 
 Set `TOOL_TOKEN` in `.dev.vars` first, or every request is 403 and the chat page will not load. Paste the same value into the page's token box.
 
+The catalog tools need a database. `vite dev` connects the `HYPERDRIVE` binding to the string in `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`, the same env var the API Worker reads. Create and seed this workspace's local Postgres with `pnpm --filter @aeci/api db:setup:local`. Then print `export` lines for that variable and three others with `pnpm --filter @aeci/api exec tsx scripts/local-pg.ts env`, and run them in the shell before `dev` (`docs/local-dev.md` §1a).
+
 ### The registry mismatch
 
 The `API` service binding does work under `vite dev`. `@cloudflare/vite-plugin` passes `unsafeDevRegistryPath` to Miniflare, so a `wrangler dev` API Worker registered under the same path resolves.
@@ -311,7 +323,7 @@ pnpm --filter @aeci/agent deploy:dry-run
 pnpm --filter @aeci/agent deploy:dry-run:production
 ```
 
-Tests run under node against an in-memory `better-sqlite3` shim that applies the **real** `apps/api` migrations, so schema, foreign keys and CHECK constraints are real.
+Tests run under node against a real Postgres. The vitest globalSetup starts one embedded server per run (or uses `AECI_TEST_PG_URL`), using `apps/api/src/test/pg-server.ts`, and builds a template from the **real** `apps/api/migrations-pg/`, so schema, foreign keys and CHECK constraints are real. Each spec clones the template into a database of its own (`src/test/pg.ts`).
 
 ---
 

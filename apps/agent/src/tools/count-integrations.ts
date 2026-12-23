@@ -30,8 +30,8 @@
  * ── SQL RULES ────────────────────────────────────────────────────────────────
  * Hand-written, parameterised, explicit column list, no `SELECT *`, a bound row
  * cap, and the model supplies only a slug. The group readout is ordered by count
- * then by the bucket name — no `COLLATE NOCASE` here, because these are enum
- * tokens and lowercase by construction, where `BINARY` is already correct
+ * then by the bucket name — no case folding here, because these are enum
+ * tokens and lowercase by construction, where byte order is already correct
  * (AECI-825's scope note).
  */
 import { defineTool } from '@flue/runtime';
@@ -39,6 +39,8 @@ import * as v from 'valibot';
 
 import { liveEvidencedPairSql, liveIntegrationSql } from '@aeci/shared/live-integration';
 import { visibleProductSql } from '@aeci/shared/listing-visibility';
+
+import { type CatalogBinding, type CatalogDb, withCatalogDb } from '../lib/catalog-db';
 
 /** Ceiling on returned groups. The mechanism vocabulary is seven plus one bucket. */
 export const MAX_GROUPS = 20;
@@ -76,8 +78,13 @@ export type IntegrationCounts = {
 /**
  * Both tables, one `UNION ALL` branch per endpoint column, all over the same
  * promoted-endpoint predicate. Four branches rather than an `OR` across the
- * endpoint columns for the reason `lib/connector-reach.ts` records: SQLite uses
- * neither index through that kind of OR.
+ * endpoint columns, so each branch can use its own endpoint column's index.
+ *
+ * Placeholders: `$1` the unknown-mechanism bucket, `$2` the connector bucket,
+ * `$3` the promoted status, `$4` the product id, `$5` the group cap. The bucket
+ * labels are cast to `text` so the union's column type does not hang on an
+ * untyped parameter. `COUNT(*)` is cast to `int` because `pg` returns a `bigint`
+ * as a string.
  *
  * Splitting cannot double-count an edge. `integrations_distinct_endpoints_check`
  * forbids `source = target` and `connector_evidenced_pairs_canonical_order`
@@ -88,69 +95,63 @@ export type IntegrationCounts = {
  * the evidenced branches since AECI-1091.
  */
 const COUNT_SQL = `
-SELECT mechanism AS mechanism, COUNT(*) AS edge_count
+SELECT mechanism AS mechanism, COUNT(*)::int AS edge_count
 FROM (
-  SELECT COALESCE(i.mechanism_kind, ?) AS mechanism
+  SELECT COALESCE(i.mechanism_kind, $1::text) AS mechanism
   FROM integrations i
-  JOIN products src ON src.id = i.source_product_id AND src.promotion_status = ?
-  JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = ?
-  WHERE i.source_product_id = ? AND ${liveIntegrationSql('i')}
+  JOIN products src ON src.id = i.source_product_id AND src.promotion_status = $3
+  JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = $3
+  WHERE i.source_product_id = $4 AND ${liveIntegrationSql('i')}
 
   UNION ALL
 
-  SELECT COALESCE(i.mechanism_kind, ?) AS mechanism
+  SELECT COALESCE(i.mechanism_kind, $1::text) AS mechanism
   FROM integrations i
-  JOIN products src ON src.id = i.source_product_id AND src.promotion_status = ?
-  JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = ?
-  WHERE i.target_product_id = ? AND ${liveIntegrationSql('i')}
+  JOIN products src ON src.id = i.source_product_id AND src.promotion_status = $3
+  JOIN products tgt ON tgt.id = i.target_product_id AND tgt.promotion_status = $3
+  WHERE i.target_product_id = $4 AND ${liveIntegrationSql('i')}
 
   UNION ALL
 
-  SELECT ? AS mechanism
+  SELECT $2::text AS mechanism
   FROM connector_evidenced_pairs cep
-  JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = ?
-  JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = ?
-  WHERE cep.product_a_id = ? AND ${liveEvidencedPairSql('cep')}
+  JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = $3
+  JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = $3
+  WHERE cep.product_a_id = $4 AND ${liveEvidencedPairSql('cep')}
 
   UNION ALL
 
-  SELECT ? AS mechanism
+  SELECT $2::text AS mechanism
   FROM connector_evidenced_pairs cep
-  JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = ?
-  JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = ?
-  WHERE cep.product_b_id = ? AND ${liveEvidencedPairSql('cep')}
-)
+  JOIN products pa ON pa.id = cep.product_a_id AND pa.promotion_status = $3
+  JOIN products pb ON pb.id = cep.product_b_id AND pb.promotion_status = $3
+  WHERE cep.product_b_id = $4 AND ${liveEvidencedPairSql('cep')}
+) edges
 GROUP BY mechanism
 ORDER BY edge_count DESC, mechanism ASC
-LIMIT ?
+LIMIT $5
 `;
 
 // AECI-1238: a hidden product is not on the public site, so it is not found.
-const PRODUCT_ID_SQL = `SELECT p.id AS id FROM products p WHERE p.slug = ? AND p.promotion_status = ? AND ${visibleProductSql('p')}`;
+const PRODUCT_ID_SQL = `SELECT p.id AS id FROM products p WHERE p.slug = $1 AND p.promotion_status = $2 AND ${visibleProductSql('p')}`;
 
 export async function countIntegrations(
-  db: D1Database,
+  db: CatalogDb,
   args: CountIntegrationsArgs,
 ): Promise<IntegrationCounts> {
-  const product = await db
-    .prepare(PRODUCT_ID_SQL)
-    .bind(args.productSlug, PROMOTED)
-    .first<{ id: string }>();
+  const [product] = await db.query<{ id: string }>(PRODUCT_ID_SQL, [args.productSlug, PROMOTED]);
 
   if (!product) {
     return { product_slug: args.productSlug, found: false, total: 0, by_mechanism: [] };
   }
 
-  const { results } = await db
-    .prepare(COUNT_SQL)
-    .bind(
-      ...[UNKNOWN_MECHANISM_BUCKET, PROMOTED, PROMOTED, product.id],
-      ...[UNKNOWN_MECHANISM_BUCKET, PROMOTED, PROMOTED, product.id],
-      ...[CONNECTOR_EVIDENCED_BUCKET, PROMOTED, PROMOTED, product.id],
-      ...[CONNECTOR_EVIDENCED_BUCKET, PROMOTED, PROMOTED, product.id],
-      MAX_GROUPS,
-    )
-    .all<{ mechanism: string; edge_count: number }>();
+  const results = await db.query<{ mechanism: string; edge_count: number }>(COUNT_SQL, [
+    UNKNOWN_MECHANISM_BUCKET,
+    CONNECTOR_EVIDENCED_BUCKET,
+    PROMOTED,
+    product.id,
+    MAX_GROUPS,
+  ]);
 
   const by_mechanism = results.map((r) => ({ mechanism: r.mechanism, count: r.edge_count }));
   return {
@@ -161,7 +162,7 @@ export async function countIntegrations(
   };
 }
 
-export const countIntegrationsTool = (db: D1Database) =>
+export const countIntegrationsTool = (catalog: CatalogBinding | undefined) =>
   defineTool({
     name: 'count_integrations',
     description:
@@ -172,6 +173,6 @@ export const countIntegrationsTool = (db: D1Database) =>
       'published for it to count.',
     input: CountIntegrationsInput,
     async run({ data }) {
-      return { output: await countIntegrations(db, data) };
+      return { output: await withCatalogDb(catalog, (db) => countIntegrations(db, data)) };
     },
   });

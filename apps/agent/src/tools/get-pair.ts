@@ -8,7 +8,7 @@
  * and every attestation to it, so swapping the two arguments is a different,
  * equally valid request rather than an error.
  *
- * ── WHY IT IS NOT A D1 QUERY ─────────────────────────────────────────────────
+ * ── WHY IT IS NOT A DATABASE QUERY ───────────────────────────────────────────
  * The pair payload is the most mapper-dense surface in the product, and it is
  * where AECI-779 leaked: `attestations.note` is never reader-facing (AECI-779
  * for the AECi seed, AECI-1139 for vendor notes), and the shipped handler is what

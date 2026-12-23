@@ -2,7 +2,7 @@
  * The privacy fence for every agent tool (the point of this spike).
  *
  * ── WHAT THE RISK ACTUALLY IS ────────────────────────────────────────────────
- * Every ROW in the app D1 is already promoted and public — promote is the only
+ * Every ROW in the app database is already promoted and public — promote is the only
  * INSERT path into `products` / `vendors` / `integrations`, and a retraction is a
  * hard delete. So "the agent read a row it shouldn't" is not the failure mode.
  *
@@ -11,7 +11,7 @@
  * but they sit in the same row as `name` and `slug`, one `SELECT *` away from a
  * model that will happily quote them back. (AECI-1660, AECI-1533 and AECI-2516
  * dropped the review-app curation columns, `reviews.verified_work_email` and
- * `vendors.crunchbase_url` from D1, so they are no longer on the list.
+ * `vendors.crunchbase_url` from the database, so they are no longer on the list.
  * `admin_notes` stays: `vendor_requests` still carries it.)
  *
  * AECI-779 is the prior art and it is exactly this shape: `attestations.note` is
@@ -21,7 +21,7 @@
  *
  * ── HOW IT IS ENFORCED ───────────────────────────────────────────────────────
  * Two layers, both cheap:
- *   1. Every D1 tool hand-writes an EXPLICIT column list. There is no `SELECT *`
+ *   1. Every database tool hand-writes an EXPLICIT column list. There is no `SELECT *`
  *      anywhere in `src/tools/`, and the model never supplies SQL, a table name,
  *      a column name, or a sort direction — only bound values.
  *   2. `src/tools/index.spec.ts` runs EVERY registered tool and asserts that no
@@ -46,7 +46,7 @@
  * more column" edit.
  *
  * Sourced from `apps/api/src/db/schema.ts` and `docs/DATABASE_SCHEMA.md` §12
- * (the app-layer authorization model — D1 has no RLS, so the guard is code).
+ * (the app-layer authorization model — no RLS on app tables, so the guard is code).
  */
 export const DENIED_TABLES: readonly string[] = [
   // Personal data and account state.
@@ -80,7 +80,7 @@ export const DENIED_TABLES: readonly string[] = [
 
 /**
  * Column names that must never reach a tool's output, even though the table they
- * sit on is otherwise public. Compared by NAME, in both `snake_case` (the D1
+ * sit on is otherwise public. Compared by NAME, in both `snake_case` (the database
  * column) and the `camelCase` a mapper might produce.
  */
 export const DENIED_COLUMNS: readonly string[] = [

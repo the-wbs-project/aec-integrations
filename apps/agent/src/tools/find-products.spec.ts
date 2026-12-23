@@ -11,7 +11,7 @@ describe('find_products', () => {
     const rows = await findProducts(t.db, {});
     expect(rows.length).toBeGreaterThan(0);
     expect(Object.keys(rows[0]!).sort()).toEqual(['name', 'product_role', 'slug', 'vendor_name']);
-    t.dispose();
+    await t.dispose();
   });
 
   it('excludes unpromoted products', async () => {
@@ -20,12 +20,12 @@ describe('find_products', () => {
     const t = await seedCatalog();
     const rows = await findProducts(t.db, {});
     expect(rows.map((r) => r.slug)).not.toContain('hidden-product');
-    t.dispose();
+    await t.dispose();
   });
 
   it('orders case-insensitively with an id tiebreaker (AECI-825)', async () => {
-    // Guards: under BINARY collation `ADP` beats `Access` on D vs c, and eSUB /
-    // iSqFt / openBIM sort after Zoho. NOCASE also makes the two ADP rows EQUAL,
+    // Guards: in byte order `ADP` beats `Access` on D vs c, and eSUB /
+    // iSqFt / openBIM sort after Zoho. Folding case also makes the two ADP rows EQUAL,
     // so the trailing `id ASC` is what stops a capped page dropping one.
     const t = await seedCatalog();
     const rows = await findProducts(t.db, {});
@@ -39,10 +39,10 @@ describe('find_products', () => {
       'openBIM',
       'Zoho',
     ]);
-    t.dispose();
+    await t.dispose();
   });
 
-  it('keeps the NOCASE tie stable across a page boundary', async () => {
+  it('keeps the case-folded tie stable across a page boundary', async () => {
     // Guards: AECI-99. With `ADP Workforce Now` and `adp workforce now` EQUAL,
     // two successive limits must agree on which one comes first.
     const t = await seedCatalog();
@@ -51,14 +51,14 @@ describe('find_products', () => {
     expect(first.map((r) => r.slug)).toEqual(wider.slice(0, 2).map((r) => r.slug));
     expect(wider[1]!.slug).toBe('adp-workforce-now');
     expect(wider[2]!.slug).toBe('adp-workforce-now-eu');
-    t.dispose();
+    await t.dispose();
   });
 
   it('filters by name substring, case-insensitively', async () => {
     const t = await seedCatalog();
     const rows = await findProducts(t.db, { name: 'coins' });
     expect(rows.map((r) => r.slug)).toEqual(['access-coins-evo']);
-    t.dispose();
+    await t.dispose();
   });
 
   it('treats LIKE wildcards in the model-supplied name as literals', async () => {
@@ -66,7 +66,7 @@ describe('find_products', () => {
     const t = await seedCatalog();
     expect(await findProducts(t.db, { name: '%' })).toEqual([]);
     expect(await findProducts(t.db, { name: '_' })).toEqual([]);
-    t.dispose();
+    await t.dispose();
   });
 
   it('filters by category slug, trade and product role', async () => {
@@ -78,7 +78,7 @@ describe('find_products', () => {
     expect((await findProducts(t.db, { productRole: 'connector' })).map((r) => r.slug)).toEqual([
       'agave-erp-sync',
     ]);
-    t.dispose();
+    await t.dispose();
   });
 
   it('ANDs filters across dimensions', async () => {
@@ -86,13 +86,13 @@ describe('find_products', () => {
     expect(await findProducts(t.db, { category: 'estimating', productRole: 'connector' })).toEqual(
       [],
     );
-    t.dispose();
+    await t.dispose();
   });
 
   it('returns an empty array when nothing matches', async () => {
     const t = await seedCatalog();
     expect(await findProducts(t.db, { name: 'no-such-product' })).toEqual([]);
-    t.dispose();
+    await t.dispose();
   });
 
   it('names only a PROMOTED primary vendor', async () => {
@@ -103,7 +103,7 @@ describe('find_products', () => {
     const bySlug = new Map(rows.map((r) => [r.slug, r.vendor_name]));
     expect(bySlug.get('zoho')).toBe('Acme Software');
     expect(bySlug.get('esub')).toBeNull();
-    t.dispose();
+    await t.dispose();
   });
 
   it('caps rows at MAX_ROWS regardless of the requested limit', async () => {
@@ -111,7 +111,7 @@ describe('find_products', () => {
     const t = await seedCatalog();
     const rows = await findProducts(t.db, { limit: 1000 as number });
     expect(rows.length).toBeLessThanOrEqual(MAX_ROWS);
-    t.dispose();
+    await t.dispose();
   });
 
   it('never emits SELECT * ', async () => {
