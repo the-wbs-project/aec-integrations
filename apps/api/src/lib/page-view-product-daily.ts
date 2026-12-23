@@ -220,7 +220,7 @@ export type ProductViewPopulation =
  * multiset: one classification row per view at a version, and `view_day` is
  * `substr(page_views.created_at, 1, 10)` of an immutable column.
  *
- * The day list is a recursive CTE, so the statement binds a fixed number of
+ * The day list is a `generate_series`, so the statement binds a fixed number of
  * parameters whatever the segment. It runs from `start`'s day to `end`'s day, or
  * for an open segment to the day after `now`, so a view stamped a little ahead of
  * the clock still counts. `view_day` must stay an equality: a range on it walks every
@@ -237,13 +237,11 @@ export function rawPopulationPredicate(
   const firstDay = start.slice(0, 10);
   const lastDay = end === null ? utcDay(new Date(now.getTime() + DAY_MS)) : end.slice(0, 10);
   return sql`${pageViews.id} in (
-    with recursive population_days(day) as (
-      select ${firstDay}
-      union all
-      select date(day, '+1 day') from population_days where day < ${lastDay}
-    )
     select pvc.page_view_id from ${pageViewClassifications} as pvc
-     where pvc.view_day in (select day from population_days)
+     where pvc.view_day in (
+       select to_char(d, 'YYYY-MM-DD')
+         from generate_series(${firstDay}::date, ${lastDay}::date, interval '1 day') as d
+     )
        and pvc.classifier_version = ${TRAFFIC_CLASSIFIER_VERSION}
        and pvc.class in (${sql.join(
          population.classes.map((c) => sql`${c}`),
