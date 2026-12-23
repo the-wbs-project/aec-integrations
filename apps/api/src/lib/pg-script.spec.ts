@@ -23,6 +23,7 @@ import {
   type PgScriptArgs,
 } from '../../scripts/lib/pg-script';
 import { openScriptDb } from '../../scripts/lib/pg-script-db';
+import { runBatch } from '../db/batch';
 import { SCRIPT_PG_PASSWORD, startScriptPg, type ScriptPgServer } from '../test/script-pg-server';
 
 const writer = { role: 'app', supportsDryRun: true } as const;
@@ -269,6 +270,17 @@ describe('connectPg on a real Postgres', () => {
     const sdb = await openScriptDb(args, { env, applicationName: 'pg-script-spec' });
     try {
       expect(await pgRows<{ one: number }>(sdb.client, 'SELECT 1 AS one')).toEqual([{ one: 1 }]);
+      // pgTransaction holds the AppPgClient the way runBatch does, so a read inside it is
+      // never retried on another connection. A nested runBatch proves the hold.
+      await expect(
+        pgTransaction(sdb.client, () => runBatch(sdb.db, [sdb.client.query('SELECT 1')])),
+      ).rejects.toThrow(/inside another runBatch/);
+      // A snapshot transaction refuses a write.
+      await expect(
+        pgTransaction(sdb.client, () => sdb.client.query('CREATE TABLE snap_probe (n int)'), {
+          readSnapshot: true,
+        }),
+      ).rejects.toMatchObject({ code: '25006' });
     } finally {
       await sdb.end();
     }

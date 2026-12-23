@@ -352,23 +352,32 @@ export async function pgChanges(c: PgQueryable, text: string, values?: unknown[]
  * which D1 applied atomically. Not retried: an ops script reports a serialization failure
  * and the operator re-runs the dry run first.
  */
-export async function pgTransaction<T>(c: PgQueryable, fn: () => Promise<T>): Promise<T> {
+export async function pgTransaction<T>(
+  c: PgQueryable,
+  fn: () => Promise<T>,
+  opts: { readSnapshot?: boolean } = {},
+): Promise<T> {
+  // `readSnapshot`: a read-only REPEATABLE READ transaction, so several reads see one
+  // consistent state and none can write.
+  const begin = opts.readSnapshot
+    ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+    : 'BEGIN ISOLATION LEVEL SERIALIZABLE';
   // An `AppPgClient` retries a lone read on a fresh connection after a transient error.
   // Inside a transaction that retry would run outside it, so hold the connection the way
   // `runBatch` does: a statement inside `exclusive` is never retried.
   const exclusive = (c as Partial<Exclusive>).exclusive;
   if (typeof exclusive === 'function') {
-    return exclusive.call(c, () => transactionBody(c, fn)) as Promise<T>;
+    return exclusive.call(c, () => transactionBody(c, begin, fn)) as Promise<T>;
   }
-  return transactionBody(c, fn);
+  return transactionBody(c, begin, fn);
 }
 
 interface Exclusive {
   exclusive<T>(fn: () => Promise<T>): Promise<T>;
 }
 
-async function transactionBody<T>(c: PgQueryable, fn: () => Promise<T>): Promise<T> {
-  await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+async function transactionBody<T>(c: PgQueryable, begin: string, fn: () => Promise<T>): Promise<T> {
+  await c.query(begin);
   try {
     const out = await fn();
     await c.query('COMMIT');

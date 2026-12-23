@@ -74,6 +74,7 @@ import {
   describePgTarget,
   pgRows,
   pgTargetFor,
+  pgTransaction,
   productionRefusal,
   type PgQueryable,
   type PgTier,
@@ -192,6 +193,11 @@ export interface DbInputs {
  * which `normalize` maps to what D1 returned before hashing.
  */
 export async function readDbInputs(c: PgQueryable): Promise<DbInputs> {
+  // One read-only snapshot, so the ledger, the rows and the prune audit agree.
+  return pgTransaction(c, () => readDbInputsIn(c), { readSnapshot: true });
+}
+
+async function readDbInputsIn(c: PgQueryable): Promise<DbInputs> {
   const ledger = await pgRows<{ max_seq: number | string | null }>(
     c,
     'SELECT MAX("seq") AS "max_seq" FROM "acceptance_chain_exports"',
@@ -230,9 +236,8 @@ export interface VerifyIo {
 export async function main(argv: string[], io: VerifyIo = {}): Promise<number> {
   const target = resolveTarget(argv);
   const pgTarget = pgTargetFor(target.tier, 'readonly');
-  const dir = mkdtempSync(join(tmpdir(), 'aeci-acceptance-chain-'));
-  // Read the database first: it is one consistent pass, and a bad connection string fails
-  // before the slow R2 walk.
+  // Read the database first, in one snapshot, so a bad connection string fails before the
+  // slow R2 walk.
   const sdb =
     io.sdb ??
     (await openScriptDb(pgTarget, { env: io.env, applicationName: 'verify-acceptance-chain' }));
@@ -244,6 +249,7 @@ export async function main(argv: string[], io: VerifyIo = {}): Promise<number> {
   } finally {
     if (!io.sdb) await sdb.end();
   }
+  const dir = mkdtempSync(join(tmpdir(), 'aeci-acceptance-chain-'));
   try {
     console.log(`Acceptance chain verify: ${target.label} (${target.bucket})`);
     console.log(`Database: ${describePgTarget(pgTarget)}`);
