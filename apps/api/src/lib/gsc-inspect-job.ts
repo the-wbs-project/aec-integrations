@@ -193,7 +193,7 @@ export async function runGscInspectChunk(
         or(isNull(gscRecrawlQueue.inspectedAt), lt(gscRecrawlQueue.inspectedAt, recheckBefore)),
         // One bound parameter however long the list: D1 caps a query at 100.
         skipIds.length > 0
-          ? sql`${gscRecrawlQueue.id} not in (select value from ${jsonEach(JSON.stringify(skipIds))})`
+          ? sql`${gscRecrawlQueue.id} not in (select value::integer from ${jsonEach(JSON.stringify(skipIds))})`
           : undefined,
       ),
     )

@@ -22,6 +22,7 @@ import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { FREE_EMAIL_DOMAINS } from '@aeci/shared/free-email-domains';
 import { and, asc, desc, gt, inArray, sql } from 'drizzle-orm';
 
+import { abortExprText, ChangeCountGuard } from '../db/batch';
 import type { Db } from '../db/client';
 import { auditLog, profiles, stackGroups, stackItems } from '../db/schema';
 import { auditInsert, type BatchStmt } from './audit';
@@ -445,15 +446,46 @@ export function inlineParams(query: { sql: string; params: unknown[] }): string 
   return out;
 }
 
-/** Drizzle statements as one SQL text, one statement per line, for one execute. */
+/**
+ * The test a {@link ChangeCountGuard} makes, as SQL on `n`, the guarded statement's
+ * changed-row count: true when the guard aborts. A guard holds only a predicate, so it
+ * is read by probing: {@link abortIfNoChange} refuses 0 and accepts any other count, and
+ * {@link abortIfChangeCountIsNot} accepts exactly one count.
+ */
+function guardAbortsWhen(guard: ChangeCountGuard): string {
+  if (!guard.accepts(0) && guard.accepts(1) && guard.accepts(2)) return 'n = 0';
+  for (let expected = 0; expected <= 100_000; expected += 1) {
+    if (guard.accepts(expected)) {
+      if (guard.accepts(expected + 1)) break;
+      return `n <> ${expected}`;
+    }
+  }
+  throw new Error('Cannot render a change-count guard as SQL');
+}
+
+/**
+ * Drizzle statements as one SQL text, one statement per line, for one execute. A
+ * change-count guard (`runBatch` checks those in JS) is folded into the statement before
+ * it: that write runs in a CTE with `RETURNING 1`, and a one-row select over its count
+ * calls `aeci_abort` when the guard would refuse it.
+ */
 export function renderStatementsSql(statements: readonly (BatchStmt | SQLiteStatement)[]): string {
-  return statements
-    .map((s) => {
-      const toSQL = (s as Partial<SQLiteStatement>).toSQL;
-      if (typeof toSQL !== 'function') throw new Error('Cannot render a statement with no toSQL()');
-      return `${inlineParams(toSQL.call(s))};`;
-    })
-    .join('\n');
+  const out: string[] = [];
+  for (const s of statements) {
+    if (s instanceof ChangeCountGuard) {
+      const guarded = out.pop();
+      if (guarded === undefined)
+        throw new Error('A change-count guard needs a statement before it');
+      out.push(
+        `WITH guarded AS (${guarded} RETURNING 1) SELECT CASE WHEN ${guardAbortsWhen(s)} THEN ${abortExprText(s.token)} END FROM (SELECT count(*) AS n FROM guarded) AS c`,
+      );
+      continue;
+    }
+    const toSQL = (s as Partial<SQLiteStatement>).toSQL;
+    if (typeof toSQL !== 'function') throw new Error('Cannot render a statement with no toSQL()');
+    out.push(inlineParams(toSQL.call(s)));
+  }
+  return out.map((line) => `${line};`).join('\n');
 }
 
 // ─── Output ──────────────────────────────────────────────────────────────────

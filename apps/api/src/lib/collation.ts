@@ -107,8 +107,8 @@ export function textDir(column: SQLWrapper, ascending: boolean): SQL {
  * .orderBy(blankLast(profiles.displayName), textAsc(profiles.displayName), asc(profiles.id))
  * ```
  *
- * The expression is 0/1, so it always sorts ascending and never flips with the
- * name's direction.
+ * The expression is a boolean (`false` sorts before `true`), so it always sorts
+ * ascending and never flips with the name's direction.
  */
 export function blankLast(column: SQLWrapper): SQL {
   return sql`coalesce(${column}, '') = ''`;

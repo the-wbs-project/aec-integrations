@@ -204,8 +204,11 @@ function insertChunkStmt(
   return db
     .insert(pageViewClassifications)
     .select(
+      // An explicit NULL does not fire the identity default on Postgres. Draw the id.
+      // The JSON fields read as text, so cast them to the column types.
       sql`SELECT
-        NULL, ${jsonExtract(sql`value`, '$.i')}, ${jsonExtract(sql`value`, '$.c')}, ${jsonExtract(sql`value`, '$.r')},
+        nextval(pg_get_serial_sequence('page_view_classifications', 'id')),
+        (${jsonExtract(sql`value`, '$.i')})::integer, ${jsonExtract(sql`value`, '$.c')}, (${jsonExtract(sql`value`, '$.r')})::jsonb,
         ${TRAFFIC_CLASSIFIER_VERSION}, ${run.evaluatedAt},
         ${run.evidenceFrom}, ${run.evidenceTo}, ${run.day}, ${run.evaluatedAt}
       FROM ${jsonEach(JSON.stringify(chunk))}
@@ -242,7 +245,7 @@ function ledgerUpsertChunkStmt(db: Db, ids: readonly number[]): BatchStmt {
       sql`SELECT pvc.view_day, pvc.classifier_version, max(pvc.evaluated_at)
         FROM ${jsonEach(JSON.stringify(ids))} AS j
         JOIN ${pageViewClassifications} AS pvc
-          ON pvc.page_view_id = j.value AND pvc.classifier_version = ${TRAFFIC_CLASSIFIER_VERSION}
+          ON pvc.page_view_id = j.value::integer AND pvc.classifier_version = ${TRAFFIC_CLASSIFIER_VERSION}
        WHERE true
        GROUP BY pvc.view_day, pvc.classifier_version`,
     )

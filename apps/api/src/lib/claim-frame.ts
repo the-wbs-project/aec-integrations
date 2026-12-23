@@ -285,14 +285,15 @@ export function planClaimReframe(claims: readonly ReframeClaim[]): ReframePlan {
   return { ops: [...claimOps, ...moveOps, ...slotOps], after: model, collisions };
 }
 
-/** SQLite string literal. `wrangler d1 execute` has no bind support. */
+/** SQL literal. The repair tool takes SQL text with no binds. A boolean is `true` or
+ *  `false`, which a Postgres `boolean` column needs (and SQLite also reads). */
 const lit = (value: string | null | boolean): string =>
   value === null
     ? 'NULL'
     : typeof value === 'boolean'
       ? value
-        ? '1'
-        : '0'
+        ? 'true'
+        : 'false'
       : `'${value.replace(/'/g, "''")}'`;
 
 /**
