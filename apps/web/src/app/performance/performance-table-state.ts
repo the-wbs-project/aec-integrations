@@ -1,6 +1,7 @@
 import { computed, signal } from '@angular/core';
 
 import {
+  DEFAULT_SEARCH_PAGE_SORT,
   DEFAULT_TABLE_SORT,
   TABLE_FIRST_ROWS,
   TABLE_SEARCH_MIN_ROWS,
@@ -18,6 +19,13 @@ import type {
 
 /** Type-ahead pause before a table search goes out, in ms (the house combobox pause). */
 export const PERFORMANCE_SEARCH_DEBOUNCE_MS = 250;
+
+/** The sort each table opens on: the order the summary's first rows are in. */
+const DEFAULT_SORTS: PerformanceTableSorts = {
+  products: DEFAULT_TABLE_SORT,
+  pairs: DEFAULT_TABLE_SORT,
+  search_pages: DEFAULT_SEARCH_PAGE_SORT,
+};
 
 type RowOf<K extends PerformanceTableKind> = PerformanceTablePages[K]['rows'][number];
 
@@ -103,8 +111,9 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
     this.unlisted.set(page.unlisted);
     this.showUnlisted.set(false);
     this.size.set(page.total + page.zero_activity);
-    this.sortKey.set(DEFAULT_TABLE_SORT as PerformanceTableSorts[K]);
-    this.dir.set(defaultTableDir(DEFAULT_TABLE_SORT));
+    const sort = DEFAULT_SORTS[this.kind()];
+    this.sortKey.set(sort);
+    this.dir.set(defaultTableDir(sort));
     this.search.set('');
     this.phase.set('idle');
     this.failed.set(false);

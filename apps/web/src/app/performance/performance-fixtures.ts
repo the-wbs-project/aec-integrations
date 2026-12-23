@@ -11,7 +11,12 @@ import type {
   PerformanceSearch,
   PerformanceSeriesEntry,
   PerformanceSuggestion,
+  PerformanceSearchPageRow,
   SearchEngineData,
+  SearchFigures,
+  SearchPhrases,
+  SearchPhraseWindow,
+  SearchSeriesEntry,
   UnlistedMark,
   VendorNote,
   VendorPerformanceResponse,
@@ -19,9 +24,12 @@ import type {
 import {
   CRAWL_DISPLAY_GROUPS,
   type CrawlDisplayGroup,
+  DEFAULT_SEARCH_PAGE_SORT,
   DEFAULT_WINDOW_DAYS,
   MAX_WINDOW_DAYS,
   SEARCH_CONSOLE_STALE_DAYS,
+  SEARCH_PHRASE_WINDOWS_MAX,
+  type SearchPageSort,
   SMALL_SAMPLE_VIEWS,
   TABLE_FIRST_ROWS,
   type UnlistedReason,
@@ -150,7 +158,8 @@ interface FixtureWorld {
   readonly previousScale: number;
   readonly clicks: 'available' | 'not_collected';
   readonly degraded?: readonly string[];
-  readonly search: 'off' | 'on' | 'stale';
+  /** `partial`: collection began inside the window, and two days of it failed. */
+  readonly search: 'off' | 'on' | 'stale' | 'partial' | 'empty' | 'failed';
   readonly sources: readonly (readonly [string, number])[];
   readonly countries: readonly (readonly [string, number])[];
   readonly suggestions: (w: FixtureWorld) => PerformanceSuggestion[];
@@ -283,6 +292,7 @@ const QUIET = ref(0x104, 'Summit Quiet Survey');
 const HUSHED = ref(0x207, 'Hushed Takeoff');
 const UNLISTED_WORLD: FixtureWorld = {
   ...SMALL_WORLD,
+  search: 'on',
   products: [...SMALL_WORLD.products, { ref: QUIET, weight: 5, hidden: true }],
   pairs: [
     ...SMALL_PAIRS,
@@ -574,6 +584,7 @@ interface Built {
   response: VendorPerformanceResponse;
   products: PerformanceProductRow[];
   pairs: PerformancePairRow[];
+  searchPages: PerformanceSearchPageRow[];
 }
 
 function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): Built {
@@ -897,7 +908,15 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       params: { section: 'crawls' },
     });
   }
-  const search = searchFor(world, query);
+  const { search, pages: searchPages } = searchFor(world, query, mode);
+  if (world.search === 'failed') {
+    notes.push({
+      code: 'partial_failure',
+      severity: 'warn',
+      message: 'Search figures did not load.',
+      params: { section: 'search' },
+    });
+  }
   for (const engine of ['google', 'bing'] as const) {
     const e = search[engine];
     if ('unavailable' in e && e.unavailable === 'not_connected') {
@@ -997,80 +1016,271 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       ),
     notes,
   };
-  return { response, products, pairs };
+  return { response, products, pairs, searchPages };
 }
 
 function laterDay(a: string, b: string): string {
   return a > b ? a : b;
 }
 
-function searchFor(world: FixtureWorld, query: PerformanceQuery): PerformanceSearch {
-  if (world.search === 'off') {
-    return { google: { unavailable: 'not_connected' }, bing: { unavailable: 'not_connected' } };
-  }
-  const stale = world.search === 'stale';
-  const pages = (scale: number): SearchEngineData['pages'] =>
-    [
-      {
-        entity: { type: 'product', product: MODEL } as const,
-        impressions: 412,
-        clicks: 9,
-        position: 14.2,
-      },
-      {
-        entity: { type: 'pair', products: canonical(MODEL, PROCORE) } as const,
-        impressions: 296,
-        clicks: 6,
-        position: 11.8,
-      },
-      { entity: { type: 'vendor' } as const, impressions: 188, clicks: 4, position: 22.5 },
-      {
-        entity: { type: 'pair', products: canonical(FIELD, PROCORE) } as const,
-        impressions: 121,
-        clicks: 2,
-        position: 19,
-      },
-    ]
-      .filter(
-        (p) =>
-          !query.product ||
-          (p.entity.type === 'product' && p.entity.product.id === query.product) ||
-          (p.entity.type === 'pair' && p.entity.products.some((x) => x.id === query.product)),
-      )
-      .map((p, i) => ({
-        url: `https://www.aecintegrations.com/sample/${i}`,
-        entity: p.entity,
-        impressions: Math.round(p.impressions * scale),
-        clicks: Math.round(p.clicks * scale),
-        position: p.position,
-        index_verdict: i === 3 ? ('not_indexed' as const) : ('indexed' as const),
-        coverage_state: i === 3 ? 'Crawled - currently not indexed' : null,
-        top_queries: [],
-      }));
+const SEARCH_FLOOR_DAY = '2026-07-05';
+
+/** What each search state has stored. Runs are weekly, Sunday 22:05 UTC, to 3 days back. */
+function searchStorage(world: FixtureWorld): {
+  first: string;
+  last: string;
+  pulledAt: string;
+  missing: readonly string[];
+} {
+  // The newest Sunday run on or before the fixture's day.
+  const weekday = new Date(`${world.today}T00:00:00Z`).getUTCDay();
+  const run = addDays(world.today, weekday === 0 ? -7 : -weekday);
+  const at = world.search === 'stale' ? addDays(run, -14) : run;
+  const last = addDays(at, -3);
+  const partial = world.search === 'partial';
   return {
-    google: {
-      impressions: 1284,
-      clicks: 23,
-      average_position: 18.4,
-      pages_indexed: 11,
-      pages_total: 14,
-      last_pulled_at: stale ? '2026-11-28T03:10:00.000Z' : '2026-12-09T03:10:00.000Z',
-      data_through: stale ? '2026-11-26' : '2026-12-07',
-      stale,
-      pages: pages(1),
-    },
-    bing: {
-      impressions: 212,
-      clicks: 4,
-      average_position: 9.6,
-      pages_indexed: 12,
-      pages_total: 14,
-      last_pulled_at: '2026-12-08T04:00:00.000Z',
-      data_through: '2026-12-07',
-      stale: false,
-      pages: pages(0.17),
-    },
+    first: partial ? addDays(last, -17) : SEARCH_FLOOR_DAY,
+    last,
+    pulledAt: `${at}T22:05:00.000Z`,
+    missing: partial ? [addDays(last, -9), addDays(last, -8)] : [],
   };
+}
+
+interface SearchSums {
+  impressions: number;
+  clicks: number;
+  weighted: number;
+}
+
+function searchFigures(s: SearchSums): SearchFigures {
+  return {
+    impressions: s.impressions,
+    clicks: s.clicks,
+    ctr: s.impressions > 0 ? s.clicks / s.impressions : null,
+    position: s.impressions > 0 ? s.weighted / s.impressions : null,
+  };
+}
+
+/** One page's figures on one day, the same in every state and window. */
+function searchPageDay(url: string, level: number, day: string): SearchSums {
+  const impressions = between(`${url}|${day}|shown`, 0, level);
+  const clicks = Math.min(impressions, unit(`${url}|${day}|click`) < impressions / 40 ? 1 : 0);
+  const position = 4 + unit(`${url}|place`) * 24 + unit(`${url}|${day}|place`) * 3;
+  return { impressions, clicks, weighted: impressions * position };
+}
+
+/** Google's block and every row of its pages table, the way the reader builds them. */
+function searchFor(
+  world: FixtureWorld,
+  query: PerformanceQuery,
+  mode: FloorMode,
+): { search: PerformanceSearch; pages: PerformanceSearchPageRow[] } {
+  const bing = { unavailable: 'not_connected' as const };
+  if (world.search === 'off' || world.search === 'failed') {
+    const unavailable = world.search === 'off' ? ('not_connected' as const) : ('failed' as const);
+    return { search: { google: { unavailable }, bing }, pages: [] };
+  }
+  const win = windowFor(world, query);
+  const store = searchStorage(world);
+  const stored = (day: string) =>
+    day >= store.first && day <= store.last && !store.missing.includes(day);
+
+  const site = 'https://www.aecintegrations.com';
+  type Page = {
+    url: string;
+    level: number;
+    entity: PerformanceSearchPageRow['entity'];
+    /** `null`: the page counts in the totals and this mode gets no row for it. */
+    mark: UnlistedMark | null | undefined;
+  };
+  const all: Page[] = [
+    ...world.products.map(
+      (p): Page => ({
+        url: `${site}/products/${p.ref.slug}`,
+        level: p.weight === 0 ? 0 : 4 + Math.min(p.weight, 20),
+        entity: { type: 'product', product: p.ref },
+        mark: p.hidden ? (mode === 'operator' ? { reasons: ['product_hidden'] } : {}) : undefined,
+      }),
+    ),
+    ...world.pairs.map(
+      (p): Page => ({
+        url: `${site}/products/${p.own.slug}/integrations/${p.other.slug}`,
+        level: p.weight === 0 ? 0 : 3 + Math.min(p.weight, 15),
+        entity: { type: 'pair', products: canonical(p.own, p.other) },
+        mark: markFor(mode, p.unlisted),
+      }),
+    ),
+  ];
+  const profile: Page = {
+    url: `${site}/vendors/${COMPANY_SLUG}`,
+    level: 9,
+    entity: { type: 'vendor', vendor: { id: uuid(0x1), name: 'Summit BIM', slug: COMPANY_SLUG } },
+    mark: undefined,
+  };
+  const inScope = (p: Page) =>
+    !query.product ||
+    (p.entity.type === 'product' && p.entity.product.id === query.product) ||
+    (p.entity.type === 'pair' && p.entity.products.some((x) => x.id === query.product));
+  const pages = (world.search === 'empty' ? [] : [...all, profile]).filter(inScope);
+
+  const zero = (): SearchSums => ({ impressions: 0, clicks: 0, weighted: 0 });
+  const add = (to: SearchSums, s: SearchSums) => {
+    to.impressions += s.impressions;
+    to.clicks += s.clicks;
+    to.weighted += s.weighted;
+  };
+  const days = (from: string) => Array.from({ length: win.days }, (_, i) => addDays(from, i));
+  const total = zero();
+  const before = zero();
+  const perPage = pages.map(() => zero());
+  const series = days(win.from).map((day): SearchSeriesEntry => {
+    if (!stored(day)) {
+      const reason =
+        day > store.last ? 'waiting' : day < store.first ? 'before_collection' : 'missing';
+      return { day, unavailable: true, reason };
+    }
+    const sum = zero();
+    pages.forEach((p, i) => {
+      const s = searchPageDay(p.url, p.level, day);
+      add(sum, s);
+      add(perPage[i]!, s);
+    });
+    add(total, sum);
+    return { day, ...searchFigures(sum) };
+  });
+  const previousDays = days(win.previous.from).filter(stored);
+  for (const day of previousDays) {
+    for (const p of pages) add(before, searchPageDay(p.url, p.level, day));
+  }
+  const gaps = (reason: string) =>
+    series.filter((d) => 'unavailable' in d && d.reason === reason).length;
+  const daysStored = series.filter((d) => !('unavailable' in d)).length;
+
+  const rows = sortSearchRows(
+    pages.flatMap((p, i): PerformanceSearchPageRow[] => {
+      const s = perPage[i]!;
+      // Google reports only pages it showed.
+      if (p.mark === null || s.impressions === 0) return [];
+      return [
+        {
+          url: p.url,
+          entity: p.entity,
+          ...searchFigures(s),
+          ...(p.mark ? { unlisted: p.mark } : {}),
+        },
+      ];
+    }),
+    DEFAULT_SEARCH_PAGE_SORT,
+    defaultTableDir(DEFAULT_SEARCH_PAGE_SORT),
+  );
+  const listed = rows.filter((r) => !r.unlisted);
+  const comparable = daysStored === win.days && previousDays.length === win.days;
+  const google: SearchEngineData = {
+    totals: daysStored > 0 ? searchFigures(total) : null,
+    previous: comparable ? searchFigures(before) : null,
+    series,
+    coverage: {
+      stored_from: store.first,
+      newest_day: store.last,
+      days_stored: daysStored,
+      days_waiting: gaps('waiting'),
+      days_missing: gaps('missing'),
+      days_before_collection: gaps('before_collection'),
+      days_truncated: 0,
+      previous_days_stored: previousDays.length,
+    },
+    last_pulled_at: store.pulledAt,
+    stale: world.search === 'stale',
+    pages: {
+      floor_mode: mode,
+      rows: listed.slice(0, TABLE_FIRST_ROWS),
+      total: listed.length,
+      zero_activity: 0,
+      unlisted: rows.length - listed.length,
+      offset: 0,
+      limit: TABLE_FIRST_ROWS,
+    },
+    // Operator mode only (ruling X): the vendor reader never sends phrases.
+    ...(mode === 'operator' ? { phrases: phrasesFor(world, store.last, win) } : {}),
+  };
+  return { search: { google, bing }, pages: rows };
+}
+
+const PHRASES = [
+  'summit model coordination',
+  'summit bim integrations',
+  'procore model coordination integration',
+  'revit clash detection sync',
+  'summit field issues app',
+  'bim issue tracking software',
+  'connect revit to procore',
+  'model coordination pricing',
+  'bluebeam revu issue sync',
+  'construction issue management integrations',
+] as const;
+
+/** The 28-day windows, a week apart, that touch the report window. Newest first. */
+function phrasesFor(
+  world: FixtureWorld,
+  last: string,
+  win: { from: string; to: string },
+): SearchPhrases {
+  const windows: SearchPhraseWindow[] = [];
+  for (let to = last; to >= win.from; to = addDays(to, -7)) {
+    const from = addDays(to, -27);
+    if (from > win.to) continue;
+    windows.push({
+      from,
+      to,
+      phrases:
+        world.search === 'empty'
+          ? []
+          : PHRASES.map((query, i) => ({
+              query,
+              impressions: between(`${query}|${to}`, 60 - i * 5, 110 - i * 8),
+              clicks: Math.max(0, 5 - i),
+              position: 5 + unit(query) * 18,
+              pages: 1 + (i % 3),
+            })),
+    });
+  }
+  return { windows: windows.slice(0, SEARCH_PHRASE_WINDOWS_MAX), windows_total: windows.length };
+}
+
+function searchRowName(r: PerformanceSearchPageRow): string {
+  switch (r.entity.type) {
+    case 'product':
+      return r.entity.product.name;
+    case 'vendor':
+      return r.entity.vendor.name;
+    case 'pair':
+      return pairDisplayNames(
+        r.entity.products[0].name,
+        r.entity.products[1].name,
+        compareText,
+      ).join(' ');
+  }
+}
+
+/** The reader's order: the sort, then clicks, times shown, name and address. */
+function sortSearchRows(
+  rows: readonly PerformanceSearchPageRow[],
+  sort: SearchPageSort,
+  dir: 'asc' | 'desc',
+): PerformanceSearchPageRow[] {
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const name = compareText(searchRowName(a), searchRowName(b));
+    const primary =
+      sort === 'name' ? sign * name : sign * (Number(a[sort] ?? 0) - Number(b[sort] ?? 0));
+    return (
+      primary ||
+      b.clicks - a.clicks ||
+      b.impressions - a.impressions ||
+      name ||
+      (a.url < b.url ? -1 : 1)
+    );
+  });
 }
 
 // ─── Table reads ────────────────────────────────────────────────────────────
@@ -1139,7 +1349,13 @@ export const PERFORMANCE_FIXTURE_STATES = [
   'partial',
   'degraded',
   'search-on',
+  'search-compared',
+  'search-partial',
+  'search-waiting',
+  'search-empty',
   'search-stale',
+  'search-large',
+  'search-failed',
   'long',
   'drill',
   'large',
@@ -1258,15 +1474,63 @@ export function performanceFixture(state: PerformanceFixtureState): PerformanceF
     case 'search-on':
       return {
         state,
-        label: 'Search engines connected',
+        label: 'Google connected: the newest days are not in yet',
         today: '2026-12-10',
         initialQuery: {},
         world: DEFAULT_LIKE({ search: 'on' }),
       };
+    case 'search-compared':
+      return {
+        state,
+        label: 'Google connected: both periods complete, so the totals are compared',
+        today: '2026-12-10',
+        initialQuery: { from: '2026-11-04', to: '2026-12-03' },
+        world: DEFAULT_LIKE({ search: 'on' }),
+      };
+    case 'search-partial':
+      return {
+        state,
+        label: 'Google connected: collection began inside the period, and two days failed',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: DEFAULT_LIKE({ search: 'partial' }),
+      };
+    case 'search-waiting':
+      return {
+        state,
+        label: 'Google connected: no day of a short period is in yet',
+        today: '2026-12-10',
+        initialQuery: { from: '2026-12-09', to: '2026-12-09' },
+        world: DEFAULT_LIKE({ search: 'on' }),
+      };
+    case 'search-empty':
+      return {
+        state,
+        label: 'Google connected: it showed none of the pages',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: DEFAULT_LIKE({ search: 'empty' }),
+      };
+    case 'search-large':
+      return {
+        state,
+        label: 'Google connected: many pages, ten shown first',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: { ...largeWorld(), search: 'on' },
+      };
+    case 'search-failed':
+      return {
+        state,
+        label: 'Google figures did not load',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: DEFAULT_LIKE({ search: 'failed' }),
+      };
     case 'search-stale':
       return {
         state,
-        label: "Search engines stale: Google's last pull is old",
+        label: 'Google stale: the last pull is old',
         today: '2026-12-10',
         initialQuery: {},
         world: DEFAULT_LIKE({ search: 'stale' }),
@@ -1421,6 +1685,12 @@ export class FixturePerformanceSource implements PerformanceSource {
   ): Promise<PerformanceTablePages[K]> {
     return this.later(() => {
       const built = build(this.fixture.world!, query, this.mode);
+      if (kind === 'search_pages') {
+        return this.searchPages(
+          built.searchPages,
+          query as PerformanceTableQuery<'search_pages'>,
+        ) as PerformanceTablePages[K];
+      }
       const all: (PerformanceProductRow | PerformancePairRow)[] =
         kind === 'products' ? built.products : built.pairs;
       const q = query.q?.trim().toLowerCase();
@@ -1442,6 +1712,25 @@ export class FixturePerformanceSource implements PerformanceSource {
         limit: query.limit,
       } as PerformanceTablePages[K];
     });
+  }
+
+  private searchPages(
+    all: readonly PerformanceSearchPageRow[],
+    query: PerformanceTableQuery<'search_pages'>,
+  ): PerformanceTablePages['search_pages'] {
+    const q = query.q?.trim().toLowerCase();
+    const matched = q ? all.filter((r) => searchRowName(r).toLowerCase().includes(q)) : all;
+    const listed = matched.filter((r) => query.unlisted === 'include' || !r.unlisted);
+    const rows = query.zero === 'only' ? [] : sortSearchRows(listed, query.sort, query.dir);
+    return {
+      floor_mode: this.mode,
+      rows: rows.slice(query.offset, query.offset + query.limit),
+      total: listed.length,
+      zero_activity: 0,
+      unlisted: matched.filter((r) => r.unlisted).length,
+      offset: query.offset,
+      limit: query.limit,
+    };
   }
 
   exportHref(query: PerformanceExportQuery): string {

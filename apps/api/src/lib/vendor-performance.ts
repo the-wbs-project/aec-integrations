@@ -5,8 +5,9 @@
  * **One reader, one branch.** Every endpoint of the report calls this module with a
  * floor mode. `operator` is the admin Insights tab (`GET /api/admin/vendors/:id/
  * performance`). `vendor` is the handoff's `GET /api/vendor/performance` (AECI-2499),
- * not registered yet. The mode decides three things and nothing else: the §2.4 floor
- * on the source and country cells, their totals, and whether `other_crawlers` exists.
+ * not registered yet. The mode decides five things and nothing else: the §2.4 floor on
+ * the source and country cells, their totals, whether `other_crawlers` exists, what an
+ * unlisted row says and which of them exist, and whether the search phrases exist.
  *
  * ─── Why raw `page_views`, not `page_view_product_daily` ──────────────────────
  *
@@ -71,6 +72,9 @@
  *   walk 3 (breakdowns, current only) about V + H   (half of walk 1)
  *   total                             about 6V + 2H, plus at most 800 ledger rows
  *
+ * The search section adds its own small reads: about 2S rows, where S is the vendor's
+ * `search_console_daily` rows over both windows (one per page Google showed per day).
+ *
  * The 2026-12-15 plan puts the site at about 8M classified rows over 400 days and its
  * previous period, so about 10,000 page views a day. A vendor drawing 5% of them over
  * the default 30 days and its previous 30 has V = 30,000. With half of them human that
@@ -87,8 +91,9 @@
  * PostHog export (`lib/outbound-clicks.ts`, §3.8): a day its ledger lacks has a null
  * click figure, never zero, and a window with no stored day reads `not_collected`. The
  * click totals cover the stored days only, with an `outbound_clicks_partial` note, and
- * a previous click figure is compared only when every previous day is stored. The search block has no
- * per-URL data yet ({@link readSearchBlock}). A crawl or breakdown read that throws
+ * a previous click figure is compared only when every previous day is stored. Google's
+ * figures come from `search_console_daily` (`vendor-performance-search.ts`), under the
+ * same rule: a day with no completed pull is a gap. A crawl, breakdown or search read that throws
  * returns its section as `{ unavailable: 'failed' }` with a `partial_failure` note,
  * and the rest of the report still returns. The views walk is the report: if it
  * throws, the request fails.
@@ -112,6 +117,8 @@ import {
   type PerformanceProductRow,
   type PerformanceProductsPage,
   type PerformanceSearch,
+  type PerformanceSearchPageRow,
+  type PerformanceSearchPages,
   type PerformanceSeriesEntry,
   type PerformanceWindow,
   type PerformanceZeroMode,
@@ -135,6 +142,9 @@ import {
   type CrawlDisplayGroup,
   type PairTableSort,
   type ProductTableSort,
+  type SearchPageSort,
+  type SearchPhrases,
+  DEFAULT_SEARCH_PAGE_SORT,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
@@ -156,6 +166,12 @@ import { crawlDisplayGroupOf } from './crawl-display-groups';
 import { noHiddenEndpointOn, visibleProductWhere } from './listing-visibility';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { foldOutboundClicks, readOutboundClicks, type OutboundClicksFold } from './outbound-clicks';
+import {
+  readSearchFacts,
+  readSearchPhrases,
+  type SearchFacts,
+  type SearchUrlFigures,
+} from './vendor-performance-search';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
 
@@ -182,24 +198,20 @@ export const PAIR_ATTRIBUTION_STARTS_AT = '2026-10-09';
  * `in_app_navigation_counted_from`. Integration-page views are not affected: their
  * pair ids were always derived from the path.
  *
- * SET AT DEPLOY. Write the UTC day the AECI-940 ingest change reached production,
- * from the `DEPLOYED_AT` that deploy passed to `wrangler deploy`. If the
+ * Production deployed the change at 2026-12-21T02:50:13Z (commit `70cc86f0`), and the
+ * first SPA rows with an entity id are from that day. The day itself is partial: views
+ * in its first 2 h 50 min followed the old rule. If the
  * `scripts/ops/2026-12-spa-entity-backfill/` backfill later runs on production, move
  * it back to the first day that backfill filled (its README says how). One value for
  * every tier: staging and demo deploy first, so on those tiers the note names a day a
- * little later than their own change. While it is `null` the report states no seam,
- * and `vendor-performance.spec.ts` fails CI after `SPA_ENTITY_ATTRIBUTION_SET_BY`, so a
- * forgotten placeholder cannot outlive the deploy.
+ * little later than their own change.
  *
  * A constant, not a date read from the data. The read would be "the first SPA row
  * with an entity id", which no index serves: every report would walk the SPA rows of
  * `page_views`. It could also be moved by one forged beacon that named an entity
  * before the change, and the backfill would move it on purpose with no record.
  */
-export const SPA_ENTITY_ATTRIBUTION_STARTS_AT: string | null = null;
-
-/** The last UTC day `SPA_ENTITY_ATTRIBUTION_STARTS_AT` may stay `null`. */
-export const SPA_ENTITY_ATTRIBUTION_SET_BY = '2027-01-15';
+export const SPA_ENTITY_ATTRIBUTION_STARTS_AT = '2026-12-21';
 
 /** The key a source or country cell takes when the row stored none. */
 export const UNKNOWN_BREAKDOWN_KEY = 'unknown';
@@ -353,6 +365,8 @@ export interface PerformanceScopeRead {
   vendorId: string;
   /** `vendors.slug`: the vendor portal's URL segment and the CSV file name. */
   vendorSlug: string;
+  /** Names the company profile page in the search table. */
+  vendorName: string;
   claimedAt: string | null;
   /** Every owned product, hidden ones included: what the totals count. */
   owned: PerformanceProductRef[];
@@ -373,6 +387,7 @@ export async function readScope(
     .select({
       id: vendors.id,
       slug: vendors.slug,
+      name: vendors.companyName,
       ownedAt: vendors.ownedAt,
       claimEndedAt: vendors.claimEndedAt,
     })
@@ -392,6 +407,7 @@ export async function readScope(
   return {
     vendorId,
     vendorSlug: vendor.slug,
+    vendorName: vendor.name,
     // Claimed means `owned_at` set and the claim not ended (`lib/claimed-vendors.ts`).
     claimedAt: vendor.ownedAt && !vendor.claimEndedAt ? vendor.ownedAt.slice(0, 10) : null,
     owned,
@@ -772,24 +788,6 @@ export function flooredBreakdown(
 function hasHiddenCells(b: FlooredBreakdown): boolean {
   if (!('cells' in b)) return false;
   return b.cells.some((c) => c.count === null || c.below_floor || c.complementary);
-}
-
-// ─── The search block ─────────────────────────────────────────────────────────
-
-/**
- * The search-console block (§6). Not connected for both engines.
- *
- * The per-URL tables exist (`search_console_daily` and its siblings, AECI-936 PR 1,
- * `DATABASE_SCHEMA.md` §9.20 to §9.23), but nothing writes them yet: the Google pull is
- * AECI-936b and the Bing pull AECI-938. Until a pull writes `search_console_pulls`, a
- * vendor's pages have no search figures to show, and "not connected" is the honest
- * state (§5.3). The pull's PR replaces this function's body. Nothing else changes.
- */
-export function readSearchBlock(): PerformanceSearch {
-  return {
-    google: { unavailable: 'not_connected' },
-    bing: { unavailable: 'not_connected' },
-  };
 }
 
 // ─── Tables ───────────────────────────────────────────────────────────────────
@@ -1379,6 +1377,159 @@ function productIsZero(r: PerformanceProductRow): boolean {
 }
 const pairIsZero = (r: PerformancePairRow) => r.views === 0 && pairClickTotal(r) === 0;
 
+// ─── The search section ───────────────────────────────────────────────────────
+
+/** The product ids the search rows name, for {@link productRefs}. */
+function searchProductIds(facts: SearchFacts | null): string[] {
+  if (!facts?.connected) return [];
+  return facts.pages.flatMap((p) =>
+    [p.productId, p.pairA, p.pairB].filter((id): id is string => id !== null),
+  );
+}
+
+/**
+ * Every row of the Google pages table: one per URL with figures in the window. A page
+ * the public site does not show is marked, or left out in vendor mode, by the rules the
+ * other tables follow ({@link unlistedMark}). A left-out page still counts in the totals.
+ * A page whose product no longer exists has no name to show and gets no row.
+ *
+ * Vendor mode shows exact clicks and impressions, with no small-number floor. Google
+ * already withholds rare phrases, and a page's total names no person or place. The §2.4
+ * floor covers the source and country cells, which do.
+ */
+function buildSearchPageRows(
+  scope: PerformanceScopeRead,
+  inp: {
+    pages: readonly SearchUrlFigures[];
+    catalog: Catalog;
+    refs: ProductRefs;
+    mode: FloorMode;
+  },
+): PerformanceSearchPageRow[] {
+  const { refs, mode } = inp;
+  const livePairs = new Set(inp.catalog.live.map((e) => `${e.a}:${e.b}`));
+  const rows: PerformanceSearchPageRow[] = [];
+  for (const p of inp.pages) {
+    const { url, impressions, clicks, ctr, position } = p;
+    const base = { url, impressions, clicks, ctr, position };
+    if (p.productId !== null) {
+      const listed = refs.visible.get(p.productId);
+      const product = listed ?? refs.hidden.get(p.productId);
+      if (!product) continue;
+      const mark = listed ? null : unlistedMark(mode, [{ reason: 'product_hidden', own: true }]);
+      rows.push({
+        ...base,
+        entity: { type: 'product', product },
+        ...(mark ? { unlisted: mark } : {}),
+      });
+      continue;
+    }
+    const [a, b] = canonicalPairIds(p.pairA, p.pairB);
+    if (a !== null && b !== null) {
+      const key = `${a}:${b}`;
+      let mark: UnlistedMark | null = null;
+      if (!livePairs.has(key)) {
+        const causes = pairUnlistedCauses(
+          a,
+          b,
+          inp.catalog.delisted.get(key) ?? [],
+          refs,
+          scope.ownedIds,
+        );
+        if (causes === null) continue;
+        if (causes.length > 0) {
+          mark = unlistedMark(mode, causes);
+          if (mark === null) continue;
+        }
+      }
+      const ra = refs.visible.get(a) ?? (mark ? refs.hidden.get(a) : undefined);
+      const rb = refs.visible.get(b) ?? (mark ? refs.hidden.get(b) : undefined);
+      if (!ra || !rb) continue;
+      rows.push({
+        ...base,
+        entity: { type: 'pair', products: [ra, rb] },
+        ...(mark ? { unlisted: mark } : {}),
+      });
+    } else if (p.vendorId !== null) {
+      rows.push({
+        ...base,
+        entity: {
+          type: 'vendor',
+          vendor: { id: scope.vendorId, name: scope.vendorName, slug: scope.vendorSlug },
+        },
+      });
+    }
+  }
+  return rows;
+}
+
+/** The names a search row shows, in display order. */
+function searchRowNames(r: PerformanceSearchPageRow): string[] {
+  switch (r.entity.type) {
+    case 'product':
+      return [r.entity.product.name];
+    case 'vendor':
+      return [r.entity.vendor.name];
+    case 'pair':
+      return pairDisplayNames(r.entity.products[0].name, r.entity.products[1].name, compareText);
+  }
+}
+
+function sortSearchPages(
+  rows: readonly PerformanceSearchPageRow[],
+  sort: SearchPageSort,
+  dir: 'asc' | 'desc',
+): PerformanceSearchPageRow[] {
+  const sign = dir === 'asc' ? 1 : -1;
+  const byRowName = (a: PerformanceSearchPageRow, b: PerformanceSearchPageRow) => {
+    const [a1 = '', a2 = ''] = searchRowNames(a);
+    const [b1 = '', b2 = ''] = searchRowNames(b);
+    return compareText(a1, b1) || compareText(a2, b2);
+  };
+  return [...rows].sort((a, b) => {
+    if (sort === 'name') return sign * byRowName(a, b) || idOrder(a.url, b.url);
+    const x = a[sort];
+    const y = b[sort];
+    // No position or rate: last in both directions, never in as zero.
+    const first =
+      x === null || y === null ? Number(x === null) - Number(y === null) : sign * (x - y);
+    return (
+      first ||
+      b.clicks - a.clicks ||
+      b.impressions - a.impressions ||
+      byRowName(a, b) ||
+      idOrder(a.url, b.url)
+    );
+  });
+}
+
+/** Google reports only pages it showed, so no row is ever without activity. */
+const searchPageIsZero = () => false;
+
+/** The wire block. Bing has no per-page source yet (AECI-938), so it stays not connected. */
+function searchBlock(
+  facts: SearchFacts | null,
+  phrases: SearchPhrases | null,
+  pages: PerformanceSearchPages,
+): PerformanceSearch {
+  const bing = { unavailable: 'not_connected' as const };
+  if (facts === null) return { google: { unavailable: 'failed' }, bing };
+  if (!facts.connected) return { google: { unavailable: 'not_connected' }, bing };
+  return {
+    google: {
+      totals: facts.totals,
+      previous: facts.previous,
+      series: facts.series,
+      coverage: facts.coverage,
+      last_pulled_at: facts.lastPulledAt,
+      stale: facts.stale,
+      pages,
+      ...(phrases ? { phrases } : {}),
+    },
+    bing,
+  };
+}
+
 // ─── Outbound clicks ──────────────────────────────────────────────────────────
 
 /**
@@ -1470,13 +1621,17 @@ function pairViewsWithoutClicks(
 }
 
 /** Every product id a pair row may name, delisted edges and their connectors included. */
-function pairProductIds(catalog: Catalog, views: ViewsFold, crawls: CrawlsFold | null): string[] {
+function pairProductIds(
+  catalog: Catalog,
+  views: ViewsFold | null,
+  crawls: CrawlsFold | null,
+): string[] {
   const ids = new Set<string>();
   for (const e of catalog.live) [e.a, e.b, e.via].forEach((id) => id && ids.add(id));
   for (const list of catalog.delisted.values()) {
     for (const e of list) e.ids.forEach((id) => ids.add(id));
   }
-  for (const v of views.pairViews.values()) [v.a, v.b].forEach((id) => ids.add(id));
+  for (const v of views?.pairViews.values() ?? []) [v.a, v.b].forEach((id) => ids.add(id));
   for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => ids.add(id));
   return [...ids];
 }
@@ -1590,6 +1745,8 @@ export interface PerformanceReport {
   productRows: PerformanceProductRow[];
   /** Every Integrations row, the same way. */
   pairRows: PerformancePairRow[];
+  /** Every row of the Google pages table, the same way. */
+  searchPageRows: PerformanceSearchPageRow[];
   scope: PerformanceScopeRead;
 }
 
@@ -1629,10 +1786,15 @@ export async function readPerformanceReport(
     vendorId: scope.picked ? null : scope.vendorId,
     productIds: scope.scopeIds,
   };
-  const [crawls, breakdownRows, clicksRead] = await Promise.all([
+  const [crawls, breakdownRows, clicksRead, searchFacts, searchPhrases] = await Promise.all([
     section('crawls', () => readCrawls(db, scope, w)),
     section('breakdowns', () => breakdownWalkQuery(db, scopeEntity, classes.predicate, w)),
     section('clicks', () => readClickFacts(db, scope, w)),
+    section('search', () => readSearchFacts(db, scopeEntity, w, now)),
+    // Operator only (ruling X): the read never runs for a vendor.
+    mode === 'operator'
+      ? section('search_phrases', () => readSearchPhrases(db, scopeEntity, w))
+      : null,
   ]);
   const clicks = clicksRead ?? NO_CLICKS;
   const clicksOn = (day: string): number | null =>
@@ -1668,7 +1830,9 @@ export async function readPerformanceReport(
   };
 
   // Tables: the first rows of each, by views, listed rows with activity only.
-  const refs = await productRefs(db, pairProductIds(catalog, views, crawls));
+  const refs = await productRefs(db, [
+    ...new Set([...pairProductIds(catalog, views, crawls), ...searchProductIds(searchFacts)]),
+  ]);
   const first = {
     offset: 0,
     limit: TABLE_FIRST_ROWS,
@@ -1687,6 +1851,18 @@ export async function readPerformanceReport(
   );
   const productsPage = pageOf(mode, productRows, productIsZero, first);
   const pairsPage = pageOf(mode, pairRows, pairIsZero, first);
+  const searchPageRows = sortSearchPages(
+    searchFacts?.connected
+      ? buildSearchPageRows(scope, { pages: searchFacts.pages, catalog, refs, mode })
+      : [],
+    DEFAULT_SEARCH_PAGE_SORT,
+    'desc',
+  );
+  const search = searchBlock(
+    searchFacts,
+    mode === 'operator' ? (searchPhrases ?? { unavailable: 'failed' }) : null,
+    pageOf(mode, searchPageRows, searchPageIsZero, first),
+  );
 
   // "Worth a look" (§5.2 item 6). Its own reads, so a failure costs only this section.
   // Only pairs and products the public site shows: a suggestion never names an
@@ -1756,6 +1932,7 @@ export async function readPerformanceReport(
     clicks,
     sources,
     countries,
+    search,
   });
 
   const body: VendorPerformanceResponse = {
@@ -1796,7 +1973,7 @@ export async function readPerformanceReport(
     crawls: crawls ? crawlSection(crawls) : { unavailable: 'failed' },
     sources,
     countries,
-    search: readSearchBlock(),
+    search,
     suggestions: suggestions ?? [],
     notes,
   };
@@ -1804,7 +1981,7 @@ export async function readPerformanceReport(
   if (mode === 'operator') {
     body.other_crawlers = crawls ? otherCrawlers(crawls) : { unavailable: 'failed' };
   }
-  return { body, productRows, pairRows, scope };
+  return { body, productRows, pairRows, searchPageRows, scope };
 }
 
 // ─── Notes (§4.4) ─────────────────────────────────────────────────────────────
@@ -1823,24 +2000,30 @@ interface NoteFacts {
   clicks: ClickFacts;
   sources: FlooredBreakdown;
   countries: FlooredBreakdown;
+  search: PerformanceSearch;
 }
 
 /**
  * The in-app navigation seam (AECI-940, ruled 2026-12-16), for a span that starts on
- * `firstDay`. Null when the span starts on or after the seam, or while the seam is
- * not set ({@link SPA_ENTITY_ATTRIBUTION_STARTS_AT}). Shown to the operator and the
+ * `firstDay`. Null when the span starts on or after the seam
+ * ({@link SPA_ENTITY_ATTRIBUTION_STARTS_AT}). Shown to the operator and the
  * vendor alike. `since` is a parameter so the specs can fix the seam.
  */
 export function inAppNavigationNote(
   firstDay: string,
-  since: string | null = SPA_ENTITY_ATTRIBUTION_STARTS_AT,
+  since: string = SPA_ENTITY_ATTRIBUTION_STARTS_AT,
 ): VendorNote | null {
-  if (since === null || firstDay >= since) return null;
+  if (firstDay >= since) return null;
   return vnote(
     'in_app_navigation_counted_from',
     `Product and profile views count visits that moved to the page from inside the site from ${since}. Before that day they count only visits that opened the page directly, so earlier figures are lower. Integration page views always counted both.`,
     { since },
   );
+}
+
+function phrasesFailed(search: PerformanceSearch): boolean {
+  const g = search.google;
+  return !('unavailable' in g) && g.phrases !== undefined && 'unavailable' in g.phrases;
 }
 
 function buildNotes(f: NoteFacts): VendorNote[] {
@@ -1944,10 +2127,25 @@ function buildNotes(f: NoteFacts): VendorNote[] {
     );
   }
   for (const engine of ['google', 'bing'] as const) {
+    const e = f.search[engine];
+    const label = engine === 'google' ? 'Google Search Console' : 'Bing Webmaster Tools';
+    if (!('unavailable' in e)) {
+      if (e.stale) {
+        notes.push(
+          vnote(
+            'search_console_stale',
+            `${label} figures were last collected on ${e.last_pulled_at.slice(0, 10)}, so the newest days are missing.`,
+            { engine, last_pulled_at: e.last_pulled_at.slice(0, 10) },
+          ),
+        );
+      }
+      continue;
+    }
+    if (e.unavailable === 'failed') continue;
     notes.push(
       vnote(
         'search_console_not_connected',
-        `${engine === 'google' ? 'Google Search Console' : 'Bing Webmaster Tools'} figures for these pages are not connected yet.`,
+        `${label} figures for these pages are not connected yet.`,
         { engine },
       ),
     );
@@ -1957,6 +2155,8 @@ function buildNotes(f: NoteFacts): VendorNote[] {
     [f.breakdownsFailed, 'breakdowns'],
     [f.suggestionsFailed, 'suggestions'],
     [f.clicksFailed, 'clicks'],
+    ['unavailable' in f.search.google && f.search.google.unavailable === 'failed', 'search'],
+    [phrasesFailed(f.search), 'search_phrases'],
   ] as const) {
     if (failed) {
       notes.push(
@@ -2030,6 +2230,41 @@ export async function readVendorPerformancePairs(
     input.mode,
     sortPairs(rows, query.sort, query.dir ?? defaultTableDir(query.sort)),
     pairIsZero,
+    query,
+  );
+}
+
+/**
+ * `GET .../performance/search-pages`: one page of the Google pages table. With no pull
+ * stored the page is empty: the summary says why.
+ */
+export async function readVendorPerformanceSearchPages(
+  db: Db,
+  input: PerformanceReadInput<PerformanceTableQuery & { sort: SearchPageSort }>,
+): Promise<PerformanceSearchPages> {
+  const { query, mode } = input;
+  const w = resolvePerformanceWindow(query, input.now);
+  const scope = await readScope(db, input.vendorId, query.product);
+  const [facts, catalog] = await Promise.all([
+    readSearchFacts(
+      db,
+      { vendorId: scope.picked ? null : scope.vendorId, productIds: scope.scopeIds },
+      w,
+      input.now,
+    ),
+    readCatalogPairs(db, scope.scopeIds, scope.vendorId),
+  ]);
+  const pages = facts.connected ? facts.pages : [];
+  const refs = await productRefs(db, [
+    ...new Set([...pairProductIds(catalog, null, null), ...searchProductIds(facts)]),
+  ]);
+  const rows = buildSearchPageRows(scope, { pages, catalog, refs, mode }).filter((r) =>
+    matches(query.q, ...searchRowNames(r)),
+  );
+  return pageOf(
+    mode,
+    sortSearchPages(rows, query.sort, query.dir ?? defaultTableDir(query.sort)),
+    searchPageIsZero,
     query,
   );
 }

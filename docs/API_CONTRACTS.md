@@ -94,7 +94,7 @@ export const paginatedResponseSchema = <T extends z.ZodType>(itemSchema: T) =>
 
 > **The one exception is `GET /api/admin/audit` (§6.10).** It pages by keyset cursor over `(created_at, id)`, takes no `page`, and returns `next_cursor` / `prev_cursor` with a nullable `total` instead of `paginatedResponseSchema`. ADR 0046 records why. Every other list stays on `PageQuerySchema`, with one more exception below.
 
-> **The second exception is the Performance tables (AECI-940, ruled 2026-12-15).** `GET /api/admin/vendors/:id/performance/products` and `/pairs` (§6.10) take `offset` and `limit`. The page shows 10 rows, then 25 more per step, and those boundaries are not fixed pages. The §6.10 entry records why.
+> **The second exception is the Performance tables (AECI-940, ruled 2026-12-15).** `GET /api/admin/vendors/:id/performance/products`, `/pairs` and `/search-pages` (§6.10) take `offset` and `limit`. The page shows 10 rows, then 25 more per step, and those boundaries are not fixed pages. The §6.10 entry records why.
 
 ### 3.2 Sorting
 
@@ -4194,9 +4194,9 @@ Errors: `404 NOT_FOUND` on an unknown vendor id. An empty 200 would read as "thi
 accepted nothing". Plus the shared 401/403. Handler:
 `apps/api/src/routes/admin-vendor-acceptances.ts`.
 
-#### `GET /api/admin/vendors/:id/performance` and its four siblings (AECI-940)
+#### `GET /api/admin/vendors/:id/performance` and its five siblings (AECI-940)
 
-**Built: all five.** `/composition` is kept (ruled 2026-12-16), and the admin Insights tab
+**Built: all six.** `/composition` is kept (ruled 2026-12-16), and the admin Insights tab
 reads it. The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
 and its zod-free constants are in `vendor-performance-rules.ts`. The one reader is
 `apps/api/src/lib/vendor-performance.ts`; the handlers are
@@ -4210,10 +4210,11 @@ the handoff (AECI-2499). They take the same queries and return the same payloads
 | `GET /api/admin/vendors/:id/performance` | `VendorPerformanceQuerySchema` | `VendorPerformanceResponseSchema` |
 | `GET .../performance/products` | `VendorPerformanceProductsQuerySchema` | `PerformanceProductsPageSchema` |
 | `GET .../performance/pairs` | `VendorPerformancePairsQuerySchema` | `PerformancePairsPageSchema` |
+| `GET .../performance/search-pages` | `VendorPerformanceSearchPagesQuerySchema` | `PerformanceSearchPagesSchema` |
 | `GET .../performance/export` | `VendorPerformanceExportQuerySchema` | `text/csv` (§4.2 of the spec) |
 | `GET .../performance/composition` | `VendorPerformanceQuerySchema` | `VendorPerformanceCompositionResponseSchema`, operator only |
 
-All five sit behind `requireAdmin()`. Each is a read: no audit row, never rate-limited,
+All six sit behind `requireAdmin()`. Each is a read: no audit row, never rate-limited,
 `Cache-Control: private, no-store`. An unknown vendor id is `404 NOT_FOUND`. A `product` the
 vendor does not own is `404 NOT_FOUND` too (the AECI-520 rule).
 
@@ -4231,6 +4232,7 @@ before the `page_views` retention, with `400 VALIDATION_FAILED`, because both ne
 | A cell hidden to protect the floored ones | `{ key, count: null }`, last, by key | exact `count`, `complementary: true` |
 | `sources.total`, `countries.total` | absent | present |
 | `other_crawlers` | absent | present |
+| `search.google.phrases` | absent, and the schema refuses it | present |
 | Operator-only notes | absent | present |
 
 A counted cell is `{ key, count, below_floor, complementary }`. `below_floor` means the count is
@@ -4288,8 +4290,8 @@ days than it spans, and a `window_partly_measured` note says how many. A
 `series_spans_degraded_days` note says so. When the crawl read fails, `crawls`,
 `other_crawlers`, `totals.crawls` and `totals.assistant_fetches` are `{ unavailable: 'failed' }`
 and a pair row's `crawls` and `assistant_fetches` are null. The views walk is the report: if it
-fails, the request fails. Search is `not_connected` for both engines until a per-URL pull writes
-rows (`readSearchBlock`). `suggestions` holds at most three, built as below.
+fails, the request fails. Google is `not_connected` until a per-URL pull completes a day.
+Bing is always `not_connected`, because it has no reader. `suggestions` holds at most three, built as below.
 
 **Breakdowns, as built.** `countries` counts every counted view in the window, so in a summary
 without a product its total equals `totals.profile_views + product_views + pair_views`. That is
@@ -4308,7 +4310,7 @@ views as well as arrivals. The browser beacon sends only the route, which is the
 for an arrival. Before AECI-940 it did that for arrivals only, so earlier SPA rows name no entity
 unless `scripts/ops/2026-12-spa-entity-backfill/` has run. `pair_views` always counted both. Both
 payloads carry `in_app_navigation_counted_from` with `params.since` when the window's previous
-period starts before `SPA_ENTITY_ATTRIBUTION_STARTS_AT`, a day set at deploy
+period starts before `SPA_ENTITY_ATTRIBUTION_STARTS_AT`, 2026-12-21
 (`VENDOR_PERFORMANCE_SPEC.md` §4.4). `sources` still count arrivals only.
 
 **The two tables.** The summary returns the first `TABLE_FIRST_ROWS` (10) rows of each table by
@@ -4372,6 +4374,26 @@ each response. Offset and limit ask for exactly the rows a step adds. A keyset c
 0046 exception) was not needed: the lists are short (the largest vendor has 24 products today)
 and sorted on computed counts, which a cursor cannot key on cheaply.
 
+**Search (AECI-940, 2026-12-23).** `search.google` and `search.bing` are never added together.
+Each is `SearchEngineDataSchema` or `{ unavailable }`. Semantics: `VENDOR_PERFORMANCE_SPEC.md` §4.4
+"As built, the search section".
+
+| Field | Holds |
+|---|---|
+| `totals` | `{ impressions, clicks, ctr, position }` over the stored days of the window. Null when no day of it is stored. `ctr` is null with no impressions |
+| `previous` | The same for the previous window. Null unless every day of both windows is stored |
+| `series` | One entry per day: `{ day, ...figures }` or `{ day, unavailable: true, reason }`, `reason` one of `waiting`, `missing`, `before_collection` |
+| `coverage` | `stored_from`, `newest_day`, `days_stored`, `days_waiting`, `days_missing`, `days_before_collection`, `days_truncated`, `previous_days_stored` |
+| `last_pulled_at`, `stale` | The newest pull, and whether it is over `SEARCH_CONSOLE_STALE_DAYS` old |
+| `pages` | The first 10 rows by clicks, a `PerformanceSearchPagesSchema` page |
+| `phrases` | Operator only. `{ windows, windows_total }` or `{ unavailable: 'failed' }`. At most `SEARCH_PHRASE_WINDOWS_MAX` (4) windows of `SEARCH_PHRASES_PER_WINDOW` (10) phrases |
+
+`/search-pages` takes the table parameters above. Google lists only pages it showed, so
+`zero_activity` is 0. `sort` is `clicks` (default), `impressions`, `ctr`, `position` or `name`.
+`position` defaults to `asc`, because 1 is the top result. Clicks tie on impressions. A row is
+`{ url, entity, impressions, clicks, ctr, position, unlisted? }`, and `entity.type` is `product`,
+`vendor` or `pair`.
+
 **Crawls.** `crawls.groups` holds every display group in `CRAWL_DISPLAY_GROUPS` order, each with
 its count and its named crawlers. The read-time allow-list `apps/api/src/lib/crawl-display-groups.ts`
 maps a stored `bot_name` to a group. Every unlisted label counts as `other`, and `other` never
@@ -4390,11 +4412,11 @@ operator.
 | `days_unclassified` | `info` | Gated. `params.days` days of the window or its previous period have counted views and no stored classes. `params.days_with_views` is the days with counted views they are a share of. The composition read sends the same pair for the current window only (AECI-941) |
 | `classification_version_seam` | `info` | Gated. Params as on the admin code. The seam is read over the window and its previous period together, because the page compares them |
 | `series_spans_degraded_days` | `warn` | Gated. `params.degraded_days` |
-| `search_console_not_connected` | `info` | Gated. One per engine, `params.engine`. Always emitted today |
-| `search_console_stale` | `warn` | Gated. `params.engine`, `params.last_pulled_at` |
+| `search_console_not_connected` | `info` | Gated. One per engine, `params.engine`. Bing's is always emitted |
+| `search_console_stale` | `warn` | Gated. `params.engine`, `params.last_pulled_at` (a UTC day) |
 | `pair_attribution_starts_at` | `info` | Gated. `params.since`, the AECI-929 boundary |
 | `small_group_suppressed` | `info` | Gated. A source or country table hides a cell from a vendor |
-| `partial_failure` | `warn` | Gated. `params.section`, which includes `clicks` since AECI-940 |
+| `partial_failure` | `warn` | Gated. `params.section`, which includes `clicks`, `search` and `search_phrases` since AECI-940 |
 | `referrer_source_is_unverified` | `info` | Unconditional with a source breakdown. In the vendor subset by default, pending Chris's ruling |
 | `window_partly_measured` | `warn` | Gated. The window starts before `earliest_available_day`. `params.measured_from`, `params.measured_days`, `params.days` |
 | `in_app_navigation_counted_from` | `info` | Gated. Both floor modes. The window's previous period starts before in-app navigation counted toward product and profile views. `params.since`. Replaced the operator-only `views_exclude_in_app_navigation` (ruled 2026-12-16) |
@@ -4432,14 +4454,14 @@ tables do. With `include`, each row off the public site is preceded by a `public
 
 | Column | Holds |
 |---|---|
-| `section` | `about`, `note`, `definition`, `daily`, `total`, `product`, `pair`, `crawl`, `other_crawler` (operator only), `source`, `country`, `search` |
-| `period` | `current` or `previous`, where it applies |
+| `section` | `about`, `note`, `definition`, `daily`, `total`, `product`, `pair`, `crawl`, `other_crawler` (operator only), `source`, `country`, `search`, `search_page`, `search_phrase` (operator only) |
+| `period` | `current` or `previous`, where it applies. A `search_phrase` row holds its 28-day window, `2026-11-15 to 2026-12-12` |
 | `day` | The UTC day of a `daily` row |
 | `measure` | The figure: `product_views`, `views`, `crawls`, a note code, an `about` field |
-| `key` | The product id, `pair_key`, crawl group, source, country or engine |
+| `key` | The product id, `pair_key`, crawl group, source, country or engine. A `search_page` row holds the URL |
 | `label` | A name, a message, a definition, or an `about` value |
 | `value` | The count. Empty when the report has no figure |
-| `marker` | Why `value` is empty, or the floor marker: `before_measurement`, `degraded`, `not_collected`, `not_applicable`, `not_measured`, `failed`, `hidden`, `withheld_small_sample` (too few views), `withheld_small_groups` (to protect small groups), `below_floor`, `complementary`, `stale`, `not_listed` |
+| `marker` | Why `value` is empty, or the floor marker: `before_measurement`, `degraded`, `not_collected`, `not_applicable`, `not_measured`, `failed`, `hidden`, `withheld_small_sample` (too few views), `withheld_small_groups` (to protect small groups), `below_floor`, `complementary`, `stale`, `not_listed`. Search rows add `waiting`, `missing`, `before_collection`, `no_impressions` (no click rate) and `no_position` |
 
 The `about`, `note` and `definition` rows come first, so the file reads on its own. `daily` has
 one row per day per measure. A zero `value` is a measured zero. An `about` row `outbound_clicks_from`

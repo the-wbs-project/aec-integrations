@@ -3,9 +3,9 @@
  *
  * What these pin:
  *   1. The seven §5.2 sections render in order, over every fixture state.
- *   2. The three ruled operator differences, and nothing else: the opening note, exact
- *      counts with a text marker plus table totals, the "What is in Other" box, and
- *      suggestions as plain text. Vendor mode never renders any of them.
+ *   2. The five ruled operator differences, and nothing else: the opening note, exact
+ *      counts with a text marker plus table totals, the "What is in Other" box,
+ *      suggestions as plain text, the reason on an unlisted row, and the search phrases. Vendor mode never renders any of them.
  *   3. The §5.3 states: valid zero (no chart, no products table, one action), first use,
  *      partial failure, search not connected, no entitlement (vendor only, never
  *      "Verified").
@@ -108,13 +108,14 @@ describe('PerformancePage', () => {
     expect(found).toEqual(order);
   });
 
-  describe('the three operator differences', () => {
+  describe('the operator differences', () => {
     it('opens with the note naming them, in operator mode only', async () => {
       const { el } = await mount('default', 'operator');
       const banner = el.querySelector('[data-perf-operator-banner]');
       expect(text(banner)).toContain('Summit BIM will see');
-      // Three ruled 2026-12-15, the fourth (unlisted rows say why) ruled 2026-12-16.
-      expect(banner?.querySelectorAll('li')).toHaveLength(4);
+      // Three ruled 2026-12-15, the fourth (unlisted rows say why) 2026-12-16, and the
+      // fifth is ruling X (search phrases).
+      expect(banner?.querySelectorAll('li')).toHaveLength(5);
     });
 
     it('shows exact floored counts with a text marker and a total to the operator', async () => {
@@ -381,6 +382,142 @@ describe('PerformancePage', () => {
       expect(el.querySelector('[data-perf-unlisted]')).toBeNull();
       const csv = el.querySelector<HTMLAnchorElement>('a[data-perf-csv]');
       expect(csv?.getAttribute('href')).not.toContain('unlisted');
+    });
+  });
+
+  describe('the search section (AECI-940)', () => {
+    const block = (el: HTMLElement) => el.querySelector('[data-perf-block="search"]')!;
+
+    it('not connected: says so for each engine, with no figure and no chart', async () => {
+      const { el } = await mount('default', 'vendor');
+      const s = block(el);
+      expect(s.getAttribute('data-perf-search')).toBe('off');
+      expect(text(s)).toContain('No figures have been collected from Google Search Console.');
+      expect(text(s.querySelector('[data-perf-search-bing]'))).toContain('Not connected yet.');
+      expect(s.querySelector('aec-stacked-bar-chart, table, dl')).toBeNull();
+    });
+
+    it('connected: totals, a quiet line for the newest days, chart, pages, and no comparison', async () => {
+      const { el } = await mount('search-on', 'vendor');
+      const s = block(el);
+      expect(s.querySelectorAll('[data-perf-search-totals] dt')).toHaveLength(4);
+      const coverage = text(s.querySelector('[data-perf-coverage]'));
+      expect(coverage).toContain('cover 24 of the 30 days');
+      expect(coverage).toContain('The newest 6 days are not in yet.');
+      expect(coverage).toContain('There is no comparison');
+      // Expected lag is not a warning.
+      expect(s.querySelector('[data-perf-search-gap], [data-perf-search-stale]')).toBeNull();
+      expect(s.querySelectorAll('[data-not-measured]')).toHaveLength(6);
+      expect(s.querySelector('[data-degraded-day]')).toBeNull();
+      expect(s.querySelector('aec-perf-change')).toBeNull();
+      expect(s.querySelectorAll('[data-list="main"]').length).toBeGreaterThan(0);
+      expect(text(s.querySelector('[data-perf-search-bing]'))).toContain('Not connected yet.');
+    });
+
+    it('compares as counts once both periods are complete', async () => {
+      const { el } = await mount('search-compared', 'vendor');
+      const totals = block(el).querySelector('[data-perf-search-totals]')!;
+      expect(totals.querySelectorAll('aec-perf-change')).toHaveLength(2);
+      expect(text(totals)).toMatch(/\d+ (more|fewer)/);
+      expect(text(block(el).querySelector('[data-perf-coverage]'))).not.toContain('no comparison');
+    });
+
+    it('partial: names a real gap apart from the days before collection', async () => {
+      const { fixture, el } = await mount('search-partial', 'vendor');
+      const s = block(el);
+      expect(text(s.querySelector('[data-perf-search-gap]'))).toContain(
+        '2 days in this period were not collected.',
+      );
+      expect(text(s.querySelector('[data-perf-coverage]'))).toContain(
+        'Figures start on Nov 16, 2026',
+      );
+      expect(s.querySelectorAll('[data-degraded-day]')).toHaveLength(2);
+      s.querySelector<HTMLButtonElement>('[data-search-as-table]')!.click();
+      await settle(fixture);
+      const table = text(s.querySelector('[data-search-day-table]'));
+      for (const word of ['Not collected', 'Not in yet', 'Before collection started']) {
+        expect(table).toContain(word);
+      }
+    });
+
+    it('waiting: no stored day means no figure, never a zero', async () => {
+      const { el } = await mount('search-waiting', 'vendor');
+      const s = block(el);
+      expect(text(s.querySelector('[data-perf-coverage]'))).toContain(
+        'No day of this period is collected yet',
+      );
+      expect(s.querySelector('[data-perf-search-totals], [data-perf-search-empty]')).toBeNull();
+    });
+
+    it('empty: a measured zero, with no chart, no table and no click rate', async () => {
+      const { el } = await mount('search-empty', 'operator');
+      const s = block(el);
+      expect(text(s.querySelector('[data-perf-search-empty]'))).toContain('measured zero');
+      expect(s.querySelectorAll('[data-perf-search-totals] dt')).toHaveLength(2);
+      expect(s.querySelector('aec-stacked-bar-chart, aec-perf-search-pages-table')).toBeNull();
+      expect(text(s.querySelector('[data-perf-operator-only="phrases"]'))).toContain(
+        'Google named no phrase',
+      );
+    });
+
+    it('stale: a notice with both dates, and it never blames Google for the lag', async () => {
+      const { el } = await mount('search-stale', 'vendor');
+      const s = block(el);
+      const stale = text(s.querySelector('[data-perf-search-stale]'));
+      expect(stale).toContain('We last collected it on Nov 22, 2026');
+      expect(stale).toContain('The figures stop on Nov 19, 2026');
+      expect(text(s.querySelector('[data-perf-coverage]'))).not.toContain('Google reports a day');
+    });
+
+    it('failed: fails on its own, with a retry', async () => {
+      const { el } = await mount('search-failed', 'vendor');
+      const failed = block(el).querySelector('[data-perf-failed="search"]');
+      expect(text(failed)).toContain('Google figures did not load.');
+      expect(text(failed?.querySelector('button') ?? null)).toBe('Try again');
+      expect(el.querySelector('aec-perf-pairs-table')).not.toBeNull();
+    });
+
+    it('pages: opens on clicks, shows ten, then 25 more', async () => {
+      const { fixture, el } = await mount('search-large', 'vendor');
+      const table = el.querySelector('aec-perf-search-pages-table')!;
+      const sorted = table.querySelector('th[aria-sort]:not([aria-sort="none"])');
+      expect(text(sorted)).toContain('Clicks');
+      expect(table.querySelectorAll('[data-list="main"]')).toHaveLength(10);
+      table.querySelector<HTMLButtonElement>('[data-perf-more] button')!.click();
+      await settle(fixture);
+      await flush(80);
+      expect(table.querySelectorAll('[data-list="main"]')).toHaveLength(35);
+      expect(
+        document.activeElement?.closest('[data-row-index]')?.getAttribute('data-row-index'),
+      ).toBe('10');
+    });
+
+    it('phrases: a marked operator box per 28-day window, never in vendor mode', async () => {
+      const { fixture, el } = await mount('search-on', 'operator');
+      const box = el.querySelector('[data-perf-operator-only="phrases"]')!;
+      expect(text(box)).toContain('Operator only.');
+      const windows = box.querySelectorAll<HTMLButtonElement>('[data-phrase-window]');
+      expect([...windows].map(text)).toEqual([
+        'Nov 6 to Dec 3',
+        'Oct 30 to Nov 26',
+        'Oct 23 to Nov 19',
+        'Oct 16 to Nov 12',
+      ]);
+      windows[1].click();
+      await settle(fixture);
+      expect(text(box.querySelector('caption'))).toContain('Oct 30 to Nov 26');
+
+      const vendor = await mount('search-on', 'vendor');
+      expect(vendor.el.querySelector('[data-perf-operator-only]')).toBeNull();
+      expect(text(vendor.el)).not.toMatch(/phrase/i);
+    });
+
+    it('never renders phrases in vendor mode, even from a payload that carries them', async () => {
+      const f = performanceFixture('search-on');
+      // An operator payload on a vendor mount: the shape the schema refuses.
+      const leaky = new FixturePerformanceSource(f, 'operator');
+      const { el } = await mount('search-on', 'vendor', leaky);
+      expect(text(el)).not.toContain('summit bim integrations');
     });
   });
 

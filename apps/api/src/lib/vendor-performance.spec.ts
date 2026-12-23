@@ -32,7 +32,6 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { automationClassFilterForWindow } from './admin-classification';
 import {
   PAIR_ATTRIBUTION_STARTS_AT,
-  SPA_ENTITY_ATTRIBUTION_SET_BY,
   SPA_ENTITY_ATTRIBUTION_STARTS_AT,
   crawlsWalkQuery,
   inAppNavigationNote,
@@ -871,11 +870,12 @@ describe('in-app navigation (SPA), AECI-940', () => {
     expect(r.countries.cells.map((c) => [c.key, c.count])).toEqual([['US', 20]]);
   });
 
-  it('states no seam while SPA_ENTITY_ATTRIBUTION_STARTS_AT is unset', async () => {
+  it('states the production seam in both modes', async () => {
     await views(2, IN, { productId: P1 });
     for (const mode of ['operator', 'vendor'] as const) {
       const r = await report({}, mode);
-      expect(r.notes.map((n) => n.code)).not.toContain('in_app_navigation_counted_from');
+      const seam = r.notes.find((n) => n.code === 'in_app_navigation_counted_from');
+      expect(seam?.params).toEqual({ since: SPA_ENTITY_ATTRIBUTION_STARTS_AT });
       expect(r.notes.map((n) => n.code)).not.toContain('views_exclude_in_app_navigation');
     }
   });
@@ -892,22 +892,12 @@ describe('in-app navigation (SPA), AECI-940', () => {
     // Both payloads accept it: it is in the vendor subset.
     expect(VendorNoteCodeSchema.safeParse(note?.code).success).toBe(true);
     expect(inAppNavigationNote('2026-12-17', '2026-12-17')).toBeNull();
-    expect(inAppNavigationNote('2026-10-16', null)).toBeNull();
   });
 
-  it('fails CI if the seam is still a placeholder after its set-by day', () => {
-    const today = new Date().toISOString().slice(0, 10);
-    if (SPA_ENTITY_ATTRIBUTION_STARTS_AT === null) {
-      // SET AT DEPLOY: write the production deploy day into the constant.
-      expect(
-        today <= SPA_ENTITY_ATTRIBUTION_SET_BY,
-        `SPA_ENTITY_ATTRIBUTION_STARTS_AT is still null after ${SPA_ENTITY_ATTRIBUTION_SET_BY}`,
-      ).toBe(true);
-    } else {
-      expect(SPA_ENTITY_ATTRIBUTION_STARTS_AT).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      // The ruling is dated 2026-12-16, so the change cannot have shipped before it.
-      expect(SPA_ENTITY_ATTRIBUTION_STARTS_AT >= '2026-12-16').toBe(true);
-    }
+  it('holds the day production deployed the change (POST_LAUNCH_MONITORING.md §3d)', () => {
+    // Commit 70cc86f0, deployed 2026-12-21T02:50:13Z. Move it only if the SPA entity
+    // backfill runs on production.
+    expect(SPA_ENTITY_ATTRIBUTION_STARTS_AT).toBe('2026-12-21');
   });
 });
 

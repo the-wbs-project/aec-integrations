@@ -44,6 +44,7 @@ import {
   PerformanceNoEntitlementError,
   PerformanceSessionError,
   type PerformanceQuery,
+  type PerformanceTableKind,
 } from './performance-source';
 
 let nextPageId = 0;
@@ -61,10 +62,11 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
  * `VendorPortalStore` and never the admin API services, so it holds no dependency on
  * either host. The filters are a two-way `query`, so a host can mirror them into its URL.
  *
- * ── THE THREE RULED DIFFERENCES (2026-12-15) ────────────────────────────────
+ * ── THE FIVE RULED DIFFERENCES ──────────────────────────────────────────────
  * Operator mode adds an opening note that names them, then: exact counts with a text
  * marker in floored cells, and their totals; the "What is in Other" table in an
- * "Operator only" box; suggestions as plain text. Everything else is the vendor page.
+ * "Operator only" box; suggestions as plain text; why a row is off the public site; the
+ * top search phrases, in an "Operator only" box. Everything else is the vendor page.
  * Vendor mode never renders the Other breakdown, a floored number or a breakdown total,
  * even if a payload carried one, and the vendor reader never sends them.
  *
@@ -143,8 +145,8 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
               <strong i18n="@@performance.operator.lead"
                 >This is the Performance page {{ subjectName() }} will see,</strong
               >&ngsp;
-              <span i18n="@@performance.operator.body"
-                >built from the same data. Four things differ here:</span
+              <span i18n="@@performance.operator.bodyFive"
+                >built from the same data. Five things differ here:</span
               >
             </p>
             <ul class="m-0 mt-2 list-disc ps-5">
@@ -158,6 +160,9 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
               <li i18n="@@performance.operator.diff4">
                 Rows not on the public site say why here. The vendor sees only the ones it took off
                 itself, with no reason.
+              </li>
+              <li i18n="@@performance.operator.diff5">
+                You see the top search phrases. The vendor sees none.
               </li>
             </ul>
           </div>
@@ -423,7 +428,9 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
             [report]="report()"
             [loading]="loading()"
             [keptCrawls]="keptCrawls()"
+            [query]="currentQuery()"
             (retry)="reload(true)"
+            (unlistedShown)="setUnlisted('search_pages', $event)"
           />
 
           <aec-perf-definitions
@@ -508,16 +515,18 @@ export class PerformancePage {
    * again on every new report. The CSV asks for them while either table lists them, so
    * the file matches what the page shows.
    */
-  private readonly unlistedShown = signal({ products: false, pairs: false });
+  private readonly unlistedShown = signal({ products: false, pairs: false, search_pages: false });
   protected readonly exportHref = computed(() => {
     const shown = this.unlistedShown();
     return this.source.exportHref({
       ...this.currentQuery(),
-      ...(shown.products || shown.pairs ? { unlisted: 'include' as const } : {}),
+      ...(shown.products || shown.pairs || shown.search_pages
+        ? { unlisted: 'include' as const }
+        : {}),
     });
   });
 
-  protected setUnlisted(table: 'products' | 'pairs', on: boolean): void {
+  protected setUnlisted(table: PerformanceTableKind, on: boolean): void {
     this.unlistedShown.update((s) => ({ ...s, [table]: on }));
   }
 
@@ -604,7 +613,7 @@ export class PerformancePage {
         this.keptCrawls.set(null);
       }
       this.report.set(r);
-      this.unlistedShown.set({ products: false, pairs: false });
+      this.unlistedShown.set({ products: false, pairs: false, search_pages: false });
       this.reportQuery = q;
       this.phase.set('ready');
       this.live.announce(

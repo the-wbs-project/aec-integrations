@@ -43,7 +43,12 @@ import { PerformanceTableBase } from './performance-table-base';
       </aec-perf-heading>
       <div [class]="card" class="mt-4">
         @if (s.hasSearch()) {
-          <div class="relative mb-4 max-w-sm" role="search" data-perf-noprint>
+          <div
+            class="relative mb-4 max-w-sm"
+            role="search"
+            [attr.aria-label]="searchLabel()"
+            data-perf-noprint
+          >
             <label [for]="idPrefix() + '-ps'" class="sr-only">{{ searchLabel() }}</label>
             <span
               class="pointer-events-none absolute start-3 top-1/2 flex -translate-y-1/2 text-(--text-secondary)"
