@@ -21,7 +21,7 @@
 //
 // Clearing goes through DELETE /api/admin/reindex/:id, the same call as the Done
 // button, so each clear writes its audit_log row attributed to the admin whose
-// session token is supplied. Never clear rows with a direct D1 delete.
+// session token is supplied. Never clear rows with a direct database delete.
 //
 // Dry run by default. Pass --apply to clear rows.
 //
@@ -36,7 +36,7 @@
 //   AECI_ADMIN_TOKEN   Supabase access token (JWT) of an admin session, or
 //   AECI_ADMIN_COOKIE  the Cookie request header of a signed-in admin browser
 //                      tab, copied from DevTools. One of the two is required,
-//                      except on a --from-d1 dry run. Either expires about an
+//                      except on a --from-db dry run. Either expires about an
 //                      hour after sign-in or refresh.
 //   GSC_SA_KEY_JSON    The service-account key itself, as JSON text. The
 //                      account needs read access to the GSC property.
@@ -45,23 +45,26 @@
 //                      ~/.config/aeci/gsc-sa.json.
 //   AECI_ORIGIN        Default https://www.aecintegrations.com.
 //   GSC_SITE           Default sc-domain:aecintegrations.com.
-//   AECI_D1_DATABASE   --from-d1 only. Default aeci-app-production-us, the live
-//                      production D1 (ENAM). Not aeci-app-production: outside
-//                      apps/api/wrangler.jsonc that name is the retired APAC
-//                      copy (AECI-839, AECI-1941).
+//   AECI_PG_URL_PRODUCTION_READONLY
+//                      --from-db only. The production Postgres connection
+//                      string for the readonly role (AECI-2636, the env var
+//                      `apps/api/scripts/lib/pg-script.ts` names). Never printed.
 //   GSC_TRIAGE_DIR     Where saved results and reports go. Default
 //                      .context/gsc-triage at the repo root.
 //
 // Flags:
 //   --apply            Clear the rows marked done. Without it nothing is written.
-//   --from-d1          Read the worklist from production D1 with a read-only
-//                      SELECT through wrangler, instead of the admin API. Uses
-//                      the wrangler OAuth login on The WBS Project account.
+//   --from-db          Read the worklist from production Postgres with a
+//                      read-only SELECT as the readonly role, instead of the
+//                      admin API. Needs --allow-production, as every script
+//                      that connects to production does (AECI-2636).
+//                      `--from-d1` is the old name and still works.
 //                      Clearing still goes through the admin API. Before it
 //                      reads the queue it checks the database is live: a
 //                      job_runs row from the last 48 hours. A stale or empty
-//                      database stops the run, so a wrong name cannot read as
-//                      an empty queue.
+//                      database stops the run, so a wrong connection string
+//                      cannot read as an empty queue.
+//   --allow-production Required with --from-db.
 //   --limit N          Inspect only the first N rows of the worklist.
 //   --priority N       Only rows of this priority tier (1 to 4).
 //   --recheck-hours N  Re-inspect rows whose saved result is older than N
@@ -70,9 +73,9 @@
 //   --out PATH         Report file. Default .context/gsc-triage/<timestamp>.json.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { createSign } from 'node:crypto';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -80,7 +83,9 @@ import { parseArgs } from 'node:util';
 const { values: args } = parseArgs({
   options: {
     apply: { type: 'boolean', default: false },
+    'from-db': { type: 'boolean', default: false },
     'from-d1': { type: 'boolean', default: false },
+    'allow-production': { type: 'boolean', default: false },
     limit: { type: 'string' },
     priority: { type: 'string' },
     'recheck-hours': { type: 'string', default: '72' },
@@ -109,20 +114,18 @@ function fail(message) {
   process.exit(1);
 }
 
-// The Cloudflare account that holds the production D1 since the 2026-09
-// account move (scripts/ops/2026-09-wbs-account-move).
-const D1_ACCOUNT_ID = process.env.AECI_D1_ACCOUNT_ID ?? '004dc1af737b22a8aa83b3550fa9b9d3';
-// The Cloudflare name of the live production D1 (ENAM, id 1f4378db-…). The script
-// runs wrangler from the OS temp dir, so the name is looked up on the account, not
-// through apps/api/wrangler.jsonc. There `aeci-app-production` still resolves to this
-// id on purpose, but on the account that name is the retired APAC copy (AECI-1941,
-// scripts/ops/2026-10-prod-d1-us-move/README.md).
-const D1_DATABASE = process.env.AECI_D1_DATABASE ?? 'aeci-app-production-us';
-// A live production D1 writes job_runs rows many times a day. None in this window
-// means the name reached a stale copy or the wrong database.
+// `--from-d1` is the pre-Postgres name of `--from-db` (AECI-2636).
+const FROM_DB = args['from-db'] || args['from-d1'];
+// The production readonly connection string (`pgUrlEnvVar('production', 'readonly')`).
+const PG_URL_ENV = 'AECI_PG_URL_PRODUCTION_READONLY';
+// A live production database writes job_runs rows many times a day. None in this
+// window means the connection reached a stale copy or the wrong database.
 const LIVE_DB_MAX_AGE_MS = 48 * 3600e3;
 
-if (!ADMIN_TOKEN && !ADMIN_COOKIE && (args.apply || !args['from-d1'])) {
+if (FROM_DB && !args['allow-production']) {
+  fail('--from-db reads production. Re-run with --allow-production if you mean it.');
+}
+if (!ADMIN_TOKEN && !ADMIN_COOKIE && (args.apply || !FROM_DB)) {
   fail('set AECI_ADMIN_TOKEN or AECI_ADMIN_COOKIE. See docs/runbooks/gsc-reindex.md, step 0.');
 }
 // The API reads a bearer token first, then the Supabase session cookies.
@@ -184,67 +187,71 @@ async function adminFetch(path, init = {}) {
 }
 
 // Same columns and order as GET /api/admin/reindex: priority, inspection bucket,
-// never crawled first, then age, then id.
-// Run from the OS temp dir, because inside apps/api wrangler takes that
-// wrangler.jsonc's settings. CLOUDFLARE_API_TOKEN is dropped so the OAuth login
-// is used: the token in Conductor's environment reaches only the old account.
-function readWorklistFromD1() {
+// never crawled first, then age, then id. Read with `pg`, resolved from apps/api,
+// which depends on it. The connection string is never printed: a driver error has
+// it and its password scrubbed first.
+async function readWorklistFromDb() {
   const priority = args.priority ? Number(args.priority) : null;
   if (priority !== null && !Number.isInteger(priority)) fail('--priority must be a number.');
-  // Before migration 0064 the inspection columns do not exist either, so the
-  // fallback read orders by priority, age and id only.
-  const inspectionOrder = `
-      CASE WHEN inspect_reason IS NULL THEN 1 WHEN inspect_reason = 'page_fetch_failed' THEN 2 ELSE 0 END ASC,
-      CASE WHEN inspect_reason IS NOT NULL AND last_crawl_at IS NULL THEN 0 ELSE 1 END ASC,`;
-  const query = (columns, withInspection = true) =>
-    `SELECT ${columns} FROM gsc_recrawl_queue${
-      priority === null ? '' : ` WHERE priority = ${priority}`
-    } ORDER BY priority ASC,${withInspection ? inspectionOrder : ''} queued_at ASC, id ASC`;
-  const env = { ...process.env, CLOUDFLARE_ACCOUNT_ID: D1_ACCOUNT_ID };
-  delete env.CLOUDFLARE_API_TOKEN;
-  const execute = (sql) => {
-    const run = spawnSync(
-      'npx',
-      ['wrangler', 'd1', 'execute', D1_DATABASE, '--remote', '--json', '--command', sql],
-      { cwd: tmpdir(), env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-    );
+  const url = process.env[PG_URL_ENV]?.trim();
+  if (!url) fail(`set ${PG_URL_ENV} to read the worklist with --from-db.`);
+  if (!/^postgres(ql)?:\/\//.test(url)) fail(`${PG_URL_ENV} is not a postgres:// URL.`);
+  const scrub = (text) => {
+    let out = String(text);
+    const secrets = [url];
     try {
-      return { parsed: JSON.parse(run.stdout), run };
+      const pw = new URL(url).password;
+      if (pw) secrets.push(pw, decodeURIComponent(pw));
     } catch {
-      return { parsed: null, run };
+      // Not parseable: the whole string is still scrubbed.
     }
+    for (const x of secrets.sort((a, b) => b.length - a.length))
+      out = out.split(x).join('[redacted]');
+    return out;
   };
-  const failed = (parsed) => !Array.isArray(parsed) || parsed[0]?.success !== true;
-  const wranglerFailure = (run) =>
-    `wrangler d1 execute failed on ${D1_DATABASE} (exit ${run.status}).\n${(run.stderr || run.stdout).slice(-600)}`;
+  const require = createRequire(
+    join(dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'api', 'package.json'),
+  );
+  const pg = require('pg');
+  const client = new pg.Client({
+    connectionString: url,
+    application_name: 'gsc-reindex-triage',
+    connectionTimeoutMillis: 15_000,
+  });
+  client.on('error', () => {});
+  try {
+    await client.connect();
+    await client.query('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY');
 
-  // Is this the live database? An empty queue is a normal answer, so it cannot be
-  // the test. The retired APAC copy answers the queue read with zero rows.
-  const live = execute('SELECT MAX(started_at) AS newest FROM job_runs');
-  if (failed(live.parsed)) fail(wranglerFailure(live.run));
-  const newest = live.parsed[0].results[0]?.newest ?? null;
-  // `!(age <= max)` so an unparseable timestamp (NaN) fails too.
-  if (!newest || !(Date.now() - Date.parse(newest) <= LIVE_DB_MAX_AGE_MS)) {
-    fail(
-      `${D1_DATABASE} is not the live production database: its newest job_runs row is ${
-        newest ?? 'missing'
-      }. Set AECI_D1_DATABASE to the live name (aeci-app-production-us). See docs/runbooks/gsc-reindex.md.`,
-    );
-  }
+    // Is this the live database? An empty queue is a normal answer, so it cannot be
+    // the test.
+    const live = await client.query('SELECT MAX(started_at) AS newest FROM job_runs');
+    const newest = live.rows[0]?.newest ?? null;
+    // `!(age <= max)` so an unparseable timestamp (NaN) fails too.
+    if (!newest || !(Date.now() - Date.parse(newest) <= LIVE_DB_MAX_AGE_MS)) {
+      fail(
+        `${PG_URL_ENV} does not reach the live production database: its newest job_runs row is ${
+          newest ?? 'missing'
+        }. Check the connection string. See docs/runbooks/gsc-reindex.md.`,
+      );
+    }
 
-  const base = 'id, url, priority, reason, source, queued_at';
-  let { parsed, run } = execute(query(`${base}, last_changed_at`));
-  // Before migration 0064 the column does not exist. Read without it; decide()
-  // then clears nothing, because it cannot tell which change Google saw.
-  if (/no such column: last_changed_at/.test(`${run.stdout}${run.stderr}`)) {
-    console.error(
-      'last_changed_at is missing (migration 0064 not applied). Nothing will be cleared.',
+    const { rows } = await client.query(
+      `SELECT id, url, priority, reason, source, queued_at, last_changed_at
+         FROM gsc_recrawl_queue
+        WHERE ($1::int IS NULL OR priority = $1::int)
+        ORDER BY priority ASC,
+          CASE WHEN inspect_reason IS NULL THEN 1 WHEN inspect_reason = 'page_fetch_failed' THEN 2 ELSE 0 END ASC,
+          CASE WHEN inspect_reason IS NOT NULL AND last_crawl_at IS NULL THEN 0 ELSE 1 END ASC,
+          queued_at ASC, id ASC`,
+      [priority],
     );
-    ({ parsed, run } = execute(query(base, false)));
+    return { rows, total: rows.length };
+  } catch (err) {
+    fail(`the --from-db read failed: ${scrub(err?.message ?? err)}`);
+  } finally {
+    await client.end().catch(() => {});
   }
-  if (failed(parsed)) fail(wranglerFailure(run));
-  const rows = parsed[0].results;
-  return { rows, total: rows.length };
 }
 
 // Read the whole worklist before clearing anything. Deleting while paging by
@@ -350,7 +357,7 @@ async function mapWithConcurrency(items, limit, fn) {
   return out.filter(Boolean);
 }
 
-const { rows: worklist, total } = args['from-d1'] ? readWorklistFromD1() : await readWorklist();
+const { rows: worklist, total } = FROM_DB ? await readWorklistFromDb() : await readWorklist();
 const rows = args.limit ? worklist.slice(0, Number(args.limit)) : worklist;
 console.error(
   `Worklist: ${total} rows. Inspecting ${rows.length}. ${args.apply ? 'APPLY: clearing done rows.' : 'Dry run.'}`,

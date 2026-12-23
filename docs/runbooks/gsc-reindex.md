@@ -58,10 +58,12 @@ If the run happened, go straight to the loop. If it did not, run the triage scri
 
 **One authorized exception (2026-10-08).** Migration 0064 stamped `last_changed_at` = 2026-10-05 07:30 UTC on every row then queued, not the page's real last change. So rows Google had already re-crawled read "crawled before the change". With the operator's written authorization, 411 such rows were cleared by one direct SQL run. The run wrote a single `reindex.bulk_cleared` audit row listing every cleared row and the rule used. The rule: Google reports the page indexed and last crawled it at least an hour after its real last change, taken from `audit_log`. This was a one-off. It is not a pattern to repeat. The 919 rows left still carry the placeholder date.
 
-**Dry run without a session.** `--from-d1` reads the worklist from production D1 with a read-only `SELECT` through wrangler, so a dry run needs no admin session. It uses your wrangler OAuth login on The WBS Project account, and drops `CLOUDFLARE_API_TOKEN` for that call because the token in Conductor's environment reaches only the old account. `--apply` still needs the admin session, because rows are only ever cleared through the audited Done call. It reads `aeci-app-production-us`, the live production database in ENAM. It runs wrangler from the OS temp dir, so the name is looked up on the account. There the old name `aeci-app-production` is the retired APAC copy. `AECI_D1_DATABASE` overrides the name. Before it reads the queue, the script checks that the database wrote a `job_runs` row in the last 48 hours. If not, it stops with "is not the live production database" rather than report an empty queue (AECI-1941).
+**Dry run without a session.** `--from-db` reads the worklist from production Postgres with a read-only `SELECT`, so a dry run needs no admin session (AECI-2636). It connects as the `readonly` role, from `AECI_PG_URL_PRODUCTION_READONLY`, and sets the session read-only. It needs `--allow-production`, like every script that connects to production. The old name `--from-d1` still works. `--apply` still needs the admin session, because rows are only ever cleared through the audited Done call. Before it reads the queue, the script checks that the database wrote a `job_runs` row in the last 48 hours. If not, it stops with "does not reach the live production database" rather than report an empty queue (AECI-1941).
+
+Set `AECI_PG_URL_PRODUCTION_READONLY` in your shell first, then run:
 
 ```bash
-node scripts/gsc-reindex-triage.mjs --from-d1
+node scripts/gsc-reindex-triage.mjs --from-db --allow-production
 ```
 
 **How to run it.** Run a dry run first. It prints one line per row and writes a JSON report to `.context/gsc-triage/`. Nothing is cleared.
@@ -82,7 +84,7 @@ Other flags: `--limit N` inspects only the first N rows, `--priority N` only one
 
 **When it stops.**
 
-- **"is not the live production database"** (`--from-d1` only): the name reached a database with no `job_runs` row in 48 hours, such as the retired APAC copy. Unset `AECI_D1_DATABASE`, or set it to `aeci-app-production-us`, and re-run. Nothing was read or cleared.
+- **"does not reach the live production database"** (`--from-db` only): the connection string reached a database with no `job_runs` row in 48 hours, such as a restored copy or a branch. Check `AECI_PG_URL_PRODUCTION_READONLY` and re-run. Nothing was read or cleared.
 - **Admin API 401 or 403**: the session expired or is not an admin. Copy a fresh `Cookie` header and re-run. Re-running is safe: a row already cleared answers 404 and counts as cleared.
 - **"usually a Cloudflare challenge"**: the zone's bot protection blocked the script. Run the manual loop without step 0 and report it.
 - **Search Console 401 or 403**: the service account lost access to the property. Nothing was cleared. Run the manual loop without step 0 and report it.
