@@ -88,6 +88,10 @@ import { orderUsefulness, phaseDisplayOrdersQuery, toPhaseOrderMap } from '../li
  * products. It never reaches the ORDER BY, which comes from `query.sort` alone (and the
  * `search` text, for the picker-only `name_prefix`)
  * (`MY_STACK_SPEC.md` §13: the filter changes which products appear, never their order).
+ *
+ * With `narrow` the page's ids are picked first and only those rows load their vendors
+ * (AECI-2659). SQLite works out a row's relations before it sorts, so the one-step form
+ * read the vendors of every match to show one page of them.
  */
 export async function readProductsPage(
   db: Db,
@@ -98,14 +102,26 @@ export async function readProductsPage(
   const where = narrow ? and(filters, narrow) : filters;
   const orderBy = resolveProductOrderBy(query.sort, query.search);
   const offset = (query.page - 1) * query.perPage;
+  const pageWhere = narrow
+    ? inArray(
+        products.id,
+        db
+          .select({ id: products.id })
+          .from(products)
+          .where(where)
+          .orderBy(...orderBy)
+          .limit(query.perPage)
+          .offset(offset),
+      )
+    : where;
 
   const [rows, countRows] = await Promise.all([
     db.query.products.findMany({
       ...productListConfig,
-      where,
+      where: pageWhere,
       orderBy,
       limit: query.perPage,
-      offset,
+      offset: narrow ? 0 : offset,
     }),
     db.select({ value: count() }).from(products).where(where),
   ]);

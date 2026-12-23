@@ -77,11 +77,22 @@ interface EvidencedPairEndpointColumns {
   readonly connectorProductId: Column;
 }
 
+/**
+ * The half of the live rule that the row itself answers, for either arm: not retired and
+ * not vetoed. The other half is "no hidden endpoint", which costs a probe of `products`
+ * per row. D1 bills each probe, so a read over many edges can take this half in SQL, read
+ * {@link hiddenProductIds} once in the same batch, and drop the rows that touch one
+ * (`lib/my-stack-matches.ts`, AECI-2659). Never use it alone as "live".
+ */
+export function notEndedOn(t: { readonly retiredAt: Column; readonly vetoedAt: Column }): SQL {
+  return sql`${isNull(t.retiredAt)} AND ${isNull(t.vetoedAt)}`;
+}
+
 /** Live over any table object carrying the columns, including an `alias()`: not
  *  retired, not vetoed by an endpoint vendor (AECI-2042), and no endpoint or connector
  *  hidden. */
 export function liveIntegrationOn(t: IntegrationEndpointColumns): SQL {
-  return sql`(${isNull(t.retiredAt)} AND ${isNull(t.vetoedAt)} AND ${noHiddenEndpointOn([
+  return sql`(${notEndedOn(t)} AND ${noHiddenEndpointOn([
     t.sourceProductId,
     t.targetProductId,
     t.poweredByProductId,
@@ -111,7 +122,7 @@ export const notRetiredIntegrationWhere: SQL = notRetiredIntegrationOn(integrati
 /** The evidenced arm (AECI-1091): live over `connector_evidenced_pairs`, or an
  *  `alias()` of it. The same rule as {@link liveIntegrationOn}, named apart. */
 export function liveEvidencedPairOn(t: EvidencedPairEndpointColumns): SQL {
-  return sql`(${isNull(t.retiredAt)} AND ${isNull(t.vetoedAt)} AND ${noHiddenEndpointOn([
+  return sql`(${notEndedOn(t)} AND ${noHiddenEndpointOn([
     t.productAId,
     t.productBId,
     t.connectorProductId,
@@ -141,7 +152,7 @@ export const notLiveEvidencedPairWhere: SQL = not(liveEvidencedPairWhere);
  * `live-integration-count.spec.ts` proves the two forms agree and pins the plan.
  */
 export async function countLiveIntegrations(db: Db): Promise<number> {
-  const notRetiredOrVetoed = and(isNull(integrations.retiredAt), isNull(integrations.vetoedAt));
+  const notRetiredOrVetoed = notEndedOn(integrations);
   return subtractCounts(
     db,
     db.select({ value: count() }).from(integrations).where(notRetiredOrVetoed),
@@ -164,10 +175,7 @@ export async function countLiveIntegrations(db: Db): Promise<number> {
 /** {@link countLiveIntegrations} for `connector_evidenced_pairs`: the same count as
  *  `count(*) WHERE liveEvidencedPairWhere`, at about one row per pair. */
 export async function countLiveEvidencedPairs(db: Db): Promise<number> {
-  const notRetiredOrVetoed = and(
-    isNull(connectorEvidencedPairs.retiredAt),
-    isNull(connectorEvidencedPairs.vetoedAt),
-  );
+  const notRetiredOrVetoed = notEndedOn(connectorEvidencedPairs);
   return subtractCounts(
     db,
     db.select({ value: count() }).from(connectorEvidencedPairs).where(notRetiredOrVetoed),
@@ -188,7 +196,7 @@ export async function countLiveEvidencedPairs(db: Db): Promise<number> {
 }
 
 /** The hidden products' ids, read off the partial `products_hidden_idx`. */
-function hiddenProductIds(db: Db) {
+export function hiddenProductIds(db: Db) {
   return db.select({ id: products.id }).from(products).where(isNotNull(products.hiddenAt));
 }
 

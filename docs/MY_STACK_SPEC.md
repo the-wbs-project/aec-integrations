@@ -678,8 +678,7 @@ Text added after it is a material change and needs the notice and the `legal-acc
     `404 NOT_FOUND` with `field: 'group_ids'`, the same as an id that does not exist (AECI-2564).
   - `stack_sort=matches` on the same read orders by the number of distinct stack products in scope each
     product works with, highest first, then by name (`textAsc`), then `id ASC`. It replaces `sort`. The
-    count runs once per page as two CTEs (common table expressions, named subqueries) over the live
-    edges, not per row (ruling 14).
+    count comes from the request's one match set, not from a query per row (ruling 14).
   - A third read, `GET /api/account/stack/products/facets` (AECI-2219), gives the sidebar's counts
     while the filter is on. It runs the public facets builder with the same stack clause, so each
     count is what the filtered list shows under that term. It takes `group_ids` and `group_match`, not
@@ -764,22 +763,33 @@ Text added after it is a material change and needs the notice and the `legal-acc
   reader's filtered list by their own saved products. Nobody else sees it. It is not in the cached
   HTML, Algolia, or any public list. It reads nothing a vendor can pay for, so "No pay-for-placement"
   holds. It lives in `apps/api/src/lib/my-stack-matches.ts`, outside the ranking firewall's modules.
-- **D1 read cost (AECI-2564).** Measured `rows_read` on a local D1 sized like production (527 products,
-  2,233 integrations, 1,560 evidenced pairs). The whole-stack list is unchanged. The new reads:
+- **D1 read cost (AECI-2659).** The browse reads work out the match set once per request. One batch reads
+  the reader's saved products in scope, the hidden product ids and the live edges, one statement per arm
+  and direction. The Worker applies "any" or "all". The list, its total and the facets then take the
+  matched ids as one parameter. The match set lives for that request only: it is never stored or cached.
+  Before, each statement ran the whole match again, and "all" over 13 or more groups answered 500
+  because it bound more than D1's 100 parameters.
 
-  | Read | 40 items, 5 groups | 200 items, 20 groups |
-  |---|---|---|
-  | List, whole stack (unchanged) | 7,705 | 34,705 |
-  | List, one group (unchanged) | 1,776 | 3,617 |
-  | List, two groups, any | 3,076 | 5,541 |
-  | List, two groups, all | 2,937 | 6,472 |
-  | List, every group, all | 5,883 | 18,880 |
-  | Most matches, whole stack | 7,724 | 35,231 |
-  | Most matches, two groups, all | 4,219 | 8,886 |
-  | Facets, two groups, all | 8,384 | 18,691 |
+  Rows read per request, on a local D1 sized like production (527 products, 2,233 integrations, 1,560
+  evidenced pairs):
 
-  The most-matches page costs about what the plain list costs. Some statements on a dense stack were
-  already above the 5,000-row budget of AECI-2475 before this change.
+  | Read | 40 items, 5 groups | 200 items, 20 groups | Largest statement at 200 items |
+  |---|---|---|---|
+  | List, whole stack | 8,202 → 3,499 | 34,904 → 9,145 | 17,802 → 2,224 |
+  | List, two groups, any | 3,800 → 1,940 | 5,622 → 2,954 | 2,978 → 916 |
+  | List, two groups, all | 3,400 → 799 | 6,471 → 1,706 | 3,239 → 320 |
+  | List, every group, all | 6,289 → 1,122 | error 500 → 5,486 | error 500 → 1,477 |
+  | Most matches, whole stack | 8,085 → 3,175 | 35,292 → 8,625 | 18,046 → 1,704 |
+  | Most matches, two groups, all | 4,906 → 782 | 8,825 → 1,687 | 5,479 → 320 |
+  | Facets, whole stack | 33,440 → 9,537 | 131,655 → 18,760 | 31,826 → 4,158 |
+  | Facets, two groups, all | 11,529 → 1,301 | 22,223 → 2,216 | 4,827 → 320 |
+  | Matches, 100 products | 6,432 → 3,152 | 21,437 → 5,485 | 12,791 → 1,628 |
+
+  Every statement is under the 5,000-row budget (`OBSERVABILITY.md` "D1 query cost"), also when the
+  200 saved products are the most connected in the catalog. `my-stack-read-cost.spec.ts` fails CI when one
+  goes over, and its header has the command that prints the numbers and the plans. The largest is the
+  audience count of the facets. It grows with the catalog, at about one row per audience tag plus four
+  per matched product. The fixture assumes four audience tags per product.
 
 ## 14. Issue map
 

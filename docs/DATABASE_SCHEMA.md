@@ -1824,8 +1824,13 @@ create index stack_items_profile_group_idx on stack_items(profile_id, group_id);
   the public product page's own rule, AECI-2551). A retracted product is deleted outright, and its item rows cascade away with it
   (`lib/retract-product.ts`, `MY_STACK_SPEC.md` §3).
 - **Reads by account use `stack_items_profile_group_idx`.** The list read, the item cap, the match
-  subquery, the employer script's count and the erasure delete all filter on `profile_id`. Before
+  set, the employer script's count and the erasure delete all filter on `profile_id`. Before
   `0153` each one scanned the table. `lib/my-stack-plan.spec.ts` pins the query plans.
+- **The match reads need no index of their own (AECI-2659).** They seek `integrations_source_idx`,
+  `integrations_target_idx` and the two evidenced-pair endpoint indexes with the saved products. A
+  covering index was measured and not added: D1 counts one row read per edge with or without it, so it
+  would add a write to every edge that promote touches and save nothing. The cost that mattered was the
+  hidden-product probe per edge and running the match more than once (`MY_STACK_SPEC.md` §13).
 - **Never copied between tiers.** The data tool clears both tables on the destination and never
   reloads them (`NEVER_COPY_TABLES` in `apps/datatool/src/copy.ts`, `MY_STACK_SPEC.md` §4 rule 2).
 - **Deleting a group keeps its products.** The route moves them to "no group" first. The
