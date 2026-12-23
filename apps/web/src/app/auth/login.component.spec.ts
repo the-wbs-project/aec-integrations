@@ -245,12 +245,19 @@ describe('LoginPage', () => {
     expect(el.querySelectorAll('[role="alert"]')).toHaveLength(0);
   });
 
-  it('surfaces the email error once the field is touched', async () => {
+  // AECI-2196: a press on submit blurs the field first. An error drawn on that blur moved
+  // the button before the release, and the first click was lost.
+  it('shows no email error on blur, only from the first submit', async () => {
     const { fixture, el } = await setup();
     typeEmail(fixture, 'nope');
     await settle();
     fixture.detectChanges();
+    expect(el.querySelector('#login-email-error')).toBeNull();
+    expect(el.querySelector('#login-email')?.getAttribute('aria-invalid')).toBeNull();
 
+    await submitForm(fixture);
+    fixture.detectChanges();
+    expect(el.querySelector('#login-email')?.getAttribute('aria-invalid')).toBe('true');
     const error = el.querySelector('#login-email-error');
     expect(error).not.toBeNull();
     // AECI-1859: a field error is not an alert. The field's description reads it.

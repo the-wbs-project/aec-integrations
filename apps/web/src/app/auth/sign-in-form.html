@@ -164,13 +164,13 @@
       inputmode="email"
       autocomplete="email"
       [formField]="form.email"
-      [attr.aria-invalid]="form.email().touched() && form.email().invalid() ? 'true' : null"
-      [attr.aria-describedby]="form.email().touched() && form.email().getError('standardSchema') ? ids().emailError : null"
+      [attr.aria-invalid]="emailErrorShown() ? 'true' : null"
+      [attr.aria-describedby]="emailErrorShown() ? ids().emailError : null"
       placeholder="you@company.com"
       i18n-placeholder="@@auth.login.email.placeholder"
       class="w-full aec-field-control rounded-control border bg-(--surface-base) px-4 text-t-16 text-(--text-primary) placeholder:text-(--text-secondary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
     />
-    @if (form.email().touched() && form.email().getError('standardSchema')) {
+    @if (emailErrorShown()) {
     <p [id]="ids().emailError" [class]="errorClass" i18n="@@auth.login.email.error">
       Enter a valid email address.
     </p>

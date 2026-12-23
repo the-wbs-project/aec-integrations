@@ -129,6 +129,19 @@ export class SignInForm {
     validateStandardSchema(p, MagicLinkSchema);
   });
 
+  /** Set by the first submit, and never cleared: from then on the error follows the typing. */
+  private readonly submitAttempted = signal(false);
+
+  /**
+   * The email's inline error waits for a submit. It does not show on blur (AECI-2196).
+   * The error sits above the submit button, and a press on the button blurs the field
+   * first. An error drawn on that blur moved the button about 29px between the press
+   * and the release, so the release missed it and the first click was lost.
+   */
+  protected readonly emailErrorShown = computed(
+    () => this.submitAttempted() && Boolean(this.form.email().getError('standardSchema')),
+  );
+
   constructor() {
     afterNextRender(() => {
       this.hydrated.set(true);
@@ -155,10 +168,11 @@ export class SignInForm {
     if (this.unavailable() || this.form().submitting()) return;
     this.submitFailed.set(false);
     // Submit stays enabled while the email is bad (DESIGN.md "Submit stays
-    // enabled", AECI-831). `submit()` marks the field touched, so its error
-    // renders, and `onInvalid` moves focus there. The error is not an alert
+    // enabled", AECI-831). The attempt renders the field's error, and
+    // `onInvalid` moves focus there. The error is not an alert
     // (AECI-1859): focus moves after the render, once the field's
     // `aria-describedby` names the error, so the focus reads it.
+    this.submitAttempted.set(true);
     await submit(this.form, {
       onInvalid: () => this.focusAfterRender(this.emailInput),
       action: async (f) => {
