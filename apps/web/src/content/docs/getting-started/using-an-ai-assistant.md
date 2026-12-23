@@ -24,8 +24,6 @@ The home page is the one exception to the rule: its copy is at `/index.md`. Vend
 
 A copy is made from the page, without the filters and buttons. It names the page it was made from at the top.
 
-A copy leaves out what the page keeps folded away. On a product with many integrations, a category group in the copy stops after the first six. The group's heading still gives the full number. To see the rest, open the product's page yourself.
-
 Long lists, such as all products or a category, come one page at a time, as they do on the site. For the next page, put `?page=2` after `.md`.
 
 ## Give it a starting point
@@ -42,7 +40,7 @@ Change the product names and addresses to the ones you need.
 
 To see what a product connects to:
 
-> Open https://www.aecintegrations.com/products/jobtread.md. List the accounting products and the AI assistants it has an integration with. Give me the link to each integration's page. If a group lists fewer integrations than its heading says, tell me which group. Use only what is on the page.
+> Open https://www.aecintegrations.com/products/jobtread.md. List the accounting products and the AI assistants it has an integration with. Give me the link to each integration's page. Use only what is on the page.
 
 To prepare for a call with a vendor:
 

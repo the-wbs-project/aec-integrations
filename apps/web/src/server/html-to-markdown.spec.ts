@@ -105,6 +105,22 @@ describe('htmlToMarkdown (AECI-1433)', () => {
     expect(md).toBe('Kept');
   });
 
+  // AECI-2670: "Show more" marks its collapsed rows `hidden="until-found"`, and the copy
+  // must hold every row the page holds. Plain `hidden` is chrome and stays out.
+  it('keeps every row of a list collapsed behind "Show more"', () => {
+    const rows = Array.from({ length: 9 }, (_, i) => {
+      const hidden = i >= 6 ? ' hidden="until-found"' : '';
+      return `<li${hidden}><a href="/products/claude/integrations/p${i}"><h4>P${i}</h4></a></li>`;
+    });
+    const md = body(
+      `<h3>Productivity</h3><ul>${rows.join('')}</ul><button>Show 3 more</button>` +
+        '<div hidden role="dialog">Menu</div><div hidden="hidden">Panel</div>',
+    );
+    expect(md.match(/\/products\/claude\/integrations\/p\d/g)).toHaveLength(9);
+    expect(md).toContain(`- [**P8**](${ORIGIN}/products/claude/integrations/p8)`);
+    expect(md).not.toMatch(/Show 3 more|Menu|Panel/);
+  });
+
   it('keeps the wide-screen half of a responsive pair', () => {
     expect(
       body(

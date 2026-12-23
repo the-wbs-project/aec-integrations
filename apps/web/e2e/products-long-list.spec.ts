@@ -12,6 +12,7 @@
  *
  * What it proves in a real browser:
  *  - every row is a crawlable pair-page link in the raw server HTML, hidden or not;
+ *  - the Markdown copy links the same rows;
  *  - the rail, the group heading and the filter chip print one count per category;
  *  - a rail link moves focus to its group heading;
  *  - "Show more" reveals rows already in the DOM, with no network request;
@@ -80,6 +81,21 @@ test.describe('product page: long integration lists (AECI-1783)', () => {
     const showMore = html.includes('data-testid="integration-category-group-toggle"');
     expect(html.includes('hidden="until-found"')).toBe(showMore);
     expect(html).toContain('data-testid="integrations-rail"');
+  });
+
+  // AECI-2670: the copy is converted from that HTML, and it used to drop the hidden rows.
+  test('the Markdown copy links every row the page links', async ({ request }) => {
+    const { slug, rows } = target;
+    const res = await request.get(`/products/${slug}.md`);
+    expect(res.status()).toBe(200);
+    const links = new Set(
+      [
+        ...(await res.text()).matchAll(
+          new RegExp(`/products/${slug}/integrations/([a-z0-9-]+)\\)`, 'g'),
+        ),
+      ].map((m) => m[1]),
+    );
+    expect(links.size).toBe(rows);
   });
 
   // One page load: the group read runs first, before the rail click moves focus.
