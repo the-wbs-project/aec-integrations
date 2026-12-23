@@ -75,9 +75,8 @@ still works.
 ### 3. List the deletions to replay
 
 **Chris.** A restore brings back rows deleted after the restore point, such as saved software lists
-and erased accounts. Take the two lists from `legal.md` "After a D1 Time Travel restore: re-run
-recorded deletions" step 1, with `SINCE` set to the restore point. AECI-2636 ports those scripts to
-Postgres. Their exact commands follow it.
+and erased accounts. Take the two lists from the restore re-run section of `legal.md` (AECI-2220),
+step 1, with `SINCE` set to the restore point. AECI-2636 ported those scripts to Postgres.
 
 **If the node is down, the lists cannot be taken now.** They read the audit rows on the old branch.
 Take them later, if the old branch comes back, and replay them then. Record on the incident issue

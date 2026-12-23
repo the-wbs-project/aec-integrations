@@ -1,5 +1,9 @@
 # Product Analytics
 
+> Draft for the Postgres flip (AECI-2594), pending the go ruling AECI-2600. Production runs on D1
+> until the cutover (`docs/runbooks/postgres-cutover.md`). After it, "the app database" below is
+> Postgres on PlanetScale through Hyperdrive (ADR 0065). Dated findings that say "D1" are history.
+
 **Status:** the source of truth for AECi's **product** analytics — the event
 catalogue, the naming and privacy rules, the activation funnel, and the identity
 model. Introduced by AECI-649 (§AW8 of `POSTHOG_MIGRATION_SPEC.md`).
@@ -12,7 +16,7 @@ The split is by question, not by vendor — both land in PostHog:
 | "Is the system healthy?" — logs, metrics, errors, alerts, crons | `OBSERVABILITY.md` |
 | "Are people getting value?" — events, funnels, retention, flags | **this file** |
 
-The third surface is the `page_views` D1 table + `/admin` (§14.2), which needs
+The third surface is the `page_views` table in the app database + `/admin` (§14.2), which needs
 **no consent banner** and sees the Cloudflare request context PostHog cannot. It
 honours DNT/GPC by storing an anonymous counter row (§5, AECI-1386).
 When the two disagree on a count, `page_views` is the authoritative number and
@@ -54,7 +58,7 @@ eventually it will be.
 
 | Never send | Send instead | Why |
 |---|---|---|
-| Review body text | `product_id`, `review_id` | Free text is unbounded, may quote a vendor, and is the thing a review-moderation dispute turns on. Read it from D1 with an audit trail. |
+| Review body text | `product_id`, `review_id` | Free text is unbounded, may quote a vendor, and is the thing a review-moderation dispute turns on. Read it from the app database with an audit trail. |
 | Reviewer or claimant email address | nothing, or the Supabase `user.id` via `identify()` | An email is a direct identifier. `identify()` already links the person; duplicating the email into a property makes it searchable by anyone with project read. |
 | Request / correction description text | `request_id`, `target_type`, `slug` | Same as review bodies. The description frequently names individuals at a vendor. |
 | Vendor contact names, phone numbers | `vendor_id` | Direct identifiers with no analytical use. |
@@ -64,7 +68,7 @@ eventually it will be.
 **The "How did you find us?" follow-up is form input (AECI-1063).** The channel
 enum may ride an event as `found_via`. The free-text answer (`found_via_detail`)
 never does: not in an event, not in audit metadata, and not in the PostHog Logs
-forward. It stays in D1. §11b is the contract.
+forward. It stays in the app database. §11b is the contract.
 
 **One grandfathered exception: `search_performed.query`.**
 
@@ -113,7 +117,7 @@ here** — see §7.
 
 **`app_started` was read back, and what it means is narrower than it looks (AECI-870).**
 History only: the event was retired on 2026-12-17 (AECI-2568), so nothing below describes a live signal.
-For "does the bundle run in real browsers", read D1 `page_views.browser_evidence` (`ran` / `interacted`, AECI-1713).
+For "does the bundle run in real browsers", read `page_views.browser_evidence` (`ran` / `interacted`, AECI-1713).
 As-built 2026-10-23 (AECI-1460): neither the digest nor `/admin/overview` reads it any more, and
 `posthog-query.ts` and `posthog-browser-starts.ts` are deleted. Read it in PostHog. What it means, below, still holds.
 `apps/api/src/lib/posthog-query.ts` counts it for the digest's UTC day and this
@@ -148,7 +152,7 @@ summed with it.
 | `autocomplete_searched` | `autocomplete-controller.ts` via `search-autocomplete.ts`, once per debounced Algolia round-trip from the header search box (AECI-717) | `status`, `duration_ms`, `results_bucket`, `superseded` | Restores the autocomplete half of the retired `aeci.search.query` RUM action, which `search_performed` never covered. A distinct event so `search_performed` still counts one `/search` search, the funnel's first step (§6). Tier 3: consented slice only. **No `query`**: the §2 exception is `search_performed.query` alone. `duration_ms` is the **client round-trip** around the Algolia call, not `processingTimeMS`, so it is not comparable with `search_performed.duration_ms`. It is `0` on error. `results_bucket` buckets the true total `nbHits`, not the five-per-entity suggestion lists. A response that was never shown still fires, with `superseded: true`, because it was a real query with real latency. That covers a newer query overtaking it, a cleared box, and leaving the page. Filter `superseded = false` for the suggestions a visitor saw. Volume is about one event per typing pause, not per keystroke (180 ms debounce). |
 | `product_viewed` | `products/product-detail.ts` (`afterNextRender`) | `product_id`, `source` | `source` is `search` / `browse` / `direct`, derived from the previous in-app route. |
 | `integration_viewed` | `products/products-pair.ts` (`afterNextRender`), once per pair-page render (AECI-935) | `product_a_id`, `product_b_id`, `source` | The pair page's view event. The two ids are in canonical order (`canonicalPairIds`), so both URL orientations emit the same pair, and `product_a_id:product_b_id` equals the pair `source_entity_id` on `external_link_clicked`. `source` is derived like `product_viewed`'s. It is the consented-slice denominator for pair-page outbound clicks, **never a total**: pair-page volume comes from `page_views`. Events before AECI-935 do not exist; the old `integration_id` shape never fired after AECI-294. |
-| `external_link_clicked` | the `[aecTrackExternalLink]` directive on outbound detail-page anchors | `destination`, `source`, `owner_vendor_id`, `link_origin`, `source_entity_type`, `source_entity_id`, `link_purpose` | **The one that matters most.** The outbound click to a vendor is what the product actually sells; see §6. `source` is `product_detail`, `vendor_detail`, `vendor_detail_social` or `pair_detail`. The five ownership properties arrived in AECI-933 and are always present: an unknown owner is `null`, never omitted. A pair's `source_entity_id` is its canonical `a:b` key. The values and the owner rule per surface are `VENDOR_PERFORMANCE_SPEC.md` §3.2. Events before AECI-933 shipped carry only `destination` and `source`. Since AECI-940 a GitHub Actions job exports the event daily, as totals only, to `outbound_click_daily` in D1 for the vendor Performance report (`VENDOR_PERFORMANCE_SPEC.md` §3.8). It counts production (`$host` = `www.aecintegrations.com`), PostHog's bot verdict and the §9 internal-user filter, which removes the operator only. Vendor staff clicking their own links stay in the count. The project key is public, so anyone can send this event with any properties. The export bounds it (malformed groups fold into `unattributed`, a day is cut at 5,000 rows, a row naming an id not in the catalog is dropped), and click totals are never presented as unforgeable the way server-counted views are. |
+| `external_link_clicked` | the `[aecTrackExternalLink]` directive on outbound detail-page anchors | `destination`, `source`, `owner_vendor_id`, `link_origin`, `source_entity_type`, `source_entity_id`, `link_purpose` | **The one that matters most.** The outbound click to a vendor is what the product actually sells; see §6. `source` is `product_detail`, `vendor_detail`, `vendor_detail_social` or `pair_detail`. The five ownership properties arrived in AECI-933 and are always present: an unknown owner is `null`, never omitted. A pair's `source_entity_id` is its canonical `a:b` key. The values and the owner rule per surface are `VENDOR_PERFORMANCE_SPEC.md` §3.2. Events before AECI-933 shipped carry only `destination` and `source`. Since AECI-940 a GitHub Actions job exports the event daily, as totals only, to `outbound_click_daily` in the app database for the vendor Performance report (`VENDOR_PERFORMANCE_SPEC.md` §3.8). It counts production (`$host` = `www.aecintegrations.com`), PostHog's bot verdict and the §9 internal-user filter, which removes the operator only. Vendor staff clicking their own links stay in the count. The project key is public, so anyone can send this event with any properties. The export bounds it (malformed groups fold into `unattributed`, a day is cut at 5,000 rows, a row naming an id not in the catalog is dropped), and click totals are never presented as unforgeable the way server-counted views are. |
 | `review_submitted` | `reviews/review-form.ts` on submit success | `product_id` | Body text deliberately absent (§2). |
 | `review_update_submitted` | the "Add an update" form on `/account`, on submit success (AECI-1613) | `product_id`, `rerated` | `rerated` is `true` when the update carries new ratings. Body text deliberately absent (§2), as for `review_submitted`. A consented-slice count: `review_updates` is the full count. |
 | `stack_item_added` | `account/stack/my-stack-store.ts`, when a My stack save succeeds: "Add a product" on `/account/stack` (AECI-2218), and each item its Undo saves again. **Since AECI-2550 (2026-12-15) a save from the product hero sends nothing**, nor does the hero's save after sign-in: see "My stack events and the page address" below | `surface`, `first_save`, `item_count`, `group_count` | `surface` is `stack_page`. `product_page` events before 2026-12-15 came from staging only, and none reached PostHog (My stack was off on demo and production). `first_save` is `true` when the first-save notice showed with this save (`MY_STACK_SPEC.md` §6). The counts are the list's size after the save. **Counts only:** never the product id, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). `Analytics` copies each key by name, so a wider object cannot leak one. A consented-slice count: `stack_items` is the full count, read as counts only (§4.2). |
@@ -232,7 +236,7 @@ therefore told PostHog which product the reader saved. These rules keep the sent
    moment. A reader who leaves a product page within that time leaves one mouse-move
    point under the next page. It is a position, not a click, and names no control.
 6. **The server forwards no item write.** `stack.item_added`, `stack.item_removed`,
-   `stack.item_moved` and `stack.notice_seen` stay in D1 and are not forwarded to PostHog
+   `stack.item_moved` and `stack.notice_seen` stay in the app database and are not forwarded to PostHog
    Logs (`STACK_UNFORWARDED_ACTIONS` in `apps/api/src/routes/my-stack.ts`). The forward
    carries the reader's id and the time, which would pair with the product page view.
 
@@ -258,15 +262,15 @@ most important thing to understand before reading any chart here.
 | **1 — server** | always, no consent concept | Worker logs, all metrics, audit forwards, deploy markers | n/a |
 | **2 — browser operational** | **every visitor, including DNT/GPC** | errors (`$exception`) and `$web_vitals`, and nothing else. These are the Privacy Policy's "error reports" and "performance measurements". AECI-2568 retired `app_started` from this tier on 2026-12-17 | **memory only** — no identifier, no localStorage, no cookie |
 | **3 — product analytics** | consented visitors only; DNT/GPC are a hard deny | `$pageview` + the event catalogue above, `identify`, groups | localStorage |
-| **`page_views` (D1, not PostHog)** | every visitor; DNT/GPC become an anonymous counter row | page, hour, country, coarse verdicts, and the browser report (`browser_evidence`, AECI-1713), which is a column on this row and never a PostHog event. For DNT/GPC: no UA hash, network, Ray ID, referrer host, link token, browser report or raw envelope | none in the browser |
+| **`page_views` (app database, not PostHog)** | every visitor; DNT/GPC become an anonymous counter row | page, hour, country, coarse verdicts, and the browser report (`browser_evidence`, AECI-1713), which is a column on this row and never a PostHog event. For DNT/GPC: no UA hash, network, Ray ID, referrer host, link token, browser report or raw envelope | none in the browser |
 
 Consequences you must hold in your head when reading a number:
 
 - **Every event in §4 except `deployment` is a
   consented-slice count, not a total.** It is a funnel, not a census.
-- The authoritative counts live elsewhere: page views in the `page_views` D1
+- The authoritative counts live elsewhere: page views in the `page_views`
   table, mailing-list signups in the `mailing_list` table, reviews and requests in
-  their own tables. When a stakeholder asks "how many", answer from D1. When they
+  their own tables. When a stakeholder asks "how many", answer from the app database. When they
   ask "how many *converted*", answer from PostHog.
 - `page_views` needs no consent banner, but it does honour DNT/GPC (AECI-1386).
   A request with `Sec-GPC: 1` or `DNT: 1` still adds a row, so the count stays a
@@ -383,7 +387,7 @@ Consequences you must hold in your head when reading a number:
   AECI-2563. A project setting never decides what runs before consent: the Tier 2
   config does. `e2e/analytics-consent.spec.ts` runs the production project config and
   fails on any pre-consent request that is not an operational event.
-- **Who uses the product, per signed-in user per day, is first-party D1, not
+- **Who uses the product, per signed-in user per day, is the first-party app database, not
   PostHog** (AECI-1208). `user_activity_daily` (`DATABASE_SCHEMA.md` §9.11) records
   each signed-in user's days, surfaces and arrival `utm_source` / `utm_campaign` /
   `n`. It is **consent-independent**: it is part of running a signed-in account, so
@@ -542,7 +546,7 @@ a personal key in a Worker (ADR 0024). AECI-2240 revisits it.
   email), so on its own that cohort excludes nobody the app identifies.
 
   Now `AnalyticsIdentity` reads the header's existing `GET /api/account` probe.
-  When the live profile has `role = 'admin'` in D1, it calls
+  When the live profile has `role = 'admin'` in the app database, it calls
   `Analytics.markInternal()`, which sends `setPersonProperties({ is_internal: true })`.
   The rules:
 
@@ -595,7 +599,7 @@ a personal key in a Worker (ADR 0024). AECI-2240 revisits it.
   PostHog persons behind the Supabase user ids of every `profiles` row with
   `role = 'admin'`, from their `$identify` events over a 30-day trailing window,
   and excludes those persons from the count. That is the PostHog analogue of the
-  D1 `NOT_INTERNAL` exclusion, and it is not optional decoration — measured over
+  database's `NOT_INTERNAL` exclusion, and it is not optional decoration — measured over
   Sep 7–10 2026 the operator was **41 of 109 starts**.
 
   **It has to be a retro-join, and this is the trap.** On the operator's own
@@ -802,7 +806,7 @@ is a 400 before that point and writes nothing.
   (`bot_purpose`, AECI-762, absent on envelopes written before it), referrer source and
   host, client signals, dedupe keys, operator and owner flags, the resolved entity ids, the locale and
   `turnstile_verdict` (AECI-1457). That verdict is set only on a `browser-spa` capture that carried a
-  token. A landing view's verdict arrives later by UPDATE on the D1 row, so it is never in an envelope.
+  token. A landing view's verdict arrives later by UPDATE on the database row, so it is never in an envelope.
 - `ip_hash` is `HMAC(HMAC(secret, 'YYYY-MM'), ip)`. The same address matches within a UTC month and not
   across months. It is null when the secret or the IP is absent.
   No month key is stored, so "monthly rotation" destroys nothing: every past month's hash can be
@@ -821,7 +825,7 @@ Cloudflare Access session JWT, user email and service token on gated tiers). Eve
 single-use credential, which `buildRawEnvelope` strips (AECI-1457). The stream has no declared schema, so
 adding `derived.turnstile_verdict` and dropping the token needed no operator step.
 
-**Join keys to D1.** `page_view_id` equals `page_views.id`, for `inserted` only. `cf.ray` equals
+**Join keys to the app database.** `page_view_id` equals `page_views.id`, for `inserted` only. `cf.ray` equals
 `page_views.cf_ray`, for every outcome. Use the ray for the others. `DATABASE_SCHEMA.md` §9.1.
 
 **Reading it.** R2 SQL reads Iceberg tables only, so it cannot read this sink. Use DuckDB over R2's S3
@@ -861,7 +865,7 @@ a capture" in `docs/runbooks/alerts.md`. Locally the binding is absent and the w
 **Consent.** A capture with `DNT: 1` or `Sec-GPC: 1` writes no envelope, on any outcome (AECI-1386). It
 emits `aeci.pageviews.raw{outcome:privacy_signal}` instead, so the gap is counted. That tag is not
 `skipped`, so `pageviews-raw-unsent` stays quiet. The SSR Worker sends no raw-store headers for such a
-request. The D1 row is still written, as an anonymous counter (§5). This store therefore cannot rebuild
+request. The database row is still written, as an anonymous counter (§5). This store therefore cannot rebuild
 privacy rows.
 
 ## 11a. The edge request log
@@ -920,7 +924,7 @@ visit. The privacy policy says so.
 ## 11b. Self-reported attribution
 
 **Answer first.** Five forms, on seven surfaces, ask one optional question: "How did you find AEC Integrations?". Some
-answers open a short follow-up text box. The answers live in D1 on the row each form writes. PostHog
+answers open a short follow-up text box. The answers live in the app database on the row each form writes. PostHog
 gets the channel enum only. AECI-1063 built it on four forms. Chris ruled the scope on 2026-10-29.
 AECI-2208 added the About you form, on `/welcome` and `/account`, on 2026-11-26, reversing that
 scope's onboarding exclusion.
@@ -986,7 +990,7 @@ rows keep the channel, never the detail, for the audit record's retention period
 pending anonymous claim carries the answer in `request_confirmations.payload`. Erasure deletes that row
 already.
 
-**D1 is the source of truth.** The columns are the record. The enum may ride `claim_requested`,
+**The app database is the source of truth.** The columns are the record. The enum may ride `claim_requested`,
 `listing_requested`, `mailing_list_signup` and `onboarding_completed` as `found_via` (§4). It never carries the detail. The
 `vendor_request.created` and `listing_request.created` audit rows carry `found_via` (the enum, or
 `null`) in their metadata, and never the detail, because audit rows are forwarded to PostHog Logs.
@@ -1013,7 +1017,7 @@ cut them (`migrations.md` §0). Zod validates every write instead. Migration `00
 ## 11c. The `page_views` archive
 
 **Answer first.** Every `page_views` day is copied to R2 at 371 days old and kept indefinitely. The 400-day
-prune refuses a day the archive has not confirmed. So the D1 row survives the prune in the archive.
+prune refuses a day the archive has not confirmed. So the database row survives the prune in the archive.
 Decision: ADR 0050. Contract: `ADMIN_PANEL_SPEC.md` §7.4 rule 5.
 
 **What it is.** Gzip NDJSON, one object per UTC day per table, written by the 03:00 retention job
@@ -1025,13 +1029,16 @@ Decision: ADR 0050. Contract: `ADMIN_PANEL_SPEC.md` §7.4 rule 5.
 | `page_views/day=YYYY-MM-DD/page_views.ndjson.gz` | Every `page_views` row of that day |
 | `page_view_classifications/day=YYYY-MM-DD/page_view_classifications.ndjson.gz` | The classification rows of those views, every classifier version |
 
-Each line is one `SELECT *` row. Column names and values are D1's, so booleans are 0 and 1 and the JSON
-columns are text. An empty day is an empty object. Each object's `customMetadata` holds `rows` and
+Each line is one `SELECT *` row. Column names are the table's. Booleans are written 0 and 1 on
+Postgres too, the form the archive has held since D1 (`toNdjson` in `page-views-archive.ts`). JSON
+columns were text on D1. On Postgres a `jsonb` column, such as `page_view_classifications.reason_codes`,
+is written as a JSON value, not a string. A reader of days on both sides of the cutover must accept
+both. An empty day is an empty object. Each object's `customMetadata` holds `rows` and
 `sha256`. The ledger `page_views_archive_days` (`DATABASE_SCHEMA.md` §9.15) lists the confirmed days.
 
 **How it differs from §11.** The raw store keeps the capture envelope for 400 days. The archive keeps the
-D1 row, with the classifier's columns and the later Turnstile verdict, indefinitely. Privacy-signal rows
-are in the archive, because they are D1 rows. The archive holds no user linkage (`AUTH_AND_RLS.md` §8).
+database row, with the classifier's columns and the later Turnstile verdict, indefinitely. Privacy-signal rows
+are in the archive, because they are database rows. The archive holds no user linkage (`AUTH_AND_RLS.md` §8).
 
 **Reading it.** No live request reads the archive. Use DuckDB over R2's S3 API with the same secret as
 §11, and a read token on the archive bucket:
@@ -1091,9 +1098,10 @@ Listing one product's prefix returns its snapshots in date order. Each object's 
   `resolveProductOrderBy`, and `home:most-integrated` under the home stat's own order. `rank` is
   1-based, NULL when the product is not in the list.
 
-Positions are computed from live D1 at `taken_at`, not from cached pages or the Algolia index.
-Algolia's Newest replica uses whole-second timestamps and different tie breakers, and its sync can
-lag D1, so a saved D1 position is not a search position. `algolia_record` is the record the sync
+Positions are computed from the live app database at `taken_at`, not from cached pages or the
+Algolia index. Snapshots taken before the cutover read D1. Algolia's Newest replica uses whole-second
+timestamps and different tie breakers, and its sync can lag the database, so a saved database
+position is not a search position. `algolia_record` is the record the sync
 would write, not the stored index record. See `SEARCH_RANKING.md` §7a.
 
 No personal data: no actor, no email, no billing account. The vendor's company name rides in the
@@ -1105,7 +1113,7 @@ overwrite or a delete of a locked object, so the sweep checks for the key before
 an object an earlier run left behind. A lock rule on the bucket also stops anyone emptying the bucket.
 
 **Reading it.** No live request reads a snapshot. `runbooks/legal.md` "Pull the ranking evidence for a
-product" gives the D1 query and the `wrangler r2 object get` command.
+product" gives the database query and the `wrangler r2 object get` command.
 
 **Health.** Metric `aeci.plan_snapshot.run` (the liveness heartbeat), the `plan-snapshot` row on
 `/admin/system`, and the `plan_snapshot_overdue` data-quality check for a row still unwritten 24 hours
@@ -1139,7 +1147,7 @@ columns that are not personal: ids, versions, dates, statuses and `text_sha256`.
 hash over every live row's `table:id:fingerprint` line, sorted.
 
 **No personal data.** No email, name, title, IP address or browser. The fingerprint covers the email
-and the signer's name, so a fingerprint stays in R2 after the D1 row is deleted. Chris accepted that
+and the signer's name, so a fingerprint stays in R2 after the database row is deleted. Chris accepted that
 (ruling 1A). `ip` and `user_agent` are not in the fingerprint at all.
 
 **The lock.** One rule per bucket on the prefix `evidence/acceptance-chain/`, held indefinitely. Chris

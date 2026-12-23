@@ -419,7 +419,7 @@ export const STACK_AUDIT_ACTIONS = {
   totalsSwitchChanged: 'stack.totals_switch_changed',
   /** An operator deleted the list on an employer's notice (§11.2, AECI-2220). */
   employerDeleted: 'stack.employer_deleted',
-  /** An operator re-ran a recorded deletion after a D1 Time Travel restore (§11.2). */
+  /** An operator re-ran a recorded deletion after a database restore (§11.2). */
   restoreReplayed: 'stack.restore_replayed',
 } as const;
 export type StackAuditAction = (typeof STACK_AUDIT_ACTIONS)[keyof typeof STACK_AUDIT_ACTIONS];

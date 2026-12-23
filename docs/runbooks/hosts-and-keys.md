@@ -95,7 +95,7 @@ and a throttle look the same from our side.
    the channel works.** If it is refused instead, see `docs/runbooks/alerts.md` "IndexNow
    submissions refused".
 
-**In-flight URLs are unaffected.** URLs wait in the `indexnow_queue` D1 table until the daily send.
+**In-flight URLs are unaffected.** URLs wait in the `indexnow_queue` table until the daily send.
 The batch route reads the key from the API Worker at that moment and hands it to the runner, so a
 rotation between a promote and the send simply sends under the new key. The runner holds no copy
 of the key.

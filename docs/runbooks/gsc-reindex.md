@@ -49,7 +49,7 @@ If the run happened, go straight to the loop. If it did not, run the triage scri
 
 ### The triage script (fallback)
 
-`scripts/gsc-reindex-triage.mjs` applies the same rule as the cron. It clears through `DELETE /api/admin/reindex/:id`, the same call as the **Done** button, so each clear writes an `audit_log` row attributed to the admin whose session is supplied. Never clear rows with a direct D1 delete instead. Before migration 0064 is in production it clears nothing, because it cannot tell which change Google saw.
+`scripts/gsc-reindex-triage.mjs` applies the same rule as the cron. It clears through `DELETE /api/admin/reindex/:id`, the same call as the **Done** button, so each clear writes an `audit_log` row attributed to the admin whose session is supplied. Never clear rows with a direct database delete instead. Before migration 0064 is in production (a D1-era number; the Postgres baseline includes it) it clears nothing, because it cannot tell which change Google saw.
 
 **What it needs.**
 

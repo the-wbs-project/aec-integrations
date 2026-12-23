@@ -2,7 +2,7 @@
  * account-erase.ts — re-run the account erasures recorded after a database restore point
  * (AECI-2463). The Node shell around `src/lib/account-erase-replay.ts`: argv, the Postgres
  * connection (`scripts/lib/pg-script-db.ts`, AECI-2636) and `console`.
- * Runbook: `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions".
+ * Runbook: `docs/runbooks/legal.md` "After a database restore: re-run recorded deletions".
  *
  * WHAT IT DOES:
  *   1. Before the restore, `--replay-since` lists every account with an `account.deleted`

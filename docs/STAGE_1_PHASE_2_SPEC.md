@@ -15,6 +15,12 @@
 > the Worker request guard is the only authorization layer for app tables (see
 > `AUTH_AND_RLS.md`). Supabase is retained for Auth only.
 
+> **Postgres flip note (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600).** On
+> the flip branch the app database is PostgreSQL on PlanetScale, reached through Hyperdrive, with
+> Drizzle over `pg` (ADR 0065). Read "D1" below as the app database. Read `db.batch([...])` as
+> `runBatch(db, [...])`: one SERIALIZABLE transaction, retried up to 3 times on SQLSTATE 40001 or
+> 40P01. App tables still have no RLS policies. Production runs on D1 until cutover.
+
 ---
 
 ## 1. Goal
@@ -335,7 +341,7 @@ Not every `ProductDetail` field is a hydrated relation. `usefulness` (`ProductUs
 
 **Retired (AECI-636 PR-B, 2026-09-22).** `integrations` is no longer a product sort. `ProductSortSchema` drops it, leaving five keys: `created`, `name`, `updated`, `rating`, `reviews`. The API maps the retired value to the default `created` before validation, so an old `?sort=integrations` returns the default order and never a 400. The listing toolbar no longer offers the option. `integration_count` stays on every card and stays a filter.
 
-**Collation — `name ASC` means case-insensitive (AECI-825).** §7.4 fixed the field and the direction and said nothing about collation, so the implementation inherited SQLite's `BINARY` default and let case decide: `ADP Workforce Now` ranked above `Access Coins Evo`, and `eSUB` / `iSqFt` / `openBIM` sorted after `Zoho`. Every text `ORDER BY` now carries `COLLATE NOCASE` (`textAsc` in `apps/api/src/lib/collation.ts`). Direction and default per-entity key are unchanged. One knock-on: `NOCASE` reports `ADP` and `adp` as EQUAL, so the AECI-99 `id ASC` tiebreaker is now what keeps a paginated list total rather than merely defensive. See `API_CONTRACTS.md` §3.2 for the full rule, including the Algolia and in-memory halves.
+**Collation — `name ASC` means case-insensitive (AECI-825).** §7.4 fixed the field and the direction and said nothing about collation, so the implementation inherited SQLite's `BINARY` default and let case decide: `ADP Workforce Now` ranked above `Access Coins Evo`, and `eSUB` / `iSqFt` / `openBIM` sorted after `Zoho`. Every text `ORDER BY` now folds case through `textAsc` in `apps/api/src/lib/collation.ts`. That was `COLLATE NOCASE` on SQLite. On the Postgres flip branch it is `lower(col)`, with no column `COLLATE` (ADR 0065, draft). Direction and default per-entity key are unchanged. One knock-on: the folded key reports `ADP` and `adp` as EQUAL, so the AECI-99 `id ASC` tiebreaker is now what keeps a paginated list total rather than merely defensive. See `API_CONTRACTS.md` §3.2 for the full rule, including the Algolia and in-memory halves.
 
 **Rating display on cards/tables.** The product table rows, the card-grid tiles, and the `/search` product cards surface the **gated overall rating** via `RatingSummary` (`<aec-rating-summary>`, `DESIGN.md` § Rating summary) — a numeral-forward gold-star + average + review-count unit, shown only at ≥5 approved reviews (the same §5.5 gate, now applied on the **list** mapper too, not just detail). Below the gate the table cell shows an en-dash and the grid/search cards omit the line. This closes the 2026-06-12 trust-audit P0 ("zero social-proof on cards") and gives the two sorts above a visible counterpart. Vendors/integrations have no rating field, so they show no rating.
 
@@ -386,7 +392,7 @@ Per AECI-43, API responses themselves remain `private, no-store`. Only SSR HTML 
 
 ### 8.4 Invalidation mechanism
 
-> **Superseded — see `docs/CACHE_STRATEGY.md` §5 / [ADR 0020](adr/0020-workers-cache-and-queue-purge.md).** This describes Phase 2's original transport: `POST /admin/purge` calling Cloudflare's zone **purge-by-tag API**. The AECI-314 Workers Cache migration replaced that transport — `/admin/purge` now purges **in-process** via native `ctx.cache.purge()`, and cross-Worker producers (promote / moderation / datatool) enqueue onto the `aeci-cache-purge-{env}` Cloudflare Queue whose SSR consumer purges. The zone HTTP purge is inert against native Workers Cache. The `Cache-Tag` vocabulary and the endpoint's auth (`ADMIN_PURGE_TOKEN`) carry over unchanged. The rest of this section is kept as the historical Phase 2 record.
+> **Superseded — see `docs/CACHE_STRATEGY.md` §5 / [ADR 0020](adr/0020-workers-cache-and-queue-purge.md).** This describes Phase 2's original transport: `POST /admin/purge` calling Cloudflare's zone **purge-by-tag API**. The AECI-314 Workers Cache migration replaced that transport — `/admin/purge` now purges **in-process** via native `ctx.cache.purge()`, and cross-Worker producers (promote / moderation / the tier-copy workflow) enqueue onto the `aeci-cache-purge-{env}` Cloudflare Queue whose SSR consumer purges. The zone HTTP purge is inert against native Workers Cache. The `Cache-Tag` vocabulary and the endpoint's auth (`ADMIN_PURGE_TOKEN`) carry over unchanged. The rest of this section is kept as the historical Phase 2 record.
 
 A `POST /admin/purge` endpoint on the SSR Worker:
 

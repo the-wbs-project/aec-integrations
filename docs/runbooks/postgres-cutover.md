@@ -174,8 +174,9 @@ resolves to the ENAM database (`docs/environments.md` "Topology").
 (cd apps/api && env -u CLOUDFLARE_API_TOKEN pnpm exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT count(*) AS n, max(created_at) AS newest FROM audit_log")
 ```
 
-If either value changed, stop. Find the writer before you go on. The `apps/datatool` and `apps/agent`
-Workers bind D1 directly and the freeze does not cover them.
+If either value changed, stop. Find the writer before you go on. The deployed `aeci-datatool` and
+`aeci-agent` Workers bind D1 directly and the freeze does not cover them. The flip branch deletes
+`apps/datatool` from the repo, but the deployed Worker survives until it is deleted.
 
 ### 7. Drain buffers
 
@@ -323,8 +324,12 @@ A replayed page view is deduped by its key.
 5. **Chris:** lift the promote freeze on main.
 6. **Nobody:** touch the D1 database. It is the rollback copy until AECI-2649 deletes it, no later
    than 30 days after the cutover.
-7. **Nobody:** use `apps/datatool` or `apps/agent` until AECI-2637 points them at Postgres. They
-   still bind D1. The datatool can write it.
+7. **Nobody:** use the deployed `aeci-datatool` Worker. The flip branch deleted `apps/datatool`
+   (AECI-2637), and `ops:tier-copy`, `ops:prune-integrations` and `ops:algolia-full-reindex`
+   replace it. The deployed Worker still binds D1 and can write it. Chris deletes it.
+8. **Nobody:** use `aeci-agent-production` until it is redeployed with its own read-only
+   production Hyperdrive config. AECI-2637 ported it to Postgres, but its id is still a
+   placeholder.
 
 ## Step times
 

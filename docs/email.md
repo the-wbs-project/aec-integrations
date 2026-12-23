@@ -163,7 +163,7 @@ decision record; no separate ADR.
   `outcome:sent|failed|unknown|skipped|suppressed|duplicate` + `template:<id>`; failures also
   `warn` with `source: 'email'`. Telemetry is wrapped so it can never turn a send into a
   throw. Since AECI-1202 the send ledger above is the durable per-send record, and the
-  telemetry is the aggregate view. The ledger fails open too, so on a D1 outage the
+  telemetry is the aggregate view. The ledger fails open too, so on a database outage the
   telemetry is again the only evidence a send was attempted. That backstop is
   **PostHog** (ADR 0024; the Datadog leg was removed at AECI-651). Whichever
   console you are in, the query is the same shape: the `aeci.email.send` count broken
@@ -173,7 +173,7 @@ decision record; no separate ADR.
   basis are in `docs/OBSERVABILITY.md` §Alerts. The failure-rate alert counts `unknown`
   as failed.
 - **Recipient emails** for reviewers come from `fetchAuthUserEmails()`
-  (`lib/supabase-admin.ts`, the GoTrue Admin API) — D1 has no `auth.users` (ADR
+  (`lib/supabase-admin.ts`, the GoTrue Admin API) — the app database has no `auth.users` (ADR
   0016). The submission email uses the verified `session.email` directly; the
   account-deletion email captures `session.email` **before** the `auth.users` row
   is erased. Note this lookup needs `SUPABASE_SERVICE_ROLE_KEY`, which CI pushes to
@@ -371,7 +371,7 @@ transports in `lib/email.ts` apply it before they call Resend.
 
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
 
-- Lead capture (`feedback` and `mailing_list`) lives in D1 (AECI-257). It is written by `POST /api/feedback` and `POST /api/subscribe`.
+- Lead capture (`feedback` and `mailing_list`) lives in the app database (AECI-257). It is written by `POST /api/feedback` and `POST /api/subscribe`.
 - `sendTransactionalEmail` takes an optional `replyTo`, sent to Resend as `reply_to` (added by AECI-1279). The listing request alert and the claimant receipts use it today. The Managed plan inquiry form that first used it, and its two emails, were removed on 2026-10-19 (E8.1, AECI-1398).
 - The caller is the shared mailing-list signup band in `apps/web`, through the SSR Worker's `/api/*` passthrough. The pre-launch `apps/landing` Worker was retired at the apex cutover (AECI-247/277).
 - Unsubscribe (AECI-537) is a tokenized soft-delete through `POST /api/unsubscribe`, with the RFC 8058 one-click header.
@@ -602,10 +602,10 @@ rows that send no email are listed there too.
 | `vendor-terminated` | **AECI-1623, 2026-11-05. Replaces `vendor-banned` (AECI-1589).** Tells a vendor its subscriptions ended, its seats are locked out, its products are on Free and its billing is cancelled, and carries the itemized statement: each payment, the unused part, each logged cost line and the refund. The refund line states the real outcome (`paid`, `pending` or `manual`, or none). The card line states the cancel's real outcome: the email goes after `stripeBanCancelNowHook` and the refunds in one `waitUntil` chain. When any cancel failed, or the hook's 15 s Stripe deadline passed first, it says "Your billing will be cancelled within a day". It says the vendor keeps ownership of what it wrote and that a statement is disputed by replying. Sent post-commit by `POST /api/admin/vendors/:id/suspension/terminate`, and again by `.../suspension/refunds/retry`, to every seat **including banned ones** and the billing email, each address once. House layout, no CTA, reply-to `SUPPORT_EMAIL`. It never prints the internal reason. Replaces `managed-ended` for that event. Keyed `vendor-terminated:{suspensionId}:{refund state}:{recipient hash}`, so a retry that pays a failed refund sends it again. `production-external`, not pausable. |
 
 **The two `landing-*` operator alerts got a screen behind them for a stronger reason
-than the digests did (AECI-586).** A digest is a summary of data that stays in D1
+than the digests did (AECI-586).** A digest is a summary of data that stays in the database
 either way, so its screen is a convenience. These two were the **only** record: the
 `feedback` table had no read path anywhere in the product, so a filtered, deleted or
-undelivered alert was a permanently lost submission, recoverable only by querying D1
+undelivered alert was a permanently lost submission, recoverable only by querying the database
 by hand. `/admin/audience` makes the table readable and the email a notification
 rather than an archive. Both sends are unchanged and still fire, fail-open, on the
 same conditions (`ADMIN_PANEL_SPEC.md` §13 **D2** — push and pull are complementary).
@@ -681,7 +681,8 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   for a large change. That comparison, and the prior-window and seam reads behind it, are gone.
 
   The class read covers 30 days. It runs in chunks of `CLASS_SERIES_CHUNK_DAYS` (15) because each
-  classified day binds two parameters, and D1 refuses a statement with more than 100.
+  classified day binds two parameters, and D1 refused a statement with more than 100. Postgres has
+  no such cap, but the chunking stays until the D1 workarounds come out (ADR 0065 phase 4).
 - **"Needs you".** One line per item, each shown only when non-zero. In order: the telemetry outage
   line (AECI-869), then reviews pending, vendor replies pending
   (`/admin/review-responses`), review updates pending (`/admin/review-updates`), open claims, open
@@ -1003,7 +1004,7 @@ its ledger row by `recipientHash`, and the earliest matching row wins:
 **Idempotent.** The UNIQUE `(svix_id, recipient_hash)` index makes a Resend retry insert
 nothing. A retry carries the same body, so an unattributed event lands on `(svix_id, '')` again. The handler still answers 200 and counts `outcome:replay`.
 
-**Failure.** A D1 error is a 500, so Resend retries the delivery. This is the opposite of the
+**Failure.** A database error is a 500, so Resend retries the delivery. This is the opposite of the
 send ledger, which fails open, because here the retry is the only copy of the event. Telemetry
 never changes the response.
 
@@ -1057,11 +1058,11 @@ is sent by Supabase, so no switch here can stop it. The support copy has its own
 the reserved key `support-copy`.
 
 **Where it is stored.** `notification_settings` (`DATABASE_SCHEMA.md` §9.13), one row per
-switch an operator has touched, in each tier's own D1. A missing row means enabled. A
+switch an operator has touched, in each tier's own database. A missing row means enabled. A
 switch on staging pauses staging only.
 
 **What the transport does.** Both layers in `lib/email.ts` read the switches once per send
-call: one D1 query on the primary, for the template and `support-copy`, after the `skipped`
+call: one database query, for the template and `support-copy`, after the `skipped`
 check. Nothing is cached across calls, so a pause stops the very next send.
 
 | Switch | Effect on a send |
@@ -1069,7 +1070,7 @@ check. Nothing is cached across calls, so a pause stops the very next send.
 | Template paused | No Resend call. One `paused` ledger row per recipient, `aeci.email.send{outcome:paused}` (the digests count it through `recordEmailSend`), and a log line with the template, the tier and a recipient hash, never the address. Returns `'paused'` |
 | Support copy paused | The `bcc` field is dropped. The separate `COPY:` of an unsubscribable send is not sent, and each copy address gets a `paused` ledger row under the `-operator-copy` id. The recipient's own email is unchanged |
 | Row for a non-pausable entry | Ignored. A row left from before an entry became always-on cannot stop it |
-| Read fails | **Fail open.** The send goes ahead as if every switch were on. It warns (the transactional layer to PostHog with `source: 'email'`, the digest layer to the console) and counts `aeci.email.switches.unavailable{layer}`. A D1 hiccup must not drop a seat invite |
+| Read fails | **Fail open.** The send goes ahead as if every switch were on. It warns (the transactional layer to PostHog with `source: 'email'`, the digest layer to the console) and counts `aeci.email.switches.unavailable{layer}`. A database hiccup must not drop a seat invite |
 
 **What a pause means to each caller.** A paused send holds no dedupe key, so a later run can
 send it after a resume. Resuming does not replay what was skipped. The attestation sweep
@@ -1318,7 +1319,7 @@ sets the same two headers, with a different target: `List-Unsubscribe: <https://
   throws).
 - `apps/api/src/lib/email-ledger.spec.ts` and
   `apps/api/src/lib/notifications/send-ledger.spec.ts` — the send ledger against the
-  in-memory D1 harness: the Resend id stored, the dedupe refusal with no fetch, a failed
+  Postgres test harness: the Resend id stored, the dedupe refusal with no fetch, a failed
   send releasing its key, suppressed and skipped rows, one digest row per recipient, and
   the fail-open path. Its fixture defaults `ENV` to `production`; the AECI-1198 suites override it.
 - `apps/api/src/lib/notifications/delivery-policy.spec.ts` — the tier policy on every
@@ -1331,7 +1332,7 @@ sets the same two headers, with a different target: `List-Unsubscribe: <https://
   published test vector, rotation, a changed body, a swapped id and the 5-minute window.
 - `apps/api/src/lib/notifications/delivery-events.spec.ts` — the tier filter and the
   sign-in stream match.
-- `apps/api/src/routes/resend-webhook.spec.ts` — the route against the in-memory D1: the
+- `apps/api/src/routes/resend-webhook.spec.ts` — the route against the Postgres test harness: the
   join, a replay recorded once, the tier drops, ignored types, and no address or hash in
   any metric or log.
 - `lib/admin-alert.spec.ts` — the sweep seam delegates to the transport.

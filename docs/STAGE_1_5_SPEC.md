@@ -6,7 +6,7 @@
 **Companion docs:** `DATA_OBJECT_VOCABULARY.md` (frozen vocab — source of truth for §2), `REVIEW_APP_PROMOTE_API.md` (promote contract — §5), `API_CONTRACTS.md` (endpoint shapes — §6), `DATABASE_SCHEMA.md` (table conventions — §6.1), `CACHE_STRATEGY.md` (cache tags — §7), `SEARCH_RANKING.md` (Algolia — §9)
 **ADR:** `docs/adr/0018-claims-attach-to-mechanism-row-agreement-computed.md`
 
-> **Data-layer note (ADR 0016).** The application database is **Cloudflare D1 + Drizzle**; Supabase is auth-only. Every D1 write in this spec goes through `getDb(env)` and, for multi-statement writes, a single `db.batch([...])` that includes the `audit_log` row (the §26.1 invariant of `STAGE_1_SPEC.md`). There is no Prisma, no Postgres, no RLS on app tables.
+> **Data-layer note (ADR 0065, draft).** On the Postgres flip branch the application database is **PostgreSQL on PlanetScale, reached through Hyperdrive, with Drizzle over `pg`**. Production runs on Cloudflare D1 (ADR 0016) until cutover (AECI-2600). Supabase is auth-only. Every write in this spec goes through `getDb(env)` and, for multi-statement writes, a single `runBatch(db, [...])` that includes the `audit_log` row (the §26.1 invariant of `STAGE_1_SPEC.md`). On Postgres `runBatch` is one SERIALIZABLE transaction, retried up to 3 times on SQLSTATE 40001 or 40P01. On D1 it passed through to `db.batch`. There is no Prisma and no RLS on app tables (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600).
 
 ---
 
@@ -422,7 +422,7 @@ In the Review app (`server/services/promote.ts`):
 
 ### 6.1 D1 schema — `taxonomy_data_objects` / `claims` / `attestations` (AECI-293)
 
-Additive migration only (drizzle-kit `pnpm db:generate` → `wrangler d1 migrations apply`; `docs/migrations.md`). **No change to the `integrations` table.** Edit `apps/api/src/db/schema.ts`:
+Additive migration only (drizzle-kit `pnpm db:generate`, then the migration apply. That was `wrangler d1 migrations apply` when built. On the Postgres flip branch it is `db:migrate:pg`. See `docs/migrations.md`). **No change to the `integrations` table.** Edit `apps/api/src/db/schema.ts`:
 
 - **`taxonomy_data_objects`** — mirror `taxonomyCategories` exactly (`id` UUID PK, `slug` unique, `name`, `description`, `display_order`, `created_at`, `updated_at`); optionally an `aliases` column (resolver metadata — §2; a §6.1 implementation choice). Seeded from `apps/api/seed/data-objects.sql` (UUIDv5-by-slug, idempotent upsert — §2).
 - **`claims`** — `id` PK; `integration_id` → `integrations(id)` `on delete cascade`; `data_object_id` → `taxonomy_data_objects(id)`; `direction` (`a_to_b` / `b_to_a` / `both`, check-constrained); timestamps. **Unique index `(integration_id, data_object_id, direction)`** — the §3.1 identity, and the upsert key for ingest.
@@ -449,7 +449,7 @@ Extend the existing plan-then-batch promote flow (`apps/api/src/routes/promote.t
 > bullet below is unchanged. See §3 of the attestations spec and `REVIEW_APP_PROMOTE_API.md`
 > §5.2.
 
-- **Audit + atomicity.** Claim/attestation writes go in the **same `db.batch([...])`** as the rest of the promote transaction and emit their `audit_log` row in that batch (the §26.1 invariant of `STAGE_1_SPEC.md`). Edge-cache purge for affected pair pages reuses the existing promote→purge path (`affectedUrlsForPromote`; ADR 0028) extended with the pair URLs (§7).
+- **Audit + atomicity.** Claim/attestation writes go in the **same `runBatch(db, [...])`** as the rest of the promote transaction and emit their `audit_log` row in that batch (the §26.1 invariant of `STAGE_1_SPEC.md`). Edge-cache purge for affected pair pages reuses the existing promote→purge path (`affectedUrlsForPromote`; ADR 0028) extended with the pair URLs (§7).
 
 ---
 
@@ -504,11 +504,11 @@ The cause is structural rather than a defect in the promote: an edge's identity 
 
 **This is not the slug-alias problem.** A renamed product is a different mechanism and stays with `STAGE_3_SPEC.md` §2.6, whose option survey is still open. Here both slugs are unchanged; the edge is what moved between them.
 
-**The record.** `integration_endpoint_moves` (`DATABASE_SCHEMA.md` §4.3a) holds one row per `(edge, pair it left)` — keyed on the two **slugs** since AECI-991 — written by the promote ingest in the **same `db.batch`** as the endpoint update, with an `integration.endpoint_moved` `audit_log` row beside it (§26.1). A re-promote that restates the same endpoints plans nothing at all — neither statement, nor audit row. A source/target **swap** likewise plans nothing: the two endpoints are compared as an unordered pair, so AECI-920's direction corrections never mint a redirect to the page they are already on. Both anchor tables write it, because §13.1's delivered tier spans both and a pair page renders both.
+**The record.** `integration_endpoint_moves` (`DATABASE_SCHEMA.md` §4.3a) holds one row per `(edge, pair it left)` — keyed on the two **slugs** since AECI-991 — written by the promote ingest in the **same batch** (`runBatch`) as the endpoint update, with an `integration.endpoint_moved` `audit_log` row beside it (§26.1). A re-promote that restates the same endpoints plans nothing at all — neither statement, nor audit row. A source/target **swap** likewise plans nothing: the two endpoints are compared as an unordered pair, so AECI-920's direction corrections never mint a redirect to the page they are already on. Both anchor tables write it, because §13.1's delivered tier spans both and a pair page renders both.
 
 **Only the `from` side is stored, deliberately.** There is no `moved_to` column. The destination is read live from the moved edge's current row, which removes three problems rather than handling them: a chain of moves resolves to its end with no chain-walking code, a deleted edge has no destination and correctly falls back to the empty page, and the target is guaranteed to hold the edge because it _is_ the edge's row.
 
-**`moved_to` is set only on an empty pair.** Since AECI-1506 the move lookup runs on every pair request, in the same `db.batch` as the pair reads, because one indexed lookup costs less than a second round trip. Only its answer is gated. `GET /api/products/:slug/integrations/:otherSlug` answers `moved_to: { context_slug, other_slug }` when — and only when — both anchor tables returned nothing for the pair AND a move record resolves to a live edge elsewhere. A pair that lost one edge of two is **smaller, not moved**: Smartsheet kept its second Procore Project Management edge through AECI-726, and redirecting that URL would hide live rows. The move row for it exists and stays inert, which is the correct behaviour and needs no special case.
+**`moved_to` is set only on an empty pair.** Since AECI-1506 the move lookup runs on every pair request, in the same batch (`runBatch`) as the pair reads, because one indexed lookup costs less than a second round trip. Only its answer is gated. `GET /api/products/:slug/integrations/:otherSlug` answers `moved_to: { context_slug, other_slug }` when — and only when — both anchor tables returned nothing for the pair AND a move record resolves to a live edge elsewhere. A pair that lost one edge of two is **smaller, not moved**: Smartsheet kept its second Procore Project Management edge through AECI-726, and redirecting that URL would hide live rows. The move row for it exists and stays inert, which is the correct behaviour and needs no special case.
 
 **Orientation is preserved, not canonicalised.** The endpoint that did not move stays in the reader's frame, so `/products/procore-project-management/integrations/okta` lands on `/products/procore/integrations/okta` rather than flipping to the alphabetical context. §7.1's alphabetical rule is a `<link rel=canonical>` concern and the destination page applies it itself; a redirect that also changed the frame would read as two changes.
 
@@ -675,7 +675,7 @@ The empty pair page is the first place this module ships. **Ruling 2026-11-14 (C
 
 **Ordering (ruling R1, AECI-1732, Chris, 2026-11-14).**
 
-- Closest matches are a new list. A new list is A to Z by name, with the id as the tie-break. Use `textAsc` for a D1 sort and `compareText` from `@aeci/shared/text-sort` in memory, never a bare `.sort()`. The list has no cap, or a cap taken from the A to Z order only.
+- Closest matches are a new list. A new list is A to Z by name, with the id as the tie-break. Use `textAsc` for a database sort and `compareText` from `@aeci/shared/text-sort` in memory, never a bare `.sort()`. The list has no cap, or a cap taken from the A to Z order only.
 - Nothing in the order reads a rating, a review count, a plan, a license or a claim state.
 - The mock-up orders by data objects in common, then shared categories, then product quality, then review count. That order must not ship (PLAN.md §7.3).
 - The "How these are ordered" disclosure is required. It must say the list is A to Z by name. The mock-up's wording must not be copied.
@@ -796,7 +796,7 @@ The entry point reads "Know of one?" with the button "It does exist". The exact 
 - The dialog opens with a prefilled body that names both products. It asks for a public source, as the Listing Accuracy Policy requires.
 - A report through this button is a correction request. The Listing Accuracy Policy sets its response time. A value is hidden or flagged within two business days of receiving a source. The build must not create a second, slower route. **Ruling 2026-11-14 (Chris, asked on AECI-343): "A".** The "No integration on record" statement on that pair page is flagged. It shows "Under review" beside it until AECi adds the integration or declines the report. The policy's two-business-day clock applies. The policy already says "we hide or flag that value within two business days of receiving" a public source, so the flag uses its existing words. The page says "Under review" and never says the statement is false.
 - The report count doubles as a coverage-gap demand signal that feeds the §11.4 scoring.
-- Writes obey the §26.1 audit-batch invariant. The `audit_log` row goes in the same `db.batch` as the write.
+- Writes obey the §26.1 audit-batch invariant. The `audit_log` row goes in the same batch (`runBatch`) as the write.
 - Rate limits go on the write only, after the authz guard.
 
 ### 11.6 Measurement, gates & rollback (AECI-344)
@@ -1625,7 +1625,7 @@ wire. Until ruling R1 (AECI-1732), PLAN.md §7.8 orders every list of products a
 Z by name. The two term lists are chips, not such lists, and `display_order` is set by AECi seeds
 only. A sort or filter on `agreement` would read an input only a Managed vendor can move, which
 PLAN.md §7.7 calls placement. The fields ride nested relations of the product read, so the read is the same 16
-statements in one `db.batch` for a product with 1 row or 58. The page's existing tags cover every
+statements in one batch (`runBatch`) for a product with 1 row or 58. The page's existing tags cover every
 change: an attestation write purges both `product:{slug}` tags, and a partner's category edit purges
 `product:{partnerSlug}`, which the page embeds for every partner (`CACHE_STRATEGY.md` §5).
 
@@ -1956,7 +1956,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
     it. `partner` remains the one open retirement, re-gated from AECI-698 (which revised the
     vocabulary) onto **AECI-712** (which re-keys the rows, and has not run). The same issue added
     the lockstep tests holding the vocabulary's **six** spellings together — the three TS lists in
-    `@aeci/shared`, `VALID_MECHANISM_KINDS`, `MECHANISM_ORDER`, and the D1 CHECK — because two of
+    `@aeci/shared`, `VALID_MECHANISM_KINDS`, `MECHANISM_ORDER`, and the database CHECK — because two of
     the six degrade silently on drift.
 - **The lockstep set is 26 expressions plus four deliberate exclusions** (AECI-1010, 2026-09-22).
   It was ten, then sixteen: AECI-721 PR-A found four more while implementing, and AECI-789 found
@@ -1993,7 +1993,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   figure is at least every product row's figure on its page, and at most their sum. The
   connector disjunct matches the product rule, so a connector vendor's count is its reach. One
   builder holds the rule, `vendorReachCountSql` in `apps/api/src/lib/live-integration.ts`, used
-  by sites 6a and 14a. Site 6b, the datatool reindex, carries the same text as raw SQL. **The
+  by sites 6a and 14a. Site 6b, the datatool reindex, carried the same text as raw SQL until the datatool was deleted (AECI-2637). `ops:algolia-full-reindex` now runs the shared builders. **The
   owner rule (14b) is unchanged.** `vendor-owned-integrations.ts` still counts by
   `built_by_vendor_id`, because ownership is built-by by definition (`STAGE_2_SPEC.md` §8.10).
   The lockstep spec holds the two as separate rules.
@@ -2005,7 +2005,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   2. and 3. **the same rule as raw SQL, twice**, in `apps/api/scripts/reconcile-product-counts.ts`
      (`DRIFT_QUERY` and `RECOMPUTE_SQL`). Miss these and the daily `reconcile-counts.yml` cron
      reports 100% drift every morning and `--fix` silently reverts the new rule.
-  3. `apps/datatool/src/prune-integrations.ts` — the prune-path repair copy.
+  3. `apps/datatool/src/prune-integrations.ts` — the prune-path repair copy. Deleted with the datatool (AECI-2637). `ops:prune-integrations` recomputes with `integrationCountRecomputeStmts` from `recompute-counts.ts`.
   4. `apps/api/src/lib/algolia-transforms.ts` — the product record (reads the denormalized column).
   5. **The Algolia _vendor_ count is a different rule** — a correlated subquery, not a read of
      the product column (`algolia-transforms.ts` and, independently,
@@ -2013,7 +2013,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
      AECI-1897 made it the vendor's reach (the ruling above). It is not downstream of the
      product column, so it drops every migrated edge on its own and connector vendors' counts
      collapse. Named nowhere before this addendum.
-  6. `apps/datatool/src/algolia-reindex.ts` — datatool's independent copy of the _product_ rule.
+  6. `apps/datatool/src/algolia-reindex.ts` — datatool's independent copy of the _product_ rule. Deleted with the datatool (AECI-2637).
   7. Four expressions in `apps/api/src/lib/home-stats.ts`: the total, the added-in-30-days figure,
      most-active-category, and the recent-integrations rail.
   8. `apps/api/src/lib/admin-catalog.ts` — `integrations_total` / `_with_claims` /
@@ -2038,7 +2038,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
       which is worse than either being wrong alone.
   12. `apps/api/src/lib/admin-catalog.ts` — the **exported `catalogTotals`**, keyed `integrations`
       rather than `integrations_total`. That naming is exactly why item 9 missed it.
-  13. `apps/api/src/lib/algolia-drift-deps.ts` — the Algolia↔D1 drift guard's integration count.
+  13. `apps/api/src/lib/algolia-drift-deps.ts` — the Algolia↔database drift guard's integration count.
       **The one with teeth**: a live alarm surface, so it must ship in the ADDITIVE PR, not with the
       migration — otherwise it reports drift for the whole window between the migration and the
       reindex, drift that is an artifact of its own single-table definition. Its membership rule
@@ -2097,7 +2097,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   lossless. What changes is `integrations.retired_at`, and **every lockstep site filters on
   `retired_at IS NULL` through one shared predicate**: `liveIntegrationWhere` /
   `liveIntegrationOn()` in `apps/api/src/lib/live-integration.ts` for Drizzle, and
-  `liveIntegrationSql(alias)` in `@aeci/shared/live-integration` for raw SQL (the datatool, the
+  `liveIntegrationSql(alias)` in `@aeci/shared/live-integration` for raw SQL (the
   catalog agent and the operator scripts). `scripts/ops/**` is plain `.mjs` and carries the literal.
   Three rules, each with a failure behind it:
   1. **`IS NULL`, never `= NULL`.** `eq(col, null)` binds a NULL and is never true. On the sweep's
@@ -2125,7 +2125,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   count of every vendor whose product it touches.
 
   **Tools that query a deployed database probe the column first.** The datatool prune and
-  reindex, the retraction consumer and both reconcile CLIs read the `integrations` DDL and use
+  reindex (deleted by AECI-2637), the retraction consumer and both reconcile CLIs read the `integrations` DDL and use
   `liveIntegrationSqlIf` (`@aeci/shared/live-integration`), which degrades to `1 = 1` on a tier
   without migration `0044`. `reconcile-product-counts.ts` runs daily against production, so an
   unprobed filter would fail it every morning between the merge and the next prod promote.
@@ -2135,7 +2135,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
 
   **The asserted list** (`LOCKSTEP_SITES`). **Both arms at every site (AECI-1091).** Each entry
   names the arms it reads (`arms`), and every counting site reads both except X3 (below).
-  `executed` = run against the test D1 seeded with a live and a retired row in EACH table
+  `executed` = run against the test database seeded with a live and a retired row in EACH table
   between the same promoted endpoints (`i1`/`r1` in `integrations`, `e1`/`er1` in
   `connector_evidenced_pairs`), so every two-arm site must answer exactly `i1 + e1`: an
   unfiltered arm reads 3, a lost evidenced arm reads 1. The completeness case fails if an
@@ -2147,18 +2147,15 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   sibling had none); `excluded` = deliberately unfiltered,
   with its reason recorded. Only X8 is scanned for the predicates' ABSENCE, on both arms, because
   it is the one exclusion where adding a filter would break something (a vendor delete would
-  proceed into a foreign-key failure). The other three are held by their reasons alone. Delete
-  authority on four:
+  proceed into a foreign-key failure). The other two are held by their reasons alone. Delete
+  authority on three. Sites 4, 6b, 7 and X2 were the datatool's copies and left the list with it (2026-12-23, AECI-2637; AECI-2639, draft for the Postgres flip pending AECI-2600):
 
   | Id    | Site                                                                                                                               | Proof                                                   |
   | ----- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
   | 1     | `recompute-counts.ts` `computeExpected`                                                                                            | executed                                                |
   | 2, 3  | `scripts/reconcile-product-counts.ts` `DRIFT_QUERY`, `RECOMPUTE_SQL`                                                               | executed                                                |
-  | 4     | `apps/datatool/src/prune-integrations.ts` recount                                                                                  | scan                                                    |
   | 5     | `algolia-transforms.ts` product record                                                                                             | excluded: reads the stored column                       |
   | 6a    | `algolia-transforms.ts` `algoliaVendorConfig`                                                                                      | executed                                                |
-  | 6b    | `apps/datatool/src/algolia-reindex.ts` `buildVendorRecords`                                                                        | scan                                                    |
-  | 7     | `algolia-reindex.ts` `buildProductRecords`                                                                                         | excluded: reads the stored column                       |
   | 8a-8c | `home-stats.ts` total, 30-day window, most-active category (8d, the recent rail, was removed by AECI-1238)                        | executed                                                |
   | 9     | `admin-catalog.ts` `claimCoverage` (numerator restricted to live anchors too)                                                      | executed                                                |
   | 10    | `metrics-snapshot.ts` `catalog.integrations_total`                                                                                 | scan                                                    |
@@ -2170,7 +2167,6 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   | 15    | `algolia-drift-deps.ts` `drizzlePromotedIds` (**deletes**)                                                                         | executed                                                |
   | 16    | `scripts/reconcile-algolia-drift.ts` `INTEGRATION_IDS_SQL` (**deletes**)                                                           | executed                                                |
   | X1    | `algolia-sync.ts` `buildIntegrationRequests` upsert and delete arms (**deletes**)                                                  | executed                                                |
-  | X2    | `algolia-reindex.ts` `buildIntegrationRecords` full rebuild (**deletes**)                                                          | scan                                                    |
   | X3    | `packages/shared/src/taxonomy-counts.ts` `termIntegrationCountSql` (stored taxonomy term counts since AECI-2257; `integrations` arm only, the gap below) | executed                                                |
   | X4    | `admin-analytics.ts` `CATALOG_NET_SOURCE` net series (both tables since AECI-1074)                                                 | executed                                                |
   | X5    | `scripts/ops/2026-09-retraction-consumer/derived-repair.mjs` recount (in each delete batch since AECI-2224)                        | scan                                                    |
@@ -2476,7 +2472,7 @@ gate is production rather than merge:
 2. **AECI-906, and it is the current gate.** Every one of those 669 rows carries a **new surface
    value, `derived`** — a pair the vendor never published a page for, enumerated from a closed and
    published connector list. This app rejects it twice, at the `CONNECTOR_PAIR_SURFACES` Zod enum and
-   at the `connector_pairs_surface_check` D1 CHECK, and the Zod failure is synchronous, so it 400s
+   at the `connector_pairs_surface_check` database CHECK, and the Zod failure is synchronous, so it 400s
    the **whole page** rather than skipping a row. Three admin count sites additionally treat the
    surfaces as a fixed triple and would drop a `derived` row **silently**. The CHECK change is a
    destructive table recreate, but nothing holds a foreign key to `connector_pairs`, so it has no
@@ -3509,7 +3505,7 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
 
 **How the read runs.**
 
-- **Inside the one product-detail `db.batch`** in `apps/api/src/routes/products.ts`. Every new
+- **Inside the one product-detail batch** (`runBatch`) in `apps/api/src/routes/products.ts`. Every new
   statement keys on the slug subquery, as the 16 existing ones do, so none adds a round trip.
 - **SQL selects a superset, and TypeScript decides.** The SQL filter is steps 1 to 5, plus "has any
   claim whose data object is in `D(M)`". The public and refuted rules live in TypeScript today
@@ -3524,7 +3520,7 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
   template, so the relational builder maps the pair id to its root alias (AECI-2407).
 - **Respect D1's limits.** At most 100 bound parameters per statement, D1's own cap. At most 5
   terms in a compound `SELECT` (`docs/TESTING_STRATEGY.md` §6.3). Add a query-shape spec that asserts both,
-  because a result-level test passes on better-sqlite3 and fails on D1.
+  because a result-level test passed on better-sqlite3 and failed on D1. Postgres has neither low cap. The rule and its spec stay until the D1 workarounds come out in phase 4 (AECI-2648), because production runs on D1 until cutover (2026-12-23, AECI-2639, draft).
 - **Hides apply.** The `integrationHidesQuery` key widens to the shared rows. An AECi value hide
   masks a shared row exactly as it masks a direct one. The `evidencedPairHidesQuery` and
   `evidencedPairCorrectionsQuery` keys widen to the family the same way (AECI-2407), so a hide

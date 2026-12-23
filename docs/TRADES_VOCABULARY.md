@@ -8,7 +8,7 @@
 This document is the single canonical artifact for the `trade` controlled vocabulary.
 Everything downstream seeds from it:
 
-- **AECI-540** _(shipped)_ — the main app's D1 `taxonomy_trades` + `product_trades` tables, and
+- **AECI-540** _(shipped)_ — the main app's `taxonomy_trades` + `product_trades` tables, and
   `apps/api/seed/trades.sql` seeded from §5 under the id convention in §8.
 - **AECI-541** _(shipped)_ — `packages/shared` contracts, `GET /api/taxonomy → trades`,
   `GET /api/trades`, `GET /api/trades/:slug`, the `trades` dimension on
@@ -157,7 +157,9 @@ facets carry it too:
 - **Seeding is upsert-only and never deletes** (a delete would cascade to `product_trades`).
   Retiring a term goes through an explicit, reviewed migration.
 - **The vocabulary is code-managed reference data**, per ADR 0008 — `apps/api/seed/trades.sql`,
-  applied to every environment with `wrangler d1 execute`, never curated content arriving over promote.
+  applied to every environment by the deploy lane, never curated content arriving over promote. That was
+  `wrangler d1 execute`. On the Postgres flip branch the migration runner (`db:migrate:pg`) upserts it
+  after the migrations (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600).
 
 ---
 
@@ -172,7 +174,7 @@ Matching is **case-insensitive**; the `slug`, the `name`, and every `alias` all 
 and colloquial naming diverges hardest (*sitework* / *dirt work* / *earthmoving*; *glazier* /
 *curtain wall* / *fenestration*).
 
-**Decision: `aliases` is a real column on `taxonomy_trades`** (JSON-mode `TEXT` in D1, matching
+**Decision: `aliases` is a real column on `taxonomy_trades`** (JSON-mode `TEXT` in D1, `jsonb` on the Postgres flip branch, matching
 `taxonomy_data_objects` — `DATABASE_SCHEMA.md` §5.3a), not a map that lives only in the seeder.
 The deciding reason is search, not resolution: because the column exists, AECI-545 **flattens** a
 product's trade aliases into a `trade_aliases` attribute on the Algolia product record, so a query
@@ -501,8 +503,9 @@ does not belong in this vocabulary (§5.2).
   promote flow — AECI-542 — or from a vendor's own edit in the portal — AECI-665, §3).
 - **Application** is uniform across environments (ADR 0008): locally via
   `pnpm --filter @aeci/api db:seed:trades:local` (folded into `db:seed:local` / `db:setup:local`),
-  and per-env via the `--remote` step in `scripts/d1-apply-migrations.sh`, which every deploy lane
-  runs after `wrangler d1 migrations apply`.
+  and per-env by the deploy lane. On D1 that was the `--remote` step in `scripts/d1-apply-migrations.sh`,
+  run after `wrangler d1 migrations apply`. On the Postgres flip branch `scripts/pg-migrate.ts`
+  (`db:migrate:pg`) upserts `taxonomy.sql`, `data-objects.sql` and `trades.sql` after the migrations (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600).
 
 ---
 
@@ -530,7 +533,7 @@ that carries the reasoning.
 | 1 | Facet name + URL namespace (permanent): **Trades** (`/trades`) or **Work Types** (`/work-types`)? | **Trades** / `/trades`. Matches the issue's recommendation. "Work Types" is not language anyone in the field uses; the awkwardness for heavy-civil primes is accepted and recorded. | §2 |
 | 2 | Approve/trim the draft list. Heavy-civil umbrellas (Bridges & Structures, Marine & Waterfront, Rail) in v1? | **34 terms; heavy-civil umbrellas excluded** — they are market sectors, which is a named out-of-scope follow-up. Fencing and Pools & Aquatics also dropped (no software population). Four draft terms split, nine added. **This is the one decision still wanting a human yes.** | §5, §5.2, §5.3 |
 | 3 | Promote semantics: find-or-create (like categories/audiences) or resolve-only? | **Resolve-only.** Unmatched value → dropped + reported in `skipped[]` with `kind: "trade"`; never auto-created, never a promote failure. Matches the issue's recommendation and the `usefulness` / `dataObject` precedent. | §3 |
-| 4 | `aliases` **column** on `taxonomy_trades` so Algolia can index aliases as searchable content? | **Yes.** JSON-mode `TEXT` in D1, mirroring `taxonomy_data_objects`. Dual-purpose here: promote resolution **and** a `trade_aliases` searchable attribute on the Algolia product record (searchable only — never faceted, never displayed, never a ranking signal). | §4, `DATABASE_SCHEMA.md` §5.3a, `SEARCH_RANKING.md` §3.1 |
+| 4 | `aliases` **column** on `taxonomy_trades` so Algolia can index aliases as searchable content? | **Yes.** JSON-mode `TEXT` in D1 (`jsonb` on the Postgres flip branch), mirroring `taxonomy_data_objects`. Dual-purpose here: promote resolution **and** a `trade_aliases` searchable attribute on the Algolia product record (searchable only — never faceted, never displayed, never a ranking signal). | §4, `DATABASE_SCHEMA.md` §5.3a, `SEARCH_RANKING.md` §3.1 |
 | 5 | Publication gate **N**? | **`TRADE_PUBLISH_MIN_PRODUCTS = 1`**, launch-tunable — originally 3, **lowered to 1 on 2026-08-14** after the AECI-547 backfill showed a floor of 3 published only 2 of the 7 tagged terms. Single-product pages are now deliberately admitted. Gates which terms the `/trades` index and nav flyout list, which term URLs reach the sitemap and the indexing pings, and each term page's indexability — **not** the API, not the facet sidebar (its counts are scoped), not the `/trades` index page itself, and not the URL (an unpublished trade still resolves, so crossing the floor needs no redirect). | §6 |
 | 6 | May connector-role products carry trade tags, or apps only? | **All roles, connectors included.** A connector built for a trade ERP is as trade-specific as an app. `product_role` is never a gate; the §1.1 trade-specific-value rule is the only one. | §5.4 |
 

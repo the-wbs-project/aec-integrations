@@ -88,7 +88,7 @@ A product the reader saved can later leave the catalog, in one of two ways (corr
 
 "Listed" is the public product page's own rule: `hidden_at IS NULL` (`visibleProductOn`, ADR 0052). It
 does not read `promotion_status` (AECI-2551). No public read does, because promote resets that column. A
-D1 row whose status is not `promoted` still has a public page, so the stack lists it too, and the page's
+database row whose status is not `promoted` still has a public page, so the stack lists it too, and the page's
 "In my stack" and the list never disagree.
 - **Retracted.** A retraction deletes the product row (`apps/api/src/lib/retract-product.ts`). The item
   rows cascade away with it, through `stack_items.product_id`. The reader's list simply no longer holds
@@ -133,7 +133,7 @@ These rules are the "real access controls".
    address reduced to a route template. A save, removal, move or undo in the product hero sends no event.
    No heatmap point, dead click, rage click or autocapture event from a product page or `/account/stack` is sent (other pages keep heatmaps), every stack control and the stack page carry `ph-no-capture`,
    and a web-vitals target inside one is dropped. On the server, item writes and the notice stamp are not
-   forwarded to PostHog Logs. Their D1 audit rows are unchanged. A product page view by a signed-in reader
+   forwarded to PostHog Logs. Their database audit rows are unchanged. A product page view by a signed-in reader
    still reaches PostHog, as browsing. `docs/ANALYTICS.md` §4 "My stack events and the page address" is the
    mechanism, and names the navigation sequences left open for a ruling.
 5. **Nothing public reads it.** The stack never reaches Algolia, the sitemap, an SSR render or a cached
@@ -583,8 +583,10 @@ self-reported and counts accounts, not firms.
   §8), explicitly, not only by cascade.
 - A deleted list stops counting from the next monthly snapshot. A snapshot holds no account id, so nothing
   in it needs deleting.
-- Deleted rows stay in D1 Time Travel for up to 30 days (`docs/DATABASE_SCHEMA.md` §15). The Privacy
-  Policy already states that window for backups.
+- Deleted rows stay in database backups for up to 30 days (`docs/DATABASE_SCHEMA.md` §15). The Privacy
+  Policy already states that window for backups. On D1 the backup is Time Travel. On PlanetScale the
+  point-in-time restore window is 2 days by default, and AECI-2649 deletes the retained D1 copy within
+  30 days of cutover (ADR 0065 §4.3) (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600).
 
 ### 11.2 An employer's notice (Q59)
 
@@ -606,15 +608,16 @@ complete: the lists, the totals they fed, caches and backups.
    as that account's deletes. Steps 3 and 4 arrive with epic C (AECI-2210). Until then no total exists.
 6. Reply to the employer that the lists are deleted and that backups age out within 30 days.
 
-A Time Travel restore inside those 30 days would bring deleted lists back. After any restore, re-run every
+A database restore inside those 30 days would bring deleted lists back. After any restore, re-run every
 whole-list, account and employer deletion recorded in `audit_log` after the restore point. Those rows carry
 the account id, which is all a replay needs. Single-item edits carry no product id (§4.3), so they are lost
 like any other write after the restore point. The restore also removes those audit rows, so the replay
 list is read before the restore (`--replay-since`). A replay writes `stack.restore_replayed` per account.
 An account erasure (`account.deleted`) replays through `ops:account-erase --reason restore-replay`, which
 runs the app's own erasure batch (AECI-2463).
-The step is `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions". The
-restore procedures in `docs/environments.md` and `docs/CICD_PLAN.md` §6.2 point at it.
+The step is `docs/runbooks/legal.md` "After a database restore: re-run recorded deletions". The
+restore procedures in `docs/environments.md`, `docs/CICD_PLAN.md` §6.2 and
+`docs/runbooks/postgres-restore-repoint.md` point at it.
 
 The operator steps are `docs/runbooks/legal.md` "Employer asks us to delete its staff's software
 lists".

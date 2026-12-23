@@ -40,8 +40,16 @@ cutover's row-count check is what catches that.
 
 ## What the freeze does not cover
 
-- **`apps/datatool` and `apps/agent`.** They are separate Workers that bind the same database
-  directly. The datatool can write production. Do not use either during the freeze.
+- **Ops scripts and CI jobs that connect directly.** On the Postgres flip branch, every script on
+  `apps/api/scripts/lib/pg-script.ts` and every workflow with an `AECI_PG_URL_*` secret connects
+  straight to the database, not through the Worker's client, so the freeze does not stop it. Do
+  not run `ops:*` or `db:*` scripts with `--apply`, `pg-migrate.ts`, or the `tier-copy` or
+  `reconcile-counts` workflows against a frozen tier, except as a cutover step names them.
+- **`apps/agent` and the retired `apps/datatool`.** On D1 both are separate Workers that bind the
+  same database directly, and the datatool can write production. The flip branch deletes
+  `apps/datatool` from the repo (AECI-2637), but the deployed `aeci-datatool` Worker keeps its D1
+  binding until it is deleted. The agent reads through its own read-only Hyperdrive config on the
+  flip branch. Do not use either during the freeze.
 - **The review app.** It keeps its own database and keeps working. Its promotes get 503 and
   must be pushed again after the freeze.
 - **Supabase Auth.** Sign-in itself still works. The first API call after it that writes, the

@@ -1,5 +1,9 @@
 # Legal runbooks
 
+> Draft for the Postgres flip (AECI-2594), pending the go ruling AECI-2600. Production runs on D1
+> until the cutover (`docs/runbooks/postgres-cutover.md`). The restore and replay steps below describe
+> the PlanetScale Postgres store. The deadlines do not change.
+
 Procedures for a legal event that carries its own deadline: a data breach, an accessibility barrier
 report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, an employer's request to delete its staff's software lists, a request for the ranking evidence. A database restore runs the replay of recorded deletions here too. The last five sections run our published legal versions: the
 change notice, the day-of notice when the first versions take effect, the acceptance screen, and the two digest checks on a version's effective date. No alert pages any of them. Alert runbooks are in
@@ -158,12 +162,12 @@ project's database" ([social sign-in](https://supabase.com/docs/guides/auth/soci
 asks each provider for `openid profile email` only, with no offline access (`signInWithProvider` in
 `apps/web/src/app/auth/auth.service.ts`), so no refresh token is issued. No code of ours reads or saves
 `provider_token`. A short-lived provider access token can sit in the user's own session cookie after
-sign-in. That is on their device, not in any store of ours. D1 holds only the sign-in email (the Terms
-acceptance record) and a display name the person confirms. No photo, provider id, locale or other claim
-is copied into D1. Microsoft and LinkedIn set up in AECI-2251 and AECI-2252 (`docs/environments.md`).
+sign-in. That is on their device, not in any store of ours. The app database holds only the sign-in
+email (the Terms acceptance record) and a display name the person confirms. No photo, provider id,
+locale or other claim is copied into it. Microsoft and LinkedIn set up in AECI-2251 and AECI-2252 (`docs/environments.md`).
 
 **Provider data on erasure (2026-12-03).** The name and photo a provider sent live on the `auth.users`
-row in the shared Supabase Auth project, not in D1. `DELETE /api/account` deletes that row through
+row in the shared Supabase Auth project, not in the app database. `DELETE /api/account` deletes that row through
 `deleteAuthUser` (`apps/api/src/lib/supabase-admin.ts`, called from `apps/api/src/routes/account.ts`),
 so a LinkedIn member's data is gone with the account. The deletion runs on production only
 (`erasesSharedAuthIdentity`: `ENV === 'production'`). Staging, demo and local dev share the one auth
@@ -282,7 +286,7 @@ The Terms promise four things here. We promptly notify the person who posted the
 
    | Material | Tool | Can it be put back? |
    |---|---|---|
-   | A published review | **Remove** on `/admin/reviews` (`docs/ADMIN_PANEL_SPEC.md` §5.21) | Not from the panel. Remove is final there. The row stays in D1 with status `removed`. |
+   | A published review | **Remove** on `/admin/reviews` (`docs/ADMIN_PANEL_SPEC.md` §5.21) | Not from the panel. Remove is final there. The row stays in the app database with status `removed`. |
    | A logo | **Remove on objection** in the logo editor (`listing-submissions.md` §6a) | Only by uploading it again. The action deletes the stored file, so save a copy to the hold folder first. |
    | One text value on a vendor-held record | The value hide (`catalog.md` "Hide a value") | Yes. Restoring the hide puts the value back. The daily `field_hide_decision_overdue` check warns after five business days, so expect it. |
    | Anything else | No tool. Tell Chris the same day. | |
@@ -333,21 +337,23 @@ Retain an attorney now. The attorney decides whether it is valid and whether to 
 A litigation hold overrides routine deletion. Destroying records after a subpoena arrives risks
 spoliation, a court sanction for destroying evidence. Do all of this before anything else ages out.
 
-**a. Export the reviewer's D1 records.** Find the reviewer's profile id from the review (`reviews.reviewer_id`).
-Then run each read against production, and move the output into the hold folder:
+**a. Export the reviewer's app database records.** Find the reviewer's profile id from the review
+(`reviews.reviewer_id`). Then run each read against production as the read-only role, and move the
+output into the hold folder. Each read writes one JSON array. Export
+`AECI_PG_URL_PRODUCTION_READONLY` in the shell first (`apps/api/scripts/lib/pg-script.ts`).
 
 ```bash
 cd /tmp
 export REVIEWER_ID=paste-the-profile-id-here
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM profiles WHERE id = '$REVIEWER_ID'" > profile.json
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM profile_details WHERE profile_id = '$REVIEWER_ID'" > profile_details.json
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM reviews WHERE reviewer_id = '$REVIEWER_ID'" > reviews.json
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM review_updates WHERE review_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID')" > review_updates.json
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM audit_log WHERE actor_id = '$REVIEWER_ID' OR entity_id = '$REVIEWER_ID' OR entity_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID') OR (action IN ('vendor_claim.granted', 'license.cancel_at_term_end_cleared') AND json_valid(metadata) AND json_extract(metadata, '$.seat_user_id') = '$REVIEWER_ID')" > audit_log.json
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM agreement_acceptances WHERE profile_id = '$REVIEWER_ID'" > agreement_acceptances.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT * FROM profiles WHERE id = '$REVIEWER_ID') t" > profile.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT * FROM profile_details WHERE profile_id = '$REVIEWER_ID') t" > profile_details.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT * FROM reviews WHERE reviewer_id = '$REVIEWER_ID') t" > reviews.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT * FROM review_updates WHERE review_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID')) t" > review_updates.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT * FROM audit_log WHERE actor_id = '$REVIEWER_ID' OR entity_id = '$REVIEWER_ID' OR entity_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID') OR (action IN ('vendor_claim.granted', 'license.cancel_at_term_end_cleared') AND metadata->>'seat_user_id' = '$REVIEWER_ID')) t" > audit_log.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT * FROM agreement_acceptances WHERE profile_id = '$REVIEWER_ID') t" > agreement_acceptances.json
 ```
 
-The email address is not in D1. It is in Supabase Auth. Read the account with the service-role key, as
+The email address is not in the app database. It is in Supabase Auth. Read the account with the service-role key, as
 in `docs/runbooks/alerts.md` "Erasure left an `auth.users` row behind":
 
 ```bash
@@ -453,7 +459,7 @@ production Cloudflare, Supabase, GitHub or PostHog access.
 > We have received [a demand letter / a subpoena / notice of a claim] about [subject]. Until you are
 > told in writing that this hold has ended:
 >
-> - Do not delete, overwrite or edit any record about [subject], wherever it is: D1, R2, Supabase,
+> - Do not delete, overwrite or edit any record about [subject], wherever it is: the app database, R2, Supabase,
 >   PostHog, GitHub, email, Linear, or your own files.
 > - Do not rotate or delete the `PAGE_VIEW_IP_HASH_SECRET` Worker secret on any environment.
 > - Do not run any ops script that deletes data without asking first.
@@ -535,7 +541,7 @@ records before they run, rather than stopping the job:
 
 **Records no job deletes.** The plan-change ranking snapshots under `evidence/` in each `UPLOADS`
 bucket are under a 4-year R2 bucket lock (ADR 0056). Nobody can delete or overwrite them, so the hold
-needs no step for them. Their ledger, `plan_change_snapshots` in D1, has no delete path either.
+needs no step for them. Their ledger, `plan_change_snapshots` in the app database, has no delete path either.
 The acceptance chain files under `evidence/acceptance-chain/` (ADR 0057) are under their own
 indefinite lock, and their ledger tables have no delete path. They hold fingerprints, not rows, so
 they prove an acceptance row was not edited but cannot restore it. Export the acceptance rows
@@ -643,9 +649,12 @@ exists yet. The recompute arrives with epic C, AECI-2210, and this section gains
 data is never cached (§4.5), so there is nothing to purge. An account created at the domain after
 the run is not covered. A new notice is a new run.
 
-## After a D1 Time Travel restore: re-run recorded deletions
+## After a database restore: re-run recorded deletions
 
-A Time Travel restore of the app database brings back every row deleted after the restore point.
+A point-in-time restore of the app database brings back every row deleted after the restore point.
+On PlanetScale the restore builds a new branch, and `docs/runbooks/postgres-restore-repoint.md` points
+Hyperdrive at it. Point-in-time recovery reaches back 2 days by default (ADR 0065 §4.2), not the 30
+days D1 Time Travel gave.
 That includes saved software lists their owners or an employer deleted. `docs/MY_STACK_SPEC.md`
 §11.2 says: "After any restore, re-run every whole-list, account and employer deletion recorded in
 `audit_log` after the restore point." Do this after every restore on any tier, as part of the
@@ -655,9 +664,10 @@ restore.
 you restore, not after.
 
 1. **Before the restore**, on the tier you will restore, take two lists. Set `SINCE` to the restore
-   point as an ISO 8601 time. A bookmark does not carry its time. Record the UTC time when you take a
-   bookmark, and take the bookmark for that time with `--timestamp`. Run both listings right before
-   the restore, so no later deletion is missed. The ids go to the files. The summary lines go to the
+   point as an ISO 8601 UTC time, the one `postgres-restore-repoint.md` step 1 picks. This is that
+   runbook's step 3. Run both listings right before the restore, so no later deletion is missed.
+   If the node is down, the listings cannot run: record on the incident issue that the replay is
+   owed, and use "If the restore already ran without step 1" below. The ids go to the files. The summary lines go to the
    terminal.
    Both listings connect as the read-only role, from `AECI_PG_URL_<TIER>_READONLY`. The replays in
    steps 3 and 4 connect as the app role, from `AECI_PG_URL_<TIER>_APP`.
@@ -678,7 +688,8 @@ pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env production -
 pnpm --silent --filter @aeci/api ops:account-erase -- --env production --allow-production --reason restore-replay --replay-since "$SINCE" > /tmp/account-replay-ids.txt
 ```
 
-2. **Restore**, as `docs/environments.md` "Recovering from a bad promote" says.
+2. **Restore**, as `docs/runbooks/postgres-restore-repoint.md` steps 4 to 12 say. Steps 3 and 4
+   below are its step 13. They run against the restored branch, after the repoint.
 3. **Dry run the list replay**, then apply it with `--confirm-count` set to the number of accounts the
    dry run listed. Each account gets a `stack.restore_replayed` audit row.
 
@@ -734,20 +745,21 @@ records made at the time (counsel Q23). What exists and where is `docs/SEARCH_RA
 Every time a plan starts or ends on a product, AECi records two ranking snapshots of it: one at the
 event and one 30 days later. Each holds the product's ranking inputs, the search record, and its
 position in `/products`, each taxonomy page it is on, and the home "most integrated" list. The
-snapshots are JSON objects in the production `UPLOADS` bucket, under a 4-year lock. The D1 table
-`plan_change_snapshots` is the index to them. ADR 0056.
+snapshots are JSON objects in the production `UPLOADS` bucket, under a 4-year lock. The app database
+table `plan_change_snapshots` is the index to them. ADR 0056.
 
 1. Open a Linear issue for the matter, as for every legal event above.
-2. Find the product id. Set `SLUG` in your shell to the product's slug from its URL, then run:
+2. Find the product id. Export `AECI_PG_URL_PRODUCTION_READONLY` in the shell. Set `SLUG` to the
+   product's slug from its URL, then run:
 
 ```
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT id, name FROM products WHERE slug = '$SLUG'"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT id, name FROM products WHERE slug = '$SLUG'"
 ```
 
 3. Set `PRODUCT_ID` to that id. List its snapshots by date. Narrow `event_at` to the dates asked about.
 
 ```
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT event_at, kind, phase, cause, r2_key, written_at FROM plan_change_snapshots WHERE product_id = '$PRODUCT_ID' ORDER BY event_at, phase"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT event_at, kind, phase, cause, r2_key, written_at FROM plan_change_snapshots WHERE product_id = '$PRODUCT_ID' ORDER BY event_at, phase"
 ```
 
 4. A retracted product has no `products` row. Its snapshots are still in the ledger. Take its id from
@@ -762,10 +774,11 @@ cd /tmp && npx wrangler r2 object get "aeci-uploads-production/$KEY" --remote --
    the ranking inputs. `plan_now` says whether a plan was live when it was taken. Compare the
    `event` snapshot with the `followup` one 30 days later. `commit_sha` names the ranking code
    that was running. That code and its tests are in git at that commit.
-   Positions are computed from live D1 at `taken_at`, not from cached pages or Algolia search.
-   Algolia uses whole-second timestamps and different tie breakers, and the index can lag D1.
-   `algolia_record` is what the sync would write, not a read of the stored index record. Do not
-   present the saved D1 rank as a search position (`SEARCH_RANKING.md` §7a).
+   Positions are computed from the live app database at `taken_at`, not from cached pages or
+   Algolia search. Snapshots taken before the cutover read D1. Algolia uses whole-second timestamps
+   and different tie breakers, and the index can lag the database. `algolia_record` is what the
+   sync would write, not a read of the stored index record. Do not present the saved database rank
+   as a search position (`SEARCH_RANKING.md` §7a).
 7. A row with `r2_key` NULL was not written yet, or is failing. See `alerts.md`
    "Plan-change snapshot sweep". Say so in the reply rather than leave the date out.
 8. Move the files out of `/tmp` into the hold folder.
@@ -806,9 +819,9 @@ pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production --allow-
 | `CHAIN STALE` | Every link holds, but the newest file is more than 50 hours old. The export stopped, or the newest files were deleted | Check `job_runs` and `alerts.md` "Acceptance chain export". If the export ran, treat it as `CHAIN BROKEN` |
 | `TIMESTAMP MISSING` | DigiCert was unreachable that night, or its reply failed the Worker's signature check and was not stored. Each run retries up to 7 outstanding earlier files, newest first, with no age cutoff | Check `alerts.md` "Acceptance chain export" if it persists |
 | `TIMESTAMP INVALID` | `openssl ts -verify` failed. Usually DigiCert rotated its intermediate | See the header of `apps/api/scripts/certs/digicert-tsa-chain.pem` |
-| `CHANGED` | The D1 row differs from its last fingerprint | Find its audit row. A write after the last export with an audit row is legitimate and shows in tomorrow's file. One with no audit row is an edit outside the app |
+| `CHANGED` | The database row differs from its last fingerprint | Find its audit row. A write after the last export with an audit row is legitimate and shows in tomorrow's file. One with no audit row is an edit outside the app |
 | `UNEXPORTED` (fail) | A row older than the last export is missing from the chain | Treat it as `CHANGED` |
-| `ABSENT` | A row in the chain is missing from D1 | Restore it from D1 Time Travel if within 30 days, and tell Chris |
+| `ABSENT` | A row in the chain is missing from the database | Tell Chris. If the deletion is less than 2 days old, the row can come back from a point-in-time restore to a new branch (`postgres-restore-repoint.md` steps 1 and 5) without repointing: read the row there and re-insert it |
 | `TOMBSTONE WITHOUT PRUNE AUDIT` | A row was deleted with no prune audit row naming it | Treat it as `ABSENT` |
 
 4. To give the evidence for one acceptance, set `ID` to the acceptance id. Find the files that
@@ -816,7 +829,7 @@ pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production --allow-
    holds its current fingerprint.
 
 ```
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT seq, fingerprint, deleted FROM acceptance_chain_rows WHERE row_id = '$ID'"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT seq, fingerprint, deleted FROM acceptance_chain_rows WHERE row_id = '$ID'"
 ```
 
 5. Set `SEQ` to the six-digit seq, for example `000042`. Download that file and its timestamp token
@@ -845,7 +858,7 @@ openssl ts -verify -digest "$SHA" -in "/tmp/$SEQ.tsr" -CAfile apps/api/scripts/c
 
 7. The row's fingerprint is `sha256(canonicalJson(...))` over the columns in `COLUMN_MANIFEST`
    (`apps/api/src/lib/acceptance-chain.ts`). That code at the commit that wrote the file says
-   exactly how to recompute it from the D1 row.
+   exactly how to recompute it from the database row.
 8. Move the files out of `/tmp` into the hold folder.
 
 ## A legal change notice did not go out
@@ -874,7 +887,7 @@ the queue line says the notice did not finish, or when a company says it never g
 | Not reached: "The email service refused one or more of its addresses." | Resend answered non-2xx after every retry. The address line shows them under "Addresses failing" | Check Resend status and the sending domain, then send again |
 | Not reached: "Email sending is not set up on this tier." | No `RESEND_API_KEY` or `EMAIL_FROM` on the tier | Set them, deploy, send again |
 | Not reached: "The site address is not set, so the link could not be built." | `PUBLIC_SITE_URL` is unset | Set the var, deploy, send again |
-| Not reached: "A database or service read failed." | A D1 or R2 read threw on every attempt | Check D1 and R2 health, then send again |
+| Not reached: "A database or service read failed." | A database or R2 read threw on every attempt | Check `/api/health` and R2, then send again |
 | Not reached: "No seat or billing email to send to." | The company has no unbanned seat (Vendor Terms) or owner seat (Managed plan) with an address, and no billing email | Ask the company for a billing email, or add a seat, then send again |
 | Not reached: "Still waiting when the version took effect, so it was not sent." | The message was still queued at the effective moment. The card also says the notice was not completed | A legal question for Chris: that company had no notice from us. Re-send is refused once the version is in effect. For a Listing Accuracy Policy or Review Guidelines version (AECI-1969) the company stays on its earlier policy version, and its admin Billing tab says so |
 
@@ -894,10 +907,11 @@ finish before 12:00 UTC of the effective day. After the moment a queued notice i
 and the re-send is refused. For a policy, a company whose notice was not delivered in time stays on
 the version it accepted.
 
-**What went to one address.** Hash the address and read the ledger:
+**What went to one address.** Hash the address and read the ledger as the read-only role, with
+`AECI_PG_URL_PRODUCTION_READONLY` exported:
 
 ```bash
-pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT created_at, outcome, dedupe_key FROM notification_sends WHERE notification_id = 'legal-terms-change' AND recipient_hash = 'HASH' ORDER BY created_at DESC LIMIT 20"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT created_at, outcome, dedupe_key FROM notification_sends WHERE notification_id = 'legal-terms-change' AND recipient_hash = 'HASH' ORDER BY created_at DESC LIMIT 20"
 ```
 
 ## The first effective date: launch-day order (AECI-2479)
@@ -978,6 +992,10 @@ Demo and production are never printed while the December 15 text is on `main`. A
 
 ### The rehearsal on staging (AECI-2480)
 
+History. This rehearsal ran on D1 in December 2026. Its Time Travel and `wrangler d1` steps are
+kept as the record, not as steps to run again. A database restore on Postgres follows
+`postgres-restore-repoint.md` and "After a database restore: re-run recorded deletions".
+
 The release first merges with the rehearsal date, December 15, 2026. Staging deploys it. Nobody presses the demo or production promote.
 
 Staging's rehearsal rows are cleared with a D1 Time Travel restore, not a delete script. Time Travel is always on for `aeci-app-staging`, which runs on D1's production backend, and restores to any minute in the last 30 days (Cloudflare docs, "Time Travel and backups"). Run these from the repo root, in this order.
@@ -1016,7 +1034,7 @@ pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/lega
 pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/review-guidelines/v1.2.pdf --remote
 ```
 
-8. **List the deletions to replay, then restore.** A restore brings back rows deleted after the bookmark. So first list them, as "After a D1 Time Travel restore: re-run recorded deletions" step 1 below says, with the time from step 3 as `SINCE`:
+8. **List the deletions to replay, then restore.** A restore brings back rows deleted after the bookmark. So first list them, as "After a database restore: re-run recorded deletions" step 1 below says, with the time from step 3 as `SINCE`:
 
 ```bash
 pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env staging --replay-since "$(cat /tmp/aeci-rehearsal-time.txt)" > /tmp/stack-replay-ids.txt
@@ -1040,7 +1058,7 @@ If it lists any, apply them the way the staging deploy does. Run this from `apps
 bash ../scripts/d1-apply-migrations.sh aeci-app-staging staging
 ```
 
-10. **Finish the replay** once no migration is pending ("After a D1 Time Travel restore: re-run recorded deletions" step 3, with `--env staging`).
+10. **Finish the replay** once no migration is pending ("After a database restore: re-run recorded deletions" step 3, with `--env staging`).
 
 11. **Check staging is clean.** `/admin/legal` on staging shows six upcoming versions, none published, each dated December 16, 2026.
 12. **Print the staging PDFs again,** now dated December 16, one at a time as in step 1. Check one says "effective December 16, 2026":
@@ -1110,21 +1128,22 @@ job then stamps `legal_versions.first_effective_notice_enqueued_at` on each row 
 a `legal_version.first_effective_notice_enqueued` audit row, so a second run sends nothing.
 
 **Check the run.** `/admin/system` shows the `legal-first-effective-notice` row. Its `detail` lists
-each moment with its documents, the accounts queued and the rows stamped:
+each moment with its documents, the accounts queued and the rows stamped. These reads connect as
+the read-only role, with `AECI_PG_URL_PRODUCTION_READONLY` exported:
 
 ```bash
-pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT started_at, finished_at, outcome, detail FROM job_runs WHERE job = 'legal-first-effective-notice' ORDER BY id DESC LIMIT 3"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT started_at, finished_at, outcome, detail FROM job_runs WHERE job = 'legal-first-effective-notice' ORDER BY id DESC LIMIT 3"
 ```
 
 ```bash
-pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT document, version, effective_at, first_effective_notice_enqueued_at FROM legal_versions ORDER BY effective_at"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT document, version, effective_at, first_effective_notice_enqueued_at FROM legal_versions ORDER BY effective_at"
 ```
 
 **Check the sends.** Each account's send is keyed `legal-first-effective:{YYYY-MM-DD}:{profileId}`.
 Count them by outcome an hour after the run:
 
 ```bash
-pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT outcome, count(*) AS n FROM notification_sends WHERE notification_id = 'legal-first-effective' GROUP BY outcome"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT outcome, count(*) AS n FROM notification_sends WHERE notification_id = 'legal-first-effective' GROUP BY outcome"
 ```
 
 | You see | Meaning | Do |

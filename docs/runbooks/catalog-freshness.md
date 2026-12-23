@@ -53,12 +53,13 @@ it at the end. Close it when every row is resolved or carried forward.
 
 ## 2. Pull lane A for this month
 
-Run this from the repo root. It reads production D1 and writes nothing. The bucket comes from the
-month, so January, May and September check the same quarter of the catalog. A product's bucket is
-the last hex digit of its id, so it never moves.
+Run this from the repo root, with `AECI_PG_URL_PRODUCTION_READONLY` exported. It reads the production
+database as the `readonly` role and writes nothing. The bucket comes from the month, so January, May
+and September check the same quarter of the catalog. A product's bucket is the last hex digit of its
+id, so it never moves.
 
 ```bash
-cd apps/api && pnpm exec wrangler d1 execute aeci-app-production --env production --remote --json --command "SELECT p.slug, p.name, p.website, v.slug AS vendor_slug, v.company_name, v.website AS vendor_website, v.company_size, v.founded_year, p.integration_count, p.review_count, p.promoted_at FROM products p JOIN product_vendors pv ON pv.product_id = p.id AND pv.is_primary = 1 JOIN vendors v ON v.id = pv.vendor_id WHERE p.hidden_at IS NULL AND v.hidden_at IS NULL AND (v.owned_at IS NULL OR v.claim_ended_at IS NOT NULL) AND COALESCE(v.public_private, '') <> 'public' AND COALESCE(v.ownership_type, '') NOT IN ('public', 'subsidiary') AND COALESCE(v.company_size, '') NOT IN ('201-1000', '1001+') AND (instr('0123456789abcdef', lower(substr(p.id, -1))) - 1) % 4 = (CAST(strftime('%m', 'now') AS INTEGER) - 1) % 4 ORDER BY v.slug, p.slug" > /tmp/aeci-freshness-lane-a.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t ORDER BY t.vendor_slug, t.slug), '[]') FROM (SELECT p.slug, p.name, p.website, v.slug AS vendor_slug, v.company_name, v.website AS vendor_website, v.company_size, v.founded_year, p.integration_count, p.review_count, p.promoted_at FROM products p JOIN product_vendors pv ON pv.product_id = p.id AND pv.is_primary = true JOIN vendors v ON v.id = pv.vendor_id WHERE p.hidden_at IS NULL AND v.hidden_at IS NULL AND (v.owned_at IS NULL OR v.claim_ended_at IS NOT NULL) AND COALESCE(v.public_private, '') <> 'public' AND COALESCE(v.ownership_type, '') NOT IN ('public', 'subsidiary') AND COALESCE(v.company_size, '') NOT IN ('201-1000', '1001+') AND (strpos('0123456789abcdef', lower(right(p.id, 1))) - 1) % 4 = (extract(month FROM now() AT TIME ZONE 'UTC')::int - 1) % 4) t" > /tmp/aeci-freshness-lane-a.json
 ```
 
 Save the output under `.context/` in the workspace if you want it beside the session. It holds no
@@ -67,8 +68,10 @@ personal data, but do not commit it.
 ## 3. Pull lane B
 
 ```bash
-cd apps/api && pnpm exec wrangler d1 execute aeci-app-production --env production --remote --json --command "SELECT v.slug AS vendor_slug, v.company_name, v.website AS vendor_website, count(*) AS live_products, group_concat(p.name, '; ') AS products FROM products p JOIN product_vendors pv ON pv.product_id = p.id AND pv.is_primary = 1 JOIN vendors v ON v.id = pv.vendor_id WHERE p.hidden_at IS NULL AND v.hidden_at IS NULL AND (v.owned_at IS NULL OR v.claim_ended_at IS NOT NULL) AND (v.public_private = 'public' OR v.ownership_type IN ('public', 'subsidiary') OR v.company_size IN ('201-1000', '1001+')) GROUP BY v.id ORDER BY v.slug" > /tmp/aeci-freshness-lane-b.json
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -At -c "SELECT coalesce(json_agg(t ORDER BY t.vendor_slug), '[]') FROM (SELECT v.slug AS vendor_slug, v.company_name, v.website AS vendor_website, count(*) AS live_products, string_agg(p.name, '; ') AS products FROM products p JOIN product_vendors pv ON pv.product_id = p.id AND pv.is_primary = true JOIN vendors v ON v.id = pv.vendor_id WHERE p.hidden_at IS NULL AND v.hidden_at IS NULL AND (v.owned_at IS NULL OR v.claim_ended_at IS NOT NULL) AND (v.public_private = 'public' OR v.ownership_type IN ('public', 'subsidiary') OR v.company_size IN ('201-1000', '1001+')) GROUP BY v.id) t" > /tmp/aeci-freshness-lane-b.json
 ```
+
+On D1 the two files were `wrangler d1 --json` envelopes. They are now plain JSON arrays of rows.
 
 ## 4. Check each row
 

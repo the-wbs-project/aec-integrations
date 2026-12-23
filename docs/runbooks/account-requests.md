@@ -152,11 +152,12 @@ operator deletes the person in PostHog by hand. Step C below is how.
   signup, a feedback sender, a claimant or a listing requester. Use the address they wrote from,
   checked as in step 2 above.
 
-The query reads production and changes nothing. Its output holds addresses and account ids, so do not
+The query reads production as the `readonly` role and changes nothing. Export
+`AECI_PG_URL_PRODUCTION_READONLY` first. Its output holds addresses and account ids, so do not
 paste it into Linear or a ticket.
 
 ```bash
-cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT a.entity_id, a.created_at, t.email FROM audit_log a LEFT JOIN terms_acceptances t ON t.profile_id = a.entity_id WHERE a.action = 'account.deleted' AND a.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-8 days')"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT a.entity_id, a.created_at, t.email FROM audit_log a LEFT JOIN terms_acceptances t ON t.profile_id = a.entity_id WHERE a.action = 'account.deleted' AND a.created_at >= to_char((now() AT TIME ZONE 'UTC') - interval '8 days', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
 ```
 
 **Step A: Linear.** Only the claim form and the correction form create a Linear issue

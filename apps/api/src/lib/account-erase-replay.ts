@@ -1,7 +1,7 @@
 /**
  * The pure half of `scripts/account-erase.ts` (AECI-2463): re-run the account erasures
  * recorded after a database restore point. Runbook: `docs/runbooks/legal.md`
- * "After a D1 Time Travel restore: re-run recorded deletions".
+ * "After a database restore: re-run recorded deletions".
  *
  * A restore brings back every row an erasure removed after the restore point, and the
  * `account.deleted` audit rows that record those erasures. The Privacy Policy promises the

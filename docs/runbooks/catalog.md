@@ -18,7 +18,7 @@ monitors and it is not in `observability/posthog/alerts.json`, so the cutover ch
 in the `PROMOTE_WORKFLOW` Cloudflare Workflow, one instance per promote, whose **instance id is
 the review-app-supplied `promote_job_id`**. A failure never surfaces as an HTTP status to the
 caller — it lands as `{ status: 'errored', error: { code } }` on `GET /api/promote/jobs/:id` and
-as the log above. An `errored` job **wrote nothing**: the ingest is one atomic `db.batch`, so
+as the log above. An `errored` job **wrote nothing**: the ingest is one atomic `runBatch` transaction, so
 there is no partial state to clean up.
 
 **First checks**
@@ -36,11 +36,11 @@ there is no partial state to clean up.
      settle it.
    - `VALIDATION_FAILED` — a product name that can't be turned into a slug (reserved or empty
      after normalization). Needs the name fixed in the review app.
-   - `INTERNAL_ERROR` — a real fault. Read the log's `reason` (D1 errors put the detail in the
+   - `INTERNAL_ERROR` — a real fault. Read the log's `reason` (database errors put the SQLSTATE and detail in the
      `cause` chain) and the step history.
 4. **Stuck rather than failed?** A job sitting in `running` far longer than
    `aeci.api.promote.job.duration_ms`'s normal range is usually a slow plan phase on a
-   heavily-integrated product (many sequential D1 reads) — not a hang. The commit step has a
+   heavily-integrated product (many sequential database reads) — not a hang. The commit step has a
    10-minute timeout, after which the instance errors. A job stuck in `queued` means the
    account is at its concurrent-instance ceiling, which our volume will not reach.
 5. **Was it even started?** A poll returning `404` means AECi has no record of the id: either
@@ -54,7 +54,7 @@ there is no partial state to clean up.
   job wrote nothing, this is safe and is the expected remedy for every code above.
   **One exception (AECI-571):** an `errored` job whose reason reads *"has already committed, but
   its stored result is unreadable"* **did** write. Its rows are live. Do **not** re-push — recover
-  the ID map from the KV mirror (`promote:result:{jobId}`) or straight from D1
+  the ID map from the KV mirror (`promote:result:{jobId}`) or straight from the database
   (`SELECT result FROM promote_jobs WHERE job_id = '…'`) and hand it to the write-back. This is
   the only `errored` promote that ever committed, and it means the ledger row itself is corrupt;
   escalate it.
@@ -71,15 +71,15 @@ there is no partial state to clean up.
   permanently consumed for its retention window — the review app must use a new one.
 
 **Escalation:** repeated `INTERNAL_ERROR`s across different products point at the ingest itself
-(`apps/api/src/routes/promote.ts`) or at D1 — capture the job id, the `reason`, and the step
+(`apps/api/src/routes/promote.ts`) or at the database — capture the job id, the `reason`, and the step
 history. Repeated `SLUG_CONFLICT`s with no concurrency suggest a slug-generation regression, not
 a race.
 
 **Duplicate safety (AECI-571).** Workflows guarantee a step runs *at least* once, so an engine
-crash between the `db.batch` committing and the step result being persisted replays the commit.
+crash between the `runBatch` transaction committing and the step result being persisted replays the commit.
 That used to be able to duplicate a **created** row; it can't any more. The ingest writes a
-`promote_jobs` row keyed by the job id as the first statement of the promote's own batch, so a
-replayed batch trips the primary key, D1 rolls the whole batch back, and the recorded ID map is
+`promote_jobs` row keyed by the job id as the first statement of the promote's own transaction, so a
+replayed transaction trips the primary key, Postgres rolls the whole transaction back, and the recorded ID map is
 returned instead — same ids, same slug.
 
 - `sum:aeci.api.promote.replay` is non-zero **exactly when the window fired and was absorbed**.
@@ -161,7 +161,7 @@ shape, which is the AECI-888 signature.
 
 > **`evidencedPairSourceGone` has a repair tool since 2026-09-14 (AECI-916), and which route
 > you take is a question about the UPSTREAM record. Do not hand-DELETE either way.** The
-> datatool prune cannot touch `connector_evidenced_pairs`. `ops:retract-product` deletes (and
+> integration prune (`ops:prune-integrations`, which replaced the datatool prune) cannot touch `connector_evidenced_pairs`. `ops:retract-product` deletes (and
 > tombstones) them only as a side effect of retracting an endpoint or connector product, and
 > only under `--delete-evidenced-pairs`, which `--force` does not imply (AECI-687, AECI-904), and never for a vendor-held pair, flag or not (AECI-1088), except the pairs a connector's own vendor holds under `--withdraw-connector` (AECI-2047, "Withdrawing a connector" below). The plan re-checks that at write time and aborts before any write if a pair was claimed after the dry run. The CLI then says a vendor-held row entered scope and nothing was written, and exits `1`. It does not mean a credentials problem. So it is not a tool for one stranded pair. The retraction consumer is,
 > and it takes two cohorts:
@@ -217,7 +217,7 @@ shape, which is the AECI-888 signature.
      plausible cause was visible in the row's own data and was deliberately **not** asserted,
      because consistency is not causation.
 3. **`productRejectedUpstream` is not automatically a delete.** A rejected upstream record
-   means the curator ruled against the product *after* it was promoted, so the D1 row is
+   means the curator ruled against the product *after* it was promoted, so the app-database row is
    almost certainly residue — but read the ruling, because rejection and retraction are
    recorded differently and only `find_product` with `include_rejected` can see the record
    at all.
@@ -235,7 +235,7 @@ The audit itself has no `--apply` and never writes. Each bucket's repair:
 | Bucket | Repair |
 |---|---|
 | `integrationSourceGone` | Find the ruling first (First checks 2). **Adopt** if the edge is real: recreate the upstream record carrying the existing uuid, then re-promote. The push goes out with that `supabaseId`, so it must come back `updated`, not `created`. **Delete** if it is residue or a retraction: `pnpm --filter @aeci/api ops:prune-integrations` (`apps/api/scripts/README.md`) |
-| `evidencedPairSourceGone` | The retraction consumer, route A or B above. Never the datatool prune, which cannot touch `connector_evidenced_pairs` |
+| `evidencedPairSourceGone` | The retraction consumer, route A or B above. Never the integration prune (`ops:prune-integrations`), which cannot touch `connector_evidenced_pairs` |
 | `integrationEndpointStranded` | Nothing of its own. Repair the stranded endpoint, connector or builder row, and the edge falls out with it |
 | `productDeletedUpstream` | Adopt as for an edge (recreate the upstream record with the existing uuid, re-promote, expect `updated`), or retract with `ops:retract-product` ("Retracting a product or vendor by hand" below) |
 | `productRejectedUpstream` | Read the ruling (First checks 3). Usually `ops:retract-product` |
@@ -266,7 +266,7 @@ only. Its bucket names are the old five, and its script was deleted on 2026-09-0
 **Root cause, and why this job exists:** promote can create and update but **never retracts**
 (`docs/REVIEW_APP_PROMOTE_API.md` §5.1) — it deletes only rows a payload names by id, never rows
 a payload merely omits. A curator deleting an upstream record therefore always
-strands the D1 row, and destroys the only pointer that could have found it. Nothing in the promote
+strands the app-database row, and destroys the only pointer that could have found it. Nothing in the promote
 path can guard that, so this scheduled audit is the backstop. The other half shipped in
 **AECI-882** — the review app's `list_retractions` feed, which says *why* a record went away — and
 it runs as this job's seventh bucket rather than as a separate job. A feed only journals forward,
@@ -309,7 +309,7 @@ it. You are executing a decision, not making one.
 **Triage:**
 
 1. Read the entry's `reason` in the audit output. If it does not justify a delete, stop and raise
-   it — a retraction with an unconvincing reason is an upstream problem, not a D1 one.
+   it — a retraction with an unconvincing reason is an upstream problem, not an app-database one.
 1a. Check the entry's `entity`. The consumer handles **`integration` only** and parks everything
    else, so a `product` entry will never clear through it — that one goes through
    `pnpm --filter @aeci/api ops:retract-product`, and its journal entry stays pending (and the
@@ -372,7 +372,7 @@ it. You are executing a decision, not making one.
     once: "when AECI-891 ships" would have held those two forever, because that issue delivers the
     claim *anchor* while the reach-tier *render* is AECI-716 and is still unbuilt. The condition
     that worked named two checkable facts — AECI-891 live in production, and the re-anchored claims
-    counted in production D1. `REVIEW_APP_PROMOTE_API.md` §5.1.
+    counted in the production database. `REVIEW_APP_PROMOTE_API.md` §5.1.
 - **A parked entry is not a consumer job.** Anything whose `entity` is not `integration` is
   reported and then left alone — never deleted, never confirmed. That is deliberate: a `product`
   entry resolves against neither delivered-tier table, so to the consumer it is indistinguishable
@@ -400,7 +400,7 @@ nowhere to point.
 
 **Retracting a PRODUCT is the other case, and it 404s unless you seed a mapping.** Every
 pair URL under a deleted product 404s — the pair read checks that both slugs resolve to
-rows before it uses any other result (its one `db.batch` runs every statement, AECI-1506). If the product was merged into another (rather than simply removed), add
+rows before it uses any other result (its one `runBatch` transaction runs every statement, AECI-1506). If the product was merged into another (rather than simply removed), add
 its `slug_redirects` row and every `/products/{retired}/integrations/*` URL 301s onto the
 survivor's pair page instead (AECI-991, `STAGE_1_5_SPEC.md` §7.2b). The row can be seeded
 before or after the retraction: a live product row always beats a mapping, so an early
@@ -584,11 +584,11 @@ after a claim approval, or when `aeci.ownership_sync.delivery` shows anything bu
 `delivered` and `stale` (AECI-1418, `REVIEW_APP_PROMOTE_API.md` §4d).
 
 **Read the ledger first.** Every delivery attempt is one `ownership_sync_deliveries` row
-(`DATABASE_SCHEMA.md` §9.14). The `--filter` runs it in `apps/api`, so `--env production`
-resolves the binding from `wrangler.jsonc`. Put the vendor's id in place of `VENDOR_UUID`.
+(`DATABASE_SCHEMA.md` §9.14). Read it as the production `readonly` role, with
+`AECI_PG_URL_PRODUCTION_READONLY` exported. Put the vendor's id in place of `VENDOR_UUID`.
 
 ```bash
-pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT created_at, reason, attempt, outcome, http_status, error FROM ownership_sync_deliveries WHERE vendor_id = 'VENDOR_UUID' ORDER BY created_at DESC LIMIT 10"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT created_at, reason, attempt, outcome, http_status, error FROM ownership_sync_deliveries WHERE vendor_id = 'VENDOR_UUID' ORDER BY created_at DESC LIMIT 10"
 ```
 
 | Latest outcome | Meaning | Do |
@@ -598,7 +598,7 @@ pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env produ
 | `permanent` with `404` | The review app has never stored this vendor id. The daily `ownership_sync_unknown_vendor` data-quality check (`warn`) lists it too | Expected for a vendor the review app never promoted. Otherwise check the id mapping in the review app, then re-send |
 | `exhausted` | Six attempts over about 15 minutes all failed with a retryable status | Check the review app is up, then re-send |
 | no row at all | The message was never enqueued (`aeci.ownership_sync.enqueue{outcome:failed}` or `unbound`) | Re-send |
-| no row, with `aeci.ownership_sync.delivery{outcome:read_failed}` | The record could not be built. Either D1 failed, or under v2 (`REVIEW_APP_MIRROR_SCHEMA` = `"2"`) a stored value fails its v2 content schema. The warn, or the error on the last attempt, carries the Zod issue and its field path | Fix the stored value in the live app, then re-send |
+| no row, with `aeci.ownership_sync.delivery{outcome:read_failed}` | The record could not be built. Either the database read failed, or under v2 (`REVIEW_APP_MIRROR_SCHEMA` = `"2"`) a stored value fails its v2 content schema. The warn, or the error on the last attempt, carries the Zod issue and its field path | Fix the stored value in the live app, then re-send |
 
 **Re-send one vendor.** The record is the whole current state, so a re-send is always safe.
 Read the queue id, dry-run, then apply with that id in place of `QUEUE_ID`. Production needs Chris's go-ahead.
@@ -611,8 +611,9 @@ pnpm --filter @aeci/api ops:backfill-ownership-sync -- --env production --vendor
 
 **The first backfill (ruling Q7).** The same script without `--vendor` sends one message per
 vendor with `owned_at` set. Run it once per tier after that tier's receiver is live. The
-dry run prints the vendors. The script writes nothing to D1. It needs
-`CLOUDFLARE_API_TOKEN` with Queues Edit and D1 Read, and `CLOUDFLARE_ACCOUNT_ID`.
+dry run prints the vendors. The script writes nothing to the database. Its read needs
+`AECI_PG_URL_<TIER>_READONLY`. `--apply` also needs `CLOUDFLARE_API_TOKEN` with Queues Edit,
+and `CLOUDFLARE_ACCOUNT_ID`.
 `--local --apply` is refused: the local queue lives inside `wrangler dev`, so approve a claim
 locally instead.
 
@@ -887,7 +888,7 @@ Not an alert. Run this once per environment after a deploy that adds a field to 
 In run order, per environment (staging, then demo, then production):
 
 1. **Check the deploy.** The environment's settings apply step must have run (`SEARCH_RANKING.md` §1.1). Without it the facet returns no counts. In GitHub Actions, open the latest run for the environment: `deploy.yml` "Deploy staging", `promote-to-demo.yml` or `promote-to-prod.yml`. The step "Update Algolia … index settings" must be green, on a commit that carries the field.
-2. **Pick the path.** The cheapest is the watermark reset for `products` (`SEARCH_RANKING.md` §1.2). It schedules a full products sweep at the next 08:00 UTC run and never empties the index. The datatool full reindex is faster but clears the index, so search returns nothing while it runs. Use it only off-peak.
+2. **Pick the path.** The cheapest is the watermark reset for `products` (`SEARCH_RANKING.md` §1.2). It schedules a full products sweep at the next 08:00 UTC run and never empties the index. The full reindex (`ops:algolia-full-reindex`) is faster but clears the index, so search returns nothing while it runs. Use it only off-peak.
 3. **Reset the `products` watermark.** Run the dry run first, then add `--apply`. Production needs `--allow-production` on both runs. Swap `--env` for each tier. It reads `AECI_PG_URL_<TIER>_APP`.
 
    ```bash

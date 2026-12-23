@@ -2,6 +2,10 @@
 
 **Version:** 1.0 · **Date:** 2026-07-11 · **Owner:** Chris · **Issue:** AECI-326
 
+> Draft note for the Postgres flip (AECI-2594), pending the go ruling AECI-2600. The live read paths
+> below name the app database, which is Postgres on PlanetScale after the cutover
+> (`docs/runbooks/postgres-cutover.md`). Dated addenda that say "D1" are history.
+
 The pre-marketing measurement baseline: what is instrumented, the starting numbers, and how to
 read them each week. Companion to [`OBSERVABILITY.md`](./OBSERVABILITY.md) (the instrumentation
 *catalog*) — this doc is the point-in-time *record*. The point is to confirm we can measure what
@@ -13,10 +17,10 @@ marketing produces **before** we produce it.
 |---|---|---|---|
 | **Pageviews** (client) | PostHog `capture_pageview: 'history_change'` (`apps/web/src/app/analytics/`) | Built; **live once `POSTHOG_KEY` is set** | Auto-captures initial load + SPA navigations, consent-gated. |
 | **Mailing-list signup** (client) | PostHog `mailing_list_signup` event, fired on a genuine new subscribe (AECI-326) from the shared band (the directory/detail mounts, AECI-327) and the `/updates` page (AECI-536) | Built; live once `POSTHOG_KEY` is set | Consent-gated → *consented funnel only*. `source`: `mailing_list_band` / `updates_page`; `home_closing_cta` is retained but no longer emitted by the home (AECI-1564). Since AECI-1063 (2026-10-29) the event carries `found_via` (the channel enum only). See [`ANALYTICS.md`](./ANALYTICS.md) §11b. |
-| **Mailing-list signup** (server, authoritative) | `mailing_list` D1 table via `POST /api/subscribe`; mirrored to the metrics plane as `aeci.email.send{template:landing-signup}` on each new insert (PostHog beside Datadog through the AECI-639 dual-run) | **Live** (consent-independent) | The true signup count. **Readable since AECI-586** at `/admin/audience` (`GET /api/admin/audience`), which also carries growth, exact churn, and a **consent-independent** UTM + geography breakdown. Read PostHog for the on-site funnel (*which band* converted); read the panel for the number, the trend, and *where they came from*. Since AECI-1063 (2026-10-29) the row carries `found_via`. See [`ANALYTICS.md`](./ANALYTICS.md) §11b. |
-| **Product feedback** (server) | `feedback` D1 table via `POST /api/feedback` | **Live** (consent-independent) | **Readable since AECI-586** at `/admin/audience` → Feedback inbox (`GET /api/admin/feedback`). Before that the operator email fired from the handler was the only record — the table was genuinely write-only, so a filtered alert was a lost submission. Since AECI-1063 (2026-10-29) the row carries `found_via`. See [`ANALYTICS.md`](./ANALYTICS.md) §11b. |
+| **Mailing-list signup** (server, authoritative) | `mailing_list` table in the app database via `POST /api/subscribe`; mirrored to the metrics plane as `aeci.email.send{template:landing-signup}` on each new insert (PostHog beside Datadog through the AECI-639 dual-run) | **Live** (consent-independent) | The true signup count. **Readable since AECI-586** at `/admin/audience` (`GET /api/admin/audience`), which also carries growth, exact churn, and a **consent-independent** UTM + geography breakdown. Read PostHog for the on-site funnel (*which band* converted); read the panel for the number, the trend, and *where they came from*. Since AECI-1063 (2026-10-29) the row carries `found_via`. See [`ANALYTICS.md`](./ANALYTICS.md) §11b. |
+| **Product feedback** (server) | `feedback` table in the app database via `POST /api/feedback` | **Live** (consent-independent) | **Readable since AECI-586** at `/admin/audience` → Feedback inbox (`GET /api/admin/feedback`). Before that the operator email fired from the handler was the only record — the table was genuinely write-only, so a filtered alert was a lost submission. Since AECI-1063 (2026-10-29) the row carries `found_via`. See [`ANALYTICS.md`](./ANALYTICS.md) §11b. |
 | **Core Web Vitals** (field) | Datadog RUM `@datadog/browser-rum` (`apps/web/src/app/datadog.provider.ts`) | Built; **live once `DD_APPLICATION_ID` + `DD_CLIENT_TOKEN` are set** | RUM collects LCP/CLS/INP/FCP/TTFB automatically on init. `aeci` RUM app, us5. |
-| **Server pageviews / entry pages** | `page_views` D1 table via `POST /api/page-views` | **Live** (consent-independent) | Readable since AECI-574 — see "The consent-independent read path" below. Since **AECI-582** (2026-08-13) every row is classified human/bot — the 2026-07-12 AECI-280 pull's 4,917 rows were counted as human but were ~93% crawls (see the 2026-08-13 addendum). `cf_bot_score` is still null on every row (CF Pro exposes no bot score); the split comes from UA + ASN instead. Since **AECI-575** it captures **public routes only** — `/admin/*` and `/account` are excluded at both writers and filtered out on read (see the 2026-08-12 addendum below). Since **§13 D13** (2026-08-19) views made by a verified admin session are excluded on read too, whatever the path — the operator's own public-site browsing was 15% of the human count (see the 2026-08-19 addendum). Since **§13 D15** (2026-08-27) the rows a *lapsed* session left unflagged are excluded as well, by `(user_agent_hash, cf_asn)` pair (see the 2026-08-27 addendum). ⚠️ **Full-document `arrival` rows written between 2026-09-07 and the AECI-868 fix carry NULL `cf_asn` / `cf_country` / `cf_colo` / `cf_as_organization` / `tls_version` / `http_protocol`, and those days are not comparable with any other day** (see the 2026-09-11 addendum). |
+| **Server pageviews / entry pages** | `page_views` table in the app database via `POST /api/page-views` | **Live** (consent-independent) | Readable since AECI-574 — see "The consent-independent read path" below. Since **AECI-582** (2026-08-13) every row is classified human/bot — the 2026-07-12 AECI-280 pull's 4,917 rows were counted as human but were ~93% crawls (see the 2026-08-13 addendum). `cf_bot_score` is still null on every row (CF Pro exposes no bot score); the split comes from UA + ASN instead. Since **AECI-575** it captures **public routes only** — `/admin/*` and `/account` are excluded at both writers and filtered out on read (see the 2026-08-12 addendum below). Since **§13 D13** (2026-08-19) views made by a verified admin session are excluded on read too, whatever the path — the operator's own public-site browsing was 15% of the human count (see the 2026-08-19 addendum). Since **§13 D15** (2026-08-27) the rows a *lapsed* session left unflagged are excluded as well, by `(user_agent_hash, cf_asn)` pair (see the 2026-08-27 addendum). ⚠️ **Full-document `arrival` rows written between 2026-09-07 and the AECI-868 fix carry NULL `cf_asn` / `cf_country` / `cf_colo` / `cf_as_organization` / `tls_version` / `http_protocol`, and those days are not comparable with any other day** (see the 2026-09-11 addendum). |
 
 ### The consent-independent read path (updated 2026-08-13, AECI-574 + AECI-577 + AECI-582)
 
@@ -473,9 +477,9 @@ time with `curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|
   Cross-check against the Datadog **Phase-2 Traffic** dashboard (top routes by request count;
   us5) while Datadog is live (deleted at AECI-651).
 - **Signups** — **`/admin/audience`** (AECI-586). The authoritative count is still the
-  `mailing_list` D1 table; that screen is now the read path for it, so the manual
-  `wrangler d1 execute … "select count(*) from mailing_list"` is no longer the procedure
-  (it still works, and is the fallback if the panel is down). The screen also carries
+  `mailing_list` table; that screen is now the read path for it. The fallback if the panel is
+  down is a read-only `select count(*) from mailing_list` with `psql` as the read-only role
+  (`AECI_PG_URL_PRODUCTION_READONLY`). Before the Postgres flip it was a `wrangler d1 execute`. The screen also carries
   growth and churn over a window, which the raw count never did — churn is *exact* there,
   because `unsubscribed_at` is a suppression record rather than a delete.
   Funnel/attribution has **two** sources now, and they answer different questions: the
@@ -484,7 +488,7 @@ time with `curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|
   breakdowns are **consent-independent**, cover every signup, and know where the visitor
   came from. Prefer the panel for "how many and from where", PostHog for "through which
   surface".
-- **Top entry pages** — PostHog referrers/entry-path breakdown; or the server-side `page_views` D1
+- **Top entry pages** — PostHog referrers/entry-path breakdown; or the server-side `page_views`
   table for a consent-independent view. Public routes only — `/admin/*` and `/account` are excluded
   (AECI-575); add `and path not in ('/admin','/account') and path not like '/admin/%' and path not like '/account/%'`
   to any ad-hoc query so it matches what the digest reports (the digest matches on an exact prefix

@@ -123,7 +123,7 @@ ranked every capital ahead of every lowercase letter. The nightly incremental sy
 records already in an index.
 
 **Per environment, after the settings apply, run a full reindex of `products` and `vendors`**
-(`apps/datatool`, `POST /reindex`). Until it runs, that environment's "Name (A–Z)" tab ranks on an
+(`ops:algolia-full-reindex`, which replaced the `apps/datatool` reindex in AECI-2637). Until it runs, that environment's "Name (A–Z)" tab ranks on an
 absent attribute. Nothing errors; the tab just orders arbitrarily.
 
 **AECI-636 adds a second attribute that needs the same backfill: `listing_tier`** on product and
@@ -131,7 +131,7 @@ vendor records. It ranks nothing until AECI-636's settings change ships, and tha
 ship to an environment until the backfill has run there, or every record ties on an absent
 attribute. Prefer the watermark sweep in `docs/SEARCH_RANKING.md` §1.2 for it: it re-pushes every
 record without emptying the index (run it with `--entity products` and `--entity vendors`), and the
-same pass carries `name_sort` / `company_name_sort`. The datatool reindex empties the index while it
+same pass carries `name_sort` / `company_name_sort`. The full reindex empties the index while it
 runs. *(AECI-636 PR-B, 2026-09-22: the backfill reached full coverage in every environment on
 2026-09-21 and 2026-09-22, and PR-B now ranks on `listing_tier`.)*
 

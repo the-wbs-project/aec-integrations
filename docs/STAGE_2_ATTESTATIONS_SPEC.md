@@ -6,11 +6,7 @@
 **Inherits from:** `docs/STAGE_1_5_SPEC.md` §3 (the claim/attestation model), `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` (the vendor seam this builds on)
 **Base branch:** `aeci-514` (long-lived epic integration branch — see §1.4)
 
-> **Data-layer note (ADR 0016 / 0017).** The application database is **Cloudflare D1 + Drizzle**;
-> Supabase is **auth-only**. Every write in this epic goes through `getDb(env)` and a single
-> `db.batch([...])` that includes its `audit_log` row (the §26.1 invariant of `STAGE_1_SPEC.md`).
-> There is **no Prisma, no Postgres, no RLS on app tables** — authorization is the 3-layer Worker
-> model in `docs/AUTH_AND_RLS.md`.
+> **Data-layer note (ADR 0065, superseding ADR 0016 for the database path when the flip merges; ADR 0017).** On the flip branch the application database is **PlanetScale Postgres through Hyperdrive, with Drizzle**. Supabase is **auth-only**. Every write in this epic goes through `getDb(env)`. A multi-statement write is one `runBatch(db, [...])` call that includes its `audit_log` row (the §26.1 invariant of `STAGE_1_SPEC.md`). `runBatch` runs one SERIALIZABLE transaction and retries it up to 3 times on SQLSTATE 40001 or 40P01. A batch guard aborts it by raising SQLSTATE `AE001`. There is **no RLS on app tables**. Authorization is the 3-layer Worker model in `docs/AUTH_AND_RLS.md`. Production still runs on D1 until the cutover. D1 notes below are the record of why a rule was written. (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600)
 
 ---
 
@@ -95,7 +91,7 @@ true of the epic as scoped at kickoff: two decisions (§1.3(1) and §1.3(3)) eac
 §13 (AECI-616, added after kickoff) requires a third. §2.4 has been corrected. All three migrations
 are **additive** — no column is dropped or retyped, so they are safe to apply ahead of the code that
 reads them (`docs/migrations.md`: edit `apps/api/src/db/schema.ts` → `pnpm db:generate` →
-`wrangler d1 migrations apply`).
+`wrangler d1 migrations apply` at the time; `pnpm db:migrate:pg` on the Postgres flip branch).
 
 **Migration 1 (§2)** — claim provenance + attestation authority:
 
@@ -297,9 +293,9 @@ vendor accounts can own the *same* product and target the same slot. Consequence
 `claims` gains `origin` (`'aeci' | 'vendor'`, default `'aeci'`) and `created_by_vendor_id`.
 Invariants:
 
-- `origin = 'vendor'` ⟺ `created_by_vendor_id IS NOT NULL`. Enforced in application code; a D1
+- `origin = 'vendor'` ⟺ `created_by_vendor_id IS NOT NULL`. Enforced in application code; a database
   CHECK across two columns is possible but keep it in one place (the §5 handler + a unit test).
-- Existing rows backfill to `'aeci'` via the column default — every claim in D1 today came from
+- Existing rows backfill to `'aeci'` via the column default — every claim in the database at the time came from
   promote.
 - `origin` is what §3 filters on so promote can replace AECi curation without touching vendor rows.
 - **Provenance is not trust.** A vendor-created claim is *not* automatically more or less credible
@@ -460,8 +456,10 @@ Promote's merge-by-replacement stays, but scoped:
    `aeci` attestation. AECi has withdrawn its curation; the vendor's assertion still stands on its
    own authority and renders `single_source`. Lossless, and it keeps the pair page honest.
 
-All of it stays inside the existing single `db.batch([...])` with its `audit_log` rows (§26.1) —
-D1 has no interactive transactions. Statement order stays FK-safe:
+All of it stays inside the existing single batch with its `audit_log` rows (§26.1). On D1 that was
+`db.batch([...])`, because D1 had no interactive transactions. On the Postgres flip branch it is one
+`runBatch([...])` call: one SERIALIZABLE transaction, retried up to 3 times on 40001 or 40P01 (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600).
+Statement order stays FK-safe:
 integration → claim upserts → claim deletes → attestation deletes → attestation inserts → audits.
 
 ### 3.3 Contract + review-app follow-through
@@ -507,6 +505,7 @@ pre-specify:
     now `(anchor_id, …)`, and `anchor_id` is a generated column — so targeting `integration_id`
     would name no index at all and SQLite would reject the statement rather than degrade to an
     insert. The race guard would have become a hard batch failure on the first genuine race.
+    Postgres rejects an `ON CONFLICT` target with no matching unique index the same way.
 - **An identity match emits no claim statement at all** — not even an `UPDATE`. The claim row's
   content *is* its identity; there is no other editable column, so an update would move
   `updated_at` and nothing else while adding an audit row per claim per promote. Production
@@ -548,8 +547,10 @@ pre-specify:
   are de-duplicated by `integrationId`, last wins, matching the previous net effect.
 - **Residual race, accepted and documented.** Two concurrent promotes of the same integration can
   interleave between the pre-read and the batch; the loser's attestation insert references a claim
-  id that never landed, the FK rejects it, and D1 rolls back — a retryable 500, the same posture as
-  the existing `409 SLUG_CONFLICT`. Closing it needs a transaction D1 does not offer.
+  id that never landed, the FK rejects it, and D1 rolls back: a retryable 500, the same posture as
+  the existing `409 SLUG_CONFLICT`. Closing it needed a transaction D1 did not offer. On the
+  Postgres flip branch the pre-read still runs outside the `runBatch` transaction, so the race
+  stays. Its outcome on Postgres is not re-tested (2026-12-23, AECI-2639, draft for the Postgres flip pending AECI-2600).
 
 **Tests.** Nine cases in `runPromoteIngest — replace-by-origin claim coexistence (AECI-604)`
 (`apps/api/src/routes/promote.spec.ts`), against the real-migration D1 harness so the cascade, the
@@ -696,7 +697,7 @@ variants) → axe pass. All copy through `$localize` / `i18n` attributes.
 ### 4.5 As built (AECI-605 — 2026-08-14)
 
 Shipped **after** AECI-603, so the vendor identity and the retraction column were real and every
-state is exercised end-to-end in the API's D1 harness rather than only in shared unit tests. No
+state is exercised end-to-end in the API's database test harness rather than only in shared unit tests. No
 migration. Decisions taken at build that §4.1–§4.4 did not pre-specify:
 
 - **A voter's stance is `affirm` only if *every* one of its live votes asserts — any deny wins.**
@@ -1150,7 +1151,7 @@ Decisions taken at build that §6 did not pre-specify:
   differently. Both halves are pinned — sorted in the component spec, unsorted in the route spec —
   so "restoring" the wire order in the picker fails rather than quietly reverting the decision.
   Recorded in `docs/DATA_OBJECT_VOCABULARY.md` §4.1.
-- **An unseeded vocabulary is `200 { data_objects: [] }`, never a 500** — a fresh local D1 without
+- **An unseeded vocabulary is `200 { data_objects: [] }`, never a 500** — a fresh local database without
   `seed/data-objects.sql` would otherwise take the whole tab down. The UI degrades the
   "add a data flow" affordance instead. **No audit row** (a pure read), no `Cache-Tag`, no purge.
 - **The tab's data-loading lives in the SECTION, not the dashboard shell.** §6's "presentational,
@@ -1803,7 +1804,7 @@ ADR 0024 it is an **external CI liveness sweep** (AECI-647), because PostHog has
   00:15, 03:00 and 05:00 since `stage-2` forked). Queue-backed —
   `aeci-attestation-notify-{staging,demo,production}` + the `ATTESTATION_NOTIFY_QUEUE` binding,
   provisioned by the three deploy workflows — unlike the queue-less read-only gauges, because this
-  job sends mail and writes D1. It is also the one job that **rethrows** on an unexpected failure,
+  job sends mail and writes the database. It is also the one job that **rethrows** on an unexpected failure,
   so the consumer retries: a sweep that never ran is a nudge nobody is ever told about, and the
   ledger makes the re-run idempotent for everything already delivered.
 - **`GET /api/vendor/notifications` is the codebase's first production read of `audit_log`.**
@@ -2511,7 +2512,7 @@ consolidated list that enumerates them. Grep for the artifact across `**/*.md`, 
 | Cache-Tag vocabulary, TTLs, `cacheKeyParams` | `CACHE_STRATEGY.md` (+ ADR 0020) |
 | Transactional email | `email.md` |
 | Cron → queue → consumer | ADR 0013; `apps/api/src/scheduled.ts` |
-| Migration workflow (drizzle-kit + `wrangler d1`) | `migrations.md` |
+| Migration workflow (drizzle-kit + `db:migrate:pg` on the flip branch) | `migrations.md` |
 | Branch model (post-launch `main` / `stage-2`) | ADR 0019; `CICD_PLAN.md` §10 |
 | Connector lane, `product_role`, the powered hub, who pays | `STAGE_1_5_SPEC.md` §12 Addendum B; `STAGE_2_SPEC.md` §8.8, §8.10 |
 | Private row threads: contests, retire, erasure precedents | §15; `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.6, §11b, §11c |
@@ -2799,7 +2800,7 @@ Four consequences worth stating, because each is a thing someone will otherwise
    answers "who is on the hook for *this* page". Likewise an attestation still flips
    only the integration (§13.4) and never the endpoint products: a vendor speaking
    for one edge is not maintaining the whole product record.
-3. **A logo upload is not a write.** `POST /api/vendor/logo` touches no D1
+3. **A logo upload is not a write.** `POST /api/vendor/logo` touches no database row
    (`STAGE_2_5_SPEC.md` §11.1); the parent form's save is the write, and it inherits
    the rule with no special-casing. The **admin** logo PATCH
    (`routes/logos.ts`) transfers nothing — swapping a logo is not authorship of the
@@ -3639,7 +3640,7 @@ deleted:
 - `promote-claims.ts` deletes an AECi claim that no vendor speaks for.
 - The connector-catalog arm deletes claims by id (`promote-connector-catalog.ts`).
 - `retract-product.ts` deletes a retracted product's claims.
-- The datatool prune, the retraction consumer and promote's stale-twin DELETEs remove claims
+- `ops:prune-integrations` (the datatool prune until AECI-2637), the retraction consumer and promote's stale-twin DELETEs remove claims
   with their anchor row (AECI-1542).
 
 A cascade would silently delete the thread with any of them.
@@ -3687,9 +3688,11 @@ As built (AECI-1536):
   - Promote's two stale-twin DELETEs, one in each table, call `claimRemovedThreadDetachWhere`
     (`lib/claim-thread-lifecycle.ts`). It is scoped by the DELETE's own vendor-held predicate.
     These audit rows are minted in SQL, so the post-commit forward does not carry them.
-  - The datatool prune (`claimThreadDetachStatements`, `apps/datatool/src/prune-integrations.ts`)
-    and the retraction consumer (`claimThreadDetachSql`, `scripts/ops/2026-09-retraction-consumer/vendor-held.mjs`)
-    carry raw-SQL copies, because neither can import `apps/api`. Both probe for `claim_threads`.
+  - `ops:prune-integrations` (`apps/api/src/lib/prune-integrations.ts`) uses the API's own
+    `claimRemovedThreadDetachWhere` in the same `runBatch` transaction as its deletes. It replaced
+    the datatool prune and its raw-SQL copy in AECI-2637.
+  - The retraction consumer (`claimThreadDetachSql`, `scripts/ops/2026-09-retraction-consumer/vendor-held.mjs`)
+    carries a raw-SQL copy, because it cannot import `apps/api`. It probes for `claim_threads`.
   - The retired one-off ops scripts that delete claims do not detach. Each refuses on a tier
     that has `claim_threads`.
   - `apps/api/src/test/claim-delete-thread-coverage.spec.ts` fails when a file deletes `claims`,
@@ -3775,7 +3778,7 @@ its `audit_log` row in the same `db.batch` as the mutation, through `auditInsert
 | `thread.retention_deleted` | `claim_thread` | `{ count, threadIds }`. One summary row per page of the 2-year sweep (§15.10) |
 
 **No audit row carries message text.** Ruled 2026-10-29, replacing the earlier ruling that put the
-body in the D1 row. Nothing prunes `audit_log`, so a body there would outlive the 2-year delete
+body in the database row. Nothing prunes `audit_log`, so a body there would outlive the 2-year delete
 (§15.10), and the post-commit forward would copy it into PostHog Logs under PostHog's retention. The
 text lives only in `claim_thread_messages`, which the sweep deletes. The audit row keeps ids, actor,
 time and length. That is the "audit record for abuse prevention" the Privacy Policy's deletion
@@ -3844,7 +3847,7 @@ rule (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.6).
 |---|---|
 | The integration is retired, by the owner or by AECi (§4.6) | Every open thread on it closes `retired` in the retire batch, beside the contest close in `buildRetireBatch` (`routes/integration-retire-write.ts`). A restore reopens none |
 | A vendor-added row is withdrawn: the adder no longer says Yes (AECI-1315) | The thread closes `withdrawn` in the batch that writes the adder's change. It does not reopen if the adder says Yes again |
-| The claim is deleted (promote's reconcile, the connector-catalog delete, a stale-twin delete, `retract-product.ts`, the datatool prune, the retraction consumer, a vendor deleting a row it added, AECI-1245) | The thread closes `claim_removed` in the same batch. `claim_id` goes null. AECi and both vendors keep read access through `vendor_a_id` / `vendor_b_id`, the vendors by thread id from the close notice (AECI-1548) |
+| The claim is deleted (promote's reconcile, the connector-catalog delete, a stale-twin delete, `retract-product.ts`, `ops:prune-integrations`, the retraction consumer, a vendor deleting a row it added, AECI-1245) | The thread closes `claim_removed` in the same batch. `claim_id` goes null. AECi and both vendors keep read access through `vendor_a_id` / `vendor_b_id`, the vendors by thread id from the close notice (AECI-1548) |
 | A promote cross-table move | Claims keep their id and are re-homed (`REVIEW_APP_PROMOTE_API.md` §3.4a), so the thread follows with nothing to re-anchor. If the move makes the edge connector-powered, the thread closes `not_attestable`, as AECI-1110 withdraws a `mechanism_kind` contest |
 | A promote makes an `integrations` row connector-powered in place: an iPaaS or integrator `mechanism_kind`, or a self-referential `powered_by_product_id` (AECI-1541) | The thread closes `not_attestable` in the promote's batch, as on a move. The row and its claims stay where they are |
 | An AECi accept of a `mechanism_kind` contest sets `iPaaS` or `integrator` on a claimed `integrations` row (AECI-1661) | The thread closes `not_attestable` in the accept's batch, as in place. The row and its claims stay where they are |
@@ -3934,7 +3937,7 @@ the admin panel.
 `GET /api/vendor/threads/:threadId` (§15.11). The page names the row from the claim's data object,
 else `anchor_snapshot`. A closed thread shows the messages and the close sentence with no composer.
 The read sets the seat's read marker, as the claim read does. The set-based deleters of §15.5
-(promote's stale-twin DELETEs, the datatool prune, the retraction consumer) write the same notice,
+(promote's stale-twin DELETEs, `ops:prune-integrations`, the retraction consumer) write the same notice,
 as an `INSERT … SELECT` for every thread open on the claims they delete. The retired ops scripts
 refuse on a tier with threads, so no delete path closes a thread without telling both companies.
 

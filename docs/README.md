@@ -5,7 +5,7 @@ This directory holds the planning, architecture, and operational documentation f
 ## Reading order for new contributors
 
 1. **`STAGE_1_SPEC.md`** — master spec for the Stage 1 launch. Start here. Other documents are referenced from this one.
-2. **`DATABASE_SCHEMA.md`** — full Cloudflare D1 schema and the promotion pipeline that fills it.
+2. **`DATABASE_SCHEMA.md`** — full application-database schema (PlanetScale Postgres on the flip branch, ADR 0065) and the promotion pipeline that fills it.
 3. **`API_CONTRACTS.md`** — Zod schemas, error codes, and TypeScript types for every API endpoint.
 4. **`CICD_PLAN.md`** — GitHub Actions pipeline, environments, deployment, and rollback strategy.
 5. **`TESTING_STRATEGY.md`** — high-level testing philosophy and tooling.
@@ -24,10 +24,10 @@ This directory holds the planning, architecture, and operational documentation f
 | [`VENDOR_SIGNUP_PROCESS.md`](./VENDOR_SIGNUP_PROCESS.md) | Agreed, not built (2026-10-14) | How a vendor goes from claiming a company to Managed subscriptions and back to Free: the decisions, the two agreements, and epics E1 to E10 (AECI-1331 to AECI-1340). Other docs must match it. |
 | [`STAGE_2_5_SPEC.md`](./STAGE_2_5_SPEC.md) | Retired as a stage (2026-10-14) | Former Stage 2.5 hardening interlude. Section numbers are frozen. §7.1, §11, §12 and §14 govern shipped code. Other sections govern the open issues that cite them. `ROADMAP.md` §4.1 maps them. |
 | [`STAGE_3_SPEC.md`](./STAGE_3_SPEC.md) | Retired as a stage (2026-10-14) | Former Stage 3 scope outline: trust ladder, pSEO, the §2.6 rebrand survey and the §5 open decisions. Section numbers are frozen. `ROADMAP.md` §4.2 maps them. |
-| [`DATABASE_SCHEMA.md`](./DATABASE_SCHEMA.md) | Active | Complete application-database (Cloudflare D1) schema: all tables, columns, indexes, constraints, and the promote-side data migration. §12 is the app-layer authorization model — D1 has no RLS. |
-| [`migrations.md`](./migrations.md) | Active | Migration workflow — generating SQL via drizzle-kit and applying via `wrangler d1 migrations apply` (D1 app DB). The legacy Supabase-CLI body is retained as auth-project-only history. |
+| [`DATABASE_SCHEMA.md`](./DATABASE_SCHEMA.md) | Active | Complete application-database (PlanetScale Postgres, ADR 0065) schema: all tables, columns, indexes, constraints, and the promote-side data migration. §12 is the app-layer authorization model. App tables have no RLS. |
+| [`migrations.md`](./migrations.md) | Active | Migration workflow — generating Postgres SQL via drizzle-kit and applying it via `db:migrate:pg` (`apps/api/scripts/pg-migrate.ts`). The legacy Supabase-CLI body is retained as auth-project-only history. |
 | [`API_CONTRACTS.md`](./API_CONTRACTS.md) | Active | Endpoint shapes, request/response types via Zod schemas, error codes, validation rules. |
-| [`REVIEW_APP_PROMOTE_API.md`](./REVIEW_APP_PROMOTE_API.md) | Active | Review-app → D1 promotion push: `POST /api/promote` payload/response, idempotency, integration rule. |
+| [`REVIEW_APP_PROMOTE_API.md`](./REVIEW_APP_PROMOTE_API.md) | Active | Review-app → app-database promotion push: `POST /api/promote` payload/response, idempotency, integration rule. |
 | [`AUTH_AND_RLS.md`](./AUTH_AND_RLS.md) | Active | The complete authorization source of truth. The API Worker request guard is the only layer for app tables (ADR 0016); §5 and §6 keep the retired Postgres GRANT/RLS design as history, in the past tense. Includes GDPR erasure. |
 | [`CICD_PLAN.md`](./CICD_PLAN.md) | Active | GitHub Actions pipeline, environments, deployments, rollback, secrets management. |
 | [`environments.md`](./environments.md) | Active | Environment topology, promotion model, secrets, and bootstrap checklist across all tiers. |

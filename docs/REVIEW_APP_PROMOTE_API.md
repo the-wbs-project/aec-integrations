@@ -6,8 +6,10 @@
 IDs are collected from `GET /api/promote/jobs/{jobId}`. If you implemented against the
 old synchronous `200`, **start at §1.1**.
 
+> Draft for the Postgres flip (AECI-2594), pending the go ruling AECI-2600. Production runs on D1 until the cutover (`docs/runbooks/postgres-cutover.md`).
+
 This document is the contract for pushing a promoted product from the review app
-into the public AECi database (Supabase). Read it end-to-end before implementing.
+into the public AECi app database (Postgres on PlanetScale through Hyperdrive, draft; D1 until the cutover). Read it end-to-end before implementing.
 
 ---
 
@@ -196,19 +198,15 @@ is still collectable later (by you or by the reconcile sweep).
 This is long enough that you should never lose a promote's IDs — but it is not a
 substitute for persisting them.
 
-### 2.2 `x-d1-bookmark` — read-your-writes (no longer on the promote path)
+### 2.2 Read-your-writes (nothing for you to do)
 
-AECi serves reads from D1 read replicas, and a read issued *immediately* after a
-write could momentarily hit a replica that hasn't caught up. AECi threads a D1
-session bookmark internally to close that window for its own post-commit work
-(search indexing, cached counts).
+AECi reads and writes one Postgres primary through Hyperdrive. There are no read replicas, so a
+read issued right after a write sees it. Nothing for you to do here.
 
-**Nothing for you to do here.** Because the promote now commits off-request, the
-`POST /api/promote` response no longer carries an `x-d1-bookmark` header and there
-is nothing to replay. Promotes remain durable and strongly consistent (writes go to
-the primary). If a future review-app feature needs read-your-writes against an AECi
-**read** endpoint, that endpoint still honours the `x-d1-bookmark` request header —
-ask the AECi team then.
+History: on D1, AECi served reads from read replicas and threaded an `x-d1-bookmark` session
+bookmark through its own post-commit work. The `POST /api/promote` response stopped carrying the
+header when the promote moved off-request. The Postgres flip removes the Sessions API, the bookmark
+middleware and the header (draft, AECI-2620). A read endpoint no longer honours it.
 
 ---
 
@@ -283,7 +281,7 @@ Every vendor in this array becomes a vendor **of the product** (a
 | `ownershipType` | `"public"` \| `"private"` \| `"subsidiary"` \| `"nonprofit"` \| null | — | AECI-1310. Keep sending `publicPrivate`. |
 | `headquartersSourceUrl`, `foundedYearSourceUrl`, `companySizeSourceUrl`, `publicPrivateSourceUrl`, `parentCompanySourceUrl`, `fundingSourceUrl` | `http` or `https` URL \| null | — | AECI-1310. The page the fact was read from. It becomes a public link, so anything else fails validation for the whole promote. A null fact with a URL is a negative check. `publicPrivateSourceUrl` covers `ownershipType` too. |
 | `headquartersCheckedAt`, `foundedYearCheckedAt`, `companySizeCheckedAt`, `publicPrivateCheckedAt`, `parentCompanyCheckedAt`, `fundingCheckedAt` | string \| null | — | AECI-1310. When the fact was checked, as you stored it. See `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.23. |
-| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the D1 copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 dropped the column (`0156`). |
+| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the stored copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 dropped the column (`0156`). |
 | `verified` | boolean | — | **Accepted and ignored (AECI-520).** `vendors.verified` is the paid vendor-portal entitlement bit: it is set when AECi approves a vendor claim and cleared only by a deliberate entitlement action, so a routine push must not move it (previously a push carrying `verified: false` could silently un-verify a paying vendor). Still accepted so your existing build keeps validating; send it or don't, the server drops it. A newly created vendor is always `verified: false`. |
 | `lastReviewedAt` | ISO-8601 string \| null | — | **The review signal (AECI-616).** Refused on a vendor-maintained record (§3.6a). Send it ONLY when a human actually re-checked this record; it becomes the date in the public "Reviewed <date>." maintenance marker. **Omitting it leaves the stored value untouched** — that is the point, so a routine re-push never re-advertises the record as freshly reviewed. `null` clears it. Rejected with a 400 if unparseable (stricter than the other free-form fields here, because a garbage value would render as *no date* and be indistinguishable from "never reviewed"). See §3.6. |
 
@@ -314,7 +312,7 @@ Omit it entirely for a vendor-only / integration-only push (§3.5). When present
 | `researchStatus` | `"pending"` \| `"in_progress"` \| `"done"` \| `"blocked"` \| null | — | Stored. The admin catalog coverage page shows its distribution. |
 | `priorityTier` | `"tier_1"` … `"tier_5"` \| null | — | |
 | `googleTrendsIndex` | int 0–100 \| null | — | **No longer sent** since AECI-655 — still accepted and still persisted, so an older sender keeps working. |
-| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the D1 copy, so promote stopped storing them. AECI-1660 dropped the columns (`0156`). |
+| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the stored copy, so promote stopped storing them. AECI-1660 dropped the columns (`0156`). |
 | `priorityScore` | number \| null | — | **Accepted and ignored (AECI-533).** As above. |
 | `searchVolumeMonthly`, `redditMentions24mo` | int \| null | — | **No longer sent** since AECI-655, and **accepted and ignored** since AECI-533. As above. |
 
@@ -333,7 +331,7 @@ Omit it entirely for a vendor-only / integration-only push (§3.5). When present
 >   `promoted` both require `research_status = 'Researched'`, and research cannot be
 >   walked back while a record is approved or promoted. By policy an AI may set
 >   `needs_attention` but never `approved` or `on_hold`.
-> - **AECi's own D1 column, five values:** `pending` \| `ready` \| `promoted` \|
+> - **AECi's own app-database column, five values:** `pending` \| `ready` \| `promoted` \|
 >   `retracted` \| `rejected` (a CHECK constraint). In practice promote only ever writes
 >   `'promoted'`, and nothing in AECi writes the other four — see
 >   `apps/api/src/lib/data-quality.ts`. **Do not read AECi's list as a description of
@@ -452,7 +450,7 @@ things follow for the sender:
   `0027_powerful_killraven.sql`.** The wire schema accepts it from AECI-721 PR-A, and the app-DB
   `integrations_mechanism_kind_check` accepts it from PR-B's migration — which merged to `main` on
   2026-09-03, so **production does not have it until a prod promote carries that commit** (the
-  merge puts it on staging; `promote-to-prod` is what applies it to prod D1). Against an environment without
+  merge puts it on staging; `promote-to-prod` is what applies it to the production database). Against an environment without
   it, an `integrator` payload passes Zod and then fails the CHECK **inside the promote Workflow's
   non-retried commit step** — a job failure rather than a clean `400`. `GET /api/version` reporting
   a commit at or after that migration is the signal that it is safe. This is a deployment caveat,
@@ -1537,8 +1535,8 @@ production pair is vendor-held and nothing changes on your side.
   exception (AECI-2047): `--withdraw-connector` withdraws a connector product with the pairs it
   delivers, including those its own vendor holds. Any pair another vendor holds still refuses.
   The review app learns of it from the builder's next ownership record (§4d `deliveredPairs[]`)
-  and from the upstream `delete_product` the run's follow-ups list. The datatool
-  prune refuses an id that names one.
+  and from the upstream `delete_product` the run's follow-ups list. The integration
+  prune (`ops:prune-integrations`, which replaced the datatool prune on the Postgres flip branch) refuses an id that names one.
 - Promote never writes the four ownership columns on that table: `claimed_at`, `origin`,
   `retired_at` and `retired_by`. A pair promote creates, or moves in from `integrations`, is
   `origin = 'aeci'` and unclaimed. Nor does it write `pricing_url` (AECI-1154), which a move
@@ -1833,7 +1831,7 @@ mapping. The fields promote never carries are marked *live-only* below.
 `publicPrivate`, `parentCompany`, `companySize`, `fundingStage`, `linkedinUrl`, `xUrl`,
 `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`,
 `phoneNumber`, `contactEmail`, `logoUrl`, `lastReviewedAt`, and live-only `maintainedBy`.
-`crunchbaseUrl` is retired (AECI-2513): the column is no longer declared, AECI-2516 dropped it from D1 in `0158`, and the key is always `null`. It stays
+`crunchbaseUrl` is retired (AECI-2513): the column is no longer declared, AECI-2516 dropped it from the D1 schema in `0158`, and the key is always `null`. It stays
 in the record so a receiver that requires every key still accepts it. Nulling it moved the
 `recordHash` of the three owned vendors that had a value, so the AECI-2513 deploy needs a full
 `ops:backfill-ownership-sync` on production before the next 04:00 UTC run.
@@ -2040,7 +2038,7 @@ Rules for the receiver:
 Producer enqueues, consumer works. Each route above sends one message
 `{ vendorId, reason, enqueuedAt }` to the `aeci-ownership-sync-{env}` queue after its batch
 commits. The message carries no ownership data. The same API Worker consumes the queue,
-builds the record from D1, and makes the `PUT`. A send failure never fails the user's
+builds the record from the app database, and makes the `PUT`. A send failure never fails the user's
 request: it warns and counts, and `ops:backfill-ownership-sync` re-sends any vendor. Each
 delivery attempt writes one `ownership_sync_deliveries` row (`DATABASE_SCHEMA.md` §9.14).
 Code: `apps/api/src/lib/ownership-sync.ts`.
@@ -2114,7 +2112,7 @@ What is never removed is an **entity you stopped mentioning**. Products, vendors
 edges you leave out of a payload stay exactly as they are.
 
 So if a curator **deletes an integration record in the review app**, or simply stops
-sending it, the live D1 row does not go anywhere. It stays on the public pair page and
+sending it, the live app row does not go anywhere. It stays on the public pair page and
 on both endpoint product pages indefinitely, and — because the only link between the
 two systems is the `supabase_integration_id` the review app holds — deleting the record
 also destroys the one pointer that could ever have found it again. The row becomes a
@@ -2154,7 +2152,7 @@ row that really was redundant residue. **When the guards trip, go to the claim d
 the upstream ruling — do not read the guard sheet as evidence either way.**
 
 **The backstop** is `.github/workflows/promote-strand-audit.yml`, which cross-references
-production D1 against the curation catalog daily at 09:00 UTC and fails on any stranded row.
+the production app database against the curation catalog daily at 09:00 UTC and fails on any stranded row.
 Since **2026-09-08 (AECI-796)** it reads that catalog over the `aeci-review` MCP with
 `AECI_MCP_TOKEN`, running `scripts/ops/2026-09-stranded-row-audit/audit.mjs` across eight
 buckets — seven stranded-row classes plus **`pendingRetractions`** (AECI-882), which reads this
@@ -2493,7 +2491,7 @@ Synchronous rejections use the standard AECi envelope:
 | 401 | `UNAUTHENTICATED` | Missing or wrong bearer token | Check `REVIEW_APP_TOKEN`. |
 | 413 | `PAYLOAD_TOO_LARGE` | Body over 8 MiB | Almost certainly a serialization bug — a real bundle is kilobytes. |
 | 503 | `DEPENDENCY_FAILURE` | The AECi promote pipeline isn't configured on that environment | Not caller-fixable; report to the AECi team. |
-| 503 | `DEPENDENCY_FAILURE` | A transient platform error, such as a lost connection (AECI-2472). This route never touches D1, so the lost call was to KV or the Workflow binding. `error.message` is `Service temporarily unavailable` | Retry with the **same `jobId`** after a short wait. The job may already have started, and the replay attaches to it. The same answer can come from `GET /api/promote/jobs/{jobId}`, where a retry is always safe. |
+| 503 | `DEPENDENCY_FAILURE` | A transient platform error, such as a lost connection (AECI-2472). This route never touches the database, so the lost call was to KV or the Workflow binding. `error.message` is `Service temporarily unavailable` | Retry with the **same `jobId`** after a short wait. The job may already have started, and the replay attaches to it. The same answer can come from `GET /api/promote/jobs/{jobId}`, where a retry is always safe. |
 | 500 | `INTERNAL_ERROR` | Unexpected server fault starting the job | Safe to retry with the **same `jobId`**. Nothing was committed. Report `trace_id` if it persists. |
 
 ### 6.2 Job errors (`GET /api/promote/jobs/{jobId}`)
@@ -2520,7 +2518,7 @@ Synchronous rejections use the standard AECi envelope:
 | `VENDOR_OWNED_TWIN_CREATED_DURING_PROMOTE` | A vendor created or claimed a strong-match twin of an integration this bundle was about to insert, de-route or update, after AECi planned the write and before it committed (§4c). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports that edge as `VENDOR_OWNED_TWIN` in `skipped[]` and commits the rest, unless the edge is an UPDATE of a row that already matched the new vendor row, which the re-push writes (§4c). |
 | `INTERNAL_ERROR` | Unexpected server fault during the commit | Retry with a **new `jobId`**. The commit is a single atomic batch, so a failed job wrote nothing. Escalate if it repeats. |
 
-**An `errored` job wrote nothing.** The commit is one atomic `db.batch`, so there is
+**An `errored` job wrote nothing.** The commit is one `runBatch` transaction, so there is
 no partial state to clean up. Retrying needs a **new `jobId`** — the old one is
 permanently bound to the failed attempt (that is the same guard that stops a replay
 from double-committing).
@@ -2582,7 +2580,7 @@ rejected; you don't need to plumb the response body anywhere else.
 > hook that stays unsettled for 20s is abandoned with a `console.warn` visible in
 > Cloudflare Workers Observability rather than hanging the invocation. If you are
 > diagnosing a promote from before that fix landed, treat "no log record" as
-> inconclusive, not as "it didn't happen" — the `promote_jobs` ledger in D1 is the
+> inconclusive, not as "it didn't happen" — the `promote_jobs` ledger in the app database is the
 > authoritative record of what committed.
 
 ### 6.4 Partial promotes (`skipped[]`) are logged too

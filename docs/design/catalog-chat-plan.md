@@ -45,7 +45,7 @@ Each phase has an exit test. We move on only when the test passes.
 | **B. Private beta** | A chat panel inside the app, calling the agent Worker | Chris plus people he grants access to | An agreed number of real conversations. Thumbs-up rate and cost per conversation are known. No unresolved privacy issue. |
 | **C. Public** | The same panel | Every signed-in user who has accepted the feature terms | Legal text is live. Spend limits and the topic gate are proven under load. |
 
-Phase A is mostly built already. The spike is a separate Worker. It reads the app's D1 database read-only and calls the API Worker's public endpoints. It sits behind Cloudflare Access.
+Phase A is mostly built already. The spike is a separate Worker. It reads the app database read-only and calls the API Worker's public endpoints. On the Postgres flip branch it reads Postgres through its own read-only Hyperdrive binding (AECI-2637, draft pending AECI-2600). It sits behind Cloudflare Access.
 
 ## 3. Architecture
 
@@ -68,7 +68,7 @@ Separately, in the API Worker (not the chat path)
   Vendor text is scored on save and after promote (Q53 screening job)
 ```
 
-The agent Worker stays read-only against D1. It writes no domain state, so the audit-log rule does not apply (see the spike README).
+The agent Worker stays read-only against the app database. It writes no domain state, so the audit-log rule does not apply (see the spike README).
 
 Each conversation belongs to one user id. A request for a conversation the caller does not own is refused. ADR 0034 names this ownership check as a requirement for a shipped version, along with CI deploys and a version gate. All three are Phase B entry criteria.
 
@@ -91,7 +91,7 @@ Recommendation: keep Flue for Phase A, because it is already built. Decide befor
 | Model calls and the tool loop | `@anthropic-ai/sdk` with its tool runner, base URL pointed at AI Gateway | No. The API Worker calls Anthropic with raw `fetch` for toxicity scoring, so an Anthropic account and key exist. |
 | Tool input schemas | Zod | Yes. The spike uses valibot. Tools move to Zod. |
 | Topic gate and passage screen | Clef-flash over the `AI` binding | Binding yes, model no. |
-| Catalog reads | D1 read-only binding plus the `API` service binding | Yes. The spike's tools carry over. |
+| Catalog reads | A read-only database binding (Hyperdrive on the Postgres flip branch) plus the `API` service binding | Yes. The spike's tools carry over. |
 | Conversation memory | A separate D1 database, `aeci-chat`, owned by the agent Worker | No. |
 | Per-user context | The user's saved stack (`docs/MY_STACK_SPEC.md`), read at conversation start | Data yes, read path no. |
 | Cost caps | AI Gateway spend limits and rate limits, Workers `ratelimits` binding, Turnstile | Turnstile and `ratelimits` are in the app. |
@@ -118,8 +118,8 @@ The model can do only what its tools allow. This is the main guardrail.
 
 | Tool | Reads | Keep? |
 |---|---|---|
-| `find_products` | D1 | Keep. Its description mentions an "API documentation" filter, but the input schema has no such field since AECI-534. Fix the description. |
-| `count_integrations` | D1 | Keep. |
+| `find_products` | App database | Keep. Its description mentions an "API documentation" filter, but the input schema has no such field since AECI-534. Fix the description. |
+| `count_integrations` | App database | Keep. |
 | `get_product` | API Worker | Keep. |
 | `get_vendor` | API Worker | Keep. |
 | `get_pair` | API Worker | Keep. This is the most valuable tool. |

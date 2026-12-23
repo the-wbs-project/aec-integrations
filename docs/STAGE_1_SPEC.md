@@ -46,8 +46,8 @@ When a section of this spec references one of these documents, the companion doc
 | Hydration | `provideClientHydration(withI18nSupport(), withHttpTransferCacheOptions({ includePostRequests: false }))` — v22 incremental hydration is on by default and auto-enables event replay (no explicit `withEventReplay()`; AECI-130). `withI18nSupport()` is required: without it Angular skips hydration for every component that uses `i18n`, and the replay contract goes with it (AECI-1655). See `provideClientHydration` in `apps/web/src/app/app.config.ts` |
 | i18n | `@angular/localize` |
 | Hosting | Cloudflare Workers (SSR Worker with `compatibility_flags: ["nodejs_compat"]` for `@angular/ssr` runtime polyfills) |
-| Database | Cloudflare D1 (SQLite) — the application DB (ADR 0016); Supabase retained for **Auth only** |
-| ORM | Drizzle (`drizzle-orm/d1`) over the API Worker's native `DB` binding — no Prisma, no Accelerate, no `nodejs_compat` for the DB path; see `DATABASE_SCHEMA.md` §1a |
+| Database | PostgreSQL on PlanetScale, reached through Hyperdrive, on the Postgres flip branch (ADR 0065, draft pending AECI-2600). Production runs on Cloudflare D1 (ADR 0016) until cutover. Supabase retained for **Auth only** |
+| ORM | Drizzle (`drizzle-orm/node-postgres`) over `pg` and the API Worker's `HYPERDRIVE` binding, one lazy connection per invocation, under `nodejs_compat`. No Prisma, no Accelerate. See `DATABASE_SCHEMA.md` §1a |
 | Search | Algolia + InstantSearch Angular |
 | Auth | Supabase Auth (magic link + Microsoft, LinkedIn and Google OAuth) |
 | Email | Resend (transactional) + Microsoft 365 (mailboxes) |
@@ -279,7 +279,7 @@ There is no separate marketing page: the app home **is** the marketing page. It 
 
 **Non-negotiables.** Edge-cache-neutral SSR: the cacheable HTML is visitor-state-neutral (§9), and the only client-state surface is the feedback dialog, which POSTs to the non-cached `/api/*`. i18n `@@` ids on every string. **Light theme only** (§2a, AECI-226). The anchor is the redesign mock-ups, mock-up 9 for this page (`DESIGN.md` Anchor-Site Rule, clash 44). It replaced Faire in AECI-1792. Editorial voice (`PRODUCT.md` banned words, sentence case, **no em dashes**). Cards take the card shadow (`DESIGN.md` §4). "No pay-for-placement" appears at most twice on the page: the hero lede and the argument band.
 
-**Stats / live-data source:** a daily stats job on the **existing** scheduled API Worker (the AECI-139 cron→queue→consumer; runs in early UTC alongside the Algolia sync at `0 8 * * *` and drift at `0 9 * * *`) recomputes the home aggregates and writes the `stats_cache` table in the app database (D1, ADR 0016). The credibility counts and the hero's "Most viewed" row read this cache via `GET /api/stats/home`, **not** live aggregations. The browse block reads the **live** `GET /api/taxonomy`, so it purges on the `taxonomy` `Cache-Tag` independently of the stats pipeline (AECI-184).
+**Stats / live-data source:** a daily stats job on the **existing** scheduled API Worker (the AECI-139 cron→queue→consumer; runs in early UTC alongside the Algolia sync at `0 8 * * *` and drift at `0 9 * * *`) recomputes the home aggregates and writes the `stats_cache` table in the app database. The credibility counts and the hero's "Most viewed" row read this cache via `GET /api/stats/home`, **not** live aggregations. The browse block reads the **live** `GET /api/taxonomy`, so it purges on the `taxonomy` `Cache-Tag` independently of the stats pipeline (AECI-184).
 
 ### 4.2 Product page (`/products/:slug`)
 
@@ -431,7 +431,7 @@ A reviewer may add a dated update to one of their own published reviews, for exa
 - **Who and when.** Only the review's author, and only on an `approved` review. Any other review answers the same `404`. A banned reviewer gets `403 REVIEW_BANNED`, and a seat on a suspended vendor gets `403 VENDOR_SUSPENDED`, as on the review submit.
 - **One pending update per review.** A second submit while one waits is `409 REVIEW_UPDATE_PENDING`. A partial unique index backs it. After a decision the reviewer may add another.
 - **The body** is plain text, 50 to 2,000 characters after trim, the same bounds as a review body.
-- **Ratings: both or neither.** An update may carry a new overall rating and a new onboarding rating, 1 to 5 each. One without the other is `400 VALIDATION_FAILED`, and a D1 CHECK enforces the pair.
+- **Ratings: both or neither.** An update may carry a new overall rating and a new onboarding rating, 1 to 5 each. One without the other is `400 VALIDATION_FAILED`, and a database CHECK enforces the pair.
 - **Pre-moderated.** Every update starts `pending` and shows nowhere public until an admin approves it at `/admin/review-updates` (`ADMIN_PANEL_SPEC.md` §5.20). It is scored for toxicity like a review.
 - **Statuses.** `pending`, `approved`, `rejected`, `removed`. Approve and reject act on `pending`. Remove acts on `approved` and is final for that row. Reject and remove need a reason, and the reviewer sees it.
 - **The original never changes.** No update route writes the `reviews` row. The product page always renders the original card, unchanged, with each approved update after it and before any vendor reply, labelled "Update from the reviewer" with its own date.
@@ -472,10 +472,10 @@ Both submit to a Cloudflare Worker endpoint, which posts to an n8n webhook, whic
 
 **The complete database schema lives in `DATABASE_SCHEMA.md`** — that document is the source of truth for all tables, columns, indexes, constraints, and the promotion pipeline that fills them.
 
-The application database is **Cloudflare D1**, reached from the API Worker through its native `DB` binding via Drizzle (ADR 0016). Supabase is retained for **Auth only**. The catalog is curated upstream in the review app and pushed into D1 by the promote protocol; it is never edited here directly. Phase 2 of the build (see Section 16) delivered:
+The application database is **PostgreSQL on PlanetScale**, reached from the API Worker through its `HYPERDRIVE` binding via Drizzle over `pg` (ADR 0065). That is the Postgres flip branch, a draft pending AECI-2600. Production runs on Cloudflare D1 (ADR 0016) until cutover (2026-12-23, AECI-2639). Supabase is retained for **Auth only**. The catalog is curated upstream in the review app and pushed into the app database by the promote protocol; it is never edited here directly. Phase 2 of the build (see Section 16) delivered:
 
-- The D1 schema (`apps/api/src/db/schema.ts`), applied by drizzle-kit migrations
-- The first promote of curator-approved records into D1
+- The app schema (`apps/api/src/db/schema.ts`), applied by drizzle-kit migrations. On D1 at the time; on the flip branch it is `pg-core`, with one baseline in `apps/api/migrations-pg/`
+- The first promote of curator-approved records into the app database
 - The ongoing promotion pipeline (`docs/REVIEW_APP_PROMOTE_API.md`)
 
 ### 5.1 High-level domain map
@@ -494,11 +494,11 @@ The schema is organized into seven domains, all defined in `DATABASE_SCHEMA.md`:
 
 ### 5.2 Promotion from the review app
 
-The **review app** (`aec-integrations-review`, on its own Cloudflare D1 since AECI-655) is the **curator workspace**. This app's **D1 is the production read store**. Curators flip `promotion_status` in the review app, which pushes the record one way into D1 via `POST /api/promote` — async, kick-off/poll/collect (ADR 0021). The payload, idempotency keys and integration rule are in `docs/REVIEW_APP_PROMOTE_API.md`; the data-migration history is `DATABASE_SCHEMA.md` §13.
+The **review app** (`aec-integrations-review`, on its own Cloudflare D1 since AECI-655) is the **curator workspace**. This app's **database is the production read store**. Curators flip `promotion_status` in the review app, which pushes the record one way into it via `POST /api/promote` — async, kick-off/poll/collect (ADR 0021). The payload, idempotency keys and integration rule are in `docs/REVIEW_APP_PROMOTE_API.md`; the data-migration history is `DATABASE_SCHEMA.md` §13.
 
 ### 5.3 Authorization — app-layer, no RLS
 
-**D1 has no row-level security, no PostgREST and no GRANTs**, so the API Worker's request guard (`requireAuth()` / `requireAdmin()` in `apps/api/src/lib/authz.ts`) is the **only** authorization layer for app tables (ADR 0016). Every read carries its own ownership/visibility filter and there is no database backstop if one is forgotten; the no-leakage authz-matrix specs are what hold the line. **`AUTH_AND_RLS.md` (Layer 1) is the source of truth** for who can read and write what, and `DATABASE_SCHEMA.md` §12 says the same. §16 Phase 1 and §26.7 restate it.
+**App tables have no row-level security policies and no PostgREST**, so the API Worker's request guard (`requireAuth()` / `requireAdmin()` in `apps/api/src/lib/authz.ts`) is the **only** authorization layer for app tables (ADR 0016). Every read carries its own ownership/visibility filter and there is no database backstop if one is forgotten; the no-leakage authz-matrix specs are what hold the line. **`AUTH_AND_RLS.md` (Layer 1) is the source of truth** for who can read and write what, and `DATABASE_SCHEMA.md` §12 says the same. §16 Phase 1 and §26.7 restate it.
 
 High-level intent, now Worker-enforced rather than policy-enforced:
 - Public read on directory tables (products, vendors, integrations, taxonomy) and approved reviews
@@ -520,7 +520,7 @@ This satisfies right-to-erasure while preserving the directory's content integri
 
 ### 5.5 Taxonomy facets (Categories, Audiences, Phases, Trades)
 
-The directory has **four independent taxonomy facets**. Each is a small, closed vocabulary with a stable `slug` (a permanent public URL), a display `name`, and a `display_order`. Tables and DDL: `DATABASE_SCHEMA.md` §5–§6. The vocabularies are **code-managed reference data** — `apps/api/seed/taxonomy.sql` (and `apps/api/seed/trades.sql`), applied to every environment via idempotent upserts to D1 with `wrangler d1 execute` (ADR `docs/adr/0008-taxonomy-reference-data.md`), **not** curated content promoted from the review app.
+The directory has **four independent taxonomy facets**. Each is a small, closed vocabulary with a stable `slug` (a permanent public URL), a display `name`, and a `display_order`. Tables and DDL: `DATABASE_SCHEMA.md` §5–§6. The vocabularies are **code-managed reference data** — `apps/api/seed/taxonomy.sql` (and `apps/api/seed/trades.sql`), applied to every environment via idempotent upserts. On the Postgres flip branch the migration runner (`db:migrate:pg`) applies them after the migrations (ADR `docs/adr/0008-taxonomy-reference-data.md`), **not** curated content promoted from the review app.
 
 | Facet | Question it answers | Table | Browse route | Examples |
 |---|---|---|---|---|
@@ -592,7 +592,7 @@ A separate "Roles" facet was evaluated and **rejected**: ~55% of the proposed ro
 
 | Surface | Contract | Sub-issue |
 |---|---|---|
-| `taxonomy_trades` + `product_trades` in D1, seeded from `apps/api/seed/trades.sql` | ADR 0008 reference-data pattern; UUIDv5-by-slug, idempotent upsert, never deletes | AECI-540 |
+| `taxonomy_trades` + `product_trades` in the app database, seeded from `apps/api/seed/trades.sql` | ADR 0008 reference-data pattern; UUIDv5-by-slug, idempotent upsert, never deletes | AECI-540 |
 | `GET /api/taxonomy` gains `trades`; new `GET /api/trades` + `GET /api/trades/:slug`; `trade_id` multi-select listing param (AECI-223 comma-separated-UUID semantics) | `API_CONTRACTS.md`; shapes mirror the existing three facets | AECI-541 |
 | Promote contract gains an optional `trades` key (find-only) | `REVIEW_APP_PROMOTE_API.md` — cross-repo | AECI-542 (+ REVIEW: AECI-543) |
 | `/trades` + `/trades/:slug` browse pages, facet-sidebar dimension, product-detail chips | §3.1; mirrors `/phases` | AECI-544 |
@@ -758,7 +758,7 @@ Default Algolia ranking (typo, geo, words, filters, proximity, attribute, exact,
 ### 7.4 Sync strategy
 
 - **Initial bulk import**: a one-off `apps/api` CLI (AECI-138) that reuses the AECI-137 Drizzle/D1 transform (`apps/api/src/lib/algolia-transforms.ts`) to read **promoted** rows from D1 (via `wrangler d1 execute --remote`), transforms to the §7.1 Algolia record shapes, applies the §7.2/§7.3 settings, and batch-uploads via `saveObjects` (upsert by `objectID`). Accepts a `--locale` param (§7.6, default `en-US`) and `--dry-run`.
-- **Ongoing sync**: scheduled Cloudflare Worker at 08:00 UTC (= 03:00 EST, our US-East launch base; UTC is DST-unaware so 04:00 EDT in summer) daily reads D1 changes since the last watermark in `stats_cache`, pushes incremental updates to Algolia
+- **Ongoing sync**: scheduled Cloudflare Worker at 08:00 UTC (= 03:00 EST, our US-East launch base; UTC is DST-unaware so 04:00 EDT in summer) daily reads database changes since the last watermark in `stats_cache`, pushes incremental updates to Algolia
 - **Write-through on promote**: the promote post-commit hooks upsert the affected records directly, so a promoted change reaches Algolia without waiting for the daily pass (ADR 0021)
 
 ### 7.5 InstantSearch integration
@@ -817,7 +817,7 @@ The site launches in `en-US` only, but every layer is built to support additiona
 - Empty at launch; schema is in place
 - Read pattern: fetch entity by ID, then `SELECT field, value FROM translations WHERE entity_type=? AND entity_id=? AND locale=?` with **per-field fallback** to the canonical `en-US` value on the entity row — a missing row in `translations` for a given field falls back to canonical, *not* to a blank
 - All entities that store user-facing strings have implicit `en-US` content in their primary columns
-- The merge runs in two places in production-shaped flow: once on the Worker side (list/aggregate responses) and once in SSR (individual entity render). Both implementations must apply the same per-field fallback rule. The merge pattern is validated in the frozen probe `spikes/stack-test/src/server.ts:119-136` and `spikes/stack-test/src/app/data.service.server.ts:33-50` (no live equivalent yet — translations are en-US-only at launch); the probe uses Cloudflare KV as the overlay store, **Stage 1 production reads from the `translations` table in D1 (via Drizzle) — KV is not the production substrate for translations**
+- The merge runs in two places in production-shaped flow: once on the Worker side (list/aggregate responses) and once in SSR (individual entity render). Both implementations must apply the same per-field fallback rule. The merge pattern is validated in the frozen probe `spikes/stack-test/src/server.ts:119-136` and `spikes/stack-test/src/app/data.service.server.ts:33-50` (no live equivalent yet — translations are en-US-only at launch); the probe uses Cloudflare KV as the overlay store, **Stage 1 production reads from the `translations` table in the app database (via Drizzle) — KV is not the production substrate for translations**
 
 ### 7a.3 URL strategy
 
@@ -870,7 +870,7 @@ Angular's per-locale build emits a single `server.mjs` Worker entry that dispatc
 
 ### 8.2 Admin role
 
-- `profiles` lives in **D1**, keyed to the Supabase Auth user id. Grant admin by setting `profiles.role = 'admin'` on that row — `wrangler d1 execute` against the target environment, or `apps/api/scripts/grant-local-admin.ts` locally. The procedure is `AUTH_AND_RLS.md` §3.3
+- `profiles` lives in the **app database**, keyed to the Supabase Auth user id. Grant admin by setting `profiles.role = 'admin'` on that row: a SQL update against the target environment's database, or `apps/api/scripts/grant-local-admin.ts` locally. The procedure is `AUTH_AND_RLS.md` §3.3
 - Admin routes check `profiles.role === 'admin'` in the **API Worker request guard** — `requireAdmin()` in `apps/api/src/lib/authz.ts`. There is no RLS behind it (§5.3)
 - No admin UI for granting admin in Stage 1 — manual SQL only
 
@@ -916,11 +916,11 @@ The stack-test probe returned 200 for KV-miss with a 5-minute TTL — a gap it d
 
 For tag vocabulary, TTLs, composition rules, the purge endpoint shape, and the SEO header set (which now permits `Vary: Accept-Language` because URL-prefix locale dispatch already segments the cache), see `docs/CACHE_STRATEGY.md`. The implementation lands in [AECI-56](https://linear.app/aec-integrations/issue/AECI-56) (Phase 2.10). The visitor-state-neutral rule (§9.1a) and the pinned-404 trap (§9.1b) above remain authoritative.
 
-**Cloudflare API token scoping.** **Superseded — see `docs/CACHE_STRATEGY.md` §5.** The purge endpoint no longer presents any Cloudflare API token: `POST /admin/purge` invalidates in-process via native `ctx.cache.purge()` (WC-6 / AECI-320), and cross-Worker purge (promote / moderation / datatool) goes through the `aeci-cache-purge-{env}` Cloudflare Queue (WC-5/7). The old `Zone.Cache Purge` token `CF_PURGE_API_TOKEN` was retired in WC-10 ([AECI-324](https://linear.app/aec-integrations/issue/AECI-324)); `CF_ZONE_ID` is kept solely for the AECI-262 WAF firewall-event poll. Should a narrow-scoped Cloudflare token ever be reintroduced, reviewers should reject any change that broadens it beyond the minimal scope it needs.
+**Cloudflare API token scoping.** **Superseded — see `docs/CACHE_STRATEGY.md` §5.** The purge endpoint no longer presents any Cloudflare API token: `POST /admin/purge` invalidates in-process via native `ctx.cache.purge()` (WC-6 / AECI-320), and cross-Worker purge (promote / moderation / the tier-copy workflow) goes through the `aeci-cache-purge-{env}` Cloudflare Queue (WC-5/7). The old `Zone.Cache Purge` token `CF_PURGE_API_TOKEN` was retired in WC-10 ([AECI-324](https://linear.app/aec-integrations/issue/AECI-324)); `CF_ZONE_ID` is kept solely for the AECI-262 WAF firewall-event poll. Should a narrow-scoped Cloudflare token ever be reintroduced, reviewers should reject any change that broadens it beyond the minimal scope it needs.
 
 ### 9.4 API response caching
 
-Worker API responses use `Cache-Control` and Cloudflare KV for hot paths. Data access lives in the private API Worker, which reads Cloudflare D1 via Drizzle over its `DB` binding (ADR 0016); the SSR Worker reaches it over the `env.API` service binding (its same-origin `/api/*` passthrough is the sanctioned browser read path).
+Worker API responses use `Cache-Control` and Cloudflare KV for hot paths. Data access lives in the private API Worker, which reads the app database via Drizzle over its `HYPERDRIVE` binding (ADR 0065, draft; D1 over `DB` until cutover); the SSR Worker reaches it over the `env.API` service binding (its same-origin `/api/*` passthrough is the sanctioned browser read path).
 
 ---
 
@@ -978,7 +978,7 @@ via `ctx.waitUntil`, fail-open):
 
 ### 11.2 Waitlist transition
 
-Pre-launch, the static coming-soon landing page (`apps/landing`) captured emails; post the AECI-257 cut-over these persist to the D1 `mailing_list` table via `POST /api/subscribe` (the legacy Supabase `marketing.waitlist` table is retired). The home's closing CTA carried the same capture forward, so signup survived the apex flip. The signup left the home in AECI-1564: the shared band and `/updates` carry it now. The apex cutover (AECI-247/277) **retires `apps/landing`** — its lead-capture forms and its operator "new signup / feedback" email move to the API Worker (`routes/landing-forms.ts`, to `ADMIN_ALERT_EMAIL`, since AECI-1220 `SUPPORT_EMAIL`), and the closing-CTA island becomes the caller — extracted in AECI-327 into a shared mailing-list signup band (`apps/web/.../shared/mailing-list-signup`) that also rides the directory + detail pages, and which on a fresh signup adds the subscriber's `mailing-list-welcome` first-touch email.
+Pre-launch, the static coming-soon landing page (`apps/landing`) captured emails; post the AECI-257 cut-over these persist to the `mailing_list` table via `POST /api/subscribe` (the legacy Supabase `marketing.waitlist` table is retired). The home's closing CTA carried the same capture forward, so signup survived the apex flip. The signup left the home in AECI-1564: the shared band and `/updates` carry it now. The apex cutover (AECI-247/277) **retires `apps/landing`** — its lead-capture forms and its operator "new signup / feedback" email move to the API Worker (`routes/landing-forms.ts`, to `ADMIN_ALERT_EMAIL`, since AECI-1220 `SUPPORT_EMAIL`), and the closing-CTA island becomes the caller — extracted in AECI-327 into a shared mailing-list signup band (`apps/web/.../shared/mailing-list-signup`) that also rides the directory + detail pages, and which on a fresh signup adds the subscriber's `mailing-list-welcome` first-touch email.
 
 **On launch (the ordered ceremony + rollback live in `docs/runbooks/launch-cutover.md`):**
 - One-time Resend broadcast sends to entire waitlist: "We're live — explore the directory"
@@ -1017,7 +1017,7 @@ Pre-launch, the static coming-soon landing page (`apps/landing`) captured emails
 
 **Bidirectional sync (audit trail):**
 
-Linear issue state changes (status, comments, assignees) post webhooks back to a Worker endpoint at `/api/webhooks/linear`. The Worker writes corresponding entries to `workflow_transitions` (see Section 26) so the audit trail captures the full workflow lifecycle in D1 regardless of where the action originated.
+Linear issue state changes (status, comments, assignees) post webhooks back to a Worker endpoint at `/api/webhooks/linear`. The Worker writes corresponding entries to `workflow_transitions` (see Section 26) so the audit trail captures the full workflow lifecycle in the app database regardless of where the action originated.
 
 ---
 
@@ -1086,7 +1086,7 @@ Client-side initialization in Angular app:
 
 **PostHog gap:** does not see Cloudflare-specific data (CF country, colocation, bot score) or server-only context, **and Tier 3 sees only consented visitors**. The `page_views` table fills both gaps (Section 14.2) and is the authoritative count. It needs no consent banner. Since AECI-1386 it honours DNT/GPC by storing an anonymous counter row, so the count stays complete. Rule of thumb: when someone asks "how many", answer from `page_views`; when they ask "how many **converted**", answer from PostHog.
 
-### 14.2 Server-side page_views (D1)
+### 14.2 Server-side page_views (app database)
 
 A lean server-side log captured by the SSR Worker's gateway on every cacheable page request, edge-cache hit or miss. Stores dimensions PostHog cannot see directly. Schema is defined in Section 5.1 — includes `cf_country`, `cf_colo`, `cf_asn`, `cf_bot_score`, hashed user agent, locale, theme, and denormalized profile role.
 
@@ -1143,7 +1143,7 @@ dispatch goes through `ctx.waitUntil` and a failure warns rather than throws.
 - Requests per minute, error rate, p50/p95/p99 latency
 - Cache hit rate at the edge — *measured from `Cf-Cache-Status` on the Cloudflare dashboard, not from render metrics: since WC-8 a HIT skips the SSR render (`Renderer`) entirely, so it is unmeasurable from inside*
 - Algolia query latency and error rate
-- D1 query latency per endpoint
+- Database query latency per endpoint
 - Audit event volume by action type
 
 **Alerts:**
@@ -1211,7 +1211,7 @@ Existing WAF rules in place (per current setup). Stage 1 additions:
 > state (kept out of scope)". Both halves of that turned out to be wrong. Cloudflare's
 > native `ratelimits` binding needs neither KV nor a Durable Object and keys on an
 > arbitrary string, so **`POST /api/reviews` now enforces "3 per authenticated user per
-> hour" exactly as this section asks** — a per-user burst cap from the binding plus a D1
+> hour" exactly as this section asks** — a per-user burst cap from the binding plus a database
 > `count()` over `reviews` for the hour, because the binding's own window is also capped
 > (at 10 or 60 seconds). Rules A and B are **unchanged**; the new layer sits beneath them
 > in the Worker. **`/api/requests/*` 5-per-IP-per-hour stays approximated permanently**,
@@ -1253,7 +1253,7 @@ API Worker remains private via Cloudflare service binding (per existing architec
 
 ### 15.3 App-table authorization (no RLS)
 
-**There is no row-level security on app tables** — D1 has no PostgREST, no GRANTs and no RLS (ADR 0016). The API Worker request guard is the only authorization layer; see §5.3 for the full statement and `AUTH_AND_RLS.md` (Layer 1) for the model. Every read carries its own filter, and the authz-matrix specs are the acceptance gate. What the guards enforce:
+**There is no row-level security on app tables** — no PostgREST and no RLS policies (ADR 0016, unchanged by ADR 0065). The API Worker request guard is the only authorization layer; see §5.3 for the full statement and `AUTH_AND_RLS.md` (Layer 1) for the model. Every read carries its own filter, and the authz-matrix specs are the acceptance gate. What the guards enforce:
 - Public read on `products`, `vendors`, `integrations`, taxonomy tables, approved reviews
 - Authenticated insert on `reviews`
 - Owner update on own pending reviews
@@ -1281,8 +1281,8 @@ Phased to deliver working software at each step. Each phase ends with a deployab
 - [ ] Spartan **brain** primitives + Angular CDK installed (no `helm` codegen)
 - [ ] Cloudflare Workers deployment pipeline (`wrangler.jsonc`, GitHub Actions) — SSR Worker has `compatibility_flags: ["nodejs_compat"]`
 - [ ] SSR Worker entry implements cookie-stripping middleware for cacheable routes (§9.1a) and URL-prefix locale dispatch (§7a.3a); mirror `apps/web/src/server-runtime.ts`
-- [ ] Cloudflare D1 access via Drizzle in `apps/api/` using the per-request `getDb(env)` client over the native `DB` binding (`apps/api/src/db/client.ts`; no Prisma, no Accelerate, no `DATABASE_URL`/`DIRECT_URL` — ADR 0016). See `DATABASE_SCHEMA.md` §1a.
-- [ ] App-table authorization is **app-layer only** — D1 has no PostgREST/GRANT/RLS; the Worker request guard (`apps/api/src/lib/authz.ts`) is the only authorization layer, gated by the no-leakage authz-matrix specs (see `AUTH_AND_RLS.md` Layer 1)
+- [ ] Database access via Drizzle in `apps/api/` using the per-request `getDb(env)` client (`apps/api/src/db/client.ts`). Built on Cloudflare D1 over the `DB` binding (ADR 0016). On the Postgres flip branch it is `pg` over the `HYPERDRIVE` binding (ADR 0065). No Prisma, no Accelerate. See `DATABASE_SCHEMA.md` §1a.
+- [ ] App-table authorization is **app-layer only** — no PostgREST and no RLS policies; the Worker request guard (`apps/api/src/lib/authz.ts`) is the only authorization layer, gated by the no-leakage authz-matrix specs (see `AUTH_AND_RLS.md` Layer 1)
 - [ ] Service binding between SSR Worker and API Worker
 - [ ] Browser + Worker telemetry installed and reporting *(shipped as Datadog RUM + Worker SDK, AECI-31; migrated to PostHog under ADR 0024, with the Datadog leg deleted at AECI-651)*
 - [ ] Basic layout shell: header, footer, navigation (all strings i18n-wrapped)
@@ -1446,7 +1446,7 @@ No schema migrations required for the Stage 2 **vendor portal** — only new end
 | AECi | AEC Integrations, the platform (short form / nickname) |
 | AEC | Architecture, Engineering, and Construction |
 | SSR | Server-side rendering |
-| RLS | Row-level security (a Postgres feature). **Not used on app tables** — those live in D1, which has none; authorization is app-layer (ADR 0016, §5.3) |
+| RLS | Row-level security (a Postgres feature). **Not used on app tables**. Authorization is app-layer (ADR 0016, §5.3) |
 | WAF | Web Application Firewall |
 | Edge | Cloudflare's global network of POPs |
 | InstantSearch | Algolia's frontend search library |
@@ -1486,7 +1486,7 @@ On any write to products, vendors, or integrations, a Cloudflare Worker submits 
 
 This runs as part of the single write-event pipeline described in Section 20.5. **Since AECI-943 that pipeline has two writers and two queues**, and the four facts a reader needs before touching either are in "Two writers, two queues" below.
 
-> **Implemented (AECI-236), rebuilt as a buffer + drain (AECI-826), given a second appender (AECI-944).** The API Worker's `POST /api/promote` post-commit pipeline computes the affected public URLs (`apps/api/src/routes/promote-indexnow-urls.ts`) and **appends them to the `indexnow_queue` D1 table** right where the Cache-Tag purge fires — best-effort, failures logged, never blocking the write. A separate cron (`apps/api/src/lib/indexnow-drain.ts`), **daily at `5 0 * * *` since AECI-1136** (every 20 minutes before), reads the buffer highest tier first and submits up to 10,000 URLs to IndexNow (`apps/api/src/lib/indexnow.ts`) in **one** request, then deletes exactly what it sent. *(Since AECI-1476 the request leaves from a GitHub Actions runner, not the Worker; the cron only expires and counts. See the AECI-1476 note at the end of this section.)* **Since AECI-1183 it first logs every URL it sent** to `recrawl_submissions` (`DATABASE_SCHEMA.md` §9.6a), with the outcome (`accepted`, `refused` or `failed`) and the HTTP status. The log rows, the delete and the `indexnow.drained` audit row commit in one `db.batch` and share one `batchId`. A refused or failed run still writes its log rows, in a batch of its own, and leaves the queue rows for tomorrow. Retired-slug URLs are never sent and never logged. The log is kept forever. The SSR Worker serves the `{key}.txt` verification file at the site root (`apps/web/src/server/routes/indexnow-key.ts`). Gated on `INDEXNOW_KEY` + `PUBLIC_SITE_URL`, provisioned **only at public launch** (alongside `ALLOW_INDEXING="true"`) so a `noindex` site is never pinged — and the same gate governs the buffer, so a pre-launch tier never accumulates rows a later key would suddenly release.
+> **Implemented (AECI-236), rebuilt as a buffer + drain (AECI-826), given a second appender (AECI-944).** The API Worker's `POST /api/promote` post-commit pipeline computes the affected public URLs (`apps/api/src/routes/promote-indexnow-urls.ts`) and **appends them to the `indexnow_queue` table** right where the Cache-Tag purge fires — best-effort, failures logged, never blocking the write. A separate cron (`apps/api/src/lib/indexnow-drain.ts`), **daily at `5 0 * * *` since AECI-1136** (every 20 minutes before), reads the buffer highest tier first and submits up to 10,000 URLs to IndexNow (`apps/api/src/lib/indexnow.ts`) in **one** request, then deletes exactly what it sent. *(Since AECI-1476 the request leaves from a GitHub Actions runner, not the Worker; the cron only expires and counts. See the AECI-1476 note at the end of this section.)* **Since AECI-1183 it first logs every URL it sent** to `recrawl_submissions` (`DATABASE_SCHEMA.md` §9.6a), with the outcome (`accepted`, `refused` or `failed`) and the HTTP status. The log rows, the delete and the `indexnow.drained` audit row commit in one batch (`runBatch`) and share one `batchId`. A refused or failed run still writes its log rows, in a batch of its own, and leaves the queue rows for tomorrow. Retired-slug URLs are never sent and never logged. The log is kept forever. The SSR Worker serves the `{key}.txt` verification file at the site root (`apps/web/src/server/routes/indexnow-key.ts`). Gated on `INDEXNOW_KEY` + `PUBLIC_SITE_URL`, provisioned **only at public launch** (alongside `ALLOW_INDEXING="true"`) so a `noindex` site is never pinged — and the same gate governs the buffer, so a pre-launch tier never accumulates rows a later key would suddenly release.
 
 > **Two writers, two queues (AECI-943: AECI-944 / AECI-945 / AECI-946, 2026-09-14).** Two things changed and they are independent. **(1) The vendor portal now announces its own writes.** `enqueueIndexNowUrls` had exactly one caller, the promote hook. It now has a second: every vendor-portal write that changes a public page, through a `recrawl` parameter on `afterVendorWrite` (`apps/api/src/routes/vendor-shared.ts`), with `source = 'vendor'` on the row. Eight endpoints reached it at AECI-944: `PATCH /api/vendor/profile`, `PATCH /api/vendor/products/:id`, the three `/api/vendor/products/:id/versions` writes, `POST /api/vendor/claims`, and the attestation `PUT` and `DELETE`. The integration-ownership writes added since reach it too: the owner's claim, edit, per-side links, create, retire and restore, an accepted contest, and the evidenced-pair edit. The version writes name **pair pages only** — a `product_versions` row renders on the pair page and nowhere else — and they resolve the counterpart slugs with a post-commit read (`apps/api/src/lib/product-pair-slugs.ts`), because a pair-page URL is built from two product slugs and the handler holds one. The hook sits on the shared tail rather than on each handler, so every future vendor write inherits it and a writer that changes no public page opts out by passing nothing. A product edit resolves the trade publication floor post-commit via `resolvePublishedTradeSlugs`, exactly as promote does, so a sub-floor `noindex` trade page is never announced. **(2) Google gets its own queue**, `gsc_recrawl_queue` (`DATABASE_SCHEMA.md` §9.8, migration `0036_youthful_vengeance.sql`), fed by the same two writers. It is a **worklist a human drains**, not a buffer a cron submits, because Search Console's Request Indexing is a browser action and there is no API that accepts our content types. The reasoning, and the two automated alternatives that were declined, are **ADR 0031**.
 >
@@ -1507,7 +1507,7 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 > - **Nothing ages a Google row out, and nothing must.** `indexnow_queue` drops rows past `INDEXNOW_QUEUE_MAX_AGE_DAYS` (9) because a missed ping is recoverable from the sitemap. A row silently dropped from the Google worklist is work no human ever saw. There is no staleness sweep here and there must not be one.
 > - **Both queues gate on `INDEXNOW_KEY` AND `PUBLIC_SITE_URL`.** That reuse looks wrong for a table with nothing to do with IndexNow and is deliberate. The API Worker has no `ALLOW_INDEXING` var, that one lives on the SSR Worker, and `INDEXNOW_KEY` is provisioned only where `ALLOW_INDEXING="true"`. It is therefore the only available "this environment is public and indexable" signal inside this Worker. A second var expressing the same fact would mean five more wrangler blocks to keep in step.
 >
-> **The operator surface is `/admin/reindex`** (AECI-946, `ADMIN_PANEL_SPEC.md` §5.11), an Operations-group screen with a nav badge, over `GET /api/admin/reindex` and `DELETE /api/admin/reindex/:id`. Done **deletes** the row rather than flagging it, so an empty screen means genuinely nothing is pending. That delete emits one `audit_log` row, `action='reindex.cleared'`, in the same `db.batch`, attributed to the admin. See §26.1 for why the scheduled-deletion summary-row allowance does not reach it. Since AECI-1185 Done asks whether the operator requested indexing, and the DELETE requires `?outcome=requested|not_requested`. A `requested` clear also writes one `gsc_manual` row to `recrawl_submissions` with the row's causes, in the same batch, and the audit row carries `metadata.outcome` and `metadata.batchId`. A `not_requested` clear writes no submission row. Either is the operator's account of what they did, never evidence that Google indexed the page.
+> **The operator surface is `/admin/reindex`** (AECI-946, `ADMIN_PANEL_SPEC.md` §5.11), an Operations-group screen with a nav badge, over `GET /api/admin/reindex` and `DELETE /api/admin/reindex/:id`. Done **deletes** the row rather than flagging it, so an empty screen means genuinely nothing is pending. That delete emits one `audit_log` row, `action='reindex.cleared'`, in the same batch (`runBatch`), attributed to the admin. See §26.1 for why the scheduled-deletion summary-row allowance does not reach it. Since AECI-1185 Done asks whether the operator requested indexing, and the DELETE requires `?outcome=requested|not_requested`. A `requested` clear also writes one `gsc_manual` row to `recrawl_submissions` with the row's causes, in the same batch, and the audit row carries `metadata.outcome` and `metadata.batchId`. A `not_requested` clear writes no submission row. Either is the operator's account of what they did, never evidence that Google indexed the page.
 >
 > **New metric `aeci.gsc_recrawl.queued`**, tagged `source:promote` or `source:vendor` — both writers emit it, so split the series by `source` before reading it. `docs/OBSERVABILITY.md` carries the catalogue entry and the one behaviour change this causes to the existing IndexNow refusal alert.
 
@@ -1562,15 +1562,15 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 > Ruling 2026-09-28 (Chris): daily send, tiered by the GSC reason-to-tier map, highest tier first with tier 4
 > last, no artificial cap below IndexNow's 10,000-URL limit. So:
 >
-> - The drain runs at **`5 0 * * *`** and sends up to **10,000 URLs in one request**, read from D1 in keyset
->   pages of 2,000 (D1's ~1 MB response cap).
+> - The drain runs at **`5 0 * * *`** and sends up to **10,000 URLs in one request**, read from the database in keyset
+>   pages of 2,000 (sized for D1's ~1 MB response cap; the page size stays until phase 4, AECI-2648).
 > - `indexnow_queue.priority` holds the tier (`DATABASE_SCHEMA.md` §9.6). The tier comes from the Google table
 >   above: `indexNowEntriesByTier` gives each IndexNow URL the tier of the Google entry for the same URL, and 4
 >   when there is none (hub and facet pages). A second event on a queued URL may raise its tier, never lower it,
 >   and never refreshes `queued_at`. Since AECI-1130 a hub or facet page is queued only when its list of
 >   entries changed, so tier 4 holds far fewer of them.
 > - Read order is `priority ASC, queued_at ASC, id ASC`. The drain deletes exactly the ids it read, 100 per
->   statement, in the same `db.batch` as the summary audit row.
+>   statement, in the same batch (`runBatch`) as the summary audit row.
 > - The cost is latency: up to a day instead of up to 20 minutes. The seven-day expiry is unchanged and now
 >   means seven daily attempts. ADR 0025's 2026-09-28 amendment is the record.
 >
@@ -1624,7 +1624,7 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 >
 > - **00:05 UTC, the cron** (`indexnow-drain`, `runIndexNowHousekeeping`). It expires rows past the nine-day window and emits the `pending` and `deferred` gauges and the `aeci.indexnow.drain` heartbeat. It never reads a drain set and never calls IndexNow.
 > - **00:20 UTC, the runner** (`.github/workflows/indexnow-send.yml`, `apps/api/scripts/indexnow-runner.ts`). It calls `POST /api/internal/indexnow/batch`, which reads the drain set exactly as before: `priority ASC, queued_at ASC, id ASC`, up to 10,000 in keyset pages, resend window applied, retired slugs filtered last. Retired rows are consumed there, delete plus an `indexnow.drained` audit row with `reason: 'retired'`, in one batch. The route mints the `batchId` and returns the URLs, their queue ids and the public host, key and key location. The runner sends them in one `callIndexNow` request and posts the status to `POST /api/internal/indexnow/batch/:batchId/result`.
-> - **The result route** is idempotent on `batchId`: if any `recrawl_submissions` row carries it, or its `indexnow-send` `job_runs` row exists, it writes nothing. It re-reads the posted ids from `indexnow_queue` and ignores any no longer there, so the tiers come from the rows. On a 2xx it writes the log rows, the cause copy, the delete, the orphan sweep and the audit row in one `db.batch`. On a refusal it writes the log rows in a best-effort batch of their own and deletes nothing. With `attempts: 0` it logs nothing. Every non-replayed result then writes one `job_runs` row, job `indexnow-send`, whose `detail` names the `batchId`, outcome, status, attempts and counts, and the reason on a refusal. That row is the durable record of a refused batch, which has no audit row (ruling 2026-10-27). A failed `job_runs` write changes neither the response nor the ledger.
+> - **The result route** is idempotent on `batchId`: if any `recrawl_submissions` row carries it, or its `indexnow-send` `job_runs` row exists, it writes nothing. It re-reads the posted ids from `indexnow_queue` and ignores any no longer there, so the tiers come from the rows. On a 2xx it writes the log rows, the cause copy, the delete, the orphan sweep and the audit row in one batch (`runBatch`). On a refusal it writes the log rows in a best-effort batch of their own and deletes nothing. With `attempts: 0` it logs nothing. Every non-replayed result then writes one `job_runs` row, job `indexnow-send`, whose `detail` names the `batchId`, outcome, status, attempts and counts, and the reason on a refusal. That row is the durable record of a refused batch, which has no audit row (ruling 2026-10-27). A failed `job_runs` write changes neither the response nor the ledger.
 > - **Auth.** Both routes take `Authorization: Bearer <INDEXNOW_RUNNER_TOKEN>`, a production-only Worker secret pushed by `promote-to-prod.yml`. They are not rate-limited (`docs/waf-rate-limits.md` §6.2). Staging and demo have no `INDEXNOW_KEY`, so the batch route answers `{ skipped: 'no_creds' }`. Contracts: `API_CONTRACTS.md` §6.12a.
 > - **Telemetry.** `aeci.indexnow.submit` and `aeci.indexnow.submitted_urls` now carry `source:runner`. The batch route emits `aeci.indexnow.batch{outcome:ok|empty|skipped}` on every authenticated call. It is the runner's liveness heartbeat in the CI sweep, because the refusal alert needs three submissions in 72 h and a runner that stopped calling makes none.
 
@@ -1817,7 +1817,7 @@ Cloudflare Worker runs daily at 04:00 UTC. Checks for:
 - Indexable pages sharing a `<title>`: products or vendors whose names match ignoring case, products across vendors (AECI-1056, severity `warn`)
 - Product and vendor pages that fall to the site-wide default meta description (AECI-1056, severity `warn`)
 - Brandfetch logo URLs returning 404 (sample check, not exhaustive)
-- Algolia index drift (record count mismatch with D1)
+- Algolia index drift (record count mismatch with the app database)
 - Vendors whose `verified` flag disagrees with their entitlement (AECI-609, severity `error`)
 - A live taxonomy term in any of the five tables with a NULL or blank `description` (AECI-962, severity `error`)
 - Full-document arrivals missing their network metadata `cf_asn` (AECI-868, severity `error`)
@@ -1826,7 +1826,7 @@ Cloudflare Worker runs daily at 04:00 UTC. Checks for:
 
 > **Amendment (AECI-592, 2026-09-13) — two checks retired, one invariant guard added.**
 > The two struck lines above were **unreachable**, and had returned zero rows on every run
-> since they shipped. `POST /api/promote` is D1's only INSERT path into `products` and
+> since they shipped. `POST /api/promote` is the app database's only INSERT path into `products` and
 > `vendors`, and it hard-codes `promotion_status='promoted'` on all four of its branches;
 > the promote payload carries no status field, so a caller cannot supply one; and retraction
 > is a hard `DELETE` (`apps/api/src/lib/retract-product.ts`), not a status transition. So
@@ -1873,8 +1873,8 @@ Output: email summary to Chris and Bill at 04:30 UTC. No automatic remediation �
 >
 > **Self-healing update (AECI-266):** the daily 09:00 cron no longer stops at reporting — right
 > after emitting the `index_drift` gauge it runs the orphan sweep (`apps/api/src/lib/algolia-orphans.ts`):
-> browse every objectID per index, diff against the authoritative promoted-id set from D1, and
-> `deleteObject` the orphans (objects with no promoted D1 row — what the incremental sync
+> browse every objectID per index, diff against the authoritative promoted-id set from the app database, and
+> `deleteObject` the orphans (objects with no promoted row — what the incremental sync
 > structurally can't see to delete). The sweep is **delete-only and safety-capped** (≤50 objects
 > and ≤20% of an index per pass; a larger purge is refused and surfaced via
 > `aeci.algolia.orphans_skipped_cap` for an operator to confirm with
@@ -1882,8 +1882,8 @@ Output: email summary to Chris and Bill at 04:30 UTC. No automatic remediation �
 >
 > **Positive drift (records missing from the index) is only partly repaired by the 08:00
 > incremental sync** — corrected by AECI-789. That sync is watermark-windowed, so a row last
-> touched before the watermark is never re-pushed; the repair is a full rebuild via the datatool's
-> `POST /api/reindex` (`docs/runbooks/alerts.md` "Algolia index drift"). The AECI-138 bulk sync this note
+> touched before the watermark is never re-pushed; the repair is a full rebuild with
+> `ops:algolia-full-reindex` (`docs/runbooks/alerts.md` "Algolia index drift"). It replaced the datatool's `POST /api/reindex` (AECI-2637). The AECI-138 bulk sync this note
 > once pointed to as the repair path never landed.
 >
 > **The sweep's authoritative id-set spans both delivered-tier tables** (`integrations` and
@@ -1902,13 +1902,13 @@ Output: email summary to Chris and Bill at 04:30 UTC. No automatic remediation �
 - Vendor data changes are not versioned in Stage 1 — added in Stage 2 when vendors edit their own data
 - Admin actions (review approval, ban application) logged with admin user ID and timestamp
 
-### 23.4 Reconciliation between the review app and D1
+### 23.4 Reconciliation between the review app and the app database
 
-The **review app** is the curator workspace; **D1** is the production read store. Reconciliation:
+The **review app** is the curator workspace; the **app database** is the production read store. Reconciliation:
 
-- Promotion from the review app into D1 is a manual curator action (status flip to `promotion_status='promoted'`) that pushes one way through `POST /api/promote`
-- A daily 09:00 UTC GitHub Actions job (`.github/workflows/promote-strand-audit.yml`, AECI-796) reads the review app over its MCP and reports rows that promoted into D1 under an id the review app no longer resolves. It is **fail-closed** — a missing `AECI_MCP_TOKEN` exits 2 and goes red
-- The broader count-drift check in the §23.1 data-quality job is **not built**. The only drift check running today is Algolia-vs-D1 (§23.1, AECI-140/266)
+- Promotion from the review app into the app database is a manual curator action (status flip to `promotion_status='promoted'`) that pushes one way through `POST /api/promote`
+- A daily 09:00 UTC GitHub Actions job (`.github/workflows/promote-strand-audit.yml`, AECI-796) reads the review app over its MCP and reports rows that promoted into the app database under an id the review app no longer resolves. It is **fail-closed** — a missing `AECI_MCP_TOKEN` exits 2 and goes red
+- The broader count-drift check in the §23.1 data-quality job is **not built**. The only drift check running today is Algolia-vs-database (§23.1, AECI-140/266)
 - No automatic sync in the other direction; curators control promotion timing
 
 ---
@@ -2069,10 +2069,10 @@ Captures every state-changing event across the platform.
 > the schema doc is right.
 
 ```sql
--- Cloudflare D1 / SQLite (ADR 0016). Ids are application-generated UUID `text`
--- (`crypto.randomUUID()`), timestamps are ISO-8601 `text`, and JSON columns are
--- `text` read through Drizzle's `{ mode: 'json' }`. There is no `uuid`, `jsonb`,
--- `timestamptz` or `gen_random_uuid()` in this database.
+-- Shown in the D1 / SQLite form (ADR 0016). Ids are application-generated UUID `text`
+-- (`crypto.randomUUID()`) and timestamps are ISO-8601 `text` on both stores. On the
+-- Postgres flip branch (ADR 0065) the three JSON columns are `jsonb`, not `text`.
+-- DATABASE_SCHEMA.md §8.4 is the source of truth.
 create table audit_log (
   id text primary key not null,
   actor_id text references profiles(id), -- who did it (null for system/anonymous)
@@ -2105,7 +2105,7 @@ create index audit_log_actor_idx on audit_log(actor_id, created_at) where actor_
 
 **Naming convention:** dot-separated `entity.action` (e.g. `review.approved`, `product.created`, `vendor.updated`, `claim.submitted`, `claim.approved`).
 
-**Coverage.** Every write path in the API Worker that changes **domain state** emits its `audit_log` row via `auditInsert()` (`apps/api/src/lib/audit.ts`) inside the **same** `db.batch([...])` as the mutation — D1 has no interactive transactions, so the batch is the atomic unit (ADR 0016 / AECI-249). Failure to log is a transactional failure: the batch rolls back, so no domain state change commits without its audit entry.
+**Coverage.** Every write path in the API Worker that changes **domain state** emits its `audit_log` row via `auditInsert()` (`apps/api/src/lib/audit.ts`) inside the **same** `runBatch(db, [...])` as the mutation. On the Postgres flip branch `runBatch` runs the statements as one SERIALIZABLE transaction and retries the whole batch up to 3 times on SQLSTATE 40001 or 40P01 (ADR 0065 §2.3). On D1 it passed through to `db.batch`, because D1 has no interactive transactions (ADR 0016 / AECI-249). Failure to log is a transactional failure: the batch rolls back, so no domain state change commits without its audit entry.
 
 **Domain state** means the catalog, users and profiles, reviews and moderation, claims and attestations, requests and workflows — anything a person changed, or that changes what a visitor sees.
 
@@ -2115,7 +2115,7 @@ create index audit_log_actor_idx on audit_log(actor_id, created_at) where actor_
 - `stats_cache` (the 07:00 home-stats job and the Algolia sync watermark) and the denormalized product counters (`lib/recompute-counts.ts`), which have never emitted audit rows.
 - `metrics_daily` and `job_runs` (`ADMIN_PANEL_SPEC.md` §7.1, §7.2) — **shipped 2026-08-13** with AECI-581 and AECI-583. *(Since AECI-820 `metrics_daily` has a second writer, the weekly search ingest, whose rows are external figures and fail leg (a). They are exempt by a second route, an operator-only reading of an external system, whose four-leg test is ADR 0022's 2026-11-24 amendment. Its four `www_sitemap.*` keys, and since AECI-821 the two Bing `sitemap_*` keys, are run-time readings and not reproducible. The amendment says why they are exempt anyway.)*
 - `indexnow_queue` (§20.2 / AECI-826) — the IndexNow submission buffer. Derived from the write that already audited, invisible on every public surface, and regenerated by the next write touching that page. Its **INSERTs** are exempt; its scheduled **DELETE** is not — see the exception below. *(Two appenders since AECI-944: the promote hook and `afterVendorWrite`. A second appender changes nothing here, because the test is the entity class of the row, not who wrote it.)*
-- `notification_sends` (`DATABASE_SCHEMA.md` §9.9 / AECI-1202) — the email send ledger, one row per send attempt per recipient. An append-only event log: the row is the record of the send, invisible on every public surface. Written per row outside any `db.batch`, in its own try/catch, and a ledger failure never stops the mail. Its scheduled **DELETE** (400 days, `ADMIN_PANEL_SPEC.md` §7.4) is not exempt, under the exception below.
+- `notification_sends` (`DATABASE_SCHEMA.md` §9.9 / AECI-1202) — the email send ledger, one row per send attempt per recipient. An append-only event log: the row is the record of the send, invisible on every public surface. Written per row outside any batch, in its own try/catch, and a ledger failure never stops the mail. Its scheduled **DELETE** (400 days, `ADMIN_PANEL_SPEC.md` §7.4) is not exempt, under the exception below.
 - `notification_delivery_events` (`DATABASE_SCHEMA.md` §9.9a / AECI-1222) — Resend's delivery events for those sends, written by `POST /api/webhooks/resend`. An append-only event log, invisible on every public surface. Its scheduled **DELETE** (400 days, `ADMIN_PANEL_SPEC.md` §7.4) is not exempt, under the exception below.
 - `stripe_events` (`DATABASE_SCHEMA.md` §8.6g / AECI-1500) — the Stripe webhook's dedup ledger, one row per handled event, written as the first statement of `POST /api/webhooks/stripe`'s batch. The subscription, acceptance and billing writes the event causes audit in that same batch. Append-only, invisible on every public surface (ADR 0022's 2026-10-28 amendment).
 - `legal_notice_deliveries` (`DATABASE_SCHEMA.md` §8.6j / AECI-1620) — one row per published legal version and company recording how that company's change notice went (`queued`, `delivered`, `no_recipients`, `dropped`, `expired`), written by `lib/legal-notice.ts`. A delivery log of an outbound send; the publish, each fan-out outcome and the expiry audit in their own batches. Never deleted (ADR 0022, 2026-11-12 amendment).
@@ -2123,8 +2123,8 @@ create index audit_log_actor_idx on audit_log(actor_id, created_at) where actor_
 - `ownership_sync_deliveries` (`DATABASE_SCHEMA.md` §9.14 / AECI-1418) — one row per delivery attempt of the ownership message to the review app, written by the queue consumer (`lib/ownership-sync.ts`). A delivery log of an outbound call; the ownership change it reports audited in its own batch. Its scheduled **DELETE** (400 days, `ADMIN_PANEL_SPEC.md` §7.4) is not exempt, under the exception below (ADR 0022, 2026-10-20 amendment).
 - `page_view_classifications` (`DATABASE_SCHEMA.md` §9.7 / AECI-1345) — the versioned traffic classification record, one row per page view per classifier version, written by the nightly `traffic-classify` cron (`lib/traffic-classification-writer.ts`). Derived from `page_views`, invisible on every public surface, and reproducible by re-running the classifier. Its scheduled **DELETE** (the `page_views` window, `ADMIN_PANEL_SPEC.md` §7.4) is not exempt, under the exception below (ADR 0022, 2026-10-21 amendment).
 - `page_view_classification_days` (`DATABASE_SCHEMA.md` §9.7a / AECI-940) — the classification-day ledger, one row per day and classifier version with the latest evaluation time, upserted by the traffic classification writer (`lib/traffic-classification-writer.ts`) in the same batch as the classification rows it describes. Derived from `page_view_classifications` and rebuilt from it by a one-time backfill, invisible on every public surface. Its scheduled **DELETE** rides the 03:00 prune's one `retention.pruned` row (ADR 0022, 2026-12-15 amendment).
-- `page_views_archive_days` (`DATABASE_SCHEMA.md` §9.15 / AECI-1228) — the ledger of the permanent `page_views` archive in R2 (ADR 0050), one row per archived day, written by the 03:00 retention job (`lib/page-views-archive.ts`) only after R2 and a D1 recount confirmed the copy. It records a copy of log-class data and changes no domain state. Invisible on every public surface, and the next run rewrites a lost row. Never deleted. The prune reads it as a precondition, and the prune's scheduled DELETE still emits its one summary row (ADR 0022's 2026-10-29 amendment).
-- `page_view_product_daily` and its ledger `page_view_product_daily_builds` (`DATABASE_SCHEMA.md` §9.18 / AECI-2262) — the per-product daily page-view rollup, rebuilt from `page_views` and `page_view_classifications` by the nightly `traffic-classify` job (`lib/page-view-product-daily.ts`). Like `stats_cache`, it backs the public home "Most viewed" row and qualifies because it is fully recomputable from data already in D1. The rebuild deletes and re-inserts a day in one batch, which re-derives everything it removes. Its retention DELETE at `page_views`' cutoff rides the prune's one summary row (ADR 0022, 2026-12-06 amendment). The ledger is never deleted.
+- `page_views_archive_days` (`DATABASE_SCHEMA.md` §9.15 / AECI-1228) — the ledger of the permanent `page_views` archive in R2 (ADR 0050), one row per archived day, written by the 03:00 retention job (`lib/page-views-archive.ts`) only after R2 and a database recount confirmed the copy. It records a copy of log-class data and changes no domain state. Invisible on every public surface, and the next run rewrites a lost row. Never deleted. The prune reads it as a precondition, and the prune's scheduled DELETE still emits its one summary row (ADR 0022's 2026-10-29 amendment).
+- `page_view_product_daily` and its ledger `page_view_product_daily_builds` (`DATABASE_SCHEMA.md` §9.18 / AECI-2262) — the per-product daily page-view rollup, rebuilt from `page_views` and `page_view_classifications` by the nightly `traffic-classify` job (`lib/page-view-product-daily.ts`). Like `stats_cache`, it backs the public home "Most viewed" row and qualifies because it is fully recomputable from data already in the app database. The rebuild deletes and re-inserts a day in one batch, which re-derives everything it removes. Its retention DELETE at `page_views`' cutoff rides the prune's one summary row (ADR 0022, 2026-12-06 amendment). The ledger is never deleted.
 - `outbound_link_checks` (`DATABASE_SCHEMA.md` §9.19 / AECI-1060) — the result of the weekly outbound dead-link check, one row per URL, upserted by the `aeci-link-check-{env}` consumer (`lib/outbound-links.ts`). An append-style probe log of external HTTP results, invisible on every public surface (it hides nothing and changes no page), and rebuilt by two weekly runs. It upserts and is never deleted, so it has no retention DELETE (ADR 0022, 2026-12-07 amendment).
 - `search_console_daily`, `search_console_url_status`, `search_console_query_windows`, the day pull ledger `search_console_pulls` and the window pull ledger `search_console_window_pulls` (`DATABASE_SCHEMA.md` §9.20 to §9.24 / AECI-936, migrations 0161 and 0162) — per-URL figures Google Search Console and Bing Webmaster Tools report, with the catalogue entity resolved from the URL, and the run bookkeeping that says which days and windows were pulled. External readings, exempt by the operator-only route of ADR 0022's 2026-11-24 amendment, not by the three-part test. The weekly Google pull (`lib/search-console-pages.ts`) writes all but `search_console_url_status`. A re-pull deletes a day's or window's rows before it writes them again; those DELETEs are part of the same exempt run, not a retention prune. Never pruned, so no retention DELETE (ADR 0022, 2026-12-15 amendment). The vendor handoff (AECI-2499) re-runs the operator-only test before a vendor surface reads them.
 - `outbound_click_daily` and its day ledger `outbound_click_pulls` (`DATABASE_SCHEMA.md` §9.25 and §9.26 / AECI-940, migration 0163) — daily totals of the consented PostHog `external_link_clicked` event by source page, link owner, origin and purpose, and the run bookkeeping that says which UTC days are stored. An external reading, exempt by the operator-only route of ADR 0022's 2026-11-24 amendment. The ingest route's writer (`lib/outbound-clicks.ts`) deletes a re-posted day's rows before it writes them again, and prunes rows past 730 days in the same batch, with no `retention.pruned` row. Those are the exempt run's own deletes. The vendor handoff (AECI-2499) re-runs the test (ADR 0022, 2026-12-16 amendment).
@@ -2135,7 +2135,7 @@ create index audit_log_actor_idx on audit_log(actor_id, created_at) where actor_
 - `claim_thread_reads` (`DATABASE_SCHEMA.md` §8.10 / AECI-1534) — per-seat read markers on private row threads (`STAGE_2_ATTESTATIONS_SPEC.md` §15.8). A per-user service log under ADR 0022's amendment of 2026-10-29. It records that a seat opened a thread. Only that seat sees its effect, as "unread". It cascades with the profile and goes with its thread in the 2-year retention sweep, whose scheduled **DELETE** is not exempt.
 - `recrawl_submissions` (`DATABASE_SCHEMA.md` §9.6a / AECI-1183) — the search-engine submission log, one row per URL per submission attempt. It does **not** pass the three-part test: it is not reproducible, and a vendor will read it (AECI-1187). It is exempt as an **append-only evidence log**, a class the ADR 0022 amendment of 2026-10-04 defines with four rules. Rows are never updated. Rows are never deleted, so `retention-prune` excludes the table. Only the IndexNow drain and the admin reindex clear (a `requested` clear, AECI-1185) write it. Every batch is tied to an audited row by `batch_id`: the drain's `indexnow.drained` row or the clear's `reindex.cleared` row carries it as `metadata.batchId`. A refused drain run writes no audit row, so its `batch_id` is named in `job_runs.detail` instead.
 - `recrawl_submission_causes` and `recrawl_queue_causes` (`DATABASE_SCHEMA.md` §9.6b / AECI-1184) — why each submitted URL was queued. `recrawl_submission_causes` is on the same append-only evidence-log footing as `recrawl_submissions`: never updated, never deleted, written only by the drain and the admin clear (AECI-1185) in the same batch as the submission rows it points at. Its `audit_log_id` column points back at the vendor write's own audit row, which `auditInsert` now mints onto the entry before the batch runs. `recrawl_queue_causes` is transient and ordinary derived log class: derived from a write that already audited, invisible, and swept once its URL leaves the queue.
-- `gsc_recrawl_queue` (§20.2 / AECI-945) — the Google re-crawl worklist, on exactly the same grounds. **Its operator DELETE is the one row in this list that audits per row rather than per run**, and not through the scheduled-deletion exception below. *(Its scheduled close, added by AECI-1236, is a separate writer and does follow the exception. See the third writer below.)* It is an operator clicking Done on an admin screen, so the ordinary per-write rule reaches it directly: `action='reindex.cleared'`, `entity_type='gsc_recrawl_queue'`, in the same `db.batch` as the delete, attributed to the admin rather than to `'system'`.
+- `gsc_recrawl_queue` (§20.2 / AECI-945) — the Google re-crawl worklist, on exactly the same grounds. **Its operator DELETE is the one row in this list that audits per row rather than per run**, and not through the scheduled-deletion exception below. *(Its scheduled close, added by AECI-1236, is a separate writer and does follow the exception. See the third writer below.)* It is an operator clicking Done on an admin screen, so the ordinary per-write rule reaches it directly: `action='reindex.cleared'`, `entity_type='gsc_recrawl_queue'`, in the same batch (`runBatch`) as the delete, attributed to the admin rather than to `'system'`.
 
 These are observable through `job_runs` and the emitted metrics instead, not through the audit log. Note the exemption test is **entity class, not actor class**: a system or cron actor writing domain state still audits — `actor_type` already permits `'system'`, and `POST /api/promote` uses it throughout.
 
@@ -2145,9 +2145,9 @@ These are observable through `job_runs` and the emitted metrics instead, not thr
 
 > **Two writers satisfy this rule, not one.** The 03:00 retention prune is the original. The daily IndexNow drain (§20.2 / AECI-826; `*/20` until AECI-1136) is the second: it deletes the `indexnow_queue` rows it has just submitted, and the rows it drops for exceeding the staleness window, each with one summary row carrying `action='indexnow.drained'` and a `metadata.reason` of `submitted` or `expired`. Since AECI-1476 the deletes have three callers, all scheduled: the 00:05 cron (`expired`), the runner's batch call (`retired`, a URL whose slug now redirects) and its result call (`submitted`). Since AECI-1183 a `submitted` row also carries `metadata.batchId`, which every `recrawl_submissions` row of that run shares, so the summary row is no longer the only record of what was sent. Its delete is queue consumption rather than data retention, and the rule is written without that distinction — following it costs one statement and is wanted anyway, because a bug there silently drops URLs out of the only automated discovery channel we have. **"No change, no row" applies to both**, so an empty drain writes nothing at all.
 
-> **A third queue delete exists and this exception does NOT cover it (AECI-946).** `DELETE /api/admin/reindex/:id` removes one `gsc_recrawl_queue` row when the operator clicks Done. It looks like the drain's delete and is governed by the opposite rule, because **it is not scheduled**. The exception above exists to stop a cron erasing its own tracks with one cheap summary row. An operator action on an admin screen has an actor, a request and a single subject, so the ordinary per-write invariant applies unchanged: one `audit_log` row per cleared row, in the same `db.batch`, `actor_type` the admin rather than `'system'`. Reading the exception as "queue deletes get summary rows" is the mistake to avoid. The discriminator is *scheduled*, not *queue*.
+> **A third queue delete exists and this exception does NOT cover it (AECI-946).** `DELETE /api/admin/reindex/:id` removes one `gsc_recrawl_queue` row when the operator clicks Done. It looks like the drain's delete and is governed by the opposite rule, because **it is not scheduled**. The exception above exists to stop a cron erasing its own tracks with one cheap summary row. An operator action on an admin screen has an actor, a request and a single subject, so the ordinary per-write invariant applies unchanged: one `audit_log` row per cleared row, in the same batch (`runBatch`), `actor_type` the admin rather than `'system'`. Reading the exception as "queue deletes get summary rows" is the mistake to avoid. The discriminator is *scheduled*, not *queue*.
 
-> **A third scheduled writer: the Google inspection run (AECI-1236).** The daily `gsc-inspect` cron deletes `gsc_recrawl_queue` rows that Google reports as already recrawled after the last change. It follows the exception above. Each batch writes one summary row in the same `db.batch`: `action='reindex.auto_cleared'`, `actor_type='system'`, `entity_type='gsc_recrawl_queue'`. `metadata.rows` lists every cleared row with its id, url, priority, reason, `queued_at`, `last_changed_at` and Google's last crawl. A batch that closes nothing writes no row. The same run's tag `UPDATE`s (`inspected_at`, `last_crawl_at`, `coverage_state`, `inspect_reason`) are derived, log-class writes and are exempt. This does not change the Done button, which still audits per row as `reindex.cleared`. Chris ruled for a summary per batch on 2026-10-05.
+> **A third scheduled writer: the Google inspection run (AECI-1236).** The daily `gsc-inspect` cron deletes `gsc_recrawl_queue` rows that Google reports as already recrawled after the last change. It follows the exception above. Each batch writes one summary row in the same batch (`runBatch`): `action='reindex.auto_cleared'`, `actor_type='system'`, `entity_type='gsc_recrawl_queue'`. `metadata.rows` lists every cleared row with its id, url, priority, reason, `queued_at`, `last_changed_at` and Google's last crawl. A batch that closes nothing writes no row. The same run's tag `UPDATE`s (`inspected_at`, `last_crawl_at`, `coverage_state`, `inspect_reason`) are derived, log-class writes and are exempt. This does not change the Done button, which still audits per row as `reindex.cleared`. Chris ruled for a summary per batch on 2026-10-05.
 
 **Deletion tombstones — the `*.deleted` vocabulary (AECI-687).** A removed row cannot be recovered from the data afterwards, so every live path that deletes catalog domain rows writes a tombstone: an `audit_log` row naming the entity, with the row's prior state in `before_state`, in the same batch as the delete. `actor_type` is `'system'` for tools and promote, `'admin'` for the retraction consumer, which acts on a curator ruling. Raw-SQL writers outside the Worker supply `id` and `created_at` themselves, because both defaults run only in application code.
 
@@ -2175,7 +2175,7 @@ Three delete paths deliberately write **no** `*.deleted` row, and each is covere
 
 Multi-step processes (with approval gates, multiple actors, or external system handoffs) get explicit workflow tracking.
 
-> **DDL source of truth: `DATABASE_SCHEMA.md` §8.2–§8.3.** Same D1/SQLite conventions as §26.1.
+> **DDL source of truth: `DATABASE_SCHEMA.md` §8.2–§8.3.** Same conventions as §26.1.
 
 ```sql
 create table workflow_instances (
@@ -2210,8 +2210,8 @@ create index workflow_transitions_workflow_idx on workflow_transitions(workflow_
 ```
 
 **`reviewer_ban` is a fourth workflow type.** It arrived with Phase 6.11 (AECI-218) and was **missing
-from the Postgres baseline's CHECK** — the ban workflow would have CHECK-failed in production. The
-D1 schema carries all four; the test harness is what caught it. §26.3 below tabulates the three
+from the Supabase-era Postgres baseline's CHECK** — the ban workflow would have CHECK-failed in production. The
+D1 schema carries all four, and so does the ADR 0065 Postgres baseline; the test harness is what caught it. §26.3 below tabulates the three
 Stage 1 workflows that have documented state machines.
 
 ### 26.3 Stage 1 workflow types
@@ -2249,9 +2249,9 @@ An `audit_log` or `workflow_transitions` entry is **also** forwarded to the obse
 - Unified observability — audit data sits alongside performance and error data in one console
 - Ad-hoc querying — log search and metric tools work across the full event stream
 - Alerting — an alert can fire on suspicious patterns (e.g. >5 rejected reviews from one user in an hour). Note the cadence change ADR 0024 accepts: PostHog alerts evaluate **hourly**, where four Datadog monitors evaluated every 5–15 minutes
-- Long-term retention — the log plane retains separately from D1, so even if the table is later archived, queryable history persists
+- Long-term retention — the log plane retains separately from the app database, so even if the table is later archived, queryable history persists
 
-**What does NOT change: the §26.1 invariant.** The `audit_log` row is written in the **same `db.batch([...])`** as the mutation, and that is untouched by the vendor swap. Forwarding is strictly **post-commit**, dispatched via `ctx.waitUntil(...)`, and a forwarding failure must `console.warn` and swallow — never throw, never block the response, never roll back the batch. D1 is the source of truth; the forwarded log is a copy.
+**What does NOT change: the §26.1 invariant.** The `audit_log` row is written in the **same batch (`runBatch`)** as the mutation, and that is untouched by the vendor swap. Forwarding is strictly **post-commit**, dispatched via `ctx.waitUntil(...)`, and a forwarding failure must `console.warn` and swallow — never throw, never block the response, never roll back the batch. The app database is the source of truth; the forwarded log is a copy.
 
 **Batch the forwards when a single write produces many entries (AECI-666).** A promote commits one `audit_log` row per created/updated entity, and the post-commit tail used to issue one observability request *per row*, all dispatched simultaneously. A Worker invocation may hold only a bounded number of open connections, so a fat bundle exhausted that budget; the runtime then cancelled the stalled responses, and a cancelled `fetch` returns a promise that **never settles** — no resolve, no reject, so the transport's own `catch` never fired. The forwards were lost silently and the invocation was eventually killed as hung, taking the other post-commit hooks (Algolia, cache purge, IndexNow) with it.
 
@@ -2298,8 +2298,8 @@ Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N relate
   - `retention.pruned` rows are kept. They hold ids and counts only, and the acceptance chain verify reads them all (counsel's question (c)).
   - **Orphans, four years after the action (ruling 60, AECI-1971).** An `agreement.accepted`, `terms.accepted`, `agreement.linked`, `agreement.evidence_removed` or `terms.evidence_removed` row that no acceptance record names is deleted at the four-year cutoff (`orphanAcceptanceAuditPredicate`). Its acceptance was already gone, or its id list is empty, malformed or names no live row. The four-year holds apply, and a vendor hold also keeps an `agreement.accepted` row whose `after_state` names that company. An evidence-removed row names no company, so only a global hold keeps it. The run record counts these as `orphanRowsDeleted` (`DATABASE_SCHEMA.md` §8.6d).
 - **Litigation hold.** An open global hold pauses the whole run (ruling 3). An open vendor hold keeps only the rows that are that company's, by the ties in `DATABASE_SCHEMA.md` §8.4 "Whose row it is, for a hold", and every other row goes on schedule (ruling 55, AECI-1970). Holds are placed and released on `/admin/legal` (`ADMIN_PANEL_SPEC.md` §5.22b).
-- **One audit row per run.** The deletes and one `retention.pruned` row commit in one `db.batch` (§26.1, ADR 0022). A run that deletes nothing writes no row.
-- **No R2 archive.** The deletion is the promise, so nothing is copied out first. D1 Time Travel can restore about 30 days, so a row pruned beyond that is gone for good.
+- **One audit row per run.** The deletes and one `retention.pruned` row commit in one batch (`runBatch`) (§26.1, ADR 0022). A run that deletes nothing writes no row.
+- **No R2 archive.** The deletion is the promise, so nothing is copied out first. A row pruned past the backup horizon is gone for good. That horizon was about 30 days on D1 Time Travel. PlanetScale point-in-time restore keeps about 2 days by default (ADR 0065 §4.2; 2026-12-23, AECI-2639, draft).
 
 **`workflow_instances` and `workflow_transitions`: four years after the action (AECI-1913, ruling 51).** They record who moved a request and when, so they are part of the audit record the Privacy Policy keeps "for four years after the action". The legal retention prune deletes them with the same cutoff and the same holds as `audit_log`.
 
@@ -2312,7 +2312,7 @@ Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N relate
 
 ### 26.7 Access control
 
-- `audit_log` and workflow tables are read by AECi admins and, for two narrow views, by the vendor the rows are about. Access is enforced by the **Worker request guard** in `apps/api/src/lib/authz.ts`, **not** by RLS. D1 has no PostgREST, no GRANTs and no row-level security, so app-layer authorization is the only layer (ADR 0016; `AUTH_AND_RLS.md` Layer 1, and §14's note to the same effect). No-leakage authz-matrix specs are what hold the line.
+- `audit_log` and workflow tables are read by AECi admins and, for two narrow views, by the vendor the rows are about. Access is enforced by the **Worker request guard** in `apps/api/src/lib/authz.ts`, **not** by RLS. App tables have no PostgREST and no row-level security policies, so app-layer authorization is the only layer (ADR 0016; `AUTH_AND_RLS.md` Layer 1, and §14's note to the same effect). No-leakage authz-matrix specs are what hold the line.
   - **Admin readers** sit behind `requireAdmin()`: the scoped trails (`GET /api/admin/vendors/:id/audit`, `GET /api/admin/claims/:id/audit`, `GET /api/admin/connector-catalogs/:id/audit`, `GET /api/admin/users/:id/audit`) and the global viewer `GET /api/admin/audit` (AECI-653), which reads every row behind filters. None of them writes an `audit_log` row. `API_CONTRACTS.md` §6.10 holds the shapes.
   - **Vendor readers** sit behind `requireVendor()` and are scoped by the session's vendor id, never by a request parameter. There are two. `GET /api/vendor/notifications` reads the `notification.sent` ledger rows addressed to the vendor (AECI-302). `GET /api/vendor/history` and its CSV twin read the rows whose `audit_log.vendor_id` is the vendor and whose action is a receipt in `@aeci/shared/audit-vendor-actions` (AECI-1194). Both project rows through an allow-list: no actor id, no email, no raw before/after values, no internal note. `API_CONTRACTS.md` §6.14 holds the shapes.
   - Workflow tables (`workflow_instances`, `workflow_transitions`) stay admin-read only.

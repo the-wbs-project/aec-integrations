@@ -168,7 +168,7 @@ Four decisions are load-bearing:
 1. **It reads Linear, not `vendor_requests.status`.** The local status advances past `open` only if
    the §6.3 webhook is delivering, which needs `LINEAR_WEBHOOK_SIGNING_SECRET` on the Worker **and**
    a webhook registered in Linear — still the open operator action on AECI-851. If the webhook is
-   dark, every row reads `open` forever and a D1-only check would warn about every ticket the
+   dark, every row reads `open` forever and a database-only check would warn about every ticket the
    operator had already picked up. Four batched GraphQL queries a day buy an answer that cannot be
    wrong in that direction.
 2. **A failed read sends nothing.** An unreadable board is not evidence that anybody is ignoring
@@ -203,7 +203,7 @@ IndexNow drain (daily at `5 0` since AECI-1136) and the hourly WAF poll at once.
 
 ### 6.5 Site → Linear sync
 
-When an admin resolves/rejects in `/admin/requests` (§8), push the change to the Linear issue (status transition + a comment) via GraphQL, and record a `workflow_transition`. Keeps Linear and the app DB (D1, ADR 0016) consistent regardless of where the admin acted (they may also resolve directly in Linear → the webhook §6.3 covers that direction). Wired into the resolve/reject handler's `SyncRequestToLinear` seam at the composition root (`apps/api/src/index.ts`) via `pushRequestResolutionToLinear` (AECI-220).
+When an admin resolves/rejects in `/admin/requests` (§8), push the change to the Linear issue (status transition + a comment) via GraphQL, and record a `workflow_transition`. Keeps Linear and the app DB consistent regardless of where the admin acted (they may also resolve directly in Linear → the webhook §6.3 covers that direction). Wired into the resolve/reject handler's `SyncRequestToLinear` seam at the composition root (`apps/api/src/index.ts`) via `pushRequestResolutionToLinear` (AECI-220).
 
 **As amended (AECI-1421): every claim decision pushes too.** Since AECI-1322 `/admin/requests` refuses claims, so until this change no claim decision reached Linear. The push now runs from all five claim decision paths:
 

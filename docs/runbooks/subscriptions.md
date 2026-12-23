@@ -42,19 +42,19 @@ on demo and production only. Staging's changes still show in its `job_runs` rows
    The `job_runs` detail counts these as `banCancelsNow`. See "Vendor suspension and termination".
 
 **Look up the Stripe subscription.** Set `SUB` in your shell to the Stripe subscription id from the email.
-Then read the subscriptions on it and the rows the reconcile wrote. Production D1 is read from
-`/tmp` by its full name.
+Then read the subscriptions on it and the rows the reconcile wrote. Read production as the
+`readonly` role, with `AECI_PG_URL_PRODUCTION_READONLY` exported.
 
 ```bash
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT id, source, ends_at, ended_at, end_reason, assigned_product_id, cancel_at_term_end, cancel_reason FROM licenses WHERE stripe_subscription_id = '$SUB'"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT id, source, ends_at, ended_at, end_reason, assigned_product_id, cancel_at_term_end, cancel_reason FROM licenses WHERE stripe_subscription_id = '$SUB'"
 ```
 
 ```bash
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT created_at, action, json_extract(metadata, '$.license_id') AS license_id FROM audit_log WHERE json_extract(metadata, '$.source') = 'stripe-reconcile' AND json_extract(metadata, '$.stripe_subscription_id') = '$SUB' ORDER BY created_at DESC LIMIT 20"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT created_at, action, metadata->>'license_id' AS license_id FROM audit_log WHERE metadata->>'source' = 'stripe-reconcile' AND metadata->>'stripe_subscription_id' = '$SUB' ORDER BY created_at DESC LIMIT 20"
 ```
 
 ```bash
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT started_at, outcome, json_extract(detail, '$.changed') AS changed, json_extract(detail, '$.granted') AS granted, json_extract(detail, '$.ended') AS ended, json_extract(detail, '$.failed') AS failed, json_extract(detail, '$.reason') AS reason FROM job_runs WHERE job = 'stripe-reconcile' ORDER BY id DESC LIMIT 7"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT started_at, outcome, detail->>'changed' AS changed, detail->>'granted' AS granted, detail->>'ended' AS ended, detail->>'failed' AS failed, detail->>'reason' AS reason FROM job_runs WHERE job = 'stripe-reconcile' ORDER BY id DESC LIMIT 7"
 ```
 
 In the Stripe Dashboard the Stripe subscription is at `dashboard.stripe.com/subscriptions/` plus the id.
@@ -119,7 +119,7 @@ bought twice is not our error: it follows the 14-day rule below.
 
 **Never revoke a paid subscription (by card) in the admin panel.** The Stripe subscription still holds the quantity, so
 the next webhook or the 01:15 reconcile grants the subscription back. Every change to a paid subscription goes
-through Stripe, and the webhook writes D1.
+through Stripe, and the webhook writes the app database.
 
 1. **Check the date.** In the Stripe Dashboard open the customer, then the first payment. The ask
    must be within 14 days of it. Past that, reply with the refund rule and stop.
@@ -175,7 +175,7 @@ at once ("Vendor suspension and termination"), which a give-up never does.
    complimentary or invoice subscription needs nothing: it ends on its end date as usual.
 
 ```bash
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT DISTINCT l.stripe_subscription_id, b.stripe_customer_id FROM licenses l JOIN billing_accounts b ON b.id = l.billing_account_id WHERE b.vendor_id = 'VENDOR' AND l.source = 'stripe' AND l.ended_at IS NULL"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT DISTINCT l.stripe_subscription_id, b.stripe_customer_id FROM licenses l JOIN billing_accounts b ON b.id = l.billing_account_id WHERE b.vendor_id = '$VENDOR' AND l.source = 'stripe' AND l.ended_at IS NULL"
 ```
 
 2. **Cancel each at the end of the period.** In the Stripe Dashboard open the Stripe subscription, choose
@@ -297,13 +297,13 @@ what each refund really did. The statement is the vendor's route to dispute a co
 3. Read the refund rows with `SUSPENSION` set to the suspension id.
 
 ```bash
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT id, status, paid_cents, gross_cents, cost_applied_cents, refund_cents, stripe_refund_id FROM vendor_termination_refunds WHERE suspension_id = '$SUSPENSION'"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT id, status, paid_cents, gross_cents, cost_applied_cents, refund_cents, stripe_refund_id FROM vendor_termination_refunds WHERE suspension_id = '$SUSPENSION'"
 ```
 
 4. Read the audit rows with `VENDOR` set to the vendor id.
 
 ```bash
-cd /tmp && npx wrangler d1 execute aeci-app-production-us --remote --command "SELECT created_at, action, json_extract(metadata, '$.paid_term_end_source') AS term_end_source FROM audit_log WHERE vendor_id = '$VENDOR' AND action IN ('vendor.suspended', 'vendor.suspension_notice_sent', 'vendor.terminated', 'vendor.termination_refund_paid', 'vendor.termination_refund_failed', 'license.banned', 'vendor.records_returned') ORDER BY created_at DESC LIMIT 30"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT created_at, action, metadata->>'paid_term_end_source' AS term_end_source FROM audit_log WHERE vendor_id = '$VENDOR' AND action IN ('vendor.suspended', 'vendor.suspension_notice_sent', 'vendor.terminated', 'vendor.termination_refund_paid', 'vendor.termination_refund_failed', 'license.banned', 'vendor.records_returned') ORDER BY created_at DESC LIMIT 30"
 ```
 
 `term_end_source` is `ends_at`, `stripe` or `unknown`. `unknown` means Stripe could not be read, and
@@ -403,7 +403,7 @@ Stripe subscriptions, so this concerns staging only. Nothing reads that marker a
 clears or re-applies it. Find the vendor's flagged subscriptions with `VENDOR` set.
 
 ```bash
-cd /tmp && npx wrangler d1 execute aeci-app-staging --remote --command "SELECT l.id, l.stripe_subscription_id, l.ends_at FROM licenses l JOIN billing_accounts b ON b.id = l.billing_account_id WHERE b.vendor_id = '$VENDOR' AND l.ended_at IS NULL AND l.cancel_reason = 'vendor-banned'"
+psql "$AECI_PG_URL_STAGING_READONLY" -c "SELECT l.id, l.stripe_subscription_id, l.ends_at FROM licenses l JOIN billing_accounts b ON b.id = l.billing_account_id WHERE b.vendor_id = '$VENDOR' AND l.ended_at IS NULL AND l.cancel_reason = 'vendor-banned'"
 ```
 
 To apply the new rule to such a vendor: reinstate the last seat, which clears the legacy flags, then
@@ -616,7 +616,7 @@ Nothing to do. On the end date, the 11:00 UTC run ends every live subscription o
 
 To end a pilot **early**, revoke the subscriptions on the Billing tab with "Pilot ended" as the reason. A revoke records `revoked` and emails `managed-ended` per product. It moves no contest (since AECI-1663).
 
-To check a run, read the latest `entitlement-expiry` row in `job_runs`. Its `detail` carries `lapsed_terms`, `lapsed_licenses`, `carried` and `lapse_batch_failures`. A raced term is rebuilt once from a fresh read. A non-zero `lapse_batch_failures` is a term that raced twice, or a D1 error. Either way the next run reads that term again.
+To check a run, read the latest `entitlement-expiry` row in `job_runs`. Its `detail` carries `lapsed_terms`, `lapsed_licenses`, `carried` and `lapse_batch_failures`. A raced term is rebuilt once from a fresh read. A non-zero `lapse_batch_failures` is a term that raced twice, or a database error. Either way the next run reads that term again.
 
 ### 4. Undo a wrong lapse
 
