@@ -483,23 +483,27 @@ jobs:
           create_queue aeci-link-check-production
           create_queue aeci-link-check-dlq-production
 
-      # ADR 0016 / AECI-256: apply the app database's D1 schema to the production D1
-      # (aeci-app-production) and reconcile the taxonomy reference data BEFORE the API
-      # Worker deploys — the Worker reads/writes via its `DB` D1 binding (getDb(env)),
-      # so the schema must exist first. Idempotent: an already-applied migration is a
-      # tracked no-op; taxonomy is upserts. This is the promote's ONLY data migration
-      # (the app DB is D1), and the promote touches nothing in Supabase (ADR 0017).
-      # Runs after the `production` approval gate. Requires
-      # CLOUDFLARE_API_TOKEN to carry Account → D1 → Edit (docs/CICD_PLAN.md §7.1).
-      # The shared helper retries each remote D1 command on a
-      # transient Cloudflare D1 API internal error ([code: 7500]) — safe because
-      # every command is idempotent. See scripts/d1-apply-migrations.sh.
-      - name: Apply D1 migrations (production)
+      # AECI-2633 (DRAFT, AECI-2594 Postgres move): apply the app database's pending
+      # Postgres migrations and upsert the three reference seeds BEFORE the API Worker
+      # deploys. This is the promote's ONLY data migration, and the promote touches
+      # nothing in Supabase (ADR 0017). Runs after the `production` approval gate.
+      # Direct connection as the migrator role, not Hyperdrive. Its connection string
+      # is the `production` environment secret AECI_PG_URL_PRODUCTION_MIGRATOR. The
+      # runner refuses production without --allow-production; this step is the one
+      # place CI passes it. Transient connection errors retry, and a re-run applies
+      # only what is pending. See apps/api/scripts/pg-migrate.ts.
+      #
+      # The first step records the time just before the migration, so the failure
+      # runbook can name the point-in-time restore target.
+      - name: Record the pre-migration time
+        id: pre_migrate
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - name: Apply Postgres migrations (production)
+        id: migrate
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AECI_PG_URL_PRODUCTION_MIGRATOR: ${{ secrets.AECI_PG_URL_PRODUCTION_MIGRATOR }}
         working-directory: apps/api
-        run: bash "$GITHUB_WORKSPACE/scripts/d1-apply-migrations.sh" aeci-app-production production
+        run: pnpm exec tsx scripts/pg-migrate.ts --env production --apply --allow-production
 
       # NOTE: the taxonomy cache-tag purge does NOT run here. It runs AFTER the SSR
       # deploy + the cache-purge secret push below, because `POST /admin/purge`
@@ -1316,12 +1320,15 @@ jobs:
 
       # -----------------------------------------------------------------------
       # AECI-91: operator runbook on ANY failure of this job. Prints the manual
-      # `wrangler rollback` commands and the Cloudflare D1 time-travel restore
-      # block to the step summary. `if: failure()` is broader than the rollback
-      # guard on purpose — the operator needs the restore steps even when a deploy
-      # step itself failed (auto-rollback skipped). The DB is NOT auto-restored
-      # (docs/CICD_PLAN.md §6.2, forward-only); this surfaces the exact steps to do
-      # it by hand. The app DB is D1 with 30-day time-travel.
+      # `wrangler rollback` commands and the database restore steps to the step
+      # summary. `if: failure()` is broader than the rollback guard on purpose — the
+      # operator needs the restore steps even when a deploy step itself failed
+      # (auto-rollback skipped). The DB is NOT auto-restored (docs/CICD_PLAN.md §6.2,
+      # forward-only); this surfaces the steps to do it by hand.
+      # AECI-2633 (DRAFT, AECI-2594 Postgres move): the app DB is PlanetScale Postgres.
+      # Its point-in-time restore window is about 2 days, not D1's 30 days, and a
+      # restore makes a new database that Hyperdrive must be repointed at. The full
+      # procedure is docs/runbooks/postgres-restore-repoint.md.
       # -----------------------------------------------------------------------
       - name: Failure runbook
         if: failure()
@@ -1330,6 +1337,8 @@ jobs:
           ROLLBACK_OUTCOME: ${{ steps.rollback.outcome }}
           ROLLBACK_RC: ${{ steps.rollback.outputs.rollback_rc }}
           CRAWLER_OUTCOME: ${{ steps.crawler.outcome }}
+          MIGRATE_OUTCOME: ${{ steps.migrate.outcome }}
+          PRE_MIGRATE_AT: ${{ steps.pre_migrate.outputs.at }}
         run: |
           {
             echo "## :rotating_light: promote-to-prod FAILURE runbook (AECI-91)"
@@ -1346,17 +1355,23 @@ jobs:
             echo "( cd apps/api && pnpm exec wrangler rollback --env production --message \"AECI-91 manual rollback ${INPUT_SHA}\" )"
             echo '```'
             echo
-            echo "### 2. App DB restore — Cloudflare D1 time-travel (OPERATOR-RUN; DB is forward-only, NOT auto-restored; see CICD_PLAN.md §6.2)"
-            echo "> The app DB is Cloudflare D1 (\`aeci-app-production\`), which keeps **30 days** of time-travel history — a bad migration is reverted by restoring to a bookmark/timestamp just BEFORE this promote ran, with no pre-promote dump needed."
-            echo "> WARNING: this DISCARDS every write since that point. Only run if abandoning this promote entirely. **Auth lives in the single shared Supabase project (ADR 0017) and is NOT touched by the promote — do not restore it here.**"
-            echo "> BEFORE restoring: list the deletions to replay, per docs/runbooks/legal.md \"After a D1 Time Travel restore: re-run recorded deletions\" (AECI-2220). A restore brings deleted software lists back."
-            echo '```bash'
-            echo "cd apps/api"
-            echo "# 1) Find a restore point just before the promote (prints the current bookmark + 30-day window):"
-            echo "pnpm exec wrangler d1 time-travel info aeci-app-production --env production"
-            echo "# 2) Restore to an ISO-8601 timestamp (or a --bookmark from step 1) just before the promote:"
-            echo "pnpm exec wrangler d1 time-travel restore aeci-app-production --env production --timestamp=<ISO8601-before-promote>"
-            echo '```'
+            echo "### 2. App DB restore — PlanetScale point-in-time restore (OPERATOR-RUN; DB is forward-only, NOT auto-restored; see CICD_PLAN.md §6.2)"
+            echo "Migration step outcome: \`${MIGRATE_OUTCOME:-not run}\`. Time just before the migration: \`${PRE_MIGRATE_AT:-not recorded}\`."
+            echo "- \`not run\` or \`skipped\`: no migration ran in this promote. Do not restore the database. Roll back the Workers only."
+            echo "- \`failure\`: the migrations run in one transaction, so a failed migration left the schema as it was. A seed that failed after it rolled back on its own too. Restore only if a later step damaged data."
+            echo "- \`success\`: the new schema is live. Restore only if abandoning this promote entirely, because the old Workers may not read the new schema."
+            echo
+            echo "> The app DB is PlanetScale Postgres. Point-in-time restore reaches back about **2 days**, not 30, so decide promptly. A restore creates a NEW database: Hyperdrive must be repointed at it before the Workers see the restored data."
+            echo "> WARNING: this DISCARDS every write since the restore point. **Auth lives in the single shared Supabase project (ADR 0017) and is NOT touched by the promote — do not restore it here.**"
+            echo "> BEFORE restoring: list the deletions to replay, per docs/runbooks/legal.md (AECI-2220). A restore brings deleted accounts and software lists back."
+            echo
+            echo "Follow **docs/runbooks/postgres-restore-repoint.md** in order. In short:"
+            echo "1. List the recorded deletions to replay (docs/runbooks/legal.md)."
+            echo "2. In the PlanetScale dashboard, start a point-in-time restore of the production database to just before \`${PRE_MIGRATE_AT:-the promote start}\`."
+            echo "3. Wait until the restored database is ready. Check its schema and a row count."
+            echo "4. Repoint the production Hyperdrive config at the restored database, with the app role."
+            echo "5. Update the \`production\` environment secret AECI_PG_URL_PRODUCTION_MIGRATOR to the restored database."
+            echo "6. Re-run the recorded deletions, then confirm \`/api/health\` reports the database ok."
             echo
             echo "### Crawler check (AECI-840)"
             echo "Outcome: \`${CRAWLER_OUTCOME:-not run}\`. On \`failure\` the Workers are live and were NOT auto-rolled back."
@@ -1414,7 +1429,7 @@ jobs:
             echo "|---|---|"
             echo "| commit SHA | \`$INPUT_SHA\` |"
             echo "| job status | ${{ job.status }} |"
-            echo "| app DB | Cloudflare D1 \`aeci-app-production\` (migrated in-job; restore via D1 time-travel) |"
+            echo "| app DB | PlanetScale Postgres, production (migrated in-job; restore per docs/runbooks/postgres-restore-repoint.md) |"
             echo "| DEPLOYED_AT | ${{ steps.ts.outputs.deployed_at }} |"
             echo "| triggered by | ${{ github.actor }} |"
           } >> "$GITHUB_STEP_SUMMARY"

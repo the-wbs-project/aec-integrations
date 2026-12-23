@@ -95,7 +95,9 @@ export function parsePgScriptArgs(argv: readonly string[], opts: PgScriptOptions
     const inline = a.startsWith('--') && eq > 0 ? a.slice(eq + 1) : undefined;
     const value = (): string | undefined => inline ?? argv[++i];
 
-    if (flag === '--env') {
+    if (a === '--') {
+      continue; // pnpm passes the separator through
+    } else if (flag === '--env') {
       const v = value();
       if (v === undefined) return { ok: false, error: '--env needs a value.' };
       if (tier !== undefined && tier !== v)

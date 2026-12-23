@@ -75,6 +75,17 @@ Rules:
   run 28671935011); retrying is safe because every command is idempotent
   (`migrations apply` is a tracked no-op once applied; all three seeds are UPSERTs on
   deterministic UUIDv5 ids).
+  > **Draft (AECI-2633, AECI-2594 Postgres move, pending the go ruling AECI-2600):** the four deploy lanes now run
+  > `pnpm exec tsx scripts/pg-migrate.ts --env <tier> --apply` from `apps/api` instead
+  > (`apps/api/scripts/pg-migrate.ts`). It connects directly as the migrator role, from the
+  > tier's GitHub environment secret `AECI_PG_URL_<TIER>_MIGRATOR`, never through
+  > Hyperdrive. It applies the pending migrations from `apps/api/migrations-pg` with the
+  > `drizzle-orm/node-postgres` migrator in one transaction, under a session advisory lock,
+  > then upserts the same three seeds in the same order. It retries transient connection
+  > errors only; a SQL error fails at once. Dry run without `--apply`; `--check` exits 3
+  > when anything is pending; production needs `--allow-production`.
+  > `scripts/d1-apply-migrations.sh` stays in the tree for the D1 break-glass deploy
+  > (AECI-2643) but no workflow calls it.
 - **No RLS / GRANTs / triggers.** D1/SQLite has none; authorization is app-layer
   (ADR 0016 §4, `docs/AUTH_AND_RLS.md`), and `updated_at` is refreshed app-side
   (Drizzle `$onUpdate`), not by a DB trigger.
@@ -387,17 +398,18 @@ read or new table read carries the same dependency.
 
 | Path | Trigger | Migrates before the API deploys? |
 |---|---|---|
-| `deploy.yml` `deploy-staging` | push to `main` | Yes. "Apply D1 migrations (staging)", then "Deploy API", same job. A failed migrate stops the job. |
-| `refresh-staging.yml` | dispatch, `main` only | Yes, since AECI-2069. Before that it deployed with no migrate step. |
-| `promote-to-demo.yml` `deploy-demo-workers` | dispatch | Yes. "Apply D1 migrations (demo)", then "Deploy API (demo)". |
-| `promote-to-prod.yml` `deploy-prod-workers` | dispatch + approval | Yes. "Apply D1 migrations (production)", then "Deploy API (production)". |
-| `apps/api` `deploy:{staging,demo,production}` | manual | Yes, since AECI-2069, through `scripts/api-manual-deploy.sh`. It refuses a dirty tree or a HEAD not merged into `origin/main`, runs `scripts/d1-apply-migrations.sh`, then refuses to deploy unless `wrangler d1 migrations list` reports none pending. That last check exists because `apply` exits 0 when its prompt is declined. Tests: `scripts/api-manual-deploy.test.mjs`. The bare `deploy` and root `deploy:api` were removed. |
+| `deploy.yml` `deploy-staging` | push to `main` | Yes. "Apply Postgres migrations (staging)" (draft; was "Apply D1 migrations (staging)"), then "Deploy API", same job. A failed migrate stops the job. |
+| `refresh-staging.yml` | dispatch, `main` only | Yes, since AECI-2069. Before that it deployed with no migrate step. Draft: its `staging-refresh` environment needs its own copy of `AECI_PG_URL_STAGING_MIGRATOR`. |
+| `promote-to-demo.yml` `deploy-demo-workers` | dispatch | Yes. "Apply Postgres migrations (demo)" (draft), then "Deploy API (demo)". |
+| `promote-to-prod.yml` `deploy-prod-workers` | dispatch + approval | Yes. "Apply Postgres migrations (production)" (draft), then "Deploy API (production)". |
+| `apps/api` `deploy:{staging,demo,production}` | manual | Yes, since AECI-2069, through `scripts/api-manual-deploy.sh`. It refuses a dirty tree or a HEAD not merged into `origin/main`, runs `apps/api/scripts/pg-migrate.ts --apply` (draft; was `scripts/d1-apply-migrations.sh`), then refuses to deploy unless a separate `--check` run reports none pending. The operator's shell must export the tier's `AECI_PG_URL_<TIER>_MIGRATOR`. Tests: `scripts/api-manual-deploy.test.mjs`. The bare `deploy` and root `deploy:api` were removed. |
 | PR preview | — | Retired (AECI-1268). No path deploys a branch's API Worker or applies a branch's migration to a remote D1. |
 | `wrangler rollback` (auto-rollback steps, failure runbooks) | failure | Not needed. It ships older code, and §3.2 keeps older code valid on the newer schema. |
 | `scripts/ops/2026-09-wbs-account-move/{cutover,deploy-rehearsal}.sh` | one-off, finished | No. Historical. Do not reuse them as a deploy path. |
 
-A new deploy path must call `scripts/d1-apply-migrations.sh` before its `wrangler deploy` of
-`apps/api`. Add it to this table.
+A new deploy path must call `apps/api/scripts/pg-migrate.ts --apply` (draft, AECI-2633; was
+`scripts/d1-apply-migrations.sh`) before its `wrangler deploy` of `apps/api`. Add it to this
+table.
 
 **Residual: replica lag.** Reads use the `'first-unconstrained'` session (§ "Read replication"
 below), and production has read replicas. A replica can trail the primary's new index for a
@@ -720,7 +732,7 @@ PR review verifies these are all aligned. CI applies the migration to staging at
 ## 7. What does not belong in a migration
 
 - **Seed data**: for the app DB, the local D1 seed SQL under `apps/api/seed/` (applied via `pnpm db:seed:local`, which also runs the non-SQL `grant-local-admin.mjs` step — AECI-765). (`supabase/seed.sql` is now Supabase-Auth-project-local only.)
-- **Reference data** (applied to *all* environments): the taxonomy vocabulary lives in `apps/api/seed/taxonomy.sql`, the Stage 1.5 `data_object` vocabulary in `apps/api/seed/data-objects.sql`, and the `trade` vocabulary in `apps/api/seed/trades.sql` (all idempotent upserts), applied to D1 via `wrangler d1 execute` — locally via `pnpm db:seed:taxonomy:local` / `pnpm db:seed:data-objects:local` / `pnpm db:seed:trades:local`, in deploy/promote via the matching `wrangler d1 execute … --file=seed/<name>.sql` steps in `scripts/d1-apply-migrations.sh`. See ADR 0008.
+- **Reference data** (applied to *all* environments): the taxonomy vocabulary lives in `apps/api/seed/taxonomy.sql`, the Stage 1.5 `data_object` vocabulary in `apps/api/seed/data-objects.sql`, and the `trade` vocabulary in `apps/api/seed/trades.sql` (all idempotent upserts), applied to D1 via `wrangler d1 execute` — locally via `pnpm db:seed:taxonomy:local` / `pnpm db:seed:data-objects:local` / `pnpm db:seed:trades:local`, in deploy/promote via the matching `wrangler d1 execute … --file=seed/<name>.sql` steps in `scripts/d1-apply-migrations.sh` (draft, AECI-2633: by `apps/api/scripts/pg-migrate.ts --apply`, which runs each seed in its own transaction after the migrations). See ADR 0008.
 - **Curator-managed data**: vendors, products, integrations, reviews come in via `POST /api/promote` (`docs/DATABASE_SCHEMA.md` §13).
 - **One-off backfills**: write a script (`apps/api/scripts/<name>.ts`), run it explicitly per environment. Keep migrations declarative.
 - **RLS policies**: see §5.
@@ -729,7 +741,7 @@ PR review verifies these are all aligned. CI applies the migration to staging at
 
 ## 8. CI / CD
 
-For the **app database (D1)** this is the live story, not this legacy section: CI applies migrations with `wrangler d1 migrations apply` on merge to `main` (**staging**, in the `deploy-staging` job; the `migrate-preview` job was retired 2026-10-10, AECI-1268), on a `refresh-staging` dispatch (**staging**), on demo promote (**demo**) and on prod approval (**production**) — all three remote tiers, all through `scripts/d1-apply-migrations.sh`. The per-path table is §0 "Every path that deploys the API Worker". See [§0](#0-d1--drizzle-the-target-workflow) and `docs/CICD_PLAN.md` §5.
+For the **app database (D1)** this is the live story, not this legacy section: CI applies migrations with `wrangler d1 migrations apply` on merge to `main` (**staging**, in the `deploy-staging` job; the `migrate-preview` job was retired 2026-10-10, AECI-1268), on a `refresh-staging` dispatch (**staging**), on demo promote (**demo**) and on prod approval (**production**) — all three remote tiers, all through `scripts/d1-apply-migrations.sh` (draft, AECI-2633: through `apps/api/scripts/pg-migrate.ts`). The per-path table is §0 "Every path that deploys the API Worker". See [§0](#0-d1--drizzle-the-target-workflow) and `docs/CICD_PLAN.md` §5.
 
 The legacy `supabase db push` flow described here applied to the Postgres app schema and is retired (AECI-278). Any remaining Supabase **Auth** baseline reconciliation is the manual `supabase migration repair` decommission step (§10), not a CI auto-apply.
 

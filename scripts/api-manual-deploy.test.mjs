@@ -1,15 +1,16 @@
 /**
  * `scripts/api-manual-deploy.sh` (AECI-2069): the manual API deploy must migrate first,
- * refuse an unmerged revision, and refuse to deploy while migrations are still pending
- * (a declined wrangler prompt exits 0). Runs under `node --test` from root
- * `pnpm test:scripts`.
+ * refuse an unmerged revision, and refuse to deploy while migrations are still pending.
+ * Runs under `node --test` from root `pnpm test:scripts`.
  *
- * Each test builds a throwaway git repo with a bare `origin`, copies the two scripts in,
- * and puts a fake `pnpm` first on PATH. The fake logs every call and prints
- * FAKE_LIST_OUTPUT for `wrangler d1 migrations list`. No real wrangler or network call runs.
+ * DRAFT (AECI-2633, AECI-2594 Postgres move): migrations run through
+ * `apps/api/scripts/pg-migrate.ts`, and the pending guard is its `--check` run (exit 3 =
+ * pending).
  *
- * AECI-2643: the break-glass exception. With `AECI_BREAK_GLASS_TAG` set, a fix branched
- * from that tag passes the revision guard and runs the same D1 steps.
+ * Each test builds a throwaway git repo with a bare `origin`, copies the script in, and puts
+ * a fake `pnpm` first on PATH. The fake logs every call and exits FAKE_CHECK_RC for the
+ * `--check` run and FAKE_APPLY_RC for the `--apply` run. No real database, wrangler or
+ * network call runs.
  */
 
 import assert from 'node:assert/strict';
@@ -28,8 +29,8 @@ import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 
 const SCRIPTS = join(process.cwd(), 'scripts');
-const NONE_PENDING = '✅ No migrations to apply!';
-const PENDING = 'Migrations to be applied:\n│ 0134_crawl_path_index.sql │';
+const NONE_PENDING = '0';
+const PENDING = '3';
 
 const dirs = [];
 afterEach(() => {
@@ -51,9 +52,10 @@ function setup() {
   mkdirSync(join(repo, 'scripts'), { recursive: true });
   mkdirSync(join(repo, 'apps/api'), { recursive: true });
   mkdirSync(bin);
-  for (const f of ['api-manual-deploy.sh', 'd1-apply-migrations.sh']) {
-    copyFileSync(join(SCRIPTS, f), join(repo, 'scripts', f));
-  }
+  copyFileSync(
+    join(SCRIPTS, 'api-manual-deploy.sh'),
+    join(repo, 'scripts', 'api-manual-deploy.sh'),
+  );
   writeFileSync(join(repo, 'apps/api/README.md'), 'api\n');
   git(repo, 'init', '--quiet', '-b', 'main');
   git(repo, 'config', 'user.email', 'test@example.com');
@@ -68,8 +70,11 @@ function setup() {
     [
       '#!/usr/bin/env bash',
       `echo "$*" >> "${log}"`,
-      'if [ "$1 $2 $3 $4" = "exec wrangler d1 migrations" ] && [ "$5" = "list" ]; then',
-      '  printf "%s\\n" "$FAKE_LIST_OUTPUT"',
+      'if [ "$1 $2 $3" = "exec tsx scripts/pg-migrate.ts" ]; then',
+      '  case " $* " in',
+      '    *" --check "*) exit "${FAKE_CHECK_RC:-0}" ;;',
+      '    *" --apply "*) exit "${FAKE_APPLY_RC:-0}" ;;',
+      '  esac',
       'fi',
       'exit 0',
       '',
@@ -79,18 +84,15 @@ function setup() {
   return { repo, bin, log };
 }
 
-function run(ctx, env, listOutput = NONE_PENDING, extraEnv = {}) {
-  const baseEnv = { ...process.env };
-  delete baseEnv.AECI_BREAK_GLASS_TAG;
+function run(ctx, env, checkRc = NONE_PENDING, applyRc = '0') {
   const res = spawnSync('bash', [join(ctx.repo, 'scripts/api-manual-deploy.sh'), env], {
     cwd: ctx.repo,
     encoding: 'utf8',
     env: {
-      ...baseEnv,
+      ...process.env,
       PATH: `${ctx.bin}:${process.env.PATH}`,
-      FAKE_LIST_OUTPUT: listOutput,
-      D1_RETRY_BASE_SECONDS: '0',
-      ...extraEnv,
+      FAKE_CHECK_RC: checkRc,
+      FAKE_APPLY_RC: applyRc,
     },
   });
   let calls = [];
@@ -109,22 +111,46 @@ test('merged, clean, nothing pending: migrates, then deploys with the HEAD sha',
   const sha = git(ctx.repo, 'rev-parse', 'HEAD').trim();
   const { status, calls } = run(ctx, 'production');
   assert.equal(status, 0);
-  const apply = calls.findIndex((c) =>
-    c.startsWith('exec wrangler d1 migrations apply aeci-app-production --env production --remote'),
+  const apply = calls.findIndex(
+    (c) => c === 'exec tsx scripts/pg-migrate.ts --env production --apply --allow-production',
   );
-  const list = calls.findIndex((c) =>
-    c.startsWith('exec wrangler d1 migrations list aeci-app-production'),
+  const list = calls.findIndex(
+    (c) => c === 'exec tsx scripts/pg-migrate.ts --env production --check --allow-production',
   );
   const deploy = calls.findIndex((c) => c.startsWith('exec wrangler deploy --env production'));
   assert.ok(apply >= 0 && list > apply && deploy > list, calls.join('\n'));
   assert.match(calls[deploy], new RegExp(`COMMIT_SHA:${sha}`));
 });
 
-test('pending migrations after apply (declined prompt): refuses to deploy', () => {
+test('pending migrations after apply: refuses to deploy', () => {
   const ctx = setup();
   const { status, stderr, calls } = run(ctx, 'staging', PENDING);
   assert.equal(status, 1);
   assert.match(stderr, /still has pending migrations/);
+  assert.equal(deployed(calls), false);
+  assert.ok(
+    calls.includes('exec tsx scripts/pg-migrate.ts --env staging --apply'),
+    calls.join('\n'),
+  );
+});
+
+test('ledger unreadable on the check run: refuses to deploy', () => {
+  const ctx = setup();
+  const { status, stderr, calls } = run(ctx, 'demo', '1');
+  assert.equal(status, 1);
+  assert.match(stderr, /could not read the migration ledger/);
+  assert.equal(deployed(calls), false);
+});
+
+test('migration run fails: refuses before the check and the deploy', () => {
+  const ctx = setup();
+  const { status, stderr, calls } = run(ctx, 'staging', NONE_PENDING, '1');
+  assert.equal(status, 1);
+  assert.match(stderr, /migrating the staging database failed/);
+  assert.equal(
+    calls.some((c) => c.includes('--check')),
+    false,
+  );
   assert.equal(deployed(calls), false);
 });
 
@@ -153,97 +179,5 @@ test('unknown tier: usage error, no calls', () => {
   const { status, stderr, calls } = run(ctx, 'preview');
   assert.equal(status, 1);
   assert.match(stderr, /usage/);
-  assert.deepEqual(calls, []);
-});
-
-// ─── AECI-2643: break-glass exception ────────────────────────────────────────────────
-
-function commit(repo, file, msg) {
-  writeFileSync(join(repo, 'apps/api', file), `${msg}\n`);
-  git(repo, 'add', '.');
-  git(repo, 'commit', '--quiet', '-m', msg);
-  return git(repo, 'rev-parse', 'HEAD').trim();
-}
-
-/** main: init, a last D1 commit (tagged d1-final), then the flip. On a fix branch from the tag. */
-function setupBreakGlass() {
-  const ctx = setup();
-  const preTag = git(ctx.repo, 'rev-parse', 'HEAD').trim();
-  commit(ctx.repo, 'last-d1.txt', 'last d1 commit');
-  git(ctx.repo, 'push', '--quiet', 'origin', 'main');
-  git(ctx.repo, 'tag', '-a', 'd1-final', '-m', 'last D1 commit');
-  git(ctx.repo, 'push', '--quiet', 'origin', 'd1-final');
-  commit(ctx.repo, 'flip.txt', 'postgres flip');
-  git(ctx.repo, 'push', '--quiet', 'origin', 'main');
-  git(ctx.repo, 'switch', '--quiet', '-c', 'break-glass/d1-fix', 'd1-final');
-  const fix = commit(ctx.repo, 'fix.txt', 'd1 fix');
-  return { ...ctx, fix, preTag };
-}
-
-const glass = (tag = 'd1-final') => ({ AECI_BREAK_GLASS_TAG: tag });
-
-test('break-glass: a fix branched from the tag migrates D1, then deploys with its sha', () => {
-  const ctx = setupBreakGlass();
-  const { status, stderr, calls } = run(ctx, 'production', NONE_PENDING, glass());
-  assert.equal(status, 0, stderr);
-  assert.match(stderr, /BREAK-GLASS DEPLOY to production from tag 'd1-final'/);
-  const apply = calls.findIndex((c) =>
-    c.startsWith('exec wrangler d1 migrations apply aeci-app-production'),
-  );
-  const list = calls.findIndex((c) =>
-    c.startsWith('exec wrangler d1 migrations list aeci-app-production'),
-  );
-  const deploy = calls.findIndex((c) => c.startsWith('exec wrangler deploy --env production'));
-  assert.ok(apply >= 0 && list > apply && deploy > list, calls.join('\n'));
-  assert.match(calls[deploy], new RegExp(`COMMIT_SHA:${ctx.fix}`));
-});
-
-test('break-glass: pending migrations still refuse the deploy', () => {
-  const ctx = setupBreakGlass();
-  const { status, stderr, calls } = run(ctx, 'demo', PENDING, glass());
-  assert.equal(status, 1);
-  assert.match(stderr, /still has pending migrations/);
-  assert.equal(deployed(calls), false);
-});
-
-test('break-glass: an unknown tag refuses before any call', () => {
-  const ctx = setupBreakGlass();
-  const { status, stderr, calls } = run(ctx, 'production', NONE_PENDING, glass('d1-nope'));
-  assert.equal(status, 1);
-  assert.match(stderr, /tag 'd1-nope' does not exist on origin/);
-  assert.deepEqual(calls, []);
-});
-
-test('break-glass: HEAD not descending from the tag refuses before any call', () => {
-  const ctx = setupBreakGlass();
-  git(ctx.repo, 'switch', '--quiet', '-c', 'from-flip', 'origin/main');
-  commit(ctx.repo, 'other.txt', 'fix on the flip');
-  const a = run(ctx, 'production', NONE_PENDING, glass());
-  assert.equal(a.status, 1);
-  assert.match(a.stderr, /does not branch from tag 'd1-final'/);
-  assert.deepEqual(a.calls, []);
-
-  git(ctx.repo, 'switch', '--quiet', '-c', 'pre-tag', ctx.preTag);
-  commit(ctx.repo, 'old.txt', 'fix on an older commit');
-  const b = run(ctx, 'production', NONE_PENDING, glass());
-  assert.equal(b.status, 1);
-  assert.match(b.stderr, /does not branch from tag 'd1-final'/);
-  assert.deepEqual(b.calls, []);
-});
-
-test('break-glass: HEAD already on main past the tag refuses', () => {
-  const ctx = setupBreakGlass();
-  git(ctx.repo, 'switch', '--quiet', 'main');
-  const { status, stderr, calls } = run(ctx, 'production', NONE_PENDING, glass());
-  assert.equal(status, 1);
-  assert.match(stderr, /is merged into origin\/main, so it is not a break-glass fix/);
-  assert.deepEqual(calls, []);
-});
-
-test('break-glass variable unset: the fix branch is refused as unmerged', () => {
-  const ctx = setupBreakGlass();
-  const { status, stderr, calls } = run(ctx, 'production');
-  assert.equal(status, 1);
-  assert.match(stderr, /not merged into origin\/main/);
   assert.deepEqual(calls, []);
 });

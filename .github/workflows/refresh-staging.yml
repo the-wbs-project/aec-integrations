@@ -94,17 +94,19 @@ jobs:
         id: ts
         run: echo "deployed_at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$GITHUB_OUTPUT"
 
-      # AECI-2069: migrate BEFORE the API deploys. Code that pins an index with
-      # `INDEXED BY` (lib/seo-queue.ts) fails every query if the index is missing,
-      # and a dispatch can follow a push whose own migrate step failed. Same
-      # helper and arguments as deploy.yml's "Apply D1 migrations (staging)". See
-      # docs/migrations.md §0 "Every path that deploys the API Worker".
-      - name: Apply D1 migrations (staging)
+      # AECI-2069: migrate BEFORE the API deploys. Code that needs a column or index
+      # fails every query if it is missing, and a dispatch can follow a push whose own
+      # migrate step failed. Same runner and arguments as deploy.yml's "Apply Postgres
+      # migrations (staging)". See docs/migrations.md §0 "Every path that deploys the
+      # API Worker".
+      # AECI-2633 (DRAFT, AECI-2594 Postgres move): this job runs in the
+      # `staging-refresh` environment, so AECI_PG_URL_STAGING_MIGRATOR must be set as a
+      # secret there too, not only in `staging`.
+      - name: Apply Postgres migrations (staging)
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AECI_PG_URL_STAGING_MIGRATOR: ${{ secrets.AECI_PG_URL_STAGING_MIGRATOR }}
         working-directory: apps/api
-        run: bash "$GITHUB_WORKSPACE/scripts/d1-apply-migrations.sh" aeci-app-staging staging
+        run: pnpm exec tsx scripts/pg-migrate.ts --env staging --apply
 
       - name: Deploy API (staging)
         env:

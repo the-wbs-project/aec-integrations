@@ -87,6 +87,10 @@ describe('parsePgScriptArgs', () => {
     expect(parsePgScriptArgs(['--env', 'staging', '--role', 'owner'], writer).ok).toBe(false);
   });
 
+  it('drops the -- separator pnpm passes through', () => {
+    expect(parsed(['--', '--env', 'staging', '--apply']).rest).toEqual([]);
+  });
+
   it('passes every other argument through in order', () => {
     expect(parsed(['--slug', 'box-2', '--env', 'staging', '--force']).rest).toEqual([
       '--slug',
