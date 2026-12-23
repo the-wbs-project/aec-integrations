@@ -36,12 +36,6 @@ const script = (await import(
 };
 const { PLAN: plan, projectionSql, updateSql } = script;
 
-// AECI-2624: every test here is skipped on the Postgres flip draft. The script's SQL is
-// D1 SQL (`json_extract` and other SQLite functions) and run.mjs calls `wrangler d1`.
-// AECI-2636 decides whether the D1 ops scripts are ported or marked historical; un-skip
-// this file if this one is ported.
-const describeOnD1 = describe.skip;
-
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const OLD = '2026-05-01T00:00:00.000Z';
 const MID = '2026-06-01T00:00:00.000Z';
@@ -80,7 +74,7 @@ beforeEach(async () => {
 });
 afterEach(() => t.dispose());
 
-describeOnD1('product stamps', () => {
+describe('product stamps', () => {
   it('stamps each group from the vendor audit diff, and leaves updated_at alone', async () => {
     await row({
       beforeState: { description: 'a' },
@@ -201,7 +195,7 @@ describeOnD1('product stamps', () => {
   });
 });
 
-describeOnD1('row stamps', () => {
+describe('row stamps', () => {
   const owned = {
     id: u(10),
     sourceProductId: u(1),
@@ -293,7 +287,7 @@ describeOnD1('row stamps', () => {
   });
 });
 
-describeOnD1('the mirrors', () => {
+describe('the mirrors', () => {
   const license = (id: number, over: Partial<typeof licenses.$inferInsert>) =>
     t.db.insert(licenses).values({
       id: u(id),
@@ -338,7 +332,7 @@ describeOnD1('the mirrors', () => {
   });
 });
 
-describeOnD1('the dry run', () => {
+describe('the dry run', () => {
   it('reports what the update would write, and writes nothing', async () => {
     await row({
       beforeState: { description: 'a' },

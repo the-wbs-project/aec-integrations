@@ -7,7 +7,9 @@ written before migration 0104. Live writers keep them true from then on.
 Until it runs, a record with an older vendor write shows no caption, which is the safe
 direction, and `plan_end_mirror_drift` lists the vendors and products still to fill.
 
-The dry run below reads the local D1 and writes nothing.
+Since AECI-2636 the script runs on Postgres. It connects as the app role through
+`AECI_PG_URL_<TIER>_APP` (`apps/api/scripts/lib/pg-script.ts` names the variables), and an
+apply runs in one transaction. The dry run below reads the local database and writes nothing.
 
 ```bash
 node scripts/ops/2026-11-field-caption-backfill/run.mjs --env local
