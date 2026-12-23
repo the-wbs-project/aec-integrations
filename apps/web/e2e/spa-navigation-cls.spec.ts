@@ -216,3 +216,47 @@ test.describe('an admin screen loads without shifting the page (AECI-2505)', () 
     });
   }
 });
+
+/**
+ * AECI-2679: a link from one product page to another does not shift the page.
+ *
+ * The router reuses the product page when only the slug changes. The old hero,
+ * facts card and bands moved into their new places in one frame (0.19 at 390px).
+ * The page is now keyed on the product, so the swap inserts fresh nodes, which
+ * the browser does not score.
+ */
+test.describe('a link from one product to another does not shift the page (AECI-2679)', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('a product page → another product it links to', async ({ page }) => {
+    await observeShifts(page);
+    await page.goto('/products', { waitUntil: 'networkidle' });
+    await untilAppStable(page);
+    await page.evaluate(() =>
+      document.querySelector<HTMLAnchorElement>('main a[href^="/products/"]')?.click(),
+    );
+    await expect(page).toHaveURL((url) => /^\/products\/[a-z0-9-]+$/.test(url.pathname));
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+
+    const first = new URL(page.url()).pathname;
+    const start = await page.evaluate(() => performance.now());
+    const target = await page.evaluate((current) => {
+      const link = [
+        ...document.querySelectorAll<HTMLAnchorElement>('main a[href^="/products/"]'),
+      ].find((a) => /^\/products\/[a-z0-9-]+$/.test(a.pathname) && a.pathname !== current);
+      link?.click();
+      return link?.pathname ?? null;
+    }, first);
+    test.skip(!target, `${first} links to no other product`);
+    await expect(page).toHaveURL((url) => url.pathname === target);
+    await page.waitForLoadState('networkidle');
+    // A fixed wait on purpose: the observer needs a window to watch.
+    await page.waitForTimeout(1500);
+
+    const shifts = (
+      await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts)
+    ).filter((s) => s.t >= start && !s.input);
+    expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
+  });
+});

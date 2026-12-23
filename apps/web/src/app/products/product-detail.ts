@@ -151,106 +151,119 @@ const UNDER_REVIEW_MARKED_FIELDS = [
     @if (p === null) {
       <aec-not-found />
     } @else {
-      <aec-detail-layout shell="bands">
-        <!-- The Forest hero (AECI-1778): breadcrumb, name, vendor, ratings and the two
+      <!--
+        AECI-2679: keyed on the product, so a link from one product to another
+        renders fresh nodes. The router reuses this component when only the slug
+        changes, and the old hero, facts card and bands moved into their new
+        places in one frame: a layout shift of 0.19 at 390px. A node inserted in
+        that frame is not scored. Same pattern as the footer in app.ts (AECI-2503).
+      -->
+      @for (key of [p.id]; track key) {
+        <aec-detail-layout shell="bands">
+          <!-- The Forest hero (AECI-1778): breadcrumb, name, vendor, ratings and the two
              actions, in its own component so the other product-page issues do not collide
              here. It renders the page's only h1. -->
-        <aec-product-hero slot="hero" [product]="p" />
+          <aec-product-hero slot="hero" [product]="p" />
 
-        <!-- The facts card (AECI-1779): one elevated card that the layout pulls up over the
+          <!-- The facts card (AECI-1779): one elevated card that the layout pulls up over the
              hero's lower edge. Its own component, like the hero. -->
-        <aec-product-facts-card slot="metadata" [product]="p" />
+          <aec-product-facts-card slot="metadata" [product]="p" />
 
-        <!--
+          <!--
           The nav takes its own slot rather than riding along in the body: the
           layout projects it bare into the page container so its sticky bound is
           the whole page. Inside a body column it would unstick partway down. The
           bottom margin is on the nav itself for the same reason: it has no
           wrapper to inherit spacing from. See DetailLayout.
         -->
-        @if (sectionNav().length >= 2) {
-          <aec-section-nav slot="nav" rest="clear" [pageName]="p.name" [sections]="sectionNav()" />
-        }
+          @if (sectionNav().length >= 2) {
+            <aec-section-nav
+              slot="nav"
+              rest="clear"
+              [pageName]="p.name"
+              [sections]="sectionNav()"
+            />
+          }
 
-        <!--
+          <!--
           About is the page's one Bone band (AECI-1780, mock-up 6): the description on the
           left and "Who it is for" on the right from lg, stacked below it. It goes in the
           LEAD slot, which the band shell paints Bone. It renders when either column has
           something to show, and the section nav applies the same test (hasAbout).
         -->
-        @if (hasAbout()) {
-          <div slot="body-lead">
-            <section
-              id="about"
-              aria-labelledby="description-title"
-              [class]="'grid scroll-mt-20 items-start ' + aboutColumns()"
-            >
-              <!-- The label, "About {product}" and the description (AECI-1720 restore). -->
-              <aec-product-about
-                [product]="p"
-                [split]="splitAbout()"
-                [class.lg:col-span-2]="splitAbout()"
-              />
-              @if (hasWhoItIsFor()) {
-                <aec-product-who-it-is-for class="min-w-0" [product]="p" />
-              }
-            </section>
-          </div>
-        }
+          @if (hasAbout()) {
+            <div slot="body-lead">
+              <section
+                id="about"
+                aria-labelledby="description-title"
+                [class]="'grid scroll-mt-20 items-start ' + aboutColumns()"
+              >
+                <!-- The label, "About {product}" and the description (AECI-1720 restore). -->
+                <aec-product-about
+                  [product]="p"
+                  [split]="splitAbout()"
+                  [class.lg:col-span-2]="splitAbout()"
+                />
+                @if (hasWhoItIsFor()) {
+                  <aec-product-who-it-is-for class="min-w-0" [product]="p" />
+                }
+              </section>
+            </div>
+          }
 
-        <!-- Mock-up 6 .band + .band.plain + .band.plain (AECI-1720 restore): each body
+          <!-- Mock-up 6 .band + .band.plain + .band.plain (AECI-1720 restore): each body
              section is its own white band, 64px of space above and below, 96px from md,
              with a hairline between neighbours. The colour is the unlayered border rule's
              --border-default. The body band's own padding gives the first and last their
              outer space. Usefulness mounts on the same test as its nav entry, so a hidden
              host never takes a band. -->
-        <div
-          slot="body"
-          class="divide-y [&>*]:py-16 md:[&>*]:py-24 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0"
-          data-testid="product-body-bands"
-        >
-          @if (hasUsefulness() && p.usefulness; as u) {
-            <aec-product-usefulness
-              id="how-teams-use-it"
-              class="scroll-mt-20"
-              [data]="u"
-              [productName]="p.name"
-            />
-          }
+          <div
+            slot="body"
+            class="divide-y [&>*]:py-16 md:[&>*]:py-24 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0"
+            data-testid="product-body-bands"
+          >
+            @if (hasUsefulness() && p.usefulness; as u) {
+              <aec-product-usefulness
+                id="how-teams-use-it"
+                class="scroll-mt-20"
+                [data]="u"
+                [productName]="p.name"
+              />
+            }
 
-          <!-- AECI-2046 (ruling 15 on AECI-2035): a Sync Service's "What it syncs"
+            <!-- AECI-2046 (ruling 15 on AECI-2035): a Sync Service's "What it syncs"
                block, ahead of the pairs it delivers. The API sends both parts as null
                on any other product, and the page mounts it only with something in it. -->
-          @if (showWhatItSyncs()) {
-            <section
-              aec-product-what-it-syncs
-              id="what-it-syncs"
-              aria-labelledby="what-it-syncs-title"
-              data-testid="what-it-syncs"
-              [productName]="p.name"
-              [syncs]="p.what_it_syncs ?? null"
-              [syncFacts]="p.sync_facts ?? null"
-            ></section>
-          }
+            @if (showWhatItSyncs()) {
+              <section
+                aec-product-what-it-syncs
+                id="what-it-syncs"
+                aria-labelledby="what-it-syncs-title"
+                data-testid="what-it-syncs"
+                [productName]="p.name"
+                [syncs]="p.what_it_syncs ?? null"
+                [syncFacts]="p.sync_facts ?? null"
+              ></section>
+            }
 
-          <!-- AECI-2344 (STAGE_1_5_SPEC.md section 14.10): a platform's modules, before
+            <!-- AECI-2344 (STAGE_1_5_SPEC.md section 14.10): a platform's modules, before
                every integrations section. Ruled by Chris on 2026-12-04: the products on a
                platform matter more than its integrations. #extensions stays after them.
                Not an integrations lane, and never counted. -->
-          @if (p.modules.length > 0) {
-            <section
-              aec-product-modules-section
-              id="modules"
-              aria-labelledby="modules-title"
-              class="scroll-mt-20 space-y-4"
-              data-testid="modules"
-              [productName]="p.name"
-              [modules]="p.modules"
-              [shared]="p.data_objects_held"
-            ></section>
-          }
+            @if (p.modules.length > 0) {
+              <section
+                aec-product-modules-section
+                id="modules"
+                aria-labelledby="modules-title"
+                class="scroll-mt-20 space-y-4"
+                data-testid="modules"
+                [productName]="p.name"
+                [modules]="p.modules"
+                [shared]="p.data_objects_held"
+              ></section>
+            }
 
-          <!-- Powered ("this product IS the connector") integrations, per Stage
+            <!-- Powered ("this product IS the connector") integrations, per Stage
                1.5 Addendum B. Distinct from the endpoint table: these edges name
                this product in powered_by_product_id, so it is neither endpoint and
                the endpoint table is legitimately empty for a pure connector.
@@ -261,119 +274,120 @@ const UNDER_REVIEW_MARKED_FIELDS = [
                screen readers and crawlers on the old sequence (WCAG 1.3.2).
                <ng-container> emits no element, so the body's bands still land on
                the sections themselves. -->
-          <ng-template #poweredSection>
-            <section
-              aec-product-powered-hub
-              id="powered-integrations"
-              aria-labelledby="powered-integrations-title"
-              class="scroll-mt-20 space-y-4"
-              [view]="poweredView()"
-              [slug]="p.slug"
-              [kind]="connectorKind()"
-            ></section>
-          </ng-template>
+            <ng-template #poweredSection>
+              <section
+                aec-product-powered-hub
+                id="powered-integrations"
+                aria-labelledby="powered-integrations-title"
+                class="scroll-mt-20 space-y-4"
+                [view]="poweredView()"
+                [slug]="p.slug"
+                [kind]="connectorKind()"
+              ></section>
+            </ng-template>
 
-          @if (leadWithPowered()) {
-            <ng-container [ngTemplateOutlet]="poweredSection" />
-          }
+            @if (leadWithPowered()) {
+              <ng-container [ngTemplateOutlet]="poweredSection" />
+            }
 
-          <!-- AECI-2046 (ruled 2026-11-24): hidden, with its nav link, on a page that
+            <!-- AECI-2046 (ruled 2026-11-24): hidden, with its nav link, on a page that
                only powers pairs and has nothing of its own to say here. -->
-          @if (showIntegrations()) {
-            <section
-              aec-product-integrations-section
-              id="integrations"
-              aria-labelledby="integrations-title"
-              class="scroll-mt-20 space-y-4"
-              [slug]="p.slug"
-              [asSource]="p.integrations_as_source"
-              [asTarget]="p.integrations_as_target"
-              [reachableCount]="p.reachable_pair_count"
-              [productName]="p.name"
-              [hosts]="p.extension_of"
-              [product]="p"
-              [poweredPairCount]="poweredView().pairCount"
-              [through]="p.integrations_through_platform"
-              [platform]="p.module_of"
-            ></section>
-          }
+            @if (showIntegrations()) {
+              <section
+                aec-product-integrations-section
+                id="integrations"
+                aria-labelledby="integrations-title"
+                class="scroll-mt-20 space-y-4"
+                [slug]="p.slug"
+                [asSource]="p.integrations_as_source"
+                [asTarget]="p.integrations_as_target"
+                [reachableCount]="p.reachable_pair_count"
+                [productName]="p.name"
+                [hosts]="p.extension_of"
+                [product]="p"
+                [poweredPairCount]="poweredView().pairCount"
+                [through]="p.integrations_through_platform"
+                [platform]="p.module_of"
+              ></section>
+            }
 
-          @if (showPowered() && !leadWithPowered()) {
-            <ng-container [ngTemplateOutlet]="poweredSection" />
-          }
+            @if (showPowered() && !leadWithPowered()) {
+              <ng-container [ngTemplateOutlet]="poweredSection" />
+            }
 
-          <!-- §13.3b (AECI-710): products built within this one. After every
+            <!-- §13.3b (AECI-710): products built within this one. After every
                integrations section and outside it: an extension is not an edge,
                so it is never a lane of #integrations and never in its count. -->
-          @if (p.extensions.length > 0) {
-            <section
-              aec-product-extensions-section
-              id="extensions"
-              aria-labelledby="extensions-title"
-              class="scroll-mt-20 space-y-4"
-              [productName]="p.name"
-              [extensions]="p.extensions"
-            ></section>
-          }
+            @if (p.extensions.length > 0) {
+              <section
+                aec-product-extensions-section
+                id="extensions"
+                aria-labelledby="extensions-title"
+                class="scroll-mt-20 space-y-4"
+                [productName]="p.name"
+                [extensions]="p.extensions"
+              ></section>
+            }
 
-          <section id="reviews" aria-labelledby="reviews-title" class="scroll-mt-20">
-            <aec-product-reviews
-              [slug]="p.slug"
-              [productId]="p.id"
-              [reviewCount]="p.review_count"
-              [ratingOverallAvg]="p.rating_overall_avg"
-              [ratingOnboardingAvg]="p.rating_onboarding_avg"
-              [firstPage]="p.reviews"
-            />
-          </section>
+            <section id="reviews" aria-labelledby="reviews-title" class="scroll-mt-20">
+              <aec-product-reviews
+                [slug]="p.slug"
+                [productId]="p.id"
+                [reviewCount]="p.review_count"
+                [ratingOverallAvg]="p.rating_overall_avg"
+                [ratingOnboardingAvg]="p.rating_onboarding_avg"
+                [firstPage]="p.reviews"
+              />
+            </section>
 
-          <!-- AECI-1785: the last section, hidden with its nav link when the list is empty. -->
-          @if (p.related_products.length > 0) {
-            <section
-              aec-product-similar-products
-              id="similar"
-              aria-labelledby="similar-title"
-              [productName]="p.name"
-              [products]="p.related_products"
-            ></section>
-          }
+            <!-- AECI-1785: the last section, hidden with its nav link when the list is empty. -->
+            @if (p.related_products.length > 0) {
+              <section
+                aec-product-similar-products
+                id="similar"
+                aria-labelledby="similar-title"
+                [productName]="p.name"
+                [products]="p.related_products"
+              ></section>
+            }
 
-          <!-- AECI-1666: "About this listing", the page's one provenance panel, as the last
+            <!-- AECI-1666: "About this listing", the page's one provenance panel, as the last
                band. The band shell has no sidebar, so both copies sit here: the card from
                lg, the closed disclosure below it. Only the card copy carries the test id.
                One wrapper, so the pair is one band of the divided body. -->
-          <div data-testid="listing-provenance-band">
-            <aec-listing-provenance
-              data-testid="listing-provenance"
-              variant="card"
-              [maintainedBy]="p.maintenance.maintained_by"
-              [reviewedAt]="p.maintenance.last_reviewed_at"
-              [ownerName]="p.vendor?.name ?? null"
-              [claimed]="p.claim_status !== 'unclaimed'"
-              [groups]="provenance().groups"
-              [corrections]="provenance().corrections"
-              [underReviewCount]="provenance().underReviewCount"
-              [integrationsNote]="provenance().integrationsNote"
-              [page]="captionPage()"
-            />
-            <aec-listing-provenance
-              variant="disclosure"
-              [maintainedBy]="p.maintenance.maintained_by"
-              [reviewedAt]="p.maintenance.last_reviewed_at"
-              [ownerName]="p.vendor?.name ?? null"
-              [claimed]="p.claim_status !== 'unclaimed'"
-              [groups]="provenance().groups"
-              [corrections]="provenance().corrections"
-              [underReviewCount]="provenance().underReviewCount"
-              [integrationsNote]="provenance().integrationsNote"
-              [page]="captionPage()"
-            />
+            <div data-testid="listing-provenance-band">
+              <aec-listing-provenance
+                data-testid="listing-provenance"
+                variant="card"
+                [maintainedBy]="p.maintenance.maintained_by"
+                [reviewedAt]="p.maintenance.last_reviewed_at"
+                [ownerName]="p.vendor?.name ?? null"
+                [claimed]="p.claim_status !== 'unclaimed'"
+                [groups]="provenance().groups"
+                [corrections]="provenance().corrections"
+                [underReviewCount]="provenance().underReviewCount"
+                [integrationsNote]="provenance().integrationsNote"
+                [page]="captionPage()"
+              />
+              <aec-listing-provenance
+                variant="disclosure"
+                [maintainedBy]="p.maintenance.maintained_by"
+                [reviewedAt]="p.maintenance.last_reviewed_at"
+                [ownerName]="p.vendor?.name ?? null"
+                [claimed]="p.claim_status !== 'unclaimed'"
+                [groups]="provenance().groups"
+                [corrections]="provenance().corrections"
+                [underReviewCount]="provenance().underReviewCount"
+                [integrationsNote]="provenance().integrationsNote"
+                [page]="captionPage()"
+              />
+            </div>
           </div>
-        </div>
-      </aec-detail-layout>
+        </aec-detail-layout>
 
-      <!-- White on the band shell: the About band is the page's one Bone band. -->
-      <aec-mailing-list-signup ground="white" />
+        <!-- White on the band shell: the About band is the page's one Bone band. -->
+        <aec-mailing-list-signup ground="white" />
+      }
 
       <!-- In-place claim/correction drawer (AECI-128); opened by the
            aecRequestTrigger anchors above. Renders nothing until opened. -->
