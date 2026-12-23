@@ -940,7 +940,12 @@ export async function breakdown(
       .from(pageViews)
       .where(base)
       .groupBy(column)
-      .orderBy(desc(count()), asc(sql`${column} IS NULL`), textAsc(sql`${column}::text`), asc(column))
+      .orderBy(
+        desc(count()),
+        asc(sql`${column} IS NULL`),
+        textAsc(sql`${column}::text`),
+        asc(column),
+      )
       .limit(limit)
       .offset(off);
   const rows = await pageOf(perPage, offset);

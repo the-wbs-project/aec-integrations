@@ -589,6 +589,8 @@ export function crawlsWalkQuery(
   w: PerformanceWindowRange,
 ) {
   const cur = sql<number>`case when "page_views"."created_at" >= ${`${w.from}T00:00:00.000Z`} then 1 else 0 end`;
+  // The group takes `cur` by its position: it binds its own parameter in the select and
+  // would bind a second one in the group, and Postgres cannot tell the two are the same.
   return db
     .select({
       cur,
@@ -601,8 +603,6 @@ export function crawlsWalkQuery(
     .from(vendorEntityRows({ ...scope, fromDay: w.prevFrom, toDay: w.to }))
     .crossJoin(pageViews)
     .where(and(entityRowsJoin, isTrue(sql`"page_views"."is_bot"`), NOT_INTERNAL))
-    // `cur` by its position: it binds its own parameter in the select and would bind a
-    // second one here, and Postgres cannot tell the two expressions are the same.
     .groupBy(
       sql.raw('1'),
       pageViews.botName,
