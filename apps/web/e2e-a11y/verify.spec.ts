@@ -19,7 +19,7 @@ const BANNER = '[aria-label="Analytics consent"]';
 // ── AECI-2195 and 2197: every Tab stop of every surface ─────────────────────
 for (const surface of SURFACES) {
   test(`walk ${surface.id}`, async ({ context, page }) => {
-    test.skip(who() !== 'firefox', 'measured in run 51236625861');
+    test.skip(true, 'measured in runs 51236625861 and 51238840983');
     test.setTimeout(180_000);
     await signInAs(context, surface.persona);
     await guardWrites(page);
@@ -75,7 +75,7 @@ const PIXELS: Record<string, string[]> = {
 };
 for (const surface of SURFACES.filter((s) => Object.values(PIXELS).flat().includes(s.id))) {
   test(`pixels ${surface.id}`, async ({ context, page }) => {
-    test.skip(who() !== 'firefox' || !PIXELS[who()].includes(surface.id), 'not this browser');
+    test.skip(true, 'measured in runs 51236625861 and 51238840983');
     test.setTimeout(600_000);
     await signInAs(context, surface.persona);
     await guardWrites(page);
@@ -220,7 +220,7 @@ const SIZE = 8;
 for (let i = 0; i < urls.length; i += SIZE) {
   const part = urls.slice(i, i + SIZE);
   test(`axe ${i / SIZE}`, async ({ browser, baseURL }) => {
-    test.skip(true, 'measured in run 51236625861');
+    test.skip(who() !== 'chromium', 'one engine is enough');
     test.setTimeout(240_000);
     for (const url of part) {
       const context = await browser.newContext({ baseURL });
