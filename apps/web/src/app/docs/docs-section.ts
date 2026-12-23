@@ -30,6 +30,7 @@ import { MetaService } from '../core/meta.service';
 import { AecProseTableScroll } from '../shared/prose-blocks/prose-table-scroll';
 import { type DocsBlock, type DocsSection, getDocsSection } from './docs-content';
 import { pathForcesNoindex } from './docs-indexing';
+import { DOCS_MANIFEST } from './docs-manifest';
 
 @Component({
   selector: 'app-docs-section',
@@ -95,6 +96,8 @@ import { pathForcesNoindex } from './docs-indexing';
 export class DocsSectionComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly meta = inject(MetaService);
+  /** The manifest this tier shows (AECI-2661). */
+  private readonly manifest = inject(DOCS_MANIFEST);
 
   protected readonly section: DocsSection;
   /** The intro's lead, above the page list. Empty when the section has none. */
@@ -104,7 +107,7 @@ export class DocsSectionComponent {
 
   constructor() {
     const { section: id } = this.route.snapshot.data as { section: string };
-    const section = getDocsSection(id);
+    const section = getDocsSection(id, this.manifest);
     if (!section) {
       // Programming error: routes are generated from the same manifest.
       throw new Error(`No docs section for /docs/${id}`);

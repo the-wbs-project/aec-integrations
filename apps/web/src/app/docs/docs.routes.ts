@@ -23,14 +23,26 @@
  * `<section>` is the section id. A single-page section (`faq`) has no index: its
  * one page takes the `<section>` path. A section with no pages gets no route at
  * all.
+ *
+ * The table is built from the full manifest. A page that needs a feature (frontmatter
+ * `needs`, AECI-2661) matches only on a tier that has it on, so elsewhere its URL falls
+ * through to the same 404 as an unknown page.
  */
-import type { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import type { CanMatchFn, Routes } from '@angular/router';
 
-import { DOCS_SECTIONS } from './docs-content';
+import { DOCS_SECTIONS, type DocsPage, getDocsPageByPath } from './docs-content';
+import { DOCS_MANIFEST } from './docs-manifest';
 import { DOCS_ARCHIVES } from './docs-page-versions';
 import { DocsShellComponent } from './docs-shell';
 
 const loadPage = () => import('./docs-page').then((m) => m.DocsPageComponent);
+
+/** A `canMatch` for a page that needs a feature. Nothing for any other page. */
+function onlyWhereShown(page: DocsPage): { canMatch?: CanMatchFn[] } {
+  if (page.needs === undefined) return {};
+  return { canMatch: [() => getDocsPageByPath(page.path, inject(DOCS_MANIFEST)) !== undefined] };
+}
 
 /** The shell's children: the home, each section index and each article. */
 export const DOCS_CHILD_ROUTES: Routes = [
@@ -63,6 +75,7 @@ export const DOCS_CHILD_ROUTES: Routes = [
       ...index,
       ...section.pages.map((page) => ({
         path: `${section.id}/${page.slug}`,
+        ...onlyWhereShown(page),
         loadComponent: loadPage,
         data: { section: section.id, slug: page.slug },
       })),

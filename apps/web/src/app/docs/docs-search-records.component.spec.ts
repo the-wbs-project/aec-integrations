@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { DOCS_PAGES, DOCS_SECTIONS, type DocsSection } from './docs-content';
+import { DOCS_PAGES, DOCS_SECTIONS, type DocsSection, docsManifestFor } from './docs-content';
 import { DOCS_ARCHIVE_PATHS } from './docs-page-versions';
 import {
   DOCS_RECORD_CONTENT_BYTES,
@@ -17,6 +17,13 @@ import {
 const RECORDS = buildDocsSearchRecords(DOCS_SECTIONS);
 
 describe('buildDocsSearchRecords (real manifest)', () => {
+  it('holds My stack only where the tier has it on (AECI-2661)', () => {
+    const off = buildDocsSearchRecords(docsManifestFor([]).sections);
+    expect(JSON.stringify(off)).not.toMatch(/my.stack/i);
+    expect(RECORDS.some((record) => record.url === '/docs/account/my-stack')).toBe(true);
+    expect(off.length).toBeLessThan(RECORDS.length);
+  });
+
   it('gives every objectID once, and objectID equals url', () => {
     const ids = RECORDS.map((record) => record.objectID);
     expect(new Set(ids).size).toBe(ids.length);

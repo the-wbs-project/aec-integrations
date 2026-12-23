@@ -9,10 +9,11 @@
  */
 import '@angular/localize/init';
 
-import { DOCS_SECTIONS } from '../src/app/docs/docs-content';
+import { docsManifestFor } from '../src/app/docs/docs-content';
+import type { DocsFeature } from '../src/app/docs/docs-features';
 import { type DocsSearchRecord, buildDocsSearchRecords } from '../src/app/docs/docs-search-records';
 
-/** Every docs search record from the real manifest. */
-export function buildRecords(): readonly DocsSearchRecord[] {
-  return buildDocsSearchRecords(DOCS_SECTIONS);
+/** Every docs search record of a tier with these features on (AECI-2661). */
+export function buildRecords(features: readonly DocsFeature[]): readonly DocsSearchRecord[] {
+  return buildDocsSearchRecords(docsManifestFor(features).sections);
 }

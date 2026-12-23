@@ -17,6 +17,11 @@
  * `buildDocsSearchRecords`. So the records use the same anchors the rendered
  * pages do, and a manifest guard that throws at build time fails this push too.
  *
+ * One build serves every tier, but a help page can wait for a feature that is off
+ * in some (AECI-2661). `docsFeaturesFor` reads the tier's switches from
+ * `apps/web/wrangler.jsonc`, so the index holds only what that tier's site shows.
+ * Demo reads `production_docs`, so it finds only what production shows.
+ *
  * The sync is `syncDocsIndex` (`packages/shared/src/algolia.ts`): settings,
  * then save every record, then browse and delete the ids no longer built. Save
  * before delete, never `replaceAllObjects`.
@@ -38,7 +43,7 @@
  * docs/SEARCH_RANKING.md §3.5. ADR 0040.
  */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -48,9 +53,11 @@ import { build } from 'esbuild';
 // Relative import (not `@aeci/shared/algolia`): Node type-strips only files
 // outside node_modules. Matches provision.mjs and apply-settings.mjs.
 import { docsIndexWriterFor, syncDocsIndex } from '../../packages/shared/src/algolia.ts';
+import { docsFeaturesFor } from './docs-features.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ENTRY = join(ROOT, 'apps', 'web', 'scripts', 'docs-search-records.entry.ts');
+const WRANGLER = join(ROOT, 'apps', 'web', 'wrangler.jsonc');
 const VALID_ENVS = ['staging', 'production'];
 
 function fail(message) {
@@ -72,8 +79,9 @@ function parseArgs(argv) {
  * directory, not beside the source, so a failed run leaves nothing in the repo.
  * `nodePaths` lets the bundle resolve `@angular/localize` and `marked` from the
  * web app's own node_modules.
+ * `features` is the tier's: a page that waits for a feature is left out where it is off.
  */
-async function loadRecords() {
+async function loadRecords(features) {
   const result = await build({
     entryPoints: [ENTRY],
     bundle: true,
@@ -92,7 +100,7 @@ async function loadRecords() {
   try {
     await writeFile(file, result.outputFiles[0].text);
     const { buildRecords } = await import(pathToFileURL(file).href);
-    return buildRecords();
+    return buildRecords(features);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -116,9 +124,11 @@ async function main() {
     fail(error?.message ?? String(error));
   }
 
+  let features;
   let records;
   try {
-    records = await loadRecords();
+    features = docsFeaturesFor(env, await readFile(WRANGLER, 'utf8'));
+    records = await loadRecords(features);
   } catch (error) {
     fail(`Could not build the docs search records: ${error?.message ?? error}`);
   }
@@ -135,7 +145,7 @@ async function main() {
     console.log('\nSample record:');
     console.log(JSON.stringify(records[0], null, 2));
     console.log(
-      `\n${JSON.stringify({ index: indexName, records: records.length, byGuide, dryRun: true })}\n`,
+      `\n${JSON.stringify({ index: indexName, features, records: records.length, byGuide, dryRun: true })}\n`,
     );
     return;
   }

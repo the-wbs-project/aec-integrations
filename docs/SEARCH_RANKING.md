@@ -363,7 +363,9 @@ check and the orphan sweep never touch it. Its settings and records go through
 `buildDocsSearchRecords` (`apps/web/src/app/docs/docs-search-records.ts`). `## Related` is skipped.
 Fields: `objectID` (the url), `guide` (`help` or `vendor`), `section`, `page_title`, `heading`,
 `url` (`/docs/<section>/<slug>` plus `#<anchor>` for a section), `content` (plain text, capped at
-8,000 UTF-8 bytes) and `order` (reading order). About 140 records today.
+8,000 UTF-8 bytes) and `order` (reading order). About 200 records today. A page or passage that
+waits for a feature is pushed only where that tier's switch is on (AECI-2661), so demo's docs search,
+which reads `production_docs`, finds only what production shows.
 
 **Settings** (`DOCS_INDEX_SETTINGS`, asserted in `algolia.spec.ts`):
 

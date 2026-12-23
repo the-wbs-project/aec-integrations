@@ -56,6 +56,7 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { filter, map } from 'rxjs';
 
 import { DOCS_SECTIONS, type DocsGuide, type DocsPage, type DocsSection } from './docs-content';
+import { DOCS_MANIFEST } from './docs-manifest';
 import { DocsSearchComponent } from './docs-search';
 import { AecButton } from '../shared/button/button';
 import { AecBreadcrumb, type BreadcrumbItem } from '../shared/breadcrumb/breadcrumb';
@@ -251,6 +252,8 @@ const GUIDE_LINK =
 })
 export class DocsShellComponent {
   private readonly router = inject(Router);
+  /** The manifest this tier shows (AECI-2661). */
+  private readonly manifest = inject(DOCS_MANIFEST);
   private readonly menuButton = viewChild.required<ElementRef<HTMLButtonElement>>('menuButton');
 
   protected readonly treeLink = TREE_LINK;
@@ -277,7 +280,9 @@ export class DocsShellComponent {
     { initialValue: this.router.url.split(/[?#]/)[0] ?? '' },
   );
 
-  protected readonly location = computed<DocsLocation>(() => locate(this.path()));
+  protected readonly location = computed<DocsLocation>(() =>
+    locate(this.path(), this.manifest.sections),
+  );
 
   /** The top-bar trail for the shared breadcrumb. A crumb with no path is text. */
   protected readonly trail = computed<BreadcrumbItem[]>(() =>
@@ -286,7 +291,7 @@ export class DocsShellComponent {
 
   /** The current guide's sections, as sidebar items. */
   protected readonly tree = computed<readonly TreeSection[]>(() =>
-    sidebarTree(this.location().guide),
+    sidebarTree(this.location().guide, this.manifest.sections),
   );
 
   protected readonly navLabel = computed(() =>

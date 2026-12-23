@@ -19,6 +19,10 @@ Every product on AEC Integrations is classified four ways. Each way uses a fixed
 
 A product's page lists its terms under "Categories", "Audiences", "Trades" and "Project phases". Each term links to a page of every product that carries it. The four facets are also in the site menu and the footer, and you can filter by any of them on the [products list](/products) and in [search](/search).
 
+<!-- docs:if my-stack -->
+When you are signed in and have saved software to My stack, the filters on the products list and the term pages also offer **Works with my stack**. See [My stack](/docs/account/my-stack).
+
+<!-- docs:endif -->
 A product can carry several terms in each facet, or none.
 
 ## Trades are sparse on purpose

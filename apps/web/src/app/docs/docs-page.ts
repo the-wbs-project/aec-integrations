@@ -47,6 +47,7 @@ import { canonicalUrl } from '../core/canonical';
 import { MetaService } from '../core/meta.service';
 import { type DocsBlock, type DocsPage, docsNeighbours, getDocsPage } from './docs-content';
 import { pathForcesNoindex } from './docs-indexing';
+import { DOCS_MANIFEST } from './docs-manifest';
 import type { DocsWidget } from './docs-markdown';
 import { DocsPlansComparisonComponent } from './docs-plans-comparison';
 import { AecPageToc } from '../shared/page-toc/page-toc';
@@ -218,6 +219,8 @@ export function docsSegments(blocks: readonly DocsBlock[]): readonly DocsSegment
 export class DocsPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly meta = inject(MetaService);
+  /** The manifest this tier shows (AECI-2661). */
+  private readonly manifest = inject(DOCS_MANIFEST);
 
   protected readonly page: DocsPage;
   /** The "On this page" component's docs look: the dash rail. */
@@ -230,14 +233,14 @@ export class DocsPageComponent {
 
   constructor() {
     const { section, slug } = this.route.snapshot.data as { section: string; slug: string };
-    const page = getDocsPage(section, slug);
+    const page = getDocsPage(section, slug, this.manifest);
     if (!page) {
       // Programming error: routes are generated from the same manifest.
       throw new Error(`No docs page for /docs/${section}/${slug}`);
     }
     this.page = page;
     this.segments = docsSegments(page.blocks);
-    this.neighbours = docsNeighbours(page);
+    this.neighbours = docsNeighbours(page, this.manifest);
 
     this.meta.setStaticPageMeta({
       title: $localize`:@@meta.docsPageTitle:${page.title}:title: · AEC Integrations`,
