@@ -39,6 +39,7 @@ const ROUTES = [
   '/preview/admin-review-updates',
   '/preview/admin-reviews',
   '/preview/admin-seo',
+  '/preview/admin-seo-pulls',
   '/preview/admin-vendor-billing',
   '/preview/admin-vendor-integrations',
   '/preview/admin-vendor-products',

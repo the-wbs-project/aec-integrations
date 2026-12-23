@@ -29,6 +29,8 @@
 
 import { and, desc, eq, gte, lte, max } from 'drizzle-orm';
 
+import type { SearchConsolePullRunCounts } from '@aeci/shared';
+
 import type { Db } from '../db/client';
 import type { Env } from '../env';
 import { jobRuns, searchConsolePulls, searchConsoleWindowPulls } from '../db/schema';
@@ -174,6 +176,34 @@ export function searchConsolePagesAlertReason(
     `Re-pull: ${command}`,
     `See ${SEARCH_CONSOLE_REPULL_RUNBOOK}.`,
   ].join(' ');
+}
+
+/**
+ * The re-pull command inside a reason {@link searchConsolePagesAlertReason} wrote, or
+ * null. Kept beside its writer, because the stored `job_runs` reason is one sentence
+ * run and an operator needs the command alone.
+ */
+export function repullCommandInReason(reason: string | null): string | null {
+  return reason?.match(/Re-pull: (pnpm .+? --apply --allow-production)(?= |$)/)?.[1] ?? null;
+}
+
+/**
+ * One run's counts, summed over the chunk results in its `job_runs` detail. Null when
+ * the detail holds no results: in flight, crashed, or replaced by the size cap.
+ */
+export function searchConsoleRunCounts(detail: unknown): SearchConsolePullRunCounts | null {
+  const results = (detail as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results) || results.length === 0) return null;
+  const chunks = results as Partial<SearchConsolePagesChunkResult>[];
+  const sum = (pick: (r: Partial<SearchConsolePagesChunkResult>) => number | undefined) =>
+    chunks.reduce((n, r) => n + (pick(r) ?? 0), 0);
+  return {
+    days_written: sum((r) => r.days?.ledgered),
+    days_failed: sum((r) => (r.days?.failed ?? 0) + (r.days?.emptied ?? 0)),
+    windows_written: sum((r) => r.windows?.written),
+    windows_failed: sum((r) => (r.windows?.failed ?? 0) + (r.windows?.emptied ?? 0)),
+    rows_written: sum((r) => (r.rows?.daily ?? 0) + (r.rows?.queryWindows ?? 0)),
+  };
 }
 
 // ─── The ledger read ──────────────────────────────────────────────────────────
@@ -393,6 +423,15 @@ export function lastScheduledSearchConsoleRun(now: Date): Date {
   // Back to a Sunday (getUTCDay 0), and before the cutoff.
   while (tick.getUTCDay() !== 0 || tick.getTime() > cutoff) {
     tick.setTime(tick.getTime() - DAY_MS);
+  }
+  return tick;
+}
+
+/** The first Sunday 22:00 UTC tick after `now`. */
+export function nextScheduledSearchConsoleRun(now: Date): Date {
+  const tick = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 22));
+  while (tick.getUTCDay() !== 0 || tick.getTime() <= now.getTime()) {
+    tick.setTime(tick.getTime() + DAY_MS);
   }
   return tick;
 }

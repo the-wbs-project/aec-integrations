@@ -2,6 +2,7 @@ import { Component, Injectable } from '@angular/core';
 
 import type {
   AdminNote,
+  SearchConsolePullsResponse,
   SeoEngine,
   SeoFunnelEngine,
   SeoFunnelResponse,
@@ -17,6 +18,7 @@ import { SeoFunnelPanel } from '../../admin/seo/seo-funnel-panel';
 import { SeoPage } from '../../admin/seo/seo-page';
 import { SeoQueuePanel } from '../../admin/seo/seo-queue-panel';
 import { SeoTrendPanel } from '../../admin/seo/seo-trend-panel';
+import { HEALTHY } from '../admin-seo-pulls/seo-pulls.fixtures';
 
 /**
  * AECI-822. `/admin/seo` over component-provided fakes of {@link AdminSeoApi},
@@ -36,6 +38,9 @@ import { SeoTrendPanel } from '../../admin/seo/seo-trend-panel';
  * `BWT_SITE_URL` on production. The gallery adds Google with no ingest data beside Bing with
  * every stage it can have, and the funnel loading. Bing never has an
  * "Impressed" stage or a position (§5.24.7).
+ *
+ * Panel 4 (AECI-936) shows its healthy state here. Its other states are on
+ * `/preview/admin-seo-pulls`.
  */
 const GENERATED = '2027-01-12T09:00:00.000Z';
 const BASE = 'https://www.aecintegrations.com';
@@ -154,6 +159,10 @@ class PreviewAdminSeoApi extends AdminSeoApi {
       },
       notes: QUEUE_NOTES,
     };
+  }
+
+  override async searchConsolePulls(): Promise<SearchConsolePullsResponse> {
+    return HEALTHY;
   }
 
   override async trend(): Promise<SeoTrendResponse> {
