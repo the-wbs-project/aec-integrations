@@ -220,14 +220,24 @@ test.describe('an admin screen loads without shifting the page (AECI-2505)', () 
 /**
  * AECI-2666: a short page keeps the footer below the fold.
  *
- * The account page and /welcome render a short shell, then fill in once the
- * signed-in reader's data arrives. The footer used to start inside the first
- * screen on them and was pushed out of view (0.55 and 0.34 locally). `main` is
- * now at least one viewport tall, so the footer starts below the fold.
+ * On a page shorter than the window the footer used to start inside the first
+ * screen, and content that rendered late pushed it out of view. Signed in, the
+ * account page scored 0.55 and /welcome 0.34 locally. `main` is now at least one
+ * viewport tall, so the footer starts below the fold.
+ *
+ * The pages are the ones PostHog named with the footer as the shift source since
+ * the Dec 13 deploy. Each is loaded signed out and signed in where both render,
+ * at the usual window and at a tall one from the field (1348×1194), where more
+ * pages are shorter than the screen. `{product}` and `{adminVendor}` are filled
+ * from the local catalog. The offer token is unknown, which still makes the page
+ * ask the API and grow when it answers.
+ *
+ * Two checks: no shift may move the footer at all, and the page stays below 0.1.
+ * Without the floor `/account`, `/welcome`, the offer page and the admin vendor
+ * page moved the footer. Sign-in, list-your-product and product claim did not
+ * reproduce locally. They stay here so a regression on them is caught.
  */
-test.describe('a short page keeps the footer below the fold when signed in (AECI-2666)', () => {
-  test.use({ viewport: VIEWPORT });
-
+test.describe('a short page keeps the footer below the fold (AECI-2666)', () => {
   const NO_SESSION = 'admin session could not be minted (SUPABASE_TEST_USER_* unset)';
   let cookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
 
@@ -236,21 +246,72 @@ test.describe('a short page keeps the footer below the fold when signed in (AECI
     if (baseURL) cookies = await mintSessionCookies(baseURL);
   });
 
-  test.beforeEach(() => test.skip(!cookies, NO_SESSION));
+  const PAGES: { path: string; signedIn: boolean }[] = [
+    { path: '/auth/login', signedIn: false },
+    { path: '/claims/offer?token=abcdefabcdefabcdefabcdef', signedIn: false },
+    { path: '/claims/offer?token=abcdefabcdefabcdefabcdef', signedIn: true },
+    { path: '/vendor-program/list-your-product', signedIn: false },
+    { path: '/vendor-program/list-your-product', signedIn: true },
+    { path: '/products/{product}/claim', signedIn: false },
+    { path: '/products/{product}/claim', signedIn: true },
+    { path: '/account', signedIn: true },
+    { path: '/welcome', signedIn: true },
+    { path: '/admin/vendors/{adminVendor}', signedIn: true },
+  ];
 
-  for (const path of ['/account', '/welcome']) {
-    test(`${path} as a direct load`, async ({ page, context }) => {
-      await context.addCookies(cookies!);
-      await observeShifts(page);
-      await page.goto(path, { waitUntil: 'networkidle' });
-      await untilAppStable(page);
-      // A fixed wait on purpose: the observer needs a window to watch.
-      await page.waitForTimeout(1500);
+  const WINDOWS = [VIEWPORT, { width: 1348, height: 1194 }];
 
-      const shifts = (
-        await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts)
-      ).filter((s) => !s.input);
-      expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
-    });
-  }
+  for (const viewport of WINDOWS)
+    for (const { path, signedIn } of PAGES) {
+      test(`${path} as a direct load, signed ${signedIn ? 'in' : 'out'}, ${viewport.width}×${viewport.height}`, async ({
+        page,
+        context,
+        request,
+      }) => {
+        await page.setViewportSize(viewport);
+        if (signedIn) {
+          test.skip(!cookies, NO_SESSION);
+          await context.addCookies(cookies!);
+        }
+
+        let url = path;
+        if (url.includes('{product}')) {
+          const res = await request.get('/api/products?perPage=1&sort=name');
+          const slug = ((await res.json()) as { data?: { slug: string }[] }).data?.[0]?.slug;
+          test.skip(!slug, 'the local catalog has no product');
+          url = url.replace('{product}', slug!);
+        }
+        if (url.includes('{adminVendor}')) {
+          await page.goto('/admin/vendors', { waitUntil: 'networkidle' });
+          const href = await page
+            .locator('main a[href^="/admin/vendors/"]')
+            .first()
+            .getAttribute('href');
+          test.skip(!href, 'the local catalog has no vendor');
+          url = href!;
+        }
+
+        // The local API answers before anything renders late, which hides the shift.
+        // In the field a slow answer lands after first paint, so hold each browser
+        // call to /api/ for 800ms, as a slow connection does.
+        await page.route('**/api/**', async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          await route.continue();
+        });
+        await observeShifts(page);
+        await page.goto(url, { waitUntil: 'networkidle' });
+        await untilAppStable(page);
+        // A fixed wait on purpose: the observer needs a window to watch.
+        await page.waitForTimeout(1500);
+
+        const shifts = (
+          await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts)
+        ).filter((s) => !s.input);
+        expect(
+          shifts.filter((s) => s.sources.includes('AEC-SITE-FOOTER')),
+          `the footer moved: ${describe(shifts)}`,
+        ).toEqual([]);
+        expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
+      });
+    }
 });
