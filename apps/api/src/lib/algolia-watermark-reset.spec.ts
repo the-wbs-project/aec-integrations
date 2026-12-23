@@ -1,12 +1,14 @@
 /**
  * `db:algolia-reset-watermark` core (AECI-1960). Carries the AECI-880 / AECI-636 rules
  * the dated script's `watermark-reset-args.spec.ts` pinned, and runs the compare-and-swap
- * against a real SQLite built from every migration.
+ * against the Postgres test database (AECI-2636).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { INDEX_ENTITIES } from '@aeci/shared/algolia';
 
+import { main } from '../../scripts/algolia-reset-watermark';
+import { scriptDbOver } from '../../scripts/lib/pg-script-db';
 import { makeTestDb } from '../test/d1';
 
 import { ALGOLIA_WATERMARK_KEY, EPOCH_ISO } from './algolia-sync';
@@ -37,7 +39,9 @@ describe('parseWatermarkArgs', () => {
   it('works the same on staging, demo and production', () => {
     expect(WATERMARK_ENVS).toEqual(['staging', 'demo', 'production']);
     for (const env of WATERMARK_ENVS) {
-      expect(parseWatermarkArgs(['--', `--env=${env}`, '--entity=products'])).toMatchObject({
+      expect(
+        parseWatermarkArgs(['--', `--env=${env}`, '--entity=products', '--allow-production']),
+      ).toMatchObject({
         kind: 'run',
         env,
       });
@@ -56,10 +60,14 @@ describe('parseWatermarkArgs', () => {
     });
   });
 
-  it('refuses a production write without --allow-production, and allows the dry run', () => {
+  it('refuses any production run without --allow-production, a dry run too', () => {
     const prod = ['--env', 'production', '--entity', 'integrations'];
-    expect(parseWatermarkArgs(prod)).toMatchObject({ kind: 'run', apply: false });
+    expect(parseWatermarkArgs(prod)).toMatchObject({ kind: 'error' });
     expect(parseWatermarkArgs([...prod, '--apply'])).toMatchObject({ kind: 'error' });
+    expect(parseWatermarkArgs([...prod, '--allow-production'])).toMatchObject({
+      kind: 'run',
+      apply: false,
+    });
     expect(parseWatermarkArgs([...prod, '--apply', '--allow-production'])).toMatchObject({
       kind: 'run',
       apply: true,
@@ -123,7 +131,8 @@ describe('the compare-and-swap against the migrated schema', () => {
     const row = (await t.get(WATERMARK_READ_SQL)) as { value: string; computed_at: string };
     const plan = planReset(row, 'integrations');
     if (plan.kind !== 'reset') throw new Error(plan.kind);
-    const changes = (await t.run(buildResetSql(plan.rawBefore, plan.rawNext))).changes;
+    const reset = buildResetSql(plan.rawBefore, plan.rawNext);
+    const changes = (await t.run(reset.text, ...reset.values)).changes;
     expect(changes).toBe(1);
     const after = (await t.get(WATERMARK_READ_SQL)) as { value: string; computed_at: string };
     expect(after.computed_at).toBe(T);
@@ -141,11 +150,36 @@ describe('the compare-and-swap against the migrated schema', () => {
     await t.exec(
       `UPDATE stats_cache SET value = '${newer}' WHERE key = '${ALGOLIA_WATERMARK_KEY}'`,
     );
-    expect((await t.run(buildResetSql(plan.rawBefore, plan.rawNext))).changes).toBe(0);
-    // `stats_cache.value` is `jsonb`, which stores the keys in its own order.
-    const value = ((await t.get(WATERMARK_READ_SQL)) as { value: string }).value;
-    expect(JSON.parse(value)).toEqual(JSON.parse(newer));
+    const reset = buildResetSql(plan.rawBefore, plan.rawNext);
+    expect((await t.run(reset.text, ...reset.values)).changes).toBe(0);
+    expect(JSON.parse(((await t.get(WATERMARK_READ_SQL)) as { value: string }).value)).toEqual(
+      JSON.parse(newer),
+    );
     t.dispose();
+  });
+});
+
+describe('the script on Postgres (AECI-2636)', () => {
+  it('a dry run writes nothing, and --apply moves one field through the CAS', async () => {
+    const t = await makeTestDb();
+    await t.exec(
+      `INSERT INTO stats_cache (key, value, computed_at) VALUES ('${ALGOLIA_WATERMARK_KEY}', '${ROW}', '${T}')`,
+    );
+    const sdb = scriptDbOver(t.db.$client);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await main(['--local', '--entity', 'vendors'], { sdb })).toBe(0);
+      expect(JSON.parse(((await t.get(WATERMARK_READ_SQL)) as { value: string }).value)).toEqual(
+        JSON.parse(ROW),
+      );
+      expect(await main(['--local', '--entity', 'vendors', '--apply'], { sdb })).toBe(0);
+      const after = (await t.get(WATERMARK_READ_SQL)) as { value: string; computed_at: string };
+      expect(JSON.parse(after.value)).toEqual({ ...JSON.parse(ROW), vendors: EPOCH_ISO });
+      expect(after.computed_at).toBe(T);
+    } finally {
+      log.mockRestore();
+      t.dispose();
+    }
   });
 });
 

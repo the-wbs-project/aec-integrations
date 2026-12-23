@@ -544,13 +544,14 @@ Two repair paths exist instead.
   `db:algolia-reset-watermark` (AECI-1960) so the next 08:00 UTC run sweeps it whole without
   emptying the index. It works the same on staging, demo and production. Procedure and flags:
   `docs/SEARCH_RANKING.md` §1.2. The production dry run for `integrations` is below. Swap
-  `--entity` for `products` or `vendors`, and add `--apply --allow-production` to write. The
+  `--entity` for `products` or `vendors`, and add `--apply` to write. It reads
+  `AECI_PG_URL_PRODUCTION_APP`. The
   command prints the drift check to run after the sweep.
 - **Records must be rebuilt now:** the datatool reindex (`apps/datatool`, "Reindex now").
   It clears the index first, so search returns zero hits until it finishes. Run it off-peak.
 
 ```bash
-pnpm --filter @aeci/api db:algolia-reset-watermark -- --env production --entity integrations
+pnpm --filter @aeci/api db:algolia-reset-watermark -- --env production --entity integrations --allow-production
 ```
 
 **Escalation:** failures across multiple consecutive runs with Algolia healthy point at a data

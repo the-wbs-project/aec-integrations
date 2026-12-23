@@ -1,22 +1,20 @@
 /**
- * algolia-reset-watermark.ts — force one full Algolia sweep of one entity at the next
+ * algolia-reset-watermark.ts: force one full Algolia sweep of one entity at the next
  * 08:00 UTC sync, without emptying the index (AECI-1960, `SEARCH_RANKING.md` §1.2).
- * The Node shell around `src/lib/algolia-watermark-reset.ts`: argv, `wrangler d1
- * execute` I/O and `console`.
+ * The Node shell around `src/lib/algolia-watermark-reset.ts`: argv, the Postgres
+ * connection (`scripts/lib/pg-script.ts`, AECI-2636) and `console`.
  *
- * USAGE (from apps/api; remote needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID with
- * D1 read and write):
+ * Connects as the `app` role. The connection string comes from
+ * `AECI_PG_URL_<TIER>_APP` (`AECI_PG_URL_LOCAL_APP` for `--local`). A production run
+ * needs `--allow-production`, a dry run too.
+ *
+ * USAGE (from apps/api):
  *   pnpm --filter @aeci/api db:algolia-reset-watermark -- --env demo --entity products
  *   pnpm --filter @aeci/api db:algolia-reset-watermark -- --env production --entity integrations --apply --allow-production
  *   pnpm --filter @aeci/api db:algolia-reset-watermark -- --local --entity vendors --apply
  *
  * Replaces `scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs`.
  */
-
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 import { INDEX_ENTITIES } from '@aeci/shared/algolia';
 
@@ -30,69 +28,39 @@ import {
   WATERMARK_ENVS,
   WATERMARK_READ_SQL,
   watermarkFollowUps,
-  type WatermarkEnv,
 } from '../src/lib/algolia-watermark-reset';
 import { formatFollowUps } from '../src/lib/retract-followups';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
+import { describePgTarget, pgChanges, pgRows, pgTargetFor } from './lib/pg-script';
 
-interface Target {
-  db: string;
-  flags: string[];
-  label: string;
-}
-
-function targetFor(env: WatermarkEnv | undefined): Target {
-  if (!env) return { db: 'aeci-app-preview', flags: ['--local'], label: 'local' };
-  return { db: `aeci-app-${env}`, flags: ['--env', env, '--remote'], label: env };
-}
-
-interface D1Result {
-  results?: { value: unknown; computed_at: string | null }[];
-  meta?: { changes?: number; rows_written?: number; changed_db?: boolean };
-}
-
-function runWrangler(target: Target, args: string[]): D1Result[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', ...args],
-    {
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    },
-  );
-  if (res.error) {
-    if ((res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new Error(
-        '`wrangler` not found. Run via pnpm:\n  pnpm --filter @aeci/api db:algolia-reset-watermark -- …',
-      );
-    }
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    throw new Error(
-      `wrangler d1 execute failed on "${target.db}" (exit ${res.status}):\n${res.stderr || res.stdout}`,
-    );
-  }
-  const start = res.stdout.indexOf('[');
-  if (start === -1) throw new Error(`No JSON in wrangler output:\n${res.stdout}`);
-  return JSON.parse(res.stdout.slice(start)) as D1Result[];
+interface WatermarkRow {
+  value: unknown;
+  computed_at: string | null;
 }
 
 function usage(): void {
   console.log(`
-db:algolia-reset-watermark — force one full Algolia sweep of one entity (AECI-1960)
+db:algolia-reset-watermark: force one full Algolia sweep of one entity (AECI-1960)
 
-  --env <${WATERMARK_ENVS.join('|')}>   the tier, or --local for the seeded local D1
+  --env <${WATERMARK_ENVS.join('|')}>   the tier, or --local for the local database
   --entity <${INDEX_ENTITIES.join('|')}>  the ONE watermark field to reset (required)
   --apply                              write. Dry run otherwise
-  --allow-production                   required with --apply on production
+  --allow-production                   required for any production run, a dry run too
 
+Connects as the app role, from AECI_PG_URL_<TIER>_APP.
 Writes the epoch into one field of stats_cache['algolia_sync_watermark'].
 Leaves the other fields and computed_at alone. Writes no audit_log row (ADR 0022).
 `);
 }
 
-export function main(argv: string[]): number {
+export interface WatermarkIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connection the caller owns (a spec's test database). Not ended here. */
+  sdb?: ScriptDb;
+}
+
+export async function main(argv: string[], io: WatermarkIo = {}): Promise<number> {
   const args = parseWatermarkArgs(argv);
   if (args.kind === 'help') {
     usage();
@@ -103,19 +71,29 @@ export function main(argv: string[]): number {
     usage();
     return 1;
   }
-  const target = targetFor(args.env);
-  if (args.env && !process.env.CLOUDFLARE_API_TOKEN) {
-    console.warn(
-      '⚠  CLOUDFLARE_API_TOKEN is unset. wrangler --remote will need an interactive login.',
-    );
-  }
+  const target = pgTargetFor(args.env ?? 'local', 'app');
   console.log('── algolia-reset-watermark ─────────────────────────────────');
   console.log(`Mode:   ${args.apply ? 'APPLY' : 'DRY RUN'}`);
-  console.log(`DB:     ${target.db}${args.env ? ` (--env ${args.env}, remote)` : ' (local)'}`);
+  console.log(`DB:     ${describePgTarget(target)}`);
   console.log(`Entity: ${args.entity}`);
   console.log('');
 
-  const row = runWrangler(target, ['--command', WATERMARK_READ_SQL])[0]?.results?.[0];
+  const sdb =
+    io.sdb ??
+    (await openScriptDb(target, { env: io.env, applicationName: 'algolia-reset-watermark' }));
+  try {
+    return await run(sdb, args);
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
+}
+
+async function run(
+  sdb: ScriptDb,
+  args: Extract<ReturnType<typeof parseWatermarkArgs>, { kind: 'run' }>,
+): Promise<number> {
+  const read = async () => (await pgRows<WatermarkRow>(sdb.client, WATERMARK_READ_SQL))[0];
+  const row = await read();
   const plan = planReset(row, args.entity);
   if (plan.kind === 'missing') {
     console.error(
@@ -144,22 +122,14 @@ export function main(argv: string[]): number {
   console.log('');
 
   if (!args.apply) {
-    console.log(
-      `Dry run. Nothing written. Re-run with --apply${args.env === 'production' ? ' --allow-production' : ''} to write.`,
-    );
+    console.log('Dry run. Nothing written. Re-run with --apply to write.');
     return 0;
   }
 
-  // `--file`, not `--command`: the UPDATE embeds two JSON documents as literals, and
-  // the file path is the one the AECI-880 runs measured on production.
-  const dir = mkdtempSync(join(tmpdir(), 'aeci-watermark-reset-'));
-  const file = join(dir, 'reset.sql');
-  writeFileSync(file, buildResetSql(plan.rawBefore, plan.rawNext));
-  const meta = runWrangler(target, ['--file', file])[0]?.meta ?? {};
-  console.log(
-    `  write meta  : changes=${meta.changes ?? '?'} rows_written=${meta.rows_written ?? '?'} changed_db=${meta.changed_db ?? '?'}`,
-  );
-  if (meta.changed_db === false) {
+  const reset = buildResetSql(plan.rawBefore, plan.rawNext);
+  const changes = await pgChanges(sdb.client, reset.text, reset.values);
+  console.log(`  rows written: ${changes}`);
+  if (changes === 0) {
     console.error(
       'The UPDATE wrote nothing: the row changed between the read and the write, most likely\n' +
         'because the 08:00 sync ran. Re-run the dry run, then retry.',
@@ -167,7 +137,7 @@ export function main(argv: string[]): number {
     return 1;
   }
 
-  const after = runWrangler(target, ['--command', WATERMARK_READ_SQL])[0]?.results?.[0];
+  const after = await read();
   const problem = verifyReset(plan.before, after?.value, args.entity);
   console.log('AFTER (read back)');
   console.log(`  raw         : ${after ? rawValueOf(after.value) : '(no row)'}`);
@@ -183,10 +153,10 @@ export function main(argv: string[]): number {
 }
 
 if (isEntryPoint(import.meta.url)) {
-  try {
-    process.exit(main(process.argv.slice(2)));
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : err);
-    process.exit(1);
-  }
+  main(process.argv.slice(2))
+    .then((code) => process.exit(code))
+    .catch((err: unknown) => {
+      console.error(err instanceof Error ? err.message : err);
+      process.exit(1);
+    });
 }

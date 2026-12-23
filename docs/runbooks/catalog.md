@@ -866,7 +866,7 @@ In run order, per environment (staging, then demo, then production):
 
 1. **Check the deploy.** The environment's settings apply step must have run (`SEARCH_RANKING.md` §1.1). Without it the facet returns no counts. In GitHub Actions, open the latest run for the environment: `deploy.yml` "Deploy staging", `promote-to-demo.yml` or `promote-to-prod.yml`. The step "Update Algolia … index settings" must be green, on a commit that carries the field.
 2. **Pick the path.** The cheapest is the watermark reset for `products` (`SEARCH_RANKING.md` §1.2). It schedules a full products sweep at the next 08:00 UTC run and never empties the index. The datatool full reindex is faster but clears the index, so search returns nothing while it runs. Use it only off-peak.
-3. **Reset the `products` watermark.** Run the dry run first, then add `--apply`. Production also needs `--allow-production`. Swap `--env` for each tier.
+3. **Reset the `products` watermark.** Run the dry run first, then add `--apply`. Production needs `--allow-production` on both runs. Swap `--env` for each tier. It reads `AECI_PG_URL_<TIER>_APP`.
 
    ```bash
    pnpm --filter @aeci/api db:algolia-reset-watermark -- --env staging --entity products
