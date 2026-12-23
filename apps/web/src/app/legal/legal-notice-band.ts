@@ -75,8 +75,11 @@ function writeDismissed(ids: readonly string[]): void {
  * cause a hydration mismatch. When none is active no key is written, and the HTML
  * is what it would be without this component.
  *
- * A dismissal is client-only. It is read after hydration and stored per notice,
- * so a dismissed notice shows briefly on a full page load. The same pass removes
+ * A dismissal is client-only. It is read after hydration and stored per notice.
+ * Each band carries `data-legal-notice-id`, and an inline script in `index.html`
+ * hides the dismissed ones before first paint (AECI-2680). Without it a dismissed
+ * band painted, then went at hydration, and the whole page moved up by its
+ * height: 0.08 on a phone, on every full load. The same pass removes
  * the id of any notice that has ended, which is what the Privacy Policy's "Cookies
  * and similar technologies" section says we do.
  *
@@ -91,6 +94,7 @@ function writeDismissed(ids: readonly string[]): void {
       <div
         role="region"
         [attr.aria-label]="regionLabel(notice)"
+        [attr.data-legal-notice-id]="id(notice)"
         class="aec-notice-neutral border-b bg-(--accent-warm)"
         data-testid="legal-notice"
       >

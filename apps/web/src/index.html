@@ -84,6 +84,30 @@
       })(document, window);
     </script>
     <!--
+      AECI-2680: hide a legal notice band the visitor already dismissed, before first
+      paint. The band is in the cached HTML and its dismissal is in localStorage, so it
+      used to paint and then go at hydration, moving the whole page up by its height.
+      The key is LEGAL_NOTICE_DISMISSED_KEY in app/legal/legal-notice-band.ts. Static,
+      so the cached HTML stays the same for every visitor.
+    -->
+    <script>
+      (function (d) {
+        try {
+          var ids = JSON.parse(localStorage.getItem('aeci_legal_notice_dismissed') || '[]');
+          if (!Array.isArray(ids) || !ids.length || !window.CSS || !CSS.escape) return;
+          var css = '';
+          for (var i = 0; i < ids.length; i++)
+            if (typeof ids[i] === 'string')
+              css += '[data-legal-notice-id="' + CSS.escape(ids[i]) + '"]{display:none}';
+          var style = d.createElement('style');
+          style.textContent = css;
+          d.head.appendChild(style);
+        } catch (e) {
+          // Storage blocked or the value is not JSON: the band shows, as before.
+        }
+      })(document);
+    </script>
+    <!--
       Font faces (AECI-1892). e2e/font-loading.spec.ts guards this block.
       The two web fonts are self-hosted: public/fonts/, licences beside them, served with
       a one-year immutable Cache-Control (public/_headers). A file never changes under its
