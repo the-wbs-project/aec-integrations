@@ -318,15 +318,42 @@ export const PAIR_TABLE_SORTS = [
 ] as const;
 export type PairTableSort = (typeof PAIR_TABLE_SORTS)[number];
 
-/** Both tables open on views, highest first. */
+/** Sort keys of the Google pages table (§6, AECI-940). */
+export const SEARCH_PAGE_SORTS = ['clicks', 'impressions', 'ctr', 'position', 'name'] as const;
+export type SearchPageSort = (typeof SEARCH_PAGE_SORTS)[number];
+
+/** The pages table opens on clicks, highest first, then impressions. */
+export const DEFAULT_SEARCH_PAGE_SORT = 'clicks' satisfies SearchPageSort;
+
+/**
+ * Why a window day has no search figures. The chart draws a gap, never a zero.
+ *
+ * - `waiting`: newer than the newest stored day. Google reports a day 2 to 3 days late
+ *   and AECi pulls once a week, so the newest days are normally here. Not a fault.
+ * - `missing`: between the first and the newest stored day, with no completed pull.
+ * - `before_collection`: older than the first stored day.
+ */
+export const SEARCH_DAY_GAP_REASONS = ['waiting', 'missing', 'before_collection'] as const;
+export type SearchDayGapReason = (typeof SEARCH_DAY_GAP_REASONS)[number];
+
+/** Phrases shown per 28-day window, the number stored per page. */
+export const SEARCH_PHRASES_PER_WINDOW = 10;
+
+/** 28-day windows the operator's phrases panel reads, newest first. Bounds the read. */
+export const SEARCH_PHRASE_WINDOWS_MAX = 4;
+
+/** Both view tables open on views, highest first. */
 export const DEFAULT_TABLE_SORT = 'views' satisfies ProductTableSort & PairTableSort;
 
 /**
  * The direction a sort takes when the request names none: counts high to low, names
- * A to Z (`API_CONTRACTS.md` §3.2's default-direction rule).
+ * A to Z (`API_CONTRACTS.md` §3.2's default-direction rule). A search position goes low to
+ * high, because 1 is the top.
  */
-export function defaultTableDir(sort: ProductTableSort | PairTableSort): 'asc' | 'desc' {
-  return sort === 'name' ? 'asc' : 'desc';
+export function defaultTableDir(
+  sort: ProductTableSort | PairTableSort | SearchPageSort,
+): 'asc' | 'desc' {
+  return sort === 'name' || sort === 'position' ? 'asc' : 'desc';
 }
 
 /**

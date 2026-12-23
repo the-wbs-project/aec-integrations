@@ -27,12 +27,17 @@
  *   crawl       each crawl group, then its named crawlers
  *   other_crawler  operator only: each crawler inside Other
  *   source, country  the floored breakdowns
- *   search      each engine's figures or its unavailable state
+ *   search      each engine's figures, by day and in total, its coverage, or its
+ *               unavailable state
+ *   search_page every page Google showed, one row per URL
+ *   search_phrase  operator only: the top phrases of each 28-day window. "period" holds
+ *               the window's two days
  *
  * **Unknown is not zero (§2.3 rule 7).** A figure the report does not have is an empty
  * `value` with a `marker` saying why: `before_measurement`, `degraded`, `not_collected`,
  * `not_applicable`, `not_measured` (a previous period that was not fully measured),
- * `failed`, `hidden` (vendor mode, a floored or complementary cell),
+ * `failed`, `no_impressions` (a search rate with nothing shown), `no_position`, the search day gaps
+ * (`waiting`, `missing`, `before_collection`), `hidden` (vendor mode, a floored or complementary cell),
  * `withheld_small_sample` (too few views in the period) or `withheld_small_groups`
  * (withheld to protect small groups). A zero `value` is a measured zero.
  *
@@ -44,7 +49,10 @@ import {
   type FloorMode,
   type FlooredBreakdown,
   type PerformanceCount,
+  type PerformanceSearchPageRow,
   type PerformanceSeriesEntry,
+  type SearchEngineData,
+  type SearchFigures,
   type UnlistedMark,
   type UnlistedMode,
   type VendorPerformanceResponse,
@@ -126,6 +134,18 @@ function definitions(mode: FloorMode, unlisted: UnlistedMode): [string, string][
           : 'The product and integration rows include those not on the public site that had views, marked not_listed on their public_site row with the reasons: retired, vetoed (removed by a company that makes one of its products) or product_hidden (a product taken off the site). Every view still counts in the totals.'
         : 'The product and integration rows list only what the public site shows. A product taken off the site, or an integration that was retired, removed by a company that makes one of its products, or touches a product taken off the site, has no row. Its views still count in the totals, so the rows can add up to less.',
     ],
+    [
+      'search',
+      "Figures Google reports for these pages. impressions counts how often a page was shown in Google's results. ctr is clicks divided by impressions. position is the average place in the results, weighted by impressions, and 1 is the top. Days are Google's, in Pacific time. waiting marks a day Google has not reported or that is not collected yet. missing marks a day whose collection did not finish. Neither is zero. Google and Bing are never added together.",
+    ],
+    ...(mode === 'operator'
+      ? ([
+          [
+            'search_phrase',
+            'Top search phrases over 28-day windows, which start a week apart and overlap, so windows never add up. Google leaves out rare phrases. Operator only: a vendor file has no such rows.',
+          ],
+        ] satisfies [string, string][])
+      : []),
     [
       'claimed_at',
       'Days before claimed_at are the record of the listing before the company claimed it.',
@@ -238,6 +258,124 @@ function breakdownRows(section: 'source' | 'country', b: FlooredBreakdown): Row[
       null,
       withheldMarker(b.withheld_cause),
     ]);
+  }
+  return rows;
+}
+
+const SEARCH_MEASURES = ['impressions', 'clicks', 'ctr', 'position'] as const;
+
+/** A rate to 4 decimals and a position to 2: more digits would claim precision Google does not. */
+function searchValue(f: SearchFigures, measure: (typeof SEARCH_MEASURES)[number]): number | null {
+  const v = f[measure];
+  if (v === null || measure === 'impressions' || measure === 'clicks') return v;
+  const scale = measure === 'ctr' ? 10_000 : 100;
+  return Math.round(v * scale) / scale;
+}
+
+function searchFigureRows(
+  section: string,
+  period: string,
+  day: string,
+  key: string,
+  label: string,
+  f: SearchFigures,
+  marker = '',
+): Row[] {
+  return SEARCH_MEASURES.map((m): Row => {
+    const v = searchValue(f, m);
+    // Nothing shown has no rate and no position. Google can also report no position.
+    const missing = f.impressions === 0 ? 'no_impressions' : 'no_position';
+    return [section, period, day, m, key, label, v, v === null ? missing : marker];
+  });
+}
+
+/** The label of a search page row: what the page is about. */
+function searchPageLabel(row: PerformanceSearchPageRow): string {
+  switch (row.entity.type) {
+    case 'product':
+      return row.entity.product.name;
+    case 'vendor':
+      return row.entity.vendor.name;
+    case 'pair':
+      return pairDisplayNames(
+        row.entity.products[0].name,
+        row.entity.products[1].name,
+        compareText,
+      ).join(' / ');
+  }
+}
+
+function searchRows(
+  engine: 'google' | 'bing',
+  e: SearchEngineData,
+  pages: readonly PerformanceSearchPageRow[],
+): Row[] {
+  const blank = (period: string, marker: string): Row[] =>
+    SEARCH_MEASURES.map((m): Row => ['search', period, '', m, engine, '', null, marker]);
+  const rows: Row[] = [];
+  const stale = e.stale ? 'stale' : '';
+  rows.push(
+    ...(e.totals
+      ? searchFigureRows('search', 'current', '', engine, '', e.totals, stale)
+      : blank('current', 'not_measured')),
+    ...(e.previous
+      ? searchFigureRows('search', 'previous', '', engine, '', e.previous)
+      : blank('previous', 'not_measured')),
+    ['search', '', '', 'last_pulled_at', engine, e.last_pulled_at, null, stale],
+    ['search', '', '', 'stored_from', engine, e.coverage.stored_from, null, ''],
+    ['search', '', '', 'newest_day', engine, e.coverage.newest_day, null, ''],
+  );
+  for (const m of [
+    'days_stored',
+    'days_waiting',
+    'days_missing',
+    'days_before_collection',
+    'days_truncated',
+  ] as const) {
+    rows.push(['search', 'current', '', m, engine, '', e.coverage[m], '']);
+  }
+  for (const d of e.series) {
+    if ('unavailable' in d) {
+      for (const m of SEARCH_MEASURES) {
+        rows.push(['search', 'current', d.day, m, engine, '', null, d.reason]);
+      }
+    } else {
+      rows.push(...searchFigureRows('search', 'current', d.day, engine, '', d));
+    }
+  }
+  for (const p of pages) {
+    const label = searchPageLabel(p);
+    if (p.unlisted) {
+      const marker = unlistedMarker(p.unlisted);
+      rows.push(['search_page', 'current', '', 'public_site', p.url, label, null, marker]);
+    }
+    rows.push(...searchFigureRows('search_page', 'current', '', p.url, label, p));
+  }
+  // Operator mode only: the vendor payload has no phrases (ruling X).
+  if (e.phrases !== undefined) {
+    if ('unavailable' in e.phrases) {
+      rows.push(['search_phrase', '', '', 'clicks', engine, '', null, 'failed']);
+    } else {
+      for (const w of e.phrases.windows) {
+        for (const p of w.phrases) {
+          const period = `${w.from} to ${w.to}`;
+          rows.push(
+            ['search_phrase', period, '', 'impressions', engine, p.query, p.impressions, ''],
+            ['search_phrase', period, '', 'clicks', engine, p.query, p.clicks, ''],
+            [
+              'search_phrase',
+              period,
+              '',
+              'position',
+              engine,
+              p.query,
+              p.position === null ? null : Math.round(p.position * 100) / 100,
+              p.position === null ? 'not_reported' : '',
+            ],
+          );
+        }
+      }
+    }
   }
   return rows;
 }
@@ -412,13 +550,7 @@ export function buildPerformanceCsv(
       rows.push(['search', 'current', '', 'impressions', engine, '', null, e.unavailable]);
       continue;
     }
-    const marker = e.stale ? 'stale' : '';
-    rows.push(
-      ['search', 'current', '', 'impressions', engine, '', e.impressions, marker],
-      ['search', 'current', '', 'clicks', engine, '', e.clicks, marker],
-      ['search', 'current', '', 'pages_indexed', engine, '', e.pages_indexed, marker],
-      ['search', 'current', '', 'pages_total', engine, '', e.pages_total, marker],
-    );
+    rows.push(...searchRows(engine, e, report.searchPageRows.filter(keep)));
   }
 
   return toCsv(PERFORMANCE_CSV_COLUMNS, rows);

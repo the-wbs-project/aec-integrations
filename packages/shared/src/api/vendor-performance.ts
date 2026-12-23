@@ -14,6 +14,11 @@ import {
   MAX_WINDOW_DAYS,
   PAIR_TABLE_SORTS,
   PRODUCT_TABLE_SORTS,
+  SEARCH_DAY_GAP_REASONS,
+  SEARCH_PAGE_SORTS,
+  SEARCH_PHRASE_WINDOWS_MAX,
+  SEARCH_PHRASES_PER_WINDOW,
+  DEFAULT_SEARCH_PAGE_SORT,
   SECONDARY_SUPPRESSION,
   TABLE_MAX_LIMIT,
   TABLE_STEP_ROWS,
@@ -30,6 +35,7 @@ import {
  *   GET /api/admin/vendors/:id/performance              summary, first rows of each table
  *   GET /api/admin/vendors/:id/performance/products     one page of the Products table
  *   GET /api/admin/vendors/:id/performance/pairs        one page of the Integrations table
+ *   GET /api/admin/vendors/:id/performance/search-pages one page of the Google pages table
  *   GET /api/admin/vendors/:id/performance/export       CSV, same query as the summary
  *   GET /api/admin/vendors/:id/performance/composition  operator only, views by class
  *
@@ -38,8 +44,8 @@ import {
  *
  * **One reader, one branch.** The reader takes a floor mode. `vendor` applies the
  * §2.4 floor (a floored cell's `count` is null), leaves out the source and country
- * totals and leaves out `other_crawlers`. `operator` returns exact counts, marks the
- * cells a vendor would not see, and adds both. Nothing else differs (§4.3).
+ * totals and leaves out `other_crawlers` and the search phrases. `operator` returns
+ * exact counts, marks the cells a vendor would not see, and adds the rest (§4.3).
  *
  * **Unknown is a state, not zero (§2.3 rule 7).** A day the report cannot measure is
  * `{ day, unavailable: true, reason }`, never a zero day. Outbound clicks come from the
@@ -230,6 +236,22 @@ export const VendorPerformancePairsQuerySchema = z
   })
   .superRefine(checkWindowQuery);
 export type VendorPerformancePairsQuery = z.infer<typeof VendorPerformancePairsQuerySchema>;
+
+/**
+ * `GET .../performance/search-pages`. One row per URL Google reported. `q` matches the
+ * page's product or company names. Google reports only pages it showed, so no row is
+ * ever without activity: `zero: 'only'` returns an empty page.
+ */
+export const VendorPerformanceSearchPagesQuerySchema = z
+  .object({
+    ...windowQueryShape,
+    sort: z.enum(SEARCH_PAGE_SORTS).default(DEFAULT_SEARCH_PAGE_SORT),
+    ...tablePageQuery,
+  })
+  .superRefine(checkWindowQuery);
+export type VendorPerformanceSearchPagesQuery = z.infer<
+  typeof VendorPerformanceSearchPagesQuerySchema
+>;
 
 // ─── Window and measurement ─────────────────────────────────────────────────
 
@@ -674,46 +696,163 @@ export type OtherCrawler = z.infer<typeof OtherCrawlerSchema>;
 
 // ─── Search ─────────────────────────────────────────────────────────────────
 
-/** One of the vendor's pages in one engine's results (§6, wireframe state 09). */
-export const SearchPageRowSchema = z.object({
+/**
+ * Google's figures for a set of pages and days.
+ *
+ * - `ctr` is summed clicks over summed impressions, never an average of daily rates.
+ *   Null when nothing was shown.
+ * - `position` is weighted by impressions: `sum(position * impressions) /
+ *   sum(impressions)`, never an average of averages. 1 is the top. Null when nothing was
+ *   shown, or when the engine reported no position.
+ */
+export const SearchFiguresSchema = z.object({
+  impressions: CountSchema,
+  clicks: CountSchema,
+  ctr: z.number().min(0).max(1).nullable(),
+  position: z.number().nonnegative().nullable(),
+});
+export type SearchFigures = z.infer<typeof SearchFiguresSchema>;
+
+/** Why a day has no search figures (`SEARCH_DAY_GAP_REASONS`). Never drawn as zero. */
+export const SearchDayGapReasonSchema = z.enum(SEARCH_DAY_GAP_REASONS);
+
+/**
+ * One day of the search series. A day with a completed pull and nothing for this vendor
+ * is a true zero. A day with no completed pull is unavailable, with the reason.
+ *
+ * The day is Google's reporting day, which is Pacific time. The report window's days are
+ * UTC. The two are matched by calendar date.
+ */
+export const SearchSeriesEntrySchema = z.union([
+  SearchFiguresSchema.extend({ day: UtcDaySchema }),
+  z.object({
+    day: UtcDaySchema,
+    unavailable: z.literal(true),
+    reason: SearchDayGapReasonSchema,
+  }),
+]);
+export type SearchSeriesEntry = z.infer<typeof SearchSeriesEntrySchema>;
+
+/**
+ * How much of the window is stored. The window's days split into `days_stored` plus the
+ * three gap reasons, and the four sum to the window's days.
+ */
+export const SearchCoverageSchema = z.object({
+  /** The oldest and newest days with a completed pull, whatever the window. */
+  stored_from: UtcDaySchema,
+  newest_day: UtcDaySchema,
+  days_stored: CountSchema,
+  /** Newer than the newest stored day: Google has not reported them or the weekly pull
+   *  has not run since. Expected, never a fault. */
+  days_waiting: CountSchema,
+  /** Between the first and the newest stored day with no completed pull. A real gap. */
+  days_missing: CountSchema,
+  days_before_collection: CountSchema,
+  /** Stored days whose pull hit the engine's row limit: their figures are a floor. */
+  days_truncated: CountSchema,
+  /** Stored days of the previous window. A comparison needs both windows complete. */
+  previous_days_stored: CountSchema,
+});
+export type SearchCoverage = z.infer<typeof SearchCoverageSchema>;
+
+/**
+ * One of the vendor's pages in Google's results, summed over the window's stored days.
+ * One row per URL: a product whose address changed has a row per address. An
+ * integration page is one URL per orientation.
+ */
+export const PerformanceSearchPageRowSchema = SearchFiguresSchema.extend({
   url: z.string().url(),
-  /** What the page is about: a product, the vendor profile, or a pair. */
+  /** What the page is about: a product, the company profile, or a pair. */
   entity: z.discriminatedUnion('type', [
     z.object({ type: z.literal('product'), product: PerformanceProductRefSchema }),
-    z.object({ type: z.literal('vendor') }),
+    z.object({ type: z.literal('vendor'), vendor: LinkRefSchema }),
     z.object({
       type: z.literal('pair'),
       products: z.tuple([PerformanceProductRefSchema, PerformanceProductRefSchema]),
     }),
   ]),
+  /** Present only on a page the public site does not show. */
+  unlisted: UnlistedMarkSchema.optional(),
+  /** Never present. Phrases ride only in the operator's `phrases` (ruling X). */
+  top_queries: z.never().optional(),
+});
+export type PerformanceSearchPageRow = z.infer<typeof PerformanceSearchPageRowSchema>;
+
+export const PerformanceSearchPagesSchema = tablePageSchema(PerformanceSearchPageRowSchema);
+export type PerformanceSearchPages = z.infer<typeof PerformanceSearchPagesSchema>;
+
+/** One search phrase over one 28-day window, summed over the vendor's pages. */
+export const SearchPhraseSchema = z.object({
+  query: z.string().min(1),
   impressions: CountSchema,
   clicks: CountSchema,
-  /** Null when the engine reported no position for the page. */
   position: z.number().nonnegative().nullable(),
-  /** The engine's index verdict; `unknown` when not inspected. */
-  index_verdict: z.enum(['indexed', 'not_indexed', 'unknown']),
-  /** The engine's own coverage text, untranslated, for a not-indexed page. */
-  coverage_state: z.string().nullable(),
-  /** The engine's already-aggregated top queries for this page (§2.4). */
-  top_queries: z.array(
-    z.object({ query: z.string().min(1), impressions: CountSchema, clicks: CountSchema }),
-  ),
+  /** How many of the vendor's pages list the phrase among their stored top ten. */
+  pages: z.number().int().positive(),
 });
-export type SearchPageRow = z.infer<typeof SearchPageRowSchema>;
+export type SearchPhrase = z.infer<typeof SearchPhraseSchema>;
+
+/** One stored 28-day window. Windows start a week apart, so they overlap and never add up. */
+export const SearchPhraseWindowSchema = z.object({
+  from: UtcDaySchema,
+  to: UtcDaySchema,
+  phrases: z.array(SearchPhraseSchema).max(SEARCH_PHRASES_PER_WINDOW),
+});
+export type SearchPhraseWindow = z.infer<typeof SearchPhraseWindowSchema>;
+
+/**
+ * Operator only (ruling X, AECI-940): the top phrases of the stored 28-day windows that
+ * overlap the report window, newest first, at most `SEARCH_PHRASE_WINDOWS_MAX` of them.
+ * `windows_total` counts every overlapping window.
+ */
+export const SearchPhrasesSchema = z.union([
+  z.object({
+    windows: z.array(SearchPhraseWindowSchema).max(SEARCH_PHRASE_WINDOWS_MAX),
+    windows_total: CountSchema,
+  }),
+  SectionFailedSchema,
+]);
+export type SearchPhrases = z.infer<typeof SearchPhrasesSchema>;
 
 /** One engine's figures. `stale` when the last pull is older than `SEARCH_CONSOLE_STALE_DAYS` (8, §5.3). */
-export const SearchEngineDataSchema = z.object({
-  impressions: CountSchema,
-  clicks: CountSchema,
-  average_position: z.number().nonnegative().nullable(),
-  pages_indexed: CountSchema,
-  pages_total: CountSchema,
-  last_pulled_at: z.string().datetime(),
-  /** The last day the figures cover. Google runs 2 to 3 days behind. */
-  data_through: UtcDaySchema,
-  stale: z.boolean(),
-  pages: z.array(SearchPageRowSchema),
-});
+export const SearchEngineDataSchema = z
+  .object({
+    /** Over the stored days of the window. Null when no day of it is stored. */
+    totals: SearchFiguresSchema.nullable(),
+    /** Null unless every day of BOTH windows is stored. */
+    previous: SearchFiguresSchema.nullable(),
+    /** One entry per window day, in order. */
+    series: z.array(SearchSeriesEntrySchema),
+    coverage: SearchCoverageSchema,
+    last_pulled_at: z.string().datetime(),
+    stale: z.boolean(),
+    /** The first `TABLE_FIRST_ROWS` pages, by clicks then impressions. */
+    pages: PerformanceSearchPagesSchema,
+    /** Operator mode only. A vendor response carrying it fails to parse. */
+    phrases: SearchPhrasesSchema.optional(),
+  })
+  .superRefine((g, ctx) => {
+    const issue = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: 'custom', path, message });
+    const c = g.coverage;
+    const stored = g.series.filter((d) => !('unavailable' in d)).length;
+    if (stored !== c.days_stored) issue(['coverage', 'days_stored'], 'Counts the stored days');
+    if (
+      c.days_stored + c.days_waiting + c.days_missing + c.days_before_collection !==
+      g.series.length
+    ) {
+      issue(['coverage'], 'Every window day is stored or has one gap reason');
+    }
+    if ((g.totals === null) !== (c.days_stored === 0)) {
+      issue(['totals'], 'Totals are null exactly when no day of the window is stored');
+    }
+    if (
+      g.previous !== null &&
+      (c.days_stored < g.series.length || c.previous_days_stored < g.series.length)
+    ) {
+      issue(['previous'], 'A comparison needs every day of both windows stored');
+    }
+  });
 export type SearchEngineData = z.infer<typeof SearchEngineDataSchema>;
 
 /** An engine with no figures: never connected, or its read failed. */
@@ -906,6 +1045,29 @@ export const VendorPerformanceResponseSchema = z
       // A table a vendor sees withheld may hold one hidden cell: nothing reaches a vendor.
       const why = hiddenCellIssues(b.cells, r.floor_mode, b.small_sample === true);
       if (why) issue([key, 'cells'], why);
+    }
+
+    for (const engine of ['google', 'bing'] as const) {
+      const e = r.search[engine];
+      if ('unavailable' in e) continue;
+      const at = ['search', engine];
+      if (e.series.length !== r.window.days) {
+        issue([...at, 'series'], 'One search entry per window day');
+      }
+      if (r.floor_mode === 'vendor' && e.phrases !== undefined) {
+        issue([...at, 'phrases'], 'The vendor payload never carries search phrases');
+      }
+      if (r.floor_mode === 'operator' && e.phrases === undefined) {
+        issue([...at, 'phrases'], 'The operator payload carries search phrases');
+      }
+      if (e.pages.floor_mode !== r.floor_mode) {
+        issue([...at, 'pages', 'floor_mode'], 'A table page carries the report floor mode');
+      }
+      e.pages.rows.forEach((row, i) => {
+        if (row.unlisted !== undefined) {
+          issue([...at, 'pages', 'rows', i, 'unlisted'], 'The summary lists no unlisted row');
+        }
+      });
     }
 
     const picked = r.scope.product !== null;
