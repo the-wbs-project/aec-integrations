@@ -84,10 +84,58 @@ describe('answerFromSnapshot', () => {
     expect(found).toEqual({
       found: true,
       input: {
-        answer: `Let me look that up.\n\n${ANSWER}`,
+        // "Let me look that up." came before a lookup. The page moved it into the workings.
+        answer: ANSWER,
         // Never the tool arguments, never a failed lookup, never an unknown tool.
         evidence: [{ lookup: 'get_pair', result: PAIR_RESULT }],
       },
+    });
+  });
+
+  it('reads only the text after the last lookup, failed or not, as the page shows it', () => {
+    const parts = [
+      { type: 'text', text: 'First I will check the pair.', state: 'done' },
+      {
+        type: 'dynamic-tool',
+        toolName: 'get_pair',
+        toolCallId: 't1',
+        state: 'output-available',
+        input: {},
+        output: PAIR_RESULT,
+      },
+      { type: 'text', text: 'Now the products.', state: 'done' },
+      {
+        type: 'dynamic-tool',
+        toolName: 'find_products',
+        toolCallId: 't2',
+        state: 'output-error',
+        input: {},
+        errorText: 'boom',
+      },
+      { type: 'text', text: 'Part one.', state: 'done' },
+      { type: 'text', text: 'Part two.', state: 'done' },
+    ];
+    const snap = snapshot();
+    snap.messages[3] = { ...snap.messages[3]!, parts } as (typeof snap.messages)[number];
+    const found = answerFromSnapshot(snap, SUB, TOOLS);
+    expect(found).toMatchObject({
+      found: true,
+      input: { answer: 'Part one.\n\nPart two.', evidence: [{ lookup: 'get_pair' }] },
+    });
+  });
+
+  it('keeps every text part of an answer that made no lookup', () => {
+    const snap = snapshot();
+    snap.messages[3] = {
+      ...snap.messages[3]!,
+      parts: [
+        { type: 'text', text: 'One.', state: 'done' },
+        { type: 'text', text: 'Two.', state: 'done' },
+      ],
+    } as (typeof snap.messages)[number];
+    expect(answerFromSnapshot(snap, SUB, TOOLS)).toEqual({
+      found: true,
+      input: { answer: 'One.\n\nTwo.', evidence: [] },
     });
   });
 
@@ -217,8 +265,10 @@ describe('POST /check', () => {
       submissionId: SUB,
       evidenceCount: 1,
     });
-    // One claim per sentence of the answer the page showed, both text parts included.
-    expect(body.results[0]!.claimsChecked).toBe(3);
+    // One claim per sentence of the answer the page showed. The text before the lookups is not
+    // part of it.
+    expect(body.results[0]!.claimsChecked).toBe(2);
+    expect(target.sent[0]).toMatchObject({ answerChars: Array.from(ANSWER).length });
   });
 
   it('runs Sonnet when the var says so, and returns its unsupported claims', async () => {

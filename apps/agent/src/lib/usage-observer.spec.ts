@@ -73,7 +73,7 @@ describe('currentAnswerUsage (AECI-2556)', () => {
     subscriber(ev('submission_queued', { kind: 'direct' }), { env: {} });
     subscriber(turn, { env: {} });
 
-    const page = currentAnswerUsage('web-1', collector);
+    const page = currentAnswerUsage('web-1', undefined, collector);
     expect(page).toMatchObject({
       submissionId: 'sub_01',
       model: 'anthropic/claude-opus-5.5',
@@ -85,10 +85,44 @@ describe('currentAnswerUsage (AECI-2556)', () => {
     await subscriber(ev('submission_settled', { outcome: 'completed' }), { env: {} });
     const [, record] = send.mock.calls[0] as unknown as [unknown, { costUsd: unknown }];
     expect(record.costUsd).toEqual(page!.costUsd);
-    expect(currentAnswerUsage('web-1', collector)).toBeUndefined();
+    expect(currentAnswerUsage('web-1', undefined, collector)).toBeUndefined();
   });
 
   it('is undefined for a conversation the isolate has seen nothing of', () => {
-    expect(currentAnswerUsage('never-seen', createUsageCollector())).toBeUndefined();
+    expect(currentAnswerUsage('never-seen', undefined, createUsageCollector())).toBeUndefined();
+  });
+
+  it("writes Flue's response.usage into the entry, so the PostHog record matches the page (AECI-2667)", async () => {
+    // After a restart: the isolate sees the second attempt and no answer step yet.
+    const collector = createUsageCollector();
+    const send = vi.fn(() => Promise.resolve());
+    const subscriber = createUsageSubscriber(send, collector);
+    subscriber(ev('submission_running', { kind: 'direct', attemptCount: 2, maxAttempts: 3 }), {
+      env: {},
+    });
+    const responseUsage = {
+      input: 900,
+      output: 40,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 940,
+      cost: { input: 0.0018, output: 0.0004, cacheRead: 0, cacheWrite: 0, total: 0.0022 },
+    };
+
+    const page = currentAnswerUsage('web-1', responseUsage, collector);
+    expect(page).toMatchObject({
+      tokens: { input: 900, output: 40, total: 940 },
+      costUsd: { total: 0.0022 },
+      complete: false,
+    });
+
+    await subscriber(ev('submission_settled', { outcome: 'completed' }), { env: {} });
+    const [, record] = send.mock.calls[0] as unknown as [
+      unknown,
+      { costUsd: unknown; tokens: unknown; usageComplete: unknown },
+    ];
+    expect(record.costUsd).toEqual(page!.costUsd);
+    expect(record.tokens).toEqual(page!.tokens);
+    expect(record.usageComplete).toBe(false);
   });
 });

@@ -55,8 +55,10 @@ import { createCatalogTools } from '../tools/index';
  *
  * ── COST ON THE TEST PAGE ───────────────────────────────────────────────────
  * AECI-2556: at the response's true end, `useResponseFinish` attaches the
- * answer's model usage as `metadata.usage`. It is read from the same collector
- * the PostHog usage record is finished from (`src/lib/usage-observer.ts`).
+ * answer's model usage as `metadata.usage`. AECI-2667: the answer's own steps
+ * come from Flue's `response.usage`, which Flue rebuilds from durable records
+ * after a restart. It is written into the same collector entry the PostHog
+ * usage record is finished from (`src/lib/usage-observer.ts`), so the two match.
  *
  * ── INSTRUCTION ─────────────────────────────────────────────────────────────
  * Built in `src/lib/instruction.ts` from one list of profile fields and one
@@ -78,8 +80,8 @@ export function CatalogClaude({ id }: AgentProps) {
   const stackText = stackInstruction(stackOf(data));
   if (stackText) useInstruction(stackText);
   // AECI-2556: the answer's tokens and cost for the test page. Synchronous, as the hook requires.
-  useResponseFinish(() => {
-    const usage = currentAnswerUsage(id);
+  useResponseFinish(({ response }) => {
+    const usage = currentAnswerUsage(id, response.usage);
     return usage ? { usage } : undefined;
   });
   // AECI-2495: built once from the profile field list, the same bytes every call.

@@ -13,7 +13,9 @@
  *     from the model catalog's per-million rates, so it is an estimate at list price, not the
  *     gateway's bill. `src/model.spec.ts` pins those rates for Sonnet 5.5. `turn` is the leaf
  *     level, so it is summed and the `operation` roll-ups are ignored (the docs: "sum one level
- *     only"). Compaction turns are included, because they cost money too.
+ *     only"). Compaction turns are included, because they cost money too. At the response's end the
+ *     answer's own steps are replaced by Flue's durable `response.usage`, so a Durable Object
+ *     restart mid-answer does not lose them ({@link adoptResponseUsage}).
  *   - Lookups: each terminal `tool` event's `toolName`, `durationMs` and `isError`.
  *   - Latency: from the submission's first event (normally `submission_queued`) to
  *     `submission_settled`.
@@ -29,7 +31,7 @@
  * keeps only `error.type`. `src/lib/usage-record.spec.ts` asserts no text survives.
  */
 
-import type { FlueEvent } from '@flue/runtime';
+import type { FlueEvent, PromptUsage } from '@flue/runtime';
 
 import type { AccuracyCheckResult } from './accuracy-check';
 import type { RefusalReason } from './chat-config';
@@ -84,6 +86,14 @@ export type QuestionUsageRecord = {
   readonly tokens: TokenCounts;
   readonly costUsd: CostUsd;
   readonly tools: readonly ToolCallRecord[];
+  /**
+   * False when this isolate did not see the submission's first attempt start, so the Durable
+   * Object was evicted or restarted mid-answer. The answer's own model calls are still counted in
+   * full, from Flue's durable `response.usage`. A summarizing (compaction) call before the
+   * restart, the model call count, latency and time to first token may be short. Optional only
+   * so records built before AECI-2667 (the eval suite's saved sources) still type.
+   */
+  readonly usageComplete?: boolean;
 };
 
 /**
@@ -161,6 +171,11 @@ export type UsageAccumulator = {
   tokens: TokenCounts;
   costUsd: CostUsd;
   tools: ToolCallRecord[];
+  /** Seen `submission_running` with `attemptCount` 1: this isolate saw the answer from its start. */
+  sawFirstAttempt: boolean;
+  /** The compaction turns' share of `tokens` and `costUsd`. Flue's `response.usage` leaves it out. */
+  compactionTokens: TokenCounts;
+  compactionCostUsd: CostUsd;
 };
 
 const zero = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
@@ -183,11 +198,65 @@ export function startUsage(submissionId: string): UsageAccumulator {
     tokens: zero(),
     costUsd: zero(),
     tools: [],
+    sawFirstAttempt: false,
+    compactionTokens: zero(),
+    compactionCostUsd: zero(),
   };
 }
 
 function finite(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function addUsageTo(tokens: TokenCounts, cost: CostUsd, usage: PromptUsage): void {
+  tokens.input += finite(usage.input);
+  tokens.output += finite(usage.output);
+  tokens.cacheRead += finite(usage.cacheRead);
+  tokens.cacheWrite += finite(usage.cacheWrite);
+  tokens.total += finite(usage.totalTokens);
+  cost.input += finite(usage.cost?.input);
+  cost.output += finite(usage.cost?.output);
+  cost.cacheRead += finite(usage.cost?.cacheRead);
+  cost.cacheWrite += finite(usage.cost?.cacheWrite);
+  cost.total += finite(usage.cost?.total);
+}
+
+/**
+ * Take the answer's own model usage from Flue's `response.usage`, the figure `useResponseFinish`
+ * receives. Mutates and returns the accumulator.
+ *
+ * Why: the collector lives in the isolate. If the Durable Object is evicted mid-answer, the new
+ * isolate's collector sees only the turns after the restart. Flue rebuilds `response.usage` on
+ * resume from its durable `assistant_message_completed` records (`collectResponseUsage` in the
+ * installed `@flue/runtime` 2.3.1, `dist/conversation-stream-store-*.mjs`), so it holds every
+ * answer step. It leaves compaction calls out (it sums assistant `message_end` usage only), so
+ * the compaction turns this isolate saw are added back. With no restart the result equals the
+ * live sum, because both read the same `message.usage` of each step.
+ *
+ * A compaction call made before a restart is still lost, and so is the model call count. The
+ * accumulator then reports `complete: false` / `usageComplete: false`, and the page shows the
+ * figure as a floor, not as final.
+ *
+ * Called from the hook, before `submission_settled`, so the PostHog record finished from this
+ * accumulator carries the same tokens and cost as the page.
+ */
+export function adoptResponseUsage(acc: UsageAccumulator, usage: PromptUsage): UsageAccumulator {
+  const durableTokens = zero();
+  const durableCost = zero();
+  addUsageTo(durableTokens, durableCost, usage);
+  // Per field, the larger of the live answer steps and the durable ones, then compaction on top.
+  // The durable figure is the larger after a restart. The live one can only be larger by a
+  // failed call Flue did not record as a completed step, which still cost money.
+  const answerShare = (total: TokenCounts, compaction: TokenCounts, durable: TokenCounts) => {
+    const out = zero();
+    for (const key of Object.keys(out) as (keyof TokenCounts)[]) {
+      out[key] = Math.max(total[key] - compaction[key], durable[key]) + compaction[key];
+    }
+    return out;
+  };
+  acc.tokens = answerShare(acc.tokens, acc.compactionTokens, durableTokens);
+  acc.costUsd = answerShare(acc.costUsd, acc.compactionCostUsd, durableCost);
+  return acc;
 }
 
 /** Fold one event into the accumulator. Mutates and returns it. Ignores other submissions. */
@@ -210,19 +279,16 @@ export function foldUsage(acc: UsageAccumulator, event: FlueEvent): UsageAccumul
       acc.effort ??= event.request.reasoningLevel ?? null;
       const usage = event.response.usage;
       if (usage) {
-        acc.tokens.input += finite(usage.input);
-        acc.tokens.output += finite(usage.output);
-        acc.tokens.cacheRead += finite(usage.cacheRead);
-        acc.tokens.cacheWrite += finite(usage.cacheWrite);
-        acc.tokens.total += finite(usage.totalTokens);
-        acc.costUsd.input += finite(usage.cost.input);
-        acc.costUsd.output += finite(usage.cost.output);
-        acc.costUsd.cacheRead += finite(usage.cost.cacheRead);
-        acc.costUsd.cacheWrite += finite(usage.cost.cacheWrite);
-        acc.costUsd.total += finite(usage.cost.total);
+        addUsageTo(acc.tokens, acc.costUsd, usage);
+        if (event.purpose !== 'agent') {
+          addUsageTo(acc.compactionTokens, acc.compactionCostUsd, usage);
+        }
       }
       break;
     }
+    case 'submission_running':
+      if (event.attemptCount === 1) acc.sawFirstAttempt = true;
+      break;
     case 'text_delta':
       if (acc.firstTextAt === null && Number.isFinite(at)) acc.firstTextAt = at;
       break;
@@ -274,6 +340,7 @@ export function finishUsage(acc: UsageAccumulator): QuestionUsageRecord | null {
     tokens: { ...acc.tokens },
     costUsd: { ...acc.costUsd },
     tools: [...acc.tools],
+    usageComplete: acc.sawFirstAttempt,
   };
 }
 
@@ -369,6 +436,12 @@ export type AnswerUsage = {
   readonly modelCalls: number;
   readonly tokens: TokenCounts;
   readonly costUsd: CostUsd;
+  /**
+   * False after a restart mid-answer: a compaction call before it, and the model call count,
+   * may be short. The page then shows the cost as a floor, not as final. Same as the record's
+   * `usageComplete`.
+   */
+  readonly complete: boolean;
 };
 
 /**
@@ -387,6 +460,7 @@ export function answerUsageOf(acc: UsageAccumulator): AnswerUsage {
     modelCalls: acc.modelCalls,
     tokens: { ...acc.tokens },
     costUsd: { ...acc.costUsd },
+    complete: acc.sawFirstAttempt,
   };
 }
 
@@ -510,6 +584,7 @@ export function questionEventProperties(record: QuestionUsageRecord) {
       duration_ms: t.durationMs,
       is_error: t.isError,
     })),
+    usage_complete: record.usageComplete ?? null,
   };
 }
 

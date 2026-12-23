@@ -16,20 +16,29 @@
  *
  * `capturePosthogEvent` never rejects, so a failed send is one `console.warn` and nothing else.
  *
- * ── The same numbers on the test page (AECI-2556) ──────────────────────────────────────────
+ * ── The same numbers on the test page (AECI-2556, AECI-2667) ───────────────────────────────
  * The registered subscriber folds into one isolate-wide collector, {@link usageCollector}. The
- * agent's `useResponseFinish` hook reads that collector's open entry for its conversation through
- * {@link currentAnswerUsage} and attaches it to the response message as `metadata.usage`. The
- * PostHog record is finished from the same entry a moment later, at `submission_settled`. One
- * Durable Object is one conversation, so the hook and the subscriber run in the same isolate.
- * If the object was evicted mid-answer, the entry is missing or partial for both, and the page
- * says the cost is not available rather than show a smaller number.
+ * agent's `useResponseFinish` hook calls {@link currentAnswerUsage} with Flue's `response.usage`.
+ * That writes the durable figure into the collector's open entry for its conversation
+ * (`adoptResponseUsage`) and returns the entry as `metadata.usage`. The PostHog record is
+ * finished from the same entry a moment later, at `submission_settled`, so both carry the same
+ * tokens and cost. One Durable Object is one conversation, so the hook and the subscriber run in
+ * the same isolate.
+ *
+ * If the object was evicted mid-answer, the new isolate's collector saw only the later events.
+ * Flue rebuilds `response.usage` from durable records on resume, so the answer's own model calls
+ * are still counted in full. A compaction call before the restart, the model call count and the
+ * latency may be short. The entry then says `complete: false`, the record says
+ * `usage_complete: false`, and the page shows the cost as a floor, not as final. If the isolate
+ * saw no event of the answer at all, there is no entry and the page says the cost is not
+ * available.
  */
 
-import { observe, type FlueEvent, type FlueEventContext } from '@flue/runtime';
+import { observe, type FlueEvent, type FlueEventContext, type PromptUsage } from '@flue/runtime';
 
 import { capturePosthogEvent, type PosthogCaptureEnv } from './posthog-capture';
 import {
+  adoptResponseUsage,
   answerUsageOf,
   CHAT_QUESTION_EVENT,
   createUsageCollector,
@@ -50,15 +59,20 @@ type UsageCollector = ReturnType<typeof createUsageCollector>;
 const usageCollector: UsageCollector = createUsageCollector();
 
 /**
- * The answer in progress in this conversation, for the test page. `undefined` when the
- * subscriber has seen no event for it in this isolate.
+ * The answer in progress in this conversation, for the test page. `responseUsage` is the
+ * `response.usage` Flue hands to `useResponseFinish`. It is written into the open entry, so the
+ * PostHog record finished from that entry matches. `undefined` when the subscriber has seen no
+ * event for the answer in this isolate.
  */
 export function currentAnswerUsage(
   conversationId: string,
+  responseUsage: PromptUsage | undefined,
   collector: UsageCollector = usageCollector,
 ): AnswerUsage | undefined {
   const acc = collector.peek(conversationId);
-  return acc ? answerUsageOf(acc) : undefined;
+  if (!acc) return undefined;
+  if (responseUsage) adoptResponseUsage(acc, responseUsage);
+  return answerUsageOf(acc);
 }
 
 /** The subscriber, separated from `observe()` so a test can drive it with recorded events. */
