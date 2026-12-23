@@ -534,7 +534,8 @@ pnpm --filter @aeci/api ops:check-account-logins -- <supabase-user-id>
 ```
 
 It prints the verdict and the rules a login broke, and never an email address. The same script
-with `--all-seats --env <env>` checks every seat holder and admin on that tier.
+with `--all-seats --env <env>` checks every seat holder and admin on that tier. That read
+needs `AECI_PG_URL_<TIER>_READONLY`, and production also needs `--allow-production` (AECI-2636).
 
 **In a deployed environment** — the same statement, against that tier's D1:
 

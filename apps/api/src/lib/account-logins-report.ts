@@ -1,7 +1,8 @@
 /**
  * The tested core of `scripts/check-account-logins.ts` (AECI-2405, plan P7): argv, the
- * seat-holder read and the report. The script adds the Node shell: the
- * `wrangler d1 execute` read, the Supabase credentials and `console`.
+ * seat-holder read and the report. The script adds the Node shell: the Postgres read
+ * (`scripts/lib/pg-script.ts`, AECI-2636, as the `readonly` role), the Supabase
+ * credentials and `console`.
  *
  * READ-ONLY. It runs `checkAccountLogins` (one GoTrue GET per account) and prints the
  * verdict. It prints user ids, providers, identity ids and rule names. It never prints
@@ -15,11 +16,9 @@ export type CheckLoginsEnv = (typeof CHECK_LOGINS_D1_ENVS)[number];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Where `--all-seats` reads the seat holders. */
+/** Where `--all-seats` reads the seat holders: the `pg-script` tier. */
 export interface SeatSource {
-  label: string;
-  db: string;
-  flags: string[];
+  label: 'local' | CheckLoginsEnv;
 }
 
 export type CheckLoginsArgs =
@@ -28,7 +27,7 @@ export type CheckLoginsArgs =
   | { ok: false; error: string };
 
 const USAGE =
-  'Usage: ops:check-account-logins <user-id> | --all-seats --local | --all-seats --env staging|demo|production';
+  'Usage: ops:check-account-logins <user-id> | --all-seats --local | --all-seats --env staging|demo|production [--allow-production]';
 
 function readValueFlag(argv: readonly string[], name: string): string | undefined {
   const eq = argv.find((a) => a.startsWith(`${name}=`));
@@ -39,8 +38,8 @@ function readValueFlag(argv: readonly string[], name: string): string | undefine
 }
 
 /**
- * One user id, or `--all-seats` with an EXPLICIT source. There is no default D1: the
- * sweep reads production only when told `--env production`.
+ * One user id, or `--all-seats` with an EXPLICIT source. There is no default database:
+ * the sweep reads production only when told `--env production --allow-production`.
  */
 export function parseCheckLoginsArgs(argv: readonly string[]): CheckLoginsArgs {
   const args = argv.filter((a) => a !== '--');
@@ -49,18 +48,20 @@ export function parseCheckLoginsArgs(argv: readonly string[]): CheckLoginsArgs {
       return {
         ok: true,
         mode: 'all-seats',
-        source: { label: 'local', db: 'aeci-app-preview', flags: ['--local'] },
+        source: { label: 'local' },
       };
     }
     const env = readValueFlag(args, '--env');
     if (!env || !(CHECK_LOGINS_D1_ENVS as readonly string[]).includes(env)) {
       return { ok: false, error: `--all-seats needs --local or --env. ${USAGE}` };
     }
-    return {
-      ok: true,
-      mode: 'all-seats',
-      source: { label: env, db: `aeci-app-${env}`, flags: ['--env', env, '--remote'] },
-    };
+    if (env === 'production' && !args.includes('--allow-production')) {
+      return {
+        ok: false,
+        error: 'Refusing to connect to production without --allow-production.',
+      };
+    }
+    return { ok: true, mode: 'all-seats', source: { label: env as CheckLoginsEnv } };
   }
   const userId = args.find((a) => !a.startsWith('--'));
   if (!userId || !UUID_RE.test(userId)) return { ok: false, error: USAGE };
