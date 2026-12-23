@@ -268,7 +268,8 @@ export function isAbortError(error: unknown, token?: string | readonly string[])
   while (current && !seen.has(current)) {
     seen.add(current);
     if (typeof current === 'string') {
-      return current.includes(ABORT_SQLSTATE) || tokens.some((t) => current.includes(t));
+      const text = current;
+      return text.includes(ABORT_SQLSTATE) || tokens.some((t) => text.includes(t));
     }
     const { code, message } = current as { code?: unknown; message?: unknown };
     if (code === ABORT_SQLSTATE) return true;

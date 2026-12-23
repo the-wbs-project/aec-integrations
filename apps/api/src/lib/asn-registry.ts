@@ -329,15 +329,20 @@ export async function refreshAsnRegistry(
 
   const wanted = new Set(seen);
   const fetchedAt = now.toISOString();
-  const rows = networks
-    .filter((n) => wanted.has(n.asn))
-    .map((n) => ({
+  // One row per ASN, the last listing winning. Postgres refuses an upsert that names
+  // the same key twice in one statement, where SQLite let the later row win.
+  const byAsn = new Map<number, typeof asnRegistry.$inferInsert>();
+  for (const n of networks) {
+    if (!wanted.has(n.asn)) continue;
+    byAsn.set(n.asn, {
       asn: n.asn,
       infoType: n.infoType,
       asName: n.name,
       source: ASN_REGISTRY_SOURCE,
       fetchedAt,
-    }));
+    });
+  }
+  const rows = [...byAsn.values()];
 
   let written = 0;
   let failedChunks = 0;
