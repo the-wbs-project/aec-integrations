@@ -2153,7 +2153,7 @@ routine. Five means something the API waits on has stalled. The web Worker only 
 ### Triage
 
 1. Find the window. In Workers Logs, filter `aeci-api-production` on the message `api.request.slow`.
-   Read `route`, `d1_in_flight`, `oldest_d1_ms` and `oldest_d1_sql`.
+   Read `route`, `db_in_flight`, `oldest_db_ms` and `oldest_db_sql`.
 2. Open a stalled request's trace in Workers Observability, and read its `Starting` and `Finished D1
    Query` lines by `$workers.requestId`.
 3. Read the result against this table:

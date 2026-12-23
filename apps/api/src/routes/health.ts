@@ -13,29 +13,63 @@ export type HealthResponse =
   | { ok: false; db: 'error'; latencyMs: number; error: typeof HEALTH_DB_ERROR };
 
 /**
- * The only error text the endpoint returns (AECI-2418). The raw D1 message can
+ * The only error text the endpoint returns (AECI-2418). The raw database message can
  * describe the schema to any caller, so it goes to the error log, not the body.
  */
 export const HEALTH_DB_ERROR = 'database unavailable';
 
 /**
- * `GET /api/health`: `SELECT 1` over the `DB` binding. 200 `db:ok` or 500 `db:error`.
- * Deploy and promote gates poll it (`scripts/verify-health.sh`).
- *
- * A success writes no log line (AECI-2418). The gates and uptime checks call it
- * often, and a line per call hid real events. A failure logs the D1 error with
- * its latency, to the console and to PostHog Logs.
+ * How long the probe waits for Postgres before it reports `db:error` (AECI-2635). A
+ * Hyperdrive connect that hangs would otherwise hold the request until the server's
+ * 50-second statement timeout, and the deploy gate would wait with it. Five seconds is
+ * far above a healthy probe (one round trip through Hyperdrive) and far below that.
  */
+export const HEALTH_DB_TIMEOUT_MS = 5_000;
+
+/** The error a timed-out probe logs. Never returned to the caller. */
+export class HealthTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`database probe timed out after ${ms}ms`);
+    this.name = 'HealthTimeoutError';
+  }
+}
+
+/**
+ * `GET /api/health`: `SELECT 1` on Postgres through the request's client (`getDb`, over
+ * the Hyperdrive binding, ADR 0065 §2.1), bounded by {@link HEALTH_DB_TIMEOUT_MS}.
+ * 200 `db:ok` or 500 `db:error`. Deploy and promote gates poll it
+ * (`scripts/verify-health.sh`).
+ *
+ * The handler writes no log line on success (AECI-2418). The gates and uptime checks
+ * call it often, and a line per call hid real events. The client's own query log
+ * (`db/query-log.ts`) still records the statement, as it does for every request. A
+ * failure logs the database error with its latency, to the console and to PostHog Logs.
+ */
+
+/** Reject with {@link HealthTimeoutError} when `work` takes longer than `ms`. */
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new HealthTimeoutError(ms)), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function createHealthHandler(
   dbFor: DbFactory = getDb,
+  timeoutMs: number = HEALTH_DB_TIMEOUT_MS,
 ): (c: Context<{ Bindings: Env }>) => Promise<Response> {
   return async (c) => {
-    const { db } = dbFor(c.env);
     const started = performance.now();
 
     try {
-      await dbRun(db, sql`SELECT 1`);
+      // `getDb` throws when the Hyperdrive binding is missing: that is a failed probe too.
+      const { db } = dbFor(c.env);
+      await withTimeout(dbRun(db, sql`SELECT 1`), timeoutMs);
       const latencyMs = Math.round(performance.now() - started);
       const body: HealthResponse = { ok: true, db: 'ok', latencyMs };
       return json(body);

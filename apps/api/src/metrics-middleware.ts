@@ -88,10 +88,10 @@ function reportSlowRequest(c: Context<{ Bindings: Env }>, start: number, routeIn
       route: routePattern(c, routeIndex),
       method: c.req.method,
       elapsed_ms: Date.now() - start,
-      d1_in_flight: open.count,
-      oldest_d1_op: open.oldest?.op,
-      oldest_d1_ms: open.oldest?.waitingMs,
-      oldest_d1_sql: open.oldest?.sql,
+      db_in_flight: open.count,
+      oldest_db_op: open.oldest?.op,
+      oldest_db_ms: open.oldest?.waitingMs,
+      oldest_db_sql: open.oldest?.sql,
     };
     console.warn({ message: 'api.request.slow', ...fields });
     logToPosthog(c.executionCtx, c.env, c.req.raw, {

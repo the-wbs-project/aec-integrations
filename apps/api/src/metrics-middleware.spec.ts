@@ -211,8 +211,11 @@ describe('metricsMiddleware (AECI-66)', () => {
           message: 'api.request.slow',
           route: '/api/products/:slug',
           elapsed_ms: SLOW_REQUEST_MS,
+          db_in_flight: expect.any(Number),
         }),
       );
+      // AECI-2635: the database fields no longer name D1.
+      expect(Object.keys(warn.mock.calls[0]![0] as object).filter((k) => /d1/.test(k))).toEqual([]);
       await Promise.all(promises);
       expect(metricNames()).toContain(SLOW_REQUEST_METRIC);
 
