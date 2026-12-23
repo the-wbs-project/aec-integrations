@@ -331,13 +331,14 @@ function emptyDraft(): Draft {
           data-testid="create-panel"
         >
           <div class="space-y-1">
-            <p
-              id="vendor-create-title"
-              class="font-display text-t-20 font-semibold text-(--text-primary)"
-              i18n="@@vendor.integrationCreate.title"
-            >
-              Add an integration
-            </p>
+            <h2 id="vendor-create-title">
+              <!-- The size sits on the span, not the h2 (DESIGN.md, the Unlayered-Heading Rule). -->
+              <span
+                class="block text-t-20 leading-normal text-(--text-primary)"
+                i18n="@@vendor.integrationCreate.title"
+                >Add an integration</span
+              >
+            </h2>
             <p class="text-sm text-(--text-secondary)" i18n="@@vendor.integrationCreate.intro">
               Your company will own this integration. It goes live on the public integration page as
               soon as you add it, with no review step, and the other product's vendor is told.
@@ -379,15 +380,16 @@ function emptyDraft(): Draft {
               data-testid="product-request-form"
             >
               <div class="mb-6 space-y-1">
-                <p
+                <h3
                   #focusTarget
                   id="vendor-request-title"
                   tabindex="-1"
-                  [class]="stepTitleClass"
-                  i18n="@@vendor.productRequest.title"
+                  class="focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
                 >
-                  Ask us to add the other product
-                </p>
+                  <span [class]="stepTitleClass" i18n="@@vendor.productRequest.title"
+                    >Ask us to add the other product</span
+                  >
+                </h3>
                 <p class="text-sm text-(--text-secondary)" i18n="@@vendor.productRequest.intro">
                   Tell us which product it is. We will add it to the catalog or tell you why not.
                   Once it is listed, you add the integration yourself.
@@ -490,7 +492,7 @@ function emptyDraft(): Draft {
               aria-labelledby="vendor-create-step"
               data-testid="create-form"
             >
-              <p
+              <h3
                 #focusTarget
                 id="vendor-create-step"
                 tabindex="-1"
@@ -504,7 +506,7 @@ function emptyDraft(): Draft {
                 <span [class]="stepTitleClass" i18n="@@vendor.integrationCreate.step2.title"
                   >About the integration</span
                 >
-              </p>
+              </h3>
 
               <fieldset [class]="fieldsetClass">
                 <legend [class]="legendClass" i18n="@@vendor.integrationCreate.group.products">
@@ -835,7 +837,7 @@ function emptyDraft(): Draft {
               class="space-y-6"
               data-testid="create-step-find"
             >
-              <p
+              <h3
                 #focusTarget
                 id="vendor-create-step"
                 tabindex="-1"
@@ -849,7 +851,7 @@ function emptyDraft(): Draft {
                 <span [class]="stepTitleClass" i18n="@@vendor.integrationCreate.step1.title"
                   >Find the other product</span
                 >
-              </p>
+              </h3>
 
               <div [class]="gridClass">
                 <ng-container [ngTemplateOutlet]="ownProductBox" />

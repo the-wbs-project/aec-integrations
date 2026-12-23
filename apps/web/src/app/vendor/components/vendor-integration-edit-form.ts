@@ -154,13 +154,13 @@ export type EditFormOutcome = 'saved' | 'cancelled';
       [attr.aria-labelledby]="fieldId('title')"
     >
       <div class="mb-8 space-y-1">
-        <p
+        <h4
           [id]="fieldId('title')"
           class="font-display text-t-20 font-semibold text-(--text-primary)"
           i18n="@@vendor.integrationEdit.title"
         >
           Edit this integration
-        </p>
+        </h4>
         <p class="text-sm text-(--text-secondary)" i18n="@@vendor.integrationEdit.intro">
           Changes go live on the public integration page as soon as you save. There is no review
           step. The other product's vendor is told what changed.

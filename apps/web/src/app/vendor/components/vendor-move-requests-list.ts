@@ -73,7 +73,7 @@ type LoadState = 'idle' | 'loading' | 'loaded' | 'failed';
         <ul aecCard class="m-0 list-none divide-y divide-(--border-default) p-0">
           @for (request of requests(); track request.id) {
             <li class="space-y-1 px-6 py-4" [attr.data-request-id]="request.id">
-              <p class="text-sm font-semibold text-(--text-primary)">{{ nameOf(request) }}</p>
+              <div class="text-sm font-semibold text-(--text-primary)">{{ nameOf(request) }}</div>
               <p class="text-xs text-(--text-secondary)">
                 <span>{{ productsLine(request) }}</span>
                 <span aria-hidden="true"> · </span>

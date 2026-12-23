@@ -197,7 +197,7 @@ const root = (harness: RouterTestingHarness) => harness.fixture.nativeElement as
  *  block — the only place the product name is rendered now that the card header
  *  is gone. */
 const editing = (harness: RouterTestingHarness): string | undefined =>
-  root(harness).querySelector('aec-vendor-product-form p')?.textContent?.trim();
+  root(harness).querySelector('aec-vendor-product-form div.font-display')?.textContent?.trim();
 
 /** A tab by its visible label, in whichever row the shell is showing. */
 function navLink(harness: RouterTestingHarness, label: string): HTMLElement {

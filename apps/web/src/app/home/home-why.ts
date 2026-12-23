@@ -112,12 +112,12 @@ interface Idea {
       >
         @for (s of stats; track s.id) {
           <li class="py-6 md:px-6 md:first:ps-0 md:last:pe-0">
-            <p
+            <div
               data-testid="home-why-figure"
               class="font-display text-t-24 leading-tight font-semibold tabular-nums text-(--accent-primary)"
             >
               {{ s.figure }}
-            </p>
+            </div>
             <p class="mt-2 text-t-16 text-(--text-primary)">{{ s.desc }}</p>
             <p
               [id]="s.id + '-source'"

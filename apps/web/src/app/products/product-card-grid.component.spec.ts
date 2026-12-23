@@ -72,6 +72,14 @@ class RoleHost {
   products = [makeProduct(1), { ...makeProduct(2), product_role: 'connector' as const }];
 }
 
+@Component({
+  imports: [ProductCardGrid],
+  template: `<aec-product-card-grid [products]="products" [headingLevel]="3" />`,
+})
+class NestedHost {
+  products = [makeProduct(1), makeProduct(2)];
+}
+
 describe('ProductCardGrid role chip row', () => {
   it('renders the role chip only on a non-application tile, with no category chip', () => {
     const root = render(RoleHost);
@@ -172,9 +180,23 @@ describe('ProductCardGrid card surface (AECI-1765)', () => {
 
   it('the card title takes the card-title role with a tight line', () => {
     const root = render(DefaultHost);
-    const title = root.querySelectorAll('li')[1].querySelector('p')!;
+    const title = root.querySelectorAll('li')[1].querySelector('h2 > span')!;
     expect(title.classList.contains('text-t-20')).toBe(true);
     expect(title.classList.contains('leading-tight')).toBe(true);
     expect(title.classList.contains('text-lg')).toBe(false);
+  });
+
+  it('makes every card name a heading, an h2 unless the host sets h3 (AECI-2189)', () => {
+    const root = render(DefaultHost);
+    const names = (level: string, el: HTMLElement) =>
+      [...el.querySelectorAll(level)].map((h) => h.textContent?.trim());
+    const expected = [makeProduct(1).name, makeProduct(2).name];
+    expect(names('h2', root)).toEqual(expected);
+    expect(names('h3', root)).toEqual([]);
+
+    TestBed.resetTestingModule();
+    const nested = render(NestedHost);
+    expect(names('h3', nested)).toEqual(expected);
+    expect(names('h2', nested)).toEqual([]);
   });
 });

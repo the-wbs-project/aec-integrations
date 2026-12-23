@@ -66,9 +66,9 @@ import { Chip, type ChipTone } from '../shared/chip/chip';
         [name]="initialSource()"
       />
       <div class="min-w-0 flex-1">
-        <p class="truncate text-sm font-semibold text-(--text-primary)" [title]="primaryLine()">
+        <div class="truncate text-sm font-semibold text-(--text-primary)" [title]="primaryLine()">
           {{ primaryLine() }}
-        </p>
+        </div>
         @if (secondaryLine(); as secondary) {
           <p class="truncate text-xs text-(--text-secondary)" [title]="secondary">
             {{ secondary }}

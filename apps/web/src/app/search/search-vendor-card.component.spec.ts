@@ -81,7 +81,7 @@ describe('SearchVendorCard surface (AECI-1765)', () => {
     expect(card.textContent).toContain('Carpinteria, CA');
     expect(card.textContent).toContain('412');
     expect(link.textContent).not.toContain('Carpinteria');
-    const title = el.querySelector('p')!;
+    const title = el.querySelector('h2 > span')!;
     expect(title.classList.contains('text-t-20')).toBe(true);
     expect(title.classList.contains('leading-tight')).toBe(true);
   });

@@ -35,13 +35,16 @@ import { LogoOrInitial } from '../shared/logo-or-initial/logo-or-initial';
         <aec-integration-stat [count]="record().integration_count" variant="badge" />
       </div>
       <div class="min-w-0 flex-1">
-        <p class="truncate font-display text-t-20 leading-tight font-semibold">
-          <a
-            [routerLink]="['/vendors', record().slug]"
-            class="text-(--text-primary) no-underline transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
-            >{{ record().company_name }}</a
-          >
-        </p>
+        <h2>
+          <!-- The size sits on the span, not the h2 (DESIGN.md, the Unlayered-Heading Rule). -->
+          <span class="block truncate text-t-20 leading-tight">
+            <a
+              [routerLink]="['/vendors', record().slug]"
+              class="text-(--text-primary) no-underline transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
+              >{{ record().company_name }}</a
+            >
+          </span>
+        </h2>
         @if (record().headquarters; as hq) {
           <p class="mt-1 truncate text-sm text-(--text-secondary)">{{ hq }}</p>
         }
