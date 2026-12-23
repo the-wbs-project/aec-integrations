@@ -9,14 +9,20 @@ import {
   connectPg,
   createDatabaseSql,
   parsePgScriptArgs,
+  pgChanges,
+  pgRows,
   PgScriptError,
   pgLocale,
+  pgTargetFor,
+  pgTransaction,
   pgUrlEnvVar,
+  productionRefusal,
   redactConnectionString,
   resolvePgConnectionString,
   withPgClient,
   type PgScriptArgs,
 } from '../../scripts/lib/pg-script';
+import { openScriptDb } from '../../scripts/lib/pg-script-db';
 import { SCRIPT_PG_PASSWORD, startScriptPg, type ScriptPgServer } from '../test/script-pg-server';
 
 const writer = { role: 'app', supportsDryRun: true } as const;
@@ -157,6 +163,24 @@ describe('pgLocale and createDatabaseSql', () => {
   });
 });
 
+describe('pgTargetFor and productionRefusal', () => {
+  it('maps no tier to local and names the env var for the tier and role', () => {
+    expect(pgTargetFor(undefined, 'readonly')).toEqual({
+      tier: 'local',
+      role: 'readonly',
+      envVar: pgUrlEnvVar('local', 'readonly'),
+    });
+    expect(pgTargetFor('staging', 'app').envVar).toBe(pgUrlEnvVar('staging', 'app'));
+  });
+
+  it('refuses production without --allow-production, and nothing else', () => {
+    expect(productionRefusal('production', false)).toMatch(/--allow-production/);
+    expect(productionRefusal('production', true)).toBeNull();
+    expect(productionRefusal('staging', false)).toBeNull();
+    expect(productionRefusal(undefined, false)).toBeNull();
+  });
+});
+
 describe('connectPg on a real Postgres', () => {
   let pg: ScriptPgServer;
   const args = parsed(['--local', '--role', 'migrator']);
@@ -218,5 +242,42 @@ describe('connectPg on a real Postgres', () => {
     } finally {
       await c.end();
     }
+  });
+
+  it('pgTransaction commits on success and rolls every statement back on a throw', async () => {
+    const env = { [args.envVar]: pg.url('helper_spec') };
+    await withPgClient(args, { env, applicationName: 'pg-script-spec' }, async (c) => {
+      await c.query('CREATE TABLE IF NOT EXISTS tx_probe (n int)');
+      await pgTransaction(c, async () => {
+        await c.query('INSERT INTO tx_probe VALUES (1)');
+      });
+      await expect(
+        pgTransaction(c, async () => {
+          await c.query('INSERT INTO tx_probe VALUES (2)');
+          throw new Error('stop');
+        }),
+      ).rejects.toThrow('stop');
+      expect(await pgRows<{ n: number }>(c, 'SELECT n FROM tx_probe ORDER BY n')).toEqual([
+        { n: 1 },
+      ]);
+      expect(await pgChanges(c, 'DELETE FROM tx_probe WHERE n = $1', [1])).toBe(1);
+    });
+  });
+
+  it('openScriptDb returns a Db over one connection and scrubs a failed login', async () => {
+    const env = { [args.envVar]: pg.url('helper_spec') };
+    const sdb = await openScriptDb(args, { env, applicationName: 'pg-script-spec' });
+    try {
+      expect(await pgRows<{ one: number }>(sdb.client, 'SELECT 1 AS one')).toEqual([{ one: 1 }]);
+    } finally {
+      await sdb.end();
+    }
+    const bad = pg.url('helper_spec', { password: 'wrong-Pa55word' });
+    const err = await openScriptDb(args, {
+      env: { [args.envVar]: bad },
+      applicationName: 'pg-script-spec',
+    }).catch((e: unknown) => e as Error);
+    expect(err).toBeInstanceOf(PgScriptError);
+    expect((err as Error).message).not.toContain('wrong-Pa55word');
   });
 });

@@ -302,3 +302,64 @@ export function createDatabaseSql(name: string, locale: PgLocale): string {
       : `LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'`;
   return `CREATE DATABASE "${name}" TEMPLATE template0 ENCODING 'UTF8' ${clause}`;
 }
+
+// ─── Shared I/O for the ported ops scripts (AECI-2636) ─────────────────────────
+//
+// Most ops scripts keep their own argv parser (each one's spec pins it) and only swap
+// `wrangler d1 execute` for Postgres. These helpers are the one way they do that, so the
+// production refusal, the role, the transaction and the row shape are the same in each.
+
+/** Where a script connects: what `connectPg` and `withPgClient` need. */
+export type PgTarget = Pick<PgScriptArgs, 'tier' | 'role' | 'envVar'>;
+
+/** The target for a tier and role. `undefined` is `local`, the old `--local` default. */
+export function pgTargetFor(tier: PgTier | undefined, role: PgRole): PgTarget {
+  const t = tier ?? 'local';
+  return { tier: t, role, envVar: pgUrlEnvVar(t, role) };
+}
+
+/**
+ * The production refusal for a script with its own parser. Every connection to
+ * production needs `--allow-production`, a dry run and a read-only run included (the same
+ * rule `parsePgScriptArgs` applies). Returns the operator message, or null when allowed.
+ */
+export function productionRefusal(
+  tier: PgTier | undefined,
+  allowProduction: boolean,
+): string | null {
+  if (tier !== 'production' || allowProduction) return null;
+  return 'Refusing to connect to production without --allow-production. Re-run with it if you mean production.';
+}
+
+/** Anything that runs one SQL statement: a `pg.Client`, the app's `AppPgClient`, a pool. */
+export interface PgQueryable {
+  query(text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number | null }>;
+}
+
+/** Run one statement and return its rows. */
+export async function pgRows<T>(c: PgQueryable, text: string, values?: unknown[]): Promise<T[]> {
+  return (await c.query(text, values)).rows as T[];
+}
+
+/** Run one write and return the rows it changed (`rowCount`). */
+export async function pgChanges(c: PgQueryable, text: string, values?: unknown[]): Promise<number> {
+  return (await c.query(text, values)).rowCount ?? 0;
+}
+
+/**
+ * Run `fn` in one SERIALIZABLE transaction, the isolation `runBatch` uses. A throw rolls
+ * every statement back and rethrows. This replaces a `wrangler d1 execute --file` run,
+ * which D1 applied atomically. Not retried: an ops script reports a serialization failure
+ * and the operator re-runs the dry run first.
+ */
+export async function pgTransaction<T>(c: PgQueryable, fn: () => Promise<T>): Promise<T> {
+  await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+  try {
+    const out = await fn();
+    await c.query('COMMIT');
+    return out;
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  }
+}
