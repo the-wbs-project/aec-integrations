@@ -1,6 +1,6 @@
 /**
  * The pure half of `scripts/account-erase.ts` (AECI-2463): re-run the account erasures
- * recorded after a D1 Time Travel restore point. Runbook: `docs/runbooks/legal.md`
+ * recorded after a database restore point. Runbook: `docs/runbooks/legal.md`
  * "After a D1 Time Travel restore: re-run recorded deletions".
  *
  * A restore brings back every row an erasure removed after the restore point, and the
@@ -12,8 +12,9 @@
  * (`routes/account.ts`), the seat race sentinels and seat decision
  * (`lib/vendor-handback.ts`) and the ban close (`routes/admin-user-erasure.ts`). A new
  * erasure statement lands in `erasureStatements` and the replay gets it with no change
- * here. Only the reads differ: the app reads through the binding, the script over
- * `wrangler d1 execute`.
+ * here. Only the connection differs: the app reads through the Hyperdrive binding, the
+ * script over its own Postgres connection (`scripts/lib/pg-script-db.ts`). Both write
+ * through `runBatch`.
  *
  * ── THE ADDRESS ──────────────────────────────────────────────────────────────
  * Five of the erasure's statements match on the person's address (billing email, pending
@@ -27,7 +28,7 @@
  *
  * ── WHAT IT DOES NOT REPLAY ──────────────────────────────────────────────────
  *   - The last seat of a company. Its erasure also ends the claim (`planOwnerSeatLapse`),
- *     whose plan needs many reads the script cannot make faithfully over `wrangler`. Such
+ *     whose plan needs many reads the script does not make. Such
  *     an account is listed and left for an operator. A seat with another unbanned seat
  *     left plans nothing more, and is replayed with the app's sentinels.
  *   - The post-commit steps. The sign-in identity was deleted by the original erasure on
@@ -71,7 +72,7 @@ const TIERS: readonly Tier[] = ['staging', 'demo', 'production'];
 // ─── Arguments ───────────────────────────────────────────────────────────────
 
 export interface AccountEraseArgs {
-  /** `undefined` is the local D1. */
+  /** `undefined` is the local database. */
   env: Tier | undefined;
   apply: boolean;
   allowProduction: boolean;
@@ -214,7 +215,6 @@ export function parseReplayList(
 export function accountReplayIdsQuery(db: Db, since: string) {
   return db
     .select({
-      // Aliased: `wrangler --json` returns raw column names.
       id: sql<string>`${auditLog.entityId}`.as('id'),
       first: sql<string>`min(${auditLog.createdAt})`.as('first'),
     })
@@ -295,7 +295,7 @@ export interface Seat {
 
 const str = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 
-/** Normalises the rows of {@link replayTargetsQuery} as `wrangler --json` returns them. */
+/** Normalises the rows of {@link replayTargetsQuery}, keyed by their SQL column names. */
 export function parseTargets(rows: readonly Record<string, unknown>[]): ReplayTarget[] {
   return rows.map((r) => ({
     id: String(r.id),

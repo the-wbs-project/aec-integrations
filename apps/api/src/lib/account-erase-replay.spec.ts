@@ -1,13 +1,14 @@
 /**
  * `scripts/account-erase.ts` and `lib/account-erase-replay.ts` (AECI-2463): the replay of
- * recorded account erasures after a D1 Time Travel restore. Runs `main()` over the
- * in-memory test D1 through the same rendered SQL `wrangler d1 execute` receives.
+ * recorded account erasures after a database restore. Runs `main()` over the test
+ * Postgres through the same `runBatch` it uses on a tier (AECI-2636).
  */
 
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { main, type Io, type RunSql } from '../../scripts/account-erase';
+import { scriptDbOver } from '../../scripts/lib/pg-script-db';
+import { main, safeErrorText, type Io } from '../../scripts/account-erase';
 import {
   auditLog,
   billingAccounts,
@@ -106,40 +107,29 @@ beforeEach(async () => {
 
 afterEach(() => t.dispose());
 
-/** Runs rendered SQL as one transaction, the way one `wrangler d1 execute` batch does. */
-function runner(before?: (sqlText: string) => Promise<void>): { run: RunSql; calls: string[] } {
-  const calls: string[] = [];
-  const run: RunSql = async (_target, sqlText) => {
-    calls.push(sqlText);
-    await before?.(sqlText);
-    const statements = sqlText.split(';\n').map((s) => s.replace(/;$/, ''));
-    return t.transaction(async () => {
-      const results = [];
-      for (const s of statements) {
-        const { rows, changes } = await t.query<Record<string, unknown>>(s);
-        results.push({ results: rows, success: true, meta: { changes } });
-      }
-      return results;
-    });
-  };
-  return { run, calls };
-}
-
-function io(
-  file: string,
-  before?: (sqlText: string) => Promise<void>,
-): Io & { out: string[]; calls: string[] } {
+/**
+ * The script's I/O over the test database. `calls` holds every statement the script ran,
+ * with its parameters, and `opened` counts its connections.
+ */
+function io(file: string): Io & { out: string[]; calls: string[]; opened: number } {
   const out: string[] = [];
-  const { run, calls } = runner(before);
-  return {
-    run,
-    log: (l) => out.push(l),
-    error: (l) => out.push(l),
+  const calls: string[] = [];
+  const state = {
+    openDb: async () => {
+      state.opened += 1;
+      t.onStatement((sqlText, params) => calls.push(`${sqlText} ${JSON.stringify(params)}`));
+      // The test connection outlives the script, so the script's `end()` is a no-op.
+      return { ...scriptDbOver(t.db.$client), end: async () => {} };
+    },
+    log: (l: string) => out.push(l),
+    error: (l: string) => out.push(l),
     readFile: () => file,
     now: () => NOW,
     out,
     calls,
+    opened: 0,
   };
+  return state;
 }
 
 const list = (...ids: string[]) => [REPLAY_LIST_HEADER, ...ids].join('\n');
@@ -189,7 +179,7 @@ describe('account-erase main(): listing', () => {
       0,
     );
     expect(x.out).toEqual([
-      `2 account erasure(s) after ${SINCE} on aeci-app-preview.`,
+      `2 account erasure(s) after ${SINCE} on local.`,
       REPLAY_LIST_HEADER,
       u(1002),
       u(1003),
@@ -323,14 +313,18 @@ describe('account-erase main(): replay', () => {
   });
 
   it('aborts the whole batch when the account changed after its read', async () => {
-    const x = io(list(READER), async (sqlText) => {
-      if (/delete from "profiles"/i.test(sqlText)) {
-        await t.run(
-          `UPDATE profiles SET banned_at = '2026-12-15T00:00:00.000Z' WHERE id = ?`,
-          READER,
-        );
-      }
-    });
+    const x = io(list(READER));
+    // The ban lands after the script's last read and before its batch takes the connection.
+    const client = t.db.$client;
+    const exclusive = client.exclusive.bind(client);
+    client.exclusive = async (fn) => {
+      client.exclusive = exclusive;
+      await t.run(
+        `UPDATE profiles SET banned_at = '2026-12-15T00:00:00.000Z' WHERE id = ?`,
+        READER,
+      );
+      return exclusive(fn);
+    };
     expect(await main([...APPLY, '--confirm-count', '1'], x)).toBe(1);
     expect(await profileIds()).toContain(READER);
     expect(
@@ -362,7 +356,43 @@ describe('account-erase main(): replay', () => {
       '1',
     ];
     expect(await main(argv, x)).toBe(1);
-    expect(x.calls).toHaveLength(0);
+    expect(x.opened).toBe(0);
+    // A production dry run and a listing are refused too.
+    for (const dry of [
+      ['--env', 'production', '--reason', 'restore-replay', '--ids-file', '/tmp/list.txt'],
+      ['--env', 'production', '--reason', 'restore-replay', '--replay-since', SINCE],
+    ]) {
+      const y = io(list(READER));
+      expect(await main(dry, y)).toBe(1);
+      expect(y.out.join('\n')).toContain('--allow-production');
+      expect(y.opened).toBe(0);
+    }
+  });
+
+  it('never prints the SQL or its parameters when a statement fails', async () => {
+    const x = io(list(READER));
+    t.onStatement((sqlText) => {
+      if (sqlText.startsWith('delete from "profiles"')) throw new Error('boom');
+    });
+    expect(await main([...APPLY, '--confirm-count', '1'], x)).toBe(1);
+    const text = x.out.join('\n');
+    expect(text).toContain(`✗ ${READER}`);
+    expect(text).not.toContain(READER_EMAIL);
+    expect(text).not.toMatch(/delete from|insert into|params/i);
+    expect(await profileIds()).toContain(READER);
+  });
+
+  it('safeErrorText keeps the SQLSTATE and drops a quoted query', () => {
+    const pgErr = Object.assign(new Error('duplicate key value violates unique constraint "x"'), {
+      code: '23505',
+    });
+    const wrapped = Object.assign(new Error('Failed query: delete ... params: a@b.test'), {
+      cause: pgErr,
+    });
+    expect(safeErrorText(wrapped)).toBe('23505 duplicate key value violates unique constraint "x"');
+    expect(safeErrorText(new Error('Failed query: select 1 params: a@b.test'))).toBe(
+      'A statement failed.',
+    );
   });
 });
 
