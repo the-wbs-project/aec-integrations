@@ -4,10 +4,14 @@
  * product. Every other page keeps them (`posthog-heatmap-scrubber.ts`).
  */
 import type { CaptureResult } from 'posthog-js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { beforeSend } from './posthog-sdk';
-import { isHeatmapPrivatePage, scrubPrivatePageCapture } from './posthog-heatmap-scrubber';
+import {
+  isHeatmapPrivatePage,
+  scrubPrivatePageCapture,
+  watchPrivatePointer,
+} from './posthog-heatmap-scrubber';
 
 const ORIGIN = 'https://www.aecintegrations.com';
 const point = (type = 'click') => ({ x: 10, y: 20, target_fixed: false, type });
@@ -102,6 +106,72 @@ describe('scrubPrivatePageCapture on $$heatmap', () => {
     expect(data[`${ORIGIN}/auth/login?return=%2Fproducts%2F%3Aslug`]).toHaveLength(2);
     expect(data[`${ORIGIN}/unsubscribe`]).toHaveLength(1);
     expect(JSON.stringify(out)).not.toMatch(/revit|procore|secret/);
+  });
+});
+
+// AECI-2681, D8: a browse page keeps its heatmap, less the points on a My stack control.
+describe('watchPrivatePointer', () => {
+  type Listener = (event: unknown) => void;
+  const listeners = new Map<string, Listener>();
+  const win = {
+    scrollX: 0,
+    scrollY: 200,
+    addEventListener: (type: string, fn: Listener) => listeners.set(type, fn),
+    removeEventListener: (type: string) => listeners.delete(type),
+  };
+  const target = (inside: boolean) => ({
+    closest: (selector: string) => (inside && selector === '.ph-no-capture' ? {} : null),
+  });
+  const fire = (type: string, clientX: number, clientY: number, inside: boolean) =>
+    listeners.get(type)!({ clientX, clientY, target: target(inside) });
+  const at = (x: number, y: number, type = 'click') => ({ x, y, target_fixed: false, type });
+  const sent = (...points: unknown[]) =>
+    scrubPrivatePageCapture(heatmap({ [`${ORIGIN}/products`]: points }))?.properties[
+      '$heatmap_data'
+    ] as Record<string, unknown[]> | undefined;
+  let stop = (): void => undefined;
+
+  afterEach(() => {
+    stop();
+    vi.useRealTimers();
+  });
+
+  it('drops a click on a private control, and keeps one beside it', () => {
+    stop = watchPrivatePointer(win as unknown as Window);
+    fire('click', 138, 348, true);
+    fire('click', 600, 348, false);
+    // Page position (scrolled by 200), and screen position for a fixed or sticky part.
+    expect(sent(at(138, 548), at(138, 548, 'rageclick'), at(138, 348), at(600, 548))).toEqual({
+      [`${ORIGIN}/products`]: [at(600, 548)],
+    });
+    // Nothing left: no event.
+    expect(sent(at(138, 548))).toBeUndefined();
+  });
+
+  it('drops the point of a mouse that rests on one, but not of a mouse that passes over', () => {
+    vi.useFakeTimers();
+    stop = watchPrivatePointer(win as unknown as Window);
+    fire('mousemove', 100, 100, true);
+    vi.advanceTimersByTime(300);
+    fire('mousemove', 700, 100, false);
+    vi.advanceTimersByTime(600);
+    expect(sent(at(100, 300, 'mousemove'))).toBeDefined();
+    fire('mousemove', 120, 100, true);
+    // A scroll before posthog-js takes the point moves the page position with it.
+    win.scrollY = 260;
+    vi.advanceTimersByTime(500);
+    win.scrollY = 200;
+    expect(sent(at(120, 360, 'mousemove'), at(700, 300, 'mousemove'))).toEqual({
+      [`${ORIGIN}/products`]: [at(700, 300, 'mousemove')],
+    });
+  });
+
+  it('holds a bounded number of positions, the newest', () => {
+    stop = watchPrivatePointer(win as unknown as Window);
+    fire('click', 1, 1, true);
+    for (let i = 0; i < 1_000; i++) fire('click', 10 + i, 1, true);
+    expect(sent(at(1, 201))).toBeDefined();
+    expect(sent(at(1_009, 201))).toBeUndefined();
   });
 });
 

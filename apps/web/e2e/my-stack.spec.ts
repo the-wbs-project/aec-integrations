@@ -500,7 +500,8 @@ test.describe('My stack — the product hero button and its menus (AECI-2565)', 
     await expect(button).toHaveAttribute('aria-expanded', 'true');
     await expect(menu.getByRole('menuitem')).toHaveText(['Remove from my stack', 'View my stack']);
     await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
-    await expect(menu.getByRole('menuitem', { name: 'Remove from my stack' })).toBeFocused();
+    // AECI-2681: a second Enter must not remove, so focus starts on the link.
+    await expect(menu.getByRole('menuitem', { name: 'View my stack' })).toBeFocused();
     // Nothing was removed by the press.
     await expect(page.getByTestId('stack-save-status')).toHaveText('Saved to your stack.');
     await expectNoBlockingAxeOnHero(page);
@@ -511,6 +512,8 @@ test.describe('My stack — the product hero button and its menus (AECI-2565)', 
     await expect(button).toBeFocused();
 
     await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'View my stack' })).toBeFocused();
+    await page.keyboard.press('Home');
     await expect(menu.getByRole('menuitem', { name: 'Remove from my stack' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('stack-save-status')).toHaveText('Removed from your stack.');
@@ -586,6 +589,101 @@ test.describe('My stack — the product hero button and its menus (AECI-2565)', 
     const res = await page.request.get('/api/account/stack');
     const body = (await res.json()) as { items: { group_id: string | null }[] };
     expect(body.items).toHaveLength(1);
+  });
+
+  test('Enter twice on "In my stack" moves nothing, and the set names Ungrouped (AECI-2681)', async ({
+    page,
+  }) => {
+    const ids = await stackWithGroups(page, ['Field tools', 'Preconstruction']);
+    const save = (group_id: string | null) =>
+      setupWrite(() =>
+        page.request.post('/api/account/stack/items', {
+          headers: WRITE_HEADERS,
+          data: { product_id: PRODUCT_ID, group_id },
+        }),
+      );
+    const places = async () => {
+      const body = (await (await page.request.get('/api/account/stack')).json()) as {
+        items: { group_id: string | null }[];
+      };
+      return body.items.map((i) => i.group_id);
+    };
+    expect((await save(ids['Preconstruction']!)).ok()).toBe(true);
+    await page.goto(PRODUCT_PATH);
+    const button = page.getByTestId('stack-save-button');
+    await expect(button).toHaveText('In my stack');
+    await untilHydrated(button);
+    await button.focus();
+    await page.keyboard.press('Enter');
+    const menu = page.getByRole('menu', { name: 'In my stack' });
+    await expect(menu.getByRole('menuitemradio', { name: 'Preconstruction' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toHaveCount(0);
+    expect(await places()).toEqual([ids['Preconstruction']]);
+
+    // In one group and in no group: two places, one group.
+    expect((await save(null)).ok()).toBe(true);
+    await page.reload();
+    await expect(button).toHaveText('In my stack');
+    await untilHydrated(button);
+    await button.click();
+    await expect(menu.getByRole('group', { name: 'In 1 group and Ungrouped' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'View my stack' })).toBeFocused();
+    expect(await places()).toHaveLength(2);
+  });
+
+  test('with many groups, both menus stay on a short screen and scroll (AECI-2681)', async ({
+    page,
+  }) => {
+    const longName = 'W'.repeat(40);
+    const labels = [longName, ...Array.from({ length: 7 }, (_, i) => `Office ${i + 1}`)];
+    await stackWithGroups(page, labels);
+    const sizes = [
+      { width: 1366, height: 650 },
+      { width: 1440, height: 780 },
+      { width: 390, height: 664 },
+    ];
+    const button = page.getByTestId('stack-save-button');
+    const fits = async (menu: import('@playwright/test').Locator, height: number) => {
+      await expect(menu).toBeVisible();
+      const m = (await menu.boundingBox())!;
+      const b = (await button.boundingBox())!;
+      expect(m.y, 'the top is on screen').toBeGreaterThanOrEqual(0);
+      expect(m.y + m.height, 'the bottom is on screen').toBeLessThanOrEqual(height);
+      expect(m.y >= b.y + b.height || m.y + m.height <= b.y, 'off the button').toBe(true);
+      const items = await menu.locator('[role^="menuitem"]').evaluateAll((els) =>
+        els.map((el) => ({
+          height: el.getBoundingClientRect().height,
+          cut: el.scrollWidth > el.clientWidth + 1,
+        })),
+      );
+      expect(items.every((i) => i.height >= 44 && !i.cut)).toBe(true);
+      // The keyboard brings the last and first items into view.
+      await page.keyboard.press('End');
+      await expect(menu.locator('[role^="menuitem"]').last()).toBeInViewport({ ratio: 0.9 });
+      await page.keyboard.press('Home');
+      await expect(menu.locator('[role^="menuitem"]').first()).toBeInViewport({ ratio: 0.9 });
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+    };
+    const open = async (size: { width: number; height: number }) => {
+      await page.setViewportSize(size);
+      await page.goto(PRODUCT_PATH);
+      await untilHydrated(button);
+      await button.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    };
+    for (const size of sizes) {
+      await open(size);
+      await page.getByTestId('stack-save-choose-group').press('Enter');
+      await fits(page.getByRole('menu', { name: 'Choose a group' }), size.height);
+    }
+    await button.click();
+    await expect(button).toHaveText('In my stack');
+    for (const size of sizes) {
+      await open(size);
+      await button.press('Enter');
+      await fits(page.getByRole('menu', { name: 'In my stack' }), size.height);
+    }
   });
 
   test('a quick click with groups still saves in no group', async ({ page }) => {

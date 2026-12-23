@@ -15,6 +15,10 @@
  *    event off the allowlist, whoever captured it, and rewrites the URL properties of the
  *    rest to their route template.
  *
+ * The stack page itself follows one more rule (AECI-2681). `/account/stack` is private to
+ * the reader, and "View my stack" opens it from the product just saved. So no event sent
+ * from it, the page view included, names the page before it or the session's first page.
+ *
  * Pure on purpose, so plain Vitest covers it without the SDK or a browser.
  */
 import type { CaptureResult } from 'posthog-js';
@@ -73,7 +77,10 @@ export function stackRouteTemplate(pathname: string): string | null {
   return entry.template ?? path.replace(/\/$/, '');
 }
 
-/** Properties a stack event never carries: where the reader came from or entered. */
+/** The stack page. Every event sent from it loses the properties below (AECI-2681). */
+const STACK_PAGE = /^\/account\/stack\/?$/;
+
+/** Properties a stack event, or any event from the stack page, never carries: where the reader came from or entered. */
 function isDroppedKey(key: string): boolean {
   return (
     key === '$referrer' ||
@@ -101,7 +108,21 @@ function scrubBag(bag: Record<string, unknown> | undefined, template: string | n
 }
 
 /**
- * The `before_send` step. Passes every other event through. A `stack_*` event sent from
+ * Each `$web_vitals` metric holds its own `$current_url`: the page it was measured on. The
+ * event leaves seconds later, so a metric of the product page rides on the stack page's
+ * event. The numbers stay and the address goes. The event still has its own.
+ */
+function scrubMetricPages(bag: Record<string, unknown> | undefined): void {
+  for (const value of Object.values(bag ?? {})) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      delete (value as Record<string, unknown>)['$current_url'];
+    }
+  }
+}
+
+/**
+ * The `before_send` step. Passes every other event through, less the previous-page
+ * properties when it was sent from the stack page. A `stack_*` event sent from
  * a page off the allowlist is dropped (`null`). The rest keep their own properties, with
  * `$current_url` and `$pathname` reduced to the route template, no query string, and no
  * referrer, session-entry, previous-page or first-touch URL.
@@ -110,11 +131,18 @@ function scrubBag(bag: Record<string, unknown> | undefined, template: string | n
  * With neither, the event is dropped: no page, no proof it was a safe one.
  */
 export function scrubStackEvent(event: CaptureResult | null): CaptureResult | null {
-  if (!event || typeof event.event !== 'string' || !isStackEvent(event.event)) return event;
+  if (!event || typeof event.event !== 'string') return event;
   const props = event.properties ?? {};
   const own = props['$pathname'];
   const pathname =
     typeof own === 'string' ? own : (globalThis as { location?: Location }).location?.pathname;
+  if (!isStackEvent(event.event)) {
+    if (typeof pathname === 'string' && STACK_PAGE.test(withoutLocale(pathname))) {
+      for (const bag of [event.properties, event.$set, event.$set_once]) scrubBag(bag, null);
+      if (event.event === '$web_vitals') scrubMetricPages(event.properties);
+    }
+    return event;
+  }
   if (typeof pathname !== 'string') return null;
   const template = stackRouteTemplate(pathname);
   if (template === null) return null;

@@ -156,7 +156,7 @@ summed with it.
 | `stack_deleted` | `account/stack/my-stack-page.ts`, when "Delete my stack" is confirmed and succeeds (AECI-2218) | `item_count`, `group_count` | The counts are what was deleted. Counts only. |
 | `stack_downloaded` | `account/stack/my-stack-page.ts`, on a click of "Download CSV" or "Download JSON" (AECI-2218) | `format`, `item_count`, `group_count` | `format` is `csv` or `json`. It counts clicks, not completed downloads. Counts only. |
 | `stack_totals_switch_changed` | `account/stack/stack-totals-control.ts`, when the vendor-totals control ("Leave me out" / "Count me in") saves (AECI-2218, AECI-2501) | `excluded` | `excluded` is the new value. The name predates the control, which replaced a switch. `profiles.stack_excluded_from_totals` is the full state. |
-| `stack_filter_changed` | `account/stack/stack-browse-filter.ts`, when "Works with my stack" on `/products` or a taxonomy page is turned on or off, or a group is ticked or unticked (AECI-2219, AECI-2564) | `enabled`, `scope`, `item_count`, `group_count` | `enabled` is the filter's new state. `scope` is `stack`, `group` or, since AECI-2564 (2026-12-16), `groups`: whether it matches against the whole stack, one group or several, never which groups or how many. The "any" or "all" choice and the "Most matches with my stack" sort send nothing. The counts are the list's size. **Counts and on/off only:** never a product id from the list or the match set, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). The match count each row shows sends nothing. `Analytics` copies each key by name. |
+| `stack_filter_changed` | `account/stack/stack-browse-filter.ts`, when "Works with my stack" on `/products` or a taxonomy page is turned on or off, or a group is ticked or unticked (AECI-2219, AECI-2564) | `enabled`, `scope`, `item_count`, `group_count` | `enabled` is the filter's new state. `scope` is `stack`, `group` or, since AECI-2564 (2026-12-16), `groups`: whether it matches against the whole stack, one group or several, never which groups or how many. Since AECI-2681 ticking a group turns the filter on and sends one event, and `enabled: false` always carries `scope: stack`, because turning the filter off unticks every group. The "any" or "all" choice and the "Most matches with my stack" sort send nothing. The counts are the list's size. **Counts and on/off only:** never a product id from the list or the match set, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). The match count each row shows sends nothing. `Analytics` copies each key by name. |
 | `onboarding_completed` | `welcome/welcome.ts` on save, and `account/account.ts` on the first "About you" save while onboarding is pending (AECI-1296) | `source`, `company_type`, `company_size`, `primary_role`, `audience_count`, `found_via` | `source` is `welcome` or `account`. **Since AECI-2208 (2026-11-26)** it carries `found_via`: the "How did you find us?" channel from the About you form, on `/welcome` or `/account`, or `null`. Never the follow-up text (§11b). The answers are the stored slugs (`ACCOUNT_ONBOARDING_SPEC.md` §2.1) or `null`. `undisclosed` ("I'd rather not say") is a legal slug and differs from `null` (not answered). **The firm name and LinkedIn URL are never sent** (§2): `Analytics.onboardingCompleted` copies the allowed keys only. A consented-slice count: `profile_details.onboarding_completed_at` is the full count. |
 | `onboarding_skipped` | "Skip for now" on `/welcome`, and "Not now" on the `/account` onboarding card (AECI-1296) | Same keys as `onboarding_completed` | The answers are `null` and `audience_count` is 0, because a skip stores none. `profile_details.onboarding_skipped_at` is the full count. |
 | `claim_requested` | `requests/request-form-body.ts` (the claim page and drawer) and `shared/claim-dialog/claim-dialog-flow.ts` (the claim dialog, AECI-1293), on submit success | `target_type`, `slug`, `request_id`, `confirmation_required`, `found_via` | See the deviation note below. From AECI-1293 to AECI-1365 (2026-10-12 to 2026-10-15) the event also carried `plan_interest` (`free`, `managed`, `not_sure` or `none`). AECI-1365 removed the plan question, so events after it carry no key. **Since AECI-1435 (2026-10-21)** it carries `confirmation_required`. `true` means the claim waits on the emailed link, so the event counts a submit, not a sent claim, and `request_id` is the pending id the claim takes on confirm. `claim_confirmed` counts the clicks. Events before 2026-10-21 carry no key and were all sent claims. **Since AECI-1063 (2026-10-29)** it carries `found_via`: the "How did you find us?" channel, or `null` when not answered. Only the allow-listed enum is copied, never the follow-up text (§11b). Events before 2026-10-29 carry no key. |
@@ -193,7 +193,10 @@ therefore told PostHog which product the reader saved. These rules keep the sent
    earlier name the product, and `$pageview_id`, `$session_id` and the time join them.
 2. **An allowed stack event reports a route template.** `$current_url` and `$pathname`
    become the template with no query string (`/categories/:slug`). The referrer,
-   session-entry, previous-page and first-touch URLs are removed from it.
+   session-entry, previous-page and first-touch URLs are removed from it. Since AECI-2681
+   those URLs are also removed from every other event sent from `/account/stack`, such as
+   its page view, and so is the page address inside each `$web_vitals` metric. "View my stack" on a product page made that page view name the product
+   the reader had just saved.
 3. **Every stack event goes through `Analytics.captureStack`, and its name starts with
    `stack_`.** The scrubber keys on the name. `posthog-stack-scrubber.spec.ts` reads the
    source and fails when a `stack*` method, or My stack code, skips that path.
@@ -227,7 +230,12 @@ therefore told PostHog which product the reader saved. These rules keep the sent
    heatmaps are sent must re-check this, and `my-stack-analytics.spec.ts` fails if a
    private page's point gets through. Autocapture and replay were already pinned off.
    Every My stack control and the whole `/account/stack` page carry `ph-no-capture`.
-   A web-vitals target inside that class is left out of `$web_vitals`. One gap is known.
+   A web-vitals target inside that class is left out of `$web_vitals`.
+   Other pages with a stack control, such as `/products` with the filter panel, keep
+   their heatmaps, but a point on the control is dropped (AECI-2681). A point holds a
+   position and no element, so `watchPrivatePointer` (same file) listens for the click
+   and the mouse stop itself, notes the ones that land inside `ph-no-capture`, and the
+   `before_send` step drops the matching points. The notes stay in memory. One gap is known.
    A mouse-move point is taken 500 ms after the mouse stops, under the address at that
    moment. A reader who leaves a product page within that time leaves one mouse-move
    point under the next page. It is a position, not a click, and names no control.
@@ -240,7 +248,9 @@ therefore told PostHog which product the reader saved. These rules keep the sent
 and its `product_viewed` are ordinary browsing, which the policy covers under "Usage and
 analytics data". They say the reader looked at the product, not that it is on a list.
 
-**Residual inference, open for a ruling (AECI-2550).** Two navigation sequences still
+**Residual inference, open for a ruling (AECI-2550).** The session id and the time still
+order one reader's page views, so "stack page right after product page" can be read from
+two events even though neither names the other (AECI-2681). Two navigation sequences still
 hint at a list. First, a signed-out save goes through sign-in and comes back to the
 product page. The callback page view no longer names the product, but the next page view
 does. The header "Sign in" on a product page makes the same sequence, so the sequence

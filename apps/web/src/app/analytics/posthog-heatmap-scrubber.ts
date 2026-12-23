@@ -22,7 +22,15 @@
  *    any element inside `.ph-no-capture` (`shouldCaptureDeadClick`), which every My stack
  *    control carries, so that is a second layer.
  *
- * Pure on purpose, so plain Vitest covers it without the SDK or a browser.
+ * ── MY STACK CONTROLS ON EVERY OTHER PAGE (AECI-2681) ─────────────────────
+ * A browse page keeps its heatmap, but its group checkboxes and the "any" and "all"
+ * radios are My stack controls. A point carries a position and no target, so the step
+ * cannot tell from the event. {@link watchPrivatePointer} can: it hears each click and
+ * mouse move on `window`, before posthog-js hears it on `document`, and remembers the
+ * position when the target sits inside `ph-no-capture`. The step drops those points.
+ * It stores positions in memory only and sends nothing.
+ *
+ * The step itself needs no SDK and no browser, so plain Vitest covers it.
  */
 import type { CaptureResult } from 'posthog-js';
 
@@ -53,6 +61,72 @@ function pathOfUrl(url: unknown): string | null {
   return path.startsWith('/') ? path : null;
 }
 
+/** The class every My stack control carries. */
+const PRIVATE_SELECTOR = '.ph-no-capture';
+/** posthog-js takes a mouse-move point this long after the mouse stops (`src/heatmaps.ts`). */
+const MOUSE_MOVE_DELAY_MS = 500;
+/** Far more than one 5-second heatmap flush can hold. */
+const MAX_PRIVATE_POINTS = 1_000;
+
+/** Positions taken on a private control, oldest first, as {@link pointKey} writes them. */
+const privatePoints = new Set<string>();
+
+function pointKey(x: number, y: number): string {
+  return `${Math.round(x)},${Math.round(y)}`;
+}
+
+/** Remember a position both ways posthog-js may report it: on the page, and on the screen. */
+function rememberPrivatePoint(win: Window, event: MouseEvent): void {
+  const { clientX, clientY } = event;
+  for (const key of [
+    pointKey(clientX + win.scrollX, clientY + win.scrollY),
+    pointKey(clientX, clientY),
+  ]) {
+    privatePoints.delete(key);
+    privatePoints.add(key);
+  }
+  for (const oldest of privatePoints) {
+    if (privatePoints.size <= MAX_PRIVATE_POINTS) break;
+    privatePoints.delete(oldest);
+  }
+}
+
+/**
+ * Remember where the reader clicks or rests the mouse on a private control, so
+ * {@link scrubPrivatePageCapture} can drop the heatmap points taken there. The target is
+ * read as the event arrives, because a click can remove the control it lands on. A mouse
+ * move is remembered after posthog-js's own delay, with the scroll position of that
+ * moment. This timer is set first, so it also runs first. Returns the undo.
+ */
+export function watchPrivatePointer(win: Window): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const isPrivate = (event: MouseEvent): boolean =>
+    (event.target as Partial<Element> | null)?.closest?.(PRIVATE_SELECTOR) != null;
+  const onClick = (event: MouseEvent): void => {
+    if (isPrivate(event)) rememberPrivatePoint(win, event);
+  };
+  const onMouseMove = (event: MouseEvent): void => {
+    clearTimeout(timer);
+    if (!isPrivate(event)) return;
+    timer = setTimeout(() => rememberPrivatePoint(win, event), MOUSE_MOVE_DELAY_MS);
+  };
+  const options = { capture: true, passive: true };
+  win.addEventListener('click', onClick, options);
+  win.addEventListener('mousemove', onMouseMove, options);
+  return () => {
+    clearTimeout(timer);
+    privatePoints.clear();
+    win.removeEventListener('click', onClick, options);
+    win.removeEventListener('mousemove', onMouseMove, options);
+  };
+}
+
+function isPrivatePoint(point: unknown): boolean {
+  if (point === null || typeof point !== 'object') return false;
+  const { x, y } = point as { x?: unknown; y?: unknown };
+  return typeof x === 'number' && typeof y === 'number' && privatePoints.has(pointKey(x, y));
+}
+
 function scrubHeatmap(event: CaptureResult): CaptureResult | null {
   const data = event.properties?.['$heatmap_data'];
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -61,8 +135,10 @@ function scrubHeatmap(event: CaptureResult): CaptureResult | null {
     const path = pathOfUrl(url);
     // No path, no proof it was a safe page.
     if (path === null || isHeatmapPrivatePage(path)) continue;
+    const open = (Array.isArray(points) ? points : [points]).filter((p) => !isPrivatePoint(p));
+    if (open.length === 0) continue;
     const key = stripSecretParams(url);
-    kept[key] = [...(kept[key] ?? []), ...(Array.isArray(points) ? points : [points])];
+    kept[key] = [...(kept[key] ?? []), ...open];
   }
   if (Object.keys(kept).length === 0) return null;
   event.properties['$heatmap_data'] = kept;
@@ -71,7 +147,8 @@ function scrubHeatmap(event: CaptureResult): CaptureResult | null {
 
 /**
  * The `before_send` step. Passes every other event through. A `$$heatmap` event loses
- * its private-page entries, and is dropped when none is left. A dead click, rage click or
+ * its private-page entries and every point taken on a private control
+ * ({@link watchPrivatePointer}), and is dropped when none is left. A dead click, rage click or
  * autocapture event from a private page is dropped, and so is one with no page to check.
  */
 export function scrubPrivatePageCapture(event: CaptureResult | null): CaptureResult | null {

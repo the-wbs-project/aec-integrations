@@ -20,6 +20,10 @@
  *  - no heatmap point, dead click, rage click or autocapture comes from a product page or
  *    `/account/stack`. The fake project config turns heatmaps and dead clicks on, as
  *    production's project has them, and heatmaps still reach PostHog from other pages;
+ *  - no event from `/account/stack`, its page view too, names the product page the reader
+ *    came from (AECI-2681);
+ *  - no heatmap point from the browse page sits where a My stack control was clicked, and
+ *    points beside the controls still arrive (AECI-2681);
  *  - no autocapture or replay event is sent at all;
  *  - no web-vitals target on a product page points at a stack control.
  *
@@ -224,7 +228,10 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     await flushAnalytics(page);
 
     // ── The stack page: a new group, a rename, and "Leave me out" ───────────────
-    await page.goto('/account/stack');
+    // From the product page's own menu, so the product page is the previous page.
+    await toggle.click();
+    await page.getByRole('menuitem', { name: 'View my stack' }).click();
+    await page.waitForURL('**/account/stack');
     await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
     await page.getByTestId('stack-new-group').click();
     await page.locator('#stack-new-group').fill(NEW_GROUP_LABEL);
@@ -266,6 +273,20 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     const filter = page.getByTestId('stack-filter-toggle');
     await expect(filter).toBeVisible();
     await untilHydrated(filter);
+    // AECI-2681: where the controls are clicked, as posthog-js would report each click.
+    await page.evaluate(() => {
+      const w = window as unknown as { __stackClicks: string[] };
+      w.__stackClicks = [];
+      window.addEventListener(
+        'click',
+        (e) => {
+          if (!(e.target as Element).closest?.('.ph-no-capture')) return;
+          w.__stackClicks.push(`${e.clientX + scrollX},${e.clientY + scrollY}`);
+          w.__stackClicks.push(`${e.clientX},${e.clientY}`);
+        },
+        true,
+      );
+    });
     await filter.check();
     await expect(page.getByTestId('stack-result-count')).toBeVisible();
 
@@ -287,6 +308,10 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     // heatmaps ran.
     await page.waitForTimeout(HEATMAP_FLUSH_MS);
     await flushAnalytics(page);
+    const controlClicks = await page.evaluate(
+      () => (window as unknown as { __stackClicks: string[] }).__stackClicks,
+    );
+    expect(controlClicks.length, 'clicks on My stack controls').toBeGreaterThan(0);
     // Leaving the page sends what is still queued.
     await page.goto('/about');
     await flushAnalytics(page);
@@ -364,6 +389,24 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     expect(heatmapPages, `heatmap pages. ${seen}`).toEqual(
       expect.arrayContaining([expect.stringMatching(/\/products\/?$/)]),
     );
+    // AECI-2681: no point sits where a My stack control was clicked.
+    const points = heatmaps.flatMap((e) =>
+      Object.values(
+        (e.properties?.['$heatmap_data'] as Record<string, { x: number; y: number }[]>) ?? {},
+      ).flat(),
+    );
+    expect(points.length, 'heatmap points').toBeGreaterThan(0);
+    const rounded = (key: string) => key.split(',').map(Number).map(Math.round).join();
+    const onControls = new Set(controlClicks.map(rounded));
+    expect(points.filter((p) => onControls.has(rounded(`${p.x},${p.y}`)))).toEqual([]);
+
+    // AECI-2681: the stack page's events do not say which product page came before.
+    const fromStackPage = events.filter((e) => /^\/account\/stack\/?$/.test(pathOf(e)));
+    expect(fromStackPage.map((e) => e.event)).toContain('$pageview');
+    for (const event of fromStackPage) {
+      expect(JSON.stringify(event), event.event).not.toContain('/products/');
+    }
+
     // No heatmap point, dead click or rage click from a product page or the stack page.
     for (const page of heatmapPages) expect(page).not.toMatch(PRIVATE_PAGE);
     for (const event of events.filter((e) => CLICK_EVENTS.includes(e.event))) {

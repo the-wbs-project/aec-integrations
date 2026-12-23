@@ -130,7 +130,9 @@ These rules are the "real access controls".
    shows no single product (`/account/stack`, `/account`, `/products`, a taxonomy browse page), with its
    address reduced to a route template. A save, removal, move or undo in the product hero sends no event.
    No heatmap point, dead click, rage click or autocapture event from a product page or `/account/stack` is sent (other pages keep heatmaps), every stack control and the stack page carry `ph-no-capture`,
-   and a web-vitals target inside one is dropped. On the server, item writes and the notice stamp are not
+   and a web-vitals target inside one is dropped. On a page that keeps heatmaps, a point on a stack
+   control is dropped too, and an event from `/account/stack` does not name the page the reader came from
+   (AECI-2681). On the server, item writes and the notice stamp are not
    forwarded to PostHog Logs. Their D1 audit rows are unchanged. A product page view by a signed-in reader
    still reaches PostHog, as browsing. `docs/ANALYTICS.md` §4 "My stack events and the page address" is the
    mechanism, and names the navigation sequences left open for a ruling.
@@ -290,6 +292,8 @@ sits under the button: "Saved to your stack. View my stack". It holds no group c
     and closes 260ms after the pointer leaves both. Focus alone never opens it. Escape anywhere closes it
     and leaves focus where it is (WCAG 1.4.13). The list opens below the button, or above it when there
     is no room, never over it, so a quick click still saves in no group.
+  - Both menus fit the screen (AECI-2681). When neither side of the button holds the whole menu, it takes
+    the side with more room, is cut to that room and scrolls. A long group name wraps and is never cut.
   - The arrow is not in the server HTML, so the cached page stays the same for every visitor
     (`CACHE_STRATEGY.md` §6.1). It appears once the list has loaded and shows at least one group, and it
     moves nothing beside or under the row. Below `md` the button fills its share of the row, so the arrow
@@ -308,9 +312,15 @@ sits under the button: "Saved to your stack. View my stack". It holds no group c
   3. "View my stack", a link to `/account/stack`.
 
   With no groups the menu is "Remove from my stack" and "View my stack" only.
+
+  The menu opens with focus on the ticked place. With nothing ticked, focus goes to "View my stack". So
+  Enter pressed twice never moves or removes the product (AECI-2681). The up arrow still opens the menu on
+  its last item.
 - **A product in more than one group.** `stack_items` is unique on (account, product, group), so a
   product can sit in two groups, or in a group and in no group. The stack page's add box can do this. The
-  menu then ticks no choice, and the set is named "In 2 groups" in place of "Group". Choosing one leaves
+  menu then ticks no choice, and the set's name says where the product is, in place of "Group": "In 2
+  groups", "In 1 group and Ungrouped" or "In 2 groups and Ungrouped". Ungrouped is never counted as a
+  group (AECI-2681). Choosing one leaves
   the product in that group only: one placement moves there, or stays when it is already there, and the
   others are removed. The line reads "Moved to Field tools.". The page reads the placements from the
   list, so the menu is right after a change in another tab.
@@ -384,7 +394,7 @@ dialogs, the product page and the totals control (`account/stack/stack-failure.t
 | The page was out of date: `404` (an item or group another tab removed), `409`, `422` | The store reads the list again first, so counts, groups and the add box show the server's list. A `404` then reads "Your stack changed in another tab. This page now shows the latest version." |
 | `422 STACK_LIMIT` | "Your stack is full. Remove a product to add another." or "You can have up to 20 groups." |
 | `429` | "Too many changes in a short time. Wait a minute, then try again." The `write` bucket sends no `Retry-After` (`docs/waf-rate-limits.md` §6.1) |
-| `401`, and the browser cannot repair the session | "Your session has ended. Sign in again", a link to `/auth/login?return=<this page>`. It is the page, not the sign-in dialog, because every expired-session prompt goes to the page (`AUTH_AND_RLS.md` §3.1d). The header turns to "Sign in", which opens the dialog. Either way the reader comes back to this page. The stack page shows it once, at the top. On the product page a failed save or Undo is kept as the save intent, so the save completes after sign-in, as the signed-out flow does. Cancelling a dialog the header opened leaves that intent alone: only the dialog "Add to my stack" opened clears its own |
+| `401`, and the browser cannot repair the session | "Your session has ended. Sign in again", a link to `/auth/login?return=<this page>`. It is the page, not the sign-in dialog, because every expired-session prompt goes to the page (`AUTH_AND_RLS.md` §3.1d). The header turns to "Sign in", which opens the dialog. Either way the reader comes back to this page. The stack page shows it once, at the top. On the product page a failed save or Undo is kept as the save intent, so the save completes after sign-in, as the signed-out flow does. Cancelling a dialog the header opened leaves that intent alone: only the dialog "Add to my stack" opened clears its own. A browse page with "Works with my stack" on shows the same step in place of the list, and the filter stays on (AECI-2681) |
 | Anything else | "Could not save that change. Try again." The totals control adds "Your setting has not changed." (above) |
 
 A `401` follows the rule of the authenticated reads (`auth/session-recovery.ts`, AECI-954). The browser
@@ -696,6 +706,10 @@ Text added after it is a material change and needs the notice and the `legal-acc
     disappear, and the choice goes back to "any", when fewer than two are ticked. There is no
     "Ungrouped" box and no "My whole stack" box: the hint carries the whole-stack case. The choice
     also scopes the match count (AECI-2564, ruling 14).
+  - A ticked group always means the filter is on (AECI-2681). Ticking a group turns "Works with my
+    stack" on. Turning the filter off, from its checkbox, the phone chip, "Show all products" or "Clear
+    filters", unticks every group and drops "all" and the stack sort. Unticking the last group leaves
+    the filter on for the whole stack.
   - While the filter is on, the sort menu gains "Most matches with my stack" (ruling 14). It is in
     memory only, like the filter. It is never in the URL, and `?sort=stack_matches` in a URL is
     ignored. A reload clears it. Turning the filter off drops it, and the list goes back to the
@@ -709,7 +723,8 @@ Text added after it is a material change and needs the notice and the `legal-acc
     follow the reader between the browse pages and survive Back. A reload starts with the filter
     off. They are never in the URL, storage, a cookie or a server render.
   - Each row shows "Works with N products in your stack", "in this group" with one group ticked, or
-    "in these groups" with several, with the filter on or off, and names each matched product with `aec-agreement-badge`. A match with no flow to agree
+    "in these groups" with several. It shows with the filter on or off, and reads "in your stack" while
+    the filter is off, because no group is ticked then (AECI-2681). It names each matched product with `aec-agreement-badge`. A match with no flow to agree
     on (`agreement: null`) shows "Listed by AEC Integrations". A row with no match shows nothing.
   - Everything appears after hydration. The server HTML and the edge cache are the same for every
     reader (`CACHE_STRATEGY.md` §6.1).

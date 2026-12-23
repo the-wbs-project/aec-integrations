@@ -433,20 +433,156 @@ describe('Works with my stack: one group', () => {
     verify(s);
   });
 
-  it('scopes the match count with the filter off too', async () => {
+  // AECI-2681, D1: a ticked group with the main box off did nothing at all.
+  it('ticking a group with the filter off turns the filter on', async () => {
     const s = await mount();
     flushMatches(s);
     await refresh(s);
     groupBoxes(s.root)[1]!.click(); // G2, which holds S2
     await refresh(s);
 
-    // The list stays the public one: the filter is off.
+    expect(toggle(s.root)?.checked).toBe(true);
+    const list = s.http.expectOne((r) => r.url === '/api/account/stack/products');
+    expect(list.request.params.get('group_ids')).toBe(G2);
+    list.flush(LIST);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    // One act, one event.
+    expect(s.analytics.stackFilterChanged.mock.calls).toEqual([
+      [{ enabled: true, scope: 'group', item_count: 2, group_count: 2 }],
+    ]);
+
+    // Unticking the last group keeps the filter on, for the whole stack.
+    groupBoxes(s.root)[1]!.click();
+    await refresh(s);
+    expect(toggle(s.root)?.checked).toBe(true);
+    const whole = s.http.expectOne((r) => r.url === '/api/account/stack/products');
+    expect(whole.request.params.has('group_ids')).toBe(false);
+    whole.flush(LIST);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    verify(s);
+  });
+});
+
+/** AECI-2681: turning the filter off leaves nothing chosen that has no effect. */
+describe('AECI-2681: off, from any control, resets the groups, "all" and the sort', () => {
+  async function chooseAll(s: Setup): Promise<void> {
+    flushMatches(s);
+    groupBoxes(s.root)[0]!.click();
+    groupBoxes(s.root)[1]!.click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/account/stack/products').flush(LIST);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+    byTestId(s.root, 'stack-filter-match-all')!.click();
+    TestBed.inject(StackBrowseFilter).setSortByMatches(true);
+    await refresh(s);
+    const list = s.http.expectOne((r) => r.url === '/api/account/stack/products');
+    expect(list.request.params.get('group_match')).toBe('all');
+    expect(list.request.params.get('stack_sort')).toBe('matches');
+    list.flush(LIST);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+  }
+
+  const offControls: [string, (s: Setup) => HTMLElement][] = [
+    ['the main checkbox', (s) => toggle(s.root)!],
+    [
+      '"Clear filters"',
+      (s) =>
+        [...s.root.querySelectorAll<HTMLElement>('aec-facet-sidebar button')].find(
+          (b) => textOf(b) === 'Clear filters',
+        )!,
+    ],
+    ['the phone chip', (s) => byTestId(s.root, 'stack-filter-chip-close')!],
+  ];
+  for (const [name, control] of offControls) {
+    it(name, async () => {
+      const s = await mount();
+      await chooseAll(s);
+      control(s).click();
+      await refresh(s);
+      s.http.expectOne((r) => r.url === '/api/products').flush(LIST);
+      drain(s.http, '/api/products/facets', FACETS);
+      await refresh(s);
+
+      expect(toggle(s.root)?.checked).toBe(false);
+      expect(groupBoxes(s.root).map((b) => b.checked)).toEqual([false, false]);
+      expect(byTestId(s.root, 'stack-filter-match')).toBeNull();
+      const filter = TestBed.inject(StackBrowseFilter);
+      expect(filter.match()).toBe('any');
+
+      // On again: the whole stack, in the URL's order.
+      toggle(s.root)!.click();
+      await refresh(s);
+      const list = s.http.expectOne((r) => r.url === '/api/account/stack/products');
+      expect(list.request.params.has('group_ids')).toBe(false);
+      expect(list.request.params.has('stack_sort')).toBe(false);
+      list.flush(LIST);
+      drain(s.http, '/api/account/stack/products/facets', FACETS);
+      verify(s);
+    });
+  }
+});
+
+/** AECI-2681, D6: the browse list follows the session rule of every My stack surface. */
+describe('AECI-2681: an ended session on a browse page', () => {
+  const unauthorized = { status: 401, statusText: 'Unauthorized' };
+  const fail = (s: Setup, url: string) =>
+    s.http
+      .expectOne((r) => r.url === url)
+      .flush({ error: { code: 'UNAUTHENTICATED' } }, unauthorized);
+
+  async function turnOnExpired(s: Setup): Promise<void> {
+    flushMatches(s);
+    toggle(s.root)!.click();
+    await refresh(s);
+    fail(s, '/api/account/stack/products');
+    fail(s, '/api/account/stack/products/facets');
+    await refresh(s);
+  }
+
+  it('shows "Your session has ended." with a sign-in link back here, not the load error', async () => {
+    const s = await mount({ url: '/products?sort=name' });
+    await turnOnExpired(s);
+    // Until the session check answers, neither message shows.
+    expect(textOf(s.root)).not.toContain("Couldn't load products");
+    fail(s, '/api/account/stack');
+    await refresh(s);
+
+    expect(textOf(byTestId(s.root, 'stack-session-ended'))).toBe(
+      'Your session has ended. Sign in again',
+    );
+    expect(byTestId(s.root, 'stack-session-sign-in')?.getAttribute('href')).toBe(
+      '/auth/login?return=%2Fproducts%3Fsort%3Dname',
+    );
+    expect(textOf(s.root)).not.toContain("Couldn't load products");
+
+    // Turning the filter off goes back to the public list, and the step goes.
+    toggle(s.root)!.click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/products').flush(LIST);
+    drain(s.http, '/api/products/facets', FACETS);
+    await refresh(s);
+    expect(byTestId(s.root, 'stack-session-ended')).toBeNull();
+    verify(s);
+  });
+
+  it('a session the browser repairs reads the list once more, and never loops', async () => {
+    const s = await mount();
+    await turnOnExpired(s);
+    s.http.expectOne('/api/account/stack').flush(stack());
+    await refresh(s);
+    drain(s.http, '/api/account/stack/matches', MATCHES);
+    // The one retry. It fails the same way, so the plain error shows and nothing repeats.
+    fail(s, '/api/account/stack/products');
+    fail(s, '/api/account/stack/products/facets');
+    await refresh(s);
+    s.http.expectOne('/api/account/stack').flush(stack());
+    await refresh(s);
     s.http.expectNone((r) => r.url === '/api/account/stack/products');
-    const lists = matchLists(s.root);
-    expect(lists).toHaveLength(2);
-    expect(lists[0]).toContain('Works with 1 product in this group');
-    expect(lists[0]).toContain('Stack Two');
-    expect(lists[1]).toContain('Stack Two');
+    expect(textOf(s.root)).toContain("Couldn't load products. Refresh to try again.");
+    expect(byTestId(s.root, 'stack-session-ended')).toBeNull();
+    drain(s.http, '/api/account/stack/matches', MATCHES);
     verify(s);
   });
 });

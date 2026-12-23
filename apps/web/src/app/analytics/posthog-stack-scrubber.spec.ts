@@ -49,6 +49,49 @@ function sdkEvent(name: string, path: string, extra: Record<string, unknown> = {
   } as unknown as CaptureResult;
 }
 
+// AECI-2681, D7: "View my stack" opens the stack page from the product just saved.
+describe('scrubStackEvent on every event from the stack page', () => {
+  it.each(['$pageview', '$pageleave', '$web_vitals', '$identify'])(
+    '%s from /account/stack does not name the product page before it',
+    (name) => {
+      for (const path of ['/account/stack', '/account/stack/', '/fr-CA/account/stack']) {
+        const out = scrubStackEvent(sdkEvent(name, path));
+        expect(out, path).not.toBeNull();
+        expect(JSON.stringify(out), path).not.toContain(SLUG);
+        // The page itself, the ids and the event's own properties stay.
+        expect(out!.properties['$pathname']).toBe(path);
+        expect(out!.properties['$pageview_id']).toBe('pv1');
+      }
+    },
+  );
+
+  // posthog-js stamps each metric with the page it was measured on, and sends it later.
+  it('a web-vitals metric measured on the product page loses its address and keeps its numbers', () => {
+    const vitals = (path: string): CaptureResult => {
+      const event = sdkEvent('$web_vitals', path);
+      event.properties['$web_vitals_LCP_event'] = {
+        name: 'LCP',
+        value: 600,
+        $current_url: `https://www.aecintegrations.com/products/${SLUG}`,
+      };
+      return event;
+    };
+    const out = scrubStackEvent(vitals('/account/stack'))!;
+    expect(out.properties['$web_vitals_LCP_event']).toEqual({ name: 'LCP', value: 600 });
+    expect(JSON.stringify(out)).not.toContain(SLUG);
+    // Any other page keeps it.
+    expect(scrubStackEvent(vitals('/about'))).toEqual(vitals('/about'));
+  });
+
+  it('leaves the same event from any other page as it was', () => {
+    for (const path of ['/account', '/products', `/products/${SLUG}`]) {
+      const event = sdkEvent('$pageview', path);
+      const before = structuredClone(event);
+      expect(scrubStackEvent(event)).toEqual(before);
+    }
+  });
+});
+
 const PRODUCT_PAGES = [
   `/products/${SLUG}`,
   `/products/${SLUG}/`,

@@ -23,7 +23,12 @@ import { signInHref } from '../../auth/return-path';
 import { SignInDialogTrigger } from '../../auth/sign-in-dialog/sign-in-dialog-trigger';
 import { AecButton } from '../../shared/button/button';
 import { AecIcon } from '../../shared/icon/icon';
-import { StackSaveMenu, type StackMenuItem, type StackMenuSection } from './stack-save-menu';
+import {
+  StackSaveMenu,
+  type StackMenuFocus,
+  type StackMenuItem,
+  type StackMenuSection,
+} from './stack-save-menu';
 import { StackSaveState } from './stack-save-state';
 
 /** Numbers each button's ids. */
@@ -50,6 +55,19 @@ const UNGROUPED = $localize`:@@myStack.save.ungrouped:Ungrouped`;
 const UNGROUPED_ID = 'ungrouped';
 const REMOVE_ID = 'remove';
 const VIEW_ID = 'view';
+
+/**
+ * The "Group" set's name for a product in more than one place. "Ungrouped" is not a
+ * group, so it is named and never counted (AECI-2681).
+ */
+function placesHeading(held: ReadonlySet<string | null>): string {
+  if (!held.has(null))
+    return $localize`:@@myStack.save.groupHeadingMany:In ${held.size}:count: groups`;
+  const groups = held.size - 1;
+  return groups === 1
+    ? $localize`:@@myStack.save.groupHeadingOneAndUngrouped:In 1 group and Ungrouped`
+    : $localize`:@@myStack.save.groupHeadingManyAndUngrouped:In ${groups}:count: groups and Ungrouped`;
+}
 
 /**
  * `aec-stack-save-button`: "Add to my stack" in the product hero's actions (AECI-2218,
@@ -86,7 +104,9 @@ const VIEW_ID = 'view';
  *    is unless focus was in the list (WCAG 1.4.13).
  *  - Saved: "In my stack", a menu button. A press never removes. Its menu holds a
  *    "Group" set when the reader has groups (each group and "Ungrouped", the current
- *    one checked), then "Remove from my stack" and "View my stack".
+ *    one checked), then "Remove from my stack" and "View my stack". It opens with focus
+ *    on the checked group, or on "View my stack" when none is checked, so a second Enter
+ *    never moves or removes the product (AECI-2681).
  *
  * The arrow is in no server render: it appears once the list has loaded and shows
  * groups. It must move nothing beside or under the row (`MY_STACK_SPEC.md` §6, CLS):
@@ -184,6 +204,10 @@ const VIEW_ID = 'view';
         [cdkConnectedOverlayOrigin]="origin"
         [cdkConnectedOverlayOpen]="open() !== null"
         [cdkConnectedOverlayPositions]="positions"
+        cdkConnectedOverlayFlexibleDimensions
+        cdkConnectedOverlayGrowAfterOpen
+        [cdkConnectedOverlayMinHeight]="menuMinHeight"
+        [cdkConnectedOverlayViewportMargin]="menuMargin"
         cdkConnectedOverlayPanelClass="ph-no-capture"
         (overlayOutsideClick)="outsideClick($event)"
         (detach)="close()"
@@ -250,8 +274,8 @@ export class StackSaveButton {
   protected readonly open = signal<OpenMenu | null>(null);
   /** True when hover opened the group list: it closes when the pointer leaves. */
   private hoverOpened = false;
-  /** Where focus goes when the menu draws: its first or last item, or nowhere (hover). */
-  protected readonly focusOnOpen = signal<'first' | 'last' | null>(null);
+  /** Where focus goes when the menu draws, or nowhere (hover). */
+  protected readonly focusOnOpen = signal<StackMenuFocus | null>(null);
   private openTimer: ReturnType<typeof setTimeout> | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -271,13 +295,24 @@ export class StackSaveButton {
       : 'min-w-0 grow whitespace-nowrap aria-expanded:bg-(--surface-on-brand-wash-hover) max-md:px-4!',
   );
 
-  /** Below the button, or above it when there is no room. Never over it. */
+  /**
+   * Below the button, or above it when there is no room. Never over it. When neither side
+   * holds the whole menu, it takes the side with more room, is cut to that room and
+   * scrolls (AECI-2681).
+   */
   protected readonly positions: ConnectedPosition[] = [
     { originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top', offsetY: 4 },
     { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },
     { originX: 'start', originY: 'top', overlayX: 'start', overlayY: 'bottom', offsetY: -4 },
     { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -4 },
   ];
+  /** The least height a side must offer: one 44px item and the menu's padding. */
+  protected readonly menuMinHeight = 60;
+  /**
+   * Keeps the menu 8px off each edge of the screen. The CDK does not count the 4px
+   * `offsetY` when it cuts the height, so top and bottom add it.
+   */
+  protected readonly menuMargin = { top: 12, bottom: 12, start: 8, end: 8 };
 
   /** The open menu's entries. */
   protected readonly sections = computed<readonly StackMenuSection[]>(() =>
@@ -320,7 +355,7 @@ export class StackSaveButton {
   protected pressMain(): void {
     if (this.state.inStack()) {
       if (this.open() === 'saved') this.close();
-      else this.openMenu('saved', 'first');
+      else this.openMenu('saved', 'current');
       return;
     }
     this.close();
@@ -331,7 +366,7 @@ export class StackSaveButton {
     if (!this.state.inStack()) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      this.openMenu('saved', event.key === 'ArrowDown' ? 'first' : 'last');
+      this.openMenu('saved', event.key === 'ArrowDown' ? 'current' : 'last');
     }
   }
 
@@ -416,14 +451,13 @@ export class StackSaveButton {
     this.open.set(null);
   }
 
-  private openMenu(which: OpenMenu, focus: 'first' | 'last'): void {
+  private openMenu(which: OpenMenu, focus: StackMenuFocus): void {
     this.clearTimers();
     this.hoverOpened = false;
     const menu = this.menu();
     if (menu && this.open() === which) {
       // Already drawn (opened by hover): move focus in now.
-      if (focus === 'first') menu.focusFirst();
-      else menu.focusLast();
+      menu.focusOn(focus);
       return;
     }
     // Drawn on the next render: the menu moves focus in itself, once its items exist.
@@ -455,8 +489,8 @@ export class StackSaveButton {
 
   /**
    * The "In my stack" menu. The "Group" set shows where the product sits. A product in
-   * more than one group has no single answer, so no choice is ticked and the set's name
-   * says how many groups hold it. Choosing one leaves it in that group only.
+   * more than one place has no single answer, so no choice is ticked and the set's name
+   * says where it is ({@link placesHeading}). Choosing one leaves it in that place only.
    */
   private savedSections(): readonly StackMenuSection[] {
     const sections: StackMenuSection[] = [];
@@ -470,9 +504,7 @@ export class StackSaveButton {
       ];
       sections.push({
         id: 'group',
-        heading: single
-          ? $localize`:@@myStack.save.groupHeading:Group`
-          : $localize`:@@myStack.save.groupHeadingMany:In ${held.size}:count: groups`,
+        heading: single ? $localize`:@@myStack.save.groupHeading:Group` : placesHeading(held),
         items: choices.map((c) => ({
           kind: 'radio',
           id: c.id ?? UNGROUPED_ID,
