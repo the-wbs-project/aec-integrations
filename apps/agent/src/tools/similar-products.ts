@@ -18,9 +18,10 @@ import { defineTool } from '@flue/runtime';
 import * as v from 'valibot';
 
 import { apiGetJson, pathSegment, type ApiCaller } from '../lib/api-client';
+import { slugArg } from '../lib/slug';
 
 export const SimilarProductsInput = v.object({
-  slug: v.pipe(v.string(), v.description('The product slug, e.g. "bluebeam-revu".')),
+  slug: slugArg('The product slug, e.g. "bluebeam-revu".'),
 });
 
 export type SimilarProductsArgs = v.InferOutput<typeof SimilarProductsInput>;

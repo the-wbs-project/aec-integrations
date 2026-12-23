@@ -48,9 +48,17 @@ describe('apiGetJson', () => {
 });
 
 describe('pathSegment', () => {
-  it('encodes a model-supplied slug rather than interpolating it raw', () => {
+  it('passes a catalog slug through unchanged', () => {
     expect(pathSegment('zoho')).toBe('zoho');
-    expect(pathSegment('a/b')).toBe('a%2Fb');
-    expect(pathSegment('../../admin')).toBe('..%2F..%2Fadmin');
+    expect(pathSegment('sage-intacct-2')).toBe('sage-intacct-2');
   });
+
+  // Guards: `encodeURIComponent` leaves `.` and `..` as they are, and a URL
+  // parser resolves `/api/products/..` to `/api/`, another route (AECI-2667).
+  it.each(['.', '..', '', '../../admin', 'a/b', 'Zoho', 'a b', 'a%2Fb', 'a--b', '-a', 'a.b'])(
+    'refuses %j, which is not a slug',
+    (value) => {
+      expect(() => pathSegment(value)).toThrow(RangeError);
+    },
+  );
 });

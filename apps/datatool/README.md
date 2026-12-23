@@ -207,8 +207,8 @@ that tier's own SSR Worker consumes.
   scripts (`scripts/ops/2026-09-polycam-retraction/`,
   `scripts/ops/2026-09-procore-followup-retraction/`,
   `scripts/ops/2026-09-dynamics-monday-retraction/`) driving `wrangler d1 execute
-  --remote`, because reaching this endpoint needs a Cloudflare Access service token or
-  `TOOL_TOKEN` and **neither is provisioned in an operator workspace** — while
+  --remote`, because a script reaching this endpoint needs the Cloudflare Access service token
+  and `TOOL_TOKEN` (since AECI-2667 the service token alone is a 403) and **neither is provisioned in an operator workspace** — while
   `CLOUDFLARE_API_TOKEN` is. Worth knowing before you plan the next prune around this
   API: budget for minting a credential, or expect the operation to route around the
   guards this Worker owns. **Three for three, and that was the entire stranded-row
@@ -258,8 +258,10 @@ that tier's own SSR Worker consumes.
 
 ## API
 
-All routes are `POST` and gated by `requireAccess` (Cloudflare Access JWT, or
-`Authorization: Bearer <TOOL_TOKEN>`). `GET /` (UI) and `GET /api/version` are
+All routes are `POST` and gated by `requireAccess` (a person's Cloudflare Access
+JWT, or `Authorization: Bearer <TOOL_TOKEN>`). A service-token Access JWT, which
+has no `email` claim, is not enough on its own: a script sends the bearer token
+too (AECI-2667). `GET /` (UI) and `GET /api/version` are
 ungated (the edge Access gates the host).
 
 Every `POST` must also send `content-type: application/json`, or it gets **415

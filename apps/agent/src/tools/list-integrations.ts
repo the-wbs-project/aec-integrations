@@ -37,6 +37,7 @@ import type { ProductIntegrationItem } from '@aeci/shared';
 import { apiGetJson, pathSegment, type ApiCaller } from '../lib/api-client';
 import { orderedIntegrationRows, type Lane, type LaneRow } from '../lib/integration-lanes';
 import { slugExists, type Facet } from '../lib/vocabulary';
+import { slugArg } from '../lib/slug';
 
 /** Rows returned when the model does not ask for a number. */
 export const DEFAULT_ROWS = 25;
@@ -56,17 +57,10 @@ const PARTNERS_WITH_TRADE_SQL =
   'JOIN taxonomy_trades tt ON tt.id = pt.trade_id WHERE tt.slug = ?';
 
 export const ListIntegrationsInput = v.object({
-  productSlug: v.pipe(
-    v.string(),
-    v.description('The product slug, e.g. "procore". Get one from find_products.'),
-  ),
-  category: v.optional(
-    v.pipe(v.string(), v.description('Partner\'s category slug, e.g. "accounting".')),
-  ),
-  trade: v.optional(v.pipe(v.string(), v.description('Partner\'s trade slug, e.g. "electrical".'))),
-  dataObject: v.optional(
-    v.pipe(v.string(), v.description('Data-object slug the integration moves, e.g. "rfis".')),
-  ),
+  productSlug: slugArg('The product slug, e.g. "procore". Get one from find_products.'),
+  category: v.optional(slugArg('Partner\'s category slug, e.g. "accounting".')),
+  trade: v.optional(slugArg('Partner\'s trade slug, e.g. "electrical".')),
+  dataObject: v.optional(slugArg('Data-object slug the integration moves, e.g. "rfis".')),
   delivery: v.optional(
     v.pipe(
       v.picklist(DELIVERY),

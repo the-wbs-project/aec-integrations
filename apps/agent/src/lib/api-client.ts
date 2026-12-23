@@ -49,6 +49,7 @@
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
 import type { Env } from '../env';
+import { isSlug } from './slug';
 
 /**
  * Placeholder origin for service-binding requests. The host is never dialed —
@@ -100,10 +101,13 @@ export async function apiGetJson<T>(env: ApiCaller, path: string): Promise<ApiRe
 }
 
 /**
- * Encode one path segment supplied by the model. Slugs are lowercase ASCII by
- * construction (`@aeci/shared/slug`), so this is belt-and-braces — but a tool
- * argument is model-selected input and is never interpolated raw.
+ * One path segment supplied by the model. Every tool schema already holds its
+ * slugs to the slug pattern (`src/lib/slug.ts`), so this is belt-and-braces: a
+ * value that is not a slug throws rather than reach the API Worker. That also
+ * refuses `.` and `..`, which `encodeURIComponent` leaves as they are and a URL
+ * parser would resolve into another route (AECI-2667).
  */
 export function pathSegment(value: string): string {
+  if (!isSlug(value)) throw new RangeError('Not a catalog slug.');
   return encodeURIComponent(value);
 }

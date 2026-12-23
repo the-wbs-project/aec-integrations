@@ -20,6 +20,7 @@ import { createCheckRoutes } from './routes/check';
 import { reindexRoutes } from './routes/reindex';
 import { stackRoutes } from './routes/stack';
 import { aiGatewayOptions } from './lib/gateway';
+import { withReadOnlyDb } from './lib/read-only-d1';
 
 /**
  * The AI Gateway every model call from this Worker routes through.
@@ -104,6 +105,15 @@ registerUsageObserver();
 const app = new Hono<{ Bindings: Env; Variables: AccessVariables }>();
 
 app.use('*', requireAccess());
+
+// Every route below reads D1 through the read-only handle (AECI-2667,
+// `src/lib/read-only-d1.ts`): a statement that is not one plain read throws
+// before D1 sees it. The agent's tools get the same wrap in `src/tools/index.ts`,
+// because they run in the Durable Object and read their own `env`.
+app.use('*', async (c, next) => {
+  c.env = withReadOnlyDb(c.env);
+  await next();
+});
 
 app.get('/health', (c) => c.json({ status: 'ok' }));
 

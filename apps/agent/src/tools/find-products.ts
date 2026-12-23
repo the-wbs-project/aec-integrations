@@ -67,6 +67,7 @@ import { visibleProductSql } from '@aeci/shared/listing-visibility';
 import { ALGOLIA_MAX_HITS, algoliaProductSlugs, type AlgoliaCaller } from '../lib/algolia';
 import { orderByTextThenId } from '../lib/collation';
 import { slugExists, type Facet } from '../lib/vocabulary';
+import { slugArg } from '../lib/slug';
 
 /** Hard ceiling on rows returned, whatever the model asks for. */
 export const MAX_ROWS = 25;
@@ -122,10 +123,8 @@ export const FindProductsInput = v.object({
   name: v.optional(
     v.pipe(v.string(), v.description('Case-insensitive substring of the product name.')),
   ),
-  category: v.optional(
-    v.pipe(v.string(), v.description('Category taxonomy slug, e.g. "estimating".')),
-  ),
-  trade: v.optional(v.pipe(v.string(), v.description('Trade taxonomy slug, e.g. "roofing".'))),
+  category: v.optional(slugArg('Category taxonomy slug, e.g. "estimating".')),
+  trade: v.optional(slugArg('Trade taxonomy slug, e.g. "roofing".')),
   productRole: v.optional(v.pipe(v.picklist(ROLE_CHOICES), v.description(ROLE_DESCRIPTION))),
   ownershipType: v.optional(
     v.pipe(

@@ -55,6 +55,7 @@ import {
   type IntegrationRow,
   type ProductPayload,
 } from './list-integrations';
+import { slugArg } from '../lib/slug';
 
 /** Products one call checks: one `find_products` page. */
 export const MAX_PRODUCTS = 25;
@@ -70,7 +71,7 @@ const PROMOTED = 'promoted';
 
 const slugList = (max: number, what: string) =>
   v.pipe(
-    v.array(v.pipe(v.string(), v.minLength(1))),
+    v.array(slugArg('A product slug.')),
     v.minLength(1),
     v.maxLength(max),
     v.description(what),
@@ -87,12 +88,8 @@ export const IntegrationsWithPartnersInput = v.object({
       `The partner products, as slugs, e.g. every QuickBooks product. At most ${MAX_PARTNER_SLUGS}.`,
     ),
   ),
-  partnerCategory: v.optional(
-    v.pipe(v.string(), v.description('A partner category slug, e.g. "ai". From resolve_terms.')),
-  ),
-  dataObject: v.optional(
-    v.pipe(v.string(), v.description('Data-object slug the integration moves, e.g. "employees".')),
-  ),
+  partnerCategory: v.optional(slugArg('A partner category slug, e.g. "ai". From resolve_terms.')),
+  dataObject: v.optional(slugArg('Data-object slug the integration moves, e.g. "employees".')),
 });
 
 export type IntegrationsWithPartnersArgs = v.InferOutput<typeof IntegrationsWithPartnersInput>;

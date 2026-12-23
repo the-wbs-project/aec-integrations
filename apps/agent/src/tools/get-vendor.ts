@@ -22,9 +22,10 @@ import * as v from 'valibot';
 import { apiGetJson, pathSegment, type ApiCaller } from '../lib/api-client';
 import { isRecord, list, num, slugName, str, type Json } from '../lib/pick';
 import { withoutVendorText } from '../lib/vendor-text';
+import { slugArg } from '../lib/slug';
 
 export const GetVendorInput = v.object({
-  slug: v.pipe(v.string(), v.description('The vendor slug, e.g. "autodesk".')),
+  slug: slugArg('The vendor slug, e.g. "autodesk".'),
 });
 
 export type GetVendorArgs = v.InferOutput<typeof GetVendorInput>;

@@ -116,7 +116,7 @@ The "Why Unified Billing" section still holds for one model: no Anthropic key, n
 
 ## Amendment (2026-12-10): production data, vendor text left out, Jev removed (AECI-2486, AECI-2487)
 
-- **Both tiers read production data** (AECI-2486). The default block and `env.production` bind `aeci-app-production` and `aeci-api-production`, with `remote: true` so local dev reads them too. D1 has no read-only binding. Read-only is enforced by a source scan for write SQL. The retired preview names are gone.
+- **Both tiers read production data** (AECI-2486). The default block and `env.production` bind `aeci-app-production` and `aeci-api-production`, with `remote: true` so local dev reads them too. D1 has no read-only binding. Read-only is enforced by a source scan for write SQL and, since AECI-2667, by a runtime wrapper that refuses any D1 statement that is not one plain read (`apps/agent/src/lib/read-only-d1.ts`). The retired preview names are gone.
 - **The lookups leave vendor-written text out** (AECI-2487). A field a vendor can write is dropped unless a stored marker says, for that field, that AECi wrote it. Only `usefulness_source` qualifies. The rule and the full field list are `apps/agent/src/lib/vendor-text.ts`.
 - **The lookups leave reviews and ratings out** (AECI-2487). The plan leaves them to a later phase (`docs/design/catalog-chat-plan.md` §9 question 6). The review array, `review_count` and both rating averages are dropped at any depth.
 - **Jev is removed.** It was never called, it screened only `search_catalog`, and save-time screening (plan §5a, AECI-2444) replaces it. `TYPESAFE_API_KEY` is gone.

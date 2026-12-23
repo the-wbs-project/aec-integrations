@@ -40,10 +40,11 @@ import * as v from 'valibot';
 import { apiGetJson, pathSegment, type ApiCaller } from '../lib/api-client';
 import { bool, isRecord, list, slugName, str, type Json } from '../lib/pick';
 import { withoutVendorText } from '../lib/vendor-text';
+import { slugArg } from '../lib/slug';
 
 export const GetPairInput = v.object({
-  slug: v.pipe(v.string(), v.description('The context product slug, e.g. "procore".')),
-  otherSlug: v.pipe(v.string(), v.description('The other product slug, e.g. "sage-intacct".')),
+  slug: slugArg('The context product slug, e.g. "procore".'),
+  otherSlug: slugArg('The other product slug, e.g. "sage-intacct".'),
 });
 
 export type GetPairArgs = v.InferOutput<typeof GetPairInput>;

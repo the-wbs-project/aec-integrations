@@ -139,9 +139,10 @@ describe('get_product', () => {
     expect(stub.cancelled()).toBe(true);
   });
 
-  it('encodes the model-supplied slug into the path', async () => {
+  it('never sends a slug that is not one to the API Worker (AECI-2667)', async () => {
     const stub = makeApiStub(() => ({ status: 404, body: {} }));
-    await getProduct(caller(stub), { slug: '../vendors/acme' });
-    expect(stub.calls).toEqual(['/api/products/..%2Fvendors%2Facme']);
+    await expect(getProduct(caller(stub), { slug: '..' })).rejects.toThrow(RangeError);
+    await expect(getProduct(caller(stub), { slug: '../vendors/acme' })).rejects.toThrow(RangeError);
+    expect(stub.calls).toEqual([]);
   });
 });
