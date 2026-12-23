@@ -498,6 +498,10 @@ export async function runTierCopy(
       secrets,
     );
     if (dump.code !== 0) throw new PgScriptError(`pg_dump failed: ${dump.stderr.trim()}`);
+    // pg_dump warns about circular foreign keys on `vendor_requests`. The cycle is a
+    // self-reference, which a data-only replay loads safely: each table is one COPY, and
+    // Postgres checks a non-deferrable key at the end of the statement. The spec copies a
+    // forward self-reference to prove it. A cycle across two tables would not be safe.
     if (dump.stderr.trim()) io.log(`pg_dump: ${dump.stderr.trim()}`);
 
     const list = await runTool('pg_restore', ['--list', dumpFile], {}, secrets);

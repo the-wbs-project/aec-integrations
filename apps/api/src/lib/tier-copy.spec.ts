@@ -218,6 +218,19 @@ describe.skipIf(!TOOLS)('runTierCopy end to end on two local databases', () => {
       `INSERT INTO audit_log (id, actor_type, action, created_at) VALUES ($1, 'system', 'test', $2)`,
       [`a-${tag}`, NOW],
     );
+    // A self-referencing key. pg_dump warns that a data-only dump has no safe load order
+    // for it, but a self-reference is safe: the whole table is one COPY, and Postgres
+    // checks a non-deferrable foreign key at the end of the statement, not per row.
+    // One statement, referencing row first: the key is checked at the end of the
+    // statement, and the table's physical order (the dump's order) puts the reference
+    // ahead of its target.
+    await c.query(
+      `INSERT INTO vendor_requests
+         (id, kind, target_type, target_id, submitter_email, body, created_at, duplicate_of_request_id)
+       VALUES ($1, 'claim', 'vendor', $3, 'a@example.com', 'b', $4, $2),
+              ($2, 'claim', 'vendor', $3, 'a@example.com', 'b', $4, NULL)`,
+      [`vr-a-${tag}`, `vr-b-${tag}`, `v-${tag}`, NOW],
+    );
   }
 
   async function count(c: pg.Client, table: string): Promise<number> {
@@ -291,6 +304,21 @@ describe.skipIf(!TOOLS)('runTierCopy end to end on two local databases', () => {
 
     const vendors = await dest.query<{ id: string }>('SELECT id FROM vendors ORDER BY id');
     expect(vendors.rows).toEqual([{ id: 'v-src' }]);
+    // The source's physical order, which the dump follows, has the reference first.
+    const physical = await source.query('SELECT id FROM vendor_requests ORDER BY ctid');
+    expect(physical.rows.map((r) => r.id)).toEqual(['vr-a-src', 'vr-b-src']);
+    const dupes = await dest.query(
+      'SELECT id, duplicate_of_request_id AS d FROM vendor_requests ORDER BY id',
+    );
+    expect(dupes.rows).toEqual([
+      { id: 'vr-a-src', d: 'vr-b-src' },
+      { id: 'vr-b-src', d: null },
+    ]);
+    // The replay never drops a key.
+    const fk = await dest.query(
+      `SELECT 1 FROM pg_constraint WHERE conname = 'vendor_requests_duplicate_of_fk'`,
+    );
+    expect(fk.rowCount).toBe(1);
     const profiles = await dest.query<{ id: string }>('SELECT id FROM profiles ORDER BY id');
     expect(profiles.rows).toEqual([{ id: 'p-src' }]);
 
