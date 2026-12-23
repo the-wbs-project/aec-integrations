@@ -6167,9 +6167,9 @@ export interface EmailEnv extends DeliveryPolicyEnv {
   RESEND_API_KEY?: string;
   /** Operator copy on every send; see `bccField`. */
   EMAIL_BCC?: string;
-  /** The app D1 binding, for the send ledger (AECI-1202). Optional so a bare test env
-   *  still sends. The cron passes its whole `Env`, which carries it. */
-  DB?: D1Database;
+  /** The app database binding, for the send ledger (AECI-1202). Optional so a bare test
+   *  env still sends. The cron passes its whole `Env`, which carries it. */
+  HYPERDRIVE?: Hyperdrive;
 }
 
 /**
@@ -6182,7 +6182,7 @@ export interface EmailEnv extends DeliveryPolicyEnv {
  *   - `'paused'` — an operator paused this digest on this tier (AECI-1224).
  * It never returns `'duplicate'`: a digest takes no dedupe key.
  * `telemetry`, when given, counts a failed switches read on `aeci.email.switches.unavailable`.
- * When `env.DB` is present it writes one `notification_sends` row per recipient
+ * When `env.HYPERDRIVE` is present it writes one `notification_sends` row per recipient
  * (AECI-1202): `suppressed` for each refused address, and `sent` (sharing the one
  * Resend id), `failed` or `unknown` for the rest. One Resend call, so no reservation step.
  * Outside production, `to` is filtered to internal addresses and the subject gets the

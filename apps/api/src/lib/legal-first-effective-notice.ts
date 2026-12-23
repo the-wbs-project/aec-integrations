@@ -451,7 +451,7 @@ export async function deliverLegalFirstEffectiveNotice(
       );
       return;
     }
-    const db = dbFor(env, { constraint: 'first-primary' }).db;
+    const db = dbFor(env).db;
     const rows = await db
       .select({
         id: legalVersions.id,

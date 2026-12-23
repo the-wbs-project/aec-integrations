@@ -44,6 +44,7 @@ import {
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
 import { NonRetryableError } from 'cloudflare:workflows';
 
+import { withDbInvocation } from '../db/client';
 import { logToPosthog, submitCount, submitDistribution } from '../posthog';
 import type { Env } from '../env';
 import { ApiError } from '../errors';
@@ -91,18 +92,12 @@ const COMMIT_STEP_CONFIG = {
 /** Fallback origin when `sourceUrl` is unusable — the log `host` dimension must never be empty. */
 const FALLBACK_SOURCE_URL = 'https://aeci-api.internal/api/promote';
 
-/**
- * `PromoteRunCtx` for a workflow run. `bookmark` is a mutable holder rather than a value
- * because the post-commit re-reads (Algolia, home-stats, the trade publication floor) must
- * resume the write's D1 session, and the bookmark doesn't exist until the commit step has
- * returned — see the `PromoteRunCtx` docs.
- */
+/** `PromoteRunCtx` for a workflow run. */
 export function createWorkflowRunCtx(
   env: Env,
   ctx: { waitUntil(promise: Promise<unknown>): void },
   sourceUrl: string,
-): PromoteRunCtx & { setBookmark(bookmark: string | null): void } {
-  let bookmark: string | null = null;
+): PromoteRunCtx {
   let request: Request;
   try {
     request = new Request(sourceUrl);
@@ -113,10 +108,6 @@ export function createWorkflowRunCtx(
     env,
     request,
     waitUntil: (promise) => ctx.waitUntil(promise),
-    bookmark: () => bookmark,
-    setBookmark: (next) => {
-      bookmark = next;
-    },
   };
 }
 
@@ -164,7 +155,10 @@ async function doJsonStep<T>(
   config: unknown,
   callback: () => Promise<T>,
 ): Promise<T> {
-  const encoded = async (): Promise<string> => JSON.stringify(await callback());
+  // AECI-2620: each step is its own invocation for the database. A step can run in a
+  // different isolate from the last, so it opens, uses and closes its own `pg` client.
+  const encoded = (): Promise<string> =>
+    withDbInvocation(undefined, async () => JSON.stringify(await callback()));
   const output: unknown =
     config === undefined ? await step.do(name, encoded) : await step.do(name, config, encoded);
   return decodeStepOutput<T>(output);
@@ -243,7 +237,6 @@ export async function runPromoteWorkflow(
       emitJobOutcome(rc, jobId, 'errored', Date.now() - startedAt, error);
       throw error;
     }
-    rc.setBookmark(connectorResult.bookmark);
     // `deps` forwarded so the AECI-892 purge hook resolves its slugs through the
     // same injected db factory the commit step used.
     (deps.dispatchConnectorHooks ?? dispatchConnectorHooks)(rc, connectorResult, deps);
@@ -260,9 +253,6 @@ export async function runPromoteWorkflow(
     emitJobOutcome(rc, jobId, 'errored', Date.now() - startedAt, error);
     throw error;
   }
-
-  // The bookmark only becomes available here, and the hooks' re-reads need it.
-  rc.setBookmark(result.bookmark);
 
   // Dispatched AFTER the step resolves, never from inside it: a replayed step would
   // otherwise re-fire every purge/upsert/ping. All of them are fire-and-forget through

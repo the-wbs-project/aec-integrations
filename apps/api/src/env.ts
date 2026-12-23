@@ -125,13 +125,13 @@ export type ScheduledJobMessageInput = { job: ScheduledJob } & Partial<
 
 export type Env = {
   /**
-   * Cloudflare D1 binding for the application database (ADR 0016).
-   * Accessed via the Drizzle client factory `getDb(env)` (`src/db/client.ts`),
-   * which asserts its presence. `wrangler dev` serves a local SQLite copy, and
-   * each deployed tier binds its own database. Optional because some test/tooling contexts construct a partial Env without
-   * a binding.
+   * Hyperdrive binding to the application database, Postgres (ADR 0065, AECI-2620).
+   * Accessed via the Drizzle client factory `getDb(env)` (`src/db/client.ts`), which
+   * asserts its presence and connects `pg` to `connectionString`. `wrangler dev` points
+   * it at the local Postgres, and each deployed tier binds its own config. Optional
+   * because some test/tooling contexts construct a partial Env without a binding.
    */
-  DB?: D1Database;
+  HYPERDRIVE?: Hyperdrive;
   /** AECI-955: private content-addressed logo storage. */
   UPLOADS?: R2Bucket;
   /**

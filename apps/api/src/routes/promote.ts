@@ -100,7 +100,7 @@ import {
   type SQLWrapper,
   type Table,
 } from 'drizzle-orm';
-import { type SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { type PgColumn } from 'drizzle-orm/pg-core';
 
 import { getDb, type Db, type DbContext } from '../db/client';
 import {
@@ -257,7 +257,7 @@ import { constraintViolations, isUniqueViolation, uniqueViolationColumns } from 
  * supplied, and that refusal is reported in `skipped[]`.
  */
 function fencedLastReviewedAt(
-  table: { maintainedBy: SQLiteColumn; lastReviewedAt: SQLiteColumn },
+  table: { maintainedBy: PgColumn; lastReviewedAt: PgColumn },
   value: string | null | undefined,
 ): Record<string, unknown> {
   if (value === undefined) return {};
@@ -827,7 +827,7 @@ type LocatedEvidencedRow = LocatedMaintenance & {
  */
 function staleTwinThreadDetach(
   db: Db,
-  args: { anchorColumn: SQLiteColumn; twinIds: SQLWrapper; integrationId: string },
+  args: { anchorColumn: PgColumn; twinIds: SQLWrapper; integrationId: string },
 ): BatchStmt[] {
   return claimRemovedThreadDetachWhere(db, {
     claimIds: sql`SELECT ${claims.id} FROM ${claims} WHERE ${args.anchorColumn} IN (${args.twinIds})`,
@@ -1384,12 +1384,9 @@ export type PromoteAlgoliaExtra = {
 
 const defaultAlgoliaSync: PromoteAlgoliaSync = (rc, response, extra) =>
   // Post-commit best-effort re-read for indexing. It re-queries the just-promoted
-  // rows by id, so it MUST see its own write: resume the write session via its
-  // bookmark (`rc.bookmark()`, filled in from the commit step's result) rather than
-  // starting a fresh `'first-unconstrained'` session, or a lagging replica could index
-  // stale or missing rows. Falls back to the read
-  // default when no bookmark exists (single-DB local/test). (AECI-250)
-  syncAlgoliaAfterPromote(rc, response, getDb(rc.env, { bookmark: rc.bookmark() }).db, extra);
+  // rows by id. Postgres has one primary and no replica reads, so a fresh client
+  // sees the committed write.
+  syncAlgoliaAfterPromote(rc, response, getDb(rc.env).db, extra);
 
 async function syncAlgoliaAfterPromote(
   rc: PromoteRunCtx,
@@ -1469,17 +1466,7 @@ export type PromoteIndexNowNotify = (
 ) => Promise<void>;
 
 const defaultIndexNowNotify: PromoteIndexNowNotify = (rc, response, tradeUrls, jobId) =>
-  // The promote's write bookmark (`rc.bookmark()`) anchors the append at the same
-  // D1 session as the commit, matching the home-stats seam below. It is a write,
-  // so replica lag cannot corrupt it — but pinning the session keeps the whole
-  // post-commit tail on one primary and costs nothing (AECI-250).
-  bufferIndexNowAfterPromote(
-    rc,
-    response,
-    tradeUrls,
-    getDb(rc.env, { bookmark: rc.bookmark() }).db,
-    jobId,
-  );
+  bufferIndexNowAfterPromote(rc, response, tradeUrls, getDb(rc.env).db, jobId);
 
 /** Exported for the promote spec: append the affected public URLs to
  *  `indexnow_queue`. `db` is a parameter rather than a `getDb` call inside,
@@ -1649,10 +1636,7 @@ function resolveTradeUrlOptions(
 export type PromoteHomeStatsRefresh = (rc: PromoteRunCtx) => Promise<void>;
 
 const defaultHomeStatsRefresh: PromoteHomeStatsRefresh = (rc) =>
-  // The promote's write bookmark (`rc.bookmark()`) keeps the inline fallback's
-  // COUNT(*)s on the write's session, so a lagging replica can never recount the
-  // stale catalog (AECI-250).
-  requestHomeStatsRefresh(rc, getDb(rc.env, { bookmark: rc.bookmark() }).db);
+  requestHomeStatsRefresh(rc, getDb(rc.env).db);
 
 /** Exported for the promote spec: recompute the `home.*` `stats_cache` keys, then
  *  purge the home page. The inline body, used when no `STATS_QUEUE` is bound or
@@ -1852,18 +1836,11 @@ function logPromoteReplay(
  *   - `request`: used ONLY to derive the telemetry `hostname` dimension. The Workflow
  *     rebuilds one from the kick-off request's URL so workflow-originated promote
  *     logs keep the kick-off's `hostname`.
- *   - `bookmark`: the latest D1 session bookmark of this promote's write (AECI-250).
- *     Mutable by design: the post-commit re-reads (Algolia, home-stats, the trade
- *     publication floor) must resume the write's session, and the bookmark only
- *     exists once the commit step has returned, so the Workflow's implementation
- *     reads a holder it fills in from {@link PromoteIngestResult}. Returns `null`
- *     before the commit and in single-DB local/test setups.
  */
 export type PromoteRunCtx = {
   env: Env;
   waitUntil(promise: Promise<unknown>): void;
   request: Request;
-  bookmark(): string | null;
 };
 
 /** Injectable seams, all defaulted. Tests pass no-op/spy implementations so the real
@@ -1888,7 +1865,7 @@ export type PromoteProposalNotify = (rc: PromoteRunCtx, proposalId: string) => P
 const defaultProposalNotify: PromoteProposalNotify = async (rc, proposalId) => {
   await emailOwnersOfProposal(
     { env: rc.env, executionCtx: { waitUntil: (p) => rc.waitUntil(p) }, req: { raw: rc.request } },
-    getDb(rc.env, { bookmark: rc.bookmark() }).db,
+    getDb(rc.env).db,
     proposalId,
   );
 };
@@ -1909,8 +1886,6 @@ export type PromoteIngestResult = {
    *  Computed from the entity statements BEFORE the AECI-571 ledger row joins the batch —
    *  the ledger is bookkeeping, not a change. */
   wrote: boolean;
-  /** D1 session bookmark of the commit, for the post-commit re-reads (AECI-250). */
-  bookmark: string | null;
   /** Audit rows committed inside the batch, forwarded to the logs plane post-commit (§26.5). */
   auditEntries: AuditLogEntry[];
   /** Entities the caller addressed by a `supabaseId` whose row no longer exists, and
@@ -2138,10 +2113,6 @@ async function replayPromoteJob(
     removedTradeSlugs: ledger.removedTradeSlugs,
     removedVendorIds: ledger.removedVendorIds ?? [],
     wrote: ledger.wrote,
-    // This session's bookmark, not the original's: having just read the ledger row off
-    // the `'first-primary'` anchor, it is already at or past the commit — which is all
-    // the post-commit re-reads need (AECI-250).
-    bookmark: dbCtx.getBookmark(),
     auditEntries: ledger.auditEntries.map((entry) => ({ ...entry, metadata: AUDIT_META })),
     staleSupabaseIds: ledger.staleSupabaseIds,
   };
@@ -2151,9 +2122,9 @@ async function replayPromoteJob(
  *  generic `Table` type doesn't expose columns, so they're passed explicitly. */
 interface TaxonomyTable {
   table: Table;
-  idCol: SQLiteColumn;
-  slugCol: SQLiteColumn;
-  nameCol: SQLiteColumn;
+  idCol: PgColumn;
+  slugCol: PgColumn;
+  nameCol: PgColumn;
 }
 
 /**
@@ -2191,12 +2162,8 @@ export async function runPromoteIngest(
   opts: PromoteIngestOptions = {},
 ): Promise<PromoteIngestResult> {
   const dbFor = deps.dbFor ?? getDb;
-  // Anchor the D1 session at `'first-primary'` so the plan's pre-write reads see
-  // the latest version (no spurious unique-constraint conflicts, no wrong
-  // create/update branch). The Hono-only `writeDb` helper can't be used here —
-  // there is no request context — and `bookmarkMiddleware` no longer applies to
-  // this path, so the outbound bookmark rides `PromoteIngestResult` instead. (AECI-250)
-  const dbCtx = dbFor(rc.env, { bookmark: null, constraint: 'first-primary' });
+  // The Hono-only `writeDb` helper can't be used here: there is no request context.
+  const dbCtx = dbFor(rc.env);
   const { db } = dbCtx;
 
   // One timestamp for the whole run, so every row this ingest promotes shares a
@@ -2243,7 +2210,7 @@ export async function runPromoteIngest(
   const unresolvedLinks: PromoteUnresolvedLink[] = [];
 
   // Preload existing slugs for collision-free generation (outside the batch).
-  const loadSlugs = async (col: SQLiteColumn) =>
+  const loadSlugs = async (col: PgColumn) =>
     new Set((await db.select({ slug: col }).from(col.table as Table)).map((r) => r.slug as string));
   const vendorSlugs = await loadSlugs(vendors.slug);
   const productSlugs = await loadSlugs(products.slug);
@@ -4648,7 +4615,6 @@ export async function runPromoteIngest(
     removedTradeSlugs,
     removedVendorIds,
     wrote,
-    bookmark: dbCtx.getBookmark(),
     auditEntries,
     staleSupabaseIds,
   };
@@ -4695,12 +4661,7 @@ export function dispatchPromoteHooks(
     dispatchHook(
       rc,
       'cache-purge',
-      purgeAfterPromote(
-        rc,
-        response,
-        removedTradeSlugs,
-        dbFor(rc.env, { bookmark: rc.bookmark() }).db,
-      ),
+      purgeAfterPromote(rc, response, removedTradeSlugs, dbFor(rc.env).db),
     );
   }
 
@@ -4741,14 +4702,8 @@ export function dispatchPromoteHooks(
   // AECI-546: resolve the publication floor for any touched trade ONCE, for the
   // IndexNow hook below (it feeds both the IndexNow buffer and the Google worklist).
   // Started here (post-commit, so the count is current) but deliberately not
-  // awaited (see `resolveTradeUrlOptions`). Resumes the write's session via
-  // `rc.bookmark()` so the floor re-count can't read a lagging replica (AECI-250).
-  const tradeUrls = resolveTradeUrlOptions(
-    rc,
-    dbFor(rc.env, { bookmark: rc.bookmark() }).db,
-    response,
-    removedTradeSlugs,
-  );
+  // awaited (see `resolveTradeUrlOptions`).
+  const tradeUrls = resolveTradeUrlOptions(rc, dbFor(rc.env).db, response, removedTradeSlugs);
 
   // BUFFER the affected public URLs for the daily IndexNow send (§20.2/§20.5,
   // ADR 0025). Best-effort, post-commit; no-ops without INDEXNOW_KEY + PUBLIC_SITE_URL.

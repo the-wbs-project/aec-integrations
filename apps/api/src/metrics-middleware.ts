@@ -40,7 +40,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { routePath } from 'hono/route';
 
-import { snapshotOpenD1Calls } from './db/d1-query-log';
+import { snapshotOpenDbCalls } from './db/query-log';
 import type { Env } from './env';
 import { logToPosthog, submitCount, submitDistribution } from './posthog';
 
@@ -83,7 +83,7 @@ function trackDeepestRoute(c: Context<{ Bindings: Env }>): () => number {
 
 function reportSlowRequest(c: Context<{ Bindings: Env }>, start: number, routeIndex: number): void {
   try {
-    const open = snapshotOpenD1Calls();
+    const open = snapshotOpenDbCalls();
     const fields = {
       route: routePattern(c, routeIndex),
       method: c.req.method,

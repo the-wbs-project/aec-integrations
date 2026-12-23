@@ -38,7 +38,7 @@ import {
 } from '@aeci/shared';
 import { Hono } from 'hono';
 
-import { getDb } from './db/client';
+import { getDb, withDbInvocation } from './db/client';
 import type { Env } from './env';
 import { ApiError, errorHandler } from './errors';
 import { requireAdmin, requireAuth, requireVendor, type AuthzVariables } from './lib/authz';
@@ -241,7 +241,6 @@ import {
 } from './routes/auth-profile';
 import { createAuthWhoamiHandler } from './routes/auth-whoami';
 import { activityMiddleware } from './activity-middleware';
-import { bookmarkMiddleware } from './bookmark-middleware';
 import { metricsMiddleware } from './metrics-middleware';
 import { PAGE_VIEW_REPORTS_RATE_LIMIT_TAG, rateLimit } from './rate-limit-middleware';
 import {
@@ -511,14 +510,6 @@ const app = new Hono<{ Bindings: Env }>();
 // endpoint and status. Registered first so it wraps every route, the `*`
 // fallthrough included.
 app.use('*', metricsMiddleware());
-
-// AECI-250 — emit the D1 Sessions API `x-d1-bookmark` on write responses (for
-// read-your-writes on the next request). Hono's `route()` flattens the sub-routers
-// onto this app and runs them on the SAME context, so a write handler's
-// `writeDb(c, …)` → `c.set('dbCtx', …)` is readable here. Reads never set `dbCtx`,
-// so this is a no-op on the read path. Registered after metrics so it shares the
-// same post-`next()` `finally` shape.
-app.use('*', bookmarkMiddleware());
 
 // AECI-1208 — one `user_activity_daily` row per signed-in user per UTC day. Same
 // post-`next()` shape: it reads the `auth` session a sub-router's guard set, and
@@ -2776,31 +2767,37 @@ app.all('*', () => {
 // AECI-2259 (ADR 0060): two URL-only public reads go through the cached `CachedReads`
 // entrypoint below, with caller headers stripped (`lib/api-cache.ts`). Every entry point
 // wraps `CACHE_PURGE_QUEUE` so a page purge first purges the API cache by its tags.
+// AECI-2620: every entry point runs inside `withDbInvocation`, so `getDb` hands the whole
+// invocation one `pg` client, closed after its `waitUntil` work settles (`db/client.ts`).
 export default {
-  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
-    const purger = apiCachePurgerFrom(ctx);
-    const wrapped = withApiCachePurge(env, purger);
-    // AECI-2574: the admin MCP server and its OAuth endpoints (`lib/admin-mcp/`). Only
-    // these paths go through the OAuth provider. Off on a tier, they reach `app` and 404.
-    if (isAdminMcpPath(new URL(request.url).pathname)) {
-      return handleAdminMcpRequest(request, wrapped, ctx, (req, e, c) => app.fetch(req, e, c));
-    }
-    const route = cacheableReadRoute(request);
-    const cached = (ctx as { exports?: { CachedReads?: Fetcher } }).exports?.CachedReads;
-    if (route && cached) {
-      submitCount(ctx, env, request, 'aeci.api_cache.request', 1, [`route:${route}`]);
-      return cached.fetch(forCachedEntrypoint(request));
-    }
-    return app.fetch(request, wrapped, ctx);
-  },
-  scheduled: ((controller, env, ctx) =>
-    scheduled(
-      controller,
-      withApiCachePurge(env, apiCachePurgerFrom(ctx)),
-      ctx,
-    )) as typeof scheduled,
-  queue: ((batch, env, ctx) =>
-    queue(batch, withApiCachePurge(env, apiCachePurgerFrom(ctx)), ctx)) as typeof queue,
+  fetch: (request: Request, env: Env, invocationCtx: ExecutionContext) =>
+    withDbInvocation(invocationCtx, async (scoped) => {
+      const ctx = scoped ?? invocationCtx;
+      const purger = apiCachePurgerFrom(ctx);
+      const wrapped = withApiCachePurge(env, purger);
+      // AECI-2574: the admin MCP server and its OAuth endpoints (`lib/admin-mcp/`). Only
+      // these paths go through the OAuth provider. Off on a tier, they reach `app` and 404.
+      if (isAdminMcpPath(new URL(request.url).pathname)) {
+        return handleAdminMcpRequest(request, wrapped, ctx, (req, e, c) => app.fetch(req, e, c));
+      }
+      const route = cacheableReadRoute(request);
+      const cached = (ctx as { exports?: { CachedReads?: Fetcher } }).exports?.CachedReads;
+      if (route && cached) {
+        submitCount(ctx, env, request, 'aeci.api_cache.request', 1, [`route:${route}`]);
+        return cached.fetch(forCachedEntrypoint(request));
+      }
+      return app.fetch(request, wrapped, ctx);
+    }),
+  scheduled: ((controller, env, invocationCtx) =>
+    withDbInvocation(invocationCtx, async (scoped) => {
+      const ctx = scoped ?? invocationCtx;
+      return scheduled(controller, withApiCachePurge(env, apiCachePurgerFrom(ctx)), ctx);
+    })) as typeof scheduled,
+  queue: ((batch, env, invocationCtx) =>
+    withDbInvocation(invocationCtx, async (scoped) => {
+      const ctx = scoped ?? invocationCtx;
+      return queue(batch, withApiCachePurge(env, apiCachePurgerFrom(ctx)), ctx);
+    })) as typeof queue,
 };
 
 /**
@@ -2817,9 +2814,12 @@ export class CachedReads extends WorkerEntrypoint<Env> {
     if (route) {
       submitCount(this.ctx, this.env, request, 'aeci.api_cache.miss', 1, [`route:${route}`]);
     }
-    const env = withApiCachePurge(this.env, apiCachePurgerFrom(this.ctx));
-    const response = await app.fetch(request, env, this.ctx);
-    return route ? cacheableResponse(response, new URL(request.url)) : response;
+    return withDbInvocation(this.ctx, async (scoped) => {
+      const ctx = scoped ?? this.ctx;
+      const env = withApiCachePurge(this.env, apiCachePurgerFrom(ctx));
+      const response = await app.fetch(request, env, ctx);
+      return route ? cacheableResponse(response, new URL(request.url)) : response;
+    });
   }
 
   purgeCache(options: { tags?: string[]; purgeEverything?: boolean }): Promise<unknown> {

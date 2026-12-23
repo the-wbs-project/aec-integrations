@@ -56,9 +56,10 @@ const TEST_FILES = ['**/*.spec.ts', '**/*.harness.ts', '**/e2e/**'];
  */
 
 /**
- * Drizzle over the native D1 binding is the only DB path (ADR 0016 / AECI-278).
- * Prisma, Accelerate, a pg adapter, and the Postgres connection vars are all
- * gone and must not come back.
+ * Drizzle's `node-postgres` driver over the `HYPERDRIVE` binding is the only DB path
+ * (ADR 0065, AECI-2620; D1 before the flip, ADR 0016). Prisma, Accelerate and the
+ * Postgres connection vars are gone and must not come back: the Worker gets its
+ * connection string from the binding, never from a `DATABASE_URL`.
  *
  * Both selectors are deliberately narrow. The identifier match is exact-name so
  * an unrelated symbol containing the substring is untouched, and the connection
@@ -72,13 +73,13 @@ const NO_PRISMA_OR_PG = [
   {
     selector: 'Identifier[name=/^(getPrisma|prismaFor|PrismaClient)$/]',
     message:
-      'No Prisma. DB access is Drizzle over the D1 `DB` binding via getDb(env). See ADR 0016 / AGENTS.md.',
+      'No Prisma. DB access is Drizzle over the `HYPERDRIVE` binding via getDb(env). See ADR 0065 / AGENTS.md.',
   },
   {
     selector:
       'MemberExpression[property.name=/^(DATABASE_URL|DIRECT_URL)$/], Literal[value=/^(DATABASE_URL|DIRECT_URL)$/]',
     message:
-      'No Postgres connection vars. The Worker reaches D1 through its native `DB` binding. See ADR 0016 / AGENTS.md.',
+      'No Postgres connection vars. The Worker reaches Postgres through its `HYPERDRIVE` binding. See ADR 0065 / AGENTS.md.',
   },
 ];
 
@@ -265,10 +266,11 @@ export const MIRROR_WRITE_EXEMPT = [
 ];
 
 /**
- * Decommissioned and forbidden dependencies (AGENTS.md): Prisma / Accelerate and
- * every pg adapter (ADR 0016 — the Worker reaches D1 natively), plus zone.js and
- * the two `@angular/core` symbols that would silently re-enable zone-based
- * change detection under the zoneless constraint.
+ * Decommissioned and forbidden dependencies (AGENTS.md): Prisma / Accelerate, every
+ * Postgres driver but `pg` (ADR 0065 §2.1 item 6: `drizzle-orm/node-postgres` over `pg`
+ * is the one supported path through Hyperdrive), the D1 and SQLite drivers the flip
+ * retired (AECI-2620), plus zone.js and the two `@angular/core` symbols that would
+ * silently re-enable zone-based change detection under the zoneless constraint.
  */
 export const CONSTRAINT_IMPORTS = [
   'error',
@@ -277,32 +279,37 @@ export const CONSTRAINT_IMPORTS = [
       {
         name: '@prisma/client',
         message:
-          'Prisma is removed. Use Drizzle over the D1 `DB` binding via getDb(env). ADR 0016.',
+          'Prisma is removed. Use Drizzle over the `HYPERDRIVE` binding via getDb(env). ADR 0065.',
       },
       {
         name: '@prisma/extension-accelerate',
-        message:
-          'Accelerate is removed. The Worker reaches D1 through its native binding. ADR 0016.',
-      },
-      {
-        name: 'pg',
-        message: 'No pg adapter on the Worker. Use Drizzle over the D1 binding. ADR 0016.',
+        message: 'Accelerate is removed. The Worker reaches Postgres through Hyperdrive. ADR 0065.',
       },
       {
         name: 'postgres',
-        message: 'No pg adapter on the Worker. Use Drizzle over the D1 binding. ADR 0016.',
+        message:
+          'Use `pg` with `drizzle-orm/node-postgres`. Postgres.js is not supported over Hyperdrive with Drizzle. ADR 0065.',
       },
       {
         name: '@neondatabase/serverless',
-        message: 'No pg adapter on the Worker. Use Drizzle over the D1 binding. ADR 0016.',
-      },
-      {
-        name: 'drizzle-orm/node-postgres',
-        message: 'Use `drizzle-orm/d1`. The app DB is Cloudflare D1. ADR 0016.',
+        message: 'Use `pg` with `drizzle-orm/node-postgres` through Hyperdrive. ADR 0065.',
       },
       {
         name: 'drizzle-orm/postgres-js',
-        message: 'Use `drizzle-orm/d1`. The app DB is Cloudflare D1. ADR 0016.',
+        message: 'Use `drizzle-orm/node-postgres`. ADR 0065.',
+      },
+      {
+        name: 'drizzle-orm/d1',
+        message:
+          'The app DB moved from D1 to Postgres. Use `drizzle-orm/node-postgres` via getDb(env). ADR 0065.',
+      },
+      {
+        name: 'drizzle-orm/sqlite-core',
+        message: 'The schema is pg-core now. Use `drizzle-orm/pg-core`. ADR 0065.',
+      },
+      {
+        name: 'drizzle-orm/better-sqlite3',
+        message: 'The test harness is Postgres now (src/test/d1.ts). ADR 0065 §7.1.',
       },
       { name: 'zone.js', message: 'Zoneless Angular. Use provideZonelessChangeDetection().' },
       {

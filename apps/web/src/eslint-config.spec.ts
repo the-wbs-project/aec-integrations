@@ -286,13 +286,17 @@ describe('constraint rules fire on deliberate violations', () => {
     );
   });
 
-  it('rejects Prisma, pg adapters and zone.js imports', () => {
+  it('rejects Prisma, the retired D1 and SQLite drivers, other pg drivers and zone.js imports', () => {
     expect(
       lint('apiSource', 'import { PrismaClient } from "@prisma/client";').length,
     ).toBeGreaterThan(0);
+    expect(lint('apiSource', 'import { drizzle } from "drizzle-orm/d1";').length).toBeGreaterThan(
+      0,
+    );
     expect(
-      lint('apiSource', 'import { drizzle } from "drizzle-orm/node-postgres";').length,
+      lint('apiSource', 'import { sqliteTable } from "drizzle-orm/sqlite-core";').length,
     ).toBeGreaterThan(0);
+    expect(lint('apiSource', 'import postgres from "postgres";').length).toBeGreaterThan(0);
     expect(lint('webSource', 'import "zone.js";').length).toBeGreaterThan(0);
     expect(lint('webSource', 'import { NgZone } from "@angular/core";').length).toBeGreaterThan(0);
   });
@@ -482,9 +486,10 @@ describe('constraint rules do not fire on legitimate code', () => {
     expect(lint('webSource', 'const s = "the dark theme was removed";')).toEqual([]);
   });
 
-  it('permits ordinary @angular/core and drizzle-orm/d1 imports', () => {
+  it('permits ordinary @angular/core imports, and pg with drizzle-orm/node-postgres (AECI-2620)', () => {
     expect(lint('webSource', 'import { Component, inject } from "@angular/core";')).toEqual([]);
-    expect(lint('apiSource', 'import { drizzle } from "drizzle-orm/d1";')).toEqual([]);
+    expect(lint('apiSource', 'import { drizzle } from "drizzle-orm/node-postgres";')).toEqual([]);
+    expect(lint('apiSource', 'import pg from "pg";')).toEqual([]);
   });
 
   it('lets tests build a forbidden Vary fixture, which is why seo-headers.spec.ts is clean', () => {

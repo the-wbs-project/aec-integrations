@@ -365,23 +365,19 @@ import {
 } from './lib/outbound-links';
 
 /**
- * D1 client for cron/queue jobs (AECI-250). Background jobs have no user latency
- * to optimize, so they anchor the D1 session at `'first-primary'` — preserving the
- * pre-Sessions-API strongly-consistent reads (the plain binding always hit the
- * primary) rather than the `'first-unconstrained'` replica default the request
- * read-paths use for the edge-latency win. Several of these jobs are
- * read-modify-write (home-stats, reconcile), where a stale first read would be
- * wrong; the rest lose nothing by reading the primary.
+ * The database client for cron and queue jobs: the invocation's one `pg` client
+ * (AECI-2620). It reads the primary, as every client does since the Postgres flip, so a
+ * read-modify-write job (home-stats, reconcile) never starts from a stale read.
  */
 function cronDb(env: Env) {
-  return getDb(env, { constraint: 'first-primary' });
+  return getDb(env);
 }
 
 /**
  * D1 client for the §7.2 `job_runs` bookkeeping row (AECI-583).
  *
  * Unlike every other `cronDb` caller this one must NOT fail loud: `getDb` throws
- * when the `DB` binding is absent, and a bookkeeping row is not worth taking down
+ * when the `HYPERDRIVE` binding is absent, and a bookkeeping row is not worth taking down
  * a job that needs no database at all (the WAF poll; both Algolia halves of the
  * drift job). A `null` here degrades to "no row" and the job runs uninstrumented.
  */

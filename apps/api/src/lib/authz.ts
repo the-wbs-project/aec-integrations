@@ -231,7 +231,7 @@ export type AuthzOptions = {
    *  verify offline. Production callers omit it → remote JWKS. */
   getKey?: JWTVerifyGetKey;
   /** Test seam: Drizzle/D1 client factory. Production callers omit it → the
-   *  per-request `getDb` client over `env.DB` (ADR 0016 / AECI-254). */
+   *  per-request `getDb` client over `env.HYPERDRIVE` (ADR 0065). */
   dbFor?: DbFactory;
   /**
    * Error code for the banned rejection. Review-write endpoints pass

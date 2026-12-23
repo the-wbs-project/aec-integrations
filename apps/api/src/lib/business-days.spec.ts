@@ -183,7 +183,7 @@ describe('a bare-date received_at', () => {
   });
 });
 
-describe('the API Worker turns Temporal on in every block', () => {
+describe('the API Worker turns Temporal and nodejs_compat on in every block', () => {
   const raw = readFileSync(join(process.cwd(), 'wrangler.jsonc'), 'utf8');
   type Block = { compatibility_date?: string; compatibility_flags?: string[] };
   const config = JSON.parse(
@@ -196,10 +196,13 @@ describe('the API Worker turns Temporal on in every block', () => {
 
   it('local (top level), on the 2026-07-10 compatibility date', () => {
     expect(config.compatibility_flags).toContain('temporal');
+    // AECI-2620: the `pg` driver needs `nodejs_compat` in every block.
+    expect(config.compatibility_flags).toContain('nodejs_compat');
     expect(config.compatibility_date).toBe('2026-07-10');
   });
 
   it.each(['staging', 'demo', 'production'])('%s', (env) => {
     expect(config.env[env]?.compatibility_flags).toContain('temporal');
+    expect(config.env[env]?.compatibility_flags).toContain('nodejs_compat');
   });
 });

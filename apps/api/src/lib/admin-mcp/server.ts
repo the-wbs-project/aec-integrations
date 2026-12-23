@@ -249,7 +249,7 @@ export function createAdminMcpHandler(
         });
       }
       // Reads before a write, so read the primary.
-      const { db } = dbFor(env, { constraint: 'first-primary' });
+      const { db } = dbFor(env);
       if (!(await isActiveAdmin(db, userId))) {
         console.warn(`[admin-mcp] 403 caller is no longer an active admin user=${userId}`);
         return plainJson(403, {

@@ -150,10 +150,10 @@ These recur and are tempting to violate. Don't. Several are enforced by `pnpm li
 (`Lint: ✅`); the rule-to-constraint map is `ANGULAR_STYLE_GUIDE.md` §24. The rest are
 `Lint: 🟡 review-only`. Each bullet is the rule plus one pointer, which holds the history.
 
-- **Drizzle over the D1 binding; no Prisma, no pg, no Postgres drivers.** `Lint: ✅`. Get a
-  request-scoped client via `getDb(env)`; schema truth is `apps/api/src/db/schema.ts`. D1 has no
-  interactive transactions: atomic writes go through `runBatch` (`db/batch.ts`), and every domain-state
-  write emits its `audit_log` row into the same batch (`apps/api/src/lib/audit.ts`). ADR 0016.
+- **Drizzle over Postgres via Hyperdrive; no Prisma, no driver but `pg`.** `Lint: ✅`. Get the
+  invocation's client via `getDb(env)`; schema truth is `apps/api/src/db/schema.ts`. Atomic writes
+  go through `runBatch` (`db/batch.ts`), one SERIALIZABLE transaction, and every domain-state write
+  emits its `audit_log` row into the same batch (`apps/api/src/lib/audit.ts`). ADR 0065.
 - **Promote is async; never commit on the request.** `Lint: 🟡`. `POST /api/promote` validates,
   starts the Workflow, returns `202 { jobId }`. The ingest runs in one non-retried `step.do`, takes
   a narrow `PromoteRunCtx`, and writes the `promote_jobs` ledger row as the first statement of the
@@ -173,8 +173,8 @@ These recur and are tempting to violate. Don't. Several are enforced by `pnpm li
   else `mapWithConcurrency(items, WORKER_CONNECTION_LIMIT, fn)`; multi-message Queue producers use
   `sendBatch()`. Promote post-commit hooks go through `dispatchHook` with its 20 s watchdog.
   ADR 0021.
-- **`nodejs_compat` is for SSR, not the DB.** The SSR Worker needs it for `@angular/ssr`; the API
-  Worker reaches D1 natively. `apps/web/wrangler.jsonc`.
+- **`nodejs_compat` is on in both Workers.** SSR needs it for `@angular/ssr`, the API Worker for
+  `pg`. Both `wrangler.jsonc` files.
 - **Cache: tags, native Workers Cache, and `Vary`.** Every cacheable SSR response sets `Cache-Tag`
   via `apps/web/src/server/cache-tags.ts`; invalidation is `ctx.cache.purge()`,
   cross-Worker via the `aeci-cache-purge-{env}` Queue. `Vary` may only be `Accept-Language`

@@ -90,7 +90,7 @@ export function activityMiddleware(
               (async () => {
                 let outcome: 'written' | 'failed' = 'written';
                 try {
-                  const { db } = dbFor(c.env, { constraint: 'first-primary' });
+                  const { db } = dbFor(c.env);
                   await upsertUserActivity(db, {
                     userId: session.userId,
                     role: session.role,

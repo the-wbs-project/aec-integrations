@@ -10,50 +10,29 @@
 import { isPublicSite } from '@aeci/shared/deploy-env';
 import type { Context, Env as HonoEnv } from 'hono';
 
-import { getDb, type DbContext, type GetDbOptions } from '../db/client';
+import { getDb, type DbContext } from '../db/client';
 import { logBatchToPosthog, submitCount } from '../posthog';
 import type { Env } from '../env';
 
 /**
- * Builds a per-request Drizzle/D1 client context from the Worker env (ADR 0016).
- * Injected into route-handler factories (defaulting to `getDb`) so tests pass a
- * client over a local/mock D1. `opts` carries the Sessions-API anchor
- * (`bookmark` / `constraint`); see `getDb`.
+ * Builds the invocation's Drizzle client context from the Worker env (ADR 0065,
+ * AECI-2620). Injected into route-handler factories (defaulting to `getDb`) so tests
+ * pass a client over the test database (`test/d1.ts`).
  */
-export type DbFactory = (env: Env, opts?: GetDbOptions) => DbContext;
+export type DbFactory = (env: Env) => DbContext;
 
 /**
- * Hono request-scoped storage for the per-request `DbContext`. Augmenting
- * `ContextVariableMap` makes `c.set/get('dbCtx')` available on every Hono context
- * without threading a Variables type through every router, so `bookmarkMiddleware`
- * can read `getBookmark()` after the handler runs and emit the `x-d1-bookmark`
- * response header. (AECI-250)
- */
-declare module 'hono' {
-  interface ContextVariableMap {
-    dbCtx?: DbContext;
-  }
-}
-
-/**
- * Write-path DbContext: anchors the D1 session at `'first-primary'` (so a
- * pre-write read sees the latest version — avoids spurious unique-constraint
- * conflicts and wrong create/update branches) and resumes any inbound
- * `x-d1-bookmark` for read-your-writes. Stashes the context so `bookmarkMiddleware`
- * emits the outbound bookmark. Each write handler swaps `dbFor(c.env)` →
- * `writeDb(c, dbFor)`. Reads keep `dbFor(c.env)` (the `'first-unconstrained'`
- * replica-served default). (AECI-250)
+ * The write path's DbContext. Since the Postgres flip it is the same client as a read's:
+ * one connection per invocation, reading and writing the primary, so a pre-write read
+ * always sees the latest committed state. The D1 Sessions API anchor (`'first-primary'`)
+ * and the `x-d1-bookmark` header it used went with D1. An inbound `x-d1-bookmark` is
+ * ignored. Kept as a named helper so write handlers still read as writes.
  */
 export function writeDb<E extends HonoEnv & { Bindings: Env }>(
   c: Context<E>,
   dbFor: DbFactory = getDb,
 ): DbContext {
-  const ctx = dbFor(c.env, {
-    bookmark: c.req.header('x-d1-bookmark') ?? null,
-    constraint: 'first-primary',
-  });
-  c.set('dbCtx', ctx);
-  return ctx;
+  return dbFor(c.env);
 }
 
 /**

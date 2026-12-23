@@ -69,14 +69,13 @@ export interface ReserveResult {
 type Logger = Pick<Console, 'warn'>;
 
 /**
- * The ledger's Drizzle client, or null when the env has no `DB` binding (unit tests
- * that build a bare env, and any caller outside a Worker). Writes anchor on the
- * primary. Never throws.
+ * The ledger's Drizzle client, or null when the env has no `HYPERDRIVE` binding (unit
+ * tests that build a bare env, and any caller outside a Worker). Never throws.
  */
-export function ledgerDb(env: { DB?: unknown }): Db | null {
-  if (!env.DB) return null;
+export function ledgerDb(env: { HYPERDRIVE?: unknown }): Db | null {
+  if (!env.HYPERDRIVE) return null;
   try {
-    return getDb(env as Env, { constraint: 'first-primary' }).db;
+    return getDb(env as Env).db;
   } catch {
     return null;
   }

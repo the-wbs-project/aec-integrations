@@ -739,7 +739,6 @@ export function dispatchOwnerWriteSearch(
     env: c.env,
     waitUntil: (promise) => c.executionCtx.waitUntil(promise),
     request: c.req.raw,
-    bookmark: () => null,
   };
   dispatchHook(rc, hookName, work);
 }

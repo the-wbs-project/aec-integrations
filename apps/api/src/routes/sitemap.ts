@@ -59,7 +59,7 @@ export function createSitemapFragmentHandler(
     }
 
     const builtAt = new Date().toISOString();
-    const { db } = dbFor(c.env, { constraint: 'first-primary' });
+    const { db } = dbFor(c.env);
     const built = await buildCatalogSitemap(db, sitemapBase(c.env));
     // The store rides `waitUntil`: the caller is already waiting on the build.
     if (kv) {

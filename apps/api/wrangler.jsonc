@@ -8,15 +8,17 @@
   // uses for exact New York business-day clocks. It is on by default only from
   // compatibility date 2026-12-01, so this flag turns it on without moving the date.
   // Repeated in the staging, demo and production envs (`business-days.spec.ts` pins all four).
-  "compatibility_flags": ["temporal"],
+  // `nodejs_compat` (AECI-2620): the `pg` driver needs it, see the database note below.
+  "compatibility_flags": ["temporal", "nodejs_compat"],
   // The API Worker is PRIVATE. It is reachable only via the SSR Worker's
   // `API` service binding (see `apps/web/wrangler.jsonc`). No `routes:` and
   // `workers_dev: false` for every published env so there is no public
   // ingress. Per docs/STAGE_1_SPEC.md §15.2 and docs/CICD_PLAN.md §4.2.
   //
-  // The application database is Cloudflare D1, reached through the native `DB`
-  // binding via Drizzle (ADR 0016). `nodejs_compat` is intentionally not enabled:
-  // the DB path does not need it.
+  // The application database is Postgres (PlanetScale), reached through the
+  // `HYPERDRIVE` binding by Drizzle's `node-postgres` driver over `pg` (ADR 0065,
+  // AECI-2620). `pg` needs `nodejs_compat` (sockets, Buffer, AsyncLocalStorage), so it
+  // is on in every env block.
   //
   // Observability (ADR 0024) needs no secret: the publishable `phc_`
   // POSTHOG_PROJECT_KEY is a committed per-env var (AECI-640) and authenticates
@@ -503,29 +505,22 @@
       "bucket_name": "aeci-page-views-archive-production",
     },
   ],
-  // ADR 0016 / AECI-252: the application database is Cloudflare D1, bound as `DB`
+  // ADR 0065 / AECI-2620: the application database is Postgres, bound as `HYPERDRIVE`
   // and reached via the Drizzle client factory `getDb(env)` (`src/db/client.ts`).
-  // `wrangler dev` serves a LOCAL SQLite copy (in `.wrangler/state`), keyed by
-  // `database_id`. Keep this id: changing it orphans every developer's local
-  // database. The remote `aeci-app-preview` it once named retires with the preview
-  // tier (AECI-1268), so a `--remote` call against this block fails once the
-  // operator deletes it, which is the intent. Drizzle writes flat
-  // migration SQL to `apps/api/migrations/` (drizzle.config.ts `out`), which is
-  // wrangler's default `migrations_dir`, so `wrangler d1 migrations apply` finds
-  // them with no `migrations_pattern` override.
-  "d1_databases": [
+  // `wrangler dev` connects Hyperdrive to the local Postgres named by the env var
+  // `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`, which the launch script
+  // sets (AECI-2631). The id is a placeholder: local dev never uses it.
+  "hyperdrive": [
     {
-      "binding": "DB",
-      "database_name": "aeci-app-preview",
-      "database_id": "40b2021f-9023-4f4a-affb-9d2c657bb7e3",
-      "migrations_dir": "migrations",
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000",
     },
   ],
   "env": {
     "staging": {
       "name": "aeci-api-staging",
       // AECI-2336: the `temporal` flag, as at the top level.
-      "compatibility_flags": ["temporal"],
+      "compatibility_flags": ["temporal", "nodejs_compat"],
       "workers_dev": false,
       "preview_urls": false,
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
@@ -632,8 +627,8 @@
           "class_name": "PromoteWorkflow",
         },
       ],
-      // ADR 0016. Deploy CI applies migrations via
-      // `wrangler d1 migrations apply aeci-app-staging --env staging --remote`.
+      // Deploy CI applies the Postgres migrations directly, not through Hyperdrive,
+      // with the migrator role (AECI-2633).
       // AECI-1228 / ADR 0050: PAGE_VIEWS_ARCHIVE is the permanent page_views archive the
       // 03:00 retention job writes. No lifecycle rule on the bucket, ever. Not inherited,
       // so it is declared per env; base and demo have none (the archive gate is off there).
@@ -645,12 +640,12 @@
       // aeci_page_views_raw_staging → sink → R2 aeci-page-views-raw-staging. Not
       // inherited, so it is declared per env; base and demo have none (skipped).
       "pipelines": [{ "binding": "PAGE_VIEW_RAW", "stream": "41fa49a18adb4b45badfbe0bf882b25c" }],
-      "d1_databases": [
+      "hyperdrive": [
         {
-          "binding": "DB",
-          "database_name": "aeci-app-staging",
-          "database_id": "f4f80b55-d8e0-47fd-8277-e1879fe56a44",
-          "migrations_dir": "migrations",
+          // FAKE PLACEHOLDER. Chris creates the staging Hyperdrive config and records its
+          // id in AECI-2642. Never deploy with this value.
+          "binding": "HYPERDRIVE",
+          "id": "fake-hyperdrive-id-staging",
         },
       ],
       // Scheduled crons, dispatched on the exact `controller.cron` string in
@@ -903,7 +898,7 @@
     "demo": {
       "name": "aeci-api-demo",
       // AECI-2336: the `temporal` flag, as at the top level.
-      "compatibility_flags": ["temporal"],
+      "compatibility_flags": ["temporal", "nodejs_compat"],
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
       // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
@@ -1010,15 +1005,15 @@
           "class_name": "PromoteWorkflow",
         },
       ],
-      // promote-to-demo CI applies migrations via
-      // `wrangler d1 migrations apply aeci-app-demo --env demo --remote`.
+      // Deploy CI applies the Postgres migrations directly, not through Hyperdrive,
+      // with the migrator role (AECI-2633).
       "r2_buckets": [{ "binding": "UPLOADS", "bucket_name": "aeci-uploads-demo" }],
-      "d1_databases": [
+      "hyperdrive": [
         {
-          "binding": "DB",
-          "database_name": "aeci-app-demo",
-          "database_id": "3600401b-0414-40f6-9c86-5cf4dfd8469d",
-          "migrations_dir": "migrations",
+          // FAKE PLACEHOLDER. Chris creates the demo Hyperdrive config and records its
+          // id in AECI-2642. Never deploy with this value.
+          "binding": "HYPERDRIVE",
+          "id": "fake-hyperdrive-id-demo",
         },
       ],
       // The same crons as staging and production (see the staging note). Strings
@@ -1251,7 +1246,7 @@
     "production": {
       "name": "aeci-api-production",
       // AECI-2336: the `temporal` flag, as at the top level.
-      "compatibility_flags": ["temporal"],
+      "compatibility_flags": ["temporal", "nodejs_compat"],
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
       // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
@@ -1388,8 +1383,8 @@
           "class_name": "PromoteWorkflow",
         },
       ],
-      // ADR 0016 / AECI-252 + AECI-256. promote-to-prod CI applies migrations via
-      // `wrangler d1 migrations apply aeci-app-production --env production --remote`.
+      // Deploy CI applies the Postgres migrations directly, not through Hyperdrive,
+      // with the migrator role (AECI-2633).
       // AECI-1228 / ADR 0050: PAGE_VIEWS_ARCHIVE is the permanent page_views archive the
       // 03:00 retention job writes. No lifecycle rule on the bucket, ever. Not inherited,
       // so it is declared per env; base and demo have none (the archive gate is off there).
@@ -1401,18 +1396,12 @@
       // aeci_page_views_raw_production → sink → R2 aeci-page-views-raw-production. Not
       // inherited, so it is declared per env; base and demo have none (skipped).
       "pipelines": [{ "binding": "PAGE_VIEW_RAW", "stream": "636ba46aa57940f0870b0a7bbd1db2cd" }],
-      // AECI-839: `database_id` is the ENAM database, whose Cloudflare name is
-      // `aeci-app-production-us`. `database_name` keeps the old name on purpose.
-      // Scripts and CI pass `aeci-app-production --env production`, and wrangler
-      // resolves that through this block to the id below. If the name here changed,
-      // wrangler would look the old name up by API and reach the retired APAC copy.
-      // scripts/ops/2026-10-prod-d1-us-move/README.md has the reasoning.
-      "d1_databases": [
+      "hyperdrive": [
         {
-          "binding": "DB",
-          "database_name": "aeci-app-production",
-          "database_id": "1f4378db-dabb-4724-b5b8-d0a9ab6c6a3b",
-          "migrations_dir": "migrations",
+          // FAKE PLACEHOLDER. Chris creates the production Hyperdrive config and records its
+          // id in AECI-2646. Never deploy with this value.
+          "binding": "HYPERDRIVE",
+          "id": "fake-hyperdrive-id-production",
         },
       ],
       // Scheduled crons: the same set as staging (see the staging note). Strings MUST

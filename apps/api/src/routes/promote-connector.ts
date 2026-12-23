@@ -81,7 +81,6 @@ export type ConnectorIngestResult = {
   response: PromoteConnectorPageResponse;
   /** False for a page that changed nothing — the audit row is suppressed with it. */
   wrote: boolean;
-  bookmark: string | null;
   auditEntries: AuditLogEntry[];
   /**
    * Products whose §13.7 reach line this page may have moved (AECI-892).
@@ -165,7 +164,6 @@ function replayConnectorJob(
   return {
     response: ledger.response,
     wrote: ledger.wrote,
-    bookmark: dbCtx.getBookmark(),
     auditEntries: ledger.auditEntries.map(withAuditMeta),
     purgeProductIds: ledger.purgeProductIds ?? [],
   };
@@ -190,7 +188,7 @@ export async function runConnectorCatalogIngest(
   // `'first-primary'`, for the same reason the product ingest anchors there: the plan's
   // change detection reads before it writes, and a lagging replica would report a
   // changed row as unchanged — silently dropping the write.
-  const dbCtx = dbFor(rc.env, { bookmark: null, constraint: 'first-primary' });
+  const dbCtx = dbFor(rc.env);
   const { db } = dbCtx;
 
   if (opts.jobId) {
@@ -278,7 +276,6 @@ export async function runConnectorCatalogIngest(
   return {
     response,
     wrote: plan.wrote,
-    bookmark: dbCtx.getBookmark(),
     auditEntries,
     purgeProductIds: plan.purgeProductIds,
   };
@@ -350,12 +347,7 @@ async function purgeAfterConnectorPage(
   const queue = rc.env.CACHE_PURGE_QUEUE;
   if (!queue) return;
 
-  // Resumes the write's session via `rc.bookmark()`, the same anchor the product
-  // arm's post-commit reads take (AECI-250). Without it this resolves to
-  // `first-unconstrained` — the one anchor that can read a lagging replica — and a
-  // product a recent promote created would simply be missing from the SELECT,
-  // dropping its `product:{slug}` tag with nothing logged either way.
-  const { db } = (deps.dbFor ?? getDb)(rc.env, { bookmark: rc.bookmark() });
+  const { db } = (deps.dbFor ?? getDb)(rc.env);
   const slugs: string[] = [];
   for (const chunk of chunkedIds(purgeProductIds)) {
     const rows = await db

@@ -161,6 +161,7 @@ import type { LegalFirstEffectiveMessage } from './legal-first-effective-notice'
 import { fetchAuthUserEmailsResult, type AuthEmailLookup } from './supabase-admin';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
 import { runBatch } from '../db/batch';
+import { dbAll } from '../db/raw';
 
 /** Every legal-notice queue name starts with this. */
 export const LEGAL_NOTICE_QUEUE_PREFIX = 'aeci-legal-notice-';
@@ -854,7 +855,9 @@ export async function loadNoticeSendCounts(
   const ids = [...new Set(legalVersionIds)];
   for (const id of ids) out.set(id, { ...EMPTY_COUNTS });
   if (ids.length === 0) return out;
-  const rows = await db.all<{ id: string; outcome: string; n: number }>(sql`
+  const rows = await dbAll<{ id: string; outcome: string; n: number }>(
+    db,
+    sql`
     SELECT entity_id AS id, outcome, count(*) AS n FROM (
       SELECT entity_id, outcome,
              row_number() OVER (PARTITION BY entity_id, recipient_hash ORDER BY id DESC) AS rn
@@ -868,7 +871,8 @@ export async function loadNoticeSendCounts(
         AND outcome <> 'duplicate'
     )
     WHERE rn = 1
-    GROUP BY entity_id, outcome`);
+    GROUP BY entity_id, outcome`,
+  );
   for (const r of rows) {
     const counts = out.get(r.id);
     if (!counts) continue;
@@ -1168,11 +1172,14 @@ async function hasUnknownSend(
   notificationId: string = LEGAL_NOTICE_NOTIFICATION_ID,
 ): Promise<boolean> {
   try {
-    const rows = await db.all<{ n: number }>(sql`
+    const rows = await dbAll<{ n: number }>(
+      db,
+      sql`
       SELECT count(*) AS n FROM notification_sends
       WHERE notification_id = ${notificationId}
         AND outcome = 'unknown'
-        AND substr(dedupe_key, 1, ${keyPrefix.length}) = ${keyPrefix}`);
+        AND substr(dedupe_key, 1, ${keyPrefix.length}) = ${keyPrefix}`,
+    );
     return Number(rows[0]?.n ?? 0) > 0;
   } catch {
     return false;
@@ -1314,7 +1321,7 @@ export async function deliverLegalNotice(
   };
 
   try {
-    db = dbFor(env, { constraint: 'first-primary' }).db;
+    db = dbFor(env).db;
     const row = await loadLegalVersionById(db, legalVersionId);
     if (!row) {
       metric('unknown_version');
@@ -1554,7 +1561,7 @@ async function deliverReaderLegalNotice(
   };
 
   try {
-    db = dbFor(env, { constraint: 'first-primary' }).db;
+    db = dbFor(env).db;
     const row = await loadLegalVersionById(db, legalVersionId);
     if (!row) {
       metric('unknown_version');

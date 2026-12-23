@@ -1,109 +1,158 @@
 /**
- * `getDb` D1 Sessions API wiring (AECI-250).
- *
- * The in-memory harness (`test/d1.ts`) has no real D1 session, so these unit-test
- * the behavioural contract against stub bindings: the anchor selection
- * (read-default `'first-unconstrained'`, write `'first-primary'`, bookmark
- * precedence), the `getBookmark()` proxy, and the `withSession`-less fallback.
- * The runtime-shape cast `drizzle(session as unknown as D1Database)` is a contract
- * against real D1 (validated in prod, not over better-sqlite3); here we assert the
- * Drizzle client still constructs into a usable shape over a session-like client.
+ * The database client (AECI-2620, ADR 0065 §2.1): one lazy `pg` connection per
+ * invocation, closed after the invocation's `waitUntil` work settles, the batch lock,
+ * the lone-read retry and the U+0000 strip. Runs over a stub `pg.Client`; the harness
+ * specs run the same client against a real Postgres.
  */
 
+import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../env';
-import { resetWriteFreezeCacheForTests, WriteFrozenError } from '../lib/write-freeze';
-import { getDb } from './client';
-import { runBatch } from './batch';
-import { jobRuns } from './schema';
+import { AppPgClient, getDb, stripNulParams, withDbInvocation } from './client';
 
-function stubSession(bookmark: string | null) {
-  return {
-    prepare: vi.fn(),
-    batch: vi.fn(),
-    getBookmark: vi.fn(() => bookmark),
+function stub(answer?: (text: string) => Promise<unknown>) {
+  const executed: string[] = [];
+  const params: unknown[][] = [];
+  const client = {
+    connect: vi.fn(async () => {}),
+    end: vi.fn(async () => {}),
+    on: vi.fn(),
+    query: vi.fn(async (config: { text: string; values?: unknown[] }) => {
+      executed.push(config.text);
+      params.push(config.values ?? []);
+      if (answer) await answer(config.text);
+      return { rows: [], rowCount: 0, command: '', fields: [], oid: 0 };
+    }),
   };
+  return { client, executed, params, pgClient: client as unknown as pg.Client };
 }
 
-function envWithSession(session: ReturnType<typeof stubSession>) {
-  const withSession = vi.fn((_anchor?: string) => session);
-  const env = {
-    ENV: 'staging',
-    DB: { withSession },
-  } as unknown as Env;
-  return { env, withSession };
-}
+const env = {
+  ENV: 'staging',
+  HYPERDRIVE: { connectionString: 'postgres://u:p@127.0.0.1:1/db' },
+} as unknown as Env;
 
-describe('getDb (AECI-250 Sessions API)', () => {
-  it('throws loudly when the DB binding is missing', () => {
-    expect(() => getDb({ ENV: 'staging' } as unknown as Env)).toThrow(/DB/);
+describe('getDb', () => {
+  it('throws loudly when the HYPERDRIVE binding is missing', () => {
+    expect(() => getDb({ ENV: 'staging' } as unknown as Env)).toThrow(/HYPERDRIVE/);
   });
 
-  it('defaults reads to the first-unconstrained anchor and proxies getBookmark()', () => {
-    const { env, withSession } = envWithSession(stubSession('bk-out'));
-    const ctx = getDb(env);
-    expect(withSession).toHaveBeenCalledWith('first-unconstrained');
-    expect(ctx.getBookmark()).toBe('bk-out');
-    // The cast holds: Drizzle still builds a usable relational-query client.
-    expect(typeof ctx.db.query).toBe('object');
+  it('returns one client per invocation, and a fresh one in the next', async () => {
+    const seen: unknown[] = [];
+    await withDbInvocation(undefined, async () => {
+      seen.push(getDb(env).db.$client, getDb(env).db.$client);
+    });
+    await withDbInvocation(undefined, async () => {
+      seen.push(getDb(env).db.$client);
+    });
+    expect(seen[0]).toBe(seen[1]);
+    expect(seen[2]).not.toBe(seen[0]);
   });
 
-  it('anchors first-primary for write paths', () => {
-    const { env, withSession } = envWithSession(stubSession(null));
-    getDb(env, { constraint: 'first-primary' });
-    expect(withSession).toHaveBeenCalledWith('first-primary');
-  });
-
-  it('resumes the inbound bookmark, which takes precedence over the constraint', () => {
-    const { env, withSession } = envWithSession(stubSession(null));
-    getDb(env, { bookmark: 'bk-99', constraint: 'first-primary' });
-    expect(withSession).toHaveBeenCalledWith('bk-99');
-  });
-
-  it('falls back to the plain binding (getBookmark null) when withSession is absent', () => {
-    const env = {
-      ENV: 'staging',
-      DB: { prepare: vi.fn(), batch: vi.fn() },
-    } as unknown as Env;
-    const ctx = getDb(env, { constraint: 'first-primary', bookmark: 'bk-1' });
-    expect(ctx.getBookmark()).toBeNull();
-    expect(typeof ctx.db.query).toBe('object');
+  it('closes the client only after tracked waitUntil work settles', async () => {
+    let finish!: () => void;
+    const late = new Promise<void>((r) => (finish = r));
+    const waits: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil: (p: Promise<unknown>) => waits.push(p),
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+    let client!: AppPgClient;
+    await withDbInvocation(ctx, async (scoped) => {
+      client = getDb(env).db.$client;
+      scoped!.waitUntil(late);
+    });
+    const end = vi.spyOn(client, 'end');
+    expect(end).not.toHaveBeenCalled();
+    finish();
+    await Promise.all(waits);
+    expect(end).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('getDb write freeze (AECI-2618)', () => {
-  function frozenEnv(withSession: boolean) {
-    resetWriteFreezeCacheForTests();
-    const run = vi.fn();
-    const batch = vi.fn();
-    const client = {
-      prepare: vi.fn(() => {
-        const stmt = { bind: () => stmt, run, all: run, raw: run, first: run };
-        return stmt;
-      }),
-      batch,
-      getBookmark: () => null,
-    };
-    const kv = { get: vi.fn(async () => '{"reason":"drill"}') } as unknown as KVNamespace;
-    const DB = withSession ? { withSession: () => client } : client;
-    return { env: { ENV: 'staging', DB, TAXONOMY_KV: kv } as unknown as Env, run, batch };
-  }
+describe('AppPgClient', () => {
+  it('connects lazily, once', async () => {
+    const s = stub();
+    const open = vi.fn(() => s.pgClient);
+    const client = new AppPgClient(open);
+    expect(open).not.toHaveBeenCalled();
+    await Promise.all([client.query('select 1'), client.query('select 2')]);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(s.client.connect).toHaveBeenCalledTimes(1);
+  });
 
-  it.each([
-    ['a Sessions API session', true],
-    ['the plain binding', false],
-  ])('refuses writes through %s and never reaches D1', async (_label, withSession) => {
-    const { env, run, batch } = frozenEnv(withSession);
-    const { db } = getDb(env, { constraint: 'first-primary' });
-    const row = { id: 'jr', job: 'stats' } as unknown as typeof jobRuns.$inferInsert;
-    await expect(db.insert(jobRuns).values(row)).rejects.toMatchObject({
-      cause: expect.any(WriteFrozenError),
+  it('holds other statements back while a batch owns the connection', async () => {
+    const s = stub();
+    const client = new AppPgClient(() => s.pgClient);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const batch = client.exclusive(async () => {
+      await client.query('begin');
+      await gate;
+      await client.query('commit');
     });
-    await expect(runBatch(db, [db.insert(jobRuns).values(row)])).rejects.toBeInstanceOf(
-      WriteFrozenError,
+    await new Promise((r) => setTimeout(r, 0));
+    const outside = client.query('select outside');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.executed).toEqual(['begin']);
+    release();
+    await Promise.all([batch, outside]);
+    expect(s.executed).toEqual(['begin', 'commit', 'select outside']);
+  });
+
+  it('refuses a nested batch', async () => {
+    const client = new AppPgClient(() => stub().pgClient);
+    await expect(client.exclusive(() => client.exclusive(async () => 1))).rejects.toThrow(
+      /inside another runBatch/,
     );
-    expect(run).not.toHaveBeenCalled();
-    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('retries a lone read once on a transient error, and never a write', async () => {
+    let calls = 0;
+    const s = stub(async () => {
+      calls += 1;
+      if (calls === 1) throw Object.assign(new Error('Connection terminated unexpectedly'), {});
+    });
+    const client = new AppPgClient(() => s.pgClient);
+    await client.query('select 1');
+    expect(s.executed).toEqual(['select 1', 'select 1']);
+
+    calls = 0;
+    const w = stub(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('Connection terminated unexpectedly');
+    });
+    const writer = new AppPgClient(() => w.pgClient);
+    await expect(writer.query('insert into t values (1)')).rejects.toThrow(/terminated/);
+    expect(w.executed).toHaveLength(1);
+  });
+
+  it('throws once ended', async () => {
+    const client = new AppPgClient(() => stub().pgClient);
+    await client.end();
+    await expect(client.query('select 1')).rejects.toThrow(/closed/);
+  });
+
+  it('strips U+0000 from string parameters before they reach Postgres', async () => {
+    const s = stub();
+    const client = new AppPgClient(() => s.pgClient);
+    await client.query({ text: 'insert into t values ($1, $2)', values: ['a\u0000b', 3] } as never);
+    expect(s.params[0]).toEqual(['ab', 3]);
+  });
+});
+
+describe('stripNulParams', () => {
+  it('removes a raw NUL and a JSON \\u0000 escape, and keeps an escaped backslash', () => {
+    expect(stripNulParams(['a\u0000b'])).toEqual(['ab']);
+    expect(stripNulParams([JSON.stringify({ x: 'a\u0000b' })])).toEqual(['{"x":"ab"}']);
+    expect(stripNulParams([JSON.stringify({ x: 'a\\u0000b' })])).toEqual([
+      JSON.stringify({ x: 'a\\u0000b' }),
+    ]);
+  });
+
+  it('returns the same array when nothing changes', () => {
+    const values = ['plain', 1, null];
+    expect(stripNulParams(values)).toBe(values);
   });
 });

@@ -58,7 +58,7 @@ import {
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 import { and, asc, eq, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { getDb, type Db } from '../db/client';
 import {
@@ -486,7 +486,7 @@ export function dispatchMirrorSync(
     (async () => {
       let vendorIds: string[];
       try {
-        const client = db ?? getDb(c.env, { constraint: 'first-primary' }).db;
+        const client = db ?? getDb(c.env).db;
         vendorIds = await resolveMirrorVendorIds(client, targets);
       } catch (error) {
         logToPosthog(c.executionCtx, c.env, c.req.raw, {
@@ -1356,7 +1356,7 @@ export async function deliverOwnershipSync(
 
   let db: Db | null = null;
   try {
-    db = dbFor(env, { constraint: 'first-primary' }).db;
+    db = dbFor(env).db;
   } catch {
     db = null;
   }
