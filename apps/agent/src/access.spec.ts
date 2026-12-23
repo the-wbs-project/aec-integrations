@@ -5,9 +5,9 @@ import { requireAccess, type AccessVariables } from './access';
 import type { Env } from './env';
 
 /**
- * `src/access.ts` is a BYTE-FOR-BYTE copy of `apps/datatool/src/access.ts`.
- * Divergence between the two copies is the risk this spike carries, so the first
- * test here is a file comparison, not a behaviour assertion.
+ * `src/access.ts` began as a byte-for-byte copy of the datatool Worker's gate. The
+ * datatool is retired (AECI-2637), so this is now the only copy and these behaviour
+ * tests are its whole guard.
  */
 
 function appWith(env: Partial<Env>) {
@@ -18,13 +18,6 @@ function appWith(env: Partial<Env>) {
 }
 
 describe('requireAccess', () => {
-  it('is identical to the datatool copy', async () => {
-    const { readFileSync } = await import('node:fs');
-    const mine = readFileSync(new URL('./access.ts', import.meta.url), 'utf8');
-    const theirs = readFileSync(new URL('../../datatool/src/access.ts', import.meta.url), 'utf8');
-    expect(mine).toBe(theirs);
-  });
-
   it('FAILS CLOSED with no credential at all', async () => {
     // Guards: the whole gate. A Flue agent router has no built-in auth, so an
     // open default here means anyone who can reach a conversation URL can drive it.

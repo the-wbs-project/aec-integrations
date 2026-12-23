@@ -35,12 +35,11 @@
  *
  * SCOPE: apps/web only. `apps/api/src/lib/{email,analytics-digest}.ts` hold 13
  * hex literals that are CORRECT — email clients do not support CSS custom
- * properties — and `apps/datatool/src/ui.ts` holds 28 more in an internal ops
- * Worker with no design system to migrate to. Neither needs an exemption
- * because neither is in reach: the ESLint half lives in `angularBase` (consumed
- * only by `apps/web/eslint.config.mjs`) and the scanner walks `apps/web/src`.
- * Do NOT move these into `CONSTRAINT_SYNTAX_SOURCE_ONLY` — that tier reaches
- * all four packages and would need 41 exemptions on day one.
+ * properties. They need no exemption because they are not in reach: the
+ * ESLint half lives in `angularBase` (consumed only by
+ * `apps/web/eslint.config.mjs`) and the scanner walks `apps/web/src`.
+ * Do NOT move these into `CONSTRAINT_SYNTAX_SOURCE_ONLY`: that tier reaches
+ * every package and would need 13 exemptions on day one.
  */
 
 /**

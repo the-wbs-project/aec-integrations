@@ -115,12 +115,16 @@ test('a docs/ change brings apps/api into scope', () => {
   assert.deepEqual(withHiddenReaders(['@aeci/web'], ['AGENTS.md']), ['@aeci/web']);
 });
 
-test('an apps/datatool change brings apps/agent and apps/api into scope', () => {
-  // apps/agent/src/access.spec.ts reads ../../datatool/src/access.ts.
-  assert.deepEqual(withHiddenReaders(['@aeci/datatool'], ['apps/datatool/src/access.ts']), [
-    '@aeci/datatool',
-    '@aeci/agent',
+test('a Postgres baseline or harness change brings apps/agent into scope', () => {
+  // apps/agent's globalSetup builds its template from migrations-pg/ through pg-server.ts.
+  assert.deepEqual(withHiddenReaders(['@aeci/api'], ['apps/api/migrations-pg/0000_baseline.sql']), [
     '@aeci/api',
+    '@aeci/agent',
+  ]);
+  assert.deepEqual(withHiddenReaders(['@aeci/api'], ['apps/api/src/test/pg-server.ts']), [
+    '@aeci/api',
+    '@aeci/agent',
+    '@aeci/shared',
   ]);
 });
 
@@ -129,9 +133,10 @@ test('the other cross-package reads are mapped', () => {
     '@aeci/agent',
     '@aeci/api',
   ]);
+  // The archived SQLite migrations are read by no other package since AECI-2637.
   assert.deepEqual(
     withHiddenReaders(['@aeci/api'], ['apps/api/migrations-sqlite-archive/0099_x.sql']),
-    ['@aeci/api', '@aeci/datatool', '@aeci/agent'],
+    ['@aeci/api'],
   );
   assert.deepEqual(withHiddenReaders(['@aeci/web'], ['apps/web/src/app/x.ts']), [
     '@aeci/web',
@@ -174,12 +179,12 @@ test('any deleted file forces the full lane', () => {
   const result = plan(
     BATCH_PR,
     fakeDeps({
-      diff: 'M\tapps/web/src/x.ts\nD\tapps/datatool/src/gone.ts',
+      diff: 'M\tapps/web/src/x.ts\nD\tapps/old/src/gone.ts',
       affected: ['@aeci/web'],
     }),
   );
   assert.deepEqual(result.plan, fullPlan());
-  assert.match(result.why, /deleted: apps\/datatool\/src\/gone\.ts/);
+  assert.match(result.why, /deleted: apps\/old\/src\/gone\.ts/);
 });
 
 test('a rename shows its losing side as a deletion and forces the full lane', () => {

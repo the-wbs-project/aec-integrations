@@ -50,8 +50,8 @@ const RANKING_INPUT_FILES = [
   '../../packages/shared/src/algolia.ts',
   '../../packages/shared/src/algolia-records.ts',
   '../../packages/shared/src/listing-tier.ts',
-  // The datatool full reindex, the second Algolia record builder.
-  '../datatool/src/algolia-reindex.ts',
+  // The full reindex after a tier copy (AECI-2637). It runs the sync's builders.
+  'src/lib/algolia-full-reindex.ts',
 ] as const;
 
 /** Public read paths whose `orderBy` must stay reply-free. */

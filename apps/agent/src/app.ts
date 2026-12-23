@@ -57,8 +57,8 @@ setProvider(
  *
  * ── AUTH COVERS THE AGENT MOUNTS, AND THAT IS THE POINT ─────────────────────
  * A Flue agent router has NO built-in authentication — anyone who can reach a
- * conversation URL can read and drive that conversation. `requireAccess()` (the
- * byte-for-byte copy of `apps/datatool/src/access.ts`) is registered with
+ * conversation URL can read and drive that conversation. `requireAccess()` (first
+ * copied from the retired datatool Worker's gate) is registered with
  * `app.use('*', …)` BEFORE every `app.route(...)` below, so it runs ahead of the
  * mounted routers too: `app.route()` merges a sub-app's routes into this router,
  * and Hono dispatches handlers in registration order, so a wildcard middleware

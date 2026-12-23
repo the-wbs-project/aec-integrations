@@ -13,7 +13,7 @@
  * detach in the same batch, BEFORE the DELETE: `planClaimRemovedThreadCloses` when the
  * claims are planned one by one, `claimRemovedThreadDetachWhere` when the delete is
  * set-based (both `lib/claim-thread-lifecycle.ts`). Raw-SQL lanes copy it
- * (`retract-product.ts`, the datatool prune, `vendor-held.mjs`). Then add the file to
+ * (`retract-product.ts`, `vendor-held.mjs`). Then add the file to
  * `ALLOWED` with the marker its detach carries. A one-off ops script may instead
  * refuse on a tier with `claim_threads`, with `AECI-1542: refuse` as the marker.
  *
@@ -43,7 +43,7 @@ const REPO = join(API_DIR, '..', '..');
 const META_DIR = join(API_DIR, 'migrations-pg', 'meta');
 
 /** The roots a claim delete can live in. `apps/web` never writes D1. */
-const SCAN_ROOTS = ['apps/api/src', 'apps/api/seed', 'apps/datatool/src', 'scripts'];
+const SCAN_ROOTS = ['apps/api/src', 'apps/api/seed', 'apps/api/scripts', 'scripts'];
 const SCAN_EXT = /\.(ts|mjs|js|sql|sh)$/;
 const SKIP = /(^|\/)(node_modules|migrations|test|dist|\.wrangler)(\/|$)|\.spec\.ts$/;
 
@@ -73,10 +73,9 @@ const ALLOWED: Record<string, { marker: string; how: string; notice?: true }> = 
     notice: true,
     how: 'product retraction: raw-SQL detach before the claims DELETE',
   },
-  'apps/datatool/src/prune-integrations.ts': {
-    marker: 'claimThreadDetachStatements(',
-    notice: true,
-    how: 'datatool prune: raw-SQL copy of the set-based detach',
+  'apps/api/src/lib/prune-integrations.ts': {
+    marker: 'claimRemovedThreadDetachWhere(',
+    how: 'ops:prune-integrations (AECI-2637, was the datatool prune): set-based detach',
   },
   'scripts/ops/2026-09-retraction-consumer/vendor-held.mjs': {
     marker: 'claimThreadDetachSql(',
@@ -174,7 +173,7 @@ describe('every claim delete detaches the thread (AECI-1542, §15.5)', () => {
 
   it('finds the known delete sites, so the scan is not vacuous', () => {
     expect(deleting).toContain('apps/api/src/lib/promote-claims.ts');
-    expect(deleting).toContain('apps/datatool/src/prune-integrations.ts');
+    expect(deleting).toContain('apps/api/src/lib/prune-integrations.ts');
   });
 
   it(`allows only files that handle the thread (tables: ${[...tables].sort().join(', ')})`, () => {

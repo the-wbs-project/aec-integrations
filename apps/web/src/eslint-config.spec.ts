@@ -137,10 +137,9 @@ describe('resolved ESLint config — constraint coverage per package and tier', 
   // apps/web-only BY CONSTRUCTION. Kept as a separate list because that scoping
   // is a decision, not an accident: `apps/api` holds 13 hex literals in
   // transactional email HTML that are CORRECT (email clients do not support CSS
-  // custom properties), and `apps/datatool` holds 28 more in an internal ops
-  // Worker with no design system. Moving these into CONSTRAINT_SYNTAX_SOURCE_ONLY
-  // would need 41 exemptions on day one; the `apiSource` assertion below is what
-  // fails if someone tries.
+  // custom properties). Moving these into CONSTRAINT_SYNTAX_SOURCE_ONLY would need
+  // that many exemptions on day one; the `apiSource` assertion below is what fails
+  // if someone tries.
   const WEB_COLOR_TIER = [
     CONSTRAINT.colorHex,
     CONSTRAINT.colorFunction,

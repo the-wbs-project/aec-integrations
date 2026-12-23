@@ -22,7 +22,7 @@ onlyBuiltDependencies:
 # validator('form'), css, csrf). Flue 2.2+ declares ^4.12.32; drop this
 # override when apps/agent moves to it.
 #
-# apps/agent stays on hono 4 while api, web and datatool run hono 5. Every
+# apps/agent stays on hono 4 while api and web run hono 5. Every
 # Flue release, 3.0.0-beta.4 included, declares hono ^4, and app.ts mounts
 # Flue's own Hono router inside ours, so the two must share a major. Move
 # apps/agent to hono 5 when Flue accepts it.

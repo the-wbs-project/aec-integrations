@@ -12,9 +12,9 @@
 # removed with the Prisma/Supabase-Postgres decommission (AECI-278): the app DB
 # is Cloudflare D1 (ADR 0016), so there is no Postgres app data to refresh.
 #
-#   - Staging **app data** (the D1 catalog + reviews) is now seeded/cloned with
-#     the Access-gated `apps/datatool` Worker (D1 copy/seed + Algolia reindex),
-#     not from a Postgres dump.
+#   - Staging **app data** is copied by the `tier-copy` workflow (AECI-2637:
+#     pg_dump of a source tier, Algolia reindex, cache purge), which replaced the
+#     retired `apps/datatool` Worker.
 #   - Staging **auth** is the single shared Supabase Auth project (ADR 0017) — it
 #     is never refreshed per-environment; test accounts are seeded out of band
 #     (`scripts/seed-staging-users.sql` against the auth project; see

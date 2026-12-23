@@ -61,13 +61,11 @@ export function rootLevelFiles(changedFiles) {
  *                          `docs/X.md §Y` pointer resolves to a real heading. Its
  *                          bot-traffic-classification-doc and collection-method-changes
  *                          specs compare doc tables with the code.
- *   apps/datatool/         apps/agent/src/access.spec.ts byte-compares its access.ts
- *                          with the datatool copy. apps/api imports and scans datatool
- *                          source (algolia-builder-parity, count-lockstep,
- *                          review-reply-ranking-firewall).
  *   apps/agent/            apps/api's count-lockstep spec scans agent source.
- *   apps/api/migrations-sqlite-archive/  apps/datatool and apps/agent apply the archived
- *                          SQLite migrations in their test D1 (src/test/d1.ts).
+ *   apps/api/migrations-pg/  apps/agent's test Postgres builds its template database
+ *                          from the API's Postgres baseline (src/test/pg-global-setup.ts).
+ *   apps/api/src/test/pg-server  apps/agent's globalSetup imports the API's embedded
+ *                          Postgres harness (AECI-2637).
  *   apps/api/src/,         packages/shared's version-diff consult-sites spec scans
  *   apps/web/src/          both trees.
  *   apps/api/eslint.config apps/web/src/eslint-config.spec.ts resolves apps/api's ESLint
@@ -79,9 +77,9 @@ export function rootLevelFiles(changedFiles) {
  */
 export const HIDDEN_READERS = [
   ['docs/', [API_PACKAGE]],
-  ['apps/datatool/', ['@aeci/agent', API_PACKAGE]],
   ['apps/agent/', [API_PACKAGE]],
-  ['apps/api/migrations-sqlite-archive/', ['@aeci/datatool', '@aeci/agent']],
+  ['apps/api/migrations-pg/', ['@aeci/agent']],
+  ['apps/api/src/test/pg-server', ['@aeci/agent']],
   ['apps/api/src/', ['@aeci/shared']],
   ['apps/web/src/', ['@aeci/shared']],
   ['apps/api/eslint.config', [WEB_PACKAGE]],

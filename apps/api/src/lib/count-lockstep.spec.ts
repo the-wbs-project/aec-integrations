@@ -523,13 +523,6 @@ export const LOCKSTEP_SITES: readonly LockstepSite[] = [
     arms: BOTH_ARMS,
   },
   {
-    id: '4',
-    file: '../datatool/src/prune-integrations.ts',
-    marker: 'UPDATE products SET integration_count',
-    proof: 'scan',
-    arms: BOTH_ARMS,
-  },
-  {
     id: '5',
     file: 'src/lib/algolia-transforms.ts',
     marker: 'export const algoliaProductConfig',
@@ -544,22 +537,6 @@ export const LOCKSTEP_SITES: readonly LockstepSite[] = [
     proof: 'executed',
     arms: BOTH_ARMS,
     vendorRule: 'vendor-reach',
-  },
-  {
-    id: '6b',
-    file: '../datatool/src/algolia-reindex.ts',
-    marker: 'export async function buildVendorRecords',
-    proof: 'scan',
-    arms: BOTH_ARMS,
-    vendorRule: 'vendor-reach',
-  },
-  {
-    id: '7',
-    file: '../datatool/src/algolia-reindex.ts',
-    marker: 'export async function buildProductRecords',
-    proof: 'excluded',
-    arms: BOTH_ARMS,
-    reason: 'reads the stored products.integration_count, downstream of site 1',
   },
   {
     id: '8a',
@@ -657,14 +634,6 @@ export const LOCKSTEP_SITES: readonly LockstepSite[] = [
     file: 'src/lib/algolia-sync.ts',
     marker: 'export async function buildIntegrationRequests',
     proof: 'executed',
-    arms: BOTH_ARMS,
-    deletes: true,
-  },
-  {
-    id: 'X2',
-    file: '../datatool/src/algolia-reindex.ts',
-    marker: 'export async function buildIntegrationRecords',
-    proof: 'scan',
     arms: BOTH_ARMS,
     deletes: true,
   },
@@ -1219,7 +1188,7 @@ describe('a retired row counts nowhere, on either arm (AECI-1010, AECI-1091 / §
       LOCKSTEP_SITES.filter((s) => s.deletes)
         .map((s) => s.id)
         .sort(),
-    ).toEqual(['15', '16', 'X1', 'X2']);
+    ).toEqual(['15', '16', 'X1']);
     // AECI-1091: every counting site reads both arms, except the one recorded gap.
     expect(LOCKSTEP_SITES.filter((s) => !s.arms.includes('evidenced')).map((s) => s.id)).toEqual([
       'X3',
@@ -1502,8 +1471,8 @@ describe('a row touching a hidden product counts nowhere, on either arm (AECI-12
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// AECI-1897: the two vendor rules. The public vendor `integration_count` (sites 6a,
-// 6b, 14a) is REACH: the distinct live delivered edges touching any of the vendor's
+// AECI-1897: the two vendor rules. The public vendor `integration_count` (sites 6a
+// and 14a) is REACH: the distinct live delivered edges touching any of the vendor's
 // visible products. The admin owner test (14b) stays BUILT-BY. Autodesk read 48
 // while its Forma product alone read 54, because the vendor figure counted only
 // the edges Autodesk built.
@@ -1670,32 +1639,19 @@ describe('the vendor rules: reach for the public count, built-by for ownership (
       expect(total).toBeLessThanOrEqual(perProduct.reduce((x, y) => x + y, 0));
     }));
 
-  it('the reach sites are 6a, 6b and 14a, and the owner site is 14b', async () => {
+  it('the reach sites are 6a and 14a, and the owner site is 14b', async () => {
     const byRule = (rule: LockstepSite['vendorRule']) =>
       LOCKSTEP_SITES.filter((site) => site.vendorRule === rule).map((site) => site.id);
-    expect(byRule('vendor-reach')).toEqual(['6a', '6b', '14a']);
+    expect(byRule('vendor-reach')).toEqual(['6a', '14a']);
     expect(byRule('vendor-owner')).toEqual(['14b']);
 
-    // 6a and 14a call the one builder. 6b is datatool's raw-SQL copy, which cannot
-    // import it, so its window must carry every disjunct and no built-by test.
+    // Both call the one builder. The datatool's raw-SQL copy (6b) went with the
+    // datatool (AECI-2637): the full reindex now runs these builders too.
     for (const site of LOCKSTEP_SITES.filter((s) => s.vendorRule === 'vendor-reach')) {
       const window = windowAfter(await readRaw(site.file), site.marker)!;
-      if (site.id === '6b') {
-        for (const leg of [
-          'ri.source_product_id IN (${owned})',
-          'ri.target_product_id IN (${owned})',
-          'rep.product_a_id IN (${owned})',
-          'rep.product_b_id IN (${owned})',
-          'rep.connector_product_id IN (${owned})',
-        ]) {
-          expect(window, `6b: missing ${leg}`).toContain(leg);
-        }
-        expect(window).toContain('WHERE pv.vendor_id = v.id AND ${visibleProductSqlIf(');
-      } else {
-        expect(window, `${site.id}: not on the shared builder`).toContain(
-          'vendorReachCountSql(\'"vendors"."id"\')',
-        );
-      }
+      expect(window, `${site.id}: not on the shared builder`).toContain(
+        'vendorReachCountSql(\'"vendors"."id"\')',
+      );
       expect(window, `${site.id}: the public count is reach, not built-by`).not.toMatch(
         /built_by_vendor_id/,
       );
@@ -1730,11 +1686,8 @@ describe('the shared lane adds no lockstep site (AECI-2344, §14.11)', () => {
       '1 src/lib/recompute-counts.ts',
       '2 scripts/reconcile-product-counts.ts',
       '3 scripts/reconcile-product-counts.ts',
-      '4 ../datatool/src/prune-integrations.ts',
       '5 src/lib/algolia-transforms.ts',
       '6a src/lib/algolia-transforms.ts',
-      '6b ../datatool/src/algolia-reindex.ts',
-      '7 ../datatool/src/algolia-reindex.ts',
       '8a src/lib/home-stats.ts',
       '8b src/lib/home-stats.ts',
       '8c src/lib/home-stats.ts',
@@ -1748,7 +1701,6 @@ describe('the shared lane adds no lockstep site (AECI-2344, §14.11)', () => {
       '15 src/lib/algolia-drift-deps.ts',
       '16 scripts/reconcile-algolia-drift.ts',
       'X1 src/lib/algolia-sync.ts',
-      'X2 ../datatool/src/algolia-reindex.ts',
       'X3 ../../packages/shared/src/taxonomy-counts.ts',
       'X4 src/lib/admin-analytics.ts',
       'X5 ../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs',

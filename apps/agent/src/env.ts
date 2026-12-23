@@ -1,7 +1,7 @@
 /**
  * Worker bindings + vars for the AECi agent Worker (spike).
  *
- * Hand-written in the `apps/datatool` style rather than generated: `wrangler
+ * Hand-written rather than generated: `wrangler
  * types` would also emit Flue's generated `FLUE_*` Durable Object namespaces,
  * which are build outputs and must not be hand-authored or checked in.
  *

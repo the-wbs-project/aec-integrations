@@ -14,7 +14,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | --- | --- | --- |
 | Route map | `src/app.ts` | The access gate, the chat page, two agent mounts, `POST /admin/reindex`. |
 | The agent, mounted twice | `src/agents/catalog.ts` | One instruction, one tool set, two `useModel(...)` calls. |
-| Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
+| Access gate | `src/access.ts` | First copied from the retired datatool Worker's gate, now the only copy. Fails closed. |
 | Six tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. |
@@ -210,7 +210,7 @@ The agent reads the app database through its **own** Hyperdrive config, never th
 
 The Worker fails closed. With neither a `TOOL_TOKEN` nor a verifiable Cloudflare Access assertion, every request is 403.
 
-A signed-in browser is verified against two plain vars in `wrangler.jsonc`, `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN`. Both hold the `AECi Non-Prod` Access app values, the same as `apps/datatool`. If either is missing, the Worker skips the Access check and a signed-in user still gets a 403. `src/wrangler-config.spec.ts` fails if either block drops them. If the hostname is ever moved to its own Access app, `ACCESS_AUD` must change to that app's AUD tag.
+A signed-in browser is verified against two plain vars in `wrangler.jsonc`, `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN`. Both hold the `AECi Non-Prod` Access app values. If either is missing, the Worker skips the Access check and a signed-in user still gets a 403. `src/wrangler-config.spec.ts` fails if either block drops them. If the hostname is ever moved to its own Access app, `ACCESS_AUD` must change to that app's AUD tag.
 
 ```bash
 pnpm --filter @aeci/agent build
@@ -329,7 +329,7 @@ Tests run under node against a real Postgres. The vitest globalSetup starts one 
 
 ## Not deployed by CI
 
-**This Worker is deployed by hand only, like `apps/datatool`.** No workflow builds it with Vite, deploys it, or verifies its version.
+**This Worker is deployed by hand only.** No workflow builds it with Vite, deploys it, or verifies its version.
 
 It is **not** outside the PR suite, though. `apps/*` is a pnpm workspace glob, and the root `pnpm lint`, `pnpm typecheck` and `pnpm test:unit` are `pnpm -r` fan-outs. So the required `Lint & typecheck` and `Unit tests` checks run this package's `lint`, `typecheck` and `test:unit` on every PR, and the root `format:check` covers its files. A lint, type, test or Prettier failure here blocks a merge to `main`. What CI does not catch is a broken Vite build or deploy config: run the two `deploy:dry-run` scripts above before merging anything that changes `vite.config.ts` or `wrangler.jsonc`, and re-deploy by hand afterwards. If this ever stops being a spike, wiring its build and deploy into `deploy.yml` is the first thing to do.
 

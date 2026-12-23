@@ -473,7 +473,7 @@ jobs:
           if-no-files-found: ignore
 
   # Everything that is not apps/api: the root `scripts/*.test.mjs`, apps/web
-  # (vitest + `ng test`), packages/shared, apps/agent, apps/datatool. The
+  # (vitest + `ng test`), packages/shared, apps/agent. The
   # filter excludes the workspace root by name, because the root's own
   # `test:unit` script recurses into every package, apps/api included.
   unit-web:
@@ -524,7 +524,7 @@ jobs:
           pnpm --filter @aeci/web run test:component
       - name: Coverage advisory (non-blocking)
         if: ${{ !cancelled() && github.event_name == 'push' }}
-        run: node scripts/ci/coverage-advisory.mjs apps/web packages/shared apps/agent apps/datatool
+        run: node scripts/ci/coverage-advisory.mjs apps/web packages/shared apps/agent
       - name: Upload coverage report
         if: ${{ always() && github.event_name == 'push' }}
         uses: actions/upload-artifact@v6
@@ -534,7 +534,6 @@ jobs:
             apps/web/coverage
             packages/shared/coverage
             apps/agent/coverage
-            apps/datatool/coverage
           retention-days: 7
           if-no-files-found: ignore
 

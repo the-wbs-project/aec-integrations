@@ -364,6 +364,23 @@ describe('pruneExecute', () => {
     ]);
   });
 
+  it('recomputes the stored taxonomy term counts in the same batch (AECI-2257)', async () => {
+    await t.run(
+      "INSERT INTO taxonomy_categories (id, slug, name, integration_count, created_at, updated_at) VALUES ('cat-1', 'pm', 'PM', 2, ?, ?)",
+      TS,
+      TS,
+    );
+    await t.run(
+      "INSERT INTO product_categories (product_id, category_id, created_at) VALUES ('prod-1', 'cat-1', ?)",
+      TS,
+    );
+    const plan = await prunePlan(t.db, [ORPHAN]);
+    await pruneExecute(t.db, [ORPHAN], plan.affectedProductIds);
+    expect(
+      await t.get("SELECT integration_count AS c FROM taxonomy_categories WHERE id = 'cat-1'"),
+    ).toEqual({ c: 1 });
+  });
+
   it('the recount counts a live evidenced pair and drops a retired one (AECI-1091)', async () => {
     await t.run(
       "INSERT INTO products (id, slug, name, promotion_status, created_at, updated_at) VALUES ('prod-c','agave','Agave','promoted',?,?), ('prod-d','workato','Workato','promoted',?,?)",

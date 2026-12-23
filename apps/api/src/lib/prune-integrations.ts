@@ -43,7 +43,9 @@
  * **What changed in the port.** The schema is fixed on Postgres (one baseline, every
  * column present), so the D1 tool's column probes are gone. The private-thread detach is
  * the API's own `claimRemovedThreadDetachWhere`, not a raw-SQL copy, and the recount is
- * the API's `integrationCountRecomputeStmts`. The whole delete, detach and recount is one
+ * the API's `integrationCountRecomputeStmts`. The stored taxonomy term counts are
+ * recomputed in the same batch (`taxonomyCountRecomputeStmts`, AECI-2257), which the
+ * datatool prune never did. The whole delete, detach and recount is one
  * `runBatch` transaction. The rollback SQL uses `ON CONFLICT DO NOTHING` so a partial
  * replay is safe to re-run.
  */
@@ -55,6 +57,7 @@ import { runBatch, type BatchStmt } from '../db/batch';
 import type { Db } from '../db/client';
 import { claimRemovedThreadDetachWhere } from './claim-thread-lifecycle';
 import { integrationCountRecomputeStmts } from './recompute-counts';
+import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
 
 /** Upper bound on a single prune, so a malformed paste can't become a mass delete. */
 export const MAX_PRUNE_IDS = 500;
@@ -437,6 +440,9 @@ export async function pruneExecute(
     db.execute(sql`DELETE FROM claims WHERE integration_id IN ${deletable}`),
     db.execute(sql`DELETE FROM integrations WHERE id IN ${list}${sql.raw(NOT_VENDOR_HELD_SQL)}`),
     ...integrationCountRecomputeStmts(db, affectedProductIds),
+    // The stored term counts count live edges too (AECI-2257), so a prune moves them.
+    // The datatool prune never recomputed them; the port does.
+    ...taxonomyCountRecomputeStmts(db),
   ];
   await runBatch(db, stmts as [BatchStmt, ...BatchStmt[]]);
 

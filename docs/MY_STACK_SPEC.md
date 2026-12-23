@@ -111,14 +111,16 @@ These rules are the "real access controls".
    account's list. `docs/AUTH_AND_RLS.md` §4 is the guard model.
 2. **No operator surface. Rule 9 governs direct database access.** No admin page, admin endpoint, export, data-quality check or ops script reads
    list rows or labels. Admin reports may show counts of lists and items, never their contents.
-   **A copy between tiers never carries a list (AECI-2468).** The data tool (`apps/datatool`) copies the
-   database from one tier to another. It never loads `stack_items` or `stack_groups`. It clears the
-   destination's rows and leaves both tables empty, and no option turns that off (`NEVER_COPY_TABLES` in
-   `apps/datatool/src/copy.ts`). A copy on staging or demo would outlive the owner's account deletion and
-   an employer's notice (§11). Every later `stack_*` table that holds per-reader data joins that list.
-   `stack_email_consents` (step D) will. `stack_usage_snapshots` (step C) holds no account id, so it is
-   copied with the catalog. A test in `apps/datatool/src/copy.spec.ts` fails until a new `stack_*` table
-   is put on one list or the other.
+   **A copy between tiers never carries a list (AECI-2468, AECI-2637).** The tier copy
+   (`ops:tier-copy`, `apps/api/scripts/lib/tier-copy.ts`, run by the `tier-copy` workflow) copies the
+   database from one tier onto staging or demo. It excludes the data of every `stack_*` table by name
+   pattern, checks the dump for any `stack_*` data before it restores, and empties the destination's
+   `stack_*` tables. No option turns that off. It never reads a `stack_*` row on either tier, not even
+   to count. A copy on staging or demo would outlive the owner's account deletion and an employer's
+   notice (§11). The pattern covers every later `stack_*` table with no list to update, so
+   `stack_email_consents` (step D) and `stack_usage_snapshots` (step C) are never copied either. A
+   destination's usage snapshots start empty. `apps/api/src/lib/tier-copy.spec.ts` proves a source
+   `stack_*` row does not arrive and a destination row is gone.
 3. **Audit rows record the change, not the contents.** Each write is domain state, so it emits an
    `audit_log` row in the same `db.batch` (`apps/api/src/lib/audit.ts`). The row's action says what kind of
    change it was, for example `stack.item_added`. It holds no product id, no group id and no label. This
@@ -153,7 +155,9 @@ These rules are the "real access controls".
    `stack_groups` or any later `stack_*` table that holds account data. Not to debug something else, not
    to check a migration, and not even to count rows. The one standing path is
    `ops:stack-employer-delete` (§11.2), which prints account ids and counts only. The rule covers every
-   route to the data: `wrangler d1 execute`, the Cloudflare dashboard and MCP, D1 Time Travel and exports.
+   route to the data: `wrangler d1 execute`, the Cloudflare dashboard and MCP, D1 Time Travel and exports,
+   and on Postgres `psql` or any client on an `AECI_PG_URL_*` string, `pg_dump` and a provider backup
+   (AECI-2637). The tier copy is not an exception: it dumps no `stack_*` data and reads no `stack_*` row.
    When a rule 8 case applies, open or use a Linear issue first, and record on it who looked, when, which
    case applied and which accounts. Read the fewest rows that settle the matter, and prefer ids and counts
    to contents. Never paste a product, a group label or a list into the issue, a log or a chat. The

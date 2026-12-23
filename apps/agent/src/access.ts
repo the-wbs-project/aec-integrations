@@ -1,5 +1,5 @@
 /**
- * In-Worker authentication for the datatool API routes — defense in depth on top
+ * In-Worker authentication for the agent Worker's routes, defense in depth on top
  * of the edge Cloudflare Access gate (so a direct origin hit can't bypass it).
  * Two accepted credentials, fail-closed to 403 otherwise:
  *

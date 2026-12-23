@@ -325,6 +325,30 @@ describe.skipIf(!TOOLS)('runTierCopy end to end on two local databases', () => {
     await dest.query('DELETE FROM page_views');
   }, 60_000);
 
+  it('the CLI runs the copy end to end from the two env vars, and prints no secret', async () => {
+    await dest.query(
+      `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES ('v-cli', 'v-cli', 'CLI', $1, $1)`,
+      [NOW],
+    );
+    const lines: string[] = [];
+    const env = {
+      [pgUrlEnvVar('staging', 'readonly')]: withDatabase(url, sourceDb),
+      [pgUrlEnvVar('demo', 'migrator')]: withDatabase(url, destDb),
+    };
+    const code = await main(
+      ['--source', 'staging', '--dest', 'demo', '--apply'],
+      env,
+      (l) => lines.push(l),
+      (l) => lines.push(l),
+    );
+    expect(code).toBe(0);
+    expect((await dest.query('SELECT id FROM vendors ORDER BY id')).rows).toEqual([
+      { id: 'v-src' },
+    ]);
+    const password = new URL(url).password;
+    expect(lines.join('\n')).not.toContain(password);
+  }, 60_000);
+
   it('refuses when the migration ledgers differ, and writes nothing', async () => {
     await dest.query('CREATE SCHEMA IF NOT EXISTS drizzle');
     await dest.query(
