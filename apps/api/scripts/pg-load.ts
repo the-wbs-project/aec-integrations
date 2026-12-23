@@ -542,7 +542,9 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
     return 1;
   }
   try {
-    io.log(
+    // d1-count-sql may print its SQL to stdout for capture, so its header goes to stderr.
+    const header = args.command === 'd1-count-sql' && !args.outPath ? io.error : io.log;
+    header(
       `Export: ${args.exportPath} (${(src.bytes / 1e6).toFixed(1)} MB, ${src.tables.size} tables, parsed in ${seconds(io.now() - t0)})`,
     );
 
