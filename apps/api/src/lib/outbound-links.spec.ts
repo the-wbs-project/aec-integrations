@@ -45,6 +45,7 @@ import {
   type LinkCheckResult,
   type LinkCheckRow,
 } from './outbound-links';
+import { withFailingBatches } from '../test/racing-factory';
 
 // ─── Fetch stubs ─────────────────────────────────────────────────────────────
 
@@ -624,12 +625,7 @@ describe('processLinkCheckMessage', () => {
   it('throws when D1 fails, so the queue retries the message', async () => {
     const f = byUrl();
     // Reads and statement builders work; only the write batch fails.
-    const failing = new Proxy(t.db, {
-      get: (target, prop, receiver) =>
-        prop === 'batch'
-          ? () => Promise.reject(new Error('D1 down'))
-          : (Reflect.get(target, prop, receiver) as unknown),
-    });
+    const failing = withFailingBatches(t.db, () => new Error('D1 down'));
     await expect(
       processLinkCheckMessage({
         db: failing,

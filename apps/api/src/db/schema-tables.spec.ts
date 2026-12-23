@@ -19,11 +19,12 @@ describe('SCHEMA_TABLE_NAMES', () => {
   it('names exactly the user tables the migrations create', async () => {
     const live = (
       await t.all<{ name: string }>(
-        `SELECT name FROM sqlite_master WHERE type = 'table'
-           AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'
-         ORDER BY name`,
+        `SELECT table_name AS name FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
       )
-    ).map((r) => r.name);
+    )
+      .map((r) => r.name)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     expect(SCHEMA_TABLE_NAMES).toEqual(live);
   });
 

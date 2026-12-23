@@ -368,7 +368,7 @@ describe('GET /api/vendor/notifications — thread_message rows (AECI-1539 / §1
       await t.db
         .update(auditLog)
         .set({ createdAt: new Date(Date.now() - (10 - i) * 60_000).toISOString() })
-        .where(sql`json_extract(${auditLog.metadata}, '$.messageId') = ${uuid(50 + i)}`);
+        .where(sql`${auditLog.metadata}->>'messageId' = ${uuid(50 + i)}`);
     }
     await threadMessage(VENDOR, { threadId: OTHER_THREAD, messageId: uuid(60) });
     await ledgerRow();

@@ -483,16 +483,18 @@ describe('events', () => {
   });
 
   it('a backfill that lands between the read and the batch trips the session key, and the sync re-plans', async () => {
-    const batch = t.db.batch.bind(t.db);
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
     let raced = false;
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: unknown[]) => {
-      // The sync's batch (ledger, acceptance, link, email, licenses): the reconcile
-      // records the same session first.
-      if (!raced && stmts.length > 3) {
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (
+      fn: () => Promise<unknown>,
+    ) => {
+      // The sync's batch, the first this request runs: the reconcile records the
+      // same session first.
+      if (!raced) {
         raced = true;
         await t.db.insert(agreementAcceptances).values(backfilledAcceptance);
       }
-      return batch(stmts as never);
+      return batch(fn);
     }) as never);
     const res = await post(checkoutEvent('evt_mid'));
     spy.mockRestore();

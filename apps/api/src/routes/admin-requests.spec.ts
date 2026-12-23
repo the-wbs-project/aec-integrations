@@ -931,8 +931,8 @@ describe('AECI-1948: the outcome email to the sender', () => {
     await seed(correctionRow());
     const send = vi.fn<SendCorrectionReply>(async () => 'sent');
     // The other admin's decision lands between this request's preload and its batch.
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (stmts) => {
       await t.db
         .update(vendorRequests)
         .set({ status: 'resolved' })

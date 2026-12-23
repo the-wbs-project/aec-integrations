@@ -45,6 +45,7 @@ import {
   createUpdateStackSettingsHandler,
   STACK_UNFORWARDED_ACTIONS,
 } from './my-stack';
+import { runBatch } from '../db/batch';
 
 vi.mock('../posthog', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../posthog')>()),
@@ -613,14 +614,14 @@ describe('groups', () => {
     await t.db.insert(stackGroups).values({ profileId: ME, label: 'Field tools', position: 0 });
     const { db } = t.factory(TEST_ENV);
     await expect(
-      db.batch([
+      runBatch(db, [
         db.insert(stackGroups).values({ profileId: ME, label: 'field tools', position: 1 }),
         stackGroupDuplicateSentinel(db, ME, 'field tools'),
       ] as never),
     ).rejects.toSatisfy(isStackLimitAbort);
     expect(await t.db.select().from(stackGroups)).toHaveLength(1);
     // A different name passes the same sentinel.
-    await db.batch([
+    await runBatch(db, [
       db.insert(stackGroups).values({ profileId: ME, label: 'Estimating', position: 1 }),
       stackGroupDuplicateSentinel(db, ME, 'Estimating'),
     ] as never);

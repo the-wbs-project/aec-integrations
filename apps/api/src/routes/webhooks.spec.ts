@@ -414,8 +414,8 @@ describe('POST /api/webhooks/linear — the instance was pruned (AECI-1913)', ()
 
   it('a concurrent delivery that restored the instance first fails this batch whole', async () => {
     await seedPrunedRequest('correction');
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (stmts) => {
       // The other delivery commits its restore between this one's read and its batch.
       await t.db.insert(workflowInstances).values({
         id: 'restored-request-' + REQUEST_ID,

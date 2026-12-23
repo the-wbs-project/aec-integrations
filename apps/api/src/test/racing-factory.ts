@@ -50,3 +50,23 @@ export function racingFactory(
     return run();
   });
 }
+
+/**
+ * `db` with every `runBatch` rejecting with `fail()`, as an outage or a statement limit
+ * would. Reads and builders still work. A fresh prototype-linked object, so `db` itself
+ * is untouched.
+ */
+export function withFailingBatches<D extends { $client: AppPgClient }>(
+  db: D,
+  fail: () => Error,
+): D {
+  const real = db.$client;
+  const client = {
+    query: real.query.bind(real),
+    end: real.end.bind(real),
+    exclusive: () => Promise.reject(fail()),
+  } as unknown as AppPgClient;
+  const out = Object.create(db) as D;
+  Object.defineProperty(out, '$client', { value: client });
+  return out;
+}

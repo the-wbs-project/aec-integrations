@@ -598,8 +598,8 @@ describe('GET/POST /api/seat-invites/:token', () => {
     const row = await seedInvite();
     const auditsBefore = (await t.db.select().from(auditLog)).length;
 
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (stmts: never) => {
       await t.db
         .update(vendorSeatInvites)
         .set({ revokedAt: new Date().toISOString() })

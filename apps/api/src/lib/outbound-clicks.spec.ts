@@ -100,9 +100,9 @@ describe('writeOutboundClickDay: the ledger invariant', () => {
 
   it('leaves the day a gap when the write stops between batches, never a partial figure', async () => {
     await write('2026-12-15', [row({ clicks: 7 })]);
-    const real = t.db.batch.bind(t.db);
+    const real = t.db.$client.exclusive.bind(t.db.$client);
     let calls = 0;
-    vi.spyOn(t.db, 'batch').mockImplementation(((stmts: Parameters<typeof real>[0]) => {
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementation(((stmts: Parameters<typeof real>[0]) => {
       calls += 1;
       if (calls === 2) return Promise.reject(new Error('D1 went away'));
       return real(stmts);

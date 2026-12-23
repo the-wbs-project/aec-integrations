@@ -64,6 +64,7 @@ import {
 } from './email';
 import { sha256OfBytes } from './legal-versions';
 import { EXPIRY_STAMP_CHUNK } from './license';
+import { withFailingBatches } from '../test/racing-factory';
 
 // AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
 vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
@@ -1066,13 +1067,7 @@ describe('the §26.5 forward — one request per sweep, not one per vendor (AECI
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { sendVendorEmail, sendAdminEmail } = seams();
     // Every stamp batch fails: D1 is down after the emails went out.
-    const failingDb = new Proxy(t.db, {
-      get(target, prop, receiver) {
-        if (prop === 'batch') return () => Promise.reject(new Error('D1 unavailable'));
-        const value = Reflect.get(target, prop, receiver) as unknown;
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
+    const failingDb = withFailingBatches(t.db, () => new Error('D1 unavailable'));
 
     const result = await runEntitlementExpirySweep(
       ctx({ POSTHOG_PROJECT_KEY: 'phc_test' }),

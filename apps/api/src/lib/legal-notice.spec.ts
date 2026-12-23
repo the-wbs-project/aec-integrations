@@ -57,6 +57,7 @@ import {
 } from './legal-notice';
 import { sha256OfBytes, type LegalVersionRow } from './legal-versions';
 import { ledgerDb } from './notifications/send-ledger';
+import { withFailingBatches } from '../test/racing-factory';
 
 // AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
 vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
@@ -859,17 +860,7 @@ describe('the delivery record, second review', () => {
     await seedSeat(u(11), V1);
     const row = await seedVersion();
     // Reads work; the delivery-row batch fails, as a D1 limit or outage would.
-    const failingDb = new Proxy(t.db, {
-      get(target, prop, receiver) {
-        if (prop === 'batch') {
-          return async () => {
-            throw new Error('too many SQL variables');
-          };
-        }
-        const value = Reflect.get(target, prop, receiver);
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
+    const failingDb = withFailingBatches(t.db, () => new Error('too many SQL variables'));
     const sendBatch = vi.fn(async (_m: unknown[]) => {});
     const fan = await fanOutLegalNotice(target({ sendBatch }), failingDb, row, NOW);
     // The email still goes, but the row will not claim success.
