@@ -8,8 +8,9 @@
  *     NULL against the empty string, a U+0000 failure, invalid UTF-8 and type mismatches.
  *   - A full preflight, load and verify. When `apps/api/migrations-pg/` exists (the
  *     Postgres baseline, AECI-2619) the target is that baseline and the export is built
- *     from the archived D1 migrations (`migrations-sqlite-archive/`) plus the local seeds.
- *     Until then it falls back to the fixture.
+ *     from the archived D1 migrations (`migrations-sqlite-archive/`) plus the last SQLite
+ *     seeds, frozen as a fixture in `scripts/fixtures/pg-load/sqlite-seeds/` (AECI-2630
+ *     ported `seed/` to Postgres SQL). Until then it falls back to the fixture.
  *
  * `AECI_PG_LOAD_BENCH=1` adds a timed load of a synthetic export of about 170 MB.
  */
@@ -29,6 +30,26 @@ const API_DIR = resolve(__dirname, '../..');
 const FIXTURE = join(API_DIR, 'scripts/fixtures/pg-load');
 const BASELINE_DIR = join(API_DIR, 'migrations-pg');
 const D1_MIGRATIONS_DIR = join(API_DIR, 'migrations-sqlite-archive');
+const SQLITE_SEEDS_DIR = join(FIXTURE, 'sqlite-seeds');
+/** The `db:seed:local` order the SQLite seeds were applied in, frozen with them. */
+const SQLITE_SEED_ORDER = [
+  'taxonomy.sql',
+  'data-objects.sql',
+  'trades.sql',
+  'catalog.sql',
+  'phase2-fixtures.sql',
+  'auth-fixtures.sql',
+  'connector-fixtures.sql',
+  'sync-service-owner-fixtures.sql',
+  'extension-fixtures.sql',
+  'review-response-fixtures.sql',
+  'review-update-fixtures.sql',
+  'long-list-fixtures.sql',
+  'product-relations-fixtures.sql',
+  'connector-lists-fixtures.sql',
+  'search-console-fixtures.sql',
+  'taxonomy-counts.sql',
+];
 const LOCAL_RO = pgUrlEnvVar('local', 'readonly');
 const LOCAL_MIGRATOR = pgUrlEnvVar('local', 'migrator');
 
@@ -359,7 +380,7 @@ function dumpLikeWrangler(db: Database.Database): string {
   return `${lines.join('\n')}\n`;
 }
 
-async function baselineExport(): Promise<string> {
+function baselineExport(): string {
   const db = new Database(':memory:');
   try {
     for (const f of readdirSync(D1_MIGRATIONS_DIR)
@@ -367,9 +388,7 @@ async function baselineExport(): Promise<string> {
       .sort()) {
       db.exec(readFileSync(join(D1_MIGRATIONS_DIR, f), 'utf8'));
     }
-    const seedsPath: string = join(API_DIR, 'scripts/lib/local-seeds.mjs');
-    const seeds = (await import(seedsPath)) as { buildSeedSql: (dir: string) => string };
-    db.exec(seeds.buildSeedSql(join(API_DIR, 'seed')));
+    for (const f of SQLITE_SEED_ORDER) db.exec(readFileSync(join(SQLITE_SEEDS_DIR, f), 'utf8'));
     return dumpLikeWrangler(db);
   } finally {
     db.close();
@@ -396,7 +415,7 @@ describe(`pg-load full run on ${useBaseline ? 'the Postgres baseline (migrations
         },
       );
       expect(code, log.join('\n')).toBe(0);
-      file = writeExport('baseline.sql', await baselineExport());
+      file = writeExport('baseline.sql', baselineExport());
     } else {
       await pg.createDatabase(name);
       await pg.query(readFileSync(join(FIXTURE, 'schema.sql'), 'utf8'), name);
@@ -408,6 +427,14 @@ describe(`pg-load full run on ${useBaseline ? 'the Postgres baseline (migrations
     expect(load.code, load.all).toBe(0);
     const verify = await run(['verify', '--local', '--export', file], name);
     expect(verify.code, verify.all).toBe(0);
+    expect(verify.all).toContain('VERIFY CLEAN.');
+    if (useBaseline) {
+      // A real run, not an empty one: the seeded catalog crosses into the baseline.
+      const loaded = /Loaded (\d+) rows into (\d+) tables/.exec(load.all);
+      expect(loaded, load.all).not.toBeNull();
+      expect(Number(loaded![1])).toBeGreaterThan(500);
+      expect(Number(loaded![2])).toBeGreaterThan(100);
+    }
   }, 300_000);
 });
 

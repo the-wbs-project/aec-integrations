@@ -87,7 +87,9 @@ own. The demo rehearsal (AECI-2645) records the real figure.
 - `src/lib/pg-load-convert.spec.ts`: conversion, CSV encoding, checksum, load order, flags.
 - `src/lib/pg-load.spec.ts`: preflight, load and verify on a real local Postgres. Fixtures
   are in `scripts/fixtures/pg-load/`. Once `apps/api/migrations-pg/` exists, its full-run
-  case loads the D1 migrations and local seeds into the real baseline instead.
+  case builds a SQLite database from the archived D1 migrations and the last SQLite seeds
+  (frozen in `scripts/fixtures/pg-load/sqlite-seeds/`, because `seed/` is Postgres SQL
+  now), and loads that into the real baseline instead.
 - `AECI_PG_LOAD_BENCH=1` adds the timed load above.
 
 ## Not done
