@@ -1058,7 +1058,7 @@ CREATE TABLE "product_versions" (
 	"label" text NOT NULL,
 	"released_at" text,
 	"sunset_at" text,
-	"sort_key" integer NOT NULL,
+	"sort_key" bigint NOT NULL,
 	"created_at" text NOT NULL,
 	"updated_at" text NOT NULL
 );

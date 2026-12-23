@@ -973,7 +973,7 @@ export const productVersions = pgTable(
     label: text('label').notNull(),
     releasedAt: text('released_at'),
     sunsetAt: text('sunset_at'),
-    sortKey: integer('sort_key').notNull(),
+    sortKey: bigint('sort_key', { mode: 'number' }).notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
