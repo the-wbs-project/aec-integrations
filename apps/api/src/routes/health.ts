@@ -7,6 +7,7 @@ import type { Env } from '../env';
 import { json } from '../http';
 import type { DbFactory } from '../lib/handler-utils';
 import { dbRun } from '../db/raw';
+import { withoutQueryLog } from '../db/query-log';
 
 export type HealthResponse =
   | { ok: true; db: 'ok'; latencyMs: number }
@@ -41,8 +42,10 @@ export class HealthTimeoutError extends Error {
  * (`scripts/verify-health.sh`).
  *
  * The handler writes no log line on success (AECI-2418). The gates and uptime checks
- * call it often, and a line per call hid real events. The client's own query log
- * (`db/query-log.ts`) still records the statement, as it does for every request. A
+ * call it often, and a line per call hid real events. The probe runs inside
+ * `withoutQueryLog`, so the client's query log (`db/query-log.ts`) writes no start or
+ * finish line for it or its connect. A hung probe still shows in the slow-request
+ * snapshot. A
  * failure logs the database error with its latency, to the console and to PostHog Logs.
  */
 
@@ -69,7 +72,10 @@ export function createHealthHandler(
     try {
       // `getDb` throws when the Hyperdrive binding is missing: that is a failed probe too.
       const { db } = dbFor(c.env);
-      await withTimeout(dbRun(db, sql`SELECT 1`), timeoutMs);
+      await withTimeout(
+        withoutQueryLog(() => dbRun(db, sql`SELECT 1`)),
+        timeoutMs,
+      );
       const latencyMs = Math.round(performance.now() - started);
       const body: HealthResponse = { ok: true, db: 'ok', latencyMs };
       return json(body);

@@ -20,8 +20,9 @@ the D1-era `d1_*` spans with `db.query.text` are gone. Two records replace them:
 
 - **The query log in the `logs` table.** `apps/api/src/db/query-log.ts` writes a
   `Starting DB Query` and a `Finished DB Query` line for every statement, with its text cut to
-  160 characters, its `outcome` and its `duration_ms`. Bound values are never logged. Recipes 2,
-  4 and 5 read it.
+  160 characters, its `outcome` and its `duration_ms`. Bound values are never logged. The one
+  exception is the `GET /api/health` probe, which writes no lines (AECI-2418). Recipes 2, 4 and
+  5 read it.
 - **The Postgres server log.** A failing statement is logged there with its full text, by
   Postgres's default `log_min_error_statement = error`. `pnpm --filter @aeci/api db:local-pg
   status` prints the log path (`docs/local-dev.md` §1a).

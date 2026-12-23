@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../env';
 import { AppPgClient, getDb, stripNulParams, withDbInvocation } from './client';
+import { snapshotOpenDbCalls, withoutQueryLog } from './query-log';
 
 function stub(answer?: (text: string) => Promise<unknown>) {
   const executed: string[] = [];
@@ -139,6 +140,46 @@ describe('AppPgClient', () => {
     const client = new AppPgClient(() => s.pgClient);
     await client.query({ text: 'insert into t values ($1, $2)', values: ['a\u0000b', 3] } as never);
     expect(s.params[0]).toEqual(['ab', 3]);
+  });
+});
+
+describe('withoutQueryLog (AECI-2418)', () => {
+  const dbLines = (log: { mock: { calls: unknown[][] } }) =>
+    log.mock.calls.filter(([line]) =>
+      /DB Query/.test((line as { message?: string } | undefined)?.message ?? ''),
+    );
+
+  it('writes no start or finish line, for the statement or the connect it opens', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const client = new AppPgClient(() => stub().pgClient);
+    await withoutQueryLog(() => client.query('select 1'));
+    expect(dbLines(log)).toEqual([]);
+    log.mockRestore();
+  });
+
+  it('leaves a statement outside the scope logged, even one running at the same time', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const quiet = new AppPgClient(() => stub().pgClient);
+    const loud = new AppPgClient(() => stub().pgClient);
+    await Promise.all([withoutQueryLog(() => quiet.query('select 1')), loud.query('select 2')]);
+    // The loud client's connect and query, each with a start and a finish line.
+    expect(dbLines(log)).toHaveLength(4);
+    expect(dbLines(log).every(([line]) => (line as { sql: string }).sql !== 'select 1')).toBe(true);
+    log.mockRestore();
+  });
+
+  it('still shows in the open-call snapshot while it waits', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const client = new AppPgClient(() => stub(() => gate).pgClient);
+    const pending = withoutQueryLog(() => client.query('select 1'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(snapshotOpenDbCalls().oldest?.sql).toBe('select 1');
+    release();
+    await pending;
+    expect(snapshotOpenDbCalls().count).toBe(0);
+    log.mockRestore();
   });
 });
 

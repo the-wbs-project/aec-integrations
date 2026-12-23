@@ -12,6 +12,8 @@
 // statement text. A cancelled request can leave a call that never settles, so a
 // snapshot drops entries older than STALE_CALL_MS and `beginQuery` caps the set.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 const MAX_SQL_CHARS = 160;
 const MAX_OPEN_CALLS = 256;
 const STALE_CALL_MS = 5 * 60_000;
@@ -24,6 +26,22 @@ export interface OpenCall {
   op: DbOperation;
   sql: string;
   startedAt: number;
+  /** Writes no start or finish line. See {@link withoutQueryLog}. */
+  unlogged?: boolean;
+}
+
+const unloggedScope = new AsyncLocalStorage<true>();
+
+/**
+ * Run `fn` with no start or finish line for the statements it runs, or the connect they
+ * open (AECI-2418). Only `GET /api/health` uses it (`routes/health.ts`): deploy gates and
+ * uptime checks poll that probe often, and two lines per poll buried real events. The
+ * scope is `fn`'s own async call tree, so a concurrent request's statements stay logged.
+ * The statements still join the open-call set, so a probe that hangs still shows in the
+ * slow-request snapshot. The statement text is untouched.
+ */
+export function withoutQueryLog<T>(fn: () => Promise<T>): Promise<T> {
+  return unloggedScope.run(true, fn);
 }
 
 const openCalls = new Set<OpenCall>();
@@ -60,16 +78,24 @@ export function snapshotOpenDbCalls(now = Date.now()): OpenDbCalls {
   };
 }
 
-/** Log the start of a call and add it to the open set. */
+/** Log the start of a call and add it to the open set. Inside {@link withoutQueryLog} the
+ *  call only joins the set. */
 export function beginQuery(op: DbOperation, sql: string): OpenCall {
+  const unlogged = unloggedScope.getStore() === true;
   const startedAt = Date.now();
-  const call: OpenCall = { id: ++nextCallId, op, sql: sql.slice(0, MAX_SQL_CHARS), startedAt };
+  const call: OpenCall = {
+    id: ++nextCallId,
+    op,
+    sql: sql.slice(0, MAX_SQL_CHARS),
+    startedAt,
+    ...(unlogged ? { unlogged } : {}),
+  };
   if (openCalls.size >= MAX_OPEN_CALLS) {
     const first = openCalls.values().next().value;
     if (first) openCalls.delete(first);
   }
   openCalls.add(call);
-  if (logLines)
+  if (logLines && !unlogged)
     console.log({
       message: `Starting DB Query - ${new Date(startedAt).toISOString()}`,
       query_id: call.id,
@@ -83,7 +109,7 @@ export function beginQuery(op: DbOperation, sql: string): OpenCall {
 export function finishQuery(call: OpenCall, outcome: 'ok' | 'error', rows?: number | null): void {
   openCalls.delete(call);
   const finishedAt = Date.now();
-  if (logLines)
+  if (logLines && !call.unlogged)
     console.log({
       message: `Finished DB Query ${new Date(finishedAt).toISOString()}`,
       query_id: call.id,
