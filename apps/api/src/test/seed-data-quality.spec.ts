@@ -26,7 +26,7 @@ import {
   buildSeedSql,
   ID_MARKER,
   mulberry32,
-  PRODUCTS_QUERY_POSTGRES,
+  PRODUCTS_QUERY,
   Rng,
   type ProductInput,
 } from '@aeci/shared/seed-reviews';
@@ -175,7 +175,7 @@ describe('review seeder: its rows raise no error-severity finding (AECI-1936)', 
     try {
       for (const file of [...CHAIN, FIXTURE, SETTLE]) await apply(t, file);
 
-      const rows = (await t.all(PRODUCTS_QUERY_POSTGRES)) as Array<{
+      const rows = (await t.all(PRODUCTS_QUERY)) as Array<{
         id: string;
         slug: string;
         name: string;
