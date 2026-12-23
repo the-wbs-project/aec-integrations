@@ -358,7 +358,7 @@ consumer delivers it a moment later. With `REVIEW_APP_OWNERSHIP_URL` and `_TOKEN
 `apps/api/.dev.vars`, which is the default, each delivery writes an `unconfigured` row to the local
 `ownership_sync_deliveries` table and nothing leaves the machine. To exercise the HTTP path, point the
 URL at a mock receiver on localhost. Never point it at the real review app from a workspace.
-`ops:backfill-ownership-sync -- --local` dry-runs against the local database. `--apply` is refused locally,
+`ops:backfill-ownership-sync -- --local` dry-runs against the local Postgres named by `AECI_PG_URL_LOCAL_READONLY`. `--apply` is refused locally,
 because the local queue cannot be published to from outside `wrangler dev`.
 
 ### 4.3 Turnstile is off locally unless you add test keys (AECI-1457)

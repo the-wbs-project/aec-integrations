@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { main } from '../../scripts/backfill-ownership-sync';
+import { scriptDbOver } from '../../scripts/lib/pg-script-db';
+import { vendors } from '../db/schema';
+import { makeTestDb } from '../test/d1';
+
 import {
   buildOwnedVendorsSql,
   parseBackfillArgs,
@@ -14,14 +19,19 @@ const NOW = new Date('2026-10-20T00:00:00.000Z');
 
 describe('parseBackfillArgs (AECI-1418, ruling Q7)', () => {
   it('is a dry run by default', () => {
-    const args = parseBackfillArgs(['--env', 'production']);
+    const args = parseBackfillArgs(['--env', 'production', '--allow-production']);
     expect(args).toMatchObject({ ok: true, apply: false, target: { label: 'production' } });
   });
 
-  it('refuses production --apply without --allow-production', () => {
-    const args = parseBackfillArgs(['--env', 'production', '--apply', '--queue-id', 'q']);
-    expect(args.ok).toBe(false);
-    expect(!args.ok && args.error).toMatch(/--allow-production/);
+  it('refuses any production run without --allow-production, a dry run too', () => {
+    for (const argv of [
+      ['--env', 'production', '--apply', '--queue-id', 'q'],
+      ['--env', 'production'],
+    ]) {
+      const args = parseBackfillArgs(argv);
+      expect(args.ok).toBe(false);
+      expect(!args.ok && args.error).toMatch(/--allow-production/);
+    }
   });
 
   it('accepts production --apply with --allow-production and a queue id', () => {
@@ -37,7 +47,7 @@ describe('parseBackfillArgs (AECI-1418, ruling Q7)', () => {
       ok: true,
       apply: true,
       queueId: 'q-prod',
-      target: { queue: 'aeci-ownership-sync-production', db: 'aeci-app-production' },
+      target: { queue: 'aeci-ownership-sync-production', label: 'production', remote: true },
     });
   });
 
@@ -122,5 +132,36 @@ describe('publishOwnershipMessages', () => {
       messages: messages.slice(0, 1),
     });
     expect(out).toEqual([{ vendorId: V1, ok: false, status: null, error: 'offline' }]);
+  });
+});
+
+describe('the script on Postgres (AECI-2636)', () => {
+  it('a dry run reads the owned vendors and publishes nothing', async () => {
+    const t = await makeTestDb();
+    await t.db.insert(vendors).values([
+      { id: V1, slug: 'acme', companyName: 'Acme', ownedAt: '2026-10-01T00:00:00.000Z' },
+      { id: V2, slug: 'beta', companyName: 'Beta' },
+    ]);
+    const fetchSpy = vi.fn();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((m: unknown) => {
+      lines.push(String(m));
+    });
+    try {
+      const code = await main(['--local'], {
+        sdb: scriptDbOver(t.db.$client),
+        fetch: fetchSpy as unknown as typeof fetch,
+      });
+      expect(code).toBe(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      const out = lines.join('\n');
+      expect(out).toContain('1 vendor(s):');
+      expect(out).toContain(V1);
+      expect(out).not.toContain(V2);
+      expect(out).toContain('would enqueue 1 message(s)');
+    } finally {
+      log.mockRestore();
+      t.dispose();
+    }
   });
 });

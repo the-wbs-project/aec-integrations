@@ -2,8 +2,8 @@
  * backfill-ownership-sync.ts — send one ownership message per already-owned vendor
  * (AECI-1418, ruling Q7 on AECI-1341; `docs/REVIEW_APP_PROMOTE_API.md` §4d). The Node
  * shell around the tested core (`src/lib/backfill-ownership-sync.ts`): argv, the
- * `wrangler d1 execute` read, the Queues HTTP publish, and `console`. Same shape as the
- * retired `backfill-licenses.ts`.
+ * Postgres read (`scripts/lib/pg-script.ts`, AECI-2636, as the `readonly` role), the
+ * Queues HTTP publish, and `console`. Same shape as the retired `backfill-licenses.ts`.
  *
  * WHAT IT DOES:
  *   1. Reads every vendor with `owned_at` set (or the one `--vendor` names).
@@ -15,14 +15,15 @@
  *
  * SAFETY:
  *   - Dry run by default; `--apply` publishes.
- *   - Refuses production without `--allow-production`. Its prod run needs Chris's
- *     go-ahead on the day, and AECI-1412 (the receiver) must be live first.
+ *   - Refuses any production run, a dry run too, without `--allow-production`. Its prod
+ *     run needs Chris's go-ahead on the day, and AECI-1412 (the receiver) must be live
+ *     first.
  *   - Refuses `--apply` with `--local`: the local queue lives inside `wrangler dev`.
- *   - Writes nothing to D1 and calls nothing but the Queues API. Re-runnable: the
+ *   - Writes nothing to the database and calls nothing but the Queues API. Re-runnable: the
  *     record is the whole current state, so a second send converges to the same place.
  *
- * USAGE (from apps/api; remote needs CLOUDFLARE_API_TOKEN with Queues Edit + D1 Read,
- * and CLOUDFLARE_ACCOUNT_ID):
+ * USAGE (from apps/api). The read needs `AECI_PG_URL_<TIER>_READONLY`. `--apply` also
+ * needs CLOUDFLARE_API_TOKEN with Queues Edit, and CLOUDFLARE_ACCOUNT_ID:
  *   pnpm --filter @aeci/api ops:backfill-ownership-sync -- --local
  *   pnpm --filter @aeci/api ops:backfill-ownership-sync -- --env staging
  *   pnpm --filter @aeci/api ops:backfill-ownership-sync -- --env staging --apply --queue-id <id>
@@ -34,8 +35,6 @@
  * Exit codes: 0 clean · 1 a publish failed or a refusal · 2 usage.
  */
 
-import { spawnSync } from 'node:child_process';
-
 import {
   buildOwnedVendorsSql,
   formatBackfillReport,
@@ -43,44 +42,19 @@ import {
   planOwnershipBackfill,
   publishOwnershipMessages,
   type BackfillOwnedVendorRow,
-  type BackfillTarget,
 } from '../src/lib/backfill-ownership-sync';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
+import { describePgTarget, pgRows, pgTargetFor } from './lib/pg-script';
 
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
+export interface BackfillIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connection the caller owns (a spec's test database). Not ended here. */
+  sdb?: ScriptDb;
+  fetch?: typeof fetch;
 }
 
-const WRANGLER_HINT =
-  'Run this through pnpm from apps/api so the workspace wrangler is on PATH: pnpm --filter @aeci/api ops:backfill-ownership-sync -- <flags>';
-
-function runD1<T>(target: BackfillTarget, sql: string): T[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if ((res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    }
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
-      : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
-    throw new Error(
-      `wrangler d1 execute failed on "${target.db}" (exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-    );
-  }
-  const start = res.stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${res.stdout}`);
-  return (JSON.parse(res.stdout.slice(start)) as D1ExecResult<T>[])[0]?.results ?? [];
-}
-
-export async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[], io: BackfillIo = {}): Promise<number> {
   const args = parseBackfillArgs(argv);
   if (!args.ok) {
     console.error(args.error);
@@ -89,15 +63,30 @@ export async function main(argv: string[]): Promise<number> {
   const { target, apply, vendorId, queueId } = args;
 
   console.log('── backfill-ownership-sync ─────────────────────────────────');
-  console.log(`Target: ${target.db} → ${target.queue} (${target.label})`);
+  const pgTarget = pgTargetFor(target.label, 'readonly');
+  console.log(`Target: ${describePgTarget(pgTarget)} → ${target.queue}`);
   console.log(`Mode:   ${apply ? 'APPLY' : 'DRY RUN'}`);
   console.log('');
 
-  const rows = runD1<BackfillOwnedVendorRow>(target, buildOwnedVendorsSql(vendorId));
+  const sql = buildOwnedVendorsSql(vendorId);
+  let rows: BackfillOwnedVendorRow[];
+  if (io.sdb) {
+    rows = await pgRows<BackfillOwnedVendorRow>(io.sdb.client, sql);
+  } else {
+    const sdb = await openScriptDb(pgTarget, {
+      env: io.env,
+      applicationName: 'backfill-ownership-sync',
+    });
+    try {
+      rows = await pgRows<BackfillOwnedVendorRow>(sdb.client, sql);
+    } finally {
+      await sdb.end();
+    }
+  }
   console.log(formatBackfillReport(rows));
   console.log('');
   if (vendorId && rows.length === 0) {
-    console.error(`✗ No vendor ${vendorId} on ${target.db}.`);
+    console.error(`✗ No vendor ${vendorId} on ${target.label}.`);
     return 1;
   }
   const messages = planOwnershipBackfill(rows, new Date());
@@ -112,14 +101,15 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+  const env = io.env ?? process.env;
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID;
+  const apiToken = env.CLOUDFLARE_API_TOKEN;
   if (!accountId || !apiToken) {
     console.error('Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (Queues Edit) to --apply.');
     return 2;
   }
   const outcomes = await publishOwnershipMessages({
-    fetch,
+    fetch: io.fetch ?? fetch,
     accountId,
     queueId: queueId!,
     apiToken,

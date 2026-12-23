@@ -3,7 +3,8 @@
  * AECI-1341): one ownership message per already-owned vendor, so the review app learns
  * every record the live app owned before the producers shipped.
  *
- * The script reads D1 through `wrangler d1 execute` and PUBLISHES onto the tier's
+ * The script reads Postgres as the `readonly` role (`scripts/lib/pg-script.ts`, AECI-2636)
+ * and PUBLISHES onto the tier's
  * `aeci-ownership-sync-{env}` queue through the Cloudflare Queues HTTP publish endpoint.
  * It never calls the review app itself: the Worker's consumer does, exactly as for a
  * live claim approval, so the backfill exercises the real delivery path, its ledger
@@ -33,9 +34,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function buildOwnedVendorsSql(vendorId?: string): string {
   if (vendorId !== undefined) {
     if (!UUID.test(vendorId)) throw new Error(`--vendor must be a vendor UUID. Got: ${vendorId}`);
-    return `SELECT id, slug, company_name, owned_at FROM vendors WHERE id = '${vendorId}';`;
+    return `SELECT id, slug, company_name, owned_at FROM vendors WHERE id = '${vendorId}'`;
   }
-  return 'SELECT id, slug, company_name, owned_at FROM vendors WHERE owned_at IS NOT NULL ORDER BY id;';
+  return 'SELECT id, slug, company_name, owned_at FROM vendors WHERE owned_at IS NOT NULL ORDER BY id';
 }
 
 /** One message per vendor, `reason: 'backfill'`, validated against the wire schema. */
@@ -125,9 +126,8 @@ export const BACKFILL_D1_ENVS = ['staging', 'demo', 'production'] as const;
 export type BackfillEnv = (typeof BACKFILL_D1_ENVS)[number];
 
 export interface BackfillTarget {
+  /** The tier, which is also the `pg-script` tier the script connects to. */
   label: 'local' | BackfillEnv;
-  db: string;
-  flags: string[];
   remote: boolean;
   queue: string;
 }
@@ -156,7 +156,8 @@ function readValueFlag(argv: readonly string[], name: string): string | undefine
  *  - `--apply` on `--local`: the local queue lives inside `wrangler dev` (Miniflare)
  *    and has no publish endpoint outside it. A local claim approval exercises the
  *    same path;
- *  - `--apply` on production without `--allow-production`;
+ *  - any production run without `--allow-production`, a dry run too (AECI-2636: every
+ *    production connection is a deliberate act);
  *  - `--apply` on a remote tier without `--queue-id` (from `wrangler queues info`).
  */
 export function parseBackfillArgs(argv: readonly string[]): BackfillArgs {
@@ -167,8 +168,6 @@ export function parseBackfillArgs(argv: readonly string[]): BackfillArgs {
   if (argv.includes('--local')) {
     target = {
       label: 'local',
-      db: 'aeci-app-preview',
-      flags: ['--local'],
       remote: false,
       queue: 'aeci-ownership-sync-local',
     };
@@ -183,8 +182,6 @@ export function parseBackfillArgs(argv: readonly string[]): BackfillArgs {
     const e = env as BackfillEnv;
     target = {
       label: e,
-      db: `aeci-app-${e}`,
-      flags: ['--env', e, '--remote'],
       remote: true,
       queue: `aeci-ownership-sync-${e}`,
     };
@@ -196,11 +193,11 @@ export function parseBackfillArgs(argv: readonly string[]): BackfillArgs {
         'Refusing --apply with --local: the local queue exists only inside `wrangler dev` and cannot be published to from here. Approve a claim locally instead.',
     };
   }
-  if (apply && target.label === 'production' && !argv.includes('--allow-production')) {
+  if (target.label === 'production' && !argv.includes('--allow-production')) {
     return {
       ok: false,
       error:
-        'Refusing to --apply against PRODUCTION without --allow-production. Re-run with both if intended.',
+        'Refusing to connect to PRODUCTION without --allow-production, a dry run too. Re-run with it if intended.',
     };
   }
   if (apply && !queueId) {
