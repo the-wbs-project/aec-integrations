@@ -7408,8 +7408,9 @@ check. No history is kept, an unruled default (AECI-936). Google's fields come f
 stays NULL.
 
 **Written by** `apps/api/src/lib/search-console-urls.ts` (AECI-937, the `search-console-urls` job):
-one upsert per page Google answered, twelve to a batch. A failed inspection writes nothing, so the
-old row keeps its values and its `checked_at`. Google never fills `discovered_at` or `http_status`.
+one upsert per page asked, twelve to a batch. A failed inspection sets `last_failed_at` only, so the old
+row keeps its values and its `checked_at`. A page Google never answered for has a row with no `verdict`,
+and every reader treats it as not inspected. Google never fills `discovered_at` or `http_status`.
 The job never deletes, so a renamed page's old URL keeps its row. Readers ask by current URL.
 **Read by** `lib/google-index-status.ts` and `GET /api/admin/seo/url-inspections`.
 
@@ -7425,15 +7426,15 @@ The job never deletes, so a renamed page's old URL keeps its row. Readers ask by
 | `canonical_url` | text, nullable | The canonical the engine chose |
 | `http_status` | integer, nullable | The HTTP status the engine last saw |
 | entity columns | | As §9.20, with the same resolver and the same SET NULL FKs |
-| `checked_at` | text | When the check ran |
+| `checked_at` | text | When the stored answer was given. On a row with no `verdict`, when the first check failed |
+| `last_failed_at` | text, nullable | When a check last failed (AECI-937, migration `0164`). NULL once one succeeds. The sweep puts these pages at the end of its line |
 
 Four partial indexes, one per entity column (`search_console_url_status_product_idx` and siblings),
 because the read is the latest state of each URL, with no day range. Same audit, erasure, retention
 and copy rules as §9.20.
 
 The URL Inspection budget is not this table's to set. `ADMIN_PANEL_SPEC.md` §5.24.10 rule 5 and
-`GSC_INSPECT_RUN_BUDGET` govern it. `USI_RUN_BUDGET` is the sweep's share
-(`VENDOR_PERFORMANCE_SPEC.md` §6.2).
+`lib/google-inspection-budget.ts` govern it (`VENDOR_PERFORMANCE_SPEC.md` §6.2). §9.27 is its ledger.
 
 ### 9.22 `search_console_query_windows` (AECI-936, migration 0161)
 
@@ -7662,6 +7663,30 @@ to carry `unresolved` and `truncated`. It had not shipped, so no later migration
 no other table. A local fixture, `apps/api/seed/outbound-clicks-fixtures.sql`, writes invented rows with
 days relative to today. It is opt-in (`pnpm --filter @aeci/api db:seed:outbound-clicks:local`, listed in
 `OPT_IN_SEED_FILES`). Five days ago is a gap and nine days ago is a ledgered zero.
+
+### 9.27 `google_inspection_usage` (AECI-937, migration 0164)
+
+Requests to Google's URL Inspection API, per UTC hour and lane. The budget ledger both inspection jobs
+share. The limits and the reason for the 20-hour window are in `apps/api/src/lib/google-inspection-budget.ts`.
+
+**Written by** that module only, from `gsc-inspect` and `search-console-urls`. One statement checks every
+limit and adds the requests, so two jobs cannot both take the last ones. It runs before the requests are
+sent. Requests reserved and not used are given back. A crash leaves at most twelve counted that were
+never sent. **Read by** the same module, `GET /api/admin/seo/url-inspections`, and
+`ops:search-console-reinspect` over Cloudflare's API.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `hour` | text, PK part | `YYYY-MM-DDTHH`, UTC |
+| `lane` | text, PK part | `gsc-inspect`, `sweep` or `repair`. No CHECK, so a new lane needs no migration |
+| `requests` | integer | Requests reserved in that hour, retries included |
+
+A few rows a day, never pruned. It holds no URL and no person, so erasure has no step. No audit row: run
+bookkeeping like `job_runs` (ADR 0022, 2026-12-23 amendment). The datatool copy skips it, because one
+tier's count is wrong on another.
+
+**Migration `0164`** is one plain `CREATE TABLE` and one `ALTER TABLE ADD` (§9.21 `last_failed_at`). It
+recreates nothing.
 
 ---
 

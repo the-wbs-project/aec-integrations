@@ -19,8 +19,8 @@
  *   - Reads no D1. Re-runnable: a re-pull replaces each day and window whole.
  *
  * USAGE (from the repo root; `--apply` needs CLOUDFLARE_ACCOUNT_ID and a
- * CLOUDFLARE_API_TOKEN with Queues Edit. The queue id is looked up by name unless
- * `--queue-id` is given):
+ * CLOUDFLARE_API_TOKEN with Queues Edit. The queue id is looked up by name. A
+ * `--queue-id` that is not that queue is refused):
  *   pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-01 --through 2026-12-07
  *   pnpm --filter @aeci/api ops:search-console-repull -- --env production --window 2026-11-28 --apply --allow-production
  *   pnpm --filter @aeci/api ops:search-console-repull -- --env production --all --apply --allow-production
@@ -68,15 +68,18 @@ export async function main(argv: string[]): Promise<number> {
     console.error('Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (Queues Edit) to --apply.');
     return 2;
   }
-  let queueId = args.queueId;
-  if (!queueId) {
-    const found = await resolveQueueId({ fetch, accountId, apiToken, name: queue });
-    if (!found.ok) {
-      console.error(`✗ Could not find ${queue}: ${found.error}`);
-      return 1;
-    }
-    queueId = found.queueId;
+  const found = await resolveQueueId({
+    fetch,
+    accountId,
+    apiToken,
+    name: queue,
+    given: args.queueId,
+  });
+  if (!found.ok) {
+    console.error(`✗ ${queue}: ${found.error}`);
+    return 1;
   }
+  const { queueId } = found;
   const result = await publishTrafficBackfill({ fetch, accountId, queueId, apiToken, message });
   if (!result.ok) {
     console.error(`✗ Publish failed: HTTP ${result.status ?? 'none'} ${result.error ?? ''}`);

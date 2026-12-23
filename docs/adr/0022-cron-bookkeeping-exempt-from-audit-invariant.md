@@ -413,7 +413,7 @@ never exempt.
 
 Exempt (derived, log-class, ledger and service-log writes):
 
-`acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
+`acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `google_inspection_usage` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
 `notification_sends` · `outbound_click_daily` · `outbound_click_pulls` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classification_days` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `search_console_daily` · `search_console_pulls` · `search_console_query_windows` · `search_console_url_status` · `search_console_window_pulls` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
@@ -924,3 +924,14 @@ fails a leg and audits in the same `db.batch`.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md` EX-002
 names the writer. The consolidated list in the 2026-10-29 amendment carries them.
+
+## Amendment 2026-12-23: the Google inspection ledger (AECI-937)
+
+Nothing above is reversed, and no new class is added. One table joins the consolidated list:
+`google_inspection_usage` (`DATABASE_SCHEMA.md` §9.27, migration `0164`).
+
+It counts our own requests to Google's URL Inspection API, by hour and by job. It is run bookkeeping,
+like `job_runs`: no user or operator writes it, it says nothing about the catalog, and only the two jobs,
+an admin read and an operator script read it. The same migration adds `last_failed_at` to
+`search_console_url_status`, which is exempt already. Nothing deletes from either.
+`CODE_REVIEW_EXEMPTIONS.md` EX-002 lists the writer, `lib/google-inspection-budget.ts`.

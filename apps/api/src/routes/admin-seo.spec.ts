@@ -19,6 +19,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import {
   gscRecrawlQueue,
   integrations,
+  googleInspectionUsage,
   jobRuns,
   metricsDaily,
   pageViews,
@@ -574,8 +575,17 @@ describe('GET /api/admin/seo/url-inspections (AECI-937)', () => {
     expect(body.licensed.pages).toBe(0);
     expect(body.budget).toEqual({
       google_daily_quota: 2000,
+      window_hours: 20,
+      shared_limit: 1800,
+      shared_used: 0,
       limit: 300,
-      used_24h: 0,
+      used: 0,
+      repair_reserve: 30,
+      sweep_room: 270,
+      sweep_frees_at: null,
+      repair_room: 300,
+      repair_frees_at: null,
+      cadence_days: 7,
       full_sweep_runs: 1,
     });
     expect(body.runs).toEqual([]);
@@ -591,6 +601,10 @@ describe('GET /api/admin/seo/url-inspections (AECI-937)', () => {
       verdict: 'PASS',
       checkedAt: '2026-11-24T10:01:00.000Z',
     });
+    await t.db.insert(googleInspectionUsage).values([
+      { hour: '2026-11-24T10', lane: 'sweep', requests: 270 },
+      { hour: '2026-11-24T10', lane: 'gsc-inspect', requests: 1_000 },
+    ]);
     await t.db.insert(jobRuns).values([
       {
         job: 'search-console-urls',
@@ -618,8 +632,14 @@ describe('GET /api/admin/seo/url-inspections (AECI-937)', () => {
     } as Env);
     expect(body.enabled).toBe(true);
     expect(body.all).toMatchObject({ pages: 2, inspected: 1, never_inspected: 1 });
-    // 7 made, and 100 held for the message still running.
-    expect(body.budget.used_24h).toBe(107);
+    expect(body.budget).toMatchObject({
+      shared_used: 1_270,
+      used: 270,
+      sweep_room: 0,
+      sweep_frees_at: '2026-11-25T07:00:00.000Z',
+      repair_room: 30,
+      repair_frees_at: null,
+    });
     expect(body.runs).toHaveLength(2);
     expect(body.runs[0]).toMatchObject({ outcome: null, requests: null, target: null });
     expect(body.runs[1]).toEqual({

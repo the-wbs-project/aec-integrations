@@ -17,7 +17,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { auditLog, gscRecrawlQueue } from '../db/schema';
+import { auditLog, googleInspectionUsage, gscRecrawlQueue } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 
 import {
@@ -303,5 +303,55 @@ describe('runGscInspectChunk', () => {
       1_500,
     );
     expect(result).toMatchObject({ outcome: 'halted_auth', inspected: 0 });
+  });
+});
+
+describe('the request budget (AECI-937)', () => {
+  const lane = async () =>
+    (await t.db.select().from(googleInspectionUsage)).find((r) => r.lane === 'gsc-inspect')
+      ?.requests ?? 0;
+
+  it('counts requests, not rows: steady 503s stop at the lane limit', async () => {
+    for (let i = 0; i < 100; i++) await seed(`/p/${i}`);
+    const f = google(Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`/p/${i}`, 503])));
+    const calls = () => f.mock.calls.filter(([u]) => u !== GOOGLE_TOKEN_ENDPOINT).length;
+    await t.db
+      .insert(googleInspectionUsage)
+      .values({ hour: '2026-10-05T11', lane: 'gsc-inspect', requests: 1_400 });
+    const r = await runGscInspectChunk(deps(f), 1_500);
+    expect(calls()).toBe(100);
+    expect(r).toMatchObject({ outcome: 'ok', requests: 100, budgetSpent: true, next: null });
+    // Rows the budget did not reach are not errors.
+    expect(r.errors).toBeLessThan(100);
+    expect(r.inspected).toBe(r.errors);
+  });
+
+  it('starts nothing when the two jobs together have used the shared limit', async () => {
+    await seed('/a');
+    await t.db.insert(googleInspectionUsage).values([
+      { hour: '2026-10-05T10', lane: 'gsc-inspect', requests: 1_499 },
+      { hour: '2026-10-05T11', lane: 'repair', requests: 301 },
+    ]);
+    const f = google({ '/a': PASS_AFTER });
+    const r = await runGscInspectChunk(deps(f), 1_500);
+    expect(f.mock.calls.filter(([u]) => u !== GOOGLE_TOKEN_ENDPOINT)).toHaveLength(0);
+    expect(r).toMatchObject({ outcome: 'ok', inspected: 0, errors: 0, budgetSpent: true });
+    expect(await rowAt('/a')).toMatchObject({ inspectedAt: null });
+  });
+
+  it('counts only the rows Google answered for, and records its requests', async () => {
+    await seed('/a');
+    await seed('/b');
+    const r = await runGscInspectChunk(deps(google({ '/a': UNKNOWN, '/b': 503 })), 1_500);
+    expect(r).toMatchObject({ inspected: 2, answered: 1, requests: 4, errors: 1 });
+    expect(await lane()).toBe(4);
+  });
+
+  it('throws when the ledger cannot be written, and asks Google nothing', async () => {
+    await seed('/a');
+    t.raw.exec('DROP TABLE google_inspection_usage');
+    const f = google({ '/a': UNKNOWN });
+    await expect(runGscInspectChunk(deps(f), 1_500)).rejects.toThrow();
+    expect(f.mock.calls.filter(([u]) => u !== GOOGLE_TOKEN_ENDPOINT)).toHaveLength(0);
   });
 });

@@ -52,6 +52,17 @@ import { json } from '../http';
 import { note, shiftDay } from '../lib/admin-analytics';
 import type { AuthzVariables } from '../lib/authz';
 import { listCatalogUrls } from '../lib/catalog-urls';
+import {
+  INSPECTION_GOOGLE_DAILY_QUOTA,
+  INSPECTION_PAGES_LIMIT,
+  INSPECTION_REPAIR_RESERVE,
+  INSPECTION_SHARED_LIMIT,
+  INSPECTION_WINDOW_HOURS,
+  inspectionFreesAt,
+  inspectionRoom,
+  pagesUsed,
+  readInspectionUsage,
+} from '../lib/google-inspection-budget';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { publicSiteBase } from '../lib/public-urls';
 import { reindexAgeOnDay, type StampedReading } from '../lib/metrics-snapshot';
@@ -64,11 +75,7 @@ import {
   searchConsoleRepullCommand,
 } from '../lib/search-console-health';
 import { readSearchConsoleFreshness } from '../lib/search-console-pages';
-import {
-  readInspectionUsage,
-  USI_GOOGLE_DAILY_QUOTA,
-  USI_RUN_BUDGET,
-} from '../lib/search-console-urls';
+import { fullSweepRuns, USI_CADENCE_DAYS } from '../lib/search-console-urls';
 import {
   readInspectionCoverage,
   readInspectionRuns,
@@ -462,9 +469,8 @@ const toCoverage = (c: InspectionCoverage): UrlInspectionCoverage => ({
 
 /**
  * `GET /api/admin/seo/url-inspections` (AECI-937): how many catalog pages Google has
- * answered for, the oldest answer, the 24-hour budget and the newest ten messages. A
- * read: the re-run itself is `ops:search-console-reinspect`. A message still running is
- * charged a full chunk in `used_24h`, because its own count is not written yet.
+ * answered for, the oldest answer, the request budget and the newest ten messages. A
+ * read: the re-run itself is `ops:search-console-reinspect`.
  */
 export function createAdminSeoUrlInspectionsHandler(
   dbFor: DbFactory = getDb,
@@ -473,9 +479,9 @@ export function createAdminSeoUrlInspectionsHandler(
   return async (c) => {
     const now = clock();
     const { db } = dbFor(c.env);
-    const [coverage, used, runs] = await Promise.all([
+    const [coverage, usage, runs] = await Promise.all([
       readInspectionCoverage(db),
-      readInspectionUsage(db, now, 'charge'),
+      readInspectionUsage(db, now),
       readInspectionRuns(db),
     ]);
     const body: UrlInspectionsResponse = {
@@ -484,10 +490,22 @@ export function createAdminSeoUrlInspectionsHandler(
       all: toCoverage(coverage.all),
       licensed: toCoverage(coverage.licensed),
       budget: {
-        google_daily_quota: USI_GOOGLE_DAILY_QUOTA,
-        limit: USI_RUN_BUDGET,
-        used_24h: used,
-        full_sweep_runs: Math.ceil(coverage.all.pages / USI_RUN_BUDGET),
+        google_daily_quota: INSPECTION_GOOGLE_DAILY_QUOTA,
+        window_hours: INSPECTION_WINDOW_HOURS,
+        shared_limit: INSPECTION_SHARED_LIMIT,
+        shared_used: usage.reduce((n, r) => n + r.requests, 0),
+        limit: INSPECTION_PAGES_LIMIT,
+        used: pagesUsed(usage),
+        repair_reserve: INSPECTION_REPAIR_RESERVE,
+        sweep_room: inspectionRoom(usage, 'sweep'),
+        sweep_frees_at: inspectionFreesAt(usage, 'sweep'),
+        repair_room: inspectionRoom(usage, 'repair'),
+        repair_frees_at: inspectionFreesAt(usage, 'repair'),
+        cadence_days: USI_CADENCE_DAYS,
+        full_sweep_runs: fullSweepRuns({
+          all: coverage.all.pages,
+          licensed: coverage.licensed.pages,
+        }),
       },
       sweep_command: searchConsoleReinspectCommand({ sweep: true }),
       inspect_all_command: searchConsoleReinspectCommand({ all: true }),

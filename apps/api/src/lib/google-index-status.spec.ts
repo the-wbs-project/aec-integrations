@@ -35,6 +35,17 @@ describe('readGoogleIndexStatus', () => {
     });
   });
 
+  it('answers a path with a trailing slash, under the path as given', async () => {
+    await t.db
+      .insert(searchConsoleUrlStatus)
+      .values([row, { ...row, url: 'https://www.aecintegrations.com/', verdict: 'PASS' }]);
+    const got = await readGoogleIndexStatus(t.db, ['/products/a/', '/products/a', '/']);
+    expect([...got.keys()]).toEqual(['/products/a/', '/products/a', '/']);
+    expect(got.get('/products/a/')).toMatchObject({ verdict: 'NEUTRAL' });
+    expect(got.get('/products/a')).toMatchObject({ verdict: 'NEUTRAL' });
+    expect(got.get('/')).toMatchObject({ verdict: 'PASS' });
+  });
+
   it('never answers from another engine or from a row with no verdict', async () => {
     await t.db.insert(searchConsoleUrlStatus).values([
       { ...row, engine: 'bing', verdict: 'PASS' },

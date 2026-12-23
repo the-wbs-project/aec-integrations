@@ -9,17 +9,20 @@
  * `searchConsolePullEnabled`: both jobs have the same three conditions.
  */
 
-import { and, desc, eq, max, ne } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, max, ne } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { jobRuns, searchConsoleUrlStatus } from '../db/schema';
 import type { CheckFinding } from './data-quality';
+import { INSPECTION_WINDOW_HOURS } from './google-inspection-budget';
 import { lastScheduledSearchConsoleRun } from './search-console-health';
 import { SEARCH_CONSOLE_STALE_DAYS } from './search-console-pages';
 import {
   readCatalogPageStatus,
   SEARCH_CONSOLE_URLS_JOB,
+  urlStatusLane,
   type UrlStatusChunkResult,
+  type UrlStatusRunState,
   type UrlStatusTarget,
 } from './search-console-urls';
 import { SEARCH_INGEST_WWW_ORIGIN } from './search-ingest';
@@ -28,8 +31,9 @@ import { SEARCH_INGEST_WWW_ORIGIN } from './search-ingest';
 export const SEARCH_CONSOLE_REINSPECT_RUNBOOK =
   'docs/runbooks/alerts.md "Re-inspect pages in Google"';
 
-/** Failing pages named in one alert reason. The `job_runs` detail has up to 20. */
-const REASON_URLS_MAX = 8;
+/** Most characters of page paths in one command, so the email and the 64 KB `job_runs`
+ *  detail always hold it whole. About 200 ordinary paths. */
+const COMMAND_PATHS_MAX = 12_000;
 
 const SKIPPED: CheckFinding = {
   lines: [],
@@ -40,57 +44,95 @@ const SKIPPED: CheckFinding = {
 const pathOf = (url: string) =>
   url.startsWith(`${SEARCH_INGEST_WWW_ORIGIN}/`) ? url.slice(SEARCH_INGEST_WWW_ORIGIN.length) : url;
 
+export type ReinspectScope =
+  | { urls: readonly string[] }
+  | { vendor: string; olderThan?: string }
+  | { all: true; olderThan?: string }
+  | { sweep: true };
+
 /** The paste-ready production command: named pages, one vendor, everything, or the
- *  scheduled sweep again. */
-export function searchConsoleReinspectCommand(
-  input: { urls: readonly string[] } | { vendor: string } | { all: true } | { sweep: true },
-): string {
+ *  scheduled sweep again. `olderThan` carries on an earlier run's pass. */
+export function searchConsoleReinspectCommand(input: ReinspectScope): string {
+  const cutOff = 'olderThan' in input && input.olderThan ? ` --older-than ${input.olderThan}` : '';
   const what =
     'urls' in input
       ? `--urls ${input.urls.map(pathOf).join(',')}`
       : 'vendor' in input
-        ? `--vendor ${input.vendor}`
+        ? `--vendor ${input.vendor}${cutOff}`
         : 'all' in input
-          ? '--all'
+          ? `--all${cutOff}`
           : '--sweep';
   return `pnpm --filter @aeci/api ops:search-console-reinspect -- --env production ${what} --apply --allow-production`;
 }
 
+/** The command that carries on `--vendor` or `--all`: the same pages, with the first
+ *  run's cut-off, so pages answered since are not asked again. Null for other runs. */
+export function carryOnScope(
+  target: UrlStatusTarget,
+  startedAt: string,
+): Extract<ReinspectScope, { olderThan?: string }> | null {
+  if (target.kind !== 'vendor' && target.kind !== 'all') return null;
+  const olderThan = target.olderThan ?? startedAt;
+  return target.kind === 'vendor' ? { vendor: target.slug, olderThan } : { all: true, olderThan };
+}
+
 /**
- * Why a message is not clean, for the failure email: the cause, the pages with no new
- * answer, and the command that asks again. Null for a clean message.
+ * Why a run needs a person, for the one email it sends: the cause, the pages with no
+ * new answer, the budget, and the command that asks again. Null when nobody does.
  */
 export function searchConsoleUrlsAlertReason(
   result: UrlStatusChunkResult,
-  target: UrlStatusTarget,
+  state: Pick<UrlStatusRunState, 'target' | 'startedAt'>,
   extra: { chainEnqueueFailed?: boolean } = {},
 ): string | null {
-  const bad = result.outcome === 'partial' || result.outcome === 'failed';
-  if (!bad && !extra.chainEnqueueFailed) return null;
+  if (!result.alert) return null;
+  const { target } = state;
+  const { failures, failed } = result.run;
 
-  const causes = new Set<string>();
-  if (bad) causes.add(result.reason ?? result.outcome);
+  const causes = new Set<string>(failures.map((f) => f.outcome));
   if (extra.chainEnqueueFailed) causes.add('chain_enqueue_failed');
-  for (const f of result.failures) causes.add(f.outcome);
+  if (result.reason) causes.add(result.reason);
 
-  const named = result.failures.map((f) => pathOf(f.url));
-  const shown = named.slice(0, REASON_URLS_MAX);
-  const more = result.failed > shown.length ? ` and ${result.failed - shown.length} more` : '';
-  // Every failing page is named and nothing else was left: ask for exactly those.
-  // Otherwise repeat the run. Its pages kept their old date, so they come first.
-  const command =
-    result.failed > 0 && result.failed <= shown.length && result.left === 0
-      ? searchConsoleReinspectCommand({ urls: shown })
-      : target.kind === 'vendor'
-        ? searchConsoleReinspectCommand({ vendor: target.slug })
-        : searchConsoleReinspectCommand(target.kind === 'all' ? { all: true } : { sweep: true });
+  // What to ask again. A named list keeps its names. A vendor or a full pass carries on.
+  // A sweep asks for its failed pages, or runs again when it was stopped.
+  const stopped = extra.chainEnqueueFailed || result.reason !== 'inspections_failed';
+  let scope: ReinspectScope;
+  let unnamed = 0;
+  const carryOn = carryOnScope(target, state.startedAt);
+  if (carryOn) scope = carryOn;
+  else if (target.kind === 'sweep' && (stopped || failures.length === 0)) scope = { sweep: true };
+  else {
+    const all = [...failures.map((f) => f.url), ...(result.leftUrls ?? [])];
+    const urls: string[] = [];
+    for (let size = 0; urls.length < all.length; urls.push(all[urls.length]!)) {
+      size += pathOf(all[urls.length]!).length + 1;
+      if (size > COMMAND_PATHS_MAX) break;
+    }
+    unnamed = failed + (result.leftUrls?.length ?? 0) - urls.length;
+    scope = { urls };
+  }
 
+  const more = failed > failures.length ? ` and ${failed - failures.length} more` : '';
+  const lane = 'urls' in scope || 'vendor' in scope ? 'repair' : urlStatusLane(target);
+  const b = result.budget;
   return [
     `search-console-urls did not finish clean: ${[...causes].sort().join(' ')}.`,
-    named.length > 0 ? `Not updated: ${shown.join(', ')}${more}.` : 'No page is named.',
+    failures.length > 0
+      ? `Not updated: ${failures.map((f) => pathOf(f.url)).join(', ')}${more}.`
+      : 'No page is named.',
     ...(result.left > 0 ? [`Not asked: ${result.left} page(s).`] : []),
-    `Budget: ${result.budget.usedAfter} of ${result.budget.limit} requests used in 24 hours.`,
-    `Ask again: ${command}`,
+    ...(b
+      ? [
+          `Budget: ${b.used} of ${b.limit} requests used in ${INSPECTION_WINDOW_HOURS} hours.`,
+          b.room[lane] > 0
+            ? `The command below can send ${b.room[lane]} now.`
+            : `The command below can send none before ${b.freesAt[lane]}.`,
+        ]
+      : []),
+    `Ask again: ${searchConsoleReinspectCommand(scope)}`,
+    ...(unnamed > 0
+      ? [`${unnamed} more page(s) do not fit in the command. The sweep asks about them again.`]
+      : []),
     `See ${SEARCH_CONSOLE_REINSPECT_RUNBOOK}.`,
   ].join(' ');
 }
@@ -195,7 +237,13 @@ export async function checkSearchConsoleUrlsStalled(
     db
       .select({ checkedAt: max(searchConsoleUrlStatus.checkedAt) })
       .from(searchConsoleUrlStatus)
-      .where(eq(searchConsoleUrlStatus.engine, 'google')),
+      .where(
+        and(
+          eq(searchConsoleUrlStatus.engine, 'google'),
+          // A row with no verdict is a page Google never answered for.
+          isNotNull(searchConsoleUrlStatus.verdict),
+        ),
+      ),
   ]);
   if (!ran?.startedAt) {
     return {

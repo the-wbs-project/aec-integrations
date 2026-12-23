@@ -501,10 +501,16 @@ export type JobRunDetail =
       remaining: number;
       next: number | null;
       inspected: number;
+      answered: number;
+      requests: number;
       closed: number;
       tagged: number;
       errors: number;
+      /** `lib/inspection-quota-halt.ts` reads this on the run before. */
       halted?: 'quota' | 'auth';
+      /** Our own request budget ended the run (`lib/google-inspection-budget.ts`). */
+      budgetSpent?: boolean;
+      reason?: string;
     }
   /** The weekly AECI-820 search ingest. `google` is the Google lane's result: the
    *  Pacific-day windows asked for, each call's outcome, each key's outcome, and the
@@ -543,10 +549,10 @@ export type JobRunDetail =
       chainCapped?: boolean;
     }
   /** The AECI-937 URL Inspection sweep. One row per MESSAGE, all of a run sharing
-   *  `runId`. `requests` is the budget ledger: `readInspectionUsage` adds it up over 24
-   *  hours, and charges a row without it a full chunk. `next` is how many URLs were
-   *  passed on, null when the run ended here. Anything short of clean records `failed`,
-   *  and `reason` names the pages and the `ops:search-console-reinspect` command. */
+   *  `runId`. `requests`, `written` and `failed` are this message's, `run` the whole
+   *  run's so far. `next` is how many URLs were passed on, null when the run ended here.
+   *  Only that last row can be `failed`, and its `reason` names the pages and the
+   *  `ops:search-console-reinspect` command. */
   | ({
       job: 'search-console-urls';
       runId: string;
@@ -555,7 +561,7 @@ export type JobRunDetail =
       target: UrlStatusTarget;
       next: number | null;
       chainEnqueueFailed?: boolean;
-    } & Omit<UrlStatusChunkResult, 'outcome' | 'next'>)
+    } & Omit<UrlStatusChunkResult, 'outcome' | 'next' | 'alert' | 'leftUrls'>)
   | {
       job: 'claim-stale-check';
       checked: number;

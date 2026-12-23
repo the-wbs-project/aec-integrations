@@ -200,6 +200,46 @@ describe('inspectUrl', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['RATE_LIMIT_EXCEEDED', 'quota'],
+    ['RESOURCE_QUOTA_EXCEEDED', 'quota'],
+    ['SERVICE_DISABLED', 'auth'],
+    ['CONSUMER_SUSPENDED', 'auth'],
+  ])('reads a 403 with only the ErrorInfo reason %s as %s (AECI-937)', async (reason, kind) => {
+    const body = {
+      error: {
+        code: 403,
+        message: 'x',
+        status: 'PERMISSION_DENIED',
+        details: [
+          { '@type': 'type.googleapis.com/google.rpc.Help', links: [] },
+          {
+            '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+            reason,
+            domain: 'googleapis.com',
+            metadata: { service: 'searchconsole.googleapis.com' },
+          },
+        ],
+      },
+    };
+    const fetchImpl = vi.fn().mockResolvedValue(Response.json(body, { status: 403 }));
+    expect(
+      await inspectUrl(fetchImpl as unknown as typeof fetch, 'tok', 'https://x.test/'),
+    ).toMatchObject({ ok: false, kind });
+  });
+
+  it('reads a quota reason whose message says "blocked due to abuse" as auth (AECI-937)', async () => {
+    const message =
+      'The daily quota limit has been reached, and the project has been blocked due to abuse.';
+    const body = {
+      error: { code: 403, message, errors: [{ reason: 'dailyLimitExceeded', message }] },
+    };
+    const fetchImpl = vi.fn().mockResolvedValue(Response.json(body, { status: 403 }));
+    expect(
+      await inspectUrl(fetchImpl as unknown as typeof fetch, 'tok', 'https://x.test/'),
+    ).toMatchObject({ ok: false, kind: 'auth' });
+  });
+
   it('reports auth on a 403', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response('{}', { status: 403 }));
     expect(await inspectUrl(fetchImpl, 't', 'u', { sleep })).toMatchObject({ kind: 'auth' });

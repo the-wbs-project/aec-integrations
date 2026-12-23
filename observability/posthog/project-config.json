@@ -452,7 +452,7 @@
         "activeFrom": "2026-10-12T18:00:00Z",
         "datadogMonitor": null,
         "datadogNoDataTimeframeMinutes": null,
-        "_note": "AECI-1236. Never had a Datadog monitor \u2014 the cron did not exist. Daily, so 1560 (26 h) like every other daily job. The heartbeat fires on every chunk of a run, including skipped (no GSC_SA_KEY_JSON) and quota-halted ones, so a run that stops partway still emits. outcome:quota is a routine Google 429 and is NOT a failure; only outcome:failed (key refused, chain enqueue failed) reaches the cron-failure alert."
+        "_note": "AECI-1236. Never had a Datadog monitor \u2014 the cron did not exist. Daily, so 1560 (26 h) like every other daily job. The heartbeat fires on every chunk of a run, including skipped (no GSC_SA_KEY_JSON) and quota-halted ones, so a run that stops partway still emits. outcome:quota is a routine Google quota stop (a 429, or a 403 with a quota reason) and is NOT a failure; only outcome:failed (key refused, chain enqueue failed, or since AECI-937 a quota stop with no page answered for or on two runs in a row) reaches the cron-failure alert."
       },
       {
         "job": "claim-owner-fallback",

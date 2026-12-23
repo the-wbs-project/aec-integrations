@@ -673,7 +673,7 @@ time with `curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|
 > (§9.24).
 >
 > **AECI-937 addendum (2026-12-23): each page's index status is now stored.** The
-> `search-console-urls` job asks Google about up to 300 pages a week (§9.21). It does not replace the
+> `search-console-urls` job asks Google about up to 270 pages a week (§9.21). It does not replace the
 > weekly Page indexing read above: its answers have different dates, so they are never added up.
 >
 > | Figure | Automatic | Comparable to the numbers above |

@@ -5,7 +5,8 @@
  * from here: there is no key.
  *
  * What must hold, because each failure is silent in production:
- *   - the budget is never passed, by retries, by chained messages or by re-runs;
+ *   - the budget is never passed, by retries, by chained messages or by re-runs
+ *     (`google-inspection-budget.spec.ts` tests the ledger itself);
  *   - a page Google did not answer for keeps its old answer and its old date;
  *   - licensed vendors' pages come first, and still every page comes round;
  *   - a run that stops says why and what is left.
@@ -14,11 +15,12 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-import { asc, eq } from 'drizzle-orm';
+import { asc } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   billingAccounts,
+  googleInspectionUsage,
   integrations,
   jobRuns,
   licenses,
@@ -28,20 +30,25 @@ import {
   vendors,
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { SEARCH_INGEST_CRON } from './cron-schedules';
 import { GOOGLE_TOKEN_ENDPOINT } from './google-service-account';
-import { GSC_INSPECT_RUN_BUDGET } from './gsc-inspect-job';
+import {
+  INSPECTION_PAGES_LIMIT,
+  INSPECTION_REPAIR_RESERVE,
+  INSPECTION_SWEEP_LIMIT,
+  INSPECTION_WINDOW_HOURS,
+} from './google-inspection-budget';
 import { URL_INSPECTION_ENDPOINT } from './gsc-inspection';
 import {
+  fullSweepRuns,
   planSweep,
   readCatalogPageStatus,
-  readInspectionUsage,
   runSearchConsoleUrlsChunk,
+  USI_CADENCE_DAYS,
   USI_CHUNK_REQUESTS,
-  USI_GOOGLE_DAILY_QUOTA,
-  USI_MANUAL_RESERVE,
+  USI_FAILING_PER_RUN,
   USI_MAX_NAMED_URLS,
   USI_MAX_PER_MINUTE,
-  USI_RUN_BUDGET,
   USI_TIME_BUDGET_MS,
   type CatalogPageStatus,
   type UrlStatusChunkResult,
@@ -171,17 +178,14 @@ const state = (over: Partial<UrlStatusRunState> = {}): UrlStatusRunState => ({
 });
 
 /** Record a finished message, as `job_runs` would. */
-async function recordRun(
-  requests: number | null,
-  startedAt = new Date(clock).toISOString(),
-  outcome: 'ok' | 'failed' | 'skipped' = 'ok',
-) {
+async function recordRun(runId: string, result: Partial<UrlStatusChunkResult>) {
+  const startedAt = new Date(clock).toISOString();
   await t.db.insert(jobRuns).values({
     job: 'search-console-urls',
     startedAt,
     finishedAt: startedAt,
-    outcome,
-    detail: requests === null ? { error: 'D1_ERROR' } : { requests },
+    outcome: result.alert ? 'failed' : 'ok',
+    detail: { runId, ...(result.halted ? { halted: result.halted } : {}) },
   });
 }
 
@@ -196,9 +200,11 @@ async function runChain(
     const result: UrlStatusChunkResult = await runSearchConsoleUrlsChunk(deps(fetchImpl), next);
     results.push(result);
     clock += 1;
-    await recordRun(result.requests);
+    await recordRun(next.runId, result);
     clock += 1;
-    next = result.next ? { ...next, chunk: next.chunk + 1, urls: result.next } : null;
+    next = result.next
+      ? { ...next, chunk: next.chunk + 1, urls: result.next, soFar: result.run }
+      : null;
     if (results.length > 20) throw new Error('chain did not end');
   }
   return results;
@@ -245,15 +251,6 @@ const statusRows = () =>
 const statusOf = async (path: string) =>
   (await statusRows()).find((r) => r.url === `${WWW}${path}`);
 const paths = (urls: readonly string[]) => urls.map((u) => u.slice(WWW.length));
-
-describe('the budget constants', () => {
-  it('fit Google 2,000 a day beside the daily re-crawl inspections and the manual reserve', () => {
-    expect(USI_RUN_BUDGET + GSC_INSPECT_RUN_BUDGET + USI_MANUAL_RESERVE).toBeLessThanOrEqual(
-      USI_GOOGLE_DAILY_QUOTA,
-    );
-    expect(USI_CHUNK_REQUESTS).toBeLessThanOrEqual(USI_RUN_BUDGET);
-  });
-});
 
 describe('what is stored', () => {
   it('stores the verdict, coverage, crawl time, canonical, entity and date of an indexed page', async () => {
@@ -323,12 +320,36 @@ describe('what is stored', () => {
     expect(r).toMatchObject({
       outcome: 'partial',
       reason: 'inspections_failed',
+      alert: true,
       written: 1,
       failed: 1,
-      failures: [{ url: `${WWW}/products/p0000`, outcome }],
+      run: { failures: [{ url: `${WWW}/products/p0000`, outcome }] },
     });
-    expect(await statusOf('/products/p0000')).toMatchObject({ verdict: 'PASS', checkedAt: OLD });
+    expect(await statusOf('/products/p0000')).toMatchObject({
+      verdict: 'PASS',
+      coverageState: 'Crawled - currently not indexed',
+      checkedAt: OLD,
+      lastFailedAt: expect.stringMatching(/^2026-12-20T22:/),
+    });
     expect(await statusOf('/products/p0001')).toMatchObject({ checkedAt: expect.any(String) });
+  });
+
+  it('gives a page that was never answered no verdict, and clears the mark on an answer', async () => {
+    await addProducts(1);
+    await runChain(google(() => err(400)));
+    expect(await statusOf('/products/p0000')).toMatchObject({
+      verdict: null,
+      lastFailedAt: expect.any(String),
+    });
+    const [page] = await readCatalogPageStatus(t.db);
+    expect(page).toMatchObject({ checkedAt: null, lastFailedAt: expect.any(String) });
+    clock += 60_000;
+    await runChain(google(), state({ runId: 'run-2', startedAt: new Date(clock).toISOString() }));
+    expect(await statusOf('/products/p0000')).toMatchObject({
+      verdict: 'PASS',
+      productId: 'p-0000',
+      lastFailedAt: null,
+    });
   });
 
   it('ends a call that never answers as a timeout, without a retry', async () => {
@@ -340,7 +361,11 @@ describe('what is stored', () => {
       ),
       state(),
     );
-    expect(r).toMatchObject({ requests: 1, failed: 1, failures: [{ message: 'timeout' }] });
+    expect(r).toMatchObject({
+      requests: 1,
+      failed: 1,
+      run: { failures: [{ message: 'timeout' }] },
+    });
   });
 
   it('reads or releases every response body', async () => {
@@ -355,11 +380,17 @@ describe('what is stored', () => {
 });
 
 describe('the priority order', () => {
-  const at = (path: string, checkedAt: string | null, licensed = false): CatalogPageStatus => ({
+  const at = (
+    path: string,
+    checkedAt: string | null,
+    licensed = false,
+    lastFailedAt: string | null = null,
+  ): CatalogPageStatus => ({
     url: path,
     page: { path, pageType: 'product', publishedAt: null },
     licensed,
     checkedAt,
+    lastFailedAt,
   });
   const start = new Date(START);
 
@@ -387,6 +418,20 @@ describe('the priority order', () => {
     expect(urls.filter((u) => u.startsWith('rest'))).toHaveLength(3);
     // With no other page due, licensed pages take the whole run.
     expect(planSweep(paid, 9, start).urls).toHaveLength(9);
+  });
+
+  it('puts pages that failed last, the longest wait first, and caps them while others are due', () => {
+    const failing = Array.from({ length: 50 }, (_, i) =>
+      at(`bad-${i}`, null, true, new Date(Date.parse(OLD) - i * 1_000).toISOString()),
+    );
+    const rest = Array.from({ length: 50 }, (_, i) => at(`rest-${i}`, null));
+    const { urls } = planSweep([...failing, ...rest], 30, start);
+    expect(urls.slice(0, 20).every((u) => u.startsWith('rest'))).toBe(true);
+    expect(urls.slice(20)).toEqual(
+      Array.from({ length: USI_FAILING_PER_RUN }, (_, i) => `bad-${49 - i}`),
+    );
+    // With room to spare they all go.
+    expect(planSweep([...failing, ...rest.slice(0, 5)], 60, start).urls).toHaveLength(55);
   });
 
   it('leaves out a page inspected this week, and takes it again a week later', () => {
@@ -421,80 +466,188 @@ describe('the priority order', () => {
   });
 });
 
+/** Sweeps on `days` consecutive days, each from its own tick. Requests per day. */
+async function daily(days: number, fetchImpl: ReturnType<typeof google>) {
+  const perDay: { requests: number; last: UrlStatusChunkResult }[] = [];
+  for (let d = 0; d < days; d++) {
+    clock = Date.parse(START) + d * 86_400_000;
+    const before = asked.length;
+    const results = await runChain(
+      fetchImpl,
+      state({ runId: `day-${d}`, startedAt: new Date(clock).toISOString() }),
+    );
+    perDay.push({ requests: asked.length - before, last: results.at(-1)! });
+  }
+  return perDay;
+}
+
 describe('the budget and the chain', () => {
-  it('spends one run budget over chained messages, asks each URL once, and leaves the rest', async () => {
-    await addProducts(USI_RUN_BUDGET + 40);
+  it('spends one sweep budget over chained messages, asks each URL once, and leaves the rest', async () => {
+    await addProducts(INSPECTION_SWEEP_LIMIT + 40);
     const results = await runChain(google());
     expect(results.length).toBeGreaterThan(1);
-    expect(asked).toHaveLength(USI_RUN_BUDGET);
-    expect(new Set(asked).size).toBe(USI_RUN_BUDGET);
+    expect(asked).toHaveLength(INSPECTION_SWEEP_LIMIT);
+    expect(new Set(asked).size).toBe(INSPECTION_SWEEP_LIMIT);
     for (const r of results) expect(r.requests).toBeLessThanOrEqual(USI_CHUNK_REQUESTS);
-    expect(results[0]!.plan).toMatchObject({ due: USI_RUN_BUDGET + 40, chosen: USI_RUN_BUDGET });
+    expect(results[0]!.plan).toMatchObject({
+      due: INSPECTION_SWEEP_LIMIT + 40,
+      chosen: INSPECTION_SWEEP_LIMIT,
+    });
     // More pages than one run is how a rolling sweep works. It is not a fault.
-    expect(results.map((r) => r.outcome)).toEqual(results.map(() => 'ok'));
-    expect(results.at(-1)!.budget.usedAfter).toBe(USI_RUN_BUDGET);
+    for (const r of results) expect(r).toMatchObject({ outcome: 'ok', alert: false });
+    expect(results.at(-1)!).toMatchObject({
+      run: { requests: INSPECTION_SWEEP_LIMIT, written: INSPECTION_SWEEP_LIMIT },
+      budget: {
+        used: INSPECTION_SWEEP_LIMIT,
+        room: { sweep: 0, repair: INSPECTION_REPAIR_RESERVE },
+      },
+    });
   });
 
   it('resumes the next Sunday with the pages it did not reach', async () => {
-    await addProducts(USI_RUN_BUDGET + 40);
+    await addProducts(INSPECTION_SWEEP_LIMIT + 40);
     await runChain(google());
     const first = new Set(asked);
     asked = [];
     clock = Date.parse('2026-12-27T22:00:00.000Z');
-    await runChain(google(), state({ startedAt: new Date(clock).toISOString() }));
+    await runChain(google(), state({ runId: 'run-2', startedAt: new Date(clock).toISOString() }));
     expect(asked.slice(0, 40).every((u) => !first.has(u))).toBe(true);
-    expect(await statusRows()).toHaveLength(USI_RUN_BUDGET + 40);
+    expect(await statusRows()).toHaveLength(INSPECTION_SWEEP_LIMIT + 40);
     // Then the oldest answers again.
-    expect(asked).toHaveLength(USI_RUN_BUDGET);
+    expect(asked).toHaveLength(INSPECTION_SWEEP_LIMIT);
   });
 
+  it.each([2, 10])(
+    'gets its full budget on each of %i consecutive days',
+    async (days) => {
+      await addProducts(INSPECTION_SWEEP_LIMIT * days + 5);
+      const perDay = await daily(days, google());
+      expect(perDay.map((d) => d.requests)).toEqual(
+        Array.from({ length: days }, () => INSPECTION_SWEEP_LIMIT),
+      );
+      expect(perDay.every((d) => !d.last.alert)).toBe(true);
+      expect(INSPECTION_WINDOW_HOURS).toBeLessThan(24);
+    },
+    60_000,
+  );
+
   it('counts retries, so failing pages can never pass the budget', async () => {
-    await addProducts(USI_RUN_BUDGET);
+    await addProducts(INSPECTION_SWEEP_LIMIT);
     // Every other page fails all three attempts.
     const bad = (url: string) => Number(url.slice(-4)) % 2 === 1;
     const results = await runChain(google((url) => (bad(url) ? err(500) : ok(indexed(url)))));
-    expect(asked).toHaveLength(USI_RUN_BUDGET);
-    expect(results.reduce((n, r) => n + r.requests, 0)).toBe(USI_RUN_BUDGET);
+    expect(asked).toHaveLength(INSPECTION_SWEEP_LIMIT);
+    expect(results.reduce((n, r) => n + r.requests, 0)).toBe(INSPECTION_SWEEP_LIMIT);
     expect(results.at(-1)!.left).toBeGreaterThan(0);
-    expect(results.some((r) => r.outcome === 'partial')).toBe(true);
+    // One alert for the run, on its last message, with the whole run's failures.
+    expect(results.map((r) => r.alert)).toEqual([...results.slice(1).map(() => false), true]);
+    expect(results.at(-1)!.run.failed).toBe(results.reduce((n, r) => n + r.failed, 0));
+    expect(results.at(-1)!.run.failures.length).toBe(INSPECTION_REPAIR_RESERVE);
   });
 
-  it('counts every run of the last 24 hours, so a re-run cannot pass the budget', async () => {
-    await addProducts(USI_RUN_BUDGET * 2);
+  it('leaves the reserve for a repair right after a full sweep', async () => {
+    await addProducts(INSPECTION_SWEEP_LIMIT + 40);
     await runChain(google());
+    asked = [];
+    const named = Array.from({ length: 5 }, (_, i) => `${WWW}/products/p000${i}`);
+    const [r] = await runChain(
+      google(),
+      state({
+        runId: 'fix',
+        target: { kind: 'urls' },
+        urls: named,
+        startedAt: new Date(clock).toISOString(),
+      }),
+    );
+    expect(r).toMatchObject({ outcome: 'ok', alert: false, written: 5, left: 0 });
+  });
+
+  it('ends a scheduled run quietly when an operator run spent the budget that day', async () => {
+    await addProducts(INSPECTION_SWEEP_LIMIT * 2);
+    await runChain(google(), state({ target: { kind: 'all' } }));
     clock += 60 * 60_000;
-    const [again] = await runChain(
+    const [r] = await runChain(
       google(),
-      state({ target: { kind: 'all' }, startedAt: new Date(clock).toISOString() }),
+      state({ runId: 'cron', startedAt: new Date(clock).toISOString() }),
     );
-    expect(asked).toHaveLength(USI_RUN_BUDGET);
-    expect(again).toMatchObject({
-      outcome: 'partial',
-      reason: 'budget_spent',
-      requests: 0,
-      left: USI_RUN_BUDGET * 2,
-    });
-    // A day after the first run the budget is back.
-    clock = Date.parse(START) + 25 * 60 * 60_000;
-    await runChain(
-      google(),
-      state({ target: { kind: 'all' }, startedAt: new Date(clock).toISOString() }),
-    );
-    expect(asked).toHaveLength(USI_RUN_BUDGET * 2);
-    expect(await statusRows()).toHaveLength(USI_RUN_BUDGET * 2);
+    expect(asked).toHaveLength(INSPECTION_SWEEP_LIMIT);
+    expect(r).toMatchObject({ outcome: 'ok', alert: false, requests: 0, next: null });
+    expect(r!.plan).toMatchObject({ chosen: 0 });
   });
 
-  it('charges a crashed message a full chunk, a skipped one nothing, and ignores the row in flight', async () => {
-    await recordRun(40, '2026-12-20T20:00:00.000Z');
-    await recordRun(null, '2026-12-20T20:30:00.000Z', 'failed');
-    await recordRun(null, '2026-12-20T20:40:00.000Z', 'skipped');
-    await recordRun(99, '2026-12-19T21:00:00.000Z');
-    await t.db.insert(jobRuns).values({ job: 'search-console-urls', startedAt: START });
-    const now = new Date(START);
-    expect(await readInspectionUsage(t.db, now)).toBe(40 + USI_CHUNK_REQUESTS);
-    expect(await readInspectionUsage(t.db, now, 'charge')).toBe(40 + 2 * USI_CHUNK_REQUESTS);
+  it('sends no request when the ledger cannot be written', async () => {
+    await addProducts(3);
+    t.raw.exec(
+      `CREATE TRIGGER no_ledger BEFORE INSERT ON google_inspection_usage BEGIN SELECT RAISE(ABORT, 'D1_ERROR'); END`,
+    );
+    await expect(runSearchConsoleUrlsChunk(deps(google()), state())).rejects.toThrow();
+    expect(asked).toEqual([]);
   });
 
+  it('starves nothing when 100 pages always fail, and still retries them', async () => {
+    await addProducts(100, 'bad');
+    await addProducts(300, 'good');
+    const f = google((url) => (url.includes('/bad') ? err(503) : ok(indexed(url))));
+    const failures: number[] = [];
+    for (let w = 0; w < 4; w++) {
+      clock = Date.parse(START) + w * 7 * 86_400_000;
+      const results = await runChain(
+        f,
+        state({ runId: `w-${w}`, startedAt: new Date(clock).toISOString() }),
+      );
+      failures.push(results.at(-1)!.run.failed);
+      expect(results.at(-1)!.alert).toBe(true);
+    }
+    const good = (await statusRows()).filter((r) => r.url.includes('/good'));
+    expect(good).toHaveLength(300);
+    expect(good.every((r) => r.verdict === 'PASS')).toBe(true);
+    // Every run still asks some of them again, and says so.
+    expect(Math.min(...failures)).toBeGreaterThan(0);
+  }, 60_000);
+});
+
+describe('fullSweepRuns', () => {
+  /** What `planSweep` itself takes, run by run, until every page has an answer. */
+  function simulate(all: number, licensed: number, cadenceDays: number): number {
+    const pages: CatalogPageStatus[] = Array.from({ length: all }, (_, i) => ({
+      url: `u${i}`,
+      page: { path: `u${i}`, pageType: 'product', publishedAt: null },
+      licensed: i < licensed,
+      checkedAt: null,
+      lastFailedAt: null,
+    }));
+    const byUrl = new Map(pages.map((p) => [p.url, p]));
+    for (let runs = 0; ; runs++) {
+      if (pages.every((p) => p.checkedAt !== null)) return runs;
+      const at = new Date(Date.parse(START) + runs * cadenceDays * 86_400_000);
+      for (const url of planSweep(pages, INSPECTION_SWEEP_LIMIT, at).urls) {
+        byUrl.get(url)!.checkedAt = new Date(at.getTime() + 60_000).toISOString();
+      }
+    }
+  }
+
+  it('counts in runs of the weekly cron', () => {
+    expect(USI_CADENCE_DAYS).toBe(7);
+    // Cloudflare numbers Sunday 1.
+    expect(SEARCH_INGEST_CRON).toBe('0 22 * * 1');
+  });
+
+  // Licensed pages, then runs at the weekly cadence and at a daily one.
+  it.each([
+    [0, 32, 32],
+    [50, 39, 33],
+    [100, 50, 34],
+    [200, 93, 36],
+    [500, 89, 44],
+  ])('is what the plan takes, for %i licensed of 8,500 pages', (licensed, weekly, daily) => {
+    expect(fullSweepRuns({ all: 8_500, licensed })).toBe(weekly);
+    expect(simulate(8_500, licensed, 7)).toBe(weekly);
+    expect(fullSweepRuns({ all: 8_500, licensed }, 1)).toBe(daily);
+    expect(simulate(8_500, licensed, 1)).toBe(daily);
+  });
+});
+
+describe('one message', () => {
   it('holds the pace under a fast Google', async () => {
     await addProducts(USI_CHUNK_REQUESTS);
     await runSearchConsoleUrlsChunk(deps(google()), state());
@@ -538,13 +691,58 @@ describe('a run Google stops', () => {
       const results = await runChain(google((url, n) => (n > 14 ? a : ok(indexed(url)))));
       expect(results).toHaveLength(1);
       const [r] = results;
-      expect(r).toMatchObject({ outcome: 'partial', reason: 'quota', next: null });
+      expect(r).toMatchObject({
+        outcome: 'partial',
+        reason: 'quota',
+        halted: 'quota',
+        // Pages were answered first, and the run before did not end so: a spent day.
+        alert: false,
+        next: null,
+      });
       expect(await statusRows()).toHaveLength(14);
       expect(r!.written + r!.failed + r!.left).toBe(40);
       // One slice of refusals at most, and none retried.
       expect(asked.length).toBeLessThanOrEqual(24);
     },
   );
+
+  it('alerts on a quota stop with no answer at all, which may be a blocked project', async () => {
+    await addProducts(40);
+    const [r] = await runChain(google(() => err(403, 'dailyLimitExceeded')));
+    expect(r).toMatchObject({ alert: true, reason: 'quota_no_answer', written: 0 });
+  });
+
+  it('alerts when two runs in a row end on the quota, and not on a third after a clean one', async () => {
+    await addProducts(60);
+    const spent = () => {
+      const from = asked.length;
+      return google((url, n) => (n > from + 14 ? err(429) : ok(indexed(url))));
+    };
+    const alerts: boolean[] = [];
+    for (const [i, f] of [spent, spent, google, spent].entries()) {
+      clock = Date.parse(START) + i * 7 * 86_400_000;
+      const results = await runChain(
+        f(),
+        state({ runId: `q-${i}`, startedAt: new Date(clock).toISOString() }),
+      );
+      alerts.push(results.at(-1)!.alert);
+    }
+    expect(alerts).toEqual([false, true, false, false]);
+  });
+
+  it('tells an operator who named pages that the quota stopped them', async () => {
+    await addProducts(20);
+    const urls = Array.from(
+      { length: 20 },
+      (_, i) => `${WWW}/products/p00${String(i).padStart(2, '0')}`,
+    );
+    const [r] = await runChain(
+      google((url, n) => (n > 10 ? err(429) : ok(indexed(url)))),
+      state({ target: { kind: 'urls' }, urls }),
+    );
+    expect(r!.alert).toBe(true);
+    expect(r!.leftUrls!.length + r!.written).toBe(20);
+  });
 
   it('halts as failed when Google refuses the credential', async () => {
     await addProducts(40);
@@ -557,8 +755,19 @@ describe('a run Google stops', () => {
     await addProducts(100);
     const [r] = await runChain(google(() => err(503)));
     expect(r).toMatchObject({ outcome: 'partial', reason: 'google_unavailable', next: null });
-    expect(asked).toHaveLength(36);
+    // Twelve pages and the home page, three attempts each.
+    expect(asked).toHaveLength(39);
     expect(r!.left).toBe(88);
+    // The pages are not at fault, so none is sent to the back of the line.
+    expect(await statusRows()).toHaveLength(0);
+  });
+
+  it('carries on past a slice of failing pages when Google answers for the home page', async () => {
+    await addProducts(20);
+    const bad = (url: string) => url.includes('/products/') && Number(url.slice(-4)) < 12;
+    const [r] = await runChain(google((url) => (bad(url) ? err(503) : ok(indexed(url)))));
+    expect(r).toMatchObject({ reason: 'inspections_failed', written: 8, failed: 12 });
+    expect(await statusOf('/')).toBeUndefined();
   });
 
   it('retries a 5xx and stores the later answer', async () => {
@@ -604,7 +813,6 @@ describe('a run Google stops', () => {
     await expect(runSearchConsoleUrlsChunk(deps(google()), state())).rejects.toThrow('D1_ERROR');
     spy.mockRestore();
     expect(await statusRows()).toHaveLength(12);
-    await recordRun(null, undefined, 'failed');
     asked = [];
     await runChain(google());
     expect(asked).toHaveLength(18);
@@ -639,11 +847,51 @@ describe('operator runs', () => {
     expect(paths(asked)).toEqual(['/products/p0002']);
   });
 
-  it('reports what the budget did not reach, and says so once', async () => {
-    await addProducts(USI_RUN_BUDGET + 10);
-    const results = await run({ kind: 'all' });
-    expect(results[0]).toMatchObject({ outcome: 'partial', reason: 'budget_spent', left: 10 });
-    expect(results.slice(1).every((r) => r.outcome === 'ok')).toBe(true);
+  it('ends clean over several runs of one pass, and names no page twice', async () => {
+    const extra = 10;
+    await addProducts(INSPECTION_SWEEP_LIMIT + extra);
+    const first = await run({ kind: 'all' });
+    expect(first.at(-1)).toMatchObject({ outcome: 'ok', alert: false, left: extra });
+    clock = Date.parse(START) + 86_400_000;
+    const second = await runChain(
+      google(),
+      state({
+        runId: 'pass-2',
+        target: { kind: 'all', olderThan: START },
+        startedAt: new Date(clock).toISOString(),
+      }),
+    );
+    expect(second.at(-1)).toMatchObject({ outcome: 'ok', written: extra, left: 0 });
+    expect(new Set(asked).size).toBe(asked.length);
+  });
+
+  it('tells the operator when the budget cut a vendor run short, and the next one finishes', async () => {
+    const extra = 10;
+    await addProducts(INSPECTION_PAGES_LIMIT + extra);
+    await addVendor('big');
+    for (let i = 0; i < INSPECTION_PAGES_LIMIT + extra; i += 20) {
+      await t.db.insert(productVendors).values(
+        Array.from({ length: Math.min(20, INSPECTION_PAGES_LIMIT + extra - i) }, (_, j) => ({
+          productId: `p-${String(i + j).padStart(4, '0')}`,
+          vendorId: 'v-big',
+          isPrimary: true,
+        })),
+      );
+    }
+    const first = await run({ kind: 'vendor', slug: 'big' });
+    expect(first.filter((r) => r.alert)).toHaveLength(1);
+    // The vendor's own page is one more.
+    expect(first.at(-1)).toMatchObject({ reason: 'budget_spent', alert: true, left: extra + 1 });
+    clock = Date.parse(START) + 86_400_000;
+    const second = await runChain(
+      google(),
+      state({
+        runId: 'pass-2',
+        target: { kind: 'vendor', slug: 'big', olderThan: START },
+        startedAt: new Date(clock).toISOString(),
+      }),
+    );
+    expect(second.at(-1)).toMatchObject({ outcome: 'ok', alert: false, left: 0 });
   });
 });
 
@@ -661,8 +909,6 @@ describe('beside the Search Analytics pull', () => {
   it('is unchanged by a pull message between two of its own', async () => {
     await addProducts(150);
     const first = await runSearchConsoleUrlsChunk(deps(google()), state());
-    await recordRun(first.requests);
-    // The pull's message records its own job row, which is not in this ledger.
     clock += 1_000;
     await t.db.insert(jobRuns).values({
       job: 'search-console-pages',
@@ -673,12 +919,10 @@ describe('beside the Search Analytics pull', () => {
     clock += 1_000;
     const second = await runSearchConsoleUrlsChunk(
       deps(google()),
-      state({ chunk: 1, urls: first.next! }),
+      state({ chunk: 1, urls: first.next!, soFar: first.run }),
     );
-    expect(second).toMatchObject({ outcome: 'ok', written: 50, next: null });
-    expect(second.budget.usedBefore).toBe(100);
-    expect(
-      await t.db.select().from(jobRuns).where(eq(jobRuns.job, 'search-console-urls')),
-    ).toHaveLength(1);
+    expect(second).toMatchObject({ outcome: 'ok', written: 50, next: null, run: { written: 150 } });
+    const usage = await t.db.select().from(googleInspectionUsage);
+    expect(usage).toEqual([{ hour: '2026-12-20T22', lane: 'sweep', requests: 150 }]);
   });
 });

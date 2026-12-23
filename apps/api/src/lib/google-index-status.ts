@@ -30,6 +30,10 @@ export type GoogleIndexStatus =
     }
   | { unavailable: 'not_inspected' };
 
+/** The stored form: the sitemap's URLs have no trailing slash, except the root. */
+const urlOf = (path: string) =>
+  `${SEARCH_INGEST_WWW_ORIGIN}${path.length > 1 ? path.replace(/\/+$/, '') || '/' : path}`;
+
 /** One entry per path given, keyed by the path as given (`/products/revit`). */
 export async function readGoogleIndexStatus(
   db: Db,
@@ -39,7 +43,7 @@ export async function readGoogleIndexStatus(
     paths.map((path) => [path, { unavailable: 'not_inspected' }]),
   );
   if (out.size === 0) return out;
-  const urls = [...out.keys()].map((path) => `${SEARCH_INGEST_WWW_ORIGIN}${path}`);
+  const urls = [...new Set([...out.keys()].map(urlOf))];
   const rows = await db
     .select({
       url: searchConsoleUrlStatus.url,
@@ -57,9 +61,11 @@ export async function readGoogleIndexStatus(
         sql`${searchConsoleUrlStatus.url} in (select value from json_each(${JSON.stringify(urls)}))`,
       ),
     );
-  for (const r of rows) {
-    if (r.verdict === null) continue;
-    out.set(r.url.slice(SEARCH_INGEST_WWW_ORIGIN.length), {
+  const byUrl = new Map(rows.map((r) => [r.url, r]));
+  for (const path of out.keys()) {
+    const r = byUrl.get(urlOf(path));
+    if (!r || r.verdict === null) continue;
+    out.set(path, {
       verdict: r.verdict,
       coverage_state: r.coverageState,
       last_crawled_at: r.lastCrawledAt,

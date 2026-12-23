@@ -153,6 +153,31 @@ describe('resolveQueueId', () => {
     );
   });
 
+  it('refuses a --queue-id that is another tier, or that it cannot check', async () => {
+    const list = async () =>
+      Response.json({
+        result: [
+          { queue_id: 'prod', queue_name: 'aeci-reconcile-production' },
+          { queue_id: 'stag', queue_name: 'aeci-reconcile-staging' },
+        ],
+      });
+    const staging = { ...args(list), name: 'aeci-reconcile-staging' };
+    expect(await resolveQueueId({ ...staging, given: 'prod' })).toEqual({
+      ok: false,
+      error: '--queue-id prod is not aeci-reconcile-staging. Nothing sent.',
+    });
+    expect(await resolveQueueId({ ...staging, given: 'stag' })).toEqual({
+      ok: true,
+      queueId: 'stag',
+    });
+    expect(
+      await resolveQueueId({
+        ...args(async () => new Response('denied', { status: 403 })),
+        given: 'prod',
+      }),
+    ).toMatchObject({ ok: false });
+  });
+
   it('reports a missing queue, an HTTP error, and a network error without throwing', async () => {
     expect(await resolveQueueId(args(async () => Response.json({ result: [] })))).toMatchObject({
       ok: false,

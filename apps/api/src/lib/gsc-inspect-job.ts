@@ -58,6 +58,7 @@ import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { gscRecrawlQueue } from '../db/schema';
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
+import { INSPECTION_RECRAWL_LIMIT, openInspectionBudget } from './google-inspection-budget';
 import {
   decideInspection,
   getGoogleAccessToken,
@@ -68,10 +69,10 @@ import {
   type InspectResult,
 } from './gsc-inspection';
 
-/** Inspections per run. Google allows 2,000 a day per property; the rest is
- *  headroom for an operator inspecting by hand in the Search Console UI, whose
- *  share of the same quota is not documented. */
-export const GSC_INSPECT_RUN_BUDGET = 1_500;
+/** Rows per run at most, and this job's share of Google's quota. The share counts
+ *  REQUESTS, retries included, in the ledger both inspection jobs reserve from
+ *  (`./google-inspection-budget`), so failing rows end the run early. */
+export const GSC_INSPECT_RUN_BUDGET = INSPECTION_RECRAWL_LIMIT;
 /** Rows per chunk (one consumer invocation): about four minutes of inspections,
  *  well inside the 15-minute wall-time cap, and 201 statements at most per batch. */
 export const GSC_INSPECT_CHUNK_SIZE = 100;
@@ -102,7 +103,14 @@ export interface GscInspectChunkResult {
   outcome: GscInspectOutcome;
   /** Why it was skipped or halted. */
   reason?: string;
+  /** Rows asked about, failed ones included. */
   inspected: number;
+  /** Rows Google answered for. A quota halt with none in the whole run is an alert. */
+  answered: number;
+  /** Requests made, retries included. */
+  requests: number;
+  /** Our own budget ran out. The run ends; the rows left wait for tomorrow. */
+  budgetSpent?: boolean;
   closed: number;
   tagged: number;
   errors: number;
@@ -148,6 +156,8 @@ function emptyResult(outcome: GscInspectOutcome, reason?: string): GscInspectChu
     outcome,
     reason,
     inspected: 0,
+    answered: 0,
+    requests: 0,
     closed: 0,
     tagged: 0,
     errors: 0,
@@ -208,21 +218,31 @@ export async function runGscInspectChunk(
   const token = await getGoogleAccessToken(fetchImpl, account);
   if (!token.ok) return emptyResult('halted_auth', token.message);
 
+  const budget = openInspectionBudget(db, 'gsc-inspect', { now });
   const settled = await mapWithConcurrency(rows, GSC_INSPECT_CONCURRENCY, (row) =>
-    inspectUrl(fetchImpl, token.token, row.url, sleep ? { sleep } : {}),
+    inspectUrl(fetchImpl, token.token, row.url, {
+      takeAttempt: budget.take,
+      ...(sleep ? { sleep } : {}),
+    }),
   );
-  const answers: InspectResult[] = settled.map((s) =>
-    s.status === 'fulfilled'
-      ? s.value
-      : { ok: false, kind: 'transient', message: String(s.reason) },
-  );
+  await budget.release();
+  const answers: InspectResult[] = settled.map((s) => {
+    // Only a failed ledger write rejects: a D1 failure, so the message is retried.
+    if (s.status === 'rejected') throw s.reason;
+    return s.value;
+  });
 
   const closeRows: { row: Candidate; status: IndexStatus }[] = [];
   const tagRows: { row: Candidate; status: IndexStatus; reason: GscInspectReason }[] = [];
   const failedIds: number[] = [];
+  let unasked = 0;
   let halt = null as 'halted_quota' | 'halted_auth' | null;
   for (const [i, row] of rows.entries()) {
     const answer = answers[i]!;
+    if (!answer.ok && answer.kind === 'budget') {
+      unasked++;
+      continue;
+    }
     if (!answer.ok) {
       failedIds.push(row.id);
       if (answer.kind === 'quota') halt = 'halted_quota';
@@ -301,11 +321,14 @@ export async function runGscInspectChunk(
   if (stmts.length > 0) await db.batch(stmts as BatchTuple);
 
   const left = remaining - rows.length;
-  const next = halt === null && rows.length === limit && left > 0 ? left : null;
+  const next = halt === null && !budget.spent() && rows.length === limit && left > 0 ? left : null;
   return {
     outcome: halt ?? 'ok',
     reason: halt ? 'google_refused' : undefined,
-    inspected: rows.length,
+    inspected: rows.length - unasked,
+    answered: rows.length - unasked - failedIds.length,
+    requests: budget.made(),
+    ...(budget.spent() ? { budgetSpent: true } : {}),
     closed: closing.length,
     tagged: tagging.length,
     errors: failedIds.length,

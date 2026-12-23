@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+import { describe, expect, it, vi } from 'vitest';
 
 import { normalizeJobMessage } from '../scheduled';
 import {
+  describeInspectionBudget,
+  INSPECTION_D1_IDS,
   parseSearchConsoleReinspectArgs,
+  readRemoteInspectionUsage,
   searchConsoleReinspectMessage,
 } from './search-console-reinspect';
 import { searchConsoleReinspectCommand } from './search-console-urls-health';
@@ -32,7 +37,28 @@ describe('parseSearchConsoleReinspectArgs', () => {
     expect(parse('--env', 'demo', '--sweep')).toMatchObject({ target: { kind: 'sweep' } });
   });
 
+  it('takes a cut-off for a vendor or everything, as a day or a time', () => {
+    expect(parse('--env', 'demo', '--all', '--older-than', '2026-12-20')).toMatchObject({
+      target: { kind: 'all', olderThan: '2026-12-20T00:00:00.000Z' },
+    });
+    expect(
+      parse('--env', 'demo', '--vendor', 'a', '--older-than=2026-12-20T22:00:00+02:00'),
+    ).toMatchObject({ target: { slug: 'a', olderThan: '2026-12-20T20:00:00.000Z' } });
+  });
+
   it.each([
+    [
+      'a cut-off with the sweep',
+      ['--env', 'demo', '--sweep', '--older-than', '2026-12-20'],
+      '--all',
+    ],
+    ['a cut-off with no value', ['--env', 'demo', '--all', '--older-than'], '(unset)'],
+    [
+      'a cut-off with no zone',
+      ['--env', 'demo', '--all', '--older-than', '2026-12-20T10:00'],
+      'zone',
+    ],
+    ['a future cut-off', ['--env', 'demo', '--all', '--older-than', '2199-01-01'], 'past'],
     ['no environment', ['--all'], '--env'],
     ['no form', ['--env', 'demo'], 'exactly one'],
     ['two forms', ['--env', 'demo', '--all', '--vendor', 'a'], 'exactly one'],
@@ -63,6 +89,7 @@ describe('parseSearchConsoleReinspectArgs', () => {
       searchConsoleReinspectCommand({ vendor: 'acme' }),
       searchConsoleReinspectCommand({ all: true }),
       searchConsoleReinspectCommand({ sweep: true }),
+      searchConsoleReinspectCommand({ all: true, olderThan: '2026-12-20T22:00:00.000Z' }),
     ]) {
       expect(parse(...cmd.split(' -- ')[1]!.split(' '))).toMatchObject({
         ok: true,
@@ -93,5 +120,49 @@ describe('searchConsoleReinspectMessage', () => {
       },
     });
     expect(normalizeJobMessage(message, 'x')).toEqual(message);
+  });
+});
+
+describe('the budget the script prints', () => {
+  const NOW = new Date('2026-12-20T23:00:00.000Z');
+  const swept = [{ hour: '2026-12-20T22', lane: 'sweep' as const, requests: 270 }];
+
+  it('says what the run can send, or when', () => {
+    expect(describeInspectionBudget(swept, { kind: 'urls' })).toBe(
+      '270 of 300 requests used in 20 hours. This run can send 30 now.',
+    );
+    expect(describeInspectionBudget(swept, { kind: 'sweep' })).toContain(
+      'can send none before 2026-12-21T19:00:00.000Z.',
+    );
+  });
+
+  it('reads the tier’s own ledger, and never throws', async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({ result: [{ results: swept }] }),
+    );
+    const read = (fetchImpl: unknown) =>
+      readRemoteInspectionUsage({
+        fetch: fetchImpl as typeof fetch,
+        accountId: 'acct',
+        apiToken: 'tok',
+        env: 'staging',
+        now: NOW,
+      });
+    expect(await read(f)).toEqual({ ok: true, rows: swept });
+    expect(f.mock.calls[0]![0]).toContain(`/d1/database/${INSPECTION_D1_IDS.staging}/query`);
+    expect(await read(async () => new Response('denied', { status: 403 }))).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('HTTP 403'),
+    });
+    expect(await read(async () => Response.json({ result: [] }))).toMatchObject({ ok: false });
+  });
+
+  it('names the databases wrangler.jsonc binds, tier by tier', () => {
+    const config = readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8');
+    for (const [env, id] of Object.entries(INSPECTION_D1_IDS)) {
+      expect(config).toMatch(
+        new RegExp(`"database_name": "aeci-app-${env}",\\s*"database_id": "${id}"`),
+      );
+    }
   });
 });

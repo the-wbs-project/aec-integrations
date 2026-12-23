@@ -77,6 +77,8 @@ export type ScheduledJobMessage = {
     /** Rows whose inspection failed earlier in this run. Later chunks skip them,
      *  so a set of failing URLs cannot fill every chunk. Absent = none. */
     skipIds?: number[];
+    /** Rows Google answered for earlier in this run. A quota stop with none is an alert. */
+    answered?: number;
   };
   /** Present only on a `traffic_classify` BACKFILL message (AECI-1444,
    *  `DATABASE_SCHEMA.md` §9.7). The consumer classifies `day` instead of the day

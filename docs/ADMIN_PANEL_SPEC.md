@@ -3215,7 +3215,7 @@ every query window, with the holes and the `ops:search-console-repull` command f
 panel and button wait on §13 D8, because a button that starts a job is a state-changing write. The
 operator path is the runbook entry "Re-pull Search Console days or windows". AECI-937 added a fifth
 read, also with no panel, `GET /api/admin/seo/url-inspections`: how many catalog pages Google has
-answered for, the oldest answer, the 24-hour budget and the newest runs. Its re-run is
+answered for, the oldest answer, the request budget and the newest runs. Its re-run is
 `ops:search-console-reinspect` (runbook "Re-inspect pages in Google"). Each panel fails on its own, in the admin
 load-failure box under its heading (`DESIGN.md` "Admin load failure", AECI-2072).
 In Panel 1, a failed lane switch or page change keeps the lane cards and fails in the list area
@@ -3693,9 +3693,10 @@ bind both ingests:
    unbounded `Promise.all` (AGENTS.md, the connection-limit rule).
 5. **Do not sample URL Inspection to rebuild an index count.** Google allows 2,000 inspections
    a day per property. The daily `gsc-inspect` run already budgets 1,500
-   (`GSC_INSPECT_RUN_BUDGET`). The weekly page sweep may use 300 in any 24 hours
-   (`USI_RUN_BUDGET`, AECI-937). The last 200 are the operator's headroom in the Search Console
-   UI. The sweep stores each page's answer. Never add those answers up into an indexed count.
+   (`GSC_INSPECT_RUN_BUDGET`). The weekly page sweep and its repairs may use 300 (AECI-937). The
+   last 200 are the operator's headroom in the Search Console UI. Both jobs count each request in
+   `google_inspection_usage` before they send it (`lib/google-inspection-budget.ts`), over a
+   20-hour window. The sweep stores each page's answer. Never add those answers up into an indexed count.
 
 **Ingest details, Google (AECI-820, built).** Folded in from the AECI-816 ingest research. Bing's
 half (AECI-821) follows it.
@@ -3911,7 +3912,7 @@ All endpoints are admin-gated and register on the existing `authAdmin` sub-route
 | `GET /api/admin/seo/trend` | §5.24 Panel 2. **SHIPPED (AECI-818)**, though specified under AECI-822 | Read-only. Weekly lane depths from `metrics_daily`, live cohort crawl rates, and the self-reported request count. `?weeks=` (1–26, default 12). No audit row, no limiter. Same contract file |
 | `GET /api/admin/seo/funnel` | §5.24 Panel 3. **SHIPPED (AECI-823)** | Read-only. Per-engine stages as rates and counts, each with its host filter, plus the Google `property` baseline table. No query parameters. A stage with no data is omitted. No audit row, no limiter. Same contract file |
 | `GET /api/admin/seo/search-console-pulls` | §5.24, no panel yet. **SHIPPED (AECI-936)** | Read-only. The Google per-page pull's ledger: each day from the floor to the newest complete day and each 28-day window, pulled or not, with rows, `fetched_at` and `source`; the gaps with their `ops:search-console-repull` commands; the freshness note; the newest ten runs. No query parameters. No audit row, no limiter. Same contract file |
-| `GET /api/admin/seo/url-inspections` | §5.24, no panel yet. **SHIPPED (AECI-937)** | Read-only. The Google index sweep: catalog pages, inspected, never inspected, oldest and newest answer, the same for licensed vendors' pages; the 24-hour budget, what is used, and the runs a full sweep takes; the re-run commands; the newest ten messages. No query parameters. No audit row, no limiter. Same contract file |
+| `GET /api/admin/seo/url-inspections` | §5.24, no panel yet. **SHIPPED (AECI-937)** | Read-only. The Google index sweep: catalog pages, inspected, never inspected, oldest and newest answer, the same for licensed vendors' pages; the request budget, what is used and when it frees up, and the runs a full sweep takes; the re-run commands; the newest ten messages. No query parameters. No audit row, no limiter. Same contract file |
 | `GET /api/admin/contests` | §5.12 queue — **SHIPPED (AECI-1008)** | `PageQuerySchema` + `?status=` (default `open`) + `?routed_to=` (default `aeci`; `owner` is the read-only view). Ordered `created_at DESC, id ASC`. Bare `paginatedResponseSchema`, same reasoning as §5.11. Contract in `packages/shared/src/api/integration-contests.ts` |
 | `PATCH /api/admin/contests/:id` | §5.12 accept / decline — **SHIPPED (AECI-1008)** | **A decision write, not a catalog write** (the eighth §2 exception). Accept files a `REVIEW - ` Linear issue after commit. It writes catalog data only on a claimed row, where promote no longer can (AECI-1005, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b.6). **Since AECI-1191 an accept that changes a vendor-held value requires `note`** (`400 VALIDATION_FAILED`, `error.field = 'note'`, nothing written), recorded in the decision audit row's `metadata.reason`; the list read carries `accept_note_required`. **Since AECI-1159 the body also takes an optional `internalNote`** (`AdminDecideContestSchema`), and that note is shown to the displaced owner as the reason (`reasonVisibility = 'vendor'`). Audit row, workflow transition and the submitter's `notification.sent` ride one `db.batch` behind a race sentinel. Carries `rateLimit('write')`. `409 CONTEST_NOT_OPEN` / `CONTEST_ROUTED_TO_OWNER` |
 | `PATCH /api/admin/contests/:id/protest` | §5.12 protest decision — **AECI-1009** (row added by AECI-1671) | **A decision write, advice only** — a second route under §2's eighth exception. Body `DecideContestProtestSchema` (`{ decision, note }`), the note required and shown to both vendors; a lost protest blocks the submitter from re-contesting the field for 90 days unless its value changes. One `db.batch`: the guarded `UPDATE … WHERE protest_status = 'open'`, the `changes()` sentinel, the protest instance closed with its transition, the audit row, and a `notification.sent` to each side. A lost race is `409 PROTEST_NOT_OPEN` with nothing written. Writes the protest columns and nothing else: no catalog write, no purge, no Linear issue. Carries `rateLimit('write')`. Contract in `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b.12 |

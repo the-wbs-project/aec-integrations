@@ -411,10 +411,24 @@ export const UrlInspectionsResponseSchema = z.object({
   budget: z.object({
     /** Google's limit per property and day, shared with `gsc-inspect`. */
     google_daily_quota: z.number().int(),
-    /** What the sweep may use in any 24 hours, and has used in the last 24. */
+    /** Every request of the last `window_hours` counts against each limit below. */
+    window_hours: z.number().int(),
+    /** The most both jobs together may send, and what they sent. */
+    shared_limit: z.number().int(),
+    shared_used: z.number().int().nonnegative(),
+    /** The sweep's and repairs' part of it, and what they sent. */
     limit: z.number().int(),
-    used_24h: z.number().int().nonnegative(),
-    /** Weekly runs one pass over every page takes at that limit. */
+    used: z.number().int().nonnegative(),
+    /** The part of `limit` only `--urls` and `--vendor` runs may use. */
+    repair_reserve: z.number().int(),
+    /** Requests each may still send now, and when one with none has some again. */
+    sweep_room: z.number().int().nonnegative(),
+    sweep_frees_at: z.string().datetime().nullable(),
+    repair_room: z.number().int().nonnegative(),
+    repair_frees_at: z.string().datetime().nullable(),
+    /** Days between scheduled runs, and the runs until every page has had one answer.
+     *  Licensed pages come round every time, so more of them make it longer. */
+    cadence_days: z.number().int().positive(),
     full_sweep_runs: z.number().int().nonnegative(),
   }),
   /** Paste-ready commands for production. */

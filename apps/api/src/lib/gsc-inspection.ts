@@ -57,8 +57,9 @@ export interface IndexStatus {
 }
 
 export type InspectErrorKind =
-  /** 429, or a 403 whose reason is a quota one. Treated as "the daily quota is
-   *  spent": the run halts. */
+  /** 429, or a 403 whose reason is a quota one: the run halts. Usually the daily quota
+   *  is spent. Google also answers this way for a blocked project, so the caller alerts
+   *  when it is not ordinary (`lib/inspection-quota-halt.ts`). */
   | 'quota'
   /** 401 / 403. The key is wrong or lost access to the property: the run halts. */
   | 'auth'
@@ -78,8 +79,11 @@ const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(reso
 /** The `message` of an attempt that outlasted `timeoutMs`. */
 export const INSPECT_TIMEOUT_MESSAGE = 'timeout';
 
-/** 403 reasons that mean a limit, not a refused key
- *  (https://developers.google.com/webmaster-tools/v1/errors). */
+/** 403 reasons that mean a limit, not a refused key. The first seven are the older
+ *  `error.errors[].reason` (https://developers.google.com/webmaster-tools/v1/errors).
+ *  The last two are the newer `google.rpc.ErrorInfo` in `error.details[]`
+ *  (https://github.com/googleapis/googleapis/blob/master/google/api/error_reason.proto).
+ *  Both read 2026-12-23. */
 const QUOTA_REASONS = new Set([
   'dailyLimitExceeded',
   'quotaExceeded',
@@ -88,14 +92,30 @@ const QUOTA_REASONS = new Set([
   'concurrentLimitExceeded',
   'servingLimitExceeded',
   'limitExceeded',
+  'RATE_LIMIT_EXCEEDED',
+  'RESOURCE_QUOTA_EXCEEDED',
 ]);
+const ERROR_INFO_TYPE = 'type.googleapis.com/google.rpc.ErrorInfo';
 
-/** Reads a 403 body to tell a spent quota from a refused key. Consumes the body. */
+/** Reads a 403 body to tell a spent quota from a refused key. Consumes the body. Google
+ *  uses `dailyLimitExceeded` for a project "blocked due to abuse" too, and only the
+ *  message says so. That one is a refusal. */
 async function isQuotaRefusal(res: Response): Promise<boolean> {
   try {
-    const body = (await res.json()) as { error?: { errors?: { reason?: unknown }[] } };
-    const reasons = body.error?.errors;
-    return Array.isArray(reasons) && reasons.some((e) => QUOTA_REASONS.has(String(e?.reason)));
+    const { error } = (await res.json()) as {
+      error?: {
+        message?: unknown;
+        errors?: { reason?: unknown; message?: unknown }[];
+        details?: { '@type'?: unknown; reason?: unknown }[];
+      };
+    };
+    const older = Array.isArray(error?.errors) ? error.errors : [];
+    const newer = (Array.isArray(error?.details) ? error.details : []).filter(
+      (d) => d?.['@type'] === ERROR_INFO_TYPE,
+    );
+    const messages = [error?.message, ...older.map((e) => e?.message)];
+    if (messages.some((m) => typeof m === 'string' && /\babuse\b/i.test(m))) return false;
+    return [...older, ...newer].some((e) => QUOTA_REASONS.has(String(e?.reason)));
   } catch {
     return false;
   }
@@ -144,8 +164,9 @@ async function attemptInspect(
 /**
  * Inspect one URL. `takeAttempt` is asked before every request, the retries
  * included, because Google counts requests and not URLs: false means "no budget
- * left". `timeoutMs` ends an attempt that never settles, as `transient`, with no
- * retry (AECI-2076). Without either option every attempt runs, unbounded.
+ * left". It is the only thing here that may throw. `timeoutMs` ends an attempt that
+ * never settles, as `transient`, with no retry (AECI-2076). Without either option every
+ * attempt runs, unbounded.
  */
 export async function inspectUrl(
   fetchImpl: typeof fetch,
@@ -155,7 +176,7 @@ export async function inspectUrl(
     site?: string;
     endpoint?: string;
     sleep?: (ms: number) => Promise<void>;
-    takeAttempt?: () => boolean;
+    takeAttempt?: () => boolean | Promise<boolean>;
     timeoutMs?: number;
   } = {},
 ): Promise<InspectResult> {
@@ -174,7 +195,7 @@ export async function inspectUrl(
   let last: InspectResult = { ok: false, kind: 'budget', message: 'not_attempted' };
   for (let attempt = 0; attempt <= INSPECT_RETRY_DELAYS_MS.length; attempt++) {
     if (attempt > 0) await sleep(INSPECT_RETRY_DELAYS_MS[attempt - 1]!);
-    if (!takeAttempt()) return last;
+    if (!(await takeAttempt())) return last;
     let outcome: { retry: boolean; result: InspectResult };
     if (timeoutMs === undefined) {
       outcome = await attemptInspect(fetchImpl, endpoint, init);

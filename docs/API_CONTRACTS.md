@@ -6814,10 +6814,15 @@ GET /api/admin/seo/url-inspections
 → 200 {
     generated_at: "2026-12-28T12:00:00.000Z",
     enabled: true,
-    all: { pages: 1445, inspected: 300, never_inspected: 1145,
+    all: { pages: 1445, inspected: 270, never_inspected: 1175,
            oldest_checked_at: "2026-12-27T22:01:00.000Z", newest_checked_at: "2026-12-27T22:14:00.000Z" },
     licensed: { … the same five fields … },
-    budget: { google_daily_quota: 2000, limit: 300, used_24h: 300, full_sweep_runs: 5 },
+    budget: { google_daily_quota: 2000, window_hours: 20,
+              shared_limit: 1800, shared_used: 1690,
+              limit: 300, used: 270, repair_reserve: 30,
+              sweep_room: 0, sweep_frees_at: "2026-12-28T19:00:00.000Z",
+              repair_room: 30, repair_frees_at: null,
+              cadence_days: 7, full_sweep_runs: 8 },
     sweep_command: "pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --sweep --apply --allow-production",
     inspect_all_command: "… --all --apply --allow-production",
     runs: [ { started_at: "…", finished_at: "…", outcome: "ok", run_id: "…", chunk: 0, trigger: "cron",
@@ -6827,8 +6832,17 @@ GET /api/admin/seo/url-inspections
 
 `enabled` is false on a tier with no Google key. `all` counts the pages `sitemap.xml` lists. `licensed`
 counts the pages of vendors with a live license. It holds no verdict totals, because the answers have
-different dates (§5.24.10 rule 5). `used_24h` charges a message still running, or one that crashed, 100
-requests. `runs` are the newest ten messages. `target` is `sweep`, `urls`, `vendor` or `all`. `reason` on
+different dates (§5.24.10 rule 5). A page whose every check failed counts as never inspected.
+
+`budget` counts requests to Google, retries included, over the last `window_hours`
+(`google_inspection_usage`, `DATABASE_SCHEMA.md` §9.27). `shared_*` is both inspection jobs together.
+`limit` and `used` are the sweep and its repairs. The sweep may not use the last `repair_reserve`.
+`sweep_room` and `repair_room` are what each may still send, and `*_frees_at` is null unless its room is
+0. `full_sweep_runs` is the number of scheduled runs, `cadence_days` apart, until every page has had one
+answer. It is not `pages / limit`: licensed pages come due again every run and take slots each time, so
+more licensed pages make it longer. The example has 100 licensed pages among the 1,445 and gives 8.
+
+`runs` are the newest ten messages. `target` is `sweep`, `urls`, `vendor` or `all`. `reason` on
 a failed run names the pages and the command that asks again.
 
 #### Admin panel reads (AECI-574 / Phase 8.3 P1.1, extended by AECI-577 / P1.3, AECI-579 / P1.5, AECI-580 / P1.6, and AECI-586 / P5.1)

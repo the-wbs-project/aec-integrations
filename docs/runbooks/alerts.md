@@ -91,7 +91,7 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 | A cron's heartbeat is missing or stale | The CI liveness sweep, every 3 h, fails red in GitHub Actions | [Cron runs missing or stuck in flight on `/admin/system`](#cron-runs-missing-or-stuck-in-flight-on-adminsystem) |
 | `[AECi] Scheduled job failed: search-console-pages` email | The Worker, the same day, on any run short of clean | [Search console pages partial or failed](#search-console-pages-partial-or-failed), then [Re-pull Search Console days or windows](#re-pull-search-console-days-or-windows) |
 | `search_console_pull_missed`, `search_console_stale` or `search_console_gaps` in the ERROR data-quality alert | The 04:00 UTC data-quality run | [Search console pull missed](#search-console-pull-missed), [Search console stale](#search-console-stale), [Search console gaps](#search-console-gaps) |
-| `[AECi] Scheduled job failed: search-console-urls` email | The Worker, the same day, on any run short of clean | [Search console urls partial or failed](#search-console-urls-partial-or-failed), then [Re-inspect pages in Google](#re-inspect-pages-in-google) |
+| `[AECi] Scheduled job failed: search-console-urls` email | The Worker, the same day, once per run that needs you | [Search console urls partial or failed](#search-console-urls-partial-or-failed), then [Re-inspect pages in Google](#re-inspect-pages-in-google) |
 | `search_console_urls_missed` or `search_console_urls_stalled` in the ERROR data-quality alert | The 04:00 UTC data-quality run | [Google index sweep missed or stalled](#google-index-sweep-missed-or-stalled) |
 | The outbound click export is red, its heartbeat is missing, or `outbound_clicks_stale` or `outbound_clicks_gaps` is listed in the data-quality email (AECI-940) | GitHub Actions run, the CI liveness sweep, and the daily data-quality alert | [Outbound click export failed or stale](#outbound-click-export-failed-or-stale) |
 | "Logpush job disabled" email | Cloudflare | [Logpush job disabled](#logpush-job-disabled) |
@@ -2633,16 +2633,28 @@ closed, tagged, errors, halted? }`.
 
 **What the job does.** It asks Google's read-only URL Inspection API about queued rows and deletes
 the ones Google re-crawled after the page last changed. It requests nothing. A run is up to 1,500
-rows in chunks of 100, chained through `aeci-gsc-inspect-{env}`. A row whose inspection failed
+rows, and 1,500 requests with retries (AECI-937), in chunks of 100, chained through `aeci-gsc-inspect-{env}`. A row whose inspection failed
 (`errors`) is left as it was. The chained message carries its id in `skipIds`, so later chunks of
 the same run skip it, and the next day's run tries it again.
 
-**`outcome:quota`: do nothing.** Google answered 429, or since AECI-937 a 403 whose reason is a quota one, and the run stopped on purpose. This is
-routine. Rows not reached keep their place, because the next run reads never-inspected rows first.
-Tomorrow's run continues. The worklist is as long as it was, so work it from the top as usual. Look
-again if `quota` appears on most days with a low `inspected` count. We do not know why that would
-happen. File an issue with the `job_runs` rows. The run budget of 1,500 is under Google's
-published 2,000 calls a day per property.
+**`outcome:quota`: do nothing.** Google said its limit is reached, by a 429 or by a 403 with a quota
+reason, and the run stopped on purpose. This is routine. Rows not reached keep their place, because the
+next run reads never-inspected rows first. Tomorrow's run continues. The worklist is as long as it was,
+so work it from the top as usual.
+
+**`outcome:failed` with `detail.halted: "quota"`: check whether Google blocked the project (AECI-937).**
+Google uses the same error for a spent day and for a project "blocked due to abuse". So a quota stop
+emails you when Google answered for no page in the whole run, or when two runs in a row ended so.
+
+1. Open the project in the Google Cloud console. Look for a suspension notice, and check that the
+   Search Console API is enabled.
+2. On that API's quota page, compare the day's use with our own count, `budget.shared_used` in
+   "Re-inspect pages in Google" step 1. If Google counts far more, something else uses the key.
+3. A blocked project needs Google's compliance form, linked from
+   https://developers.google.com/webmaster-tools/v1/errors. Until then, use the manual pass.
+
+**`aeci.gsc_inspect.budget_reached` is normal.** Our own budget ended the run before Google did. Steady
+5xx answers do this, because every retry counts. The rows left wait for tomorrow.
 
 **`outcome:failed`: check the key, the property, then the queue.**
 
@@ -2835,7 +2847,8 @@ pnpm --filter @aeci/api ops:search-console-repull -- --env production --all
 ```
 
 **3. Apply.** The shell needs `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Queues
-Edit. The script finds the queue id by name. Add `--apply --allow-production` to the same command.
+Edit. The script finds the queue id by name. Add `--apply --allow-production` to the same command. The script finds the queue from `--env`. You can add
+`--queue-id`, but it refuses an id that is not that tier's queue.
 
 ```bash
 pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-01 --through 2026-12-07 --apply --allow-production
@@ -2856,49 +2869,60 @@ reports `emptied`.
 `aeci.search_console_urls.run{outcome:partial}` or `{outcome:failed}` (AECI-937). The Sunday 22:00 UTC
 `search-ingest` tick enqueues the job. It has no trigger of its own.
 
-**What the job does.** It asks Google's URL Inspection API about up to 300 catalog pages and stores
+**What the job does.** It asks Google's URL Inspection API about up to 270 catalog pages and stores
 each answer in `search_console_url_status` (`DATABASE_SCHEMA.md` §9.21). Pages of vendors with a live
-license come first, then pages never inspected, then the oldest answers. It runs in messages of 100
+license come first, then pages never inspected, then the oldest answers. Pages that failed last time
+come at the end, ten a run. It runs in messages of 100
 requests on the reconcile queue. Each message writes one `job_runs` row. A run's rows share
-`detail.runId`.
+`detail.runId`. **A run sends one email, when it ends.** Its earlier rows read `ok` and hold their own
+counts.
 
 **Nothing is lost when it fails.** A page Google did not answer for keeps its old answer and its old
-date. It is among the first pages asked next time. The email reads:
+date. The email reads:
 
 ```
-search-console-urls did not finish clean: <causes>. Not updated: /products/a, /vendors/b. Budget: 100 of 300 requests used in 24 hours. Ask again: pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --urls /products/a,/vendors/b --apply --allow-production See docs/runbooks/alerts.md "Re-inspect pages in Google".
+search-console-urls did not finish clean: <causes>. Not updated: /products/a, /vendors/b. Budget: 270 of 300 requests used in 20 hours. The command below can send 30 now. Ask again: pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --urls /products/a,/vendors/b --apply --allow-production See docs/runbooks/alerts.md "Re-inspect pages in Google".
 ```
 
-It names up to eight pages. `detail.failures` on the row has up to 20.
+It names up to 30 pages, as many as the repair reserve can ask about. `detail.run.failures` on the last
+row gives each one's cause. The printed command keeps the pages you named, or the vendor and its
+`--older-than`. When the budget is spent the email says when it frees up. Run the command after that.
 
 | Cause | What it means | What to do |
 |---|---|---|
 | `inspections_failed` | At least one page has no new answer. The run went on with the others | Read the causes beside it, then run the printed command |
-| `quota` | Google said its limit is spent. The run stopped | Wait 24 hours, then run the printed command. If it repeats, check whether `gsc-inspect` used its full 1,500 that day |
+| `quota` | Google said its limit is reached, and pages also failed, or you had named the pages. An ordinary quota stop of the Sunday sweep sends no email | Wait a day, then run the printed command |
+| `quota_no_answer`, `quota_repeated` | Google said so before it answered for any page, or on two runs in a row. It may have blocked the project | The three steps under "`outcome:failed` with `detail.halted`" in "gsc-inspect halted on quota or failed" above |
 | `transient` | A 5xx, a dropped connection or a timeout | Run the printed command |
-| `google_unavailable` | Every call in one slice failed that way. The run stopped to save its budget | Wait an hour, then run the printed command |
+| `google_unavailable` | Every call in one slice failed that way, and so did the home page. The run stopped to save its budget | Wait an hour, then run the printed command |
 | `rejected` | Another 4xx. The page or the request shape is wrong | Inspect the page by hand in Search Console. If that works, file an issue |
 | `no_verdict` | Google answered with no verdict | Run the printed command once. If it repeats, file an issue. Google may have changed the API |
 | `token_transient` | Google's token endpoint failed after the retries | Run the printed command |
 | `google_refused_credential`, `token_http_4xx` | Google refused the key | Steps 1 to 3 of "gsc-inspect halted on quota or failed" above, then run the sweep |
-| `budget_spent` | An operator run asked for more than the 300 requests allow, or the budget was already used | Nothing is wrong. Run the same command again the next day to carry on |
+| `budget_spent` | A `--urls` or `--vendor` run asked for more than the budget allows, or it was already used | Nothing is wrong. Run the printed command at the time the email gives |
 | `vendor_has_no_public_page` | No public page belongs to that vendor slug | Check the slug |
 | `chain_enqueue_failed` | The next message could not be sent | Check the reconcile queue in the Cloudflare dashboard, then run the printed command |
 
 **The warning `aeci.search_console_urls.budget_reached` is normal.** More pages were due than one run
-may ask about. The next Sunday carries on. It sends no email.
+may ask about, or a run found the budget already used. The next run carries on. It sends no email.
 
 **`outcome:skipped` is the correct state outside production.**
 
 **First production run: what to check.** The live call was never tested before release.
 
 1. The Sunday rows on `/admin/system` read `ok`, and there are three or more for one `runId`.
-2. `all.inspected` in the read below is about 300.
+2. `all.inspected` in the read below is about 270.
 3. Inspect three of those pages by hand in Search Console. The verdict and last crawl date match the
    stored ones.
 4. `gsc-inspect` on the Monday did not end on `quota`. If it did, the two jobs do not fit together.
    File an issue with both `job_runs` rows.
 5. `full_sweep_runs` says how many weeks one pass takes. Tell Chris the number.
+6. Once the first heartbeat is in, delete the `activeFrom` of `search-console-urls` in
+   `observability/posthog/project-config.json`.
+
+**At the production promote: move `activeFrom`.** It holds a placeholder, `2027-01-04T00:00:00Z`. Set it
+to the first Sunday run after the promote, plus one day. A date before the first run makes the
+liveness sweep report a dead job. A date long after it hides one.
 
 ## Re-inspect pages in Google
 
@@ -2908,18 +2932,24 @@ Not an alert on its own. The index sweep's alerts point here (AECI-937).
 `aeci-reconcile-{env}`. The Worker runs it through the cron's own code, in chained messages.
 
 **It is safe to run twice, and safe beside the Sunday jobs.** A page is one row, replaced by the newest
-answer. The queue runs one message at a time. Every run counts against the same 300 requests in 24
-hours, so repeating a command cannot use up Google's quota. A run on a Sunday leaves less for the sweep.
+answer. The queue runs one message at a time. Every request counts, retries too, so repeating a command
+cannot pass the budget below.
+
+**The budget.** 300 requests in any 20 hours. `--sweep` and `--all` may use 270 of them. The last 30 are
+kept for `--urls` and `--vendor`, so you can always repair a few pages right after a sweep. A large
+`--vendor` run can use all 300, and the sweep then has none left until they free up.
 
 **1. See where it stands.** Sign in to the site as an admin, then open this URL in the same browser.
-`all` and `licensed` count pages inspected and never inspected. `budget.used_24h` is what the last 24
-hours used. `runs` gives the newest ten messages.
+`all` and `licensed` count pages inspected and never inspected. `budget.sweep_room` and
+`budget.repair_room` are the requests each kind of run may still send. At 0, `sweep_frees_at` or
+`repair_frees_at` says when there are more. `runs` gives the newest ten messages.
 
 ```
 https://www.aecintegrations.com/api/admin/seo/url-inspections
 ```
 
-**2. Dry run.** Run it from the repo root. It prints the message and sends nothing. The forms are named
+**2. Dry run.** Run it from the repo root. It prints the message and sends nothing. With Cloudflare
+credentials that include D1 Read, it also prints the budget left. The forms are named
 pages, one vendor's pages, everything oldest first, and the Sunday sweep again.
 
 ```bash
@@ -2938,9 +2968,19 @@ pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --vendo
 
 **4. Watch it.** Read `runs` in step 1. A clean run reads `ok` on every message of the printed `runId`.
 
-**Limits.** `--urls` takes at most 300 pages, on `www.` only. `--all` asks about 300 pages a day, so it
-always ends `budget_spent` with an email until the catalog is covered. Run it again each day to carry on.
-`--sweep` skips pages answered in the last five days.
+**5. More pages than one budget: carry on with `--older-than`.** `--all` stops after about 270 pages and
+`--vendor` after 300. The script prints the command that carries on. It adds `--older-than` with the time
+of the first run, so pages answered since then are left out. Run that same command once a day. Do not
+change the time. The pass is done when `left` is 0 and the run reads `ok`. A `--vendor` run cut short
+emails you the command. An `--all` run does not, so read `left` in step 1. The form is below, with your
+first run's time in place of the date.
+
+```bash
+pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --all --older-than 2027-01-05T10:00:00.000Z --apply --allow-production
+```
+
+**Limits.** `--urls` takes at most 300 pages, on `www.` only. `--sweep` skips pages answered in the last
+five days.
 
 ## Backfill traffic classifications
 
