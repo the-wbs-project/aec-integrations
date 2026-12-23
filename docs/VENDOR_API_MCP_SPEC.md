@@ -44,7 +44,7 @@ These are settled. Nothing below re-opens them.
 | 6 | MCP tools are few and task-shaped. | AECI-2337 |
 | 7 | The public API is a versioned contract. | AECI-2337 |
 | 8 | It is internal roadmap. It appears on no roadmap an end user sees. | `docs/ROADMAP.md:86` |
-| 9 | A new vendor write keeps its rules in a shared function that takes the actor as a value. The actor is the person or company making the change. Chris left the choice to the agent, and it is a review rule rated MINOR. | 2026-12-16, `docs/CODE_REVIEW_CHECKLIST.md`, "Authorization model" |
+| 9 | A new vendor write keeps its rules in a shared function that takes the actor as a value. The actor is the person or company making the change. It is a review rule rated MINOR. The checklist does not say who made the choice. | 2026-12-16, `docs/CODE_REVIEW_CHECKLIST.md`, "Authorization model" |
 | 10 | Existing writes are not rewritten for rule 9. | Same |
 | 11 | The admin MCP server lives in the API Worker, behind its own OAuth sign-in on an admin consent page. It is for any admin, in production only. | 2026-12-17, ADR 0064 |
 | 12 | A vendor server can sit beside it at `/api/mcp/vendor`, with its own tools and its own permission check. | 2026-12-17, ADR 0064 decision 1 |
@@ -272,8 +272,8 @@ return (await editMapping({ db, forward }, mcpActor, args)).data;
 | Message | Portal wording, see D33 | Neutral text | Neutral text and a next step |
 | When to retry | `Retry-After` | `Retry-After` | A retry class and seconds |
 
-- **Today:** 14 messages tell the person to reload, and others name a portal control. An API caller cannot act on those.
-- **Today:** a duplicate data flow answers 400, at `routes/vendor-attestations.ts:1536-1547`. Other duplicates answer 409. **Proposed:** fix that in the API mapper only.
+- **Today:** 19 messages in the vendor route files tell the person to reload, and others name a portal control. An API caller cannot act on those.
+- **Today:** a duplicate data flow answers 400, at `routes/vendor-attestations.ts:1533-1540`. A duplicate version label also answers 400, at `routes/vendor-product-versions.ts:222-226`. Most other duplicates answer 409. **Proposed:** fix both in the API mapper only.
 - **Proposed:** publish a reviewed subset of codes. A test fails when an unmapped code could reach an API caller.
 
 ### 3.7 Safe retries
@@ -285,8 +285,8 @@ An idempotency key is a value the caller sends so that a repeated request runs o
 | Effect of a retry | Writes | Evidence |
 |---|---|---|
 | Nothing changes | Billing email, legal name, link delete, mapping edit, owner edit | `lib/billing-account.ts:272-274` |
-| Same state, one more audit row | Company, product and version edits, "Looks right" | §12, item 1 |
-| Refused with a 409 or similar | Data flows, vetoes, move requests, review replies, contests | `db/schema.ts:1078`, `:1359`, `:2476`, `:1938` |
+| Same state, at least one more audit row | Company, product and version edits, data flow answers, "Looks right" | §12, item 1 |
+| Refused with a 409 or similar | New data flows from an endpoint vendor, vetoes, move requests, review replies, contests | `db/schema.ts:1078`, `:1359`, `:2476`, `:1938` |
 | **Creates a duplicate** | Integration create, product create, thread message | §12, items 2 to 4 |
 | **May charge again** | Add licences | §12, item 5 |
 
@@ -513,7 +513,7 @@ Reads that carry personal data are not public. They are seats, legal acceptance,
 | Change history | The id is an audit row id | Use a public id |
 | Threads | Reading marks messages as read for a person | Make that a separate action, if ever opened |
 
-**Today** every signed-in read also writes a daily activity row for the person, at `apps/api/src/activity-middleware.ts:73-125`. API calls must skip that, or seat activity figures become wrong.
+**Today** signed-in reads also write a daily activity row for the person, at `apps/api/src/activity-middleware.ts:76-123`. API calls must skip that, or seat activity figures become wrong.
 
 ### 5.4 Versioning
 
@@ -566,7 +566,7 @@ OpenAPI is a standard file that describes an API, so tools can read it.
 
 | Work it needs | Evidence |
 |---|---|
-| The firewall blocks `/openapi`, `/swagger` and `/api-docs` | `docs/waf-rate-limits.md:206` |
+| The firewall blocks `/openapi`, `/swagger` and `/api-docs` | `docs/waf-rate-limits.md:206-208` |
 | The firewall blocks `.json` paths outside `/.well-known/` | `docs/waf-rate-limits.md:730` |
 | Production does not check responses, so the document could drift | `lib/handler-utils.ts:65` |
 | At least one schema uses a transform. **Outside:** [Zod](https://zod.dev/json-schema) throws on those by default | `packages/shared/src/api/integration-edits.ts:164` |
@@ -584,7 +584,7 @@ OpenAPI is a standard file that describes an API, so tools can read it.
 | Rate limit | `Retry-After` in whole seconds | Same. Cloudflare cannot tell us how many calls remain |
 | Safe retries | None | See §3.7 and D13 |
 | Two writers at once | No check | An optional `If-Match` header, so a script cannot silently undo a portal edit |
-| Field names | Snake case, except `perPage` | Pick one style before version 1 |
+| Field names | Snake case, except `perPage` and the connector mapping fields `productId` and `evidenceUrl` | Pick one style before version 1 |
 
 ### 5.8 Telling clients about changes
 
@@ -619,7 +619,7 @@ This section is **Proposed**, apart from lines marked otherwise.
 | How tools work | Call shared functions, never HTTP | Same. **Ruled** |
 | Library and state | Same Worker, KV for sign-in, no session | Same |
 | Live checks | Role and ban on every call | The full gate on every call, §3.3 |
-| Errors | Every refusal is a tool error with a code | Same |
+| Errors | A failed tool call is a tool error with a code. A caller who is no longer an admin gets an HTTP 403 | Same |
 | Switch | One on or off setting per environment | Same, with its own setting. Staging has no sign-in store today |
 | Sign-in server | Serves one resource | Must serve two. An admin token must never work on the vendor server |
 | Consent page | Behind `requireAdmin()` | A new page behind the vendor guard |
@@ -737,16 +737,16 @@ The third layer matters most. It still holds if someone adds a tool by mistake. 
 
 | Risk | Control today, with evidence | Control proposed |
 |---|---|---|
-| Bulk low-quality edits | 30 writes per 60 seconds per user, `rate-limit-middleware.ts:87`. That allows 43,200 a day | A daily budget per credential and per vendor, D11 |
-| | AECi can lock or hide a field, `lib/field-overrides.ts:361`, `lib/field-hides.ts:359` | A preview before each agent write |
-| False freshness | None. An unchanged save stamps the reviewed date | A save that changes nothing writes nothing, D14 |
-| Data flow answer spam | One live answer per slot, `db/schema.ts:1174`. Only a vendor at one end may answer | One integration per call, and a daily budget |
+| Bulk low-quality edits | 30 writes per 60 seconds per user, `rate-limit-middleware.ts:89`. That allows 43,200 a day | A daily budget per credential and per vendor, D11 |
+| | AECi can lock a field, `lib/field-overrides.ts:361`. AECi can also hide one, but a vendor's edit to it ends the hide, `lib/field-hides.ts:359` | A preview before each agent write |
+| False freshness | None. An unchanged company or product save stamps the reviewed date | A save that changes nothing writes nothing, D14 |
+| Data flow answer spam | One live answer per slot, `db/schema.ts:1174`. Only a vendor at one end may answer. The owner of a Sync Service pair answers in a separate record | One integration per call, and a daily budget |
 | Change request flooding | One open request per field and submitter, `db/schema.ts:3769` | A daily cap per vendor, D11. One digest email, D39 |
 | Automated review replies | Every reply starts as pending, `routes/vendor-review-responses.ts:272` | A daily budget and a machine label in the queue, D32 |
 | Reading other vendors' data | The vendor id comes only from the session, `routes/vendor-shared.ts:61` | A read limit per credential, D10. Catalog search with no export |
 | Duplicates from retries | None | Idempotency keys, §3.7 |
 | Stolen or runaway credential | Ban, suspension and terms checks, but only in the portal guard | The same checks in the gate. An off switch per credential and channel |
-| Machine edits look human | None. The audit source is a constant, `routes/vendor-shared.ts:55` | Record channel, credential and client, §4.8 |
+| Machine edits look human | None. The audit source is a constant, `routes/vendor-shared.ts:56` | Record channel, credential and client, §4.8 |
 
 ### 7.2 Points that need care
 
@@ -758,7 +758,7 @@ The third layer matters most. It still holds if someone adds a tool by mistake. 
 
 ### 7.3 Publishing at once or waiting for review
 
-**Today** company, product, integration and data flow writes publish at once. Only review replies wait for AECi.
+**Today** company, product, integration and data flow writes publish at once. Of the text a vendor publishes, only review replies wait for AECi.
 
 | Write | Proposed for API and MCP |
 |---|---|
@@ -863,7 +863,7 @@ A new API access log is `text` if it follows the current pattern. It becomes `de
 | Vendor Terms, where rights on liability, indemnity, disputes or license shrink | An owner at each company must accept | `vendor-terms.md:127` |
 | Managed Plan Agreement | Binds at the next renewal or purchase. An annual customer could wait a year | `managed-plan-agreement.md:103` |
 
-- **Today** every vendor write is refused while a company still has Vendor Terms to accept. A new version that needs acceptance would block portal edits too.
+- **Today** the Vendor Terms block vendor writes only while a company has accepted no version of the Vendor Terms in force. A company that accepted the oldest version in force is not blocked by a newer one, even one that needs acceptance. The new version is then an optional item on the acceptance screen. Evidence is `lib/legal-acceptance.ts:35-45` and `:188-199`.
 - Whether extending the indemnity reduces vendor rights is a counsel question. It is Q7 in Appendix C.
 - **Proposed:** put every API wording change in one release, so vendors get one notice. Where the rules live is D21.
 
@@ -1005,7 +1005,7 @@ Steps 2 and 3 can overlap once D1, D4 and D19 are ruled. Conversion starts only 
 | `routes/vendor.authz-matrix.spec.ts:1203` | Counts exemptions as text in `index.ts` | Assert them on the gate's list |
 | `routes/write-origin.registration.spec.ts:74-84` | Finds writes by pattern in `index.ts` | Cover the API router |
 | `lib/contest-protests.spec.ts:25-64` | Allow-list of file paths | Add the new files |
-| `test/claim-delete-thread-coverage.spec.ts:62` | Names one route file | Point at the new file |
+| `test/claim-delete-thread-coverage.spec.ts:62` | Names one vendor route file | Point at the new file |
 | `docs/CODE_REVIEW_EXEMPTIONS.md:135` | Names vendor route files | Update the paths |
 
 New guards:
@@ -1098,22 +1098,22 @@ These problems exist today and do not depend on the epic. Nobody ran the code.
 
 | # | What is wrong | Why it matters | What to do | Evidence | Status |
 |---|---|---|---|---|---|
-| 1 | Every vendor save sets the reviewed date, even when no value changed | This is intended for a person, because a save counts as a review. A nightly script would make a stale listing look freshly checked | Nothing to fix in the portal today. Rule on D14 before any machine caller exists | `routes/vendor.ts:1199`, `:1633`, `routes/vendor-shared.ts:782-787` | Confirmed in code. Intended behaviour, not a defect today |
+| 1 | A company or product save sets the reviewed date, even when no value changed | This is intended for a person, because a save counts as a review. A nightly script would make a stale listing look freshly checked | Nothing to fix in the portal today. Rule on D14 before any machine caller exists | `routes/vendor.ts:1199`, `:1633`, `routes/vendor-shared.ts:782-787` | Confirmed in code. Intended behaviour, not a defect today |
 | 2 | A retried integration create makes a second integration | A lost response becomes a public duplicate | Add idempotency keys | `routes/vendor-integration-create.ts:211-240` | Confirmed in code. How often it happens is not known |
-| 3 | A retried product create makes a second product with a new slug | Same | Same | `routes/vendor-product-create.ts:154-163` | Confirmed in code. How often it happens is not known |
+| 3 | A retried product create makes a second product with a new slug | Same | Same | `routes/vendor-product-create.ts:154-163`, `:207-235` | Confirmed in code. How often it happens is not known |
 | 4 | A retried thread post sends the message twice | The other company sees it twice | Same, before threads are switched on | `routes/vendor-threads.ts:660-845`. Threads are off at `apps/api/wrangler.jsonc:590`, `:966`, `:1333` | Confirmed in code. No live effect while threads are off |
 | 5 | A retried add-licences call may charge twice | It costs the vendor money | Build the Stripe key from a caller key. Test a retry first | `routes/vendor-billing-stripe.ts:867-906` | Suspected. The unused-licence check stops some retries. It does not stop one while enough products have no licence |
-| 6 | The add-licences route writes no audit row | We cannot see in D1 who raised the plan | Add a row, or prove that the webhook's row names the owner | `routes/vendor-billing-stripe.ts:879-907` | Confirmed for the route. We do not know what the webhook records |
+| 6 | The add-licences route writes no audit row | We cannot see in D1 who raised the plan | Add a row that names the owner | `routes/vendor-billing-stripe.ts:879-907`, `lib/stripe-licenses.ts:111` | Confirmed in code. The webhook's licence rows name the system and no person |
 | 7 | Seven reads stop at a cap and do not say so. Filed as AECI-2676 | A vendor can miss requests or notices | Return a cut-off flag, or page them | Appendix B, the reads marked "silent cap" | Confirmed in code. We do not know whether any vendor has hit a cap |
 | 8 | Delivered pairs are cut to 500 before own and retired rows are removed. Filed as AECI-2676 | A large connector could lose rows without notice | Filter first, then cut | `lib/delivered-pairs.ts:100`, `routes/vendor-delivered-pairs.ts:51-52` | Confirmed in code. We do not know whether any connector is that large |
 | 9 | The vendor integrations list returns early for a vendor with nothing on its own products. It skips field locks. Filed as AECI-2675 | An owner of such rows would not see AECi's locks or hidden fields | File a bug, and test with one locked field | `routes/vendor-attestations.ts:1137-1139`, against `:1363-1401` | Suspected. The path was read, and the effect was not tested |
 | 10 | The sign-in check would accept a Supabase OAuth app's token. Filed as AECI-2677 | If someone turns that feature on, an approved app gets the full portal | Refuse tokens with a `client_id`. See D35 | `lib/user-auth.ts:164-165`, and §4.10 | Suspected. The missing check is visible. No such token was tested, and the feature is off |
-| 11 | The admin MCP endpoint may not check the `Origin` header. Filed as AECI-2677 | **Outside:** the MCP specification requires it. The endpoint uses a token and no cookie, so exposure looks small | Add one check to both servers | `lib/admin-mcp/server.ts`, `lib/admin-mcp/dispatch.ts`, `index.ts:2778-2780` | Suspected. No check exists in our files. The library and the live server were not tested |
+| 11 | The admin MCP endpoint may not check the `Origin` header. Filed as AECI-2677 | **Outside:** the MCP specification requires it. The endpoint uses a token and no cookie, so exposure looks small | Add one check to both servers | `lib/admin-mcp/server.ts`, `lib/admin-mcp/dispatch.ts`, `index.ts:2778-2780` | Suspected. No check exists in our files. The pinned MCP SDK checks only when `allowedOrigins` is set, and our code does not set it. The live server was not tested |
 | 12 | The 72-hour debugging record might hold bearer tokens | A token in a log is a leaked credential. The Privacy Policy excludes only cookies | Before AECI-1656 ships, prove that `Authorization` is masked. Then add tokens to the exception | `privacy-policy.md:33`, `docs/OBSERVABILITY.md:231-232` | Suspected, and the repo points the other way. Cloudflare masked it in a 2026-11-09 read. The window is not built |
 | 13 | `AGENTS.md` says ADR 0023 declined the Agents SDK. That ADR never mentions it | A small inaccuracy. ADR 0064 reads ADR 0023 the same way, so the house reading is consistent | Point the line at ADR 0064 when that file is next edited | `AGENTS.md:283`, ADR 0064 "Alternatives rejected" | Confirmed in the docs |
 | 14 | A bearer token can reach payment, seat and legal routes without a browser | A stolen token could add paid licences or change seats | See D36 | `lib/authz.ts:676-679` | Suspected. Inferred from the guard, with no live call |
-| 15 | The logo upload writes no audit row and records no uploader | We cannot say who uploaded a bad image. Unused files stay with no owner | Record vendor, person, channel and time. Add a clean-up job | `routes/logos.ts:74-118` | Confirmed in code. This looks intended, because the upload only stores a file and the save writes the audit row. It becomes a gap once software can upload |
-| 16 | The admin MCP server says "Nothing was written" on any unknown error | The message would be false if a step after the commit failed | Make after-commit steps unable to throw, or soften the message | `lib/admin-mcp/server.ts:90` | Suspected. No failing case was found |
+| 15 | The logo upload writes no audit row and records no uploader | We cannot say who uploaded an image that was never saved. Unused files stay with no owner | Record vendor, person, channel and time. Add a clean-up job | `routes/logos.ts:74-118` | Confirmed in code. This looks intended, because the upload only stores a file and the save writes the audit row. It becomes a gap once software can upload |
+| 16 | The admin MCP server says "Nothing was written" on any unknown error | The message would be false if a step after the commit failed | Make after-commit steps unable to throw, or soften the message | `lib/admin-mcp/server.ts:92` | Suspected. No failing case was found |
 | 17 | The legal trigger map has no row for a token or an agent acting for a seat. One spec names an old logo check | The next author gets no verdict. A reader looks for `requireLogoOrigin`, which the code no longer uses | Add the row. Change the name to `requireSameOrigin` | `docs/LEGAL_IMPACT_REVIEW.md` §3, `docs/STAGE_2_5_SPEC.md:207` | Confirmed in the docs |
 | 18 | Doc lines say "no OpenAPI" and "no public API surface" | They are true today. They will contradict this epic once it is ruled in | Change them only after D29, and when the epic opens | `AGENTS.md:241`, `docs/API_CONTRACTS.md:13`, `:24`, `docs/STAGE_2_SPEC.md:23`, `:439`, `docs/STAGE_2_VENDOR_PORTAL_SPEC.md:3758` | Confirmed in the docs |
 
@@ -1144,7 +1144,7 @@ We do not know the following.
 | Build | Whether the fixed gate order changes an error a vendor sees | The authorization tests against a prototype |
 | Build | Whether the idempotency table is exempt from the audit rule | A ruling on ADR 0022 |
 | Build | Whether an API call may set the person id in PostHog | A ruling on `packages/shared/src/posthog.ts:316-326` |
-| Build | Which of the 91 error codes an API caller can meet | The final version 1 write list |
+| Build | Which of the 182 error codes an API caller can meet | The final version 1 write list |
 | Build | Whether every audit finding still holds. The audit read commit `25df36f4` | A re-check of each family when it is converted |
 | Data | Whether production responses all match their schemas | A sampled check |
 | Data | Whether every veto, report and move request sends a notice | A trace of each write |
