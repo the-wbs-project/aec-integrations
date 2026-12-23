@@ -1,5 +1,5 @@
 /**
- * Deleting staff lists on an employer's notice, and the Time Travel replay (AECI-2220,
+ * Deleting staff lists on an employer's notice, and the replay after a database restore (AECI-2220,
  * `docs/MY_STACK_SPEC.md` §11.2). The tested core of `scripts/stack-employer-delete.ts`.
  * The runbook is `docs/runbooks/legal.md` "Employer asks us to delete its staff's
  * software lists".
@@ -11,8 +11,9 @@
  *   account, and never a product id, a group id or a label (§4.2).
  * - {@link replayIdsQuery}: the account ids of every recorded whole-list, account and
  *   employer deletion after a restore point.
- * - {@link renderStatementsSql}: Drizzle statements as one SQL text for
- *   `wrangler d1 execute`, the way every other ops script reaches a deployed D1.
+ *
+ * The script runs these through its own Postgres connection and `runBatch`
+ * (`scripts/lib/pg-script-db.ts`), the same seam the Worker writes through.
  *
  * Nothing here selects or prints list contents. Output is account ids and counts only.
  */
@@ -51,8 +52,8 @@ export const REPLAY_ACTIONS: readonly string[] = [
   STACK_AUDIT_ACTIONS.restoreReplayed,
 ];
 
-/** Accounts per `wrangler d1 execute`. Keeps one command well under the 100 KB statement
- *  limit. A run over it goes in more than one batch, each with its own audit rows. */
+/** Accounts per `runBatch` transaction. Keeps one transaction short. A run over it goes in
+ *  more than one batch, each with its own audit rows. */
 export const ACCOUNTS_PER_BATCH = 100;
 
 /** A profile id as an operator pastes it: a UUID, or any id of safe characters. */
@@ -64,7 +65,7 @@ export type Tier = 'staging' | 'demo' | 'production';
 const TIERS: readonly Tier[] = ['staging', 'demo', 'production'];
 
 export interface EmployerDeletionArgs {
-  /** `undefined` is the local D1. */
+  /** `undefined` is the local database. */
   env: Tier | undefined;
   apply: boolean;
   allowProduction: boolean;
@@ -312,7 +313,7 @@ export function stackCountsQuery(db: Db, ids: readonly string[]) {
     .orderBy(asc(profiles.id));
 }
 
-/** Normalises the rows of {@link stackCountsQuery} as `wrangler --json` returns them. */
+/** Normalises the rows of {@link stackCountsQuery}: a count may arrive as a string or a number. */
 export function parseCounts(rows: readonly Record<string, unknown>[]): AccountCounts[] {
   return rows.map((r) => ({
     id: String(r.id),
@@ -325,7 +326,6 @@ export function parseCounts(rows: readonly Record<string, unknown>[]): AccountCo
 export function replayIdsQuery(db: Db, since: string) {
   return db
     .select({
-      // Aliased: `wrangler --json` returns raw column names.
       id: sql<string>`${auditLog.entityId}`.as('id'),
       last: sql<string>`max(${auditLog.createdAt})`.as('last'),
     })

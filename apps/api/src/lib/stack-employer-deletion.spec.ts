@@ -3,7 +3,7 @@
  *
  * The acceptance tests: the script's output holds no product id or label, and each
  * account gets one audit row in the same batch as its delete. `main()` runs end to end
- * over the in-memory D1, through the same rendered SQL it sends to `wrangler d1 execute`.
+ * over the test Postgres, through the same `runBatch` it uses on a tier (AECI-2636).
  */
 
 import { STACK_AUDIT_ACTIONS } from '@aeci/shared';
@@ -11,20 +11,19 @@ import { FREE_EMAIL_DOMAINS } from '@aeci/shared/free-email-domains';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { runBatch } from '../db/batch';
-import { main, type Io, type RunSql } from '../../scripts/stack-employer-delete';
+import { scriptDbOver } from '../../scripts/lib/pg-script-db';
+import { main, type Io } from '../../scripts/stack-employer-delete';
 import { auditLog, products, profiles, stackGroups, stackItems } from '../db/schema';
 import type { Env } from '../env';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { runBatch } from '../db/batch';
 import type { BatchTuple } from './audit';
 import {
   accountIdsAtDomains,
   chunkAccounts,
   employerDeletionStatements,
-  inlineParams,
   parseEmployerDeletionArgs,
   parseIdsFile,
-  renderStatementsSql,
   resolveSignInProject,
   stackCountsQuery,
 } from './stack-employer-deletion';
@@ -61,35 +60,31 @@ beforeEach(async () => {
 
 afterEach(() => t.dispose());
 
-/** Runs rendered SQL as one transaction, the way one `wrangler d1 execute` batch does. */
-function runner(): { run: RunSql; calls: string[] } {
-  const calls: string[] = [];
-  const run: RunSql = async (_target, sqlText) => {
-    calls.push(sqlText);
-    const statements = sqlText.split(';\n').map((s) => s.replace(/;$/, ''));
-    return t.transaction(async () => {
-      const results = [];
-      for (const s of statements) {
-        const { rows, changes } = await t.query<Record<string, unknown>>(s);
-        results.push({ results: rows, success: true, meta: { changes } });
-      }
-      return results;
-    });
-  };
-  return { run, calls };
-}
-
-function io(overrides: Partial<Io> = {}): Io & { out: string[]; calls: string[] } {
+/**
+ * The script's I/O over the test database. `calls` holds every statement the script ran
+ * (its SQL and its parameters, one string each), and `opened` counts its connections.
+ * Statements before the script connects, such as the seed above, are not recorded.
+ */
+function io(overrides: Partial<Io> = {}): Io & { out: string[]; calls: string[]; opened: number } {
   const out: string[] = [];
-  const { run, calls } = runner();
-  return {
-    run,
-    log: (l) => out.push(l),
-    error: (l) => out.push(l),
+  const calls: string[] = [];
+  const state = {
+    openDb: async () => {
+      state.opened += 1;
+      t.onStatement((sqlText, params) => calls.push(`${sqlText} ${JSON.stringify(params)}`));
+      // The test connection outlives the script, so the script's `end()` is a no-op.
+      return { ...scriptDbOver(t.db.$client), end: async () => {} };
+    },
+    log: (l: string) => out.push(l),
+    error: (l: string) => out.push(l),
     readFile: () => '',
-    listAuthRecords: async () => ({ available: true, records: new Map(), reason: 'ok' }),
+    listAuthRecords: async () => ({
+      available: true as const,
+      records: new Map<string, AuthUserRecord>(),
+      reason: 'ok' as const,
+    }),
     signInProject: () => ({
-      ok: true,
+      ok: true as const,
       url: 'https://signin-test.supabase.co',
       serviceRoleKey: 'service-role',
       host: 'signin-test.supabase.co',
@@ -97,7 +92,9 @@ function io(overrides: Partial<Io> = {}): Io & { out: string[]; calls: string[] 
     ...overrides,
     out,
     calls,
+    opened: 0,
   };
+  return state as Io & { out: string[]; calls: string[]; opened: number };
 }
 
 function record(email: string): AuthUserRecord {
@@ -164,9 +161,10 @@ describe('stack-employer-delete main()', () => {
   it('sends each account’s deletes and its audit row in one batch', async () => {
     const x = io();
     await main([...APPLY, '--ids', `${ANA},${BEN}`, '--confirm-count', '2'], x);
-    const writes = x.calls.filter((c) => c.includes('delete from'));
-    expect(writes).toHaveLength(1);
-    const lines = writes[0]!.split('\n');
+    const begin = x.calls.findIndex((c) => c.startsWith('BEGIN'));
+    const commit = x.calls.findIndex((c) => c.startsWith('COMMIT'));
+    expect(x.calls.filter((c) => c.startsWith('BEGIN'))).toHaveLength(1);
+    const lines = x.calls.slice(begin + 1, commit);
     expect(lines).toHaveLength(6);
     for (const [i, id] of [ANA, BEN].entries()) {
       const [items, groups, audit] = lines.slice(i * 3, i * 3 + 3);
@@ -179,11 +177,13 @@ describe('stack-employer-delete main()', () => {
 
   it('a failed audit insert rolls back that batch’s deletes', async () => {
     const x = io();
-    // A trigger makes the audit insert fail inside the batch. Dropped after, because
-    // the reset between tests deletes rows, not schema.
-    await t.exec(
-      `CREATE FUNCTION no_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$;
-       CREATE TRIGGER no_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION no_audit();`,
+    // A listener makes the audit insert fail inside the batch.
+    t.onStatement((sqlText) => {
+      if (sqlText.startsWith('insert into "audit_log"')) throw new Error('no audit');
+    });
+    await expect(main([...APPLY, '--ids', ANA, '--confirm-count', '1'], x)).rejects.toThrow();
+    expect(await t.db.select().from(stackItems).where(eq(stackItems.profileId, ANA))).toHaveLength(
+      2,
     );
     try {
       await expect(main([...APPLY, '--ids', ANA, '--confirm-count', '1'], x)).rejects.toThrow();
@@ -201,11 +201,30 @@ describe('stack-employer-delete main()', () => {
     expect(await t.db.select().from(stackItems)).toHaveLength(3);
   });
 
-  it('refuses production --apply without --allow-production', async () => {
+  it('refuses any production run without --allow-production, before it connects', async () => {
+    for (const argv of [
+      ['--env', 'production', '--apply', '--operator', 'o@x.com', '--ids', ANA],
+      ['--env', 'production', '--ids', ANA],
+      ['--env', 'production', '--replay-since', '2026-12-01T00:00:00Z'],
+    ]) {
+      const x = io();
+      expect(await main(argv, x)).toBe(1);
+      expect(x.out.join('\n')).toContain('--allow-production');
+      expect(x.opened).toBe(0);
+    }
+  });
+
+  it('a dry run connects as readonly and --apply as app', async () => {
+    const roles: string[] = [];
     const x = io();
-    const argv = ['--env', 'production', '--apply', '--operator', 'o@x.com', '--ids', ANA];
-    expect(await main(argv, x)).toBe(1);
-    expect(x.calls).toHaveLength(0);
+    const open = x.openDb;
+    x.openDb = (target) => {
+      roles.push(`${target.tier}:${target.role}`);
+      return open(target);
+    };
+    expect(await main(['--local', '--ids', ANA], x)).toBe(0);
+    expect(await main([...APPLY, '--ids', ANA, '--confirm-count', '1'], x)).toBe(0);
+    expect(roles).toEqual(['local:readonly', 'local:app']);
   });
 
   it('reports an id with no profile and deletes the rest', async () => {
@@ -257,7 +276,7 @@ describe('stack-employer-delete main()', () => {
     const records = new Map([[ANA, record('ana@other.com')]]);
     for (const argv of [
       ['--local', '--domain', 'acme.com'],
-      ['--env', 'production', '--domain', 'acme.com'],
+      ['--env', 'production', '--allow-production', '--domain', 'acme.com'],
     ]) {
       const x = io({ listAuthRecords: async () => ({ available: true, records, reason: 'ok' }) });
       expect(await main(argv, x)).toBe(1);
@@ -266,7 +285,7 @@ describe('stack-employer-delete main()', () => {
       expect(text).toContain('No sign-in account is at acme.com');
       expect(text).toContain('Check that SUPABASE_URL names the sign-in project');
       expect(text).not.toContain('Nothing to do');
-      expect(x.calls).toHaveLength(0); // no D1 read, no write
+      expect(x.opened).toBe(0); // no database read, no write
     }
   });
 
@@ -285,7 +304,7 @@ describe('stack-employer-delete main()', () => {
     expect(await main(['--local', '--domain', 'acme.com'], x)).toBe(1);
     expect(asked).toEqual([true, false]);
     expect(x.out).toContain('refused for the test');
-    expect(x.calls).toHaveLength(0);
+    expect(x.opened).toBe(0);
   });
 
   it('--ids never reads the sign-in project', async () => {
@@ -425,7 +444,7 @@ describe('resolveSignInProject', () => {
 });
 
 describe('employerDeletionStatements', () => {
-  it('runs as one db.batch with one audit row per account', async () => {
+  it('runs as one runBatch with one audit row per account', async () => {
     const stmts = employerDeletionStatements(
       t.db,
       [
@@ -444,47 +463,6 @@ describe('stackCountsQuery', () => {
   it('selects ids and counts only', () => {
     const q = stackCountsQuery(t.db, [ANA]).toSQL().sql;
     expect(q).not.toMatch(/"product_id"|"label"|"group_id"/);
-  });
-});
-
-describe('inlineParams', () => {
-  it('writes parameters as literals and escapes quotes', () => {
-    expect(inlineParams({ sql: 'select ?, ?, ?, ?', params: ["o'k", 1, null, true] })).toBe(
-      "select 'o''k', 1, NULL, TRUE",
-    );
-    expect(inlineParams({ sql: 'select $2, $1, $3', params: [1, "o'k", false] })).toBe(
-      "select 'o''k', 1, FALSE",
-    );
-  });
-  it('leaves a ? inside a quoted name or string alone', () => {
-    expect(inlineParams({ sql: `select "a?", 'b?', ?`, params: [2] })).toBe(`select "a?", 'b?', 2`);
-    expect(inlineParams({ sql: `select "a$1", 'b$1', $1`, params: [2] })).toBe(
-      `select "a$1", 'b$1', 2`,
-    );
-  });
-  it('refuses a count mismatch', () => {
-    expect(() => inlineParams({ sql: 'select ?', params: [] })).toThrow();
-    expect(() => inlineParams({ sql: 'select 1', params: [1] })).toThrow();
-    expect(() => inlineParams({ sql: 'select $2', params: [1] })).toThrow();
-    expect(() => inlineParams({ sql: 'select $1', params: [1, 2] })).toThrow();
-  });
-  it('renders statements that run the same as the batch', async () => {
-    const sqlText = renderStatementsSql(
-      employerDeletionStatements(t.db, [{ id: ANA, items: 2, groups: 1 }], {
-        reason: 'employer',
-        operator: "o'brien@x.com",
-        basis: 'ids',
-      }),
-    );
-    await t.exec(sqlText);
-    // `metadata` is jsonb: it comes back as JSON text with its own key order.
-    const row = await t.get<{ metadata: string }>('select metadata from audit_log');
-    expect(JSON.parse(row!.metadata)).toEqual({
-      source: 'employer_notice',
-      basis: 'ids',
-      operator: "o'brien@x.com",
-      counts: { items: 2, groups: 1 },
-    });
   });
 });
 
@@ -541,7 +519,7 @@ describe('parseEmployerDeletionArgs', () => {
       },
     });
     expect(await main(['--env', 'production', '--domain', 'gmail.com'], x)).toBe(2);
-    expect(x.calls).toHaveLength(0);
+    expect(x.opened).toBe(0);
   });
 
   it('lowercases a domain and drops a leading @', () => {

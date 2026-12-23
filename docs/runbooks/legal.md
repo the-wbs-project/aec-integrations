@@ -573,8 +573,10 @@ check its work, not even to count rows. The script is the only standing path to 
    folder. A named person with no account needs nothing.
 4. **Check for a legal hold.** Open `/admin/legal` and read **Litigation holds**. If a hold names
    one of these people or the employer, tell Chris before step 6.
-5. **Dry run.** Remote runs need `CLOUDFLARE_API_TOKEN` (Account, D1, Edit) and
-   `CLOUDFLARE_ACCOUNT_ID` in your shell. `--domain` also needs `SUPABASE_URL` and
+5. **Dry run.** The dry run connects to Postgres as the read-only role. It needs
+   `AECI_PG_URL_PRODUCTION_READONLY` in your shell. The apply in step 6 connects as the app role
+   and needs `AECI_PG_URL_PRODUCTION_APP`. Every production run needs `--allow-production`, the
+   dry run too. `--domain` also needs `SUPABASE_URL` and
    `SUPABASE_SERVICE_ROLE_KEY` in your shell, set to the production sign-in project. With `--env`
    the script does not read `apps/api/.dev.vars` for these two. That file names the local sign-in
    project, where the employer's domain matches nobody. If either is missing the run stops with
@@ -582,7 +584,7 @@ check its work, not even to count rows. The script is the only standing path to 
    root:
 
 ```bash
-pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain "$DOMAIN"
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --allow-production --domain "$DOMAIN"
 ```
 
    For named people, use `--ids-file` with the file from step 3 in place of `--domain`. Both can run,
@@ -657,13 +659,15 @@ you restore, not after.
    bookmark, and take the bookmark for that time with `--timestamp`. Run both listings right before
    the restore, so no later deletion is missed. The ids go to the files. The summary lines go to the
    terminal.
+   Both listings connect as the read-only role, from `AECI_PG_URL_<TIER>_READONLY`. The replays in
+   steps 3 and 4 connect as the app role, from `AECI_PG_URL_<TIER>_APP`.
 
    The first list is every account with a whole-list deletion (`stack.deleted`), an account deletion
    (`account.deleted`), an employer deletion or an earlier replay after the restore point. It names
    living accounts too.
 
 ```bash
-pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env production --replay-since "$SINCE" > /tmp/stack-replay-ids.txt
+pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env production --allow-production --replay-since "$SINCE" > /tmp/stack-replay-ids.txt
 ```
 
    The second list is every account erasure (`account.deleted`) after the restore point, oldest
@@ -671,7 +675,7 @@ pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env production -
    list can never be used to erase an account.
 
 ```bash
-pnpm --silent --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --replay-since "$SINCE" > /tmp/account-replay-ids.txt
+pnpm --silent --filter @aeci/api ops:account-erase -- --env production --allow-production --reason restore-replay --replay-since "$SINCE" > /tmp/account-replay-ids.txt
 ```
 
 2. **Restore**, as `docs/environments.md` "Recovering from a bad promote" says.
@@ -679,7 +683,7 @@ pnpm --silent --filter @aeci/api ops:account-erase -- --env production --reason 
    dry run listed. Each account gets a `stack.restore_replayed` audit row.
 
 ```bash
-pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --allow-production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay
 ```
 
 ```bash
@@ -694,7 +698,7 @@ pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file
    it first. The plan lists each account, whether an address is recorded, and the count to pass.
 
 ```bash
-pnpm --filter @aeci/api ops:account-erase -- --env production --reason restore-replay --ids-file /tmp/account-replay-ids.txt
+pnpm --filter @aeci/api ops:account-erase -- --env production --allow-production --reason restore-replay --ids-file /tmp/account-replay-ids.txt
 ```
 
 ```bash
