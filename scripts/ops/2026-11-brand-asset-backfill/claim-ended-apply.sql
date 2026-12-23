@@ -8,21 +8,21 @@
 -- Run order and commands: README.md. Run sourced-logo-apply.sql BEFORE claim-ended-apply.sql.
 
 INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, vendor_id, before_state, after_state, metadata, created_at)
-SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+SELECT gen_random_uuid()::text,
   'system', 'vendor.claim_ended', 'vendor', v.id, v.id,
-  json_object('claim_ended_at', NULL),
-  json_object('claim_ended_at', COALESCE(
+  jsonb_build_object('claim_ended_at', NULL),
+  jsonb_build_object('claim_ended_at', COALESCE(
     (SELECT max(a.created_at) FROM audit_log a
       WHERE a.action = 'vendor_claim.seat_revoked' AND a.vendor_id = v.id),
-    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))),
-  json_object('source', 'ops:backfill-claim-ended', 'vendorId', v.id, 'cause', 'backfill'),
-  strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))),
+  jsonb_build_object('source', 'ops:backfill-claim-ended', 'vendorId', v.id, 'cause', 'backfill'),
+  to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 FROM vendors v
 WHERE v.owned_at IS NOT NULL AND v.claim_ended_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM profiles s
     WHERE s.vendor_id = v.id AND s.role = 'vendor_admin' AND s.banned_at IS NULL);
 
-UPDATE products SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+UPDATE products SET updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 WHERE id IN (
   SELECT pv.product_id FROM product_vendors pv
   JOIN vendors v ON v.id = pv.vendor_id
@@ -35,8 +35,8 @@ UPDATE vendors AS v SET
   claim_ended_at = COALESCE(
     (SELECT max(a.created_at) FROM audit_log a
       WHERE a.action = 'vendor_claim.seat_revoked' AND a.vendor_id = v.id),
-    strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
+  updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 WHERE v.owned_at IS NOT NULL AND v.claim_ended_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM profiles s
     WHERE s.vendor_id = v.id AND s.role = 'vendor_admin' AND s.banned_at IS NULL);

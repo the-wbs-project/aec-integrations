@@ -649,11 +649,9 @@ describe("the integrations wheel's marks (ruling 64)", () => {
   });
 });
 
-// AECI-2624: skipped on the Postgres flip draft. The scripts under
-// `scripts/ops/2026-11-brand-asset-backfill/` are D1 one-offs in SQLite SQL (`randomblob`,
-// `strftime`, `json_extract`). AECI-2636 decides whether they are ported or marked
-// historical; un-skip this block if they are ported.
-describe.skip('the ops backfills (AECI-1618)', () => {
+// The scripts under `scripts/ops/2026-11-brand-asset-backfill/` are Postgres SQL since
+// AECI-2636. They have not run on a deployed tier, so this block keeps them honest.
+describe('the ops backfills (AECI-1618)', () => {
   const ops = join(process.cwd(), '..', '..', 'scripts', 'ops', '2026-11-brand-asset-backfill');
   const file = (name: string) => readFileSync(join(ops, name), 'utf8');
 

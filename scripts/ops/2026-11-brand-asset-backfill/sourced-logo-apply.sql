@@ -7,71 +7,71 @@
 -- Run order and commands: README.md. Run sourced-logo-apply.sql BEFORE claim-ended-apply.sql.
 
 INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, vendor_id, before_state, after_state, metadata, created_at)
-SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+SELECT gen_random_uuid()::text,
   'system', 'vendor.updated', 'vendor', v.id, v.id,
-  json_object('sourcedLogoUrl', NULL),
-  json_object('sourcedLogoUrl', (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+  jsonb_build_object('sourcedLogoUrl', NULL),
+  jsonb_build_object('sourcedLogoUrl', (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'vendor' AND a.entity_id = v.id AND a.action = 'vendor.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1)),
-  json_object('source', 'ops:backfill-sourced-logo', 'reason', 'AECI-1618'),
-  strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  jsonb_build_object('source', 'ops:backfill-sourced-logo', 'reason', 'AECI-1618'),
+  to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 FROM vendors v
 WHERE v.logo_source IS NOT NULL AND v.sourced_logo_url IS NULL
-  AND (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'vendor' AND a.entity_id = v.id AND a.action = 'vendor.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NOT NULL
-  AND (SELECT json_extract(a.before_state, '$.logoSource') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoSource' FROM audit_log a
       WHERE a.entity_type = 'vendor' AND a.entity_id = v.id AND a.action = 'vendor.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NULL;
 
-UPDATE vendors AS v SET sourced_logo_url = (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+UPDATE vendors AS v SET sourced_logo_url = (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'vendor' AND a.entity_id = v.id AND a.action = 'vendor.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1)
 WHERE v.logo_source IS NOT NULL AND v.sourced_logo_url IS NULL
-  AND (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'vendor' AND a.entity_id = v.id AND a.action = 'vendor.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NOT NULL
-  AND (SELECT json_extract(a.before_state, '$.logoSource') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoSource' FROM audit_log a
       WHERE a.entity_type = 'vendor' AND a.entity_id = v.id AND a.action = 'vendor.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NULL;
 
 INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, product_id, before_state, after_state, metadata, created_at)
-SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+SELECT gen_random_uuid()::text,
   'system', 'product.updated', 'product', p.id, p.id,
-  json_object('sourcedLogoUrl', NULL),
-  json_object('sourcedLogoUrl', (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+  jsonb_build_object('sourcedLogoUrl', NULL),
+  jsonb_build_object('sourcedLogoUrl', (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'product' AND a.entity_id = p.id AND a.action = 'product.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1)),
-  json_object('source', 'ops:backfill-sourced-logo', 'reason', 'AECI-1618'),
-  strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  jsonb_build_object('source', 'ops:backfill-sourced-logo', 'reason', 'AECI-1618'),
+  to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 FROM products p
 WHERE p.logo_source IS NOT NULL AND p.sourced_logo_url IS NULL
-  AND (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'product' AND a.entity_id = p.id AND a.action = 'product.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NOT NULL
-  AND (SELECT json_extract(a.before_state, '$.logoSource') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoSource' FROM audit_log a
       WHERE a.entity_type = 'product' AND a.entity_id = p.id AND a.action = 'product.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NULL;
 
-UPDATE products AS p SET sourced_logo_url = (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+UPDATE products AS p SET sourced_logo_url = (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'product' AND a.entity_id = p.id AND a.action = 'product.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1)
 WHERE p.logo_source IS NOT NULL AND p.sourced_logo_url IS NULL
-  AND (SELECT json_extract(a.before_state, '$.logoUrl') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoUrl' FROM audit_log a
       WHERE a.entity_type = 'product' AND a.entity_id = p.id AND a.action = 'product.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NOT NULL
-  AND (SELECT json_extract(a.before_state, '$.logoSource') FROM audit_log a
+  AND (SELECT a.before_state ->> 'logoSource' FROM audit_log a
       WHERE a.entity_type = 'product' AND a.entity_id = p.id AND a.action = 'product.updated'
-        AND json_type(a.after_state, '$.logoUrl') IS NOT NULL
+        AND (a.after_state -> 'logoUrl') IS NOT NULL
       ORDER BY a.created_at, a.id LIMIT 1) IS NULL;

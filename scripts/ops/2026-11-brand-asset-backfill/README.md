@@ -19,28 +19,20 @@ Run both on the same day, before 16:00 UTC, so no claim end lands between them.
 
 ## Steps, per environment
 
-The commands below are for production. For staging or demo, swap the database name for the one in that environment's `d1_databases` block of `apps/api/wrangler.jsonc`. Every command runs from `/tmp`, as in `scripts/ops/2026-10-coda-slug-rename/README.md`. The bare name `aeci-app-production` from `/tmp` reaches the retired APAC copy, so production uses `aeci-app-production-us`.
-
-### 0. Copy the SQL to /tmp
-
-Run this from the repo root.
-
-```bash
-cp scripts/ops/2026-11-brand-asset-backfill/*.sql /tmp/
-```
+Since AECI-2636 the scripts are Postgres SQL, run with `psql` as the app role. The commands below are for production. For staging or demo, use `AECI_PG_URL_STAGING_APP` or `AECI_PG_URL_DEMO_APP` in place of `AECI_PG_URL_PRODUCTION_APP` (`apps/api/scripts/lib/pg-script.ts` names the variables). Run every command from the repo root. Each apply runs in one transaction (`-1`), so a failure leaves nothing half done.
 
 ### 1. Sourced-logo dry run
 
-`--file` never returns rows, so the dry runs use `--command`. Check each `sourced_logo_url` the dry run proposes is an AECi logo, not a vendor upload.
+Check each `sourced_logo_url` the dry run proposes is an AECi logo, not a vendor upload.
 
 ```bash
-cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 execute aeci-app-production-us --remote --json --command "$(cat sourced-logo-dry-run.sql)"
+psql "$AECI_PG_URL_PRODUCTION_APP" -f scripts/ops/2026-11-brand-asset-backfill/sourced-logo-dry-run.sql
 ```
 
 ### 2. Sourced-logo apply
 
 ```bash
-cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 execute aeci-app-production-us --remote --file sourced-logo-apply.sql
+psql "$AECI_PG_URL_PRODUCTION_APP" -1 -v ON_ERROR_STOP=1 -f scripts/ops/2026-11-brand-asset-backfill/sourced-logo-apply.sql
 ```
 
 Run step 1 again. It should return no rows.
@@ -50,13 +42,13 @@ Run step 1 again. It should return no rows.
 Each row becomes due at the next 16:00 UTC run. A company that should keep its logos for now needs an operator hold from `/admin/vendors` after step 4. A hold cannot last past 13 days after the claim end, and a backfilled date in the past may already be beyond that.
 
 ```bash
-cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 execute aeci-app-production-us --remote --json --command "$(cat claim-ended-dry-run.sql)"
+psql "$AECI_PG_URL_PRODUCTION_APP" -f scripts/ops/2026-11-brand-asset-backfill/claim-ended-dry-run.sql
 ```
 
 ### 4. Claim-ended apply
 
 ```bash
-cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 execute aeci-app-production-us --remote --file claim-ended-apply.sql
+psql "$AECI_PG_URL_PRODUCTION_APP" -1 -v ON_ERROR_STOP=1 -f scripts/ops/2026-11-brand-asset-backfill/claim-ended-apply.sql
 ```
 
 Run step 3 again. It should return no rows. "Pending logo removals" under `/admin/vendors` now lists the companies.
