@@ -517,16 +517,15 @@ describe('a protest after a decline stays advice only (§11b.12)', () => {
 // `resolvePairRightTarget` and the routing read run before the batch. A change landing
 // between them and the commit must abort the report, not file it on stale facts.
 
-/** Run `statement` once, just before the next `db.batch` commits. */
+/** Run `statement` once, just before the next batch begins. */
 function raceBeforeBatch(statement: string, ...params: unknown[]): void {
-  type BatchFn = (s: unknown[]) => Promise<unknown[]>;
-  const holder = t.db as unknown as { batch: BatchFn };
-  const realBatch = holder.batch.bind(t.db) as BatchFn;
-  holder.batch = async (stmts) => {
-    holder.batch = realBatch;
+  const exclusive = t.db.$client.exclusive.bind(t.db.$client);
+  vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+    fn: () => Promise<unknown>,
+  ) => {
     await t.run(statement, ...params);
-    return realBatch(stmts);
-  };
+    return exclusive(fn);
+  }) as never);
 }
 
 describe('a report re-checks the gate at commit (AECI-2042 review)', () => {

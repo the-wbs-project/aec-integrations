@@ -16,7 +16,6 @@ import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Db } from '../db/client';
 import {
   auditLog,
   integrationFieldChallenges,
@@ -50,6 +49,22 @@ import {
 } from './vendor-contests';
 import { createListVendorNotificationsHandler } from './vendor-notifications';
 import { createVendorUpdatesHandler } from './vendor-updates';
+import { runBatch } from '../db/batch';
+import { racingFactory as racingBatches } from '../test/racing-factory';
+
+// AECI-2626: a pass-through spy on `runBatch`, so a test can count the batches a
+// request runs and the statements in each (`mock.calls[n][1]`).
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+
+/** Every `runBatch` call from now on. */
+function spyOnBatches() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -235,21 +250,12 @@ const actions = async () => (await t.db.select().from(auditLog)).map((r) => r.ac
 const notifications = () =>
   t.db.select().from(auditLog).where(eq(auditLog.action, NOTIFICATION_SENT_ACTION));
 
-/** A factory whose next `db.batch` first runs `mutate`, to land a write between
- *  the handler's read and its batch. */
+/** A factory whose batches first run `mutate`, to land a write between the
+ *  handler's read and its batch. */
 function racingFactory(mutate: () => unknown): DbFactory {
-  const db = new Proxy(t.db, {
-    get(target, prop, receiver) {
-      if (prop === 'batch') {
-        return async (stmts: unknown) => {
-          await mutate();
-          return (target as unknown as { batch: (s: unknown) => Promise<unknown> }).batch(stmts);
-        };
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-  }) as Db;
-  return () => ({ db, getBookmark: () => null });
+  return racingBatches(t.factory, async () => {
+    await mutate();
+  });
 }
 
 // ─── File: the declined basis ────────────────────────────────────────────────
@@ -848,9 +854,9 @@ describe('reads', () => {
 
   it('puts every audit row in the same batch as its write', async () => {
     await seedContest();
-    const spy = vi.spyOn(t.db, 'batch');
+    const spy = spyOnBatches();
     await file();
-    const stmts = spy.mock.calls[0]![0] as readonly unknown[];
+    const stmts = spy.mock.calls[0]![1] as readonly unknown[];
     // instance, UPDATE, 4 sentinels, transition, protested audit, owner notification
     expect(stmts).toHaveLength(9);
     const rows = await t.db

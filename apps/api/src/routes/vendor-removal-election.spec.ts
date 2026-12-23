@@ -37,6 +37,21 @@ import {
   createGetRemovalElectionHandler,
   createRemovalElectionHandler,
 } from './vendor-removal-election';
+import { runBatch } from '../db/batch';
+
+// AECI-2626: a pass-through spy on `runBatch`, so a test can count the batches a
+// request runs and the statements in each (`mock.calls[n][1]`).
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+
+/** Every `runBatch` call from now on. */
+function spyOnBatches() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const VENDOR = u(1);
@@ -204,7 +219,7 @@ describe('POST: who and what', () => {
   });
 
   it('blanks the text, with the audit row in the batch and the purge after it', async () => {
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches();
     const res = await post();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
@@ -322,10 +337,10 @@ describe('POST: who and what', () => {
   });
 
   it('a license granted after the reads aborts the batch', async () => {
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (fn: () => Promise<unknown>) => {
       await seedLicense(t.db, VENDOR, { productId: PRODUCT });
-      return batch(stmts);
+      return batch(fn);
     }) as never);
     const res = await post();
     expect(res.status).toBe(409);

@@ -35,6 +35,21 @@ import {
   createListVendorProductRequestsHandler,
   createVendorProductRequestHandler,
 } from './vendor-product-requests';
+import { runBatch } from '../db/batch';
+
+// AECI-2626: a pass-through spy on `runBatch`, so a test can count the batches a
+// request runs and the statements in each (`mock.calls[n][1]`).
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+
+/** Every `runBatch` call from now on. */
+function spyOnBatches() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -152,7 +167,7 @@ const valid = {
 
 describe('POST /api/vendor/product-requests', () => {
   it('writes the row and its audit row in one batch, and answers 201 with the request', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches();
     const { status, body } = await post(AUTH_A, valid);
     expect(status).toBe(201);
     const parsed = CreateProductRequestResponseSchema.parse(body);
@@ -198,7 +213,7 @@ describe('POST /api/vendor/product-requests', () => {
     for (const typed of ['Field Notes', 'fieldnotes.example.com', 'daily reports']) {
       expect(serialized).not.toContain(typed);
     }
-    batch.mockRestore();
+    batch.mockClear();
   });
 
   it('stores an omitted or empty website as NULL and an omitted note as empty', async () => {

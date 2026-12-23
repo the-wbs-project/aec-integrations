@@ -655,7 +655,6 @@ describe('promote never revives, overwrites or duplicates a vetoed pair', () => 
     env: { ENV: 'staging' } as Env,
     request: new Request('http://localhost:8787/api/promote'),
     waitUntil: () => {},
-    bookmark: () => null,
   });
   const ingest = (body: unknown) =>
     runPromoteIngest(rc(), PromotePayloadSchema.parse(body), {
@@ -879,16 +878,15 @@ describe('a veto hides every row on its pair key (review blocker 1)', () => {
 // that read and the commit, the way a promote, an AECi owner change or a seat removal
 // can, and the veto must write nothing.
 
-/** Run `statement` once, just before the next `db.batch` commits. */
+/** Run `statement` once, just before the next batch begins. */
 function raceBeforeBatch(statement: string, ...params: unknown[]): void {
-  type BatchFn = (s: unknown[]) => Promise<unknown[]>;
-  const holder = t.db as unknown as { batch: BatchFn };
-  const realBatch = holder.batch.bind(t.db) as BatchFn;
-  holder.batch = async (stmts) => {
-    holder.batch = realBatch;
+  const exclusive = t.db.$client.exclusive.bind(t.db.$client);
+  vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+    fn: () => Promise<unknown>,
+  ) => {
     await t.run(statement, ...params);
-    return realBatch(stmts);
-  };
+    return exclusive(fn);
+  }) as never);
 }
 
 describe('the veto gate holds at commit (review blocker 2)', () => {

@@ -27,6 +27,21 @@ import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { seedBillingAccount, seedLicense } from '../test/licenses';
 import { racingFactory } from '../test/racing-factory';
 import { createVendorLicenseReleaseRequestHandler } from './vendor-license-release';
+import { runBatch } from '../db/batch';
+
+// AECI-2626: a pass-through spy on `runBatch`, so a test can count the batches a
+// request runs and the statements in each (`mock.calls[n][1]`).
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+
+/** Every `runBatch` call from now on. */
+function spyOnBatches() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 // AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`). Since bump
 // day the real maps put Vendor Terms 1.5 in force, so these seats would need an acceptance.
@@ -135,7 +150,7 @@ const readAudit = () => t.db.select().from(auditLog);
 
 describe('POST /api/vendor/licenses/:id/release-request', () => {
   it('saves an open request and its audit row in one batch, and touches no license', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches();
     const { status, body } = await post(licenseId);
     expect(status).toBe(201);
     const parsed = CreateLicenseReleaseRequestResponseSchema.parse(body);
@@ -148,8 +163,8 @@ describe('POST /api/vendor/licenses/:id/release-request', () => {
       decision_note: null,
     });
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(2);
-    batch.mockRestore();
+    expect(batch.mock.calls[0]![1]).toHaveLength(2);
+    batch.mockClear();
 
     const [row] = await readRequests();
     const accountId = await seedBillingAccount(t.db, VENDOR);

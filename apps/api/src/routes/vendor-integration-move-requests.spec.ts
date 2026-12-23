@@ -66,6 +66,8 @@ import {
 } from './vendor-integration-move-requests';
 import { createRetireIntegrationHandler } from './vendor-integration-retire';
 import { createListVendorNotificationsHandler } from './vendor-notifications';
+import { racingFactory } from '../test/racing-factory';
+import { isUniqueViolation } from '../db/errors';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -398,8 +400,8 @@ describe('refusals', () => {
         status,
       );
     await insert(700, 'open');
-    await expect(insert(701, 'open')).rejects.toThrow(
-      /UNIQUE constraint failed: integration_move_requests/,
+    await expect(insert(701, 'open')).rejects.toSatisfy((e: unknown) =>
+      isUniqueViolation(e, 'integration_move_requests'),
     );
     await insert(702, 'withdrawn');
     await insert(703, 'declined');
@@ -408,24 +410,18 @@ describe('refusals', () => {
   it('a racing second submit loses on the index and answers the same 409', async () => {
     // The pre-read sees nothing: the winner lands between it and the batch.
     const winner = uuid(800);
-    const racing: DbFactory = (env) => {
-      const ctx = t.factory(env);
-      const batch = ctx.db.batch.bind(ctx.db);
-      ctx.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        await t.run(
-          `INSERT INTO integration_move_requests (id, integration_id, vendor_id, from_product_id,
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(
+        `INSERT INTO integration_move_requests (id, integration_id, vendor_id, from_product_id,
                to_product_id, reason_code, status, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, 'not_owner', 'open', '2026-12-01', '2026-12-01')`,
-          winner,
-          I_DIRECT,
-          V_SAGE,
-          P_PPF,
-          P_ACME,
-        );
-        return batch(stmts);
-      }) as unknown as typeof ctx.db.batch;
-      return ctx;
-    };
+        winner,
+        I_DIRECT,
+        V_SAGE,
+        P_PPF,
+        P_ACME,
+      );
+    });
     const res = await app(AUTH, racing).request(
       `/api/vendor/integrations/${I_DIRECT}/move-requests`,
       {
@@ -541,19 +537,13 @@ describe('the batch', () => {
   });
 
   it('a retire that lands between the check and the batch writes nothing', async () => {
-    const racing: DbFactory = (env) => {
-      const ctx = t.factory(env);
-      const batch = ctx.db.batch.bind(ctx.db);
-      ctx.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        await t.run(
-          `UPDATE integrations SET retired_at = ?, retired_by = 'owner' WHERE id = ?`,
-          CLAIMED_AT,
-          I_DIRECT,
-        );
-        return batch(stmts);
-      }) as unknown as typeof ctx.db.batch;
-      return ctx;
-    };
+    const racing = racingFactory(t.factory, async () => {
+      await t.run(
+        `UPDATE integrations SET retired_at = ?, retired_by = 'owner' WHERE id = ?`,
+        CLAIMED_AT,
+        I_DIRECT,
+      );
+    });
     const res = await app(AUTH, racing).request(
       `/api/vendor/integrations/${I_DIRECT}/move-requests`,
       {

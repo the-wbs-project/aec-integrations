@@ -298,7 +298,6 @@ describe('POST /api/vendor/products', () => {
       env: { ENV: 'staging' } as Env,
       request: new Request('http://localhost/api/promote'),
       waitUntil: () => {},
-      bookmark: () => null,
     };
     const { response } = await runPromoteIngest(
       rc,
@@ -360,7 +359,6 @@ describe('POST /api/vendor/products', () => {
         env: { ENV: 'staging' } as Env,
         request: new Request('http://localhost/api/promote'),
         waitUntil: () => {},
-        bookmark: () => null,
       },
       PromotePayloadSchema.parse({
         vendors: [{ ref: 'v1', supabaseId: OWNED, companyName: 'Bentley' }],

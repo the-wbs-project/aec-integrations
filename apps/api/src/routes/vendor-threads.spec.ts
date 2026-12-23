@@ -565,10 +565,12 @@ describe('POST /api/vendor/claims/:claimId/thread/messages', () => {
     await post(AUTH_A);
     const before = (await auditRows()).length;
     // The thread closes between the handler's read and its batch.
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await closeThread();
-      return batch(stmts);
+      return batch(fn);
     }) as never);
     const res = await post(AUTH_B);
     expect(res.status).toBe(409);
@@ -648,10 +650,12 @@ describe('409 INTEGRATION_RETIRED (§15.6, AECI-1544)', () => {
   };
   /** Run `retire` between the handler's reads and its batch. */
   const retireBeforeTheBatch = () => {
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await retire();
-      return batch(stmts);
+      return batch(fn);
     }) as never);
   };
 
@@ -706,8 +710,10 @@ describe('a promote move between the read and the batch (AECI-1544)', () => {
   /** What a promote move into the connector tier commits: the pair row under the
    *  same id, the claims re-homed onto it, and the `integrations` row deleted. */
   const moveBeforeTheBatch = () => {
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db.insert(connectorEvidencedPairs).values({
         id: I_MAIN,
         connectorProductId: P_CONNECTOR,
@@ -719,7 +725,7 @@ describe('a promote move between the read and the batch (AECI-1544)', () => {
         .set({ integrationId: null, connectorEvidencedPairId: I_MAIN })
         .where(eq(claims.integrationId, I_MAIN));
       await t.db.delete(integrations).where(eq(integrations.id, I_MAIN));
-      return batch(stmts);
+      return batch(fn);
     }) as never);
   };
 
@@ -762,10 +768,12 @@ describe('a claim delete between the read and the batch (AECI-1544)', () => {
     await t.db.delete(claims).where(eq(claims.id, C_MAIN));
   };
   const deleteClaimBeforeTheBatch = () => {
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const batch = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await deleteClaim();
-      return batch(stmts);
+      return batch(fn);
     }) as never);
   };
   const expectClaimRemoved = (res: { status: number; body: JsonBody }) => {

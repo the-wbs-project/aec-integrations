@@ -25,6 +25,7 @@ import {
   currentPolicyVersions,
   uncheckedBoxFor,
 } from '../lib/agreement-acceptances';
+import { runBatch } from '../db/batch';
 import type { BatchTuple } from '../lib/audit';
 import type { AuthzVariables } from '../lib/authz';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -99,7 +100,7 @@ async function seed(): Promise<{ claimId: string; checkoutId: string; foreignId:
     acceptedAt: '2026-10-09T00:00:00.000Z',
     actorType: 'user',
   });
-  await t.db.batch([...claim.stmts, ...checkout.stmts, ...foreign.stmts] as BatchTuple);
+  await runBatch(t.db, [...claim.stmts, ...checkout.stmts, ...foreign.stmts] as BatchTuple);
   return {
     claimId: claim.acceptanceId,
     checkoutId: checkout.acceptanceId,

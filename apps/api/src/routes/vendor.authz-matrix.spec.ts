@@ -235,6 +235,7 @@ import {
   createVendorLegalAcceptanceHandler,
 } from './vendor-legal-acceptance';
 import { agreementAcceptanceStatements } from '../lib/agreement-acceptances';
+import { runBatch } from '../db/batch';
 import type { BatchTuple } from '../lib/audit';
 import {
   createEditReviewResponseHandler,
@@ -1524,7 +1525,7 @@ describe('GET /api/vendor/billing/acceptances — owner seats only (AECI-1362)',
   it('returns only the caller’s own vendor rows, without IP or user agent', async () => {
     const a = accept(VENDOR_A, 'a@autodesk.com');
     const b = accept(VENDOR_B, 'b@bentley.com');
-    await t.db.batch([...a.stmts, ...b.stmts] as BatchTuple);
+    await runBatch(t.db, [...a.stmts, ...b.stmts] as BatchTuple);
 
     const resA = await call('/api/vendor/billing/acceptances', 'GET', SEAT_A);
     expect(resA.body.acceptances.map((r: { id: string }) => r.id)).toEqual([a.acceptanceId]);

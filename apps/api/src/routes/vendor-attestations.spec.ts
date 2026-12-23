@@ -2448,13 +2448,15 @@ describe('a withdrawn added row closes its private thread (AECI-1536, §15.10)',
   ] as const)(
     'forwards no close when another close won the race (%s)',
     async (_label, send, expected) => {
-      const batch = t.db.batch.bind(t.db);
-      vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+      const batch = t.db.$client.exclusive.bind(t.db.$client);
+      vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+        fn: () => Promise<unknown>,
+      ) => {
         await t.db
           .update(claimThreads)
           .set({ closedAt: '2026-10-29T00:00:00.000Z', closedReason: 'retired' })
           .where(eq(claimThreads.id, THREAD));
-        return batch(stmts);
+        return batch(fn);
       }) as never);
       vi.mocked(logBatchToPosthog).mockClear();
       expect((await send()).status).toBe(expected);
@@ -2704,10 +2706,12 @@ describe('DELETE /api/vendor/claims/:claimId (AECI-1245)', () => {
   /** Land `race` between the handler's read and its batch, the only window a real
    *  race lives in, then send the delete. */
   function deleteRacing(race: () => Promise<unknown>) {
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await race();
-      return original(stmts);
+      return original(fn);
     }) as never);
     return call(claimUrl(C_ADDED), { method: 'DELETE' });
   }

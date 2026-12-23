@@ -60,7 +60,6 @@ import type { DbFactory } from '../lib/handler-utils';
 import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
-import { wrappedFactory } from '../test/racing-factory';
 import { runPromoteIngest, type PromoteRunCtx } from './promote';
 import {
   createAcceptVendorProposalHandler,
@@ -69,6 +68,44 @@ import {
   PROPOSAL_ACCEPTED_ACTION,
   PROPOSAL_DECLINED_ACTION,
 } from './vendor-proposals';
+import { ChangeCountGuard, runBatch } from '../db/batch';
+
+// AECI-2626: `runBatch` behind a pass-through spy, so a test can see each batch's
+// statements. `batchesThrough` routes the batches of one factory's requests through
+// `wrap`, which sees the statements and decides when the real batch runs.
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+const { runBatch: realRunBatch } =
+  await vi.importActual<typeof import('../db/batch')>('../db/batch');
+
+beforeEach(() => {
+  vi.mocked(runBatch).mockImplementation(realRunBatch);
+});
+
+/** A factory whose batches go through `wrap`. `n` counts them from 1, across every
+ *  request the factory serves. Batches on any other db run as they are. */
+function batchesThrough(
+  wrap: (n: number, run: () => Promise<unknown>, stmts: readonly unknown[]) => Promise<unknown>,
+): DbFactory {
+  let n = 0;
+  const ours = new WeakSet<object>();
+  vi.mocked(runBatch).mockImplementation(((
+    db: Parameters<typeof runBatch>[0],
+    stmts: readonly unknown[],
+  ) => {
+    if (!ours.has(db)) return realRunBatch(db, stmts as never);
+    n += 1;
+    return wrap(n, () => realRunBatch(db, stmts as never), stmts);
+  }) as typeof runBatch);
+  return (env) => {
+    const ctx = t.factory(env);
+    const db = Object.create(ctx.db) as typeof ctx.db;
+    ours.add(db);
+    return { ...ctx, db };
+  };
+}
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const OWNED = u(1); // Bentley, owns its record
@@ -104,7 +141,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 /** Store a proposal through a real promote, and return its id. */
@@ -234,16 +270,19 @@ const accept = (id: string, opts?: Parameters<typeof call>[2]) =>
 const decline = (id: string, opts?: Parameters<typeof call>[2]) =>
   call('POST', `/api/vendor/proposals/${id}/decline`, opts);
 
-/** The SQL of a batch's statements, lower-cased. */
+/** The SQL of a batch's statements, lower-cased. A change-count guard runs no SQL
+ *  (`runBatch` reads the previous statement's row count), so it reads as its token. */
 const sqlOf = (stmts: unknown) =>
-  (stmts as Array<{ toSQL(): { sql: string } }>).map((s) => s.toSQL().sql.toLowerCase());
+  (stmts as Array<{ toSQL(): { sql: string } } | ChangeCountGuard>).map((s) =>
+    s instanceof ChangeCountGuard ? `change-count-guard:${s.token}` : s.toSQL().sql.toLowerCase(),
+  );
 /** The decision batch, told apart from the term-index read batch by its first statement. */
 const isDecisionBatch = (stmts: unknown) =>
   /^update "product_proposals"/.test(sqlOf(stmts)[0] ?? '');
 /** A factory that runs `before` once, just ahead of the decision batch. */
 function raceBeforeDecision(before: () => Promise<unknown>): DbFactory {
   let fired = false;
-  return wrappedFactory(t.factory, async (_attempt, run, stmts) => {
+  return batchesThrough(async (_n, run, stmts) => {
     if (!fired && isDecisionBatch(stmts)) {
       fired = true;
       await before();
@@ -367,7 +406,7 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
   it('creates the product exactly as proposed, existing terms only, in one batch with its audit rows', async () => {
     const id = await propose('p:recOpenRoads', FULL);
     let batchSql: string[] = [];
-    const spying = wrappedFactory(t.factory, (_attempt, run, stmts) => {
+    const spying = batchesThrough((_n, run, stmts) => {
       if (isDecisionBatch(stmts)) batchSql = sqlOf(stmts);
       return run();
     });
@@ -459,7 +498,7 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
 
     // One batch: decision, its sentinel, the ownership sentinel, product, joins, audits.
     expect(batchSql[0]).toMatch(/^update "product_proposals"/);
-    expect(batchSql[1]).toMatch(/changes\(\)/);
+    expect(batchSql[1]).toMatch(/^change-count-guard:/);
     expect(batchSql[3]).toMatch(/^insert into "products"/);
     expect(batchSql.filter((s) => /insert into "audit_log"/.test(s))).toHaveLength(2);
     const rows = await audits();

@@ -38,11 +38,48 @@ import type { DbFactory } from '../lib/handler-utils';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { seedBillingAccount, seedLicense } from '../test/licenses';
-import { wrappedFactory } from '../test/racing-factory';
 import {
   createAcceptLegalVersionHandler,
   createVendorLegalAcceptanceHandler,
 } from './vendor-legal-acceptance';
+import { runBatch } from '../db/batch';
+
+// AECI-2626: `runBatch` behind a pass-through spy, so a test can see each batch's
+// statements. `batchesThrough` routes the batches of one factory's requests through
+// `wrap`, which sees the statements and decides when the real batch runs.
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+const { runBatch: realRunBatch } =
+  await vi.importActual<typeof import('../db/batch')>('../db/batch');
+
+beforeEach(() => {
+  vi.mocked(runBatch).mockImplementation(realRunBatch);
+});
+
+/** A factory whose batches go through `wrap`. `n` counts them from 1, across every
+ *  request the factory serves. Batches on any other db run as they are. */
+function batchesThrough(
+  wrap: (n: number, run: () => Promise<unknown>, stmts: readonly unknown[]) => Promise<unknown>,
+): DbFactory {
+  let n = 0;
+  const ours = new WeakSet<object>();
+  vi.mocked(runBatch).mockImplementation(((
+    db: Parameters<typeof runBatch>[0],
+    stmts: readonly unknown[],
+  ) => {
+    if (!ours.has(db)) return realRunBatch(db, stmts as never);
+    n += 1;
+    return wrap(n, () => realRunBatch(db, stmts as never), stmts);
+  }) as typeof runBatch);
+  return (env) => {
+    const ctx = t.factory(env);
+    const db = Object.create(ctx.db) as typeof ctx.db;
+    ours.add(db);
+    return { ...ctx, db };
+  };
+}
 
 // AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
 // their own fixture versions, so the shared upcoming maps are emptied here.
@@ -315,7 +352,7 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
 
   it('puts the acceptance and its audit row in one batch, and writes neither if it fails', async () => {
     const sizes: number[] = [];
-    const recording = wrappedFactory(t.factory, (_n, run, stmts) => {
+    const recording = batchesThrough((_n, run, stmts) => {
       sizes.push((stmts as unknown[]).length);
       return run();
     });
@@ -325,7 +362,7 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
 
     await t.db.delete(agreementAcceptances).where(eq(agreementAcceptances.source, 'portal'));
     await t.db.delete(auditLog);
-    const failing = wrappedFactory(t.factory, (n, run) =>
+    const failing = batchesThrough((n, run) =>
       n === 2 ? Promise.reject(new Error('D1 down')) : run(),
     );
     expect((await accept(acceptBody(), seat(OWNER), failing)).status).toBe(500);

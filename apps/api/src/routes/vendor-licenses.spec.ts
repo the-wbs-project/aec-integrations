@@ -23,6 +23,21 @@ import {
   createAssignVendorLicenseHandler,
   createUpdateVendorLicenseHandler,
 } from './vendor-licenses';
+import { runBatch } from '../db/batch';
+
+// AECI-2626: a pass-through spy on `runBatch`, so a test can count the batches a
+// request runs and the statements in each (`mock.calls[n][1]`).
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+
+/** Every `runBatch` call from now on. */
+function spyOnBatches() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -138,7 +153,7 @@ const readLicense = async (id: string) =>
 
 describe('POST /api/vendor/licenses/:id/assign', () => {
   it('puts the license on the product with its audit row in one batch, and purges', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches();
     const { status, body } = await assign(pool, PRODUCT);
     expect(status).toBe(200);
     const parsed = VendorLicenseResponseSchema.parse(body);
@@ -153,8 +168,8 @@ describe('POST /api/vendor/licenses/:id/assign', () => {
     // [subscribable sentinel (AECI-2044), UPDATE, race sentinel, audit row, product
     // mirror, plan-change evidence rows (AECI-1621), vendor reconcile].
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(7);
-    batch.mockRestore();
+    expect(batch.mock.calls[0]![1]).toHaveLength(7);
+    batch.mockClear();
 
     const row = await readLicense(pool);
     expect(row.assignedProductId).toBe(PRODUCT);
@@ -320,7 +335,7 @@ describe('POST /api/vendor/licenses/:id/assign', () => {
 
 describe('PATCH /api/vendor/licenses/:id', () => {
   it('sets the flag with a license.release_at_renewal_set row, and purges nothing', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches();
     const { status, body } = await flag(onProduct, true);
     expect(status).toBe(200);
     expect(VendorLicenseResponseSchema.parse(body).license).toMatchObject({
@@ -329,7 +344,7 @@ describe('PATCH /api/vendor/licenses/:id', () => {
       assigned_product: { id: PRODUCT_LICENSED },
     });
     expect(batch).toHaveBeenCalledTimes(1);
-    batch.mockRestore();
+    batch.mockClear();
     expect((await readLicense(onProduct)).releaseAtRenewal).toBe(true);
     const audits = await readAudit();
     expect(audits).toHaveLength(1);
@@ -354,12 +369,12 @@ describe('PATCH /api/vendor/licenses/:id', () => {
   });
 
   it('answers 200 and writes nothing when the flag already holds the value', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches();
     const { status, body } = await flag(onProduct, false);
     expect(status).toBe(200);
     expect(body.license.release_at_renewal).toBe(false);
     expect(batch).not.toHaveBeenCalled();
-    batch.mockRestore();
+    batch.mockClear();
     expect(await readAudit()).toHaveLength(0);
   });
 

@@ -143,14 +143,14 @@ describe('vendorRecrawlSubmissionsWhere (the scoping predicate)', () => {
 
   it('filters on the cause row’s vendor, bound as a parameter', () => {
     const q = dialect.sqlToQuery(vendorRecrawlSubmissionsWhere(VENDOR));
-    expect(q.sql).toBe('"recrawl_submission_causes"."vendor_id" = ?');
+    expect(q.sql).toBe('"recrawl_submission_causes"."vendor_id" = $1');
     expect(q.params).toEqual([VENDOR]);
   });
 
   it('ANDs the channel onto the vendor filter, never replacing it', () => {
     const q = dialect.sqlToQuery(vendorRecrawlSubmissionsWhere(VENDOR, 'gsc_manual'));
     expect(q.sql).toBe(
-      '("recrawl_submission_causes"."vendor_id" = ? and "recrawl_submissions"."channel" = ?)',
+      '("recrawl_submission_causes"."vendor_id" = $1 and "recrawl_submissions"."channel" = $2)',
     );
     expect(q.params).toEqual([VENDOR, 'gsc_manual']);
   });

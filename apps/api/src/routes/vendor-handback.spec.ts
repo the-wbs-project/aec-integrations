@@ -19,7 +19,7 @@
  */
 
 import { PromotePayloadSchema } from '@aeci/shared';
-import { eq, isNull } from 'drizzle-orm';
+import { asc, eq, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -61,6 +61,21 @@ import { runPromoteIngest, type PromoteRunCtx } from './promote';
 import { logBatchToPosthog, logToPosthog } from '../posthog';
 import { planSeatGrantReturn, planVendorHandback } from '../lib/vendor-handback';
 import { CLEAN_LOGINS_FOR_TEST } from '../lib/grantable-account.testing';
+import { runBatch } from '../db/batch';
+
+// AECI-2626: a pass-through spy on `runBatch`, so a test can count the batches a
+// request runs and the statements in each (`mock.calls[n][1]`).
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+
+/** Every `runBatch` call from now on. */
+function spyOnBatches() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -328,7 +343,6 @@ const promoteRevit = (name: string) =>
       env: { ENV: 'staging' } as Env,
       request: new Request('http://localhost:8787/api/promote'),
       waitUntil: () => {},
-      bookmark: () => null,
     } satisfies PromoteRunCtx,
     PromotePayloadSchema.parse({
       vendors: [],
@@ -370,11 +384,15 @@ const auditActions = async () =>
 async function catalogSnapshot() {
   return {
     vendor: await vendorRow(),
-    products: await t.db.select().from(products),
-    integrations: await t.db.select().from(integrations),
-    claims: await t.db.select().from(claims),
-    attestations: await t.db.select().from(attestations),
-    contests: await t.db.select().from(integrationFieldChallenges),
+    // By id: Postgres returns an updated row in no fixed place.
+    products: await t.db.select().from(products).orderBy(asc(products.id)),
+    integrations: await t.db.select().from(integrations).orderBy(asc(integrations.id)),
+    claims: await t.db.select().from(claims).orderBy(asc(claims.id)),
+    attestations: await t.db.select().from(attestations).orderBy(asc(attestations.id)),
+    contests: await t.db
+      .select()
+      .from(integrationFieldChallenges)
+      .orderBy(asc(integrationFieldChallenges.id)),
   };
 }
 
@@ -594,11 +612,11 @@ describe('returning the records to AECi hands them back (AECI-1415)', () => {
 
   it('writes every row in ONE return batch, with the reason on the return row', async () => {
     await revoke(SEAT_A);
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches();
     await returnRecords();
-    const writes = batchSpy.mock.calls.filter(([stmts]) => stmts.length > 0);
+    const writes = batchSpy.mock.calls.filter(([, stmts]) => stmts.length > 0);
     expect(writes).toHaveLength(1);
-    batchSpy.mockRestore();
+    batchSpy.mockClear();
 
     expect(await auditActions()).toEqual(
       [
@@ -747,7 +765,6 @@ describe('the return to AECi discards the open product proposals (AECI-1416, rul
         env: { ENV: 'staging' } as Env,
         request: new Request('http://localhost:8787/api/promote'),
         waitUntil: () => {},
-        bookmark: () => null,
       } satisfies PromoteRunCtx,
       PromotePayloadSchema.parse({
         vendors: [{ ref: 'v1', supabaseId: VENDOR, companyName: 'Bentley' }],
@@ -766,10 +783,12 @@ describe('the return to AECi discards the open product proposals (AECI-1416, rul
 
   it('refuses with 409 VENDOR_PROPOSALS_CHANGED when a proposal lands after the read', async () => {
     await revoke(SEAT_A);
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db.insert(productProposals).values(proposal(u(98), 'p:recLate00001', null));
-      return original(stmts);
+      return original(fn);
     }) as never);
     expect(await returnRecords()).toMatchObject({ status: 409, code: 'VENDOR_PROPOSALS_CHANGED' });
     expect((await vendorRow()).ownedAt).toBe(OWNED_AT);
@@ -805,10 +824,12 @@ describe('the return to AECi refuses, and writes nothing', () => {
 
   it('when a seat lands between the read and the batch (409 VENDOR_SEATS_CHANGED)', async () => {
     await revoke(SEAT_A);
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db.insert(profiles).values({ id: SEAT_B, role: 'vendor_admin', vendorId: VENDOR });
-      return original(stmts);
+      return original(fn);
     }) as never);
     expect(await returnRecords()).toMatchObject({ status: 409, code: 'VENDOR_SEATS_CHANGED' });
     expect((await vendorRow()).ownedAt).toBe(OWNED_AT);
@@ -853,7 +874,7 @@ describe('revoking a seat while an active one remains changes nothing else', () 
 describe('a termination returns the records (AECI-1589, AECI-1623)', () => {
   it('returns the records in the terminate batch, although the banned seat remains', async () => {
     const result = terminate();
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches();
     expect((await result).status).toBe(200);
     expect(batch).toHaveBeenCalledTimes(1);
 
@@ -962,10 +983,12 @@ describe('a seat revoke writes nothing in billing, the last seat included (decis
 describe('a seat write that loses a race writes nothing (409 VENDOR_SEATS_CHANGED)', () => {
   /** Run `interleave` between the handler's reads and its batch. */
   function interleaveBeforeBatch(interleave: () => Promise<unknown>) {
-    const original = t.db.batch.bind(t.db);
-    return vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    return vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await interleave();
-      return original(stmts);
+      return original(fn);
     }) as never);
   }
 
@@ -1076,7 +1099,7 @@ describe('a new seat grant clears the vendor-banned license flags, as an unban d
     expect((await t.db.select().from(licenses))[0]).toMatchObject({
       cancelReason: 'vendor-banned',
     });
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = spyOnBatches();
     expect((await provision()).status).toBe(201);
     expect(batch).toHaveBeenCalledTimes(1);
     const [row] = await t.db.select().from(licenses);
@@ -1121,10 +1144,12 @@ describe('a new seat grant clears the vendor-banned license flags, as an unban d
   // A last-seat ban that commits in between flags the license after that read, so the
   // provision plans no clear. `vendorBannedFlagsRaceSentinel` rolls the batch back.
   it('a legacy flag that lands between the read and the batch rolls the provision back (409)', async () => {
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await legacyBan();
-      return original(stmts);
+      return original(fn);
     }) as never);
 
     const res = await provision();
@@ -1163,7 +1188,7 @@ describe('a new seat grant clears the vendor-banned license flags, as an unban d
     const sqlOf = (stmt: unknown) => (stmt as { toSQL(): { sql: string } }).toSQL().sql;
     const licenseUpdates = batch!.stmts.map(sqlOf).filter((q) => /^update "licenses"/.test(q));
     expect(licenseUpdates).toHaveLength(1);
-    expect(licenseUpdates[0]).toContain('"cancel_reason" = ?');
+    expect(licenseUpdates[0]).toMatch(/"cancel_reason" = \$\d+/);
   });
 });
 
@@ -1315,10 +1340,10 @@ describe('the return hands back claimed evidenced pairs too (AECI-1089, AECI-141
 
   it('writes the pair audit rows in the return batch, on the pair entity with the evidenced anchor', async () => {
     await revoke(SEAT_A);
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches();
     await returnRecords();
-    expect(batchSpy.mock.calls.filter(([stmts]) => stmts.length > 0)).toHaveLength(1);
-    batchSpy.mockRestore();
+    expect(batchSpy.mock.calls.filter(([, stmts]) => stmts.length > 0)).toHaveLength(1);
+    batchSpy.mockClear();
 
     const rows = (await t.db.select().from(auditLog)).filter(
       (row) => row.entityType === 'connector_evidenced_pair',
@@ -1361,10 +1386,12 @@ describe('the return hands back claimed evidenced pairs too (AECI-1089, AECI-141
 
   it('writes nothing to the pairs when a seat lands between the plan and the batch (409 VENDOR_SEATS_CHANGED)', async () => {
     await revoke(SEAT_A);
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db.insert(profiles).values({ id: SEAT_B, role: 'vendor_admin', vendorId: VENDOR });
-      return original(stmts);
+      return original(fn);
     }) as never);
     const { status } = await returnRecords();
     expect(status).toBe(409);
@@ -1528,10 +1555,12 @@ describe('ownership writes enqueue one message to the review app, after commit (
 
   it('a return whose batch aborts enqueues nothing', async () => {
     await revoke(SEAT_A);
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db.insert(profiles).values({ id: SEAT_B, role: 'vendor_admin', vendorId: VENDOR });
-      return original(stmts);
+      return original(fn);
     }) as never);
     const res = await returnRecords();
     expect(res.status).toBe(409);

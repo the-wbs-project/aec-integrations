@@ -52,6 +52,21 @@ import {
 } from './vendor-contests';
 import { createListVendorNotificationsHandler } from './vendor-notifications';
 import { createVendorUpdatesHandler } from './vendor-updates';
+import { runBatch } from '../db/batch';
+
+// AECI-2626: a pass-through spy on `runBatch`, so a test can count the batches a
+// request runs and the statements in each (`mock.calls[n][1]`).
+vi.mock('../db/batch', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../db/batch')>();
+  return { ...mod, runBatch: vi.fn(mod.runBatch) };
+});
+
+/** Every `runBatch` call from now on. */
+function spyOnBatches() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -246,7 +261,7 @@ describe('routeContest', () => {
 
 describe('POST /api/vendor/integrations/:id/contests', () => {
   it('files an AECi-routed contest in ONE batch: instance, contest, transition, audit', async () => {
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches();
     const { status, body, send } = await submit(AUTH_A, I_MAIN, NAME_CONTEST);
 
     expect(status).toBe(201);
@@ -266,8 +281,8 @@ describe('POST /api/vendor/integrations/:id/contests', () => {
     // One write batch, five statements, and no notification (nobody but AECi decides).
     // Instance, contest, the AECI-1010 live sentinel, transition, audit.
     expect(batchSpy).toHaveBeenCalledTimes(1);
-    expect(batchSpy.mock.calls[0]![0]).toHaveLength(5);
-    batchSpy.mockRestore();
+    expect(batchSpy.mock.calls[0]![1]).toHaveLength(5);
+    batchSpy.mockClear();
 
     const [row] = await contestRows();
     expect(row).toMatchObject({
@@ -444,13 +459,13 @@ describe('POST /api/vendor/integrations/:id/contests', () => {
 
   it('routes to the owner once claimed, and tells the owner in the same batch', async () => {
     claimed = true;
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = spyOnBatches();
     const { status, body } = await submit(AUTH_A, I_MAIN, NAME_CONTEST);
     expect(status).toBe(201);
     expect(body.contest.routed_to).toBe('owner');
     // instance + contest + live sentinel (AECI-1010) + transition + audit + notification
-    expect(batchSpy.mock.calls[0]![0]).toHaveLength(6);
-    batchSpy.mockRestore();
+    expect(batchSpy.mock.calls[0]![1]).toHaveLength(6);
+    batchSpy.mockClear();
 
     const [notice] = await notificationRows();
     expect(notice!.metadata).toMatchObject({
@@ -842,17 +857,19 @@ describe('POST /api/vendor/contests/:id/decision (owner path, predicate injected
 
 /**
  * Close the contest between the handler's preload (which saw it open) and its
- * batch — the only window a real race lives in. The next `db.batch` call first
+ * batch — the only window a real race lives in. The next batch first
  * lands a competing decision, then runs the handler's statements.
  */
 function closeBeforeNextBatch(id: string, status: 'accepted' | 'declined' | 'withdrawn') {
-  const original = t.db.batch.bind(t.db);
-  return vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+  const original = t.db.$client.exclusive.bind(t.db.$client);
+  return vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+    fn: () => Promise<unknown>,
+  ) => {
     await t.db
       .update(integrationFieldChallenges)
       .set({ status, updatedAt: new Date(Date.now() + 1000).toISOString() })
       .where(eq(integrationFieldChallenges.id, id));
-    return original(stmts);
+    return original(fn);
   }) as never);
 }
 

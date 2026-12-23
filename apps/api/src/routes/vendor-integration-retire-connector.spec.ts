@@ -51,6 +51,7 @@ import {
   EVIDENCED_PAIR_ENTITY_TYPE,
   INTEGRATION_RESTORED_ACTION,
   INTEGRATION_RETIRED_ACTION,
+  isRetireRaceError,
 } from '../lib/integration-retire';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
@@ -66,6 +67,7 @@ import {
   createRetireIntegrationHandler,
 } from './vendor-integration-retire';
 import { createListVendorNotificationsHandler } from './vendor-notifications';
+import { runBatch } from '../db/batch';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -417,9 +419,9 @@ describe('owner retire on an evidenced pair (AECI-1091)', () => {
       threads: [],
       moveRequests: [],
     });
-    // `retireRaceSentinel`, right after the guarded UPDATE, raises on `changes() = 0`,
+    // `retireRaceSentinel`, right after the guarded UPDATE, aborts when it changed no row,
     // so the audit row and the notifications roll back with it.
-    await expect(t.db.batch(batch.stmts as never)).rejects.toThrow(/malformed JSON|retire-race/i);
+    await expect(runBatch(t.db, batch.stmts as never)).rejects.toSatisfy(isRetireRaceError);
     expect(await auditsFor(INTEGRATION_RETIRED_ACTION)).toHaveLength(0);
     expect((await pair(PAIR_OWNED)).retiredBy).toBe('aeci');
   });
@@ -520,7 +522,7 @@ describe('contests on the pair (AECI-1091 over AECI-1092)', () => {
       moveRequests: [],
     });
     await seedPairContest();
-    await expect(t.db.batch(batch.stmts as never)).rejects.toThrow(/malformed JSON|retire-race/i);
+    await expect(runBatch(t.db, batch.stmts as never)).rejects.toSatisfy(isRetireRaceError);
     expect((await pair(PAIR_OWNED)).retiredAt).toBeNull();
     expect(await auditsFor(INTEGRATION_RETIRED_ACTION)).toHaveLength(0);
   });

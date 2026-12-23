@@ -334,13 +334,15 @@ describe('POST /api/vendor/seats/claims/:id/decline (AECI-1368)', () => {
 // right before its batch runs. The batch's first statement is
 // `claimUndecidedSentinel`, so the loser answers 409 and writes and sends nothing.
 
-/** Run `first` right before the next `db.batch`, then let that batch run. */
+/** Run `first` right before the next batch, then let that batch run. */
 function beforeNextBatch(first: () => Promise<unknown>) {
-  const batch = t.db.batch.bind(t.db);
-  vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: Parameters<typeof batch>[0]) => {
+  const batch = t.db.$client.exclusive.bind(t.db.$client);
+  vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+    fn: () => Promise<unknown>,
+  ) => {
     await first();
-    return batch(stmts);
-  }) as unknown as typeof batch);
+    return batch(fn);
+  }) as never);
 }
 
 const auditActions = async () => (await t.db.select().from(auditLog)).map((a) => a.action).sort();

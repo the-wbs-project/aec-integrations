@@ -322,8 +322,24 @@ describe('GET /api/vendor/history — projection', () => {
     const insert = `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, vendor_id,
          after_state, metadata, created_at)
        VALUES (?, 'admin', 'vendor.updated', 'vendor', ?, ?, ?, ?, ?)`;
+    // Malformed text cannot reach the read on Postgres: both columns are `jsonb`, and
+    // the insert itself refuses it. So row 30 holds nothing, and the refusal is pinned.
+    await expect(
+      t.run(insert, uuid(1029), VENDOR_A, VENDOR_A, '{not json', null, '2026-11-01T00:00:00.000Z'),
+    ).rejects.toThrow();
+    await expect(
+      t.run(
+        insert,
+        uuid(1029),
+        VENDOR_A,
+        VENDOR_A,
+        null,
+        '{"reason":"Hidden","reasonVisibility":"vendor"',
+        '2026-11-01T00:00:00.000Z',
+      ),
+    ).rejects.toThrow();
     const cases: [number, string | null, string | null][] = [
-      [30, '{not json', '{"reason":"Hidden","reasonVisibility":"vendor"'],
+      [30, null, null],
       [31, '["a","b"]', '["reasonVisibility"]'],
       [32, '7', '"vendor"'],
       [33, JSON.stringify(JSON.stringify({ name: 'x' })), null],
