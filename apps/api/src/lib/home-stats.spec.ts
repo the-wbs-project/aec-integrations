@@ -1059,7 +1059,7 @@ describe('popular_products population plan (AECI-2379)', () => {
     const recorded = recordStatements();
     await computePopularProducts(t.db, NOW);
     // No rollup day is built here, so the whole window is one raw segment (AECI-2262).
-    const statement = recorded.find((s) => s.includes('population_days'));
+    const statement = recorded.find((s) => s.includes('generate_series'));
     expect(statement).toBeDefined();
     const n = new Set(statement!.match(/\$\d+/g) ?? []).size;
     // One for the segment start, five for the population, the rest for NOT_INTERNAL:
@@ -1073,7 +1073,9 @@ describe('popular_products population plan (AECI-2379)', () => {
     // asserted instead: page_views is read by id from the population, and view_day is an
     // equality against the day list, never a range.
     expect(statement!).toContain('"page_views"."id" in (');
-    expect(statement!).toContain('where pvc.view_day in (select day from population_days)');
+    expect(statement!).toMatch(
+      /where pvc\.view_day in \(\s*select to_char\(d, 'YYYY-MM-DD'\)\s+from generate_series\(/,
+    );
     expect(statement!).not.toMatch(/view_day\s*(>=|<=|<|>|between)/i);
   });
 

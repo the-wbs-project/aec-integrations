@@ -1,12 +1,15 @@
 /**
  * `GET /api/slug-redirects` + `GET /api/slug-redirects/:entity/:fromSlug`
- * (AECI-978 / `STAGE_3_SPEC.md` §2.6 option B) against the in-memory D1 harness.
+ * (AECI-978 / `STAGE_3_SPEC.md` §2.6 option B) against the Postgres test harness.
  *
- * The harness applies every committed migration, and `0039` SEEDS the two
- * production rows — so an "empty" database here already holds them. That is
- * deliberate (they have to reach production, and `seed/*.sql` is local-only), and
- * the first test below is what fails if a regeneration ever drops them.
+ * The three production rows shipped inside D1 migrations 0039 and 0112. The Postgres
+ * baseline carries schema only, so `seed/taxonomy.sql` now holds them (AECI-2630).
+ * Each test loads that seed first, so an "empty" database here already holds them.
+ * The first test below is what fails if the seed ever drops them.
  */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { SlugRedirectSchema, SlugRedirectsListResponseSchema } from '@aeci/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -17,8 +20,10 @@ import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/hel
 import { createSlugRedirectResolveHandler, createSlugRedirectsListHandler } from './slug-redirects';
 
 let t: TestDb;
+const TAXONOMY_SEED = readFileSync(join(process.cwd(), 'seed', 'taxonomy.sql'), 'utf8');
 beforeEach(async () => {
   t = await makeTestDb();
+  await t.exec(TAXONOMY_SEED);
 });
 afterEach(() => t.dispose());
 
@@ -38,7 +43,7 @@ const get = (app: ReturnType<typeof listApp>, url: string) =>
   app.request(url, {}, TEST_ENV, fakeExecutionContext());
 
 describe('GET /api/slug-redirects', () => {
-  it('serves the rows migrations 0039 and 0112 seed, in a schema-valid envelope', async () => {
+  it('serves the rows the taxonomy seed carries from migrations 0039 and 0112, in a schema-valid envelope', async () => {
     const res = await get(listApp(), 'http://api/api/slug-redirects');
     expect(res.status).toBe(200);
     const body = SlugRedirectsListResponseSchema.parse(await res.json());

@@ -26,7 +26,7 @@ import {
   buildSeedSql,
   ID_MARKER,
   mulberry32,
-  PRODUCTS_QUERY,
+  PRODUCTS_QUERY_POSTGRES,
   Rng,
   type ProductInput,
 } from '@aeci/shared/seed-reviews';
@@ -175,7 +175,7 @@ describe('review seeder: its rows raise no error-severity finding (AECI-1936)', 
     try {
       for (const file of [...CHAIN, FIXTURE, SETTLE]) await apply(t, file);
 
-      const rows = (await t.all(PRODUCTS_QUERY)) as Array<{
+      const rows = (await t.all(PRODUCTS_QUERY_POSTGRES)) as Array<{
         id: string;
         slug: string;
         name: string;
@@ -195,7 +195,7 @@ describe('review seeder: its rows raise no error-severity finding (AECI-1936)', 
       await t.exec(buildSeedSql(plan, { db: 'aeci-app-preview', seed: 0x5eed }));
 
       const seeded = (await t.get(
-        `SELECT count(*) AS n, sum(reviewer_id IS NULL AND anonymized_at IS NULL) AS bare FROM reviews WHERE id LIKE '${ID_MARKER}%'`,
+        `SELECT count(*) AS n, count(*) FILTER (WHERE reviewer_id IS NULL AND anonymized_at IS NULL) AS bare FROM reviews WHERE id LIKE '${ID_MARKER}%'`,
       )) as { n: number; bare: number };
       expect(seeded.n).toBe(plan.reviews.length);
       expect(seeded.n).toBeGreaterThan(0);
