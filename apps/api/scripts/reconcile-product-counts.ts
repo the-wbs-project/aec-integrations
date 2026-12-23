@@ -1,35 +1,36 @@
 /**
- * reconcile-product-counts.ts — denormalized product-count drift guard for D1
- * (AECI-104 successor; ADR 0016 / AECI-253). Drizzle/D1 replacement for the
- * Prisma-era script of the same name deleted in the D1 migration (#359).
+ * reconcile-product-counts.ts — denormalized product-count drift guard (AECI-104
+ * successor; ADR 0016 / AECI-253). On Postgres since AECI-2636 (ADR 0065, DRAFT pending
+ * the go ruling AECI-2600).
  *
  * The drift RULE lives once in `src/lib/recompute-counts.ts` (`diffProductCounts`
  * / `findProductCountDrift`). This script is the CI/CLI CALLER: it runs the
- * equivalent aggregation against a DEPLOYED D1 — which a plain Node process can
- * only reach through `wrangler d1 execute --remote`, not a Worker `env.DB`
- * binding — then compares stored vs recomputed and reports.
+ * equivalent aggregation against a deployed database, over a direct `pg` connection as
+ * a named role (`scripts/lib/pg-script.ts`), then compares stored vs recomputed and
+ * reports. The report runs as the `readonly` role, `--fix` as `app`.
  *
  * Drift = a product whose stored `integration_count` / `review_count` /
  * `rating_*_avg` disagree with a recompute from the source `integrations` /
  * `reviews` rows — i.e. a write path mutated those without the post-batch
- * `recomputeProductCounts()` landing. Under D1 that recompute is a separate,
- * non-atomic write AFTER the mutating batch commits (recompute-counts.ts header),
- * so a brief lag is expected and this scheduled guard is the backstop.
+ * `recomputeProductCounts()` landing. That recompute is a separate write AFTER the
+ * mutating batch commits (recompute-counts.ts header), so a brief lag is expected and
+ * this scheduled guard is the backstop.
  *
  * Scheduled daily, report-only, against staging + production by
  * `.github/workflows/reconcile-counts.yml`.
  *
- * `--fix` recomputes the drifted products' aggregates and, in the same execute, stamps
+ * `--fix` recomputes the drifted products' aggregates and, in the same transaction, stamps
  * their `updated_at` (AECI-2299, {@link fixStatements}). The 08:00 Algolia sync reads
  * `updated_at` as its watermark, so the stamp is what makes it rewrite each repaired
  * product's search record. Without it the record kept ranking on the old count.
  *
- * Usage:
- *   # report-only (exit 1 on drift) against a deployed env — needs CLOUDFLARE_API_TOKEN:
- *   RECONCILE_ENV=staging CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts
- *   # repair in place (deliberate; NEVER in CI):
- *   RECONCILE_ENV=staging CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts -- --fix
- *   # against the local seeded D1 (no token; for testing the query):
+ * Usage (the connection string comes from `AECI_PG_URL_<TIER>_<ROLE>`; production needs
+ * `--allow-production` on every run, a report included):
+ *   # report-only (exit 1 on drift), role readonly:
+ *   RECONCILE_ENV=staging pnpm --filter @aeci/api db:reconcile-counts
+ *   # repair in place (deliberate; NEVER in CI), role app:
+ *   RECONCILE_ENV=staging pnpm --filter @aeci/api db:reconcile-counts -- --fix
+ *   # against the local Postgres:
  *   pnpm --filter @aeci/api db:reconcile-counts -- --local
  *
  * Emits the PostHog gauge `aeci.product_counts.drift` (count of drifted products;
@@ -38,23 +39,7 @@
  * is ctx/Request-bound.
  */
 
-import { spawnSync } from 'node:child_process';
-
-import {
-  ddlHasRetiredColumn,
-  ddlHasVetoedColumn,
-  EVIDENCED_PAIRS_DDL_QUERY,
-  evidencedPairsDdlOrThrow,
-  INTEGRATIONS_DDL_QUERY,
-  integrationsDdlOrThrow,
-  liveEvidencedPairSqlIf,
-  liveIntegrationSqlIf,
-} from '@aeci/shared/live-integration';
-import {
-  ddlHasHiddenColumn,
-  listingDdlOrThrow,
-  PRODUCTS_DDL_QUERY,
-} from '@aeci/shared/listing-visibility';
+import { liveEvidencedPairSqlIf, liveIntegrationSqlIf } from '@aeci/shared/live-integration';
 import { effectiveReviewRatingSql } from '@aeci/shared/seed-reviews';
 
 import {
@@ -65,6 +50,16 @@ import {
 } from '../src/lib/recompute-counts';
 import { recountStatements } from '../src/lib/retract-product';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import {
+  describePgTarget,
+  pgRows,
+  pgTargetFor,
+  pgTransaction,
+  pgUrlEnvVar,
+  productionRefusal,
+  type PgTier,
+} from './lib/pg-script';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 
 // ─── The delivered-edge count, as raw SQL ────────────────────────────────────
 // `integration_count` counts DELIVERED edges regardless of which table holds them
@@ -75,20 +70,18 @@ import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 // Both arms count LIVE rows only (`retired_at IS NULL`): the `integrations` arm since
 // AECI-1010, the evidenced arm since AECI-1091.
 //
-// Each live filter is DDL-probed (`liveIntegrationSqlIf`, `liveEvidencedPairSqlIf`):
-// this script runs daily against production, whose migrations lag `main` until the
-// next prod promote, and a query naming a missing `retired_at` would fail every run
-// until then. `main()` reads both table definitions first, separately, because `0044`
-// and `0049` reach a tier at different promotes. Without the column no row of that
-// table is retired.
+// Each live filter takes a column flag (`liveIntegrationSqlIf`, `liveEvidencedPairSqlIf`).
+// On D1 `main()` probed each tier's DDL for them, because production's migrations lagged
+// `main`. On Postgres every tier starts from one baseline with every column, so `main()`
+// passes the migrated set. The flags stay for the specs that pin the older shapes.
 //
 // These two are sites 2 and 3 of the lockstep list (`LOCKSTEP_SITES` in
 // `src/lib/count-lockstep.spec.ts`, which executes both), and they are the pair
 // with the sharpest failure mode. `reconcile-counts.yml` runs this script daily: miss
 // them and it reports 100% drift every morning, and `--fix` SILENTLY REVERTS the new
 // rule across the whole catalogue — the recompute writing the old answer back over
-// the right one. Kept as raw SQL (not Drizzle) because the script runs against a
-// remote D1 through wrangler, so any change here has to be made twice on purpose;
+// the right one. Kept as raw SQL (not Drizzle), so any change here has to be made
+// twice on purpose;
 // `computeExpected` in `../src/lib/recompute-counts.ts` is the definition being
 // mirrored, and its header carries the reasoning.
 const EVIDENCED_COUNT_SQL = (
@@ -210,7 +203,7 @@ interface RawDriftRow {
   expected_rating_onboarding_avg: number | null;
 }
 
-/** Map raw D1 rows → the shared `diffProductCounts` rule. Exported for tests. */
+/** Map raw rows → the shared `diffProductCounts` rule. Exported for tests. */
 export function evaluateDrift(rows: RawDriftRow[]): ProductCountDrift[] {
   const drift: ProductCountDrift[] = [];
   for (const r of rows) {
@@ -236,146 +229,46 @@ export function evaluateDrift(rows: RawDriftRow[]): ProductCountDrift[] {
 interface Target {
   /** Telemetry `env` dimension + display label. */
   label: string;
-  /** D1 database name (`wrangler.jsonc` `d1_databases[].database_name`). */
-  db: string;
-  /** Extra wrangler flags selecting local vs remote+env. */
-  flags: string[];
-  remote: boolean;
+  /** The database tier the script connects to (`scripts/lib/pg-script.ts`). */
+  tier: PgTier;
 }
 
-function resolveTarget(argv: string[]): Target {
+const RECONCILE_TIERS = ['staging', 'demo', 'production'] as const;
+
+function resolveTarget(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Target {
   if (argv.includes('--local')) {
-    return {
-      label: process.env.TELEMETRY_ENV ?? 'development',
-      db: 'aeci-app-preview',
-      flags: ['--local'],
-      remote: false,
-    };
+    return { label: env.TELEMETRY_ENV ?? 'development', tier: 'local' };
   }
-  const env = (process.env.RECONCILE_ENV ?? '').trim();
-  if (env !== 'staging' && env !== 'production') {
+  const tier = (env.RECONCILE_ENV ?? '').trim();
+  if (!(RECONCILE_TIERS as readonly string[]).includes(tier)) {
     throw new Error(
-      `Set RECONCILE_ENV=staging|production (or pass --local for the seeded local D1). Got: ${env || '(unset)'}.`,
+      `Set RECONCILE_ENV=${RECONCILE_TIERS.join('|')} (or pass --local for the local Postgres). Got: ${tier || '(unset)'}.`,
     );
   }
-  return { label: env, db: `aeci-app-${env}`, flags: ['--env', env, '--remote'], remote: true };
+  return { label: tier, tier: tier as PgTier };
 }
 
-// ─── Wrangler I/O ────────────────────────────────────────────────────────────
+// ─── Postgres I/O ────────────────────────────────────────────────────────────
 
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
+/** Every column the drift query names. On D1 the script probed each tier's DDL, because
+ *  production's migrations lagged `main`. Postgres starts from one baseline migration
+ *  that carries them all (ADR 0065), so there is nothing to probe. */
+const COLUMNS = MIGRATED;
+
+async function readDrift(sdb: ScriptDb): Promise<RawDriftRow[]> {
+  return pgRows<RawDriftRow>(sdb.client, driftQuery(COLUMNS));
 }
 
-/** `wrangler d1 execute --json` prints `[{results, success, meta}, …]` to stdout;
- * tolerate any leading banner by parsing from the first `[`. (Mirrors the helper
- * in seed-reviews.ts.) */
-function parseWranglerJson<T>(stdout: string): D1ExecResult<T>[] {
-  const start = stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${stdout}`);
-  return JSON.parse(stdout.slice(start)) as D1ExecResult<T>[];
-}
-
-function wranglerMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-}
-
-const WRANGLER_HINT =
-  'Run via pnpm so wrangler is on PATH:\n  pnpm --filter @aeci/api db:reconcile-counts';
-
-/** The `review_updates` definition, or no row before migration `0108`. */
-const REVIEW_UPDATES_DDL_QUERY = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'review_updates';`;
-
-/** The slice of a target the DDL probes read. Structural, so `retract-product.ts`
- *  can pass its own target (AECI-2249). */
-export type DdlProbeTarget = Pick<Target, 'db'> & { flags: readonly string[] };
-
-/** One table's `CREATE TABLE` text off the target. A failed read THROWS. */
-function readDdl(target: DdlProbeTarget, query: string, table: string): unknown {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', query],
-    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    throw new Error(
-      `Could not read the ${table} table definition from D1 "${target.db}" (wrangler exit ${res.status}).\n\n${res.stderr}`,
-    );
-  }
-  const rows = parseWranglerJson<{ sql: string }>(res.stdout)[0]?.results ?? [];
-  return rows[0]?.sql;
-}
-
-/** Whether each table has `retired_at` yet on the target: `integrations` since
- *  AECI-1010 (`0044`), `connector_evidenced_pairs` since AECI-1091 (`0049`). An empty
- *  or failed read THROWS: "could not check" is never "no column". */
-export function retiredColumnsOf(target: DdlProbeTarget): RetiredColumns {
-  return {
-    // AECI-1613: an absent table reads as no row, so the averages use each review's
-    // own rating until `0108` reaches the tier. A failed read still throws.
-    reviewUpdates: readDdl(target, REVIEW_UPDATES_DDL_QUERY, 'review_updates') !== undefined,
-    // AECI-2042: `vetoed_at` (`0132`) on both edge tables. Without it no row is vetoed.
-    vetoed: ddlHasVetoedColumn(
-      integrationsDdlOrThrow(readDdl(target, INTEGRATIONS_DDL_QUERY, 'integrations')),
-    ),
-    integrations: ddlHasRetiredColumn(
-      integrationsDdlOrThrow(readDdl(target, INTEGRATIONS_DDL_QUERY, 'integrations')),
-    ),
-    evidencedPairs: ddlHasRetiredColumn(
-      evidencedPairsDdlOrThrow(
-        readDdl(target, EVIDENCED_PAIRS_DDL_QUERY, 'connector_evidenced_pairs'),
-      ),
-    ),
-    // AECI-1238: `products.hidden_at` (`0113`). Without it no product is hidden.
-    productsHidden: ddlHasHiddenColumn(
-      listingDdlOrThrow(readDdl(target, PRODUCTS_DDL_QUERY, 'products'), 'products'),
-    ),
-  };
-}
-
-function runQuery(target: Target, columns: RetiredColumns): RawDriftRow[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', driftQuery(columns)],
-    { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Read) + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
-      : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
-    throw new Error(
-      `Could not read product counts from D1 "${target.db}" (wrangler exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-    );
-  }
-  return parseWranglerJson<RawDriftRow>(res.stdout)[0]?.results ?? [];
-}
-
-/** One execute, so the recompute and its freshness stamp land together. */
-function applyFix(target: Target, productIds: string[], columns: RetiredColumns): void {
-  const statements = fixStatements(productIds, columns);
+/** One transaction, so the recompute and its freshness stamp land together. */
+async function applyFix(sdb: ScriptDb, productIds: string[]): Promise<void> {
+  const statements = fixStatements(productIds, COLUMNS);
   if (statements.length === 0) return;
-  const sql = statements.join('\n');
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--command', sql],
-    {
-      stdio: 'inherit',
-    },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) throw new Error(`--fix recompute failed (wrangler exit ${res.status}).`);
+  await pgTransaction(sdb.client, async () => {
+    for (const statement of statements) await sdb.client.query(statement);
+  });
 }
 
 // ─── PostHog ─────────────────────────────────────────────────────────────────
@@ -394,10 +287,14 @@ function applyFix(target: Target, productIds: string[], columns: RetiredColumns)
  * key that authenticates all three intakes — there is no secret to provision.
  * Best-effort: observability never fails the reconcile.
  */
-async function emitDriftGauge(value: number, env: string): Promise<void> {
-  const projectKey = process.env.POSTHOG_PROJECT_KEY;
+async function emitDriftGauge(
+  value: number,
+  env: string,
+  vars: Readonly<Record<string, string | undefined>>,
+): Promise<void> {
+  const projectKey = vars.POSTHOG_PROJECT_KEY;
   if (!projectKey) return;
-  const host = (process.env.POSTHOG_HOST || 'https://us.i.posthog.com').replace(/\/+$/, '');
+  const host = (vars.POSTHOG_HOST || 'https://us.i.posthog.com').replace(/\/+$/, '');
   const timeUnixNano = `${Date.now() * 1_000_000}`;
   const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
   const payload = {
@@ -455,38 +352,46 @@ function fmt(v: number | null): string {
   return v === null ? 'NULL' : String(v);
 }
 
-export async function main(argv: string[]): Promise<number> {
-  const fix = argv.includes('--fix');
-  const target = resolveTarget(argv);
+export interface ReconcileIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connected database, for a spec. The script opens and ends its own otherwise. */
+  sdb?: ScriptDb;
+}
 
-  if (target.remote && !process.env.CLOUDFLARE_API_TOKEN) {
-    console.warn('⚠  CLOUDFLARE_API_TOKEN is unset — wrangler --remote will fail to authenticate.');
-  }
-  if (target.label === 'production' && fix && !argv.includes('--allow-production')) {
-    console.error(
-      'Refusing to --fix PRODUCTION without --allow-production (real user content). Re-run with both flags if intended.',
-    );
+export async function main(argv: string[], io: ReconcileIo = {}): Promise<number> {
+  const env = io.env ?? process.env;
+  const fix = argv.includes('--fix');
+  const target = resolveTarget(argv, env);
+  // Every production connection needs the flag, a report-only run included. The daily
+  // workflow passes it on purpose, and its report runs as the read-only role.
+  const refusal = productionRefusal(target.tier, argv.includes('--allow-production'));
+  if (refusal) {
+    console.error(refusal);
     return 1;
   }
+  const pgTarget = pgTargetFor(target.tier, fix ? 'app' : 'readonly');
+  console.log(`Reconciling product counts on ${describePgTarget(pgTarget)}…`);
 
-  console.log(
-    `Reconciling product counts on ${target.db}${target.remote ? ` (--env ${target.label}, remote)` : ' (local)'}…`,
-  );
-  const columns = retiredColumnsOf(target);
-  let drift = evaluateDrift(runQuery(target, columns));
-
-  if (drift.length > 0 && fix) {
-    const ids = [...new Set(drift.map((d) => d.productId))];
-    console.log(`Repairing ${ids.length} product(s) with --fix…`);
-    applyFix(target, ids, columns);
-    console.log(
-      `Stamped updated_at on ${ids.length} product(s): the next search sync rewrites their records.`,
-    );
-    drift = evaluateDrift(runQuery(target, columns)); // re-check after repair
+  const sdb =
+    io.sdb ?? (await openScriptDb(pgTarget, { env, applicationName: 'reconcile-product-counts' }));
+  let drift: ProductCountDrift[];
+  try {
+    drift = evaluateDrift(await readDrift(sdb));
+    if (drift.length > 0 && fix) {
+      const ids = [...new Set(drift.map((d) => d.productId))];
+      console.log(`Repairing ${ids.length} product(s) with --fix…`);
+      await applyFix(sdb, ids);
+      console.log(
+        `Stamped updated_at on ${ids.length} product(s): the next search sync rewrites their records.`,
+      );
+      drift = evaluateDrift(await readDrift(sdb)); // re-check after repair
+    }
+  } finally {
+    if (!io.sdb) await sdb.end();
   }
 
   const driftedProducts = new Set(drift.map((d) => d.productId)).size;
-  await emitDriftGauge(driftedProducts, target.label);
+  await emitDriftGauge(driftedProducts, target.label, env);
 
   if (drift.length === 0) {
     console.log('✓ No product-count drift.');
@@ -504,7 +409,10 @@ export async function main(argv: string[]): Promise<number> {
   if (!fix) {
     console.error('\nRepair (deliberate; never in CI) against the affected env:');
     console.error(
-      `  RECONCILE_ENV=${target.label} CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts -- --fix`,
+      `  RECONCILE_ENV=${target.label} pnpm --filter @aeci/api db:reconcile-counts -- --fix${target.tier === 'production' ? ' --allow-production' : ''}`,
+    );
+    console.error(
+      `  It connects as the app role, so export ${pgUrlEnvVar(target.tier, 'app')} first.`,
     );
     console.error('See docs/DATABASE_SCHEMA.md §11.2 and apps/api/src/lib/recompute-counts.ts.');
   }

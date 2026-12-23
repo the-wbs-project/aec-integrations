@@ -15,6 +15,7 @@ import {
   taxonomyDataObjects,
   vendors,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { catalogTotals, claimCoverage } from './admin-catalog';
 import { metricSeries, utcRangeWindow } from './admin-analytics';

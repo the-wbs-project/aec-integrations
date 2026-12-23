@@ -3,34 +3,37 @@
 # Scheduled drift guard for the app-maintained product aggregates
 # (`products.integration_count`, `review_count`, `rating_overall_avg`,
 # `rating_onboarding_avg`). Runs `scripts/reconcile-product-counts.ts`
-# REPORT-ONLY against staging (and prod) on the DEPLOYED Cloudflare D1 via
-# `wrangler d1 execute --remote`: it recomputes the expected values from the
-# `integrations` / `reviews` source rows and exits non-zero if any product's
-# stored columns have drifted — which fails the job and notifies. The script
-# also emits a PostHog gauge `aeci.product_counts.drift` (count of drifted
-# products; 0 when clean), so an alert can fire independently of the GitHub run.
+# REPORT-ONLY against staging and production: it recomputes the expected values from
+# the `integrations` / `reviews` source rows and exits non-zero if any product's
+# stored columns have drifted, which fails the job and notifies. The script also
+# emits a PostHog gauge `aeci.product_counts.drift` (count of drifted products; 0 when
+# clean), so an alert can fire independently of the GitHub run.
 #
 # Drift means a write path mutated integrations/reviews without the post-batch
-# `recomputeProductCounts()` landing (under D1 that recompute is a separate,
-# non-atomic write after the mutating batch — see
-# apps/api/src/lib/recompute-counts.ts). The drift RULE itself lives once in that
-# file (`diffProductCounts` / `findProductCountDrift`); this job is the caller.
+# `recomputeProductCounts()` landing (a separate write after the mutating batch, see
+# apps/api/src/lib/recompute-counts.ts). The drift RULE itself lives once in that file
+# (`diffProductCounts` / `findProductCountDrift`); this job is the caller.
 #
-# Stack note (ADR 0016 / AECI-248→257): the app DB is Cloudflare D1, not
-# Postgres. This job authenticates wrangler with CLOUDFLARE_API_TOKEN (the same
-# secret deploy.yml / promote-to-prod.yml use for `wrangler d1 migrations
-# apply`); the account id is read from apps/api/wrangler.jsonc. No Prisma, no
-# DIRECT_URL.
+# Database (AECI-2636, DRAFT for the AECI-2594 Postgres move, pending the go ruling
+# AECI-2600): the script connects straight to the tier's Postgres as the READ-ONLY role
+# (`apps/api/scripts/lib/pg-script.ts`). The connection string is the secret
+# `AECI_PG_URL_<TIER>_READONLY`. It is a REPOSITORY secret, not a GitHub Environment
+# secret: the `production` Environment has a required reviewer (AECI-1239), so a job
+# that entered it would wait for approval every morning. The read-only role cannot
+# write, so it needs no gate. Production needs `--allow-production` on every
+# connection, a report included, so the production leg passes it on purpose.
 #
 # This is the DATA-drift counterpart to `drift-check.yml` (which only checks
 # SCHEMA drift). Reconciliation only has meaning against real data, hence a
-# scheduled run against the linked remotes rather than a PR check.
+# scheduled run against the deployed tiers rather than a PR check.
 #
-# NEVER runs `--fix` here — repair is a deliberate, reviewed action a human runs
-# (`RECONCILE_ENV=<env> CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts -- --fix`).
+# NEVER runs `--fix` here. Repair is a deliberate, reviewed action a human runs as the
+# app role (`RECONCILE_ENV=<env> pnpm --filter @aeci/api db:reconcile-counts -- --fix`,
+# with `AECI_PG_URL_<TIER>_APP` exported).
 #
-# Required secrets:
-#   CLOUDFLARE_API_TOKEN     scoped to Account → D1 → Read (CICD_PLAN §7.1)
+# Required secrets (repository level):
+#   AECI_PG_URL_STAGING_READONLY      read-only role on the staging database
+#   AECI_PG_URL_PRODUCTION_READONLY   read-only role on the production database
 #
 # No observability secret: the script POSTs its gauge with the publishable `phc_`
 # POSTHOG_PROJECT_KEY, selected per matrix target below (prod project for
@@ -84,18 +87,24 @@ jobs:
 
       - name: Reconcile product counts (report-only)
         env:
-          # wrangler reads the account id from apps/api/wrangler.jsonc; the token
-          # authenticates the remote D1 query.
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Only the matrix target's read-only string reaches the step.
+          AECI_PG_URL_STAGING_READONLY: ${{ matrix.target == 'staging' && secrets.AECI_PG_URL_STAGING_READONLY || '' }}
+          AECI_PG_URL_PRODUCTION_READONLY: ${{ matrix.target == 'production' && secrets.AECI_PG_URL_PRODUCTION_READONLY || '' }}
           RECONCILE_ENV: ${{ matrix.target }}
+          TARGET: ${{ matrix.target }}
           POSTHOG_PROJECT_KEY: ${{ matrix.target == 'production' && 'phc_Ka6zXrunFnSKZS6jQTqG6GNQHKuya9RTMZzQvcY7reJ' || 'phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD' }}
           TELEMETRY_ENV: ${{ matrix.target }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::CLOUDFLARE_API_TOKEN secret is empty. Configure it under repo Settings → Secrets and variables → Actions."
+          VAR="AECI_PG_URL_$(echo "$TARGET" | tr '[:lower:]' '[:upper:]')_READONLY"
+          if [ -z "${!VAR}" ]; then
+            echo "::error::The ${VAR} repository secret is empty. Configure it under repo Settings → Secrets and variables → Actions."
             exit 1
           fi
-          pnpm --filter @aeci/api exec tsx scripts/reconcile-product-counts.ts
+          if [ "$TARGET" = "production" ]; then
+            pnpm --filter @aeci/api exec tsx scripts/reconcile-product-counts.ts --allow-production
+          else
+            pnpm --filter @aeci/api exec tsx scripts/reconcile-product-counts.ts
+          fi
 
       - name: Explain drift on failure
         if: failure()
@@ -106,6 +115,6 @@ jobs:
             echo "::error::Product-count drift detected on ${TARGET} (or the job failed to run)."
             echo "::error::A write path likely mutated integrations/reviews without the post-batch recomputeProductCounts() landing."
             echo "::error::To inspect + repair against the affected env (deliberate; never in CI):"
-            echo "::error::  RECONCILE_ENV=${TARGET} CLOUDFLARE_API_TOKEN=<token> pnpm --filter @aeci/api db:reconcile-counts -- --fix"
+            echo "::error::  RECONCILE_ENV=${TARGET} pnpm --filter @aeci/api db:reconcile-counts -- --fix (add --allow-production on production; it connects as the app role, AECI_PG_URL_<TIER>_APP)"
             echo "::error::See docs/DATABASE_SCHEMA.md §11.2 and apps/api/src/lib/recompute-counts.ts."
           }

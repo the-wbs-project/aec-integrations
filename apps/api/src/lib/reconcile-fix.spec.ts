@@ -4,16 +4,18 @@
  * product's search record. Before this, the fix moved `integration_count` and left
  * `updated_at` alone, and `desc(integration_count)` kept ranking on the old value.
  *
- * Executes `fixStatements` against the migrated test D1, the way `applyFix` sends them
- * (one execute, ordered statements).
+ * Executes `fixStatements` against the migrated test database, the way `applyFix` sends
+ * them (one transaction, ordered statements), then runs the CLI's `main` on it (AECI-2636).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { scriptDbOver } from '../../scripts/lib/pg-script-db';
 import {
   driftQuery,
   evaluateDrift,
   fixStatements,
+  main,
   recomputeSql,
 } from '../../scripts/reconcile-product-counts';
 import { integrations, products } from '../db/schema';
@@ -114,5 +116,53 @@ describe('fixStatements (AECI-2299)', () => {
     expect(await row(A)).toEqual({ integration_count: 1, updated_at: '2999-01-01T00:00:00.001Z' });
     expect(await row(C)).toEqual({ integration_count: 0, updated_at: '2999-01-01T00:00:00.001Z' });
     expect(await driftedIds()).toEqual([]);
+  });
+});
+
+describe('main on Postgres (AECI-2636)', () => {
+  let t: TestDb;
+  beforeEach(async () => {
+    t = await makeTestDb();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    t.dispose();
+  });
+
+  const env = { RECONCILE_ENV: 'staging' };
+
+  it('reports drift and exits 1, then --fix repairs it in one transaction and exits 0', async () => {
+    await t.db.insert(products).values([
+      { id: A, slug: 'a', name: 'A', integrationCount: 9, updatedAt: OLD },
+      { id: B, slug: 'b', name: 'B', integrationCount: 1, updatedAt: OLD },
+    ]);
+    await t.db.insert(integrations).values({ id: u(21), sourceProductId: A, targetProductId: B });
+    const sdb = scriptDbOver(t.db.$client);
+
+    expect(await main([], { env, sdb })).toBe(1);
+    expect(
+      (await t.get(`SELECT integration_count FROM products WHERE id = ?`, A)) as object,
+    ).toEqual({ integration_count: 9 });
+
+    expect(await main(['--fix'], { env, sdb })).toBe(0);
+    expect(
+      (await t.get(`SELECT integration_count, updated_at FROM products WHERE id = ?`, A)) as {
+        integration_count: number;
+        updated_at: string;
+      },
+    ).toMatchObject({ integration_count: 1, updated_at: expect.stringMatching(ISO_MS) });
+    expect(await main([], { env, sdb })).toBe(0);
+  });
+
+  it('refuses production without --allow-production, before it connects', async () => {
+    // No `sdb` and no connection string: a connect attempt would throw, not return 1.
+    expect(await main([], { env: { RECONCILE_ENV: 'production' } })).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/--allow-production/));
+  });
+
+  it('names the env var it needs when the connection string is unset', async () => {
+    await expect(main([], { env })).rejects.toThrow(/AECI_PG_URL_STAGING_READONLY is not set/);
   });
 });
