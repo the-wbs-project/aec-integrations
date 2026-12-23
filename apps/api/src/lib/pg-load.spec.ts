@@ -8,7 +8,8 @@
  *     NULL against the empty string, a U+0000 failure, invalid UTF-8 and type mismatches.
  *   - A full preflight, load and verify. When `apps/api/migrations-pg/` exists (the
  *     Postgres baseline, AECI-2619) the target is that baseline and the export is built
- *     from the D1 migrations plus the local seeds. Until then it falls back to the fixture.
+ *     from the archived D1 migrations (`migrations-sqlite-archive/`) plus the local seeds.
+ *     Until then it falls back to the fixture.
  *
  * `AECI_PG_LOAD_BENCH=1` adds a timed load of a synthetic export of about 170 MB.
  */
@@ -27,7 +28,7 @@ import { startScriptPg, type ScriptPgServer } from '../test/script-pg-server';
 const API_DIR = resolve(__dirname, '../..');
 const FIXTURE = join(API_DIR, 'scripts/fixtures/pg-load');
 const BASELINE_DIR = join(API_DIR, 'migrations-pg');
-const D1_MIGRATIONS_DIR = join(API_DIR, 'migrations');
+const D1_MIGRATIONS_DIR = join(API_DIR, 'migrations-sqlite-archive');
 const LOCAL_RO = pgUrlEnvVar('local', 'readonly');
 const LOCAL_MIGRATOR = pgUrlEnvVar('local', 'migrator');
 

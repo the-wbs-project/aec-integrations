@@ -39,7 +39,7 @@ interface Snapshot {
 
 const API_DIR = process.cwd();
 const REPO = join(API_DIR, '..', '..');
-const META_DIR = join(API_DIR, 'migrations', 'meta');
+const META_DIR = join(API_DIR, 'migrations-pg', 'meta');
 
 /** The roots a claim delete can live in. `apps/web` never writes D1. */
 const SCAN_ROOTS = ['apps/api/src', 'apps/api/seed', 'apps/datatool/src', 'scripts'];

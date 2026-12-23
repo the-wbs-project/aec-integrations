@@ -86,6 +86,35 @@ Rules:
   > when anything is pending; production needs `--allow-production`.
   > `scripts/d1-apply-migrations.sh` stays in the tree for the D1 break-glass deploy
   > (AECI-2643) but no workflow calls it.
+- **How a Postgres migration is tested.**
+  > **Draft (AECI-2629, AECI-2594 Postgres move, pending the go ruling AECI-2600).**
+  > CI applies the baseline plus every later migration to an empty database on each run, twice:
+  >
+  > 1. **The unit lane's harness.** `apps/api/src/test/pg-global-setup.ts` starts a fresh
+  >    embedded Postgres for each `vitest run` and builds the template database from
+  >    `apps/api/migrations-pg/`, every file in order. Every API spec runs on a clone of it.
+  >    A migration that does not apply fails the whole lane. CI sets no `AECI_TEST_PG_URL`,
+  >    so nothing is reused between runs.
+  > 2. **The real runner.** `apps/api/src/test/pg-migrations.spec.ts` applies the same folder
+  >    to another empty database through `scripts/pg-migrate.ts`, the runner every tier uses.
+  >    It fails when `meta/_journal.json` and the `.sql` files disagree, when a migration does
+  >    not apply through the runner, when the ledger misses one, or when the schema differs
+  >    from the harness template.
+  >
+  > The e2e job runs the same runner again, with the three reference seeds, through
+  > `.github/actions/local-postgres` before `dev:bound` boots.
+  >
+  > Test what a migration adds with an ordinary spec on the harness, which is always at the
+  > latest migration: assert the constraint, index, default or row it creates. A migration that
+  > moves or rewrites existing rows needs its own spec. Create an empty database, apply the
+  > migrations before it with `pgMigrationStatements` (`apps/api/src/test/pg-server.ts`), seed
+  > rows, apply the new migration, and assert that every row survives as intended.
+  >
+  > The 164 SQLite files in `apps/api/migrations-sqlite-archive/` are history. Nothing in the
+  > API applies or tests them. AECI-2629 deleted the 67 `migration-NNNN.spec.ts` files that
+  > replayed them, so the worked examples in §3 that cite those specs describe deleted files.
+  > `apps/api/src/lib/pg-load.spec.ts` still builds a D1-shaped SQLite source from the archive
+  > to test the one-time D1 to Postgres load.
 - **No RLS / GRANTs / triggers.** D1/SQLite has none; authorization is app-layer
   (ADR 0016 §4, `docs/AUTH_AND_RLS.md`), and `updated_at` is refreshed app-side
   (Drizzle `$onUpdate`), not by a DB trigger.

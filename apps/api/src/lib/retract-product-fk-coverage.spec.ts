@@ -41,7 +41,7 @@ interface Snapshot {
   tables: Record<string, { foreignKeys?: Record<string, SnapshotFk> }>;
 }
 
-const META_DIR = join(process.cwd(), 'migrations', 'meta');
+const META_DIR = join(process.cwd(), 'migrations-pg', 'meta');
 
 function latestSnapshot(): { file: string; snapshot: Snapshot } {
   const file = readdirSync(META_DIR)
@@ -136,7 +136,7 @@ describe('retract-product FK coverage (AECI-687)', () => {
 
   it('takes a license off the product explicitly, never by its SET NULL (AECI-1350)', () => {
     expect(PRODUCT_FK_HANDLING['licenses.assigned_product_id']).toBe('force-detach');
-    const fk = Object.values(snapshot.tables.licenses?.foreignKeys ?? {}).find(
+    const fk = Object.values(snapshot.tables['public.licenses']?.foreignKeys ?? {}).find(
       (f) => f.tableTo === 'products',
     );
     expect(fk?.onDelete).toBe('set null');
@@ -147,7 +147,7 @@ describe('retract-product FK coverage (AECI-687)', () => {
   it('detaches and closes a private thread explicitly, never by its SET NULL (AECI-1536)', () => {
     // §15.10: the thread survives its claim, closed `claim_removed`, in the same batch.
     expect(CASCADE_CHILD_HANDLING['claim_threads.claim_id']).toBe('detach');
-    const fk = Object.values(snapshot.tables.claim_threads?.foreignKeys ?? {}).find((f) =>
+    const fk = Object.values(snapshot.tables['public.claim_threads']?.foreignKeys ?? {}).find((f) =>
       f.columnsFrom.includes('claim_id'),
     );
     expect(fk?.onDelete).toBe('set null');

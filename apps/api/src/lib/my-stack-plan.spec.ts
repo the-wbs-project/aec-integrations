@@ -5,8 +5,9 @@
  * `group_id IS NULL`), so SQLite can use neither for `WHERE profile_id = ?` on its own.
  * Until migration `0153` the list read, the item cap, the match subquery, the employer
  * script's count and the erasure delete each scanned the whole table. This spec plans
- * each statement the way `live-integration-count.spec.ts` does, and plans the same
- * statements on the schema before `0153` to prove the pin fails without the index.
+ * each statement the way `live-integration-count.spec.ts` does. The case that replayed
+ * the schema before `0153` to prove the pin fails without the index went with the SQLite
+ * migration specs (AECI-2629).
  * The reads that name a group could already use the partial unique index. AECI-2564
  * adds several groups, the scope check and the "Most matches" order to them.
  */
@@ -15,7 +16,7 @@ import { count, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { stackItems } from '../db/schema';
-import { makeTestDb, migrationFiles, type TestDb } from '../test/d1';
+import { makeTestDb, type TestDb } from '../test/d1';
 import { readMyStack, stackErasureStatements, stackLimitSentinel } from './my-stack';
 import {
   listedStackProductIds,
@@ -26,7 +27,6 @@ import {
 import { stackCountsQuery } from './stack-employer-deletion';
 
 const INDEX = 'stack_items_profile_group_idx';
-const MIGRATION = migrationFiles().find((f) => f.includes('0153_'))!;
 const ME = '00000000-0000-4000-8000-000000000900';
 const GROUP = '00000000-0000-4000-8000-000000000031';
 const GROUP_2 = '00000000-0000-4000-8000-000000000032';
@@ -138,8 +138,7 @@ describe('AECI-2468: stack_items reads by account', () => {
   });
   afterAll(() => t.dispose());
 
-  it('migration 0153 is one CREATE INDEX and nothing else', async () => {
-    expect(MIGRATION).toBeDefined();
+  it('stack_items_profile_group_idx is a plain index on (profile_id, group_id)', async () => {
     const indexes = (await t.all(
       `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`,
       INDEX,
@@ -170,25 +169,6 @@ describe('AECI-2468: stack_items reads by account', () => {
       for (const p of reads[name]!) {
         for (const line of stackItemLines(p)) expect(line, name).toContain(INDEX);
       }
-    }
-  });
-
-  it('before 0153 none of those reads could reach stack_items by profile_id', async () => {
-    const before = await makeTestDb({ upToExclusive: MIGRATION });
-    try {
-      const reads = await accountReads(before);
-      // Each one scanned the table, or probed it once per product.
-      const byAccount = Object.entries(reads).filter(([, planned]) =>
-        planned.every((p) => stackItemLines(p).every((line) => BY_PROFILE.test(line))),
-      );
-      expect(byAccount.map(([name]) => name)).toEqual(NAMES_A_GROUP);
-      const scans = Object.values(reads)
-        .flat()
-        .flatMap(stackItemLines)
-        .filter((line) => /^SCAN/.test(line));
-      expect(scans.length).toBeGreaterThan(0);
-    } finally {
-      before.dispose();
     }
   });
 });

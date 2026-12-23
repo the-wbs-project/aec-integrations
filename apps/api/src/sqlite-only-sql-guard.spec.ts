@@ -172,11 +172,12 @@ describe('synchronous test handle ratchet (AECI-2617)', () => {
     expect(syncHandleLines('src/lib/x.spec.ts', src)).toEqual([]);
   });
 
-  it('reads specs and test helpers, and skips migration specs, the harness and shipped code', () => {
+  it('reads specs and test helpers, and skips the harness and shipped code', () => {
     expect(isSyncHandleScanned('src/lib/a.spec.ts')).toBe(true);
     expect(isSyncHandleScanned('src/routes/a.spec.ts')).toBe(true);
     expect(isSyncHandleScanned('src/test/performance-seed.ts')).toBe(true);
-    expect(isSyncHandleScanned('src/test/migration-0055.spec.ts')).toBe(false);
+    // AECI-2629 deleted the SQLite migration specs, so a file of that name is read too.
+    expect(isSyncHandleScanned('src/test/migration-0055.spec.ts')).toBe(true);
     expect(isSyncHandleScanned('src/test/d1.ts')).toBe(false);
     expect(isSyncHandleScanned('src/lib/a.ts')).toBe(false);
     expect(isSyncHandleScanned('src/test/env.d.ts')).toBe(false);

@@ -24,8 +24,8 @@
  * A fourth rule (AECI-2617) reads specs and test helpers instead: `*.spec.ts` and
  * `src/test/**`. It bans the synchronous better-sqlite3 handle there, because no Postgres
  * test engine has one. A use is any `t.raw`, and `.raw.prepare`, `.raw.exec`,
- * `.raw.pragma` or `.raw.transaction` on any receiver. The `migration-NNNN.spec.ts` files
- * are skipped until AECI-2629 retires them. `SYNC_HANDLE_ALLOWLIST` is empty and stays empty.
+ * `.raw.pragma` or `.raw.transaction` on any receiver. AECI-2629 deleted the SQLite
+ * migration specs, which were skipped. `SYNC_HANDLE_ALLOWLIST` is empty and stays empty.
  *
  * Run: `node scripts/check-sqlite-only-sql.mjs` from `apps/api` (part of its `lint`).
  */
@@ -67,7 +67,7 @@ export const HARNESS_FILE = 'src/test/d1.ts';
 export const BAN_SYNC_TEST_HANDLE = true;
 
 /**
- * Files outside the migration specs that may still use the synchronous handle, and how
+ * Files that may still use the synchronous handle, and how
  * many uses each holds. Empty since AECI-2652 made the `RunSql` hook of the two ops
  * scripts async, so no spec needs the handle. Keep it empty.
  */
@@ -129,7 +129,6 @@ export function isSyncHandleScanned(rel) {
     rel.endsWith('.ts') &&
     !rel.endsWith('.d.ts') &&
     (rel.endsWith('.spec.ts') || rel.startsWith('src/test/')) &&
-    !/(^|\/)migration-\d{4}\.spec\.ts$/.test(rel) &&
     rel !== HARNESS_FILE
   );
 }

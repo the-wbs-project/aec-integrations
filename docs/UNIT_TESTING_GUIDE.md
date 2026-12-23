@@ -182,7 +182,7 @@ const row = await t.get<{ n: number }>('SELECT count(*) AS n FROM page_views WHE
 expect(row).toEqual({ n: 1 });
 ```
 
-`count(*)` and other `bigint` and `numeric` results come back as JS numbers, and `json`/`jsonb` values as text, the same as in the Worker (`db/client.ts`). There is no synchronous handle and no `applyMigration`. The `migration-NNNN.spec.ts` files still use the old SQLite API and fail until AECI-2629 retires them.
+`count(*)` and other `bigint` and `numeric` results come back as JS numbers, and `json`/`jsonb` values as text, the same as in the Worker (`db/client.ts`). There is no synchronous handle and no `applyMigration`. AECI-2629 deleted the SQLite `migration-NNNN.spec.ts` files. How a Postgres migration is tested is in `docs/migrations.md` §0.
 
 ### Workflow state machines
 
