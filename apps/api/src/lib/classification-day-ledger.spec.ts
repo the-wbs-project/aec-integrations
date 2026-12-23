@@ -244,10 +244,7 @@ describe('the fallback before the ops backfill runs', () => {
   });
 });
 
-// AECI-2624: skipped on the Postgres flip draft. The backfill's SQL is D1 SQL (`date(…)`
-// and other SQLite functions) and its run.sh calls `wrangler d1`. AECI-2636 decides
-// whether the D1 ops scripts are ported or marked historical; un-skip if ported.
-describe.skip('the one-time ops backfill (scripts/ops/2026-12-classification-day-ledger-backfill)', () => {
+describe('the one-time ops backfill (scripts/ops/2026-12-classification-day-ledger-backfill)', () => {
   /** Run backfill.sql until remaining.sql reads 0, as run.sh does. */
   async function runBackfill(): Promise<number> {
     let chunks = 0;

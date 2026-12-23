@@ -11,8 +11,13 @@ rows for the days that came before it (`DATABASE_SCHEMA.md` §9.7a).
 `page_view_classifications` for a classified day with no ledger row. The backfill removes the
 cost of that scan. It does not change a number on any surface.
 
-**Run on the local database only in AECI-940** (2026-12-15). Not run on any deployed tier. Run
-it on a tier after the API Worker that writes the ledger is live there.
+**Run on the local D1 only in AECI-940** (2026-12-15). Not run on any deployed tier. Run it on
+a tier after the API Worker that writes the ledger is live there.
+
+Since AECI-2636 the script runs on Postgres. `run.sh` connects with `psql` as the app role. It
+reads the connection string from `AECI_PG_URL_<TIER>_APP`, for example
+`AECI_PG_URL_STAGING_APP`, and never prints it. Tiers are `local`, `staging`, `demo` and
+`production`. Production needs `--allow-production`, for a dry run too.
 
 ```bash
 scripts/ops/2026-12-classification-day-ledger-backfill/run.sh --env local
@@ -26,16 +31,17 @@ scripts/ops/2026-12-classification-day-ledger-backfill/run.sh --env staging --ap
 scripts/ops/2026-12-classification-day-ledger-backfill/run.sh --env production --apply --allow-production
 ```
 
-The first command is a dry run against the local D1. The second writes staging, the third
-production.
+The first command is a dry run against the local Postgres database. The second writes staging,
+the third production.
 
 ## What it does
 
 - Walks the calendar from the oldest to the newest classified day, one index seek per day.
 - Takes the 7 earliest classified days with no ledger row, and writes one row per day and
   version with the greatest `evaluated_at`. That is the value the writer stores.
-- Repeats while `remaining.sql` finds a day left. It does not loop on the change count,
-  because local wrangler does not report one. 400 days is about 58 chunks.
+- Repeats while `remaining.sql` finds a day left. It prints the row count Postgres reports for
+  each chunk, and stops if a chunk writes nothing while `remaining.sql` still finds a day. 400
+  days is about 58 chunks.
 - Ends with `check.sql`, which lists every day and version of the last 35 days where the
   ledger and the classifications table disagree. No row is a pass.
 
@@ -55,7 +61,7 @@ The ledger is derived. Deleting its rows puts every day back on the reader's fal
 next nightly run writes its own day again.
 
 ```bash
-pnpm --filter @aeci/api exec wrangler d1 execute DB --env staging --remote --command "DELETE FROM page_view_classification_days;"
+psql "$AECI_PG_URL_STAGING_APP" -X -v ON_ERROR_STOP=1 -c "DELETE FROM page_view_classification_days;"
 ```
 
 ## Files
@@ -72,4 +78,15 @@ pnpm --filter @aeci/api exec wrangler d1 execute DB --env staging --remote --com
 migrated test harness. It checks that the backfilled ledger equals the old scan, that a re-run
 changes nothing, that a day the writer holds is skipped, and that `check.sql` reports drift.
 `run.sh --apply` was run against a local D1 on 2026-12-15, over 20 seeded days, in 3 chunks,
-and `check.sql` returned no row.
+and `check.sql` returned no row. The Postgres port (AECI-2636) is tested through the spec only.
+The new `run.sh` has not run against a database.
+
+The port swaps SQLite functions for Postgres ones and changes no result:
+
+| D1 | Postgres |
+|---|---|
+| `date(day, '+1 day')` | `to_char(day::date + 1, 'YYYY-MM-DD')` |
+| `date('now', '-35 days')` | `to_char((now() AT TIME ZONE 'UTC')::date - 35, 'YYYY-MM-DD')` |
+| two-argument `max(a, b)` in the upsert | `GREATEST(a, b)` |
+| `a IS NOT b` | `a IS DISTINCT FROM b` |
+| `EXISTS (...)` as 1 or 0 | `(EXISTS (...))::int` |

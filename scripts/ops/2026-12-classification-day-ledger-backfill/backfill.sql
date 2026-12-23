@@ -8,12 +8,15 @@
 -- every version of the day, so it is skipped. The upsert keeps the greater timestamp, so
 -- a run racing the nightly writer cannot move a row backwards. A re-run changes nothing.
 -- classification-day-ledger.spec.ts runs this file against the migrated test harness.
+-- Postgres (AECI-2636): view_day is ISO text, so the calendar steps with
+-- to_char(day::date + 1, 'YYYY-MM-DD'), where D1 used date(day, '+1 day').
+-- The upsert keeps the greater timestamp with GREATEST, where D1 used the two-argument max.
 WITH RECURSIVE
   calendar(day) AS (
     SELECT (SELECT min(view_day) FROM page_view_classifications)
      WHERE (SELECT min(view_day) FROM page_view_classifications) IS NOT NULL
     UNION ALL
-    SELECT date(day, '+1 day') FROM calendar
+    SELECT to_char(day::date + 1, 'YYYY-MM-DD') FROM calendar
      WHERE day < (SELECT max(view_day) FROM page_view_classifications)
   ),
   todo(day) AS (
@@ -29,4 +32,5 @@ SELECT view_day, classifier_version, max(evaluated_at)
  WHERE view_day IN (SELECT day FROM todo)
  GROUP BY view_day, classifier_version
     ON CONFLICT (view_day, classifier_version)
-    DO UPDATE SET last_evaluated_at = max(last_evaluated_at, excluded.last_evaluated_at);
+    DO UPDATE SET last_evaluated_at = GREATEST(page_view_classification_days.last_evaluated_at,
+                                               excluded.last_evaluated_at);

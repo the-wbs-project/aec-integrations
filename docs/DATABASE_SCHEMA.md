@@ -5784,7 +5784,8 @@ the old scan until the backfill runs, and one empty index seek per unclassified 
 
 **Backfill.** `scripts/ops/2026-12-classification-day-ledger-backfill/` fills days classified before
 `0160`, 7 days per statement, and ends with a parity check. Run it after the Worker that writes
-the ledger is live on the tier. It has been run against the local database only, on 2026-12-15.
+the ledger is live on the tier. It has been run against a local D1 only, on 2026-12-15. Since
+AECI-2636 it runs on Postgres, through `psql` as the app role.
 
 **Retention.** No window of its own. The §7.4 prune deletes a ledger row in the same batch as the
 last classification row of its day and version. A truncated run re-derives the surviving rows of a
