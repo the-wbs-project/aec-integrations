@@ -955,9 +955,10 @@ const WORKFLOW_UNDER_VENDOR_HOLD = sql`EXISTS (
 /**
  * The latest action on the `workflow_instances` row of the enclosing statement: the latest
  * of `initiated_at`, `completed_at` and its newest transition's `created_at`. ISO-8601
- * text, so `max` orders it as time; `''` stands in for a missing value.
+ * text, so `GREATEST` orders it as time; `''` stands in for a missing value. Every
+ * argument is non-NULL, so `GREATEST` (which skips NULLs) matches SQLite's scalar `max`.
  */
-const WORKFLOW_LAST_ACTION = sql`max(
+const WORKFLOW_LAST_ACTION = sql`GREATEST(
   "workflow_instances"."initiated_at",
   COALESCE("workflow_instances"."completed_at", ''),
   COALESCE((SELECT max("wl_t"."created_at") FROM "workflow_transitions" "wl_t"
@@ -1040,7 +1041,7 @@ function vendorAccountEndedBefore(vendorId: SQL, cutoff: string): SQL {
         JOIN "billing_accounts" "lr_b" ON "lr_b"."id" = "lr_l"."billing_account_id"
         WHERE "lr_b"."vendor_id" = "lr_v"."id" AND "lr_l"."ended_at" IS NULL
       )
-      AND max(
+      AND GREATEST(
         "lr_v"."claim_ended_at",
         COALESCE((
           SELECT max("lr_l2"."ended_at") FROM "licenses" "lr_l2"
