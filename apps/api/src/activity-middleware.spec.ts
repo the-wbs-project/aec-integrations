@@ -1,5 +1,5 @@
 /**
- * `activityMiddleware()` (AECI-1208) against the in-memory D1 harness.
+ * `activityMiddleware()` (AECI-1208) against the Postgres test harness.
  *
  * Mirrors production wiring: the middleware sits on the ROOT app, and the handlers
  * with their guard sit on a mounted sub-router, exactly as `index.ts` registers
@@ -272,16 +272,17 @@ describe('activityMiddleware — erasure (AUTH_AND_RLS.md §8)', () => {
     const delayed: DbFactory = () => {
       const db = new Proxy(t.db, {
         get(target, prop, receiver) {
-          if (prop === 'run') {
-            return async (q: Parameters<typeof target.run>[0]) => {
+          // The upsert is one raw statement, run through `db.execute` (`dbRun`).
+          if (prop === 'execute') {
+            return async (q: Parameters<typeof target.execute>[0]) => {
               await gate;
-              return target.run(q);
+              return target.execute(q);
             };
           }
           return Reflect.get(target, prop, receiver);
         },
       });
-      return { db, getBookmark: () => null } satisfies DbContext;
+      return { db } satisfies DbContext;
     };
 
     const racer = makeApp({ dbFor: delayed, auth: session({ role: 'reviewer', vendorId: null }) });

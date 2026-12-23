@@ -222,7 +222,7 @@ describe('runPromoteWorkflow', () => {
     expect(await t.db.select().from(products)).toHaveLength(1);
   });
 
-  it('dispatches the post-commit hooks once, after the commit step, with the write bookmark', async () => {
+  it('dispatches the post-commit hooks once, after the commit step', async () => {
     const dispatchHooks = vi.fn();
     const { promise } = run({}, { dispatchHooks });
     const response = await promise;
@@ -231,9 +231,6 @@ describe('runPromoteWorkflow', () => {
     const [rc, result] = dispatchHooks.mock.calls[0]!;
     expect(result.response).toEqual(response);
     expect(result.wrote).toBe(true);
-    // The bookmark is only knowable after the commit, so the run fills the ctx holder in
-    // before dispatching — otherwise the hooks' re-reads could hit a lagging replica.
-    expect(rc.bookmark()).toBe(result.bookmark);
     // Log `host` continuity: the synthetic request carries the kick-off's origin.
     expect(rc.request.url).toBe(SOURCE_URL);
   });
@@ -284,12 +281,11 @@ describe('runPromoteWorkflow', () => {
       // result was lost they never fired — the replay is what must drive them, and the
       // ledger has to carry enough to do it.
       expect(dispatchHooks).toHaveBeenCalledTimes(1);
-      const [rc, result] = dispatchHooks.mock.calls[0]!;
+      const [, result] = dispatchHooks.mock.calls[0]!;
       expect(result.response).toEqual(response);
       expect(result.wrote).toBe(true);
       expect(result.auditEntries.length).toBeGreaterThan(0);
       expect(result.auditEntries[0].metadata).toEqual({ source: 'review-app-promote' });
-      expect(rc.bookmark()).toBe(result.bookmark);
     });
 
     it('keys the ledger off the instance id when the params carry no jobId', async () => {
@@ -413,11 +409,10 @@ describe('runPromoteWorkflow', () => {
       const dispatchHooks = vi.fn();
       const response = await run({}, { dispatchHooks }, outputStep()).promise;
 
-      const [rc, result] = dispatchHooks.mock.calls[0]!;
+      const [, result] = dispatchHooks.mock.calls[0]!;
       expect(result.response).toEqual(response);
       expect(result.wrote).toBe(true);
       expect(result.auditEntries.length).toBeGreaterThan(0);
-      expect(rc.bookmark()).toBe(result.bookmark);
     });
 
     it('still completes when the engine replays an object cached before the change', async () => {
@@ -503,7 +498,6 @@ describe('runPromoteWorkflow — connector arm (AECI-714)', () => {
         skipped: [],
       },
       wrote: true,
-      bookmark: null,
       auditEntries: [],
       purgeProductIds: [],
     }));
@@ -526,7 +520,6 @@ describe('runPromoteWorkflow — connector arm (AECI-714)', () => {
         skipped: [],
       },
       wrote: true,
-      bookmark: null,
       auditEntries: [],
       purgeProductIds: [],
     }));
@@ -644,7 +637,6 @@ describe('runPromoteWorkflow — connector arm (AECI-714)', () => {
       },
       removedTradeSlugs: [],
       wrote: false,
-      bookmark: null,
       auditEntries: [],
       staleSupabaseIds: [],
     }));

@@ -38,6 +38,7 @@ import {
 } from './db/schema';
 import type { ScheduledJob, ScheduledJobMessageInput, Env } from './env';
 import { makeTestDb, type TestDb } from './test/d1';
+import { wrappedFactory } from './test/racing-factory';
 import { makeFakeR2Bucket } from './test/fake-r2';
 import { memoryKv } from './test/memory-kv';
 import { CRON_FAILURE_EMAIL_METRIC } from './lib/cron-failure-alert';
@@ -188,6 +189,7 @@ vi.mock('./lib/search-console-pages', async (importActual) => {
 import { fetchWafFirewallEvents } from '@aeci/shared/cloudflare-analytics';
 import { fetchD1Insights } from './lib/d1-insights';
 
+import { BatchAbortError } from './db/batch';
 import { getDb } from './db/client';
 import {
   logBatchToPosthog,
@@ -3420,17 +3422,21 @@ describe('job_runs bookkeeping (§7.2)', () => {
     const old = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000).toISOString();
     await t.db.insert(jobRuns).values({ job: 'home-stats', startedAt: old, outcome: 'ok' });
   }
-  const raceError = () => new Error('D1_ERROR: malformed JSON');
+  // A sentinel's abort, as `aeci_abort` raises it (SQLSTATE AE001).
+  const raceError = () => new BatchAbortError('retention-race');
+  /** Every db the job reaches loses its first `n` batches to the race. */
+  function loseBatches(n: number): void {
+    const factory = wrappedFactory(t.factory, (attempt, run) =>
+      attempt <= n ? Promise.reject(raceError()) : run(),
+    );
+    vi.mocked(getDb).mockReturnValue(factory(makeEnv()));
+  }
 
   it('records two lost races as skipped: concurrent_run at warn, not failed', async () => {
     await seedPrunableJobRun();
-    const spy = vi
-      .spyOn(t.db, 'batch')
-      .mockRejectedValueOnce(raceError() as never)
-      .mockRejectedValueOnce(raceError() as never);
+    loseBatches(2);
 
     await scheduled(cronController(RETENTION_CRON), makeEnv(), ctx);
-    spy.mockRestore();
 
     const run = (await jobRunRows()).find((r) => r.job === 'retention-prune');
     expect(run).toMatchObject({ outcome: 'skipped' });
@@ -3470,10 +3476,9 @@ describe('job_runs bookkeeping (§7.2)', () => {
 
   it('commits on the replan after one lost race, and records replanned', async () => {
     await seedPrunableJobRun();
-    const spy = vi.spyOn(t.db, 'batch').mockRejectedValueOnce(raceError() as never);
+    loseBatches(1);
 
     await scheduled(cronController(RETENTION_CRON), makeEnv(), ctx);
-    spy.mockRestore();
 
     const run = (await jobRunRows()).find((r) => r.job === 'retention-prune');
     expect(run).toMatchObject({ outcome: 'ok' });
@@ -4653,7 +4658,17 @@ describe('search_ingest: the Bing lane (AECI-821)', () => {
         } as never),
         ctx,
       );
-      await vi.runAllTimersAsync();
+      // The lane's back-off timers are set between database round trips, which are real
+      // socket I/O. So keep firing timers, and let I/O run between, until the tick ends.
+      let done = false;
+      const settle = () => {
+        done = true;
+      };
+      Promise.resolve(run).then(settle, settle);
+      while (!done) {
+        await vi.runAllTimersAsync();
+        await new Promise((resolve) => setImmediate(resolve));
+      }
       await run;
     } finally {
       vi.useRealTimers();

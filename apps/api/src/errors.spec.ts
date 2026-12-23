@@ -91,18 +91,19 @@ describe('errorHandler — default (client errors are silent)', () => {
   });
 
   it('answers a transient platform error with 503 DEPENDENCY_FAILURE (AECI-2472)', async () => {
-    const res = await request(
-      appThatThrows(new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.')),
-    );
+    // A Postgres server out of connections (SQLSTATE 53300), as `pg` reports it.
+    const overloaded = Object.assign(new Error('sorry, too many clients already'), {
+      code: '53300',
+    });
+    const res = await request(appThatThrows(overloaded));
 
     expect(res.status).toBe(503);
     const body = (await res.json()) as { error: { code: string; message: string } };
     expect(body.error.code).toBe('DEPENDENCY_FAILURE');
-    expect(body.error.message).not.toContain('overloaded');
+    expect(body.error.message).not.toContain('too many clients');
     expect(lastLogEvent()).toMatchObject({
       level: 'error',
-      message:
-        'Transient platform error: D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+      message: 'Transient platform error: sorry, too many clients already',
     });
   });
 
