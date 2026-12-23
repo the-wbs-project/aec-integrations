@@ -484,6 +484,22 @@ describe('GET /api/admin/seo/search-console-pulls (AECI-936)', () => {
     expect(body.days.every((d) => !d.pulled)).toBe(true);
     expect(body.freshness).toEqual({ fetched_at: null, note: 'search_console_not_connected' });
     expect(body.repull_all_command).toContain('--all --apply --allow-production');
+    expect(body.today).toBe('2026-11-24');
+    // This env has no GSC_SA_KEY_JSON, so the tier cannot pull and has no next run.
+    expect(body.configured).toBe(false);
+    expect(body.next_run_at).toBeNull();
+  });
+
+  it('names the next Sunday run and the weekly command on a tier that can pull', async () => {
+    const env = { ...ENV, GSC_SA_KEY_JSON: '{}', INDEXNOW_KEY: 'k' } as Env;
+    const body = SearchConsolePullsResponseSchema.parse(
+      await (await get('/api/admin/seo/search-console-pulls', env)).json(),
+    );
+    expect(body.configured).toBe(true);
+    expect(body.next_run_at).toBe('2026-11-29T22:00:00.000Z');
+    expect(body.repull_weekly_command).toBe(
+      'pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-11-08 --through 2026-11-21 --window-from 2026-11-08 --window-through 2026-11-21 --apply --allow-production',
+    );
   });
 
   it('lists each day and window with its ledger state, the gaps with their commands, and the runs', async () => {
@@ -545,6 +561,8 @@ describe('GET /api/admin/seo/search-console-pulls (AECI-936)', () => {
         chunk: 2,
         trigger: 'manual',
         reason: 'did not finish clean',
+        repull_command: null,
+        counts: null,
       },
     ]);
   });

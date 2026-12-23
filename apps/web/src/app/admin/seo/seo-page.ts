@@ -1,6 +1,7 @@
 import { Component, computed, signal } from '@angular/core';
 
 import { SeoFunnelPanel } from './seo-funnel-panel';
+import { SeoPullsPanel } from './seo-pulls-panel';
 import { SeoQueuePanel } from './seo-queue-panel';
 import { SeoTrendPanel } from './seo-trend-panel';
 
@@ -9,7 +10,8 @@ import { SeoTrendPanel } from './seo-trend-panel';
  *
  * Panel 1, "Do this now", is the work list. Panel 2, "Am I keeping up?", is the
  * week-over-week record. Panel 3, "Is it working?", is each engine's search
- * funnel (AECI-823).
+ * funnel (AECI-823). Panel 4, "Is the Google data complete?", is the per-page pull's
+ * ledger and its re-pull commands (AECI-936).
  *
  * The gate and the nav SSR through `adminSummaryResolver` on the parent
  * `/admin` route, like every sibling screen. Each panel fetches its own endpoint
@@ -25,7 +27,7 @@ import { SeoTrendPanel } from './seo-trend-panel';
  */
 @Component({
   selector: 'aec-seo-page',
-  imports: [SeoQueuePanel, SeoTrendPanel, SeoFunnelPanel],
+  imports: [SeoQueuePanel, SeoTrendPanel, SeoFunnelPanel, SeoPullsPanel],
   host: { class: 'aec-charts block' },
   template: `
     <section aria-labelledby="admin-seo-heading" class="space-y-12">
@@ -38,7 +40,8 @@ import { SeoTrendPanel } from './seo-trend-panel';
           i18n="@@admin.seo.subheading"
         >
           SEO work that is undone, then whether the backlog is shrinking, then whether crawling
-          turns into impressions and clicks. All times UTC unless a figure says Pacific.
+          turns into impressions and clicks. Last, whether the Google data behind the vendor figures
+          is complete. All times UTC unless a figure says Pacific.
         </p>
       </div>
 
@@ -55,6 +58,7 @@ import { SeoTrendPanel } from './seo-trend-panel';
       <aec-seo-queue-panel (announce)="announce($event)" />
       <aec-seo-trend-panel (announce)="announce($event)" />
       <aec-seo-funnel-panel (announce)="announce($event)" />
+      <aec-seo-pulls-panel (announce)="announce($event)" />
     </section>
   `,
 })

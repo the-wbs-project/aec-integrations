@@ -7493,7 +7493,7 @@ make the engine read stale.
 **The gap is never silent (AECI-936, Chris's ruling of 2026-12-16).** The daily data-quality check
 `search_console_gaps` names any day from the floor to the newest pulled day with no ledger row, and
 any window ending there with no §9.24 row. `GET /api/admin/seo/search-console-pulls` lists every day
-and window with its ledger state. `ops:search-console-repull` pulls a range again, `source = repull`.
+and window with its ledger state, and `/admin/seo` shows it. `ops:search-console-repull` pulls a range again, `source = repull`.
 
 **An empty answer never replaces rows.** When Google answers a final day with no rows but the day
 holds §9.20 rows, the pull keeps them, writes nothing and reports `emptied`. The run then records

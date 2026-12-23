@@ -135,7 +135,7 @@ Thirty routes under the existing `AdminShell` (`app/admin/admin-shell.ts`): **tw
     /admin/overview        §5.1
     /admin/activity        §5.2
     /admin/traffic         §5.3
-    /admin/seo             §5.24 (the search console, Panels 1 and 2 AECI-822, Panel 3 AECI-823)
+    /admin/seo             §5.24 (the search console, Panels 1 and 2 AECI-822, Panel 3 AECI-823, Panel 4 AECI-936)
     /admin/audience        §5.4  (aggregates)
     /admin/subscribers     §5.4  (the roster — AECI-859)
   Catalog
@@ -3203,18 +3203,17 @@ console's `AecSelect`.
 
 The endpoints are in §6 and in `API_CONTRACTS.md` §6.10 "Copyright notices".
 
-### 5.24 Search console (`/admin/seo`): SPECIFIED (AECI-817), ENDPOINTS AND ALL THREE PANELS BUILT (2026-11-24)
+### 5.24 Search console (`/admin/seo`): SPECIFIED (AECI-817), ENDPOINTS AND ALL FOUR PANELS BUILT (Panels 1 to 3 2026-11-24, Panel 4 2026-12-23)
 
-**Status.** All three reads are built. AECI-818 built `GET /api/admin/seo/queue` and
+**Status.** All four reads are built. AECI-818 built `GET /api/admin/seo/queue` and
 `GET /api/admin/seo/trend`, with the derivation in `apps/api/src/lib/seo-queue.ts`, the shared
 catalog URL list and the `seo.*` and `queue.*` snapshot keys. AECI-823 built
 `GET /api/admin/seo/funnel`. AECI-820 built the Google ingest and AECI-821 the Bing ingest
 (§5.24.10). AECI-822 built the screen with Panels 1 and 2 (`apps/web/src/app/admin/seo/`).
-AECI-823 built Panel 3 in `seo-funnel-panel.ts`. AECI-936 added a fourth read with no panel yet,
-`GET /api/admin/seo/search-console-pulls`: the per-page pull's ledger, every day since the floor and
-every query window, with the holes and the `ops:search-console-repull` command for each. A console
-panel and button wait on §13 D8, because a button that starts a job is a state-changing write. The
-operator path is the runbook entry "Re-pull Search Console days or windows". Each panel fails on its own, in the admin
+AECI-823 built Panel 3 in `seo-funnel-panel.ts`. AECI-936 added a fourth read,
+`GET /api/admin/seo/search-console-pulls`, and Panel 4 over it in `seo-pulls-panel.ts` (§5.24.7a).
+The panel is a read. A button that starts a re-pull still waits on §13 D8, because it would be a
+state-changing write. Each panel fails on its own, in the admin
 load-failure box under its heading (`DESIGN.md` "Admin load failure", AECI-2072).
 In Panel 1, a failed lane switch or page change keeps the lane cards and fails in the list area
 alone. Pressing the open lane's "Show URLs" closes its list. That button is a disclosure: it
@@ -3231,7 +3230,8 @@ its description is linked with `aria-describedby`, so no cell repeats it. An age
 is read as "9.1 days". When a panel's Try again settles, focus moves to the panel heading and the
 page's live region says whether it loaded or failed again. Panel 1's list retry does the same
 with the list heading.
-`/preview/admin-seo` renders the three panels and a gallery of states over a fake API, for review
+`/preview/admin-seo-pulls` renders Panel 4 once per state.
+`/preview/admin-seo` renders the four panels and a gallery of states over a fake API, for review
 without a session. The gallery holds every lane empty, no site address, Google with no ingest data
 beside Bing with every stage, the funnel loading, and each panel's failed load. There is no weekly SEO email: Chris
 dropped it on 2026-11-24 (§5.24.9). This section is the contract for epic
@@ -3247,6 +3247,7 @@ marked.
 | AECI-821 | Bing Webmaster Tools ingest into `metrics_daily` | AECI-818 for the URL set |
 | AECI-822 | `/admin/seo` Panel 1 and Panel 2. `GET /api/admin/seo/trend` shipped with AECI-818 | AECI-818 |
 | AECI-823 | Panel 3, `GET /api/admin/seo/funnel` | AECI-820, AECI-821 |
+| AECI-936 | Panel 4, `GET /api/admin/seo/search-console-pulls` (§5.24.7a) | the per-page pull |
 | AECI-824 | The analysis: is manual Request Indexing worth the time | eight weeks of AECI-822 data, counted from 2026-12-16 (§5.24.4) |
 
 #### 5.24.1 What the screen is for
@@ -3267,7 +3268,7 @@ second one. AECI-822 proposed a "Days since last console read" stamp. That stamp
 second self-attested item, so it is not specified. Panel 2 shows the weekly count of
 `requested` answers instead, labelled as self-reported.
 
-**The surface writes nothing.** All three panels are reads. The one self-attested value is
+**The surface writes nothing.** All four panels are reads. The one self-attested value is
 written by the existing `DELETE /api/admin/reindex/:id`, which already audits per row
 (`reindex.cleared`, §5.11). So the ADR 0022 question AECI-817 asked has no new subject: this
 epic adds no domain-state write and no `audit_log` row.
@@ -3580,6 +3581,45 @@ engines, because they come from D1. Stages 2 to 4 appear only after AECI-820 or 
 that engine's keys inside the window. AECI-823 asked for the Bing lane to be hidden entirely until
 AECI-821 lands. This section shows Bing's stage 1, because it is measured (§5.24.14).
 
+#### 5.24.7a Panel 4: Is the Google data complete?
+
+**As built (AECI-936, 2026-12-23).** Chris ruled on 2026-12-16 that the per-page pull may delete and
+replace its rows only while there is "a strong ability to fix/re-run if something goes wrong" and no
+failure is silent. This panel is the screen for that ruling. It sits last, because it is about the
+data behind the vendor figures and not about SEO work. It starts nothing (§13 D8): the operator copies
+a command and runs it in a shell.
+
+| Part | What it shows |
+|---|---|
+| Status | The newest day stored. The last finished pull, "Up to date" or "Out of date" against `SEARCH_CONSOLE_STALE_DAYS`. The next scheduled run |
+| What to pull again | One item per hole from `gaps`, then the weekly range when the data is out of date, then what the newest run did not finish. Each has its command in a copy block, and a command shows once. With two or more holes, or a stale ledger that ends before the weekly range starts, `--all` is offered last |
+| Days, Query windows | One table row per month, newest first: a strip of marks, and the counts in words. The marks are decoration. The words are the figure |
+| Last ten runs | Start, trigger, result, days and windows written and failed, rows written, and the reason. The reason leaves out the command, which has its own block above |
+
+**The four states of a day or window.** Only one is a fault.
+
+| State | Rule |
+|---|---|
+| Stored | It has a ledger row. Zero rows is still stored |
+| Missing | No ledger row, at or below the newest stored day. The API's gap rule |
+| Waiting for the next run | No ledger row, above the newest stored day. The weekly run pulls it |
+| Not reported by Google yet | After `weekly.end`, up to today in California. Google finishes a day 2 to 3 days late |
+
+**Which commands show.** A run is a chain of messages that share a `run_id`. A failed message of the
+newest run shows its command even when the last message was clean. A run that crashed names no
+command, so the panel shows the weekly one. An older run's failure has no block of its own: if it left
+a hole, the hole is in `gaps`.
+
+**A tier that cannot pull.** `configured` is false without the Google key, the IndexNow key or the
+public site address. The panel says "Not configured on this tier" and shows no lateness and no
+command, because every command runs on production. Demo's copied rows and the local seed still draw
+their days, labelled as a copy or sample data, and an unstored recent day there reads "not pulled here".
+
+**Before the first pull.** The panel says nothing has been pulled, when the next run is, and gives the
+`--all` command to start now. No strip shows, because every mark would read "waiting".
+
+AECI-937's URL Inspection coverage has a marked place in `seo-pulls-panel.html`, above the runs.
+
 #### 5.24.8 The metric model
 
 **Storage decision: `metrics_daily` keys, no new table, no migration.** `metrics_daily.metric`
@@ -3753,6 +3793,7 @@ funnel reads, and §5.24.7 states how the funnel windows them.
 | Every lane empty | One line, "Nothing outstanding", above the lane list |
 | `PUBLIC_SITE_URL` unset or unparseable | The queue endpoint returns `lanes: []` and the `public_site_url_unset` note. The panel says URLs cannot be built on this tier |
 | A panel's request fails | That panel shows an error with a Retry button. The other panels render normally |
+| The Google pull is not configured, or has never run | Panel 4 says which (§5.24.7a) |
 | No stored history yet | Panel 2 rows read "Not recorded" for weeks before the first snapshot, never zero |
 | An engine with no ingest data | Its stages 2 to 4 are absent, with one line saying the data has not been pulled. The `search_ingest_absent` note carries the reason |
 | The crawl window reaches before a start date | The `crawl_window_clamped` or `crawler_label_unverified` note, shown beside the figure |
@@ -3902,7 +3943,7 @@ All endpoints are admin-gated and register on the existing `authAdmin` sub-route
 | `GET /api/admin/seo/queue` | §5.24 Panel 1. **SHIPPED (AECI-818)** | Read-only. The lane counts plus one page of the selected lane's absolute URLs, oldest first. `PageQuerySchema` (default `perPage` 25) + `?lane=` + `?engine=`. Console envelope with `notes`, because crawl coverage can be wrong. No audit row, no limiter. Contract in `packages/shared/src/api/admin-seo.ts` |
 | `GET /api/admin/seo/trend` | §5.24 Panel 2. **SHIPPED (AECI-818)**, though specified under AECI-822 | Read-only. Weekly lane depths from `metrics_daily`, live cohort crawl rates, and the self-reported request count. `?weeks=` (1–26, default 12). No audit row, no limiter. Same contract file |
 | `GET /api/admin/seo/funnel` | §5.24 Panel 3. **SHIPPED (AECI-823)** | Read-only. Per-engine stages as rates and counts, each with its host filter, plus the Google `property` baseline table. No query parameters. A stage with no data is omitted. No audit row, no limiter. Same contract file |
-| `GET /api/admin/seo/search-console-pulls` | §5.24, no panel yet. **SHIPPED (AECI-936)** | Read-only. The Google per-page pull's ledger: each day from the floor to the newest complete day and each 28-day window, pulled or not, with rows, `fetched_at` and `source`; the gaps with their `ops:search-console-repull` commands; the freshness note; the newest ten runs. No query parameters. No audit row, no limiter. Same contract file |
+| `GET /api/admin/seo/search-console-pulls` | §5.24.7a (Panel 4). **SHIPPED (AECI-936)** | Read-only. The Google per-page pull's ledger: each day from the floor to the newest complete day and each 28-day window, pulled or not, with rows, `fetched_at` and `source`; the gaps with their `ops:search-console-repull` commands; the freshness note; the newest ten runs. No query parameters. No audit row, no limiter. Same contract file |
 | `GET /api/admin/contests` | §5.12 queue — **SHIPPED (AECI-1008)** | `PageQuerySchema` + `?status=` (default `open`) + `?routed_to=` (default `aeci`; `owner` is the read-only view). Ordered `created_at DESC, id ASC`. Bare `paginatedResponseSchema`, same reasoning as §5.11. Contract in `packages/shared/src/api/integration-contests.ts` |
 | `PATCH /api/admin/contests/:id` | §5.12 accept / decline — **SHIPPED (AECI-1008)** | **A decision write, not a catalog write** (the eighth §2 exception). Accept files a `REVIEW - ` Linear issue after commit. It writes catalog data only on a claimed row, where promote no longer can (AECI-1005, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b.6). **Since AECI-1191 an accept that changes a vendor-held value requires `note`** (`400 VALIDATION_FAILED`, `error.field = 'note'`, nothing written), recorded in the decision audit row's `metadata.reason`; the list read carries `accept_note_required`. **Since AECI-1159 the body also takes an optional `internalNote`** (`AdminDecideContestSchema`), and that note is shown to the displaced owner as the reason (`reasonVisibility = 'vendor'`). Audit row, workflow transition and the submitter's `notification.sent` ride one `db.batch` behind a race sentinel. Carries `rateLimit('write')`. `409 CONTEST_NOT_OPEN` / `CONTEST_ROUTED_TO_OWNER` |
 | `PATCH /api/admin/contests/:id/protest` | §5.12 protest decision — **AECI-1009** (row added by AECI-1671) | **A decision write, advice only** — a second route under §2's eighth exception. Body `DecideContestProtestSchema` (`{ decision, note }`), the note required and shown to both vendors; a lost protest blocks the submitter from re-contesting the field for 90 days unless its value changes. One `db.batch`: the guarded `UPDATE … WHERE protest_status = 'open'`, the `changes()` sentinel, the protest instance closed with its transition, the audit row, and a `notification.sent` to each side. A lost race is `409 PROTEST_NOT_OPEN` with nothing written. Writes the protest columns and nothing else: no catalog write, no purge, no Linear issue. Carries `rateLimit('write')`. Contract in `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b.12 |

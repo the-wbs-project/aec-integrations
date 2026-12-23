@@ -14,6 +14,7 @@ import type { SeoFunnelResponse, SeoQueueResponse, SeoTrendResponse } from '@aec
 
 import { AdminSeoApi } from './admin-seo.api';
 import { SeoPage } from './seo-page';
+import { HEALTHY } from '../../preview/admin-seo-pulls/seo-pulls.fixtures';
 
 const QUEUE: SeoQueueResponse = {
   generated_at: '2027-01-12T09:00:00.000Z',
@@ -86,6 +87,7 @@ describe('SeoPage live region', () => {
             queue: vi.fn(async () => QUEUE),
             trend: vi.fn(async () => TREND),
             funnel: vi.fn(async () => FUNNEL),
+            searchConsolePulls: vi.fn(async () => HEALTHY),
           },
         },
       ],
