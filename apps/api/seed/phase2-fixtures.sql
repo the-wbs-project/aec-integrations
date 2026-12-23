@@ -1,5 +1,5 @@
 -- =============================================================================
--- Phase 2 CI fixtures for Cloudflare D1 (AECI-65 harness) — the sole, authoritative
+-- Phase 2 CI fixtures for the Postgres app database (AECI-65 harness) — the sole, authoritative
 -- fixture seed. (Originally the SQLite port of a Supabase fixtures file, which was
 -- retired in AECI-268 once the API Worker reads D1, not Supabase — ADR 0016 /
 -- AECI-248→257.) Deterministic detail/browse content so the axe + Lighthouse
@@ -11,7 +11,7 @@
 --   apps/web/e2e/phase2-a11y.spec.ts — keeping them apart means catalog churn
 --   never moves a Lighthouse/e2e target, and the harness fixtures stay obvious.
 --   Seeded after catalog.sql via `db:seed:local`, so local dev + every CI job
---   that boots `dev:bound` (Lighthouse, e2e) gets them on the LOCAL D1.
+--   that boots `dev:bound` (Lighthouse, e2e) gets them on the LOCAL database.
 --
 --   ⚠️  TEST FIXTURES — dev / CI ONLY. Like catalog.sql, this never runs in
 --   staging/production (those re-promote from the review app via POST /api/promote).
@@ -39,7 +39,7 @@
 -- Vendor (1) — promoted, verified.
 -- ---------------------------------------------------------------------------
 INSERT INTO "vendors" ("id","slug","company_name","description","website","headquarters","founded_year","verified","promotion_status","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000000061','fixture-procore-technologies','Fixture Procore Technologies','Fixture vendor used by the AECI-65 axe + Lighthouse CI harness. A mid-sized construction-software company with a verified profile and a handful of products and integrations so the vendor detail page renders a realistic amount of content.','https://example.com/fixture-procore-technologies','Carpinteria, CA',2002,1,'promoted', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000061','fixture-procore-technologies','Fixture Procore Technologies','Fixture vendor used by the AECI-65 axe + Lighthouse CI harness. A mid-sized construction-software company with a verified profile and a handful of products and integrations so the vendor detail page renders a realistic amount of content.','https://example.com/fixture-procore-technologies','Carpinteria, CA',2002,true,'promoted', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT ("slug") DO UPDATE SET
   "company_name" = excluded."company_name",
   "description" = excluded."description",
@@ -48,7 +48,8 @@ ON CONFLICT ("slug") DO UPDATE SET
   "founded_year" = excluded."founded_year",
   "verified" = excluded."verified",
   "promotion_status" = excluded."promotion_status",
-  "updated_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+  "updated_at" = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  WHERE ("vendors"."company_name", "vendors"."description", "vendors"."website", "vendors"."headquarters", "vendors"."founded_year", "vendors"."verified", "vendors"."promotion_status") IS DISTINCT FROM (excluded."company_name", excluded."description", excluded."website", excluded."headquarters", excluded."founded_year", excluded."verified", excluded."promotion_status");
 
 -- ---------------------------------------------------------------------------
 -- Products (2) — a primary application + a connector for the integration target.
@@ -58,8 +59,8 @@ ON CONFLICT ("slug") DO UPDATE SET
 -- connector keeps NULL usefulness so it stays a real null-path page.
 -- ---------------------------------------------------------------------------
 INSERT INTO "products" ("id","slug","name","description","website","product_role","integration_count","review_count","research_status","promotion_status","usefulness","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000000062','fixture-procore','Fixture Procore','Fixture product used by the AECI-65 axe + Lighthouse CI harness. A construction-management application with a description, vendor, taxonomy tags (category / audience / phase), and one integration — enough content for the product detail page to be a meaningful accessibility and performance target without being unrealistically large.','https://example.com/fixture-procore','application',1,0,'done','promoted','{"audiences":[{"slug":"general-contracting","name":"General Contracting","points":["Track RFIs and submittals across every job so nothing slips between trades.","Give superintendents one daily-log workflow instead of paper and spreadsheets."]}],"phases":[{"slug":"construction","name":"Construction","points":["Keep field and office on one schedule of record during active construction."]}]}', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  ('00000000-0000-4000-8000-000000000063','fixture-acme-connector','Fixture Acme Connector','Fixture connector product used as the target endpoint of the AECI-65 fixture integration, so the integration detail page has a valid distinct source → target pair to render.','https://example.com/fixture-acme-connector','connector',1,0,'done','promoted',NULL, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000062','fixture-procore','Fixture Procore','Fixture product used by the AECI-65 axe + Lighthouse CI harness. A construction-management application with a description, vendor, taxonomy tags (category / audience / phase), and one integration — enough content for the product detail page to be a meaningful accessibility and performance target without being unrealistically large.','https://example.com/fixture-procore','application',1,0,'done','promoted','{"audiences":[{"slug":"general-contracting","name":"General Contracting","points":["Track RFIs and submittals across every job so nothing slips between trades.","Give superintendents one daily-log workflow instead of paper and spreadsheets."]}],"phases":[{"slug":"construction","name":"Construction","points":["Keep field and office on one schedule of record during active construction."]}]}', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
+  ('00000000-0000-4000-8000-000000000063','fixture-acme-connector','Fixture Acme Connector','Fixture connector product used as the target endpoint of the AECI-65 fixture integration, so the integration detail page has a valid distinct source → target pair to render.','https://example.com/fixture-acme-connector','connector',1,0,'done','promoted',NULL, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT ("slug") DO UPDATE SET
   "name" = excluded."name",
   "description" = excluded."description",
@@ -69,13 +70,14 @@ ON CONFLICT ("slug") DO UPDATE SET
   "research_status" = excluded."research_status",
   "promotion_status" = excluded."promotion_status",
   "usefulness" = excluded."usefulness",
-  "updated_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+  "updated_at" = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  WHERE ("products"."name", "products"."description", "products"."website", "products"."product_role", "products"."integration_count", "products"."research_status", "products"."promotion_status", "products"."usefulness") IS DISTINCT FROM (excluded."name", excluded."description", excluded."website", excluded."product_role", excluded."integration_count", excluded."research_status", excluded."promotion_status", excluded."usefulness");
 
 -- ---------------------------------------------------------------------------
 -- Primary product → vendor link (is_primary).
 -- ---------------------------------------------------------------------------
 INSERT INTO "product_vendors" ("product_id","vendor_id","is_primary","created_at") VALUES
-  ('00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000061',1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000061',true, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT DO NOTHING;
 
 -- ---------------------------------------------------------------------------
@@ -100,12 +102,12 @@ ON CONFLICT DO NOTHING;
 -- auth-fixtures.sql, so no `profiles` row exists yet.
 -- ---------------------------------------------------------------------------
 INSERT INTO "billing_accounts" ("id","vendor_id","name","billing_email","created_by","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000000081','00000000-0000-4000-8000-000000000061','Fixture Procore Technologies',NULL,NULL, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000081','00000000-0000-4000-8000-000000000061','Fixture Procore Technologies',NULL,NULL, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT DO NOTHING;
 
 INSERT INTO "licenses"
   ("id","billing_account_id","source","starts_at","ends_at","ended_at","end_reason","reference","assigned_product_id","assigned_at","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000000082',(SELECT "id" FROM "billing_accounts" WHERE "vendor_id" = '00000000-0000-4000-8000-000000000061'),'invoice',strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now','+10 years'),NULL,NULL,'FIXTURE-0001','00000000-0000-4000-8000-000000000062',strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000082',(SELECT "id" FROM "billing_accounts" WHERE "vendor_id" = '00000000-0000-4000-8000-000000000061'),'invoice',to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),to_char((now() AT TIME ZONE 'UTC') + interval '+10 years', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),NULL,NULL,'FIXTURE-0001','00000000-0000-4000-8000-000000000062',to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT ("id") DO UPDATE SET
   "source" = excluded."source",
   "starts_at" = excluded."starts_at",
@@ -113,8 +115,9 @@ ON CONFLICT ("id") DO UPDATE SET
   "ended_at" = excluded."ended_at",
   "end_reason" = excluded."end_reason",
   "reference" = excluded."reference",
-  "updated_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-ON CONFLICT DO NOTHING;
+  "updated_at" = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  WHERE ("licenses"."source", "licenses"."starts_at", "licenses"."ends_at", "licenses"."ended_at", "licenses"."end_reason", "licenses"."reference") IS DISTINCT FROM (excluded."source", excluded."starts_at", excluded."ends_at", excluded."ended_at", excluded."end_reason", excluded."reference")
+;
 
 -- ---------------------------------------------------------------------------
 -- Taxonomy links — primary product tagged with one existing term per facet, so
@@ -122,15 +125,15 @@ ON CONFLICT DO NOTHING;
 -- SELECT form no-ops if a referenced term is missing (taxonomy not yet seeded).
 -- ---------------------------------------------------------------------------
 INSERT INTO "product_categories" ("product_id","category_id","created_at")
-  SELECT '00000000-0000-4000-8000-000000000062', id, strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM "taxonomy_categories" WHERE "slug" = 'project-management'
+  SELECT '00000000-0000-4000-8000-000000000062', id, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM "taxonomy_categories" WHERE "slug" = 'project-management'
 ON CONFLICT DO NOTHING;
 
 INSERT INTO "product_audiences" ("product_id","audience_id","created_at")
-  SELECT '00000000-0000-4000-8000-000000000062', id, strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM "taxonomy_audiences" WHERE "slug" = 'general-contracting'
+  SELECT '00000000-0000-4000-8000-000000000062', id, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM "taxonomy_audiences" WHERE "slug" = 'general-contracting'
 ON CONFLICT DO NOTHING;
 
 INSERT INTO "product_phases" ("product_id","phase_id","created_at")
-  SELECT '00000000-0000-4000-8000-000000000062', id, strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM "taxonomy_phases" WHERE "slug" = 'construction'
+  SELECT '00000000-0000-4000-8000-000000000062', id, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM "taxonomy_phases" WHERE "slug" = 'construction'
 ON CONFLICT DO NOTHING;
 
 -- ---------------------------------------------------------------------------
@@ -138,7 +141,7 @@ ON CONFLICT DO NOTHING;
 -- promoted; built_by resolves to the fixture vendor. Fixed FK ids (seeded above).
 -- ---------------------------------------------------------------------------
 INSERT INTO "integrations" ("id","name","source_product_id","target_product_id","mechanism_kind","mechanism_name","direction","built_by_vendor_id","description","listing_url","docs_url","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000000065','Fixture Procore ↔ Acme Connector','00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000063','native','Native integration','both','00000000-0000-4000-8000-000000000061','Fixture integration used by the AECI-65 axe + Lighthouse CI harness. A native, bidirectional integration between two fixture products with a built-by vendor, mechanism, and description, so the integration detail page renders a realistic amount of content.','https://example.com/fixture-integration/listing','https://example.com/fixture-integration/docs', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000065','Fixture Procore ↔ Acme Connector','00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000063','native','Native integration','both','00000000-0000-4000-8000-000000000061','Fixture integration used by the AECI-65 axe + Lighthouse CI harness. A native, bidirectional integration between two fixture products with a built-by vendor, mechanism, and description, so the integration detail page renders a realistic amount of content.','https://example.com/fixture-integration/listing','https://example.com/fixture-integration/docs', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT ("id") DO NOTHING;
 
 -- ---------------------------------------------------------------------------
@@ -148,7 +151,7 @@ ON CONFLICT ("id") DO NOTHING;
 --
 -- Without this the tab is correct but empty: `phase2-fixtures.sql` seeds integration
 -- `...065` (source = the vendor persona's owned product `...062`), and promote has never
--- run locally, so `claims` is empty in every fresh D1. The e2e round-trip would then have
+-- run locally, so `claims` is empty in every fresh database. The e2e round-trip would then have
 -- nothing to PUT against.
 --
 -- Direction `a_to_b` is relative to the integration row's own endpoints; the vendor owns
@@ -159,9 +162,9 @@ ON CONFLICT ("id") DO NOTHING;
 -- `single_source` — the state change the e2e asserts.
 -- ---------------------------------------------------------------------------
 INSERT INTO "claims" ("id","integration_id","data_object_id","direction","origin","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000000066','00000000-0000-4000-8000-000000000065','2d14be8b-4d2a-55f9-8d45-c1092a5302af','a_to_b','aeci', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000066','00000000-0000-4000-8000-000000000065','2d14be8b-4d2a-55f9-8d45-c1092a5302af','a_to_b','aeci', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT ("id") DO NOTHING;
 
 INSERT INTO "attestations" ("id","claim_id","source","asserted","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000000067','00000000-0000-4000-8000-000000000066','aeci',1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ('00000000-0000-4000-8000-000000000067','00000000-0000-4000-8000-000000000066','aeci',true, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 ON CONFLICT ("id") DO NOTHING;

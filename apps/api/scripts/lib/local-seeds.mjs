@@ -1,10 +1,9 @@
 /**
- * The local seed files, in the order `db:seed:local` applies them (AECI-2409).
+ * The local seed files, in the order `db:seed:local` applies them (AECI-2409, AECI-2630).
  *
- * `scripts/seed-local.mjs` joins them into one SQL file and applies it with one
- * `wrangler d1 execute --local` call. Each call starts a wrangler process and a
- * Miniflare instance, about 2.7 s each on a 4-core dev VM, so fifteen calls cost about
- * 40 s of every `dev:bound` boot there. One call costs about 4 s.
+ * `scripts/seed-local.ts` joins them into one SQL text and runs it in one Postgres
+ * transaction on this workspace's local database (AECI-2409 joined them for one wrangler
+ * call on D1; the one transaction keeps a failed seed from leaving half a seed behind).
  *
  * Order matters: later files reference rows from earlier ones, and
  * `taxonomy-counts.sql` must run last because it counts what the others wrote.

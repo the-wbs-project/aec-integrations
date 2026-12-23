@@ -1,16 +1,16 @@
 -- =============================================================================
--- Long-list fixture for Cloudflare D1 (AECI-1783 e2e, AECI-1868).
+-- Long-list fixture for the Postgres app database (AECI-1783 e2e, AECI-1868).
 --
 -- WHY THIS FILE EXISTS
 --   The product page groups its Integrations section by partner category when the
 --   list has 13 rows or more and fewer category groups than half the rows. No
 --   other seed product has 13 integrations, so `products-long-list.spec.ts`
---   skipped itself in every fresh local D1 and in CI. This file seeds one product
+--   skipped itself in every fresh local database and in CI. This file seeds one product
 --   whose list groups, and the e2e asserts against it by slug.
 --
 --   ⚠️  TEST FIXTURES — dev / CI only. Never staging or production. Only the
---   local `db:seed:local` chain runs this file (`wrangler d1 execute --local`).
---   The remote seed step (`scripts/d1-apply-migrations.sh`) runs taxonomy.sql,
+--   local `db:seed:local` chain runs this file (`scripts/seed-local.ts`).
+--   The deploy seed step (`scripts/pg-migrate.ts`) runs taxonomy.sql,
 --   data-objects.sql and trades.sql only. Real rows arrive through POST /api/promote.
 --
 -- WHAT IT SEEDS
@@ -51,7 +51,8 @@ INSERT INTO "taxonomy_categories" ("id","slug","name","description","display_ord
 ON CONFLICT ("slug") DO UPDATE SET
   "name" = excluded."name",
   "description" = excluded."description",
-  "display_order" = excluded."display_order";
+  "display_order" = excluded."display_order"
+  WHERE ("taxonomy_categories"."name", "taxonomy_categories"."description", "taxonomy_categories"."display_order") IS DISTINCT FROM (excluded."name", excluded."description", excluded."display_order");
 
 -- ---------------------------------------------------------------------------
 -- Products (15). integration_count matches the live rows below.
@@ -80,7 +81,8 @@ ON CONFLICT ("slug") DO UPDATE SET
   "integration_count" = excluded."integration_count",
   "research_status" = excluded."research_status",
   "promotion_status" = excluded."promotion_status",
-  "created_at" = excluded."created_at";
+  "created_at" = excluded."created_at"
+  WHERE ("products"."name", "products"."description", "products"."website", "products"."product_role", "products"."integration_count", "products"."research_status", "products"."promotion_status", "products"."created_at") IS DISTINCT FROM (excluded."name", excluded."description", excluded."website", excluded."product_role", excluded."integration_count", excluded."research_status", excluded."promotion_status", excluded."created_at");
 
 -- ---------------------------------------------------------------------------
 -- Partner categories. Resolved by slug. Partner 14 has none on purpose.
@@ -138,10 +140,10 @@ INSERT INTO "claims" ("id","integration_id","data_object_id","direction","origin
 ON CONFLICT ("id") DO NOTHING;
 
 INSERT INTO "attestations" ("id","claim_id","source","asserted","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000001861','00000000-0000-4000-8000-000000001851','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000001862','00000000-0000-4000-8000-000000001852','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000001863','00000000-0000-4000-8000-000000001853','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000001864','00000000-0000-4000-8000-000000001854','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000001865','00000000-0000-4000-8000-000000001855','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000001866','00000000-0000-4000-8000-000000001856','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000001861','00000000-0000-4000-8000-000000001851','aeci',true,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000001862','00000000-0000-4000-8000-000000001852','aeci',true,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000001863','00000000-0000-4000-8000-000000001853','aeci',true,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000001864','00000000-0000-4000-8000-000000001854','aeci',true,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000001865','00000000-0000-4000-8000-000000001855','aeci',true,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000001866','00000000-0000-4000-8000-000000001856','aeci',true,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;

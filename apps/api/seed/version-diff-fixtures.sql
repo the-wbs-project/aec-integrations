@@ -5,7 +5,7 @@
 -- one version-stamped attestation. Nothing produces either automatically: promote
 -- does not ingest versions (§11), and the only writer is
 -- `/api/vendor/products/:id/versions`, which needs a Verified-vendor session. So a
--- freshly seeded local D1 shows no version chrome at all — correct, but it means the
+-- freshly seeded local database shows no version chrome at all — correct, but it means the
 -- feature cannot be exercised by hand, and the self-skipping interaction block in
 -- `apps/web/e2e/products-pair.spec.ts` skips.
 --
@@ -50,19 +50,19 @@ INSERT INTO claims (id, integration_id, data_object_id, direction, created_at, u
 
 -- models: the unstamped AECi seed. Must never vanish from any selection.
 INSERT INTO attestations (id, claim_id, source, asserted, introduced_at, deprecated_at, retracted_at, attested_by_vendor_id, note, created_at, updated_at, introduced_version_id, deprecated_version_id) VALUES
- ('f0000000-0000-4000-8000-000000000001','e0000000-0000-4000-8000-000000000001','aeci',1,NULL,NULL,NULL,NULL,'Curated by AECi.','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z',NULL,NULL);
+ ('f0000000-0000-4000-8000-000000000001','e0000000-0000-4000-8000-000000000001','aeci',true,NULL,NULL,NULL,NULL,'Curated by AECi.','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z',NULL,NULL);
 
 -- drawings: introduced in 2026.10 → `added` at latest, absent at 2026.9.
 INSERT INTO attestations (id, claim_id, source, asserted, introduced_at, deprecated_at, retracted_at, attested_by_vendor_id, note, created_at, updated_at, introduced_version_id, deprecated_version_id) VALUES
- ('f0000000-0000-4000-8000-000000000002','e0000000-0000-4000-8000-000000000002','vendor_a',1,NULL,NULL,NULL,'a0000000-0000-4000-8000-000000000001','Added in the 2026.10 release.','2026-03-01T00:00:00.000Z','2026-03-01T00:00:00.000Z','d0000000-0000-4000-8000-000000000003',NULL);
+ ('f0000000-0000-4000-8000-000000000002','e0000000-0000-4000-8000-000000000002','vendor_a',true,NULL,NULL,NULL,'a0000000-0000-4000-8000-000000000001','Added in the 2026.10 release.','2026-03-01T00:00:00.000Z','2026-03-01T00:00:00.000Z','d0000000-0000-4000-8000-000000000003',NULL);
 
 -- specifications: 2026.1 → 2026.10, so `removed` at latest and present at 2026.9.
 INSERT INTO attestations (id, claim_id, source, asserted, introduced_at, deprecated_at, retracted_at, attested_by_vendor_id, note, created_at, updated_at, introduced_version_id, deprecated_version_id) VALUES
- ('f0000000-0000-4000-8000-000000000003','e0000000-0000-4000-8000-000000000003','vendor_a',1,NULL,NULL,NULL,'a0000000-0000-4000-8000-000000000001','Dropped in 2026.10.','2026-04-01T00:00:00.000Z','2026-04-01T00:00:00.000Z','d0000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-000000000003');
+ ('f0000000-0000-4000-8000-000000000003','e0000000-0000-4000-8000-000000000003','vendor_a',true,NULL,NULL,NULL,'a0000000-0000-4000-8000-000000000001','Dropped in 2026.10.','2026-04-01T00:00:00.000Z','2026-04-01T00:00:00.000Z','d0000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-000000000003');
 
 -- …and the position it superseded. `retracted_at` is set, the row is NOT deleted —
 -- that is the append-only model (§2.1) the timeline reads, and the reason
 -- `attestations_slot_key` is PARTIAL on `retracted_at IS NULL` (so only one live row
 -- may hold a slot while any number of retracted ones may share it).
 INSERT INTO attestations (id, claim_id, source, asserted, introduced_at, deprecated_at, retracted_at, attested_by_vendor_id, note, created_at, updated_at, introduced_version_id, deprecated_version_id) VALUES
- ('f0000000-0000-4000-8000-000000000004','e0000000-0000-4000-8000-000000000003','vendor_a',1,NULL,NULL,'2026-04-01T00:00:00.000Z','a0000000-0000-4000-8000-000000000001','Originally introduced in 2026.1.','2026-02-01T00:00:00.000Z','2026-02-01T00:00:00.000Z','d0000000-0000-4000-8000-000000000001',NULL);
+ ('f0000000-0000-4000-8000-000000000004','e0000000-0000-4000-8000-000000000003','vendor_a',true,NULL,NULL,'2026-04-01T00:00:00.000Z','a0000000-0000-4000-8000-000000000001','Originally introduced in 2026.1.','2026-02-01T00:00:00.000Z','2026-02-01T00:00:00.000Z','d0000000-0000-4000-8000-000000000001',NULL);

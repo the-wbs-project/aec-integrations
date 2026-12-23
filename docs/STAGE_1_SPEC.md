@@ -870,7 +870,7 @@ Angular's per-locale build emits a single `server.mjs` Worker entry that dispatc
 
 ### 8.2 Admin role
 
-- `profiles` lives in **D1**, keyed to the Supabase Auth user id. Grant admin by setting `profiles.role = 'admin'` on that row — `wrangler d1 execute` against the target environment, or `apps/api/scripts/grant-local-admin.mjs` locally. The procedure is `AUTH_AND_RLS.md` §3.3
+- `profiles` lives in **D1**, keyed to the Supabase Auth user id. Grant admin by setting `profiles.role = 'admin'` on that row — `wrangler d1 execute` against the target environment, or `apps/api/scripts/grant-local-admin.ts` locally. The procedure is `AUTH_AND_RLS.md` §3.3
 - Admin routes check `profiles.role === 'admin'` in the **API Worker request guard** — `requireAdmin()` in `apps/api/src/lib/authz.ts`. There is no RLS behind it (§5.3)
 - No admin UI for granting admin in Stage 1 — manual SQL only
 

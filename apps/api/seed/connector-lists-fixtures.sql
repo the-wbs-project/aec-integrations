@@ -1,5 +1,5 @@
 -- =============================================================================
--- Connector-lists fixture for Cloudflare D1 (AECI-1788, AECI-1891 e2e).
+-- Connector-lists fixture for the Postgres app database (AECI-1788, AECI-1891 e2e).
 --
 -- WHY THIS FILE EXISTS
 --   `products-connector-lists.spec.ts` needs a page with a Via lane and more than
@@ -8,8 +8,8 @@
 --   case in that spec would find nothing. This file seeds both.
 --
 --   ⚠️  TEST FIXTURES — dev / CI only. Never staging or production. Only the
---   local `db:seed:local` chain runs this file (`wrangler d1 execute --local`).
---   The remote seed step (`scripts/d1-apply-migrations.sh`) runs taxonomy.sql,
+--   local `db:seed:local` chain runs this file (`scripts/seed-local.ts`).
+--   The deploy seed step (`scripts/pg-migrate.ts`) runs taxonomy.sql,
 --   data-objects.sql and trades.sql only.
 --
 -- WHAT IT SEEDS (29 products and their one vendor; no category, review or claim)
@@ -81,18 +81,20 @@ ON CONFLICT ("slug") DO UPDATE SET
   "integration_count" = excluded."integration_count",
   "research_status" = excluded."research_status",
   "promotion_status" = excluded."promotion_status",
-  "created_at" = excluded."created_at";
+  "created_at" = excluded."created_at"
+  WHERE ("products"."name", "products"."description", "products"."website", "products"."product_role", "products"."integration_count", "products"."research_status", "products"."promotion_status", "products"."created_at") IS DISTINCT FROM (excluded."name", excluded."description", excluded."website", excluded."product_role", excluded."integration_count", excluded."research_status", excluded."promotion_status", excluded."created_at");
 
 -- The one vendor, unverified, no license.
 INSERT INTO "vendors" ("id","slug","company_name","website","verified","promotion_status","created_at","updated_at") VALUES
-  ('00000000-0000-4000-8000-000000001904','fixture-connector-lists-vendor','Zz Fixture Connector Lists Vendor','https://example.com/fixture-connector-lists-vendor',0,'promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000001904','fixture-connector-lists-vendor','Zz Fixture Connector Lists Vendor','https://example.com/fixture-connector-lists-vendor',false,'promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("slug") DO UPDATE SET
   "company_name" = excluded."company_name",
   "verified" = excluded."verified",
-  "promotion_status" = excluded."promotion_status";
+  "promotion_status" = excluded."promotion_status"
+  WHERE ("vendors"."company_name", "vendors"."verified", "vendors"."promotion_status") IS DISTINCT FROM (excluded."company_name", excluded."verified", excluded."promotion_status");
 
 INSERT INTO "product_vendors" ("product_id","vendor_id","is_primary","created_at")
-  SELECT p.id, '00000000-0000-4000-8000-000000001904', 1, '2020-01-01T00:00:00.000Z' FROM "products" p
+  SELECT p.id, '00000000-0000-4000-8000-000000001904', true, '2020-01-01T00:00:00.000Z' FROM "products" p
   WHERE p.slug IN ('fixture-hybrid-via','fixture-connector-hub')
      OR p.slug LIKE 'fixture-connector-lists-%'
 ON CONFLICT ("product_id","vendor_id") DO NOTHING;

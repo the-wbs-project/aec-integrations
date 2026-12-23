@@ -519,7 +519,7 @@ the same id. See `docs/environments.md` step 2f.
 pnpm --filter @aeci/api db:grant-admin:local
 ```
 
-`scripts/grant-local-admin.mjs` (AECI-765) is also the last step of
+`scripts/grant-local-admin.ts` (AECI-765) is also the last step of
 `db:seed:local`, so the grant is re-applied on every `pnpm dev` / `dev:agent` and
 survives a fresh workspace. The end-to-end walkthrough — signing in, finding your
 id, and the `/admin` 404-until-granted behaviour — is `docs/environments.md`

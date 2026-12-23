@@ -27,40 +27,56 @@
 -- =============================================================================
 
 WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM d WHERE n < 14),
-days AS (SELECT n, date('now', '-' || n || ' day') AS day FROM d WHERE n NOT IN (5, 9))
-INSERT OR REPLACE INTO "outbound_click_daily"
+days AS (SELECT n, to_char((now() AT TIME ZONE 'UTC') - make_interval(days => n), 'YYYY-MM-DD') AS day FROM d WHERE n NOT IN (5, 9))
+INSERT INTO "outbound_click_daily"
   ("day", "source_entity_type", "source_key", "owner_key", "link_origin", "link_purpose",
    "product_id", "vendor_id", "pair_product_a_id", "pair_product_b_id", "owner_vendor_id",
    "clicks", "pulled_at")
 SELECT day, 'product', 'b0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001',
        'vendor', 'website', 'b0000000-0000-4000-8000-000000000001', NULL, NULL, NULL,
-       'a0000000-0000-4000-8000-000000000001', 3 + n % 3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       'a0000000-0000-4000-8000-000000000001', 3 + n % 3, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
   FROM days
 UNION ALL
 SELECT day, 'vendor', 'a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001',
        'vendor', 'docs', NULL, 'a0000000-0000-4000-8000-000000000001', NULL, NULL,
-       'a0000000-0000-4000-8000-000000000001', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       'a0000000-0000-4000-8000-000000000001', 1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
   FROM days
 UNION ALL
 SELECT day, 'pair', 'b0000000-0000-4000-8000-000000000001:b0000000-0000-4000-8000-000000000002',
        'a0000000-0000-4000-8000-000000000001', 'vendor', 'docs', NULL, NULL,
        'b0000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000002',
-       'a0000000-0000-4000-8000-000000000001', 2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       'a0000000-0000-4000-8000-000000000001', 2, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
   FROM days
 UNION ALL
 SELECT day, 'pair', 'b0000000-0000-4000-8000-000000000001:b0000000-0000-4000-8000-000000000002',
        'a0000000-0000-4000-8000-000000000002', 'aeci', 'listing', NULL, NULL,
        'b0000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000002',
-       'a0000000-0000-4000-8000-000000000002', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  FROM days;
+       'a0000000-0000-4000-8000-000000000002', 1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  FROM days
+ON CONFLICT ("day", "source_entity_type", "source_key", "owner_key", "link_origin", "link_purpose") DO UPDATE SET
+  "product_id" = excluded."product_id",
+  "vendor_id" = excluded."vendor_id",
+  "pair_product_a_id" = excluded."pair_product_a_id",
+  "pair_product_b_id" = excluded."pair_product_b_id",
+  "owner_vendor_id" = excluded."owner_vendor_id",
+  "clicks" = excluded."clicks",
+  "pulled_at" = excluded."pulled_at"
+  WHERE ("outbound_click_daily"."product_id", "outbound_click_daily"."vendor_id", "outbound_click_daily"."pair_product_a_id", "outbound_click_daily"."pair_product_b_id", "outbound_click_daily"."owner_vendor_id", "outbound_click_daily"."clicks") IS DISTINCT FROM (excluded."product_id", excluded."vendor_id", excluded."pair_product_a_id", excluded."pair_product_b_id", excluded."owner_vendor_id", excluded."clicks");
 
 WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM d WHERE n < 14)
-INSERT OR REPLACE INTO "outbound_click_pulls"
+INSERT INTO "outbound_click_pulls"
   ("day", "rows", "clicks", "unattributed", "pulled_at", "source")
-SELECT date('now', '-' || n || ' day'),
+SELECT to_char((now() AT TIME ZONE 'UTC') - make_interval(days => n), 'YYYY-MM-DD'),
        CASE WHEN n = 9 THEN 0 ELSE 4 END,
        CASE WHEN n = 9 THEN 0 ELSE 7 + n % 3 END,
        CASE WHEN n = 9 THEN 0 ELSE 1 END,
-       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+       to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
        'daily'
-  FROM d WHERE n <> 5;
+  FROM d WHERE n <> 5
+ON CONFLICT ("day") DO UPDATE SET
+  "rows" = excluded."rows",
+  "clicks" = excluded."clicks",
+  "unattributed" = excluded."unattributed",
+  "pulled_at" = excluded."pulled_at",
+  "source" = excluded."source"
+  WHERE ("outbound_click_pulls"."rows", "outbound_click_pulls"."clicks", "outbound_click_pulls"."unattributed", "outbound_click_pulls"."source") IS DISTINCT FROM (excluded."rows", excluded."clicks", excluded."unattributed", excluded."source");

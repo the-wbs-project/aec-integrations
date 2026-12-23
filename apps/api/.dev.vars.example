@@ -71,25 +71,24 @@ SUPABASE_SERVICE_ROLE_KEY=
 
 # ─── Local admin grant (AECI-765) ──────────────────────────────────────────
 # Your OWN Supabase auth.users id (the JWT `sub`). NOT a Worker binding — it is
-# read only by scripts/grant-local-admin.mjs, the last step of `db:seed:local`,
-# which upserts a role='admin' profiles row for it into the LOCAL D1. That row is
+# read only by scripts/grant-local-admin.ts, the last step of `db:seed:local`,
+# which upserts a role='admin' profiles row for it into the LOCAL database. That row is
 # what makes /admin/* render instead of 404 after you sign in for real: the gate
-# is `requireAdmin()` re-reading profiles.role from D1, and seed/auth-fixtures.sql
+# is `requireAdmin()` re-reading profiles.role from the database, and seed/auth-fixtures.sql
 # only seeds the shared e2e personas, whose ids will never match your login.
 #
 # Empty → the step prints one line and no-ops. It ALWAYS exits 0 (a malformed id
-# or a wrangler failure warns and moves on), because a non-zero exit here would
+# or a database failure warns and moves on), because a non-zero exit here would
 # take `pnpm dev` down over a local-convenience grant.
 #
 # To find your id: sign in locally, then
-#   pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-preview --local \
-#     --command "SELECT id, display_name, role FROM profiles"
+#   pnpm --filter @aeci/api db:local-pg query "SELECT id, display_name, role FROM profiles"
 # One id works in every workspace and every environment (single shared auth
 # project, ADR 0017). Full walkthrough: docs/environments.md → "Local dev:
 # Supabase auth (Phase 5)" step 2.
 LOCAL_ADMIN_USER_ID=
 
-# ─── Local vendor seat (grant-local-vendor.mjs) ────────────────────────────
+# ─── Local vendor seat (grant-local-vendor.ts) ─────────────────────────────
 # A SECOND Supabase account to seat as a vendor admin locally, so /vendor
 # renders. Must differ from LOCAL_ADMIN_USER_ID: requireVendor() rejects site
 # admins, and the script refuses the same id. Find the id the same way (sign in

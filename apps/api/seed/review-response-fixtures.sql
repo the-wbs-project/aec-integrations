@@ -46,7 +46,7 @@
 -- Idempotent (INSERT OR IGNORE on the text PKs and the unique index).
 -- =============================================================================
 
-INSERT OR IGNORE INTO "reviews"
+INSERT INTO "reviews"
   ("id","product_id","rating_overall","rating_onboarding","title","body","role_at_company","years_using","would_recommend","status","moderated_at","created_at","updated_at","anonymized_at") VALUES
   ('d0000000-0000-4000-8000-000000001101','c0000000-0000-4000-8000-000000000710',4,3,'Saves our design team hours each week','We script repetitive Revit tasks with Dynamo. Graphs break across Revit upgrades, which costs us a day each release.','practitioner',3,'yes','approved','2026-09-01T10:00:00.000Z','2026-09-01T09:00:00.000Z','2026-09-01T10:00:00.000Z','2026-10-20T00:00:00.000Z'),
   ('d0000000-0000-4000-8000-000000001102','c0000000-0000-4000-8000-000000000710',5,4,'The best way into computational design','Our architects learned it in a week. Package management is the only weak spot.','manager',2,'yes','approved','2026-09-02T10:00:00.000Z','2026-09-02T09:00:00.000Z','2026-09-02T10:00:00.000Z','2026-10-20T00:00:00.000Z'),
@@ -54,9 +54,10 @@ INSERT OR IGNORE INTO "reviews"
   ('d0000000-0000-4000-8000-000000001104','c0000000-0000-4000-8000-000000000710',3,3,'Good, but the documentation lags','The node library is powerful. The docs trail the releases by months.','practitioner',1,'maybe','approved','2026-09-04T10:00:00.000Z','2026-09-04T09:00:00.000Z','2026-09-04T10:00:00.000Z','2026-10-20T00:00:00.000Z'),
   ('d0000000-0000-4000-8000-000000001105','c0000000-0000-4000-8000-000000000710',1,2,'Crashes on large models','On our hospital model Dynamo crashes Revit about once a day.','practitioner',2,'no','approved','2026-09-05T10:00:00.000Z','2026-09-05T09:00:00.000Z','2026-09-05T10:00:00.000Z','2026-10-20T00:00:00.000Z'),
   ('d0000000-0000-4000-8000-000000001106','c0000000-0000-4000-8000-000000000710',4,4,'Solid for parametric facades','We use it on every facade package now. The learning curve is real but short.','exec',5,'yes','approved','2026-09-06T10:00:00.000Z','2026-09-06T09:00:00.000Z','2026-09-06T10:00:00.000Z','2026-10-20T00:00:00.000Z'),
-  ('d0000000-0000-4000-8000-000000001107','c0000000-0000-4000-8000-000000000710',3,3,'Still waiting on moderation','A pending review. The vendor reviews list must never show it.','other',1,'maybe','pending',NULL,'2026-09-07T09:00:00.000Z','2026-09-07T09:00:00.000Z','2026-10-20T00:00:00.000Z');
+  ('d0000000-0000-4000-8000-000000001107','c0000000-0000-4000-8000-000000000710',3,3,'Still waiting on moderation','A pending review. The vendor reviews list must never show it.','other',1,'maybe','pending',NULL,'2026-09-07T09:00:00.000Z','2026-09-07T09:00:00.000Z','2026-10-20T00:00:00.000Z')
+ON CONFLICT DO NOTHING;
 
-INSERT OR IGNORE INTO "review_responses"
+INSERT INTO "review_responses"
   ("id","review_id","vendor_id","author_profile_id","body","status","rejection_reason","moderated_by","moderated_at","published_at","created_at","updated_at") VALUES
   ('d0000000-0000-4000-8000-000000001151','d0000000-0000-4000-8000-000000001101','a0000000-0000-4000-8000-000000000001',NULL,
     'Thank you. Dynamo 3.2 keeps graphs working across the last two Revit releases.','pending',NULL,NULL,NULL,NULL,
@@ -78,7 +79,8 @@ It now checks versions before it installs.','published',NULL,
     'This reviewer clearly does not know how to use the product.','removed',
     'A reply may not attack or guess at the reviewer.',
     (SELECT "id" FROM "profiles" WHERE "id" = '519f1e77-6e60-440e-81a9-3354d06be0b6'),'2026-09-15T10:00:00.000Z',NULL,
-    '2026-09-14T09:00:00.000Z','2026-09-15T10:00:00.000Z');
+    '2026-09-14T09:00:00.000Z','2026-09-15T10:00:00.000Z')
+ON CONFLICT DO NOTHING;
 
 -- AECI-1177 — two more approved reviews, each with a PENDING Autodesk reply, for
 -- `apps/web/e2e/admin-review-responses.spec.ts` to approve and reject through the
@@ -86,19 +88,33 @@ It now checks versions before it installs.','published',NULL,
 -- `db:seed:local` puts them back to `pending` and the spec can run again. Nothing
 -- references `review_responses`, so the REPLACE's delete cascades nowhere. The
 -- five rows above stay `OR IGNORE`, one per status, for development.
-INSERT OR IGNORE INTO "reviews"
+INSERT INTO "reviews"
   ("id","product_id","rating_overall","rating_onboarding","title","body","role_at_company","years_using","would_recommend","status","moderated_at","created_at","updated_at","anonymized_at") VALUES
   ('d0000000-0000-4000-8000-000000001108','c0000000-0000-4000-8000-000000000710',4,3,'Fast once the graphs are set up','Setup took a sprint. After that our tagging runs in minutes.','practitioner',2,'yes','approved','2026-09-08T10:00:00.000Z','2026-09-08T09:00:00.000Z','2026-09-08T10:00:00.000Z','2026-10-20T00:00:00.000Z'),
-  ('d0000000-0000-4000-8000-000000001109','c0000000-0000-4000-8000-000000000710',3,2,'Training was the hard part','The tool is fine. Getting the team trained took longer than we planned.','manager',1,'maybe','approved','2026-09-09T10:00:00.000Z','2026-09-09T09:00:00.000Z','2026-09-09T10:00:00.000Z','2026-10-20T00:00:00.000Z');
+  ('d0000000-0000-4000-8000-000000001109','c0000000-0000-4000-8000-000000000710',3,2,'Training was the hard part','The tool is fine. Getting the team trained took longer than we planned.','manager',1,'maybe','approved','2026-09-09T10:00:00.000Z','2026-09-09T09:00:00.000Z','2026-09-09T10:00:00.000Z','2026-10-20T00:00:00.000Z')
+ON CONFLICT DO NOTHING;
 
-INSERT OR REPLACE INTO "review_responses"
+INSERT INTO "review_responses"
   ("id","review_id","vendor_id","author_profile_id","body","status","rejection_reason","moderated_by","moderated_at","published_at","created_at","updated_at") VALUES
   ('d0000000-0000-4000-8000-000000001158','d0000000-0000-4000-8000-000000001108','a0000000-0000-4000-8000-000000000001',NULL,
     'Thanks. The 3.2 templates cut setup to a day for most teams.','pending',NULL,NULL,NULL,NULL,
     '2026-09-16T09:00:00.000Z','2026-09-16T09:00:00.000Z'),
   ('d0000000-0000-4000-8000-000000001159','d0000000-0000-4000-8000-000000001109','a0000000-0000-4000-8000-000000000001',NULL,
     'Call our sales line on 555 0100 for a training bundle at half price.','pending',NULL,NULL,NULL,NULL,
-    '2026-09-17T09:00:00.000Z','2026-09-17T09:00:00.000Z');
+    '2026-09-17T09:00:00.000Z','2026-09-17T09:00:00.000Z')
+ON CONFLICT ("id") DO UPDATE SET
+  "review_id" = excluded."review_id",
+  "vendor_id" = excluded."vendor_id",
+  "author_profile_id" = excluded."author_profile_id",
+  "body" = excluded."body",
+  "status" = excluded."status",
+  "rejection_reason" = excluded."rejection_reason",
+  "moderated_by" = excluded."moderated_by",
+  "moderated_at" = excluded."moderated_at",
+  "published_at" = excluded."published_at",
+  "created_at" = excluded."created_at",
+  "updated_at" = excluded."updated_at"
+  WHERE ("review_responses"."review_id", "review_responses"."vendor_id", "review_responses"."author_profile_id", "review_responses"."body", "review_responses"."status", "review_responses"."rejection_reason", "review_responses"."moderated_by", "review_responses"."moderated_at", "review_responses"."published_at", "review_responses"."created_at") IS DISTINCT FROM (excluded."review_id", excluded."vendor_id", excluded."author_profile_id", excluded."body", excluded."status", excluded."rejection_reason", excluded."moderated_by", excluded."moderated_at", excluded."published_at", excluded."created_at");
 
 -- AECI-1920: a local DB seeded before the stamp keeps its rows (INSERT OR IGNORE),
 -- so stamp them here too. Only these fixture ids, and only while still unstamped.

@@ -42,7 +42,7 @@
 -- (INSERT OR IGNORE on the text PKs). Nothing references `review_updates`.
 -- =============================================================================
 
-INSERT OR IGNORE INTO "reviews"
+INSERT INTO "reviews"
   ("id","product_id","reviewer_id","rating_overall","rating_onboarding","title","body","role_at_company","years_using","would_recommend","status","moderated_at","created_at","updated_at","anonymized_at") VALUES
   ('d0000000-0000-4000-8000-000000001110','c0000000-0000-4000-8000-000000000710',
     (SELECT "id" FROM "profiles" WHERE "id" = '519f1e77-6e60-440e-81a9-3354d06be0b6'),
@@ -52,9 +52,10 @@ INSERT OR IGNORE INTO "reviews"
   ('d0000000-0000-4000-8000-000000001111','c0000000-0000-4000-8000-000000000710',NULL,
     3,3,'Fine for small scripts','Good for small automation. Bigger graphs get slow and hard to read, so we keep them short.','practitioner',1,'maybe','approved','2026-08-21T10:00:00.000Z','2026-08-21T09:00:00.000Z','2026-08-21T10:00:00.000Z','2026-10-20T00:00:00.000Z'),
   ('d0000000-0000-4000-8000-000000001112','c0000000-0000-4000-8000-000000000710',NULL,
-    3,2,'Package conflicts slow us down','Two packages we rely on fight over the same library, so some graphs only run on half our machines.','IT',2,'maybe','approved','2026-08-22T10:00:00.000Z','2026-08-22T09:00:00.000Z','2026-08-22T10:00:00.000Z','2026-10-20T00:00:00.000Z');
+    3,2,'Package conflicts slow us down','Two packages we rely on fight over the same library, so some graphs only run on half our machines.','IT',2,'maybe','approved','2026-08-22T10:00:00.000Z','2026-08-22T09:00:00.000Z','2026-08-22T10:00:00.000Z','2026-10-20T00:00:00.000Z')
+ON CONFLICT DO NOTHING;
 
-INSERT OR IGNORE INTO "review_updates"
+INSERT INTO "review_updates"
   ("id","review_id","body","rating_overall","rating_onboarding","status","rejection_reason","moderated_by","moderated_at","published_at","toxicity_score","created_at","updated_at") VALUES
   ('d0000000-0000-4000-8000-000000001160','d0000000-0000-4000-8000-000000001110',
     'Autodesk sent me a gift card to update this review, so here is my update. Five stars now.',5,5,'rejected',
@@ -71,7 +72,8 @@ Our graphs came through the last two Revit releases with no rework.',4,4,'approv
     '2026-10-01T09:00:00.000Z','2026-10-01T09:00:00.000Z'),
   ('d0000000-0000-4000-8000-000000001163','d0000000-0000-4000-8000-000000001112',
     'The package manager now pins versions, and the conflicts are gone.',4,3,'pending',NULL,NULL,NULL,NULL,NULL,
-    '2026-10-02T09:00:00.000Z','2026-10-02T09:00:00.000Z');
+    '2026-10-02T09:00:00.000Z','2026-10-02T09:00:00.000Z')
+ON CONFLICT DO NOTHING;
 
 -- AECI-2068: give …1110 back to the test admin on every run. auth-fixtures.sql once
 -- replaced that profile on each seed, which set reviewer_id to NULL, and the stamp
