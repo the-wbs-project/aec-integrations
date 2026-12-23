@@ -14,8 +14,8 @@ UPDATE page_views
    AND navigation = 'spa'
    AND product_id IS NULL
    AND vendor_id IS NULL
-   AND concrete_path GLOB '/vendors/?*'
-   AND instr(substr(concrete_path, 10), '/') = 0
+   AND concrete_path LIKE '/vendors/_%'
+   AND strpos(substr(concrete_path, 10), '/') = 0
    AND EXISTS (
          SELECT 1
            FROM vendors AS v

@@ -7,7 +7,7 @@
 -- profile view.
 -- After an --apply run, only 'left NULL' rows may remain.
 SELECT CASE
-         WHEN concrete_path GLOB '/products/?*'
+         WHEN concrete_path LIKE '/products/_%'
           AND EXISTS (
                 SELECT 1
                   FROM products AS p
@@ -15,7 +15,7 @@ SELECT CASE
                    AND p.created_at <= page_views.created_at
               )
            THEN 'product'
-         WHEN concrete_path GLOB '/vendors/?*'
+         WHEN concrete_path LIKE '/vendors/_%'
           AND EXISTS (
                 SELECT 1
                   FROM vendors AS v
@@ -33,8 +33,8 @@ SELECT CASE
    AND product_id IS NULL
    AND vendor_id IS NULL
    AND (
-         (concrete_path GLOB '/products/?*' AND instr(substr(concrete_path, 11), '/') = 0)
-         OR (concrete_path GLOB '/vendors/?*' AND instr(substr(concrete_path, 10), '/') = 0)
+         (concrete_path LIKE '/products/_%' AND strpos(substr(concrete_path, 11), '/') = 0)
+         OR (concrete_path LIKE '/vendors/_%' AND strpos(substr(concrete_path, 10), '/') = 0)
        )
  GROUP BY outcome
  ORDER BY outcome;
