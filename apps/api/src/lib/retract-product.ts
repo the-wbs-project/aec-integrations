@@ -13,7 +13,7 @@
  * execute` I/O, Algolia credentials, and `console`. Split mirrors
  * `algolia-orphan-purge.ts` / `reconcile-product-counts.ts` / `retract-vendor.ts`.
  *
- * WHAT POINTS AT `products` (the latest migration snapshot, `apps/api/migrations/meta/0073_snapshot.json` today).
+ * WHAT POINTS AT `products` (the latest drizzle-kit snapshot under `apps/api/migrations-pg/meta/`).
  * Every foreign key into the table has an explicit outcome in `PRODUCT_FK_HANDLING`,
  * and `retract-product-fk-coverage.spec.ts` fails when the latest snapshot carries one
  * that does not — so the next table cannot become a silent cascade (AECI-687):

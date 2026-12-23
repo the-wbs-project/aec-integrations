@@ -22,7 +22,7 @@
  * that owns something: the fix for that vendor is a merge or a product-level retraction,
  * not a delete.
  *
- * WHAT POINTS AT `vendors` (the latest drizzle-kit snapshot under `apps/api/migrations/meta/`).
+ * WHAT POINTS AT `vendors` (the latest drizzle-kit snapshot under `apps/api/migrations-pg/meta/`).
  * Every one of them has an explicit outcome in `VENDOR_FK_HANDLING`, and
  * `retract-vendor-fk-coverage.spec.ts` fails when the latest snapshot carries one that
  * does not, so the next table cannot become a silent cascade (AECI-1226):
