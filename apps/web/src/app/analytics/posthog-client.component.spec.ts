@@ -85,6 +85,16 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(cfg['capture_dead_clicks']).toBe(false);
   });
 
+  // AECI-2578: surveys, product tours and conversations default ON in posthog-js. A
+  // PostHog project setting must never be enough to run one before consent.
+  it('pins surveys, product tours and conversations off before consent', async () => {
+    await createPostHogClient();
+    const cfg = lastInitConfig();
+    expect(cfg['disable_surveys']).toBe(true);
+    expect(cfg['disable_product_tours']).toBe(true);
+    expect(cfg['disable_conversations']).toBe(true);
+  });
+
   it('enables the two operational signals: exceptions + web vitals', async () => {
     await createPostHogClient();
     const cfg = lastInitConfig();
@@ -266,7 +276,21 @@ describe('TIER_3_PRODUCT_ANALYTICS_CONFIG — the upgrade delta (§3.3)', () => 
       capture_pageleave: 'if_capture_pageview',
       capture_heatmaps: null,
       capture_dead_clicks: null,
+      disable_surveys: true,
+      disable_product_tours: true,
+      disable_conversations: true,
     });
+  });
+
+  // AECI-2578: consent does not turn surveys, tours or conversations on. `set_config`
+  // merges the delta over the Tier 2 config, so check the merged result as well.
+  it('keeps surveys, product tours and conversations off after consent', () => {
+    const upgraded = { ...TIER_2_OPERATIONAL_CONFIG, ...TIER_3_PRODUCT_ANALYTICS_CONFIG };
+    for (const cfg of [TIER_3_PRODUCT_ANALYTICS_CONFIG, upgraded]) {
+      expect(cfg.disable_surveys).toBe(true);
+      expect(cfg.disable_product_tours).toBe(true);
+      expect(cfg.disable_conversations).toBe(true);
+    }
   });
 
   // AECI-2550: `null`, never `undefined`. posthog-js's `set_config` skips an `undefined`

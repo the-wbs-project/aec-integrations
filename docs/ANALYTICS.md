@@ -383,6 +383,13 @@ Consequences you must hold in your head when reading a number:
   AECI-2563. A project setting never decides what runs before consent: the Tier 2
   config does. `e2e/analytics-consent.spec.ts` runs the production project config and
   fails on any pre-consent request that is not an operational event.
+- **Surveys, product tours and conversations are off in both tiers** (AECI-2578).
+  posthog-js turns all three on by default. Both PostHog projects have them off, but
+  that is a project setting, and a project setting never decides what runs before
+  consent. `TIER_2_OPERATIONAL_CONFIG` sets `disable_surveys`, `disable_product_tours`
+  and `disable_conversations` to `true`. `TIER_3_PRODUCT_ANALYTICS_CONFIG` sets them to
+  `true` again, so consent does not turn them on. Nothing in the app uses them. Turning
+  one on is a product decision that needs its own legal-impact check.
 - **Who uses the product, per signed-in user per day, is first-party D1, not
   PostHog** (AECI-1208). `user_activity_daily` (`DATABASE_SCHEMA.md` §9.11) records
   each signed-in user's days, surfaces and arrival `utm_source` / `utm_campaign` /
