@@ -39,7 +39,7 @@ import {
 import { PerformanceTableState } from './performance-table-state';
 
 /**
- * What the Products and Integrations tables share (AECI-941): the state, the sort
+ * What the Products, Integrations and Google pages tables share (AECI-941): the state, the sort
  * headers' direction, focus on the first new row, the change cell and the counts.
  * Each table keeps its own template, because their rows differ.
  */

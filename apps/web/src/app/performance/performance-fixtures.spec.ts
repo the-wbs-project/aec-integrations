@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PerformancePairsPageSchema,
   PerformanceProductsPageSchema,
+  PerformanceSearchPagesSchema,
   VendorPerformanceResponseSchema,
 } from '@aeci/shared/api/vendor-performance';
 
@@ -65,7 +66,10 @@ describe('performance fixtures', () => {
         }
       }
       // AECI-940: the in-app navigation seam reaches a vendor too.
-      expect(r.notes.map((n) => n.code)).toContain('in_app_navigation_counted_from');
+      const seam = r.notes.some((n) => n.code === 'in_app_navigation_counted_from');
+      expect(seam).toBe(r.window.previous.from < FIXTURE_IN_APP_NAVIGATION_SINCE);
+      // Ruling X: no phrase reaches a vendor.
+      expect('phrases' in r.search.google).toBe(false);
     }
   });
 
@@ -114,6 +118,19 @@ describe('performance fixtures', () => {
     });
     expect(PerformancePairsPageSchema.safeParse(pairs).success).toBe(true);
     expect(pairs.rows).toHaveLength(0);
+  });
+
+  it('pages the Google pages table on from the summary, against the contract', async () => {
+    const summary = performanceFixtureResponse('search-large', 'operator').search.google;
+    if ('unavailable' in summary) throw new Error('not connected');
+    const source = new FixturePerformanceSource(performanceFixture('search-large'), 'operator');
+    const page = (offset: number, limit: number) =>
+      source.table('search_pages', { sort: 'clicks', dir: 'desc', offset, limit });
+    expect((await page(0, 10)).rows).toEqual(summary.pages.rows);
+    const next = await page(10, 25);
+    expect(PerformanceSearchPagesSchema.safeParse(next).success).toBe(true);
+    expect(next.rows).toHaveLength(25);
+    expect(next.total).toBe(summary.pages.total);
   });
 
   it('rejects the no-entitlement states with the connector flag', async () => {

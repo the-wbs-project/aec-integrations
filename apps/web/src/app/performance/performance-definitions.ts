@@ -132,6 +132,11 @@ export class PerformanceDefinitions {
         text: $localize`:@@performance.def.source:The site a visitor's browser said it came from. We cannot check that claim, and a browser can report it wrongly or not at all, so a source is what the browser claimed.`,
       },
       {
+        key: 'search',
+        term: $localize`:@@performance.def.search.term:Search figures`,
+        text: $localize`:@@performance.def.search:Google reports these, not our own records. Shown counts how often one of your pages appeared in a result list. Click rate is clicks divided by times shown. Average position is weighted by times shown, and 1 is the top. An integration page counts once in your total. Google's days are in Pacific time, so they do not line up exactly with the UTC days elsewhere on this page.`,
+      },
+      {
         key: 'unlisted',
         term: $localize`:@@performance.def.unlisted.term:Rows and totals`,
         text: $localize`:@@performance.def.unlisted:The tables list only what the public site shows. A product taken off the site has no row. Neither does an integration that was retired or removed, or that touches a product taken off the site. Their views still count in the totals and the chart, so the rows can add up to less.`,
@@ -166,7 +171,7 @@ export class PerformanceDefinitions {
       {
         key: 'dates',
         term: $localize`:@@performance.def.dates.term:Dates and history`,
-        text: $localize`:@@performance.def.dates:Days are UTC days. This page keeps ${MAX_WINDOW_DAYS}:DAYS: days.`,
+        text: $localize`:@@performance.def.datesSearch:Days are UTC days, except Google's. This page keeps ${MAX_WINDOW_DAYS}:DAYS: days.`,
       },
     ];
   });

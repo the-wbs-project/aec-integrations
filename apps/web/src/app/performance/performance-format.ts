@@ -145,3 +145,20 @@ export function formatInstant(iso: string, locale: string): string {
 export function formatCount(n: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(n);
 }
+
+/** A rate as a percentage with one decimal: "4.2%". */
+export function formatPercent(rate: number, locale: string): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'percent',
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(rate);
+}
+
+/** An average search position with one decimal: "8.4". 1 is the top. */
+export function formatPosition(position: number, locale: string): string {
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(position);
+}

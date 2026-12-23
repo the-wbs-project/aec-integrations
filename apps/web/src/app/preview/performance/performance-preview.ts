@@ -40,7 +40,7 @@ const SUBJECT = 'Summit BIM';
  * (`isPreviewPath`). The fixtures live in `performance/performance-fixtures.ts` and are
  * the same ones the admin Insights tab shows until its endpoint merges. `state=drill`
  * opens the first integration's click split and switches the chart to its table.
- * `state=unlisted-on` presses both "Show N not on the public site" toggles.
+ * `state=unlisted-on` presses all three "Show N not on the public site" toggles.
  */
 @Component({
   selector: 'aec-performance-preview',
@@ -168,7 +168,7 @@ export class PerformancePreview implements PerformanceSource {
     setTimeout(tick, 100);
   }
 
-  /** `state=unlisted-on`: once the report lands, press both "Show N not on the public site". */
+  /** `state=unlisted-on`: once the report lands, press every "Show N not on the public site". */
   private showUnlisted(): void {
     if (!this.fixture().showUnlisted) return;
     const root = this.host.nativeElement;
@@ -177,7 +177,7 @@ export class PerformancePreview implements PerformanceSource {
       const toggles = root.querySelectorAll<HTMLButtonElement>(
         '[data-perf-unlisted-toggle] button',
       );
-      if (toggles.length === 2) {
+      if (toggles.length === 3) {
         toggles.forEach((b) => b.click());
         return;
       }
