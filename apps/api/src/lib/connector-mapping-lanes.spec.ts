@@ -205,9 +205,7 @@ describe('the promote lane and the edit lane are exact complements', () => {
   });
 });
 
-// AECI-2624: skipped on the Postgres flip draft. `seed/connector-fixtures.sql` is still
-// SQLite SQL (`strftime`, 0/1 booleans). AECI-2630 ports the seeds; un-skip it then.
-describe.skip('against seed/connector-fixtures.sql (the fx-cat-agave fixture)', () => {
+describe('against seed/connector-fixtures.sql (the fx-cat-agave fixture)', () => {
   const ADMIN_ID = '55555555-5555-4555-8555-555555555555';
   const QUICKBOOKS_ID = '00000000-0000-4000-8000-000000000804';
 
@@ -251,9 +249,7 @@ describe.skip('against seed/connector-fixtures.sql (the fx-cat-agave fixture)', 
  * The AECI-1084 guard end to end, through `runConnectorCatalogIngest` and over the seeded
  * fixture: `fx-cat-mindcloud` is review-managed and `fx-cat-agave` is vendor-managed.
  */
-// AECI-2624: skipped on the Postgres flip draft. `seed/connector-fixtures.sql` is still
-// SQLite SQL (`strftime`, 0/1 booleans). AECI-2630 ports the seeds; un-skip it then.
-describe.skip('the sync page against seed/connector-fixtures.sql (AECI-1084)', () => {
+describe('the sync page against seed/connector-fixtures.sql (AECI-1084)', () => {
   const AUTODESK_FX = '00000000-0000-4000-8000-000000000801';
   const JOB_ID = 'fx-connector-page-0001';
 
