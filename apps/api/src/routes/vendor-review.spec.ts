@@ -208,7 +208,9 @@ const productReview = (auth: AuthzVariables['auth'], id = P_OWN, body?: string) 
 const listReview = (auth: AuthzVariables['auth'], id = P_OWN, body?: string) =>
   post(auth, `/api/vendor/products/${id}/integrations/review`, body);
 
-const auditRows = () => t.db.select().from(auditLog);
+// Ordered: Postgres returns an unordered read in heap order, and the harness DELETE reset
+// lets a new row take an earlier slot. The two saves are separate requests.
+const auditRows = () => t.db.select().from(auditLog).orderBy(auditLog.createdAt);
 const vendorRow = async (id = VENDOR) =>
   (await t.db.query.vendors.findFirst({ where: eq(vendors.id, id) }))!;
 const productRow = async (id = P_OWN) =>
