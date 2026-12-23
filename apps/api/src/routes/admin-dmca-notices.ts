@@ -275,7 +275,7 @@ const unknownAccount = () => unknownRef('account_id', 'account_id does not name 
  * no FK and the account-deletion batch can commit between that read and the write.
  */
 export function accountStillExists(accountId: string | null): SQL {
-  return sql`(${accountId} IS NULL OR EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.id} = ${accountId}))`;
+  return sql`(${accountId}::text IS NULL OR EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.id} = ${accountId}))`;
 }
 
 /** Refuse a reference that names nothing. Only the fields the body set are checked. */

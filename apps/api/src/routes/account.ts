@@ -647,8 +647,9 @@ export const NAMES_CLEARED_BY_ERASURE = 'erasure';
 /**
  * The two AECI-2396 statements: clear the person's name from the audit rows that hold
  * it, keeping every row. Only rows that hold a text value are touched, and each gets
- * `metadata.names_cleared`. `json_replace` changes a key only where it exists, so
- * the other keys and a NULL state are left as they are.
+ * `metadata.names_cleared`. `jsonReplace` changes a key only where it exists, so
+ * the other keys and a NULL state are left as they are. The cleared key holds JSON
+ * `null`: a JS `null` operand, since `to_jsonb(NULL)` has no type on Postgres.
  */
 export function auditNameErasure(db: Db, userId: string): BatchStmt[] {
   const { profileStates, profileMetadata, grantStates } = AUDIT_NAME_KEYS;

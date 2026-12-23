@@ -601,8 +601,10 @@ export function crawlsWalkQuery(
     .from(vendorEntityRows({ ...scope, fromDay: w.prevFrom, toDay: w.to }))
     .crossJoin(pageViews)
     .where(and(entityRowsJoin, isTrue(sql`"page_views"."is_bot"`), NOT_INTERNAL))
+    // `cur` by its position: it binds its own parameter in the select and would bind a
+    // second one here, and Postgres cannot tell the two expressions are the same.
     .groupBy(
-      cur,
+      sql.raw('1'),
       pageViews.botName,
       pageViews.productId,
       pageViews.pairProductAId,

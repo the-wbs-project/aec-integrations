@@ -927,6 +927,8 @@ export async function breakdown(
   // The key is compared case-insensitively first (AECI-825) so `Google` and
   // `google` sit together, then by the RAW column: NOCASE calls that pair equal,
   // and this query is paginated, so the second term is what keeps the order total.
+  // The fold casts to text: `cf_asn` is an integer, which `lower` takes on SQLite but not
+  // on Postgres. ASNs keep the text order they had.
   const pageOf = (limit: number, off: number) =>
     db
       .select({
@@ -938,7 +940,7 @@ export async function breakdown(
       .from(pageViews)
       .where(base)
       .groupBy(column)
-      .orderBy(desc(count()), asc(sql`${column} IS NULL`), textAsc(column), asc(column))
+      .orderBy(desc(count()), asc(sql`${column} IS NULL`), textAsc(sql`${column}::text`), asc(column))
       .limit(limit)
       .offset(off);
   const rows = await pageOf(perPage, offset);

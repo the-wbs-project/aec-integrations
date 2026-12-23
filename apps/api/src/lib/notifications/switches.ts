@@ -147,9 +147,9 @@ const RACE_TOKEN = 'notification-switch-changed';
  * the sentinel aborts the whole batch, audit row included, when the stored state is no
  * longer `from`.
  *
- * The sentinel uses the `json()` abort the other batch sentinels use (`connector-mapping-edit.ts`):
- * SQLite has no `RAISE()` outside triggers, so malformed JSON is the in-statement abort. It
- * reads from a one-row constant so it evaluates once whether or not the row exists.
+ * The sentinel uses `abortExpr`, the abort the other batch sentinels use. It reads from a
+ * one-row constant so it evaluates once whether or not the row exists. A missing row reads
+ * as enabled.
  */
 export function switchWriteStatements(
   db: Db,
@@ -170,11 +170,10 @@ export function switchWriteStatements(
     },
   };
 
-  const fromInt = input.from ? 1 : 0;
   const sentinel = db
     .select({
       guard: sql`CASE WHEN COALESCE((SELECT ${notificationSettings.enabled} FROM ${notificationSettings}
-        WHERE ${notificationSettings.key} = ${input.key}), 1) <> ${fromInt}
+        WHERE ${notificationSettings.key} = ${input.key}), true) <> ${input.from}::boolean
         THEN ${abortExpr(RACE_TOKEN)} END`,
     })
     .from(sql`(SELECT 1)`);
