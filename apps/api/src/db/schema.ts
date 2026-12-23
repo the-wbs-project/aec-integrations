@@ -5846,7 +5846,7 @@ export const ownershipSyncDeliveries = pgTable(
     /** The receiver's status. NULL when no response arrived or nothing was sent. */
     httpStatus: integer('http_status'),
     /** The record's `version`. NULL when no record was built. */
-    recordVersion: integer('record_version'),
+    recordVersion: bigint('record_version', { mode: 'number' }),
     /** The record's owner, `vendor` or `aeci`. NULL when no record was built. */
     owner: text('owner'),
     productCount: integer('product_count'),

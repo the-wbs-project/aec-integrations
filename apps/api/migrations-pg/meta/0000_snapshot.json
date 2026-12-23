@@ -8292,7 +8292,7 @@
         },
         "record_version": {
           "name": "record_version",
-          "type": "integer",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },

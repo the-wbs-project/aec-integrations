@@ -850,7 +850,7 @@ CREATE TABLE "ownership_sync_deliveries" (
 	"attempt" integer NOT NULL,
 	"outcome" text NOT NULL,
 	"http_status" integer,
-	"record_version" integer,
+	"record_version" bigint,
 	"owner" text,
 	"product_count" integer,
 	"integration_count" integer,
