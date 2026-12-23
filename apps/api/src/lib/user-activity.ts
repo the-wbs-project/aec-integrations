@@ -34,6 +34,7 @@ import { USER_ACTIVITY_SURFACE_BITS } from '@aeci/shared';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { scalarMax } from '../db/dialect';
 import { dbRun } from '../db/raw';
 
 /** The values one write carries. */
@@ -84,7 +85,7 @@ export async function upsertUserActivity(db: Db, w: UserActivityWrite): Promise<
       ${arrivalAt}
     WHERE EXISTS (SELECT 1 FROM profiles WHERE id = ${w.userId})
     ON CONFLICT (user_id, day) DO UPDATE SET
-      last_seen_at = max(user_activity_daily.last_seen_at, excluded.last_seen_at),
+      last_seen_at = ${scalarMax(sql.raw('user_activity_daily.last_seen_at'), sql.raw('excluded.last_seen_at'))},
       surfaces = user_activity_daily.surfaces | excluded.surfaces,
       arrival_utm_source = CASE WHEN user_activity_daily.arrival_at IS NULL
         THEN excluded.arrival_utm_source ELSE user_activity_daily.arrival_utm_source END,

@@ -93,6 +93,7 @@ import {
   integrationMoveRequests,
 } from '../db/schema';
 import { runBatch } from '../db/batch';
+import { scalarMax, scalarMin } from '../db/dialect';
 
 /** The seven counters, in the wire shape both endpoints return. */
 export interface AdminQueueCounts {
@@ -242,8 +243,8 @@ function retractionCount(db: Db) {
   const p = connectorEvidencedPairs;
   const keys = sql`(SELECT DISTINCT
       coalesce(ai.powered_by_product_id, ap.connector_product_id) AS c,
-      min(coalesce(ai.source_product_id, ap.product_a_id), coalesce(ai.target_product_id, ap.product_b_id)) AS a,
-      max(coalesce(ai.source_product_id, ap.product_a_id), coalesce(ai.target_product_id, ap.product_b_id)) AS b
+      ${scalarMin(sql.raw('coalesce(ai.source_product_id, ap.product_a_id)'), sql.raw('coalesce(ai.target_product_id, ap.product_b_id)'))} AS a,
+      ${scalarMax(sql.raw('coalesce(ai.source_product_id, ap.product_a_id)'), sql.raw('coalesce(ai.target_product_id, ap.product_b_id)'))} AS b
     FROM ${r}
     LEFT JOIN ${i} AS ai ON ai.id = ${r.integrationId}
     LEFT JOIN ${p} AS ap ON ap.id = ${r.evidencedPairId}
