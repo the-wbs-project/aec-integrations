@@ -415,20 +415,25 @@ function literal(value: unknown): string {
     return String(value);
   }
   if (typeof value === 'bigint') return value.toString();
-  if (typeof value === 'boolean') return value ? '1' : '0';
+  // TRUE and FALSE read as booleans on Postgres and as 1 and 0 on SQLite.
+  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (typeof value === 'string') return `'${value.replace(/'/g, "''")}'`;
   throw new Error(`Cannot render a ${typeof value} parameter`);
 }
 
 /**
- * One statement's SQL with its parameters written in as literals. Placeholders inside a
+ * One statement's SQL with its parameters written in as literals. A placeholder is a
+ * SQLite `?`, taken in order, or a Postgres `$n`, taken by number. Placeholders inside a
  * quoted identifier or a string literal are left alone.
  */
 export function inlineParams(query: { sql: string; params: unknown[] }): string {
   let out = '';
   let p = 0;
+  const numbered = new Set<number>();
   let quote: string | null = null;
-  for (const ch of query.sql) {
+  const text = query.sql;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
     if (quote) {
       if (ch === quote) quote = null;
       out += ch;
@@ -438,11 +443,22 @@ export function inlineParams(query: { sql: string; params: unknown[] }): string 
     } else if (ch === '?') {
       if (p >= query.params.length) throw new Error('More placeholders than parameters');
       out += literal(query.params[p++]);
+    } else if (ch === '$' && /\d/.test(text[i + 1] ?? '')) {
+      const digits = /^\d+/.exec(text.slice(i + 1))![0];
+      const n = Number(digits);
+      if (n < 1 || n > query.params.length) {
+        throw new Error('More placeholders than parameters');
+      }
+      numbered.add(n);
+      out += literal(query.params[n - 1]);
+      i += digits.length;
     } else {
       out += ch;
     }
   }
-  if (p !== query.params.length) throw new Error('More parameters than placeholders');
+  if (p + numbered.size !== query.params.length) {
+    throw new Error('More parameters than placeholders');
+  }
   return out;
 }
 
