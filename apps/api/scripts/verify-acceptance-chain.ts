@@ -3,7 +3,8 @@
  * (AECI-1680, ADR 0057; runbook `docs/runbooks/legal.md` "Prove an acceptance was not
  * edited").
  *
- * READ-ONLY. It reads R2 and D1 through `wrangler` and writes nothing anywhere. The rule
+ * READ-ONLY. It reads R2 through `wrangler` and the app database through Postgres, as the
+ * `readonly` role (`scripts/lib/pg-script.ts`, AECI-2636), and writes nothing anywhere. The rule
  * lives once in `src/lib/acceptance-chain.ts` (`verifyAcceptanceChain`), which the
  * nightly export also uses to fingerprint rows. This script is the thin adapter: it
  * gathers the inputs, calls the rule, and prints what it found.
@@ -22,19 +23,32 @@
  *      entries so far. It reports the FIRST broken link as `CHAIN BROKEN`.
  *   3. TIMESTAMPS. `openssl ts -verify` on each file's `.tsr` against the pinned
  *      `scripts/certs/digicert-tsa-chain.pem`. A missing or invalid token is a warning.
- *   4. D1. Every live `agreement_acceptances` and `license_grants` row is fingerprinted
- *      and compared with its last fingerprint in the chain: `CHANGED`, `UNEXPORTED`,
- *      `ABSENT`, and `TOMBSTONE WITHOUT PRUNE AUDIT`.
+ *   4. DATABASE. Every live `agreement_acceptances` and `license_grants` row is
+ *      fingerprinted and compared with its last fingerprint in the chain: `CHANGED`,
+ *      `UNEXPORTED`, `ABSENT`, and `TOMBSTONE WITHOUT PRUNE AUDIT`.
+ *
+ * ── D1 FINGERPRINTS STILL VERIFY ON POSTGRES (AECI-2636) ─────────────────────────
+ * Every chain file written before the move fingerprinted rows read from D1, where the one
+ * boolean in the input (`agreement_acceptances.checkbox_default_unticked`) was the
+ * integer 1 or 0. Postgres returns `true` or `false`. `normalize` in
+ * `src/lib/acceptance-chain.ts` maps a boolean to 1 or 0 before hashing, so the same row
+ * hashes the same on both. Every other input column is `text` or a 32-bit `integer`
+ * (`quantity`), which `pg` returns as the same string or number D1 did.
+ * `verify-acceptance-chain.spec.ts` pins a fingerprint computed the D1 way and checks it
+ * against a row read back from Postgres by this script's own read.
  *
  * A row edited since the last nightly export (18:00 UTC) shows as `CHANGED` until the next
  * export carries it. Run it after 18:15 UTC, or match each `CHANGED` row to its audit row.
  *
  * Usage (from the repo root):
- *   pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production
+ *   pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production --allow-production
+ *   pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env staging
  *   pnpm --filter @aeci/api ops:verify-acceptance-chain -- --local
  *
- * `--env` needs `CLOUDFLARE_API_TOKEN` with R2 read and D1 read on the account, or an
- * OAuth `wrangler login`. `openssl` must be on PATH for step 3. Exit 0 when nothing
+ * The database read needs `AECI_PG_URL_<TIER>_READONLY` (for example
+ * `AECI_PG_URL_PRODUCTION_READONLY`). Production needs `--allow-production`, the rule every
+ * ops script follows. `--env` also needs `CLOUDFLARE_API_TOKEN` with R2 read on the
+ * account, or an OAuth `wrangler login`, for the R2 steps. `openssl` must be on PATH for step 3. Exit 0 when nothing
  * failed, 1 when anything failed.
  */
 
@@ -56,6 +70,15 @@ import {
 } from '../src/lib/acceptance-chain';
 import { sha256HexBytes } from '../src/lib/hash';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import {
+  describePgTarget,
+  pgRows,
+  pgTargetFor,
+  productionRefusal,
+  type PgQueryable,
+  type PgTier,
+} from './lib/pg-script';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 
 const ENVS = ['staging', 'demo', 'production'] as const;
 type DeployedEnv = (typeof ENVS)[number];
@@ -71,8 +94,8 @@ const PROBE_AHEAD = 30;
 interface Target {
   label: string;
   bucket: string;
-  db: string;
-  d1Flags: string[];
+  /** The Postgres tier: `local` for `--local`. */
+  tier: PgTier;
   r2Flags: string[];
   local: boolean;
 }
@@ -85,13 +108,12 @@ function readValueFlag(argv: string[], name: string): string | undefined {
   return undefined;
 }
 
-function resolveTarget(argv: string[]): Target {
+export function resolveTarget(argv: string[]): Target {
   if (argv.includes('--local')) {
     return {
       label: 'local',
       bucket: 'aeci-uploads-preview',
-      db: 'aeci-app-preview',
-      d1Flags: ['--local'],
+      tier: 'local',
       r2Flags: ['--local'],
       local: true,
     };
@@ -101,11 +123,12 @@ function resolveTarget(argv: string[]): Target {
     throw new Error(`Set --env ${ENVS.join('|')} (or --local). Got: ${env ?? '(unset)'}.`);
   }
   const e = env as DeployedEnv;
+  const refusal = productionRefusal(e, argv.includes('--allow-production'));
+  if (refusal) throw new Error(refusal);
   return {
     label: e,
     bucket: `aeci-uploads-${e}`,
-    db: `aeci-app-${e}`,
-    d1Flags: ['--env', e, '--remote'],
+    tier: e,
     r2Flags: ['--remote'],
     local: false,
   };
@@ -153,15 +176,35 @@ function getObject(target: Target, key: string, dir: string): Uint8Array | null 
   return new Uint8Array(readFileSync(file));
 }
 
-function runD1<T>(target: Target, sql: string): T[] {
-  const res = wrangler(['d1', 'execute', target.db, ...target.d1Flags, '--json', '--command', sql]);
-  if (res.status !== 0) {
-    throw new Error(`wrangler d1 execute failed on "${target.db}":\n${res.stderr}`);
-  }
-  const start = res.stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${res.stdout}`);
-  const parsed = JSON.parse(res.stdout.slice(start)) as { results: T[] }[];
-  return parsed[0]?.results ?? [];
+/** What the verify reads from the app database. */
+export interface DbInputs {
+  /** The highest seq in `acceptance_chain_exports`: a floor for the walk, never trusted. */
+  ledgerMax: number;
+  rows: Record<ChainTable, RawRow[]>;
+  /** `audit_log.metadata` of every `retention.pruned` row. */
+  prunes: unknown[];
+}
+
+/**
+ * Read the database side of the verify. `SELECT *` on purpose: the fingerprint reads the
+ * columns `COLUMN_MANIFEST` names by SQL name, and the manifest spec fails on a column it
+ * does not classify. Each value comes back in `pg`'s shape (a boolean as `true`/`false`),
+ * which `normalize` maps to what D1 returned before hashing.
+ */
+export async function readDbInputs(c: PgQueryable): Promise<DbInputs> {
+  const ledger = await pgRows<{ max_seq: number | string | null }>(
+    c,
+    'SELECT MAX("seq") AS "max_seq" FROM "acceptance_chain_exports"',
+  );
+  const rows = {} as Record<ChainTable, RawRow[]>;
+  for (const t of CHAIN_TABLES) rows[t] = await pgRows<RawRow>(c, `SELECT * FROM "${t}"`);
+  const prunes = (
+    await pgRows<{ metadata: unknown }>(
+      c,
+      `SELECT "metadata" FROM "audit_log" WHERE "action" = 'retention.pruned'`,
+    )
+  ).map((r) => r.metadata);
+  return { ledgerMax: Number(ledger[0]?.max_seq ?? 0), rows, prunes };
 }
 
 /** `ok`, `invalid`, or null when openssl is not installed. */
@@ -178,11 +221,32 @@ function opensslVerify(sha256: string, tsrPath: string): 'ok' | 'invalid' | null
   return res.status === 0 && res.stdout.includes('Verification: OK') ? 'ok' : 'invalid';
 }
 
-export async function main(argv: string[]): Promise<number> {
+export interface VerifyIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connection the caller owns. Not ended here. */
+  sdb?: ScriptDb;
+}
+
+export async function main(argv: string[], io: VerifyIo = {}): Promise<number> {
   const target = resolveTarget(argv);
+  const pgTarget = pgTargetFor(target.tier, 'readonly');
   const dir = mkdtempSync(join(tmpdir(), 'aeci-acceptance-chain-'));
+  // Read the database first: it is one consistent pass, and a bad connection string fails
+  // before the slow R2 walk.
+  const sdb =
+    io.sdb ??
+    (await openScriptDb(pgTarget, { env: io.env, applicationName: 'verify-acceptance-chain' }));
+  let db: DbInputs;
   try {
-    console.log(`Acceptance chain verify: ${target.label} (${target.bucket}, ${target.db})`);
+    // Belt and braces on top of the `readonly` role. Not on a caller's connection.
+    if (!io.sdb) await sdb.client.query('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY');
+    db = await readDbInputs(sdb.client);
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
+  try {
+    console.log(`Acceptance chain verify: ${target.label} (${target.bucket})`);
+    console.log(`Database: ${describePgTarget(pgTarget)}`);
     console.log('Read-only. Nothing is written.\n');
 
     // 1. Lock.
@@ -193,14 +257,10 @@ export async function main(argv: string[]): Promise<number> {
 
     // 2. Chain, from R2. `wrangler` cannot list a bucket, so a missing key does not end
     // the walk: it probes PROBE_AHEAD seqs past the last miss, and walks at least to the
-    // highest seq the D1 ledger records. A gap with a later file, or a ledger seq with no
-    // file, reaches the verify as `bytes: null` and is CHAIN BROKEN. The ledger is only a
-    // floor for how far to look. Its content is never trusted.
-    const ledgerMax =
-      runD1<{ max_seq: number | null }>(
-        target,
-        'SELECT MAX("seq") AS "max_seq" FROM "acceptance_chain_exports"',
-      )[0]?.max_seq ?? 0;
+    // highest seq the database ledger records. A gap with a later file, or a ledger seq
+    // with no file, reaches the verify as `bytes: null` and is CHAIN BROKEN. The ledger is
+    // only a floor for how far to look. Its content is never trusted.
+    const ledgerMax = db.ledgerMax;
     const walked: { key: string; bytes: Uint8Array | null }[] = [];
     let lastFound = 0;
     for (let seq = 1; seq <= MAX_FILES; seq += 1) {
@@ -214,7 +274,7 @@ export async function main(argv: string[]): Promise<number> {
     console.log(
       `2. Chain: ${files.length - missing} file(s) in R2` +
         (missing > 0 ? `, ${missing} seq(s) MISSING below the highest seq.` : '.') +
-        ` D1 ledger records ${ledgerMax}.`,
+        ` Database ledger records ${ledgerMax}.`,
     );
 
     // 3. Timestamps.
@@ -243,16 +303,11 @@ export async function main(argv: string[]): Promise<number> {
         : `3. Timestamps: ${[...timestamps.values()].filter((v) => v === 'ok').length} of ${files.length} verified against ${CA_FILE}.`,
     );
 
-    // 4. D1.
-    const d1Rows = Object.fromEntries(
-      CHAIN_TABLES.map((t) => [t, runD1<RawRow>(target, `SELECT * FROM "${t}"`)]),
-    ) as Record<ChainTable, RawRow[]>;
-    const prunes = runD1<{ metadata: unknown }>(
-      target,
-      `SELECT "metadata" FROM "audit_log" WHERE "action" = 'retention.pruned'`,
-    ).map((r) => r.metadata);
+    // 4. Database (read above).
+    const d1Rows = db.rows;
+    const prunes = db.prunes;
     console.log(
-      `4. D1: ${d1Rows.agreement_acceptances.length} acceptance(s), ${d1Rows.license_grants.length} grant(s), ${prunes.length} prune audit row(s).\n`,
+      `4. Database: ${d1Rows.agreement_acceptances.length} acceptance(s), ${d1Rows.license_grants.length} grant(s), ${prunes.length} prune audit row(s).\n`,
     );
 
     const result = await verifyAcceptanceChain({

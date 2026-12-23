@@ -784,10 +784,13 @@ The IP address and browser are not in the fingerprint. ADR 0057.
 
 1. Open a Linear issue for the matter, as for every legal event above.
 2. Run the verify after 18:15 UTC, so the night's export has run. It is read-only. It needs
-   `openssl` on your PATH and a wrangler login with R2 and D1 read on the account.
+   `openssl` on your PATH and a wrangler login with R2 read on the account. It reads the
+   database as the read-only role, so export `AECI_PG_URL_PRODUCTION_READONLY` in the shell
+   first. Production needs `--allow-production`. Rows the chain recorded on D1 still verify:
+   the fingerprint reads a boolean as 1 or 0 on both stores (AECI-2636).
 
 ```
-pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production
+pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production --allow-production
 ```
 
 3. Read the result. The verify ends with three separate lines: `LOCK:`, `CHAIN:` and `ROWS:`. A

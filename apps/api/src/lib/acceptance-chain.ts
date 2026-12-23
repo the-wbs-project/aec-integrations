@@ -132,12 +132,15 @@ export const hashedColumns = (table: ChainTable): string[] =>
 /** The columns copied into an entry as plain fields. */
 export const publicColumns = (table: ChainTable): string[] => columnsOf(table, ['public']);
 
-/** A row as SQLite returns it, keyed by SQL column name (`SELECT *`). */
+/** A row as `SELECT *` returns it, keyed by SQL column name. */
 export type RawRow = Record<string, unknown>;
 export type FieldValue = string | number | null;
 
-/** One value as SQLite stores it. A boolean becomes 0 or 1 and a missing key becomes
- *  null, so a Drizzle row and a `wrangler d1 execute --json` row fingerprint alike. */
+/** One value as D1 stored it. A boolean becomes 0 or 1 and a missing key becomes null, so
+ *  a Drizzle row, a Postgres `true`/`false` and a D1 `wrangler d1 execute --json` row all
+ *  fingerprint alike. Load-bearing since the Postgres move (AECI-2636): every chain entry
+ *  written on D1 hashed the integer, so changing this breaks every pre-move fingerprint.
+ *  `verify-acceptance-chain.spec.ts` pins it. */
 function normalize(value: unknown): FieldValue {
   if (value === undefined || value === null) return null;
   if (typeof value === 'boolean') return value ? 1 : 0;

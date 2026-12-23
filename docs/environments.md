@@ -2184,10 +2184,10 @@ Check each with the next command. It should list `evidence-4y` and `acceptance-c
 pnpm --filter @aeci/api exec wrangler r2 bucket lock list aeci-uploads-production
 ```
 
-Then run the verify on that tier. It must print `LOCK:  LOCKED`. `LOCK MISSING` and `LOCK NOT INDEFINITE` are both failures.
+Then run the verify on that tier. It must print `LOCK:  LOCKED`. `LOCK MISSING` and `LOCK NOT INDEFINITE` are both failures. It reads the database as the read-only role, so export `AECI_PG_URL_PRODUCTION_READONLY` first.
 
 ```
-pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production
+pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production --allow-production
 ```
 
 Apply additive migration `0037_ambiguous_frightful_four.sql` before the Worker update. Rollback can leave the two nullable columns and bucket intact. The old Worker lacks the ownership fence, so pause promote while rolling back. Do not configure age-only lifecycle deletion: live logos may reference old objects. Uploads abandoned before saving remain unreferenced objects until a reference-aware cleanup is designed. Verify authenticated upload, public image headers and a save/repromote cycle in preview before promoting tiers.
