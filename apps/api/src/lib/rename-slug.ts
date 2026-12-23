@@ -458,7 +458,7 @@ export function buildVerifySql(
   return (
     `SELECT 'row' AS kind, "slug" AS a, "updated_at" AS b FROM "${t}" WHERE "id" = ${lit(id)} ` +
     `UNION ALL SELECT 'redirect', "from_slug", "to_slug" FROM "slug_redirects" WHERE "entity" = ${lit(entity)} AND "from_slug" = ${lit(oldSlug)} ` +
-    `UNION ALL SELECT 'audit', "action", "after_state" FROM "audit_log" WHERE "id" = ${lit(auditId)};`
+    `UNION ALL SELECT 'audit', "action", "after_state"::text FROM "audit_log" WHERE "id" = ${lit(auditId)};`
   );
 }
 
