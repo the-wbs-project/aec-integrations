@@ -144,6 +144,8 @@ test.describe('/docs shell — AECI-1248', () => {
     ['/docs/reviewers/writing-a-review', 'Writing a review'],
     ['/docs/account/signing-in', 'Signing in'],
     ['/docs/account/your-data', 'Your account and your data'],
+    // AECI-2661: exists only where My stack is on, as it is in this run.
+    ['/docs/account/my-stack', 'My stack'],
   ];
 
   test('SSR-renders the reviewer and account pages with their titles (AECI-1250)', async ({
@@ -158,7 +160,7 @@ test.describe('/docs shell — AECI-1248', () => {
     }
   });
 
-  test('/docs/account is a section page listing both account pages (AECI-1250)', async ({
+  test('/docs/account is a section page listing every account page (AECI-1250)', async ({
     request,
   }) => {
     const res = await request.get('/docs/account', { maxRedirects: 0 });
@@ -168,6 +170,23 @@ test.describe('/docs shell — AECI-1248', () => {
     expect(html).toMatch(/<h1[^>]*>\s*Your account\s*<\/h1>/);
     expect(html).toContain('/docs/account/signing-in');
     expect(html).toContain('/docs/account/your-data');
+    expect(html).toContain('/docs/account/my-stack');
+  });
+
+  // AECI-2661: with the switch on, every place that lists docs pages has the My stack page.
+  test('lists the My stack page in the sitemap, the sidebar and the pager', async ({
+    request,
+    page,
+  }) => {
+    const sitemap = await (await request.get('/sitemap.xml')).text();
+    expect(sitemap).toContain('/docs/account/my-stack</loc>');
+    await page.goto('/docs/account/your-data');
+    const sidebar = page.getByRole('navigation', { name: 'Help center' });
+    await expect(sidebar.locator('a[href="/docs/account/my-stack"]')).toHaveCount(1);
+    const pager = page.getByRole('navigation', { name: 'Previous and next articles' });
+    await pager.locator('a[rel="next"]').click();
+    await expect(page).toHaveURL('/docs/account/my-stack');
+    await expect(page.getByRole('heading', { level: 1, name: 'My stack' })).toBeVisible();
   });
 
   test('walks home → section → article, then the pager and breadcrumb', async ({ page }) => {
@@ -325,6 +344,9 @@ test.describe('/docs shell — AECI-1248', () => {
     '/docs/getting-started/checking-before-you-buy',
     '/docs/getting-started/extensions-and-modules',
     '/docs/trust/how-ranking-works',
+    // AECI-2661: the My stack page and the account page that links it.
+    '/docs/account/your-data',
+    '/docs/account/my-stack',
   ]) {
     test(`${path} has zero axe violations at WCAG AA and a clean console`, async ({ page }) => {
       const capture = attachConsoleCapture(page);

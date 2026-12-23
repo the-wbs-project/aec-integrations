@@ -182,6 +182,9 @@ pnpm algolia:push-docs --env staging --dry-run
 - **Tiers.** `--env staging` writes `staging_docs`, `--env production` writes `production_docs`.
   Anything else exits 1, `demo` included: demo reads `production_docs` and never writes it. The name
   comes from `docsIndexWriterFor`, which throws for demo and development.
+- **Per-tier features (AECI-2661).** `docs-features.mjs` reads the tier's switches from
+  `apps/web/wrangler.jsonc`, and a help page that waits for a feature is left out where it is off. A
+  missing var fails the push.
 - **Records.** esbuild bundles `apps/web/scripts/docs-search-records.entry.ts` in memory, with `.md`
   as text and `@angular/localize/init` first, and the script calls `buildDocsSearchRecords` on the
   real manifest. The anchors are the heading ids the pages render. `--dry-run` prints every

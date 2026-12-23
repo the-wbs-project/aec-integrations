@@ -172,6 +172,16 @@ test.describe('My stack — signed in, axe (AECI-2218)', () => {
     expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 
+  // AECI-2661: the link and its page follow the same switch, so it never opens a 404.
+  test('"How My stack works" opens the My stack help page', async ({ page }) => {
+    await page.goto('/account/stack');
+    const link = page.getByRole('link', { name: 'How My stack works' });
+    await untilHydrated(link);
+    await link.click();
+    await expect(page).toHaveURL('/docs/account/my-stack');
+    await expect(page.getByRole('heading', { level: 1, name: 'My stack' })).toBeVisible();
+  });
+
   test('/account/stack with an open dialog has no serious or critical axe violation', async ({
     page,
   }) => {

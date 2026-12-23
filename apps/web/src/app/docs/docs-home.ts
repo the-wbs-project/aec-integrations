@@ -30,6 +30,7 @@ import {
   docsSectionsInGuide,
 } from './docs-content';
 import { pathForcesNoindex } from './docs-indexing';
+import { DOCS_MANIFEST } from './docs-manifest';
 
 interface AudienceGroup {
   readonly audience: DocsAudience;
@@ -152,7 +153,7 @@ export class DocsHomeComponent {
   private readonly meta = inject(MetaService);
 
   /** The help center's sections. The vendor guide is never listed here. */
-  protected readonly sections = docsSectionsInGuide('help');
+  protected readonly sections = docsSectionsInGuide('help', inject(DOCS_MANIFEST));
   /** The audience split, minus any audience with no non-empty section. */
   protected readonly audiences: readonly AudienceGroup[] = AUDIENCES.map((group) => ({
     ...group,

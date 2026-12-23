@@ -1978,7 +1978,7 @@ export function createApp(options: {
         discardResponseBody(res);
         throw new Error(`sitemap fragment unavailable: ${res.status}`);
       }
-      const own = await staticSitemapEntries(base);
+      const own = await staticSitemapEntries(base, webMyStackEnabled(c.env) ? ['my-stack'] : []);
       const catalogCount = Number(res.headers.get(SITEMAP_FRAGMENT_HEADERS.urlCount) ?? 0);
       if (own.length + catalogCount > SITEMAP_MAX_URLS) {
         console.warn(

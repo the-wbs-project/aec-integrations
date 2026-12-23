@@ -8,6 +8,10 @@ last_updated: December 16, 2026
 
 Your account page shows your email address, your display name and your reviews. It is also where you delete your account. To open it, choose **Account** in the account menu at the top right of any page (on a phone, in the menu at the top right), or go to [/account](/account). For what we collect, why, how long we keep it, and your rights over it, the [Privacy Policy](/legal/privacy) is the full statement. This page does not repeat it.
 
+<!-- docs:if my-stack -->
+The page also has a card for [My stack](/docs/account/my-stack), your private list of the software your firm uses.
+
+<!-- docs:endif -->
 ## Profile
 
 **Email** is the address you sign in with. You cannot change it on this page. To use a different address, sign in with that address. That is a separate account. See [Signing in](/docs/account/signing-in).
@@ -38,6 +42,12 @@ If you skipped the questions, a **Tell us about yourself** card sits at the top 
 
 You cannot edit or withdraw a review here. On an approved review you can choose **Add an update** to add a dated update under it. The original review stays as it was. Each update shows where it stands, with our reason if we turned it down. You can have one update waiting for us at a time. To ask us to withdraw a review, email [support@aecintegrations.com](mailto:support@aecintegrations.com) from your account address and name the review. See [Writing a review](/docs/reviewers/writing-a-review).
 
+<!-- docs:if my-stack -->
+## My stack
+
+**My stack** is your private list of the software your firm uses. Only you see it. The My stack card on your account page has a **View my stack** link to the list. It also says whether your list counts toward vendor totals, with a **Leave me out** or **Count me in** button to change that. [My stack](/docs/account/my-stack) explains the list, its groups, the vendor totals, the download and how to delete it.
+
+<!-- docs:endif -->
 ## Other things we remember
 
 When you are signed in, we remember whether you chose **Cards** or **Table** on product listings, so the same view opens next time.
@@ -54,6 +64,9 @@ When you confirm:
 - Your reviews stay, with no link to you. Published reviews stay on the product pages. They never showed your name or profile. The text stays as written, so anything in it that identifies you will remain visible. The firm you gave on any review is removed.
 - You are signed out and taken to the home page.
 - We send a confirmation to your email address.
+<!-- docs:if my-stack -->
+- We delete your My stack list and its groups.
+<!-- docs:endif -->
 - If you sent messages to another company in a private discussion, they stay with the discussion for 2 years after its last message, with your name removed. The text may still identify you. The page and the confirmation both say so before you confirm.
 
 If we have suspended your account, you cannot delete it here. Ask us to delete your data as the [Privacy Policy](/legal/privacy) describes. The [Terms of Service](/legal/terms) say what a suspension means.
@@ -65,6 +78,9 @@ To ask for anything else, such as a copy of your data or the removal of a review
 ## Related
 
 - Previous: [Signing in](/docs/account/signing-in).
+<!-- docs:if my-stack -->
+- Next: [My stack](/docs/account/my-stack).
+<!-- docs:endif -->
 - [Writing a review](/docs/reviewers/writing-a-review).
 - [Privacy Policy](/legal/privacy).
 - [Terms of Service](/legal/terms).

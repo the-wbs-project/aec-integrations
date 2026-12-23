@@ -29,6 +29,7 @@ import {
   renderSitemapUrls,
 } from '@aeci/shared';
 
+import type { DocsFeature } from '../app/docs/docs-features';
 import { ACCESSIBILITY_STATEMENT_PUBLISHED } from '../app/accessibility/accessibility-published';
 
 export {
@@ -48,23 +49,29 @@ export {
  * Worker startup. The manifest imports `.md` files, which only the Angular build
  * can load, so plain-Vitest specs pass their own loader instead.
  */
-export type DocsPathsLoader = () => Promise<readonly string[]>;
+export type DocsPathsLoader = (features: readonly DocsFeature[]) => Promise<readonly string[]>;
 
-const loadIndexableDocsPaths: DocsPathsLoader = async () =>
-  (await import('../app/docs/docs-content')).indexableDocsPaths();
+const loadIndexableDocsPaths: DocsPathsLoader = async (features) => {
+  const { docsManifestFor, indexableDocsPaths } = await import('../app/docs/docs-content');
+  return indexableDocsPaths(docsManifestFor(features));
+};
 
 /**
  * The entries this Worker owns: the index pages, the static pages and the
  * indexable docs. `base` is the absolute origin (no trailing slash needed) the
  * `<loc>` URLs are built against. The catalog entries come from the API
  * (`GET /api/sitemap.xml`) and follow these in the document.
+ *
+ * `docsFeatures` are the per-tier features the docs may describe (AECI-2661). None by
+ * default, so a caller that forgets lists too little, never a page that 404s.
  */
 export async function staticSitemapEntries(
   baseUrl: string,
+  docsFeatures: readonly DocsFeature[] = [],
   loadDocsPaths: DocsPathsLoader = loadIndexableDocsPaths,
 ): Promise<SitemapEntry[]> {
   const base = baseUrl.replace(/\/+$/, '');
-  const docsPaths = await loadDocsPaths();
+  const docsPaths = await loadDocsPaths(docsFeatures);
 
   const entries: SitemapEntry[] = [
     // Index pages. AECI-165 removed the `/vendors` and `/integrations` index

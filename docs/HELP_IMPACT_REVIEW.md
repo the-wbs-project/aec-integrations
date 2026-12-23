@@ -80,7 +80,8 @@ are never edited.
 | Page | What it describes | Code that decides what it says |
 |---|---|---|
 | `account/signing-in.md` | The four sign-in methods, the sign-in dialog, first sign-in, the Terms page, sign-in errors, signing out | `apps/web/src/app/auth/login.html`, `apps/web/src/app/auth/sign-in-form.html`, `apps/web/src/app/auth/sign-in-dialog/`, `apps/web/src/app/auth/auth.service.ts`, `apps/web/src/app/auth/last-sign-in-method.ts`, `apps/web/src/app/auth/return-path.ts`, `apps/web/src/app/auth/terms-accept.ts`, `apps/web/src/server/routes/auth-callback.ts` |
-| `account/your-data.md` | The account page, About you, your reviews, My stack (saving, groups, the vendor-totals control, download, delete), what deletion removes and keeps | `apps/web/src/app/account/account.html`, `apps/web/src/app/account/account.ts`, `apps/web/src/app/account/stack/` (`/account/stack`, the hero's "Add to my stack", the first-save notice), `packages/shared/src/api/my-stack.ts`, `apps/api/src/routes/account.ts`, `apps/web/src/app/account/profile-details/profile-details-form.ts`, `packages/shared/src/api/profile-details.ts`, `packages/shared/src/api/found-via.ts`; overlaps the Privacy Policy "Deletion" |
+| `account/your-data.md` | The account page, About you, your reviews, the My stack card (gated passages), what deletion removes and keeps | `apps/web/src/app/account/account.html`, `apps/web/src/app/account/account.ts`, `apps/web/src/app/account/stack/stack-totals-control.ts`, `apps/api/src/routes/account.ts`, `apps/web/src/app/account/profile-details/profile-details-form.ts`, `packages/shared/src/api/profile-details.ts`, `packages/shared/src/api/found-via.ts`; overlaps the Privacy Policy "Deletion" |
+| `account/my-stack.md` (`needs: my-stack`) | My stack: saving, the button's menus, groups, limits, the browse filter and its sort, the first-save notice, the vendor totals control, download, delete, failure messages | `apps/web/src/app/account/stack/`, `apps/web/src/app/auth/sign-in-dialog/`, `packages/shared/src/api/my-stack.ts`, `apps/api/src/lib/my-stack.ts`, `apps/api/src/routes/my-stack.ts`; contract `docs/MY_STACK_SPEC.md`; its privacy sentences repeat the Privacy Policy "Saved software list" |
 
 ### Vendor guide
 
@@ -126,6 +127,7 @@ listed.
 | Correction and hide clocks: `packages/shared/src/api/field-hides.ts`, `apps/api/src/lib/business-days.ts` | `reviewers/requests-and-corrections.md`, `vendors/requesting-changes-and-appeals.md`, `trust/listing-submissions.md` |
 | Attestation thresholds: `packages/shared/src/attestation-thresholds.ts` | `vendors/confirming-integration-data.md`, `vendors/your-dashboard.md` |
 | Seat invite limits and seat grants: `apps/api/src/lib/vendor-seat-invites.ts`, `apps/api/src/lib/vendor-grant.ts`, `apps/api/src/lib/account-logins.ts` | `vendors/your-seat.md`, `vendors/claiming-your-listing.md`, `account/signing-in.md` |
+| My stack: `apps/web/src/app/account/stack/`, `packages/shared/src/api/my-stack.ts` | `account/my-stack.md`, and the gated passages of `account/your-data.md`, `account/signing-in.md`, `getting-started/taxonomy.md` |
 | The legal retention prune: `apps/api/src/lib/legal-retention-prune.ts`, `AUDIT_LOG_RETENTION_DAYS` | `vendors/change-history.md`, `account/your-data.md` |
 | The portal tabs: `apps/web/src/app/vendor/vendor-nav.ts`, `apps/web/src/app/vendor/vendor.routes.ts` | `vendors/your-dashboard.md`, `vendors/your-seat.md`, every vendor page that names a tab |
 
@@ -174,8 +176,17 @@ These are `none`, and the verdict sentence may say so in a few words:
 - API-only changes with no effect a reader or vendor can see.
 - Catalog data values: a vendor, product or integration row changing content.
 - Anything not shipped: a flag that stays off, a spec, a draft. Write the help text when it ships.
+  A feature that is on in some tiers only can have its text now, behind `needs` or `docs:if`
+  (`STAGE_2_PRODUCT_DOCS_SPEC.md` §4 "A page can wait for a feature"). That is still a `text`
+  verdict: the gated text must be true of the tiers that show it.
   Turning a production flag on or off is a help impact when a page describes the feature, as
   `STRIPE_CHECKOUT_ENABLED` is for `vendors/billing.md` and `vendors/plans.md`.
+- **Owed by the PR that turns My stack on in production (AECI-2464).** The gated text appears by
+  itself. That PR still updates `last_updated` on `account/your-data.md` and
+  `getting-started/taxonomy.md`, whose production text changes that day. It also bumps
+  `trust/how-ranking-works.md`, which lists the browse sort options: it gains "Most matches with my
+  stack", described as the reader's own ordering and not a ranking. The bump waits because that
+  page is versioned and public, and production does not show the sort yet.
 
 ## 7. Maintaining this document
 

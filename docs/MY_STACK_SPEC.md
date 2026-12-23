@@ -34,6 +34,9 @@ in or out:
 - No page renders an `aec-stack-*` element, and the browser never asks for the list. The SSR
   Worker writes `window.__AECI_MY_STACK__` into the page only when the switch is on. The browser
   still treats an API `404` as off, for the moment a deploy leaves the two Workers apart.
+- The help page `/docs/account/my-stack` is the docs 404, and no other help page, the sitemap or the
+  docs search index names My stack (AECI-2661, `STAGE_2_PRODUCT_DOCS_SPEC.md` §4 "A page can wait for
+  a feature"). On, all of them carry it.
 
 It is `"true"` on local dev, staging and demo, and `"false"` on production until the step A text is
 live there and Chris has tested the feature. Demo went on 2026-12-16 by Chris's ruling (AECI-2464),
@@ -42,8 +45,8 @@ the day its step A text took effect (`docs/environments.md` "My stack per tier")
 Steps C and D add their own gates when they are built.
 
 Step B, the public "used by N accounts" count, is gone (ruling 39). No public page shows anything drawn
-from a stack. A sort by match count is not a step. It returns only as its own `decision`, and the ranking
-page changes first (plan finding 5.1).
+from a stack. The one sort that reads the stack is the reader's own
+"Most matches with my stack" (ruling 14). It is not a ranking change.
 
 ## 2. Decisions this spec builds on
 
@@ -328,7 +331,7 @@ sits under the button: "Saved to your stack. View my stack". It holds no group c
 
 **The stack page (mock-ups 3a to 3i, 4).**
 
-- Layout: the title, a one-line lead and a help link. The add box, full width. The list. A sidebar with a
+- Layout: the title, a one-line lead and a help link, "How My stack works", to `/docs/account/my-stack` (AECI-2661). The add box, full width. The list. A sidebar with a
   privacy card holding the totals control, then the downloads. "Delete my stack" is a quiet link at the
   bottom of the page.
 - Empty: `aec-empty-state` with "Add the software your firm uses." The add box takes focus. The downloads
@@ -632,9 +635,10 @@ then land in the first version without holding up the first effective date, whic
 all six documents. The vendor total is worded as something we "may" do, because it does not exist until
 step C.
 
-The "Download my stack" line on `/docs/account/your-data` is a help page, not legal text. It ships with
-AECI-2464 (A7), the issue that switches My stack on in demo and production. The download button itself
-shipped in AECI-2218 (A4) behind the off switch, with no help text (corrected by AECI-2468).
+The help text is not legal text. It is `/docs/account/my-stack` and short passages in `your-data`,
+`signing-in` and `taxonomy`. It ships in every build and shows only where the switch is on (AECI-2661),
+so it goes live on production with the switch. What the production PR still owes the help pages is in
+`docs/HELP_IMPACT_REVIEW.md` §6.
 
 Text added before the first effective date is part of the first version and owes no 30-day notice (Q60).
 Text added after it is a material change and needs the notice and the `legal-account-change` email.

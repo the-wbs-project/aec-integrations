@@ -10,6 +10,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { STACK_GROUP_LABEL_MAX, STACK_MAX_GROUPS, STACK_MAX_ITEMS } from '@aeci/shared';
+
+import { STACK_FILTER_FROM } from '../account/stack/my-stack-page';
+import { STACK_SAVE_INTENT_TTL_MS } from '../account/stack/stack-save-intent';
 import { routes } from '../app.routes';
 import {
   LEGAL_ARCHIVE_PATHS,
@@ -21,12 +25,14 @@ import { legalVersionMatcher } from '../legal/legal-version-matcher';
 import {
   DOCS_PAGES,
   DOCS_SECTIONS,
+  type DocsManifest,
   type DocsSectionId,
   GENERAL_TO_VENDOR_LINK_ALLOWLIST,
   type DocsSectionMeta,
   type RawDocsPage,
   buildDocsManifest,
   docsGuideForPath,
+  docsManifestFor,
   docsNeighbours,
   docsSection,
   docsSectionsInGuide,
@@ -42,6 +48,7 @@ import { headingSlug } from './docs-markdown';
 import { DocsShellComponent, locate } from './docs-shell';
 import { DOCS_CHILD_ROUTES, DOCS_ROUTES } from './docs.routes';
 import { getDocsSnapshot } from './docs-archive-content';
+import { DOCS_FEATURES } from './docs-features';
 import { DOCS_ARCHIVES, DOCS_ARCHIVE_PATHS, DOCS_PAGE_VERSIONS } from './docs-page-versions';
 import {
   PLANS_ARCHIVE_PATHS,
@@ -55,6 +62,10 @@ import {
   RANKING_PAGE_KNOWN_VERSIONS,
   rankingArchivePath,
 } from './ranking-page-versions';
+
+/** The manifest with every per-tier feature on, and with none (AECI-2661). */
+const ALL_ON = docsManifestFor(DOCS_FEATURES);
+const ALL_OFF = docsManifestFor([]);
 
 // AECI-1265, AECI-1271: the vendor guide, overview and claiming first. Every
 // page keeps its `/docs/vendors/*` URL.
@@ -78,7 +89,7 @@ const VENDOR_SLUGS = [
 
 const REVIEWER_SLUGS = ['writing-a-review', 'requests-and-corrections'];
 
-const ACCOUNT_SLUGS = ['signing-in', 'your-data'];
+const ACCOUNT_SLUGS = ['signing-in', 'your-data', 'my-stack'];
 
 const GETTING_STARTED_SLUGS = [
   'about-aec-integrations',
@@ -505,15 +516,17 @@ describe('docs manifest', () => {
 
     // The folder is the section id and the file name is the slug (the manifest
     // enforces the first; `RawDocsPage` documents the second).
-    const sources = [
-      ...DOCS_PAGES.map((page) => ({
+    const sourcesOf = (manifest: DocsManifest) => [
+      ...manifest.pages.map((page) => ({
         file: `src/content/docs/${page.section}/${page.slug}.md`,
         hrefs: hrefsIn(page.html),
       })),
-      ...DOCS_SECTIONS.filter((section) => section.intro).map((section) => ({
-        file: `src/content/docs/${section.id}/_index.md`,
-        hrefs: hrefsIn(section.intro!.html),
-      })),
+      ...manifest.sections
+        .filter((section) => section.intro)
+        .map((section) => ({
+          file: `src/content/docs/${section.id}/_index.md`,
+          hrefs: hrefsIn(section.intro!.html),
+        })),
       // AECI-1619, AECI-1621: the recorded versions link like the live pages.
       ...DOCS_ARCHIVES.map(({ page, version }) => {
         const [section, slug] = page.split('/');
@@ -545,19 +558,26 @@ describe('docs manifest', () => {
       ]),
     );
 
-    const failures = findBrokenDocsLinks(sources, {
-      routePatterns,
-      docsHeadingIds: (path) => {
+    const docsHeadingIds =
+      (manifest: DocsManifest) =>
+      (path: string): string[] | undefined => {
         if (path === '/docs') return [];
         // AECI-1619, AECI-1621: a recorded version is served by its own route, not the manifest.
         const archive = DOCS_ARCHIVES.find((entry) => entry.path === path);
         if (archive) return headingIdsIn(getDocsSnapshot(archive.page, archive.version)!.html);
-        const html = getDocsPageByPath(path)?.html ?? getDocsSectionIndexByPath(path)?.intro?.html;
+        const index = getDocsSectionIndexByPath(path, manifest);
+        const html = getDocsPageByPath(path, manifest)?.html ?? index?.intro?.html;
         if (html !== undefined) return headingIdsIn(html);
-        return getDocsSectionIndexByPath(path) ? [] : undefined;
-      },
-    });
-    expect(failures).toEqual([]);
+        return index ? [] : undefined;
+      };
+    // AECI-2661: with every feature off too, so no page links one its tier does not serve.
+    for (const manifest of [ALL_ON, ALL_OFF]) {
+      const failures = findBrokenDocsLinks(sourcesOf(manifest), {
+        routePatterns,
+        docsHeadingIds: docsHeadingIds(manifest),
+      });
+      expect(failures).toEqual([]);
+    }
   }, 20_000); // Loads every lazy route table: over 5 s when the machine is loaded.
 
   // AECI-1259: the rail and every #link depend on these ids being unique and
@@ -811,6 +831,53 @@ describe('docs manifest', () => {
     }
   });
 
+  // AECI-2661: the limits are the ones the code enforces, and the privacy sentences keep the
+  // Privacy Policy's meaning.
+  it('describes My stack with the limits and privacy wording the code and policy use', () => {
+    const textOf = (slug: string): string =>
+      new DOMParser().parseFromString(getDocsPage('account', slug)!.html, 'text/html').body
+        .textContent ?? '';
+    const text = textOf('my-stack');
+    expect(text).toContain(`Your list holds up to ${STACK_MAX_ITEMS} products`);
+    expect(text).toContain(`You can have up to ${STACK_MAX_GROUPS} groups.`);
+    expect(text).toContain(`up to ${STACK_GROUP_LABEL_MAX} characters`);
+    expect(text).toContain(`within ${STACK_SAVE_INTENT_TTL_MS / 60_000} minutes`);
+    expect(text).toContain(`Once your list holds ${STACK_FILTER_FROM} or more products`);
+    expect(text).toContain(
+      'Our team does not look at it unless you ask us to help with it, we need to fix a fault or protect the service, or the law requires it. We disclose it to others only where the law compels us to.',
+    );
+    expect(text).toContain('never for fewer than 5 accounts and never who');
+    expect(text).toContain('backups for up to 30 days');
+    expect(text).toContain('It is not a ranking');
+    expect(textOf('your-data')).toContain('We delete your My stack list and its groups.');
+  });
+
+  // AECI-2661: with My stack off, no help page says it exists.
+  it('leaves My stack out of every page, link and heading while its switch is off', () => {
+    expect(getDocsPage('account', 'my-stack', ALL_OFF)).toBeUndefined();
+    expect(getDocsPage('account', 'my-stack')).toBeDefined();
+    expect(JSON.stringify(ALL_OFF)).not.toMatch(/my.stack/i);
+    // The rest of the docs is the same set of pages, in the same order.
+    expect(ALL_OFF.pages.map((page) => page.path)).toEqual(
+      ALL_ON.pages.filter((page) => page.needs === undefined).map((page) => page.path),
+    );
+    expect(indexableDocsPaths(ALL_OFF)).not.toContain('/docs/account/my-stack');
+  });
+
+  it('refuses a section whose every page waits for a feature', () => {
+    const source =
+      '---\ntitle: T\ndescription: D\nsection: account\norder: 1\nneeds: my-stack\nlast_updated: December 23, 2026\n---\n\nText.\n\n## Related\n\n- [Terms](/legal/terms).\n';
+    const meta = Object.fromEntries(
+      DOCS_SECTIONS.map(({ id }) => [
+        id,
+        { title: id, summary: id, audience: 'reviewer', order: 1 },
+      ]),
+    ) as unknown as Record<DocsSectionId, DocsSectionMeta>;
+    expect(() => buildDocsManifest(meta, { account: [{ slug: 't', source }] })).toThrow(
+      /no page that exists with every feature off/,
+    );
+  });
+
   it('describes reviews and accounts as the code ships them (AECI-1250)', () => {
     const textOf = (section: string, slug: string): string =>
       new DOMParser().parseFromString(getDocsPage(section, slug)!.html, 'text/html').body
@@ -881,7 +948,7 @@ describe('docsNeighbours', () => {
 
 describe('indexableDocsPaths', () => {
   it('lists /docs, every help page and the whole vendor guide (AECI-1253)', () => {
-    expect(indexableDocsPaths()).toEqual([
+    expect(indexableDocsPaths(ALL_ON)).toEqual([
       '/docs',
       '/docs/getting-started',
       ...GETTING_STARTED_SLUGS.map((slug) => `/docs/getting-started/${slug}`),
@@ -907,7 +974,7 @@ describe('indexableDocsPaths', () => {
       ...PLANS_ARCHIVE_PATHS,
       ...RANKING_ARCHIVE_PATHS,
     ]);
-    expect(indexableDocsPaths().some((path) => pathForcesNoindex(path))).toBe(false);
+    expect(indexableDocsPaths(ALL_ON).some((path) => pathForcesNoindex(path))).toBe(false);
   });
 });
 
@@ -1093,9 +1160,9 @@ describe('versioned docs pages (AECI-1619)', () => {
   });
 
   it('keeps the recorded pages out of the sitemap and the live pages in', () => {
-    expect(indexableDocsPaths()).toContain('/docs/vendors/plans');
-    expect(indexableDocsPaths()).toContain('/docs/trust/how-ranking-works');
-    for (const path of DOCS_ARCHIVE_PATHS) expect(indexableDocsPaths()).not.toContain(path);
+    expect(indexableDocsPaths(ALL_ON)).toContain('/docs/vendors/plans');
+    expect(indexableDocsPaths(ALL_ON)).toContain('/docs/trust/how-ranking-works');
+    for (const path of DOCS_ARCHIVE_PATHS) expect(indexableDocsPaths(ALL_ON)).not.toContain(path);
     expect(DOCS_PAGES.some((page) => DOCS_ARCHIVE_PATHS.includes(page.path))).toBe(false);
   });
 

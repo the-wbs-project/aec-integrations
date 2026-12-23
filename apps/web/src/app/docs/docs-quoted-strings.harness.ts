@@ -287,6 +287,12 @@ const INLINE_TAG =
 const NOT_TEXT_ATTRIBUTE =
   /^(?:[[(*#@]|i18n|class$|id$|data-|type$|href$|src$|role$|for$|name$|style$|rel$|target$|aria-(?:hidden|controls|labelledby|describedby)$)/;
 
+/**
+ * One tag. A quoted attribute value may hold `<` or `>` (`[attr.x]="n > 0 ? '' : null"`),
+ * so quoted values are skipped whole rather than ending the tag early.
+ */
+const TAG = /<(?:[^<>"]|"[^"]*")*>/g;
+
 /** Splits text into segments: `BREAK` marks a hard boundary. */
 const BREAK = '\uE001';
 
@@ -316,7 +322,7 @@ export function textSegments(literal: string): string[] {
     .replace(/<!--[\s\S]*?-->/g, BREAK);
   const split = (inline: string) =>
     text
-      .replace(/<[^<>]*>/g, (tag) => {
+      .replace(TAG, (tag) => {
         if (inline === '' && INLINE_TAG.test(tag)) return '';
         for (const attr of tag.matchAll(/([\w:.@[\]()*#-]+)\s*=\s*"([^"]*)"/g)) {
           if (!NOT_TEXT_ATTRIBUTE.test(attr[1] ?? '')) segments.push(attr[2] ?? '');
@@ -325,7 +331,7 @@ export function textSegments(literal: string): string[] {
       })
       .split(/[{}\uE001]|@(?:if|else if|else|for|switch|case|default|empty|defer)\b[^{]*/);
   segments.push(...split(BREAK));
-  if (/<[^<>]*>/.test(text)) segments.push(...split(''));
+  if (new RegExp(TAG.source).test(text)) segments.push(...split(''));
   // Words, or interpolations joined by literal text ("${SLOT} · ${SLOT}").
   return [...new Set(segments.map(normaliseText))].filter(
     (segment) => /[A-Za-z]/.test(segment) || /\uE000.*[^\s\uE000].*\uE000/.test(segment),

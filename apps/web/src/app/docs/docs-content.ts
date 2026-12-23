@@ -46,8 +46,20 @@
  * once, each linking its snapshot route (`<path>/v<version>`) and giving its
  * recorded date. A page not listed there may not carry `version`. The checks
  * mirror `checkChangeHistory` in `legal/legal-versions.ts`.
+ *
+ * **Pages that follow a tier's switch (AECI-2661).** This module is built once and is the
+ * same on every tier, but a feature may be on in one tier and off in another. A page with
+ * frontmatter `needs: my-stack`, and a passage between `docs:if my-stack` and `docs:endif`
+ * comment lines (`docs-features.ts`), exist only in a manifest built with that feature on.
+ * {@link docsManifestFor} returns the manifest for a set of features. Everything a visitor
+ * can reach must read that one: the components through `DOCS_MANIFEST`
+ * (`docs-manifest.ts`), the sitemap and the search push by passing their tier's features.
+ * `DOCS_SECTIONS`, `DOCS_PAGES` and the default arguments below are the FULL manifest,
+ * every feature on. They are for the route table, whose gated routes carry a `canMatch`,
+ * and for specs.
  */
 import signingInMd from '../../content/docs/account/signing-in.md';
+import myStackMd from '../../content/docs/account/my-stack.md';
 import yourDataMd from '../../content/docs/account/your-data.md';
 import aboutMd from '../../content/docs/getting-started/about-aec-integrations.md';
 import checkingMd from '../../content/docs/getting-started/checking-before-you-buy.md';
@@ -76,8 +88,14 @@ import plansMd from '../../content/docs/vendors/plans.md';
 import replyingMd from '../../content/docs/vendors/replying-to-reviews.md';
 import seatMd from '../../content/docs/vendors/your-seat.md';
 import { parseFrontmatter } from '../legal/legal-frontmatter';
+import {
+  DOCS_FEATURES,
+  type DocsFeature,
+  applyDocsFeatures,
+  parseDocsNeeds,
+} from './docs-features';
 import { pathForcesNoindex } from './docs-indexing';
-import { type DocsBlock, type DocsHeading, renderDocsBody } from './docs-markdown';
+import { type DocsBlock, type DocsBody, type DocsHeading, renderDocsBody } from './docs-markdown';
 import { DOCS_PAGE_VERSIONS, type DocsPageVersions } from './docs-page-versions';
 
 export type { DocsBlock, DocsHeading, DocsWidget } from './docs-markdown';
@@ -148,6 +166,8 @@ export interface DocsPage {
   readonly cta?: 'managed';
   /** Frontmatter `version`, on a page in `DOCS_PAGE_VERSIONS` only (AECI-1619, AECI-1621). */
   readonly version?: string;
+  /** Frontmatter `needs`: the page exists only where this feature is on (AECI-2661). */
+  readonly needs?: DocsFeature;
 }
 
 /** A section's optional landing copy, rendered on its index page. */
@@ -281,6 +301,7 @@ const SECTION_PAGES: Readonly<Partial<Record<DocsSectionId, readonly RawDocsPage
   account: [
     { slug: 'signing-in', source: signingInMd },
     { slug: 'your-data', source: yourDataMd },
+    { slug: 'my-stack', source: myStackMd },
   ],
   vendors: [
     { slug: 'overview', source: vendorOverviewMd },
@@ -405,13 +426,34 @@ function checkDocsVersions(
   }
 }
 
+/**
+ * Rendered bodies by their Markdown. The manifests of two feature sets share almost every
+ * page, so the second one parses only the bodies that differ.
+ */
+const renderedBodies = new Map<string, DocsBody>();
+
+function renderBody(body: string): DocsBody {
+  let rendered = renderedBodies.get(body);
+  if (!rendered) {
+    rendered = renderDocsBody(body);
+    renderedBodies.set(body, rendered);
+  }
+  return rendered;
+}
+
+/** The page, or `undefined` when it needs a feature that is not in `features`. */
 function buildPage(
   section: DocsSectionId,
   meta: DocsSectionMeta,
   { slug, source }: RawDocsPage,
   pageVersions: Readonly<Record<string, DocsPageVersions>>,
-): DocsPage {
-  const { data, body } = parseFrontmatter(source);
+  features: readonly DocsFeature[],
+): DocsPage | undefined {
+  const { data, body: raw } = parseFrontmatter(source);
+  const where = `${section}/${slug}`;
+  const needs = parseDocsNeeds(data['needs'], where);
+  if (needs !== undefined && !features.includes(needs)) return undefined;
+  const body = applyDocsFeatures(raw, features, where);
   if (data['section'] !== section) {
     throw new Error(`Docs page "${slug}" declares section "${data['section']}", not "${section}"`);
   }
@@ -423,7 +465,7 @@ function buildPage(
   if (cta !== undefined && cta !== 'managed') {
     throw new Error(`Docs page "${section}/${slug}" has an unknown frontmatter cta "${cta}"`);
   }
-  const { html, blocks, h2s, links } = renderDocsBody(body);
+  const { html, blocks, h2s, links } = renderBody(body);
   if (h2s.at(-1)?.text !== 'Related') {
     throw new Error(`Docs page "${section}/${slug}" does not end in a "## Related" list`);
   }
@@ -441,6 +483,7 @@ function buildPage(
     slug,
     path,
     ...(data['version'] === undefined ? {} : { version: data['version'] }),
+    ...(needs === undefined ? {} : { needs }),
     title: data['title'] ?? '',
     description: data['description'] ?? '',
     order,
@@ -542,6 +585,7 @@ export function buildDocsManifest(
   // Empty by default, so a fixture manifest may reuse a real slug such as `plans`.
   // The real manifest passes `DOCS_PAGE_VERSIONS`.
   pageVersions: Readonly<Record<string, DocsPageVersions>> = {},
+  features: readonly DocsFeature[] = DOCS_FEATURES,
 ): DocsManifest {
   const sections: DocsSection[] = [];
   const introLinks = new Map<DocsSectionId, readonly string[]>();
@@ -553,7 +597,13 @@ export function buildDocsManifest(
     if (sectionMeta.singlePage && raw.length > 1) {
       throw new Error(`Docs section "${id}" is single-page but registers ${raw.length} pages`);
     }
-    const pages = raw.map((page) => buildPage(id, sectionMeta, page, pageVersions));
+    const pages = raw.flatMap(
+      (page) => buildPage(id, sectionMeta, page, pageVersions, features) ?? [],
+    );
+    // The section's index route has no `canMatch`, so it must exist on every tier.
+    if (pages.every((page) => page.needs !== undefined)) {
+      throw new Error(`Docs section "${id}" has no page that exists with every feature off`);
+    }
     const seen = new Map<number, string>();
     for (const page of pages) {
       const clash = seen.get(page.order);
@@ -605,13 +655,32 @@ export function buildDocsManifest(
   return { sections, pages: sections.flatMap((section) => section.pages) };
 }
 
-const MANIFEST = buildDocsManifest(
-  SECTION_META,
-  SECTION_PAGES,
-  SECTION_INTROS,
-  GENERAL_TO_VENDOR_LINK_ALLOWLIST,
-  DOCS_PAGE_VERSIONS,
-);
+const manifests = new Map<string, DocsManifest>();
+
+/**
+ * The real manifest with exactly these features on (AECI-2661). Built once per set. A page
+ * or passage that needs a feature outside the set is not in it anywhere.
+ */
+export function docsManifestFor(features: readonly DocsFeature[]): DocsManifest {
+  const on = DOCS_FEATURES.filter((feature) => features.includes(feature));
+  const key = on.join(',');
+  let manifest = manifests.get(key);
+  if (!manifest) {
+    manifest = buildDocsManifest(
+      SECTION_META,
+      SECTION_PAGES,
+      SECTION_INTROS,
+      GENERAL_TO_VENDOR_LINK_ALLOWLIST,
+      DOCS_PAGE_VERSIONS,
+      on,
+    );
+    manifests.set(key, manifest);
+  }
+  return manifest;
+}
+
+/** Every feature on. Not what a tier shows: see {@link docsManifestFor}. */
+const MANIFEST = docsManifestFor(DOCS_FEATURES);
 
 /** Sections with at least one page, in section order. Empty sections never appear. */
 export const DOCS_SECTIONS: readonly DocsSection[] = MANIFEST.sections;
@@ -633,8 +702,12 @@ export function docsSection(section: DocsSectionId): readonly DocsPage[] {
 }
 
 /** The page with this section id and slug, or `undefined`. */
-export function getDocsPage(section: string, slug: string): DocsPage | undefined {
-  return DOCS_PAGES.find((page) => page.section === section && page.slug === slug);
+export function getDocsPage(
+  section: string,
+  slug: string,
+  manifest: DocsManifest = MANIFEST,
+): DocsPage | undefined {
+  return manifest.pages.find((page) => page.section === section && page.slug === slug);
 }
 
 /** The page served at this path, or `undefined`. */
@@ -687,9 +760,9 @@ export function docsNeighbours(
 /**
  * The docs paths `sitemap.xml` lists: `/docs`, each section index, each page,
  * minus anything `pathForcesNoindex` covers. A single-page section contributes
- * its one path once.
+ * its one path once. The manifest is required: the caller names its tier's features.
  */
-export function indexableDocsPaths(manifest: DocsManifest = MANIFEST): readonly string[] {
+export function indexableDocsPaths(manifest: DocsManifest): readonly string[] {
   const paths = ['/docs'];
   for (const section of manifest.sections) {
     if (section.hasIndex) paths.push(section.path);

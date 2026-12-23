@@ -207,7 +207,12 @@ on. Absent or any other value is off:
   `404 NOT_FOUND`, before the session guard (AECI-2474).
 - **SSR Worker** (`apps/web/wrangler.jsonc`, AECI-2474): `/account/stack` renders the not-found
   page with a 404, no page renders an `aec-stack-*` element, and the page carries no
-  `window.__AECI_MY_STACK__`, so the browser never asks for the list.
+  `window.__AECI_MY_STACK__`, so the browser never asks for the list. The help page
+  `/docs/account/my-stack` is a 404, and no other help page nor the sitemap names My stack
+  (AECI-2661).
+- **Docs search index**: `push-docs.mjs` reads the SSR Worker's var for the tier it pushes, on every
+  staging deploy and production promote, so a flip reaches docs search with the deploy. Demo reads
+  `production_docs`, so demo's docs search does not find the My stack page while production is off.
 
 It is a plain var, so no secret and no preflight. `apps/api/src/lib/my-stack.spec.ts` pins the
 API's four blocks. `apps/web/src/my-stack-enabled.spec.ts` fails when any web block differs from

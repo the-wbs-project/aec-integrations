@@ -198,6 +198,20 @@ describe('MyStackPage (AECI-2507)', () => {
     expect(el.textContent).toContain('No products in this group yet.');
   });
 
+  // AECI-2661: mock-ups 3a and 3b put a help link under the lead. The help page exists
+  // wherever this page does, so the link never opens a 404.
+  it.each([
+    ['empty', stack({ items: [], groups: [] })],
+    ['populated', stack()],
+  ])('links "How My stack works" to its help page when the list is %s', async (_, data) => {
+    const { fixture, el } = setup({ getStack: vi.fn(async () => data) });
+    await render(fixture);
+
+    const help = el.querySelector<HTMLAnchorElement>('[data-testid="stack-help-link"]');
+    expect(help?.textContent?.trim()).toBe('How My stack works');
+    expect(help?.getAttribute('href')).toBe('/docs/account/my-stack');
+  });
+
   it('hides the "Ungrouped" heading until a group exists', async () => {
     const { fixture, el } = setup({
       getStack: vi.fn(async () => stack({ groups: [], items: [item('item-1', 'Procore', null)] })),

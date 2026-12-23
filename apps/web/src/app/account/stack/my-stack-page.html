@@ -17,6 +17,17 @@
   >
     The software your firm uses. Only you see this list.
   </p>
+  <!-- The help link of mock-ups 3a and 3b: the help page exists wherever this page does (AECI-2661). -->
+  <p class="mt-1">
+    <a
+      [class]="linkClass"
+      class="inline-flex min-h-11 items-center text-t-14"
+      routerLink="/docs/account/my-stack"
+      data-testid="stack-help-link"
+      i18n="@@myStack.helpLink"
+      >How My stack works</a
+    >
+  </p>
 
   <!-- The page's one polite live region: the load, then each change. Always rendered,
        so a screen reader is already watching it. -->

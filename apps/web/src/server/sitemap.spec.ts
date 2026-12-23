@@ -22,6 +22,7 @@ import {
 // AECI-1253. The real derivation is pinned in
 // `app/docs/docs-content.component.spec.ts`.
 vi.mock('../app/docs/docs-content', () => ({
+  docsManifestFor: () => ({ sections: [], pages: [] }),
   indexableDocsPaths: () => [
     '/docs',
     '/docs/reviewers',
@@ -256,11 +257,10 @@ describe('staticSitemapEntries', () => {
     for (const entry of docs) expect(entry.lastmod, entry.loc).toBeUndefined();
   });
 
-  it('takes the docs paths from an injected loader', async () => {
-    const entries = await staticSitemapEntries('https://aecintegrations.com/', async () => [
-      '/docs',
-      '/docs/faq',
-    ]);
+  it('takes the docs paths from an injected loader, told the tier features (AECI-2661)', async () => {
+    const load = vi.fn(async () => ['/docs', '/docs/faq']);
+    const entries = await staticSitemapEntries('https://aecintegrations.com/', ['my-stack'], load);
+    expect(load).toHaveBeenCalledExactlyOnceWith(['my-stack']);
     const docs = entries.filter((e) => e.loc.includes('/docs'));
     expect(docs.map((e) => e.loc)).toEqual([
       'https://aecintegrations.com/docs',

@@ -12,6 +12,7 @@ import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import {
   DOCS_SECTIONS,
   type DocsSectionId,
@@ -30,7 +31,11 @@ async function renderAt(
 ): Promise<{ host: HTMLElement; harness: RouterTestingHarness }> {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
-    providers: [provideRouter([{ path: 'docs', children: DOCS_ROUTES }])],
+    // Every feature on, to match the full manifest below (AECI-2661).
+    providers: [
+      provideRouter([{ path: 'docs', children: DOCS_ROUTES }]),
+      { provide: MY_STACK_ON, useValue: true },
+    ],
   });
   const harness = await RouterTestingHarness.create(url);
   await harness.fixture.whenStable();
