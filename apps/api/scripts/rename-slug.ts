@@ -1,11 +1,11 @@
 /**
  * rename-slug.ts — change the slug of a live vendor or product and leave a 301 behind
  * (AECI-1960). The Node shell around the tested core `src/lib/rename-slug.ts`: argv,
- * `wrangler d1 execute` I/O, the purge call and `console`. Same shape as
- * `retract-product.ts`.
+ * Postgres I/O through `scripts/lib/pg-script.ts` (AECI-2636), the purge call and
+ * `console`. Same shape as `retract-product.ts`.
  *
  * WHAT IT DOES (on `--apply`):
- *   1. D1, one batch: a precondition sentinel, the slug `UPDATE` with a watermark-safe
+ *   1. Database, one SERIALIZABLE transaction: a precondition sentinel, the slug `UPDATE` with a watermark-safe
  *      `updated_at`, the `slug_redirects` row old to new (and the removal of any
  *      redirect FROM the new slug), and the `vendor.updated` / `product.updated`
  *      audit row. A verify read follows.
@@ -19,13 +19,18 @@
  *
  * SAFETY:
  *   - Dry run by default: it prints the plan, the statements and the follow-ups.
- *   - Refuses `--apply` on production without `--allow-production`.
+ *   - Refuses any production run, a dry run included, without `--allow-production`.
+ *   - Connects as the tier's `readonly` role for a dry run and as `app` for `--apply`.
  *   - Refuses a new slug that is not canonical, is reserved, or is already held.
  *   - The batch's first statement aborts the whole batch if the row moved since the
  *     dry run, so nothing is half-written.
  *
- * USAGE (from apps/api; remote needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID):
+ * USAGE (from apps/api). The database connection string comes from
+ * `AECI_PG_URL_<TIER>_READONLY` for a dry run and `AECI_PG_URL_<TIER>_APP` for `--apply`.
+ * The `sitemap:dirty` put still goes through `wrangler kv`, so a remote `--apply` also
+ * needs CLOUDFLARE_API_TOKEN with Workers KV edit:
  *   pnpm --filter @aeci/api ops:rename-slug -- --vendor <uuid> --to superhuman --env staging
+ *   pnpm --filter @aeci/api ops:rename-slug -- --vendor <uuid> --to superhuman --env production --allow-production
  *   pnpm --filter @aeci/api ops:rename-slug -- --product <uuid> --to openasset-source \
  *     --env production --apply --allow-production --operator you@example.com --issue AECI-N
  *   pnpm --filter @aeci/api ops:rename-slug -- --product <uuid> --to new-slug --local --apply
@@ -68,63 +73,24 @@ import {
   type RetractCliTarget,
 } from '../src/lib/retract-followups';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import {
+  describePgTarget,
+  pgRows,
+  pgTargetFor,
+  pgTransaction,
+  type PgTarget,
+} from './lib/pg-script';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 
-interface Target extends RetractCliTarget {
-  db: string;
+/** The `wrangler kv` target for the sitemap put. The database is reached through Postgres. */
+function kvTargetFor(args: RenameArgs): RetractCliTarget {
+  if (!args.env) return { label: 'local', flags: ['--local'], remote: false };
+  return { label: args.env, flags: ['--env', args.env, '--remote'], remote: true };
 }
 
-function targetFor(args: RenameArgs): Target {
-  if (!args.env)
-    return { label: 'local', db: 'aeci-app-preview', flags: ['--local'], remote: false };
-  return {
-    label: args.env,
-    db: `aeci-app-${args.env}`,
-    flags: ['--env', args.env, '--remote'],
-    remote: true,
-  };
-}
-
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
-  meta?: { changes?: number };
-}
-
-class D1ExecError extends Error {
-  constructor(
-    message: string,
-    readonly output: string,
-  ) {
-    super(message);
-  }
-}
-
-function runD1<T>(target: Target, sql: string): D1ExecResult<T>[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if ((res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new Error(
-        '`wrangler` not found. Run via pnpm:\n  pnpm --filter @aeci/api ops:rename-slug -- …',
-      );
-    }
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Edit, Account→Workers KV Storage→Edit) and CLOUDFLARE_ACCOUNT_ID.`
-      : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
-    throw new D1ExecError(
-      `wrangler d1 execute failed on "${target.db}" (exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-      `${res.stderr ?? ''}\n${res.stdout ?? ''}`,
-    );
-  }
-  const start = res.stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${res.stdout}`);
-  return JSON.parse(res.stdout.slice(start)) as D1ExecResult<T>[];
+/** The database target: `readonly` for a dry run, `app` for `--apply`. */
+export function pgTargetOfRename(args: Pick<RenameArgs, 'env' | 'apply'>): PgTarget {
+  return pgTargetFor(args.env, args.apply ? 'app' : 'readonly');
 }
 
 /** `POST /admin/purge` on the tier. Returns whether it answered 200. */
@@ -162,7 +128,7 @@ async function purge(env: keyof typeof TIER_HOSTS, tags: readonly string[]): Pro
   return false;
 }
 
-function markSitemapDirty(target: Target): boolean {
+function markSitemapDirty(target: RetractCliTarget): boolean {
   const res = spawnSync('wrangler', sitemapDirtyWranglerArgs(target, new Date().toISOString()), {
     encoding: 'utf8',
   });
@@ -182,9 +148,9 @@ ops:rename-slug — rename a live vendor or product slug and leave a 301 (AECI-1
 
   --vendor <id> | --product <id>    the row to rename (exactly one)
   --to <slug>                       the new slug, in canonical form
-  --env staging|demo|production     the tier, or --local for the seeded local D1
+  --env staging|demo|production     the tier, or --local for the local database
   --apply                           write. Dry run otherwise
-  --allow-production                required with --apply on production
+  --allow-production                required for any production run, a dry run included
   --operator <email>                recorded in the audit row's metadata
   --issue <AECI-N>                  recorded in the audit row and the redirect reason
   --reason <text>                   recorded the same way
@@ -192,7 +158,15 @@ ops:rename-slug — rename a live vendor or product slug and leave a 301 (AECI-1
 `);
 }
 
-export async function main(argv: string[]): Promise<number> {
+export interface RenameIo {
+  /** An open database for the target (a spec passes the test database's). */
+  sdb?: ScriptDb;
+  env?: Readonly<Record<string, string | undefined>>;
+  /** Skip the `wrangler kv` sitemap put and the purge (a spec has neither). */
+  offline?: boolean;
+}
+
+export async function main(argv: string[], io: RenameIo = {}): Promise<number> {
   const parsed = parseRenameArgs(argv);
   if (parsed.kind === 'help') {
     usage();
@@ -204,24 +178,37 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   const args = parsed;
-  const target = targetFor(args);
-  if (target.remote && !process.env.CLOUDFLARE_API_TOKEN) {
-    console.warn('⚠  CLOUDFLARE_API_TOKEN is unset. wrangler --remote will fail to authenticate.');
-  }
+  const target = kvTargetFor(args);
+  const pgTarget = pgTargetOfRename(args);
 
   console.log('── rename-slug ─────────────────────────────────────────────');
   console.log(`Mode:  ${args.apply ? 'APPLY' : 'DRY RUN'}`);
-  console.log(
-    `DB:    ${target.db}${target.remote ? ` (--env ${target.label}, remote)` : ' (local)'}`,
-  );
+  console.log(`DB:    ${describePgTarget(pgTarget)}`);
   console.log('');
 
+  const sdb =
+    io.sdb ?? (await openScriptDb(pgTarget, { env: io.env, applicationName: 'rename-slug' }));
+  try {
+    return await run(args, target, pgTarget, sdb, io);
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
+}
+
+async function run(
+  args: RenameArgs,
+  target: RetractCliTarget,
+  pgTarget: PgTarget,
+  sdb: ScriptDb,
+  io: RenameIo,
+): Promise<number> {
+  const client = sdb.client;
+
   const preflight = parsePreflight(
-    runD1<PreflightRow>(target, buildPreflightSql(args.entity, args.id, args.newSlug))[0]
-      ?.results ?? [],
+    await pgRows<PreflightRow>(client, buildPreflightSql(args.entity, args.id, args.newSlug)),
   );
   if (!preflight) {
-    console.error(`No ${args.entity} with id ${args.id} in ${target.db}.`);
+    console.error(`No ${args.entity} with id ${args.id} on ${pgTarget.tier}.`);
     return 1;
   }
   const refused = refusal(preflight, args.newSlug);
@@ -239,10 +226,12 @@ export async function main(argv: string[]): Promise<number> {
   const endpointMoves =
     args.entity === 'product'
       ? parseEndpointMovesCount(
-          runD1<{ touching: number; dropped: number }>(
-            target,
-            buildEndpointMovesCountSql(oldSlug, args.newSlug),
-          )[0]?.results[0],
+          (
+            await pgRows<{ touching: number; dropped: number }>(
+              client,
+              buildEndpointMovesCountSql(oldSlug, args.newSlug),
+            )
+          )[0],
         )
       : undefined;
   const auditId = randomUUID();
@@ -269,19 +258,16 @@ export async function main(argv: string[]): Promise<number> {
     console.log(line);
   }
   console.log('');
-  console.log('Statements (one batch)');
+  console.log('Statements (one transaction)');
   for (const s of statements) console.log(`  ${s}`);
   console.log('');
 
-  const queued =
-    runD1<{ url: string }>(target, buildQueuedUrlSql(args.entity, oldSlug))[0]
-      ?.results.map((r) => r.url)
-      .filter((u) => isOldSlugUrl(args.entity, oldSlug, u)) ?? [];
+  const queued = (await pgRows<{ url: string }>(client, buildQueuedUrlSql(args.entity, oldSlug)))
+    .map((r) => r.url)
+    .filter((u) => isOldSlugUrl(args.entity, oldSlug, u));
 
   if (!args.apply) {
-    console.log(
-      `Dry run. Nothing written. Re-run with --apply${args.env === 'production' ? ' --allow-production' : ''} to write.`,
-    );
+    console.log('Dry run. Nothing written. Re-run with --apply to write.');
     console.log('');
     console.log('After --apply, these would remain:');
     console.log(
@@ -305,31 +291,35 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   try {
-    runD1<unknown>(target, statements.join('\n'));
+    await pgTransaction(client, async () => {
+      for (const statement of statements) await client.query(statement);
+    });
   } catch (err) {
-    if (err instanceof D1ExecError && isPreconditionAbort(err.output)) {
+    if (isPreconditionAbort(err)) {
       console.error(PRECONDITION_ABORT_MESSAGE);
       return 1;
     }
     throw err;
   }
-  const verify =
-    runD1<VerifyRow>(target, buildVerifySql(args.entity, args.id, oldSlug, auditId))[0]?.results ??
-    [];
+  const verify = await pgRows<VerifyRow>(
+    client,
+    buildVerifySql(args.entity, args.id, oldSlug, auditId),
+  );
   const problems = verifyProblems(verify, args.newSlug);
   if (problems.length > 0) {
-    console.error(`✗ D1: the verify read disagrees: ${problems.join('; ')}.`);
+    console.error(`✗ Database: the verify read disagrees: ${problems.join('; ')}.`);
     return 1;
   }
   const row = verify.find((r) => r.kind === 'row');
-  console.log(`✓ D1: ${args.entity} now at "${args.newSlug}", updated_at ${row?.b ?? '?'}.`);
+  console.log(`✓ Database: ${args.entity} now at "${args.newSlug}", updated_at ${row?.b ?? '?'}.`);
   console.log(`   Redirect ${oldSlug} → ${args.newSlug} and audit row ${auditId} written.`);
   console.log('');
 
   let purged = !target.remote;
-  if (args.env && !args.skipCache) purged = await purge(args.env, tags);
+  if (io.offline) console.log('Cache and sitemap: skipped (offline).');
+  else if (args.env && !args.skipCache) purged = await purge(args.env, tags);
   else if (args.skipCache) console.log('Cache: skipped (--skip-cache).');
-  const sitemapMarked = markSitemapDirty(target);
+  const sitemapMarked = io.offline ? false : markSitemapDirty(target);
   console.log('');
 
   console.log(

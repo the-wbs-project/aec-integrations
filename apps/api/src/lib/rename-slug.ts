@@ -7,8 +7,9 @@
  * (Coda to Superhuman) and AECI-1574 (`openasset-connector` to `openasset-source`) each
  * did it with a hand-edited SQL folder. This module is those folders as one command.
  *
- * **What the write does, in one `wrangler d1 execute` batch** (the CLI has no Worker
- * binding, so a multi-statement execute is its `db.batch`, as for `ops:retract-product`):
+ * **What the write does, in one transaction** (the CLI has no Worker binding, so it runs
+ * the statements in order inside one SERIALIZABLE Postgres transaction, its `runBatch`,
+ * AECI-2636):
  *   0. A sentinel that aborts the batch unless the row still has the old slug and no
  *      row holds the new one. It covers a change between the dry run and the apply.
  *   1. The `UPDATE` of `slug` and `updated_at`. The stamp is the watermark-safe
@@ -26,7 +27,7 @@
  *   5. The §26.1 audit row: `vendor.updated` or `product.updated`, actor `system`,
  *      the slug in `before_state` and `after_state`, the operator in `metadata`.
  *
- * Pure: no I/O. `scripts/rename-slug.ts` owns wrangler, fetch and `console`.
+ * Pure: no I/O. `scripts/rename-slug.ts` owns the database, fetch and `console`.
  * Procedure: `docs/runbooks/catalog.md` "Rename a live slug".
  */
 import { slugify, SlugReservedError } from '@aeci/shared/slug';
@@ -51,7 +52,7 @@ export const TIER_HOSTS = {
 export type RemoteEnv = keyof typeof TIER_HOSTS;
 
 /** The token the batch's first statement raises when a precondition no longer holds.
- *  `json()` on it is malformed JSON, so the statement errors and D1 rolls the batch back. */
+ *  `aeci_abort` raises SQLSTATE AE001 with it, and the transaction rolls back. */
 export const RENAME_PRECONDITION_TOKEN = 'rename-slug-precondition-failed';
 
 function lit(v: string | null | undefined): string {
@@ -86,8 +87,9 @@ const BOOLEAN_FLAGS = ['--apply', '--allow-production', '--local', '--skip-cache
 
 /**
  * Parse argv. Unknown flags are refused, so a typo fails instead of being ignored.
- * Dry run unless `--apply`. `--apply` on production needs `--allow-production`; a
- * production dry run does not, because it only reads.
+ * Dry run unless `--apply`. Any production run needs `--allow-production`, a dry run
+ * included: a production connection is always a deliberate act (`scripts/lib/pg-script.ts`,
+ * AECI-2636).
  */
 export function parseRenameArgs(argv: readonly string[]): ParsedRenameArgs {
   const values: Record<string, string> = {};
@@ -142,10 +144,11 @@ export function parseRenameArgs(argv: readonly string[]): ParsedRenameArgs {
   }
 
   const apply = booleans.has('--apply');
-  if (apply && env === 'production' && !booleans.has('--allow-production')) {
+  if (env === 'production' && !booleans.has('--allow-production')) {
     return {
       kind: 'error',
-      message: 'Refusing to --apply against PRODUCTION without --allow-production.',
+      message:
+        'Refusing to connect to production without --allow-production. Re-run with it if you mean production.',
     };
   }
   const reason = values['--reason'];
@@ -280,6 +283,15 @@ export interface EndpointMovesCount {
   dropped: number;
 }
 
+/**
+ * `a < b` in byte order, whatever the database locale. Slug pairs are kept canonical in
+ * byte order. The locale is open (AECI-2596) and no clause may depend on it, so the
+ * comparison runs on the UTF-8 bytes, which `bytea` orders bytewise.
+ */
+function binaryLess(a: string, b: string): string {
+  return `convert_to(${a}, 'UTF8') < convert_to(${b}, 'UTF8')`;
+}
+
 /** The pair's other slug, on a moves row with one side equal to `oldSlug`. */
 function otherSide(oldSlug: string, alias = ''): string {
   const a = `${alias}"from_product_a_slug"`;
@@ -299,8 +311,8 @@ function droppedMovesPredicate(oldSlug: string, newSlug: string): string {
     `(m."from_product_a_slug" = ${oldSlug} OR m."from_product_b_slug" = ${oldSlug}) AND (` +
     `${other} = ${newSlug} OR EXISTS (SELECT 1 FROM "integration_endpoint_moves" x ` +
     `WHERE x."integration_id" = m."integration_id" ` +
-    `AND x."from_product_a_slug" = CASE WHEN ${newSlug} < ${other} THEN ${newSlug} ELSE ${other} END ` +
-    `AND x."from_product_b_slug" = CASE WHEN ${newSlug} < ${other} THEN ${other} ELSE ${newSlug} END))`
+    `AND x."from_product_a_slug" = CASE WHEN ${binaryLess(newSlug, other)} THEN ${newSlug} ELSE ${other} END ` +
+    `AND x."from_product_b_slug" = CASE WHEN ${binaryLess(newSlug, other)} THEN ${other} ELSE ${newSlug} END))`
   );
 }
 
@@ -326,9 +338,9 @@ export function parseEndpointMovesCount(
  * `integration_endpoint_moves` (`DATABASE_SCHEMA.md` §4.3a). First the DELETE of the rows
  * a rewrite cannot keep, then the UPDATE. The UPDATE keeps each pair canonical
  * (`from_product_a_slug < from_product_b_slug`). Each column is a CASE on how the new slug
- * sorts against the other side, so a row whose order flips swaps its columns. SQLite
- * evaluates every SET expression against the row as it was, so both CASEs read the old
- * values.
+ * sorts against the other side, in byte order ({@link binaryLess}), so a row whose order
+ * flips swaps its columns. Postgres evaluates every SET expression against the row as it
+ * was, so both CASEs read the old values.
  */
 export function buildEndpointMovesStatements(oldSlug: string, newSlug: string): string[] {
   const o = lit(oldSlug);
@@ -337,8 +349,8 @@ export function buildEndpointMovesStatements(oldSlug: string, newSlug: string): 
   return [
     `DELETE FROM "integration_endpoint_moves" AS m WHERE ${droppedMovesPredicate(o, n)};`,
     `UPDATE "integration_endpoint_moves" SET ` +
-      `"from_product_a_slug" = CASE WHEN ${n} < ${other} THEN ${n} ELSE ${other} END, ` +
-      `"from_product_b_slug" = CASE WHEN ${n} < ${other} THEN ${other} ELSE ${n} END ` +
+      `"from_product_a_slug" = CASE WHEN ${binaryLess(n, other)} THEN ${n} ELSE ${other} END, ` +
+      `"from_product_b_slug" = CASE WHEN ${binaryLess(n, other)} THEN ${other} ELSE ${n} END ` +
       `WHERE "from_product_a_slug" = ${o} OR "from_product_b_slug" = ${o};`,
   ];
 }
@@ -349,7 +361,7 @@ export function redirectReason(i: Pick<RenamePlanInput, 'issue' | 'reason'>): st
   return `${lead}${i.reason ?? 'live slug renamed'} (ops:rename-slug).`;
 }
 
-/** The statements of the one batch, in order. Join with a newline to execute. */
+/** The statements of the one batch, in order. Run each in one transaction. */
 export function buildRenameStatements(i: RenamePlanInput): string[] {
   const t = TABLE[i.entity];
   const id = lit(i.preflight.row.id);
@@ -398,10 +410,10 @@ export function buildRenameStatements(i: RenamePlanInput): string[] {
   ];
 }
 
-/** Did an `--apply` execute fail because the batch's sentinel fired? SQLite reports
- *  only "malformed JSON", and the sentinel is the batch's only `json()` call on text. */
-export function isPreconditionAbort(output: string): boolean {
-  return isAbortError(output, RENAME_PRECONDITION_TOKEN);
+/** Did an `--apply` fail because the batch's sentinel fired? Reads the SQLSTATE (AE001)
+ *  or the token, on the error or on its text. */
+export function isPreconditionAbort(error: unknown): boolean {
+  return isAbortError(error, RENAME_PRECONDITION_TOKEN);
 }
 
 export const PRECONDITION_ABORT_MESSAGE =
@@ -500,8 +512,8 @@ export function oldPaths(entity: RenameEntity, oldSlug: string): string[] {
 }
 
 /** A read of the Search Console queue rows that may name the old slug. The match is a
- *  plain substring test ({@link containsText}) because D1 rejects long LIKE patterns;
- *  {@link isOldSlugUrl} then keeps only whole path segments. */
+ *  plain substring test ({@link containsText}), so a `%` or `_` in a slug is not a
+ *  wildcard; {@link isOldSlugUrl} then keeps only whole path segments. */
 export function buildQueuedUrlSql(entity: RenameEntity, oldSlug: string): string {
   const needles =
     entity === 'vendor'

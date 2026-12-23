@@ -331,8 +331,8 @@ it. You are executing a decision, not making one.
    Set `ADMIN_PURGE_TOKEN` in the shell first. After its verify, the run purges the edge cache
    itself: both endpoints, the connector, their vendors and each deleted row's pair page
    (AECI-2352). Without the token it prints the `POST /admin/purge` calls for you to run.
-4. Afterwards: `db:reconcile-algolia-drift -- --env production` to measure orphans (purge with
-   `--apply --allow-production`), then `RECONCILE_ENV=production db:reconcile-counts --
+4. Afterwards: `db:reconcile-algolia-drift -- --env production --allow-production` to measure
+   orphans (purge with `--apply`), then `RECONCILE_ENV=production db:reconcile-counts --
    --allow-production` as an independent check on the count repair (repair with `-- --fix
    --allow-production`). The
    consumer repairs product counts inside each delete batch (AECI-2224). So a run that stopped
@@ -837,32 +837,34 @@ Not an alert. This is the procedure for changing the slug of a vendor or product
 
 Slugs are immutable by default (`STAGE_1_PHASE_2_SPEC.md` §6.2). Promote never sends or changes one. Its update branch keeps the stored slug, so a rename is done on the app side with `ops:rename-slug` (AECI-1960). There is no admin action for it. It is an ops command, not a migration: a rename touches rows that exist only on one tier, and as a migration its redirect rows would land on every fresh database pointing at nothing (ruled 2026-10-28).
 
-**What `--apply` does.** One `wrangler d1 execute` batch, so it lands whole or not at all:
+**What `--apply` does.** One SERIALIZABLE Postgres transaction, so it lands whole or not at all:
 
 1. A sentinel that aborts the batch if the row no longer has the old slug, or another row took the new one, since the dry run.
 2. The `slug` update, with `updated_at` stamped by the database clock and never at or behind the Algolia watermark. The 08:00 UTC sync then rewrites the record.
 3. The removal of any redirect from the new slug. The sitemap leaves out every redirected slug, and a rename back would otherwise leave a cycle.
 4. One `slug_redirects` row from the old slug to the new one (`DATABASE_SCHEMA.md` §4.3b). The detail resolvers and the pair route then 301 the old URLs.
-5. For a product only, the rewrite of the old slug in `integration_endpoint_moves` (`DATABASE_SCHEMA.md` §4.3a). That table keys a moved edge's old pair page on two product slugs. An old pair URL 301s to the new slug first, and the empty pair there looks up its moves under the new slug. Without the rewrite it finds nothing, and the reader lands on an empty `noindex` page. Each pair stays in slug order, so a row whose order flips swaps its columns. A row whose rewrite already exists for the same edge, or that would pair the new slug with itself, is dropped. The dry run prints both counts as "pair moves", and the audit row records them. A vendor rename does not touch the table.
+5. For a product only, the rewrite of the old slug in `integration_endpoint_moves` (`DATABASE_SCHEMA.md` §4.3a). That table keys a moved edge's old pair page on two product slugs. An old pair URL 301s to the new slug first, and the empty pair there looks up its moves under the new slug. Without the rewrite it finds nothing, and the reader lands on an empty `noindex` page. Each pair stays in slug order, compared byte by byte so the database locale never decides it. A row whose order flips swaps its columns. A row whose rewrite already exists for the same edge, or that would pair the new slug with itself, is dropped. The dry run prints both counts as "pair moves", and the audit row records them. A vendor rename does not touch the table.
 6. One `vendor.updated` / `product.updated` audit row with the slug in `before_state` and `after_state`, actor `system`, and `--operator`, `--issue` and `--reason` in `metadata`.
 
 It then reads the result back, calls `POST /admin/purge` on the tier with `vendor:` or `product:` for the old and the new slug plus `route:404`, and marks the sitemap dirty. The purge needs `ADMIN_PURGE_TOKEN` in the shell, and on staging and demo also `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. Without them it prints the call as a follow-up. Detail pages cache for 900 s, so a missed purge only delays the change.
 
 **Run it.** Dry run first, on staging, then production. The dry run prints the plan, the statements, and the follow-ups that would remain. The vendor or product id comes from `/admin` or the preflight read. Production needs Chris's go-ahead.
 
+The dry run connects as the tier's read-only role, so export `AECI_PG_URL_PRODUCTION_READONLY` first. `--apply` connects as the app role and needs `AECI_PG_URL_PRODUCTION_APP`. Every production run needs `--allow-production`, the dry run too. The sitemap mark still goes through `wrangler kv`, so `--apply` also needs `CLOUDFLARE_API_TOKEN` with Workers KV edit.
+
 ```bash
-pnpm --filter @aeci/api ops:rename-slug -- --vendor VENDOR_UUID --to new-slug --env production
+pnpm --filter @aeci/api ops:rename-slug -- --vendor VENDOR_UUID --to new-slug --env production --allow-production
 pnpm --filter @aeci/api ops:rename-slug -- --vendor VENDOR_UUID --to new-slug --env production --apply --allow-production --operator you@thewbsproject.com --issue AECI-N
 ```
 
-Use `--product PRODUCT_UUID` for a product. The new slug must be in canonical form (lowercase letters, digits, single hyphens), not reserved, and not held by another row. `--local` runs it on the seeded local D1.
+Use `--product PRODUCT_UUID` for a product. The new slug must be in canonical form (lowercase letters, digits, single hyphens), not reserved, and not held by another row. `--local` runs it on the local database (`AECI_PG_URL_LOCAL_READONLY` or `AECI_PG_URL_LOCAL_APP`).
 
 **What stays manual.** The command prints these last, in run order, and leaves out the ones that do not apply:
 
 1. **The sitemap or the purge**, only if the command's own write or call failed.
 2. **Promote from the review app** (production). The review app stores the slug a promote returns, and no tool writes its `supabase_slug` directly. Then read `supabaseSlug` back with the `aeci-review` read tools. If the vendor has `owned_at` set, promote skips the vendor row, and the review app's vendor copy needs a look by hand.
 3. **Optional: rewrite the dependent search records.** Product records carry the vendor slug, and integration records carry product slugs. The nightly sync rewrites only rows whose `updated_at` moved, so those cards link the old URL, which 301s. The step prints the `db:algolia-reset-watermark` command for `products` (vendor rename) or `integrations` (product rename).
-4. **Report queued old-slug URLs.** The command lists the `gsc_recrawl_queue` rows that name the old slug. They were queued before the redirect existed and now only 301. The IndexNow drain drops its own copies before sending (`indexnow-drain.ts`). Do not delete queue rows without a ruling. For AECI-1574 Chris ruled to delete them, once the promote had queued the new-slug URLs. `scripts/ops/2026-11-openasset-slug-rename/delete-queued-old-slug.sql` is the template. It matches with `substr` because D1 rejects a long LIKE pattern as too complex.
+4. **Report queued old-slug URLs.** The command lists the `gsc_recrawl_queue` rows that name the old slug. They were queued before the redirect existed and now only 301. The IndexNow drain drops its own copies before sending (`indexnow-drain.ts`). Do not delete queue rows without a ruling. For AECI-1574 Chris ruled to delete them, once the promote had queued the new-slug URLs. `scripts/ops/2026-11-openasset-slug-rename/delete-queued-old-slug.sql` is the record of that run. It is D1 SQL and historical. On Postgres, match with `strpos("url", '/products/OLD_SLUG') > 0` and run it in one transaction as the app role.
 5. **Check the old URLs.** With a browser user agent (the WAF answers curl's default with 403), `curl -sI` each URL the step names. Each should return `301` with `location` on the new slug.
 
 **Rollback** is the same command with the old slug as `--to`. It removes the redirect from the slug it restores and writes its own audit row.

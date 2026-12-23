@@ -1,10 +1,13 @@
 /**
- * `ops:rename-slug` core (AECI-1960). The statements run against a real SQLite built
- * from every migration (`test/d1.ts`), in one transaction, the way the CLI's single
- * `wrangler d1 execute` runs them as one D1 batch.
+ * `ops:rename-slug` core (AECI-1960). The statements run against the test Postgres built
+ * from the baseline (`test/d1.ts`), in one transaction, the way the CLI runs them
+ * (AECI-2636).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { main as renameMain, pgTargetOfRename } from '../../scripts/rename-slug';
+import { pgUrlEnvVar } from '../../scripts/lib/pg-script';
+import { scriptDbOver } from '../../scripts/lib/pg-script-db';
 import { makeTestDb } from '../test/d1';
 
 import {
@@ -132,10 +135,14 @@ describe('parseRenameArgs', () => {
     });
   });
 
-  it('refuses a production write without --allow-production, and allows the dry run', () => {
+  it('refuses any production run without --allow-production, a dry run included', () => {
     const prod = ['--product', 'p1', '--to', 'x', '--env', 'production'];
-    expect(parseRenameArgs(prod)).toMatchObject({ kind: 'run', apply: false });
+    expect(parseRenameArgs(prod)).toMatchObject({ kind: 'error' });
     expect(parseRenameArgs([...prod, '--apply'])).toMatchObject({ kind: 'error' });
+    expect(parseRenameArgs([...prod, '--allow-production'])).toMatchObject({
+      kind: 'run',
+      apply: false,
+    });
     expect(parseRenameArgs([...prod, '--apply', '--allow-production'])).toMatchObject({
       kind: 'run',
       apply: true,
@@ -230,7 +237,7 @@ describe('buildRenameStatements against the migrated schema', () => {
       vendor_id: 'v1',
       product_id: null,
     });
-    // jsonb columns come back as JSON text with Postgres's own spacing.
+    // jsonb normalises the text, so compare the values, not the bytes.
     expect(JSON.parse(audit.before_state!)).toEqual({ slug: 'coda' });
     expect(JSON.parse(audit.after_state!)).toEqual({ slug: 'superhuman' });
     expect(JSON.parse(audit.metadata!)).toMatchObject({
@@ -312,13 +319,11 @@ describe('buildRenameStatements against the migrated schema', () => {
       issue: undefined,
       reason: undefined,
     });
-    let message = '';
-    try {
-      await t.transaction(async () => await t.exec(statements.join('\n')));
-    } catch (err) {
-      message = (err as Error).message;
-    }
-    expect(isPreconditionAbort(message)).toBe(true);
+    const err = await t
+      .transaction(async () => await t.exec(statements.join('\n')))
+      .then(() => null)
+      .catch((e: unknown) => e);
+    expect(isPreconditionAbort(err)).toBe(true);
     expect(await t.get(`SELECT slug FROM products WHERE id = 'p1'`)).toEqual({
       slug: 'coda',
     });
@@ -379,6 +384,15 @@ describe('integration_endpoint_moves rewrite on a product rename', () => {
     await addMove(t, 'e1', 'coda', 'procore');
     await apply(t, 'product', 'p1', 'zz-docs');
     expect(await moves(t)).toEqual([{ integration_id: 'e1', a: 'procore', b: 'zz-docs' }]);
+    t.dispose();
+  });
+
+  it('orders the pair in byte order, never by the database locale (AECI-2596 is open)', async () => {
+    const t = await seeded();
+    const { statements } = await apply(t, 'product', 'p1', 'zz-docs');
+    const movesSql = statements.filter((x) => x.includes('integration_endpoint_moves')).join('\n');
+    expect(movesSql).toContain(`convert_to('zz-docs', 'UTF8') <`);
+    expect(movesSql).not.toMatch(/COLLATE/i);
     t.dispose();
   });
 
@@ -601,5 +615,61 @@ describe('renameFollowUps', () => {
     const local = renameFollowUps({ ...base, env: undefined, purged: false });
     expect(local).toHaveLength(1);
     expect(local[0]).toContain('-- --local --entity integrations');
+  });
+});
+
+describe('scripts/rename-slug.ts on Postgres (AECI-2636)', () => {
+  it('connects as readonly for a dry run and as app for --apply', () => {
+    expect(pgTargetOfRename({ env: 'staging', apply: false })).toEqual({
+      tier: 'staging',
+      role: 'readonly',
+      envVar: pgUrlEnvVar('staging', 'readonly'),
+    });
+    expect(pgTargetOfRename({ env: undefined, apply: true }).envVar).toBe(
+      pgUrlEnvVar('local', 'app'),
+    );
+  });
+
+  it('a dry run writes nothing, and --apply renames in one transaction', async () => {
+    const t = await seeded();
+    const sdb = scriptDbOver(t.db.$client);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const argv = ['--vendor', 'v1', '--to', 'superhuman', '--local', '--issue', 'AECI-1960'];
+      expect(await renameMain(argv, { sdb, offline: true })).toBe(0);
+      expect(await t.get(`SELECT slug FROM vendors WHERE id = 'v1'`)).toEqual({ slug: 'coda' });
+
+      expect(await renameMain([...argv, '--apply'], { sdb, offline: true })).toBe(0);
+      expect(await t.get(`SELECT slug FROM vendors WHERE id = 'v1'`)).toEqual({
+        slug: 'superhuman',
+      });
+      expect((await redirects(t)).map((r) => [r.from_slug, r.to_slug])).toEqual([
+        ['coda', 'superhuman'],
+      ]);
+      expect(await t.get('SELECT count(*) AS n FROM audit_log')).toEqual({ n: 1 });
+    } finally {
+      vi.restoreAllMocks();
+      t.dispose();
+    }
+  });
+
+  it('refuses a held slug before any write', async () => {
+    const t = await seeded();
+    const sdb = scriptDbOver(t.db.$client);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(
+        await renameMain(['--product', 'p1', '--to', 'taken', '--local', '--apply'], {
+          sdb,
+          offline: true,
+        }),
+      ).toBe(1);
+      expect(err.mock.calls.flat().join(' ')).toContain('already held');
+      expect(await t.get('SELECT count(*) AS n FROM audit_log')).toEqual({ n: 0 });
+    } finally {
+      vi.restoreAllMocks();
+      t.dispose();
+    }
   });
 });
