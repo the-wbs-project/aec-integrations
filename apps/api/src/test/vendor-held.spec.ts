@@ -76,7 +76,8 @@ describe('the DDL probe', () => {
       expect(ddlHasColumn(ddl, 'claimed_at')).toBe(true);
       expect(ddlHasColumn(ddl, 'origin')).toBe(true);
       const sql = vendorHeldColumnsSql('i', ddl);
-      expect(sql).toBe('i.claimed_at AS claimedAt, i.origin AS origin');
+      // Quoted: Postgres folds an unquoted `AS claimedAt` to `claimedat` (AECI-2636).
+      expect(sql).toBe('i.claimed_at AS "claimedAt", i.origin AS origin');
       await expect(t.all(`SELECT ${sql} FROM integrations i`)).resolves.not.toThrow();
     } finally {
       t.dispose();
@@ -90,7 +91,7 @@ describe('the DDL probe', () => {
       expect(ddlHasColumn(ddl, 'claimed_at')).toBe(false);
       expect(ddlHasColumn(ddl, 'origin')).toBe(false);
       const sql = vendorHeldColumnsSql('i', ddl);
-      expect(sql).toBe('NULL AS claimedAt, NULL AS origin');
+      expect(sql).toBe('NULL AS "claimedAt", NULL AS origin');
       await expect(t.all(`SELECT ${sql} FROM integrations i`)).resolves.not.toThrow();
     } finally {
       t.dispose();
@@ -101,14 +102,16 @@ describe('the DDL probe', () => {
     const t = await makeTestDb();
     try {
       const ddl = (await catalogDdl(t, 'connector_evidenced_pairs'))!;
-      expect(vendorHeldColumnsSql('e', ddl)).toBe('e.claimed_at AS claimedAt, e.origin AS origin');
+      expect(vendorHeldColumnsSql('e', ddl)).toBe(
+        'e.claimed_at AS "claimedAt", e.origin AS origin',
+      );
     } finally {
       t.dispose();
     }
     const pre = await tierWithoutVendorHeld('connector_evidenced_pairs');
     try {
       const ddl = (await catalogDdl(pre, 'connector_evidenced_pairs'))!;
-      expect(vendorHeldColumnsSql('e', ddl)).toBe('NULL AS claimedAt, NULL AS origin');
+      expect(vendorHeldColumnsSql('e', ddl)).toBe('NULL AS "claimedAt", NULL AS origin');
     } finally {
       pre.dispose();
     }
@@ -426,9 +429,19 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
       });
       for (const statement of statements) await t.run(statement);
 
-      const threads = await t.all(
-        `SELECT id, claim_id, anchor_snapshot, closed_at, closed_reason FROM claim_threads ORDER BY id`,
-      );
+      // `anchor_snapshot` is `jsonb`, which reads back as text with its own spacing, so
+      // it is compared parsed.
+      const threads = (
+        await t.all<Record<string, unknown>>(
+          `SELECT id, claim_id, anchor_snapshot, closed_at, closed_reason FROM claim_threads ORDER BY id`,
+        )
+      ).map((r) => ({
+        ...r,
+        anchor_snapshot:
+          typeof r.anchor_snapshot === 'string'
+            ? JSON.stringify(JSON.parse(r.anchor_snapshot))
+            : r.anchor_snapshot,
+      }));
       expect(threads).toEqual([
         {
           id: 't-closed',

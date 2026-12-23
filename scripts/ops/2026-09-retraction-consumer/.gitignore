@@ -8,9 +8,10 @@
 # on every run.
 #
 # KEEP THE ROLLBACK SOMEWHERE. It is the statement-level undo and it is not in git. The
-# database-level backstop is Cloudflare D1 Time Travel (30 days, whole database); attach the
-# file to the issue, or record its Time Travel bookmark, before the window closes. See the
-# README's account of the run that lost one.
+# database-level backstop is a point-in-time restore of the whole database. On Postgres
+# (ADR 0065) that window is short (2 days on PlanetScale), where D1 Time Travel kept 30, so
+# attach the file to the issue right after the run. See the README's account of the run
+# that lost one.
 preflight-*.json
 rollback-*.sql
 

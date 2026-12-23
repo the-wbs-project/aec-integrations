@@ -1158,7 +1158,7 @@ const idLines = [
   '#     2026-09-07 cleanup a one-off nobody can replay.',
   '# pendingRetractions is a DIFFERENT class with a different repair — those ids are not',
   '# stranded rows to rule on, they are deletions already ruled on upstream:',
-  '#   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production',
+  '#   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --allow-production',
   ...BUCKETS.flatMap((b) =>
     buckets[b].length === 0
       ? []

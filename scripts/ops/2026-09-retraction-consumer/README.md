@@ -89,6 +89,62 @@ It takes whatever the feed holds. It stays here rather than becoming a `pnpm ops
 because `docs/CICD_PLAN.md` §7.1 says `AECI_MCP_TOKEN` never reaches a Worker and no runtime
 code here talks to the review app — keeping it in `scripts/ops/` keeps that literally true.
 
+## How to run it on Postgres (AECI-2636)
+
+DRAFT for the AECI-2594 move, pending the go ruling AECI-2600. The app database is Postgres,
+so the consumer no longer shells out to `wrangler d1 execute`. It connects with `pg` through
+`../2026-09-stranded-row-audit/pg-reader.mjs`, which follows the rules of
+`apps/api/scripts/lib/pg-script.ts`. Every command in the run records below is the D1 form.
+They are history. Use the forms in this section.
+
+What the run needs in the shell:
+
+| Variable | When | What it holds |
+|---|---|---|
+| `AECI_MCP_TOKEN` | every run | the review-app token that reads the feed and confirms it |
+| `AECI_PG_URL_<TIER>_READONLY` | a dry run, `--detect-only` | the `readonly` role's connection string |
+| `AECI_PG_URL_<TIER>_APP` | `--apply` | the `app` role's connection string |
+| `ADMIN_PURGE_TOKEN` | `--apply`, optional | lets the run purge the edge cache itself |
+
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are no longer read. The connection string
+is never printed. An unset one exits `2` and names the variable.
+
+What changed for the operator:
+
+- `--env` is required. The tiers are `local`, `staging`, `demo` and `production`.
+- `--env production` needs `--allow-production` on a dry run too, as every pg script does.
+- Each delete batch is one SERIALIZABLE transaction. A batch commits whole or not at all,
+  and a serialization failure reruns the batch, up to 3 times. The order inside a batch is
+  unchanged: vendor stamp, audit rows, thread detach, deletes, count repair.
+- Every camelCase column alias is quoted, so `claimedAt` reaches `isVendorHeld`. Unquoted,
+  Postgres folds it to `claimedat`, and a vendor-held row would read as AECi's.
+- The rollback file uses `ON CONFLICT DO NOTHING`. Replay it in one transaction with
+  `psql --single-transaction -f`. The whole-database backstop is a point-in-time restore,
+  not D1 Time Travel (ADR 0065).
+
+A journal run, dry run first:
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --allow-production
+```
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count <N>
+```
+
+A ruling run:
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --allow-production --ruling scripts/ops/2026-09-retraction-consumer/rulings/<file>.json
+```
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count <N> --ruling scripts/ops/2026-09-retraction-consumer/rulings/<file>.json
+```
+
+`apps/api/src/test/retraction-consumer-run.spec.ts` drives a dry run and an `--apply` run
+against the Postgres test database, and runs the vendor-held read on vendor-held rows.
+
 ## What ran — 2026-09-13, 214 rows (AECI-882)
 
 ```

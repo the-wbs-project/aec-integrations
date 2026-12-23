@@ -120,6 +120,15 @@ function workerDbName(): string {
   return dbName(`${inject('pgRunPrefix')}_w${pool}`);
 }
 
+/**
+ * A connection string for this worker's test database, for a spec that drives an ops
+ * script through its own `pg` connection (`retraction-consumer-run.spec.ts`). Call it
+ * after `makeTestDb()`, so the database exists and has the template's schema.
+ */
+export function testDbUrl(): string {
+  return withDatabase(inject('pgUrl'), workerDbName());
+}
+
 async function connectWorker(opts: { fresh?: boolean } = {}): Promise<WorkerDb> {
   const url = inject('pgUrl');
   const template = inject('pgTemplate');

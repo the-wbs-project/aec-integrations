@@ -1913,11 +1913,12 @@ describe('vendor reach stamp (AECI-2193)', () => {
 
   it("names algolia-sync's watermark key", () => {
     expect(VENDOR_FRESHNESS_STAMP_SQL).toContain(`'${ALGOLIA_WATERMARK_KEY}'`);
-    // The retraction consumer's plain-ESM copies (AECI-2193, AECI-2224) are the D1 text.
-    // That one-off folder is historical since the Postgres move (`scripts/ops/README.md`),
-    // so its copies no longer track these. They still name the same watermark key.
+    // The retraction consumer's plain-ESM copies (AECI-2193, AECI-2224). AECI-2636 ported
+    // the consumer to Postgres, so its copies are the rendered text again, byte for byte.
     expect(CONSUMER_VENDOR_STAMP).toContain(`'${ALGOLIA_WATERMARK_KEY}'`);
     expect(CONSUMER_PRODUCT_STAMP).toContain(`'${ALGOLIA_WATERMARK_KEY}'`);
+    expect(CONSUMER_VENDOR_STAMP).toBe(VENDOR_FRESHNESS_STAMP_SQL);
+    expect(CONSUMER_PRODUCT_STAMP).toBe(PRODUCT_FRESHNESS_STAMP_SQL);
   });
 });
 

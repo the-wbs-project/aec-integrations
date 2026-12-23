@@ -19,7 +19,7 @@ Two folders hold tools that still run. They are not one-offs.
 | Folder | State |
 |---|---|
 | `2026-09-stranded-row-audit/` | **Live, ported.** `promote-strand-audit.yml` runs `audit.mjs` daily. It reads Postgres as the read-only role through `pg-reader.mjs` (AECI-2636). |
-| `2026-09-retraction-consumer/` | **Live, NOT ported.** The runbooks and the strand audit's failure text still name `consume.mjs`. It still runs `wrangler d1 execute`. It must be ported before it is used on Postgres. Its vendor-held projection also has an unquoted `claimedAt` alias, which Postgres folds to `claimedat`, so a vendor-held row would read as AECi's. |
+| `2026-09-retraction-consumer/` | **Live, ported.** The runbooks and the strand audit's failure text name `consume.mjs`. It connects through the audit's `pg-reader.mjs`: a dry run reads as the read-only role, `--apply` writes as the `app` role, and each delete batch is one transaction (AECI-2636). Its camelCase aliases are quoted, so `claimedAt` reaches `isVendorHeld`. `retraction-consumer-run.spec.ts` drives a dry run and an apply on the test database. Its README's "How to run it on Postgres" section has the commands. |
 
 ## The loose SQL files
 

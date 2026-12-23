@@ -2,16 +2,17 @@
 // batch: the vendor freshness stamp (AECI-2193), and the product `integration_count`
 // repair with its `updated_at` stamp (AECI-2224).
 //
-// Pure, dependency-free, no I/O. Imported by `consume.mjs` and executed against a migrated
-// SQLite image by `apps/api/src/test/retraction-consumer-repair.spec.ts`, because
-// `scripts/ops/**` has no test harness of its own.
+// Pure, dependency-free, no I/O. Imported by `consume.mjs` and executed against the
+// Postgres test database by `apps/api/src/test/retraction-consumer-repair.spec.ts`, because
+// `scripts/ops/**` has no test harness of its own. Postgres SQL since AECI-2636 (DRAFT for
+// the AECI-2594 move).
 //
 // ─── WHY THESE RIDE IN THE DELETE BATCH ──────────────────────────────────────
 //
 // A re-run builds its plan from the rows still live. A row a committed batch deleted reads
 // as already gone and is never re-planned, so any repair that ran in a later write is lost
 // for good if the run stops between the two. Each batch therefore carries its own repairs,
-// after its deletes, in the same `wrangler d1 execute --file`.
+// after its deletes, in the same transaction.
 //
 // ─── WHY THE DATABASE CLOCK ──────────────────────────────────────────────────
 //
@@ -19,8 +20,9 @@
 // before the write can fall at or before a sync's cutoff while the row is still invisible
 // to that sync, and the sync then steps past it. The stamps are the copies of
 // `VENDOR_FRESHNESS_STAMP_SQL` and `PRODUCT_FRESHNESS_STAMP_SQL` in
-// `apps/api/src/lib/retract-product.ts`: the commit's own clock, and never at or behind the
-// stored watermark for that entity. `retract-product.spec.ts` pins both copies.
+// `apps/api/src/lib/retract-product.ts`: the database clock at the write, and never at or
+// behind the stored watermark for that entity. `retract-product.spec.ts` pins both copies
+// equal to the text the dialect module renders.
 //
 // Both are derived writes (ADR 0022): no `audit_log` row. The batch's per-row
 // `integration.deleted` rows already record the change.
@@ -30,8 +32,8 @@ import { ddlHasColumn } from './vendor-held.mjs';
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Ids are interpolated, not bound — `wrangler d1 execute` has no bind parameters. That is
- * safe only because every id here came from the review app or from D1 as a uuid; this
+ * Ids are interpolated, not bound: each batch is a list of SQL texts. That is safe only
+ * because every id here came from the review app or from the database as a uuid; this
  * assertion is what keeps it that way if the source ever changes.
  */
 export function sqlIdList(ids) {
@@ -41,15 +43,29 @@ export function sqlIdList(ids) {
   return ids.map((id) => `'${id}'`).join(',');
 }
 
+/** The stored timestamp text of `instant`: UTC, milliseconds, a `Z` (`isoText` in the dialect). */
+const isoText = (instant) =>
+  `to_char((${instant}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
+/**
+ * The watermark-safe stamp for one sync entity, as `freshnessStamp` in
+ * `apps/api/src/lib/retract-product.ts` renders it: the later of the database clock and
+ * one millisecond past the stored watermark field. A watermark that does not parse reads
+ * NULL and falls back to the clock.
+ */
+function freshnessStamp(entity) {
+  const field = `(jsonb_path_query_first((sc."value")::jsonb, 'strict $.${entity}'::jsonpath, '{}'::jsonb, true) #>> '{}')`;
+  const parsed = `(CASE WHEN pg_input_is_valid(${field}, 'timestamptz') THEN (${field})::timestamptz END)`;
+  const now = isoText('clock_timestamp()');
+  const past = `coalesce((SELECT ${isoText(`${parsed} + ('+0.001 seconds'::text)::interval`)} FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), '')`;
+  return `(CASE WHEN ${now} IS NULL OR ${past} IS NULL THEN NULL ELSE greatest(${now}, ${past}) END)`;
+}
+
 /** AECI-2193: a copy of `VENDOR_FRESHNESS_STAMP_SQL` in `apps/api/src/lib/retract-product.ts`. */
-export const VENDOR_FRESHNESS_STAMP_SQL =
-  `max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(sc."value", '$.vendors'), '+0.001 seconds') ` +
-  `FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), ''))`;
+export const VENDOR_FRESHNESS_STAMP_SQL = freshnessStamp('vendors');
 
 /** AECI-2224: a copy of `PRODUCT_FRESHNESS_STAMP_SQL` in `apps/api/src/lib/retract-product.ts`. */
-export const PRODUCT_FRESHNESS_STAMP_SQL =
-  `max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(sc."value", '$.products'), '+0.001 seconds') ` +
-  `FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), ''))`;
+export const PRODUCT_FRESHNESS_STAMP_SQL = freshnessStamp('products');
 
 /**
  * AECI-2193: stamp the vendors of `productIds`. A vendor's search count is its reach over
@@ -88,11 +104,11 @@ export function countRepairFilters({ integrationsDdl, pairsDdl, productsDdl }) {
   const pairsVetoFilter = ddlHasColumn(pairsDdl, 'vetoed_at') ? 'AND vetoed_at IS NULL' : '';
   // AECI-1238: a row touching a hidden product is not live either, the same clause as
   // `liveIntegrationSql` / `liveEvidencedPairSql`. Probed on `products` (migration 0113).
-  // AECI-2395: read through the partial `products_hidden_idx`, as the shared clause does.
-  // Migration 0113 adds that index with the column, so the column probe covers it.
+  // Postgres has no index hint (SQLite's `INDEXED BY`): the planner picks the partial
+  // `products_hidden_idx` itself, as it does for the shared clause.
   const hiddenEndpointFilter = (columns) =>
     ddlHasColumn(productsDdl, 'hidden_at')
-      ? `AND NOT EXISTS (SELECT 1 FROM products lh_hp INDEXED BY products_hidden_idx WHERE lh_hp.id IN (${columns}) AND lh_hp.hidden_at IS NOT NULL)`
+      ? `AND NOT EXISTS (SELECT 1 FROM products lh_hp WHERE lh_hp.id IN (${columns}) AND lh_hp.hidden_at IS NOT NULL)`
       : '';
   return {
     liveFilter,

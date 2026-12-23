@@ -1,6 +1,6 @@
 /**
  * AECI-2224: the retraction consumer's derived repairs, executed against the migrated
- * schema. `scripts/ops/**` has no test harness, and `derived-repair.mjs` is pure, so it
+ * Postgres schema (AECI-2636). `scripts/ops/**` has no test harness, and `derived-repair.mjs` is pure, so it
  * is tested here the way `vendor-held.spec.ts` tests its sibling.
  *
  * Two gaps are pinned closed:
@@ -186,16 +186,17 @@ describe('consume.mjs writes the repair in the delete batch (AECI-2224)', () => 
   it('pushes the repair after the deletes and before the batch write', () => {
     const deletes = source.search(/table: 'connector_evidenced_pairs',\s+anchorColumn/);
     const repair = source.indexOf('sql.push(...productCountRepairSql(batchProducts');
-    const write = source.indexOf('scratch, `delete-${i}`);');
+    const write = source.indexOf('await db.transaction(sql); // delete-${i}');
     expect(deletes).toBeGreaterThan(0);
     expect(repair).toBeGreaterThan(deletes);
     expect(write).toBeGreaterThan(repair);
   });
 
   it('runs the taxonomy term recount once, in a finally after the batch loop', () => {
-    const loopEnd = source.indexOf('} finally {');
-    const recount = source.indexOf("d1Write(target, termRecountSql, scratch, 'taxonomy-counts')");
-    expect(loopEnd).toBeGreaterThan(source.indexOf('scratch, `delete-${i}`);'));
+    // The batch loop's own `finally`, not the one in `main` that closes the connection.
+    const loopEnd = source.indexOf('} finally {\n    // Once, after the last batch');
+    const recount = source.indexOf('await db.transaction([termRecountSql]); // taxonomy-counts');
+    expect(loopEnd).toBeGreaterThan(source.indexOf('await db.transaction(sql); // delete-${i}'));
     expect(recount).toBeGreaterThan(loopEnd);
     // Never pushed into a batch.
     expect(source).not.toContain('sql.push(termRecountSql)');
@@ -316,9 +317,9 @@ describe('retraction consumer edge-cache purge (AECI-2352)', () => {
       join(process.cwd(), '..', '..', 'scripts/ops/2026-09-retraction-consumer/consume.mjs'),
       'utf8',
     );
-    const verify = source.indexOf('const verification = verifyDeleted(target, deleted);');
-    const purge = source.indexOf('await purgeTier(envName, purgeTags)');
-    const confirm = source.indexOf('await confirmRetractions(confirmToken);');
+    const verify = source.indexOf('const verification = await verifyDeleted(db, deleted);');
+    const purge = source.indexOf('await io.purgeTier(envName, purgeTags');
+    const confirm = source.indexOf('await confirmRetractions(confirmToken, io.openMcpSession);');
     expect(verify).toBeGreaterThan(0);
     expect(purge).toBeGreaterThan(verify);
     expect(confirm).toBeGreaterThan(purge);

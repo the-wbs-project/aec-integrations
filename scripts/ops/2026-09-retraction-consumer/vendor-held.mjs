@@ -27,23 +27,68 @@
 //
 // ─── WHY THE COLUMNS ARE PROBED, NOT ASSUMED ─────────────────────────────────
 //
-// These tools run against DEPLOYED databases, and migrations `0044` (`integrations`)
-// and `0049` (`connector_evidenced_pairs`, AECI-1088) reach each tier
-// only when that tier is next deployed. Production can lag `main` by days. A query
-// that names `claimed_at` on a database without the column fails outright, which is
-// "could not check" (exit 2) every day until the promote lands. So each lane reads the
-// table's DDL once and asks {@link vendorHeldColumnsSql} for a projection that
-// degrades to `NULL` where a column is absent. A database without the columns cannot
-// hold a claimed or vendor-created row, so the degraded answer is also the correct one.
+// These tools run against DEPLOYED databases, and on D1 migrations `0044`
+// (`integrations`) and `0049` (`connector_evidenced_pairs`, AECI-1088) reached each tier
+// only when that tier was next deployed. A query that names `claimed_at` on a database
+// without the column fails outright, which is "could not check" (exit 2). So the
+// consumer reads the table's definition once and asks {@link vendorHeldColumnsSql} for a
+// projection that degrades to `NULL` where a column is absent. A database without the
+// columns cannot hold a claimed or vendor-created row, so the degraded answer is also
+// the correct one.
+//
+// On Postgres (AECI-2636, DRAFT for AECI-2594) every tier starts from one baseline that
+// has every column, so the probe always finds them. It stays because the specs pin the
+// degraded path. Postgres keeps no `CREATE TABLE` text, so {@link pgTableDdlSql} builds
+// one from `information_schema.columns`: each column quoted, then its type.
+//
+// ─── THE ALIAS IS QUOTED ─────────────────────────────────────────────────────
+//
+// Postgres folds an unquoted `AS claimedAt` to `claimedat`. {@link isVendorHeld} does not
+// read that key, so an unquoted alias makes every vendor-held row read as AECi's and the
+// consumer would delete it. Every camelCase alias in these lanes is quoted for the same
+// reason. The projection matches `vendorHeldSelectSql` in
+// `../2026-09-stranded-row-audit/pg-reader.mjs`, and `retraction-consumer-run.spec.ts`
+// pins the two equal.
 
 /** The two columns the rule reads. `integrations` gained them in migration 0044 and
  *  `connector_evidenced_pairs` in migration 0049 (AECI-1088). */
 export const VENDOR_HELD_COLUMNS = ['claimed_at', 'origin'];
 
+/** A plain table name, safe to inline as a quoted literal. */
+const TABLE_NAME_RE = /^[a-z_][a-z0-9_]*$/;
+
+function checkedTable(table) {
+  if (!TABLE_NAME_RE.test(table)) throw new Error(`Not a plain table name: ${table}`);
+  return table;
+}
+
 /**
- * Does this `CREATE TABLE` statement (from `sqlite_master.sql`) declare `column`?
- * Matches a quoted or bare identifier at a column-definition position followed by
- * a declared type, so a name inside a CHECK expression does not count. Columns added by `ALTER TABLE … ADD` are rewritten into this text by SQLite.
+ * The read that stands in for `sqlite_master.sql` on Postgres: one row whose `sql` is a
+ * `CREATE TABLE` text built from `information_schema.columns`, each column quoted and
+ * then its type. No row when the table does not exist. The same text the specs build
+ * with `catalogDdl` (`apps/api/src/test/pg-catalog.ts`).
+ */
+export function pgTableDdlSql(table) {
+  return (
+    `SELECT 'CREATE TABLE "' || table_name || '" (' || ` +
+    `string_agg('"' || column_name || '" ' || data_type, ', ' ORDER BY ordinal_position) || ')' AS "sql" ` +
+    `FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '${checkedTable(table)}' ` +
+    `GROUP BY table_name`
+  );
+}
+
+/** One row when `table` exists in the current schema, none otherwise. */
+export function pgTableExistsSql(table) {
+  return (
+    `SELECT table_name AS "name" FROM information_schema.tables ` +
+    `WHERE table_schema = current_schema() AND table_name = '${checkedTable(table)}'`
+  );
+}
+
+/**
+ * Does this `CREATE TABLE` text (from {@link pgTableDdlSql}, or SQLite's `sqlite_master.sql`)
+ * declare `column`? Matches a quoted or bare identifier at a column-definition position
+ * followed by a declared type, so a name inside a CHECK expression does not count.
  */
 export function ddlHasColumn(ddl, column) {
   if (typeof ddl !== 'string') return false;
@@ -51,24 +96,24 @@ export function ddlHasColumn(ddl, column) {
   // A declared type must follow, which is what tells a column definition apart from
   // the same name inside a CHECK expression (`CHECK ("origin" IN …)`).
   return new RegExp(
-    `[(,]\\s*[\`"\\[]?${escaped}[\`"\\]]?\\s+(text|integer|int|real|blob|numeric)\\b`,
+    `[(,]\\s*[\`"\\[]?${escaped}[\`"\\]]?\\s+(text|integer|int|real|blob|numeric|boolean|bigint|smallint|jsonb|json|double|character|timestamp)\\b`,
     'i',
   ).test(ddl);
 }
 
 /**
  * The SELECT-list fragment that projects `claimed_at` and `origin` for table alias
- * `alias`, as `claimedAt` and `origin`, with `NULL` standing in for any column the
- * table does not have.
+ * `alias`, as `"claimedAt"` and `origin`, with `NULL` standing in for any column the
+ * table does not have. The `"claimedAt"` alias is quoted: see the header.
  */
 export function vendorHeldColumnsSql(alias, ddl) {
   const col = (name, as) =>
     ddlHasColumn(ddl, name) ? `${alias}.${name} AS ${as}` : `NULL AS ${as}`;
-  return `${col('claimed_at', 'claimedAt')}, ${col('origin', 'origin')}`;
+  return `${col('claimed_at', '"claimedAt"')}, ${col('origin', 'origin')}`;
 }
 
 /**
- * The DDL text out of a `SELECT sql FROM sqlite_master …` read, or a THROW.
+ * The DDL text out of a {@link pgTableDdlSql} read, or a THROW.
  *
  * An empty read is "could not check", never "no columns" (AECI-1005 review): falling
  * back to `''` would project NULL for both columns and silently switch the vendor-held
@@ -78,7 +123,7 @@ export function tableDdlOrThrow(rows, table) {
   const ddl = Array.isArray(rows) ? rows[0]?.sql : undefined;
   if (typeof ddl !== 'string' || ddl.trim() === '') {
     throw new Error(
-      `could not read the table definition of \`${table}\` from sqlite_master, so the ` +
+      `could not read the table definition of \`${table}\` from information_schema, so the ` +
         'vendor-held protection cannot be checked. Refusing to continue.',
     );
   }
@@ -100,10 +145,8 @@ export function notVendorHeldSql(ddl) {
 
 const sqlText = (v) => `'${String(v).replace(/'/g, "''")}'`;
 
-const SQL_UUID =
-  `lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || ` +
-  `substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || ` +
-  `substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))`;
+/** A random v4 uuid minted in SQL, one per row. `randomUuidV4` in `apps/api/src/db/dialect.ts`. */
+const SQL_UUID = `gen_random_uuid()::text`;
 
 /**
  * The private-thread detach for a claim delete (AECI-1542,
@@ -122,11 +165,15 @@ const SQL_UUID =
  * Only call it on a tier that has `claim_threads` (migration 0100): probe first.
  */
 export function claimThreadDetachSql({ claimScope, now, metadata }) {
-  const meta = `json_set(${sqlText(JSON.stringify(metadata ?? {}))}, '$.claimId', t.claim_id, '$.closedReason', 'claim_removed')`;
+  // The `jsonb` builders `apps/api/src/lib/retract-product.ts` renders through the
+  // dialect module: `jsonSet` is a `jsonb_set` chain, `jsonObject` is `jsonb_build_object`.
+  const meta =
+    `jsonb_set(jsonb_set(${sqlText(JSON.stringify(metadata ?? {}))}::jsonb, '{"claimId"}'::text[], ` +
+    `to_jsonb(t.claim_id), true), '{"closedReason"}'::text[], to_jsonb('claim_removed'::text), true)`;
   return [
     `INSERT INTO audit_log (id, actor_id, actor_type, action, entity_type, entity_id, after_state, metadata, created_at) ` +
       `SELECT ${SQL_UUID}, NULL, 'system', 'thread.closed', 'claim_thread', t.id, ` +
-      `json_object('closedAt', ${sqlText(now)}, 'closedReason', 'claim_removed'), ${meta}, ${sqlText(now)} ` +
+      `jsonb_build_object('closedAt', ${sqlText(now)}::text, 'closedReason', 'claim_removed'::text), ${meta}, ${sqlText(now)} ` +
       `FROM claim_threads t WHERE t.claim_id IN (${claimScope}) AND t.closed_at IS NULL;`,
     ...[
       ['vendor_a_id', 'vendor_b_id'],
@@ -135,10 +182,10 @@ export function claimThreadDetachSql({ claimScope, now, metadata }) {
       ([recipient, other]) =>
         `INSERT INTO audit_log (id, actor_id, actor_type, action, entity_type, entity_id, metadata, created_at, vendor_id) ` +
         `SELECT ${SQL_UUID}, NULL, 'system', 'notification.sent', 'claim_thread', t.id, ` +
-        `json_object('kind', 'thread_closed', 'notificationId', 'portal-thread-closed', ` +
+        `jsonb_build_object('kind', 'thread_closed'::text, 'notificationId', 'portal-thread-closed'::text, ` +
         `'vendorId', t.${recipient}, 'otherVendorId', t.${other}, 'otherVendorName', ov.company_name, ` +
-        `'threadId', t.id, 'claimId', t.claim_id, 'closedReason', 'claim_removed', ` +
-        `'dataObject', json(CASE WHEN d.id IS NULL THEN NULL ELSE json_object('slug', d.slug, 'name', d.name) END)), ` +
+        `'threadId', t.id, 'claimId', t.claim_id, 'closedReason', 'claim_removed'::text, ` +
+        `'dataObject', CASE WHEN d.id IS NULL THEN NULL ELSE jsonb_build_object('slug', d.slug, 'name', d.name) END), ` +
         `${sqlText(now)}, t.${recipient} ` +
         `FROM claim_threads t LEFT JOIN vendors ov ON ov.id = t.${other} ` +
         `LEFT JOIN claims c ON c.id = t.claim_id ` +
@@ -146,7 +193,7 @@ export function claimThreadDetachSql({ claimScope, now, metadata }) {
         `WHERE t.claim_id IN (${claimScope}) AND t.closed_at IS NULL;`,
     ),
     `UPDATE claim_threads SET claim_id = NULL, ` +
-      `anchor_snapshot = coalesce(anchor_snapshot, (SELECT json_object('anchorId', c.anchor_id, 'dataObjectId', c.data_object_id) FROM claims c WHERE c.id = claim_threads.claim_id)), ` +
+      `anchor_snapshot = coalesce(anchor_snapshot, (SELECT jsonb_build_object('anchorId', c.anchor_id, 'dataObjectId', c.data_object_id) FROM claims c WHERE c.id = claim_threads.claim_id)), ` +
       `closed_at = coalesce(closed_at, ${sqlText(now)}), ` +
       `closed_reason = coalesce(closed_reason, 'claim_removed') ` +
       `WHERE claim_id IN (${claimScope});`,
@@ -161,8 +208,8 @@ export function claimThreadDetachSql({ claimScope, now, metadata }) {
  *
  * `table` is the anchor table, `anchorColumn` the `claims` column that points at it,
  * `ph` the quoted id list and `keep` the {@link notVendorHeldSql} suffix for that
- * table's own DDL. Explicit child-to-parent because D1 does not guarantee FK
- * enforcement is on for a given `wrangler d1 execute`.
+ * table's own DDL. Explicit child-to-parent, so the run deletes the same rows whatever
+ * each foreign key's `ON DELETE` action is (D1 did not always enforce keys at all).
  *
  * `threadDetach` (`{ now, metadata }`, AECI-1542) puts {@link claimThreadDetachSql}
  * first, scoped to the same claims. Pass it on every tier that has `claim_threads`.

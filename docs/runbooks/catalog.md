@@ -170,7 +170,7 @@ shape, which is the AECI-888 signature.
 >   curator delete the record so the journal carries it, then run the consumer normally. It
 >   preserves the curator's own words, which beats an operator's reconstruction.
 > - **Route B, no upstream record and no journal entry.** Write a committed ruling file and run
->   `consume.mjs --env production --ruling <file>`. Same guards, same `audit_log` row per id,
+>   `consume.mjs --env production --allow-production --ruling <file>`. Same guards, same `audit_log` row per id,
 >   same count repair, same rollback; `confirm_retractions` is never called and the run refuses
 >   if the journal is non-empty.
 >
@@ -320,15 +320,19 @@ it. You are executing a decision, not making one.
    subscription on the product is unassigned and keeps its billing account. Each one gets a
    `license.unassigned` audit row in the same batch. An ended subscription never blocks.
 2. Dry-run the consumer. It resolves each `supabaseId` against **both** delivered-tier tables and
-   prints the plan, the cascade, the affected products and the rollback path.
+   prints the plan, the cascade, the affected products and the rollback path. It connects to the
+   Postgres app database as the `readonly` role, so set `AECI_PG_URL_PRODUCTION_READONLY` and
+   `AECI_MCP_TOKEN` in the shell first (AECI-2636, DRAFT for AECI-2594). A production dry run
+   needs `--allow-production` too.
    ```
-   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --allow-production
    ```
 3. If the plan looks right, execute it with the count the dry run reported:
    ```
    node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count <N>
    ```
-   Set `ADMIN_PURGE_TOKEN` in the shell first. After its verify, the run purges the edge cache
+   It writes as the `app` role, so set `AECI_PG_URL_PRODUCTION_APP` too. Each delete batch is one
+   transaction. Set `ADMIN_PURGE_TOKEN` in the shell first. After its verify, the run purges the edge cache
    itself: both endpoints, the connector, their vendors and each deleted row's pair page
    (AECI-2352). Without the token it prints the `POST /admin/purge` calls for you to run.
 4. Afterwards: `db:reconcile-algolia-drift -- --env production --allow-production` to measure

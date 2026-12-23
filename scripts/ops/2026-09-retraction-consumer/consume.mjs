@@ -8,7 +8,7 @@
 //
 // Promote has no delete semantics (`docs/REVIEW_APP_PROMOTE_API.md` §5.1): it can create
 // and update rows, never remove one. So when a curator deletes a curation record, the
-// live D1 row stays on the public site, and the review app's `supabase_integration_id`
+// live app-database row stays on the public site, and the review app's `supabase_integration_id`
 // is the only surviving pointer to it. The review app journals every such delete and
 // exposes the journal as `list_retractions`; this repo has never read it.
 //
@@ -27,9 +27,10 @@
 //
 // Enforced structurally: `confirmRetractions()` takes the object `verifyDeleted()`
 // returns, `verifyDeleted()` only returns one after re-reading BOTH tables and seeing
-// zero rows, and there is exactly one call site. `scripts/ops/**` has no test harness
-// (`scripts/ops/2026-09-stranded-row-audit/README.md`), so this is a structural
-// guarantee, not a typechecked or unit-tested one. Do not add a second call site.
+// zero rows, and there is exactly one call site. This is a structural guarantee, not a
+// typechecked one. `apps/api/src/test/retraction-consumer-run.spec.ts` drives one apply
+// run through it (AECI-2636), which proves the happy path, not the guarantee. Do not add a
+// second call site.
 //
 // ─── THE SECOND COHORT SOURCE: --ruling (AECI-916) ───────────────────────────
 //
@@ -119,20 +120,30 @@
 //
 // Same reason as the four retraction lanes before it: `POST /api/prune-integrations` is
 // gated by Cloudflare Access or a `TOOL_TOKEN` bearer, neither of which is provisioned in
-// an operator workspace, while `CLOUDFLARE_API_TOKEN` is. It also cannot delete an
-// evidenced pair at all. This is the fourth route-around; see `apps/datatool/README.md`.
+// an operator workspace. It also cannot delete an evidenced pair at all. This is the fourth
+// route-around; see `apps/datatool/README.md`.
 //
-// USAGE (from the repo root; needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID +
-// AECI_MCP_TOKEN — the token is required in BOTH modes, because ruling mode still reads the
-// journal to prove it is empty):
-//   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+// ─── THE DATABASE CONNECTION (AECI-2636, DRAFT for the AECI-2594 move) ───────
+//
+// The app database is Postgres. This script connects with `pg`, through
+// `../2026-09-stranded-row-audit/pg-reader.mjs`, the way `apps/api/scripts/lib/pg-script.ts`
+// connects a TypeScript script. A dry run or `--detect-only` connects as the `readonly`
+// role, from `AECI_PG_URL_<TIER>_READONLY`. `--apply` connects as the `app` role, from
+// `AECI_PG_URL_<TIER>_APP`. The connection string is never printed. `--env production`
+// needs `--allow-production` for a dry run too, as every pg script does. Each delete batch
+// is one SERIALIZABLE transaction, so a batch commits whole or not at all.
+//
+// USAGE (from the repo root; needs AECI_MCP_TOKEN and the connection string above. The
+// token is required in BOTH modes, because ruling mode still reads the journal to prove
+// it is empty):
+//   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --allow-production
 //   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply \
 //        --allow-production --confirm-count 214
-//   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production \
+//   node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --allow-production \
 //        --ruling scripts/ops/2026-09-retraction-consumer/rulings/aeci-916-heavyjob-aquifer.json
 //
-// Dry-run by default: it reads, reports, writes `preflight.json` + `rollback.sql` next to
-// itself, and changes nothing on either side.
+// Dry-run by default: it reads, reports, writes `preflight-<stamp>.json` and
+// `rollback-<stamp>.sql` next to itself, and changes nothing on either side.
 //
 // EXIT CODES — three-valued, and 2 is NOT a pass. Same contract as the daily strand
 // audit, because the same kind of consumer reads both:
@@ -142,14 +153,19 @@
 //
 // ONLY `--env production` IS MEANINGFUL. The review app holds PRODUCTION uuids in its
 // `supabase*` fields — there is one curation catalog, not one per tier — so pointing this
-// at staging/demo/preview resolves nothing and would report all 216 as `alreadyGone`.
+// at staging/demo/local resolves nothing and would report all 216 as `alreadyGone`.
 
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import {
+  openPgSession,
+  PG_AUDIT_TIERS,
+  pgConnectionString,
+  pgUrlEnvVar,
+} from '../2026-09-stranded-row-audit/pg-reader.mjs';
 
 import {
   countRepairFilters,
@@ -169,37 +185,18 @@ import {
 import {
   guardedAnchorDeleteSql,
   notVendorHeldSql,
+  pgTableDdlSql,
+  pgTableExistsSql,
   tableDdlOrThrow,
   vendorHeldColumnsSql,
   vendorHeldRefusals,
 } from './vendor-held.mjs';
 
-// A THROW IS "COULD NOT CHECK", NOT "FOUND NOTHING" — and not "found something" either.
-// Node exits 1 on an uncaught throw, which is this script's refusal code. Route every
-// unexpected failure to 2 instead, which means exactly one thing: the run did not
-// complete, so its verdict is not usable. Registered before any work so it also covers
-// the MCP handshake.
-for (const signal of ['uncaughtException', 'unhandledRejection']) {
-  process.on(signal, (err) => {
-    console.error(`\nerror (${signal}): ${err?.stack ?? err}`);
-    console.error('the run did not complete — this is NOT a clean result. Exit 2.');
-    process.exit(2);
-  });
-}
-
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..', '..');
-const API_DIR = join(REPO_ROOT, 'apps', 'api');
 
 const TOOL_PATH = 'scripts/ops/2026-09-retraction-consumer/consume.mjs';
 const OPERATOR = 'chrisw@thewbsproject.com';
-
-const D1_ENVS = {
-  preview: { db: 'aeci-app-preview', flags: ['--env', 'preview'] },
-  staging: { db: 'aeci-app-staging', flags: ['--env', 'staging'] },
-  demo: { db: 'aeci-app-demo', flags: ['--env', 'demo'] },
-  production: { db: 'aeci-app-production', flags: ['--env', 'production'] },
-};
 
 // ─── The editorial half, carried as constants ────────────────────────────────
 //
@@ -368,7 +365,7 @@ const MAX_CASCADE = { claims: 0, attestations: 0 };
  */
 const SENTINEL_PAIR = ['unanet-crm-aec', 'viewpoint-vista'];
 
-/** Ids per `IN (…)` list. D1 has real statement limits; 50 is well inside them. */
+/** Ids per `IN (…)` list. Kept at the D1-era 50, which keeps each statement short. */
 const ID_CHUNK = 50;
 /** Entries per write call. Each chunk is one audit row per id plus its deletes. */
 const WRITE_CHUNK = 25;
@@ -378,22 +375,31 @@ const CONFIRM_CHUNK = 200;
 
 // ─── SQL helpers ─────────────────────────────────────────────────────────────
 
-function sqlLiteral(v) {
+/**
+ * A value as a Postgres literal. A boolean column reads as a JS boolean and is written
+ * back as `TRUE`/`FALSE`. A `json`/`jsonb` value reads as its text (`rawJson`), and an
+ * object that slipped through is written as its JSON text, never `[object Object]`.
+ */
+export function sqlLiteral(v) {
   if (v === null || v === undefined) return 'NULL';
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v === 'object') return sqlLiteral(JSON.stringify(v));
   return `'${String(v).replace(/'/g, "''")}'`;
 }
 
-/** `claims.anchor_id` is STORED-generated (AECI-721) — SQLite refuses an INSERT that
+/** `claims.anchor_id` is STORED-generated (AECI-721): Postgres refuses an INSERT that
  *  supplies it, so the rollback must strip it. Mirrors GENERATED_COLUMNS in
  *  `apps/datatool/src/prune-integrations.ts`. */
 const GENERATED_COLUMNS = { claims: ['anchor_id'] };
 
-function toInsert(table, row) {
+/** One rollback row. `ON CONFLICT DO NOTHING` makes a replay safe, as SQLite's
+ *  `INSERT OR IGNORE` did. */
+export function toInsert(table, row) {
   const cols = Object.keys(row).filter((c) => !(GENERATED_COLUMNS[table] ?? []).includes(c));
-  return `INSERT OR IGNORE INTO "${table}" (${cols.map((c) => `"${c}"`).join(',')}) VALUES (${cols
+  return `INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(',')}) VALUES (${cols
     .map((c) => sqlLiteral(row[c]))
-    .join(',')});`;
+    .join(',')}) ON CONFLICT DO NOTHING;`;
 }
 
 const chunk = (arr, n) =>
@@ -401,59 +407,12 @@ const chunk = (arr, n) =>
 
 const num = (v) => (typeof v === 'number' ? v : Number(v ?? 0));
 
-// ─── D1 I/O ──────────────────────────────────────────────────────────────────
-
-/** Read path: one statement, no string literals, so `--command` is safe and cheap. */
-function d1Read(target, sql) {
-  const res = spawnSync(
-    'npx',
-    [
-      'wrangler',
-      'd1',
-      'execute',
-      target.db,
-      ...target.flags,
-      '--remote',
-      '--json',
-      '--command',
-      sql,
-    ],
-    { cwd: API_DIR, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 },
-  );
-  if (res.status !== 0) {
-    throw new Error(`wrangler d1 execute failed (${res.status}):\n${res.stderr || res.stdout}`);
-  }
-  const start = res.stdout.indexOf('[');
-  if (start === -1) throw new Error(`No JSON in wrangler output:\n${res.stdout}`);
-  return JSON.parse(res.stdout.slice(start))[0]?.results ?? [];
-}
-
-/**
- * Write path: `--file`, NOT `--command`.
- *
- * The audit rows embed each curator's `reason` verbatim, and those contain semicolons
- * ("…stays live until retracted; this journal entry carries its id"). Verified against a
- * local D1 on 2026-09-13 that wrangler's statement splitter is quote-aware and leaves a
- * semicolon inside a string literal intact, through `--file`. A file also sidesteps argv
- * length limits entirely, which a 25-row audit+delete batch would otherwise flirt with.
- */
-function d1Write(target, sql, scratchDir, label) {
-  const path = join(scratchDir, `${label}.sql`);
-  writeFileSync(path, sql);
-  const res = spawnSync(
-    'npx',
-    ['wrangler', 'd1', 'execute', target.db, ...target.flags, '--remote', '--json', '--file', path],
-    { cwd: API_DIR, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 },
-  );
-  if (res.status !== 0) {
-    throw new Error(
-      `wrangler d1 execute --file failed (${res.status}):\n${res.stderr || res.stdout}`,
-    );
-  }
-  const start = res.stdout.indexOf('[');
-  if (start === -1) throw new Error(`No JSON in wrangler output:\n${res.stdout}`);
-  return JSON.parse(res.stdout.slice(start));
-}
+// ─── Database I/O ────────────────────────────────────────────────────────────
+//
+// `db` is the session `openPgSession` returns (`../2026-09-stranded-row-audit/pg-reader.mjs`):
+// `db.rows(sql)` reads, `db.transaction(statements)` writes one batch in one transaction.
+// The statements stay a list, never one joined text, so a curator's `reason` that carries
+// a semicolon can never split a statement.
 
 // ─── The audit row ───────────────────────────────────────────────────────────
 
@@ -470,9 +429,8 @@ function d1Write(target, sql, scratchDir, label) {
  *
  * `created_at` is supplied explicitly and is NOT optional: it is NOT NULL with no
  * SQL-level DEFAULT, because `createdAt()` (`apps/api/src/db/schema.ts`) uses Drizzle's
- * `$defaultFn`, which only runs in application code. Omitting it fails with
- * SQLITE_CONSTRAINT_NOTNULL, and inside a multi-statement batch that surfaces as an
- * opaque `{"D1_RESET_DO":true}` with no statement and no constraint name.
+ * `$defaultFn`, which only runs in application code. Omitting it fails the whole batch
+ * with a not-null violation (SQLSTATE 23502).
  *
  * `action` is 'integration.deleted' for BOTH tables, matching the AECI-593 / 794 / 795
  * rows so the action vocabulary stays queryable. `metadata.table` says which table it
@@ -674,7 +632,7 @@ function rulingEntries(ruling) {
  * outcome and exit 1, because the rows may be half-deleted and the correct response is to
  * leave every entry unconfirmed and let the next run re-report them.
  */
-function verifyDeleted(target, deleted) {
+async function verifyDeleted(db, deleted) {
   const ids = deleted.map((d) => d.entry.supabaseId);
   if (ids.length === 0) return { entryIds: [], verifiedAt: new Date().toISOString(), count: 0 };
 
@@ -683,8 +641,7 @@ function verifyDeleted(target, deleted) {
   let orphanClaims = 0;
   for (const part of chunk(ids, ID_CHUNK)) {
     const ph = sqlIdList(part);
-    const [row] = d1Read(
-      target,
+    const [row] = await db.rows(
       `SELECT
          (SELECT COUNT(*) FROM integrations WHERE id IN (${ph})) AS i,
          (SELECT COUNT(*) FROM connector_evidenced_pairs WHERE id IN (${ph})) AS p,
@@ -725,7 +682,7 @@ function verifyDeleted(target, deleted) {
  * listed all 216, and the re-run recognised its own `audit_log` rows and confirmed from
  * the `goneWithOurAudit` bucket. A fresh session removes the need to rely on that.
  */
-async function confirmRetractions(verification) {
+async function confirmRetractions(verification, openSession = openMcpSession) {
   if (!verification || !Array.isArray(verification.entryIds)) {
     throw new Error('confirmRetractions requires a token from verifyDeleted(). Refusing.');
   }
@@ -739,7 +696,7 @@ async function confirmRetractions(verification) {
         'be confirmed — there is nothing upstream to acknowledge. Refusing.',
     );
   }
-  const session = await openMcpSession();
+  const session = await openSession();
   const results = [];
   for (const part of chunk(verification.entryIds, CONFIRM_CHUNK)) {
     const res = await session.callWriteTool('confirm_retractions', { entry_ids: part });
@@ -764,9 +721,9 @@ function usage() {
   console.log(`
 consume.mjs — consume the review app's retraction feed (AECI-882).
 
-  --env <name>              preview | staging | demo | production (default production)
-  --apply                   perform the writes. Dry-run otherwise.
-  --allow-production        required on top of --apply when --env production
+  --env <name>              local | staging | demo | production (required)
+  --apply                   perform the writes, as the app role. Dry-run otherwise.
+  --allow-production        required for every run with --env production, dry runs too
   --confirm-count <n>       must equal the resolved plan size, or the run refuses
   --detect-only             read and report, exit 1 if anything is pending
   --confirm-already-gone    also confirm integration-class entries whose row is absent with
@@ -780,7 +737,10 @@ consume.mjs — consume the review app's retraction feed (AECI-882).
                             --confirm-already-gone. See this file's header for the format.
   -h, --help
 
-Env: ADMIN_PURGE_TOKEN lets an --apply run purge the edge cache itself (AECI-2352).
+Env: AECI_MCP_TOKEN reads the feed (and confirms it on --apply).
+     AECI_PG_URL_<TIER>_READONLY connects a dry run or --detect-only.
+     AECI_PG_URL_<TIER>_APP connects an --apply run.
+     ADMIN_PURGE_TOKEN lets an --apply run purge the edge cache itself (AECI-2352).
      Without it the run prints the POST /admin/purge calls.
 
 Exit: 0 clean · 1 refusal or pending found · 2 could not check.
@@ -789,16 +749,40 @@ Exit: 0 clean · 1 refusal or pending found · 2 could not check.
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
-async function main() {
-  const argv = process.argv.slice(2);
+/**
+ * The real collaborators. `main` takes them as one `io` object so a spec can drive a run
+ * against the test database with a stubbed feed (`apps/api/src/test/retraction-consumer-run.spec.ts`).
+ *
+ * `guards` exists for that spec only. It replaces `HOLD`, `EXPECTED` and `MAX_CASCADE`, which
+ * are pinned to zero at rest, so the spec can authorise its one-row cohort. The command line
+ * cannot reach it: the operator's guards are the constants above, edited and reviewed.
+ */
+const DEFAULT_IO = {
+  env: process.env,
+  openDb: (tier, opts) => openPgSession(tier, opts),
+  openMcpSession,
+  listAll,
+  purgeTier,
+  outDir: HERE,
+  guards: undefined,
+};
+
+export async function main(argv = process.argv.slice(2), ioOverrides = {}) {
+  const io = { ...DEFAULT_IO, ...ioOverrides };
+  const HOLD_ = io.guards?.HOLD ?? HOLD;
+  const EXPECTED_ = io.guards?.EXPECTED ?? EXPECTED;
+  const MAX_CASCADE_ = io.guards?.MAX_CASCADE ?? MAX_CASCADE;
   if (argv.includes('-h') || argv.includes('--help')) {
     usage();
     return 0;
   }
-  const envName = readValueFlag(argv, '--env') ?? 'production';
-  const target = D1_ENVS[envName];
-  if (!target) {
-    console.error(`Invalid --env "${envName}". Expected: ${Object.keys(D1_ENVS).join(', ')}.`);
+  const envName = readValueFlag(argv, '--env');
+  if (envName === undefined) {
+    console.error(`--env is required. Expected: ${PG_AUDIT_TIERS.join(', ')}. Exit 2.`);
+    return 2;
+  }
+  if (!PG_AUDIT_TIERS.includes(envName)) {
+    console.error(`Invalid --env "${envName}". Expected: ${PG_AUDIT_TIERS.join(', ')}.`);
     return 2;
   }
   const apply = argv.includes('--apply');
@@ -832,18 +816,27 @@ async function main() {
     ruling = readRulingFile(rulingPath);
   }
 
-  if (apply && envName === 'production' && !argv.includes('--allow-production')) {
-    console.error('Refusing to write PRODUCTION without --allow-production.');
+  // The pg-script rule (`apps/api/scripts/lib/pg-script.ts`): a production connection is
+  // always a deliberate act, for a dry run too.
+  if (envName === 'production' && !argv.includes('--allow-production')) {
+    console.error('Refusing to connect to PRODUCTION without --allow-production.');
     return 1;
   }
-  if (!process.env.AECI_MCP_TOKEN) {
+  if (!io.env.AECI_MCP_TOKEN) {
     console.error('AECI_MCP_TOKEN is not set — the feed cannot be read. Exit 2.');
     return 2;
   }
-  if (!process.env.CLOUDFLARE_API_TOKEN && !process.env.CLOUDFLARE_ACCOUNT_ID) {
-    console.error('Missing CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID (or `wrangler login`).');
+  // A dry run reads as `readonly`. `--apply` writes, so it connects as `app`, the role the
+  // Worker writes domain rows as. Checked before the feed is read, so a missing string
+  // exits 2 before anything else happens. The message names the variable, never its value.
+  const role = apply ? 'app' : 'readonly';
+  try {
+    pgConnectionString(envName, role, io.env);
+  } catch (err) {
+    console.error(`${err?.message ?? err} Exit 2.`);
     return 2;
   }
+  const targetLabel = `${envName} as role ${role} (connection string from ${pgUrlEnvVar(envName, role)})`;
   if (envName !== 'production') {
     console.warn(
       `\nWARNING: --env ${envName}. The review app holds PRODUCTION uuids, so every entry\n` +
@@ -853,7 +846,7 @@ async function main() {
 
   console.log(
     `# ${ruling ? `${ruling.issue} operator ruling` : 'AECI-882 retraction'} consumer — ` +
-      `${target.db} (${apply ? 'APPLY' : detectOnly ? 'detect-only' : 'dry-run'})\n`,
+      `${targetLabel} (${apply ? 'APPLY' : detectOnly ? 'detect-only' : 'dry-run'})\n`,
   );
   if (ruling) {
     console.log(`ruling file: ${ruling.path}`);
@@ -864,6 +857,50 @@ async function main() {
     console.log(`  reason:             ${ruling.reason}\n`);
   }
 
+  // One connection for the whole run, closed on every way out. `rawJson` reads `jsonb`
+  // as its text, so a rollback row is written back byte for byte.
+  const db = await io.openDb(envName, {
+    role,
+    env: io.env,
+    applicationName: 'retraction-consumer',
+    readOnly: !apply,
+    rawJson: true,
+  });
+  try {
+    return await consume({
+      io,
+      db,
+      envName,
+      targetLabel,
+      apply,
+      detectOnly,
+      confirmAlreadyGone,
+      confirmCountRaw,
+      ruling,
+      HOLD: HOLD_,
+      EXPECTED: EXPECTED_,
+      MAX_CASCADE: MAX_CASCADE_,
+    });
+  } finally {
+    await db.end();
+  }
+}
+
+/** The run itself, from the feed read to the report. `main` owns the connection. */
+async function consume({
+  io,
+  db,
+  envName,
+  targetLabel,
+  apply,
+  detectOnly,
+  confirmAlreadyGone,
+  confirmCountRaw,
+  ruling,
+  HOLD,
+  EXPECTED,
+  MAX_CASCADE,
+}) {
   // ─── 1. Read the feed ──────────────────────────────────────────────────────
   //
   // Read in BOTH modes. In journal mode it is the cohort. In ruling mode it is the
@@ -871,8 +908,8 @@ async function main() {
   // those entries un-confirmable against rows that no longer exist, and the next journal run
   // would route them through `goneUnexplained` — where only `--confirm-already-gone`, the
   // one flag ruling mode forbids, could clear them. Drain the feed first, always.
-  const session = await openMcpSession();
-  const { rows: feed, total } = await listAll(session, 'list_retractions', {});
+  const session = await io.openMcpSession();
+  const { rows: feed, total } = await io.listAll(session, 'list_retractions', {});
   console.log(`feed: ${feed.length} pending entries (server total ${total})`);
   if (feed.length !== total) {
     console.error(`Drained ${feed.length} but the server reports ${total}. Incomplete read.`);
@@ -968,13 +1005,9 @@ async function main() {
   // because migration 0044 reaches production only at the next prod promote. A table
   // without them projects NULL, which is also the right answer for it (vendor-held.mjs).
   // An empty read THROWS (exit 2), never falls back to '' (AECI-1005 review).
-  const ddlOf = (table) =>
-    tableDdlOrThrow(
-      d1Read(target, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '${table}'`),
-      table,
-    );
-  const integrationsDdl = ddlOf('integrations');
-  const pairsDdl = ddlOf('connector_evidenced_pairs');
+  const ddlOf = async (table) => tableDdlOrThrow(await db.rows(pgTableDdlSql(table)), table);
+  const integrationsDdl = await ddlOf('integrations');
+  const pairsDdl = await ddlOf('connector_evidenced_pairs');
   const integrationsHeldSql = vendorHeldColumnsSql('i', integrationsDdl);
   // AECI-1088: migration 0049 gave `connector_evidenced_pairs` the same two columns,
   // so this projection and the guard below switch on for pairs once it reaches a tier.
@@ -988,54 +1021,22 @@ async function main() {
   // only at its next deploy and naming a missing table would fail the read. Reported,
   // not ceilinged: a link on an unclaimed row is lost with its row by design
   // (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.7), and a vendor-held row is refused above.
-  const vendorLinksTable =
-    d1Read(
-      target,
-      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'integration_vendor_links'`,
-    ).length > 0;
+  const vendorLinksTable = (await db.rows(pgTableExistsSql('integration_vendor_links'))).length > 0;
   // AECI-1542: a private row thread on a claim this lane deletes is detached and closed
   // in the delete's own SQL (`claimThreadDetachSql`, vendor-held.mjs). Probed, because
   // migration 0100 reaches each tier only at its next deploy.
-  const claimThreadsTable =
-    d1Read(target, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'claim_threads'`)
-      .length > 0;
+  const claimThreadsTable = (await db.rows(pgTableExistsSql('claim_threads'))).length > 0;
   const vendorLinksSql = vendorLinksTable
     ? '(SELECT COUNT(*) FROM integration_vendor_links WHERE integration_id = i.id)'
     : '0';
   for (const part of chunk(allIds, ID_CHUNK)) {
     const ph = sqlIdList(part);
     integrationRows.push(
-      ...d1Read(
-        target,
-        `SELECT i.id AS id, s.slug AS aSlug, t.slug AS bSlug, i.name AS name,
-                i.mechanism_kind AS mechanismKind, i.source_product_id AS p1,
-                i.target_product_id AS p2, NULL AS p3, ${integrationsHeldSql},
-                (SELECT COUNT(*) FROM claims WHERE integration_id = i.id) AS claims,
-                (SELECT COUNT(*) FROM attestations WHERE claim_id IN
-                   (SELECT id FROM claims WHERE integration_id = i.id)) AS attestations,
-                ${vendorLinksSql} AS vendorLinks
-           FROM integrations i
-           LEFT JOIN products s ON s.id = i.source_product_id
-           LEFT JOIN products t ON t.id = i.target_product_id
-          WHERE i.id IN (${ph})`,
-      ),
+      ...(await db.rows(
+        integrationResolveSql(ph, { heldSql: integrationsHeldSql, vendorLinksSql }),
+      )),
     );
-    pairRows.push(
-      ...d1Read(
-        target,
-        `SELECT e.id AS id, a.slug AS aSlug, b.slug AS bSlug, e.name AS name,
-                e.mechanism_name AS mechanismKind, e.product_a_id AS p1,
-                e.product_b_id AS p2, e.connector_product_id AS p3, ${pairsHeldSql},
-                (SELECT COUNT(*) FROM claims WHERE connector_evidenced_pair_id = e.id) AS claims,
-                (SELECT COUNT(*) FROM attestations WHERE claim_id IN
-                   (SELECT id FROM claims WHERE connector_evidenced_pair_id = e.id)) AS attestations,
-                0 AS vendorLinks
-           FROM connector_evidenced_pairs e
-           LEFT JOIN products a ON a.id = e.product_a_id
-           LEFT JOIN products b ON b.id = e.product_b_id
-          WHERE e.id IN (${ph})`,
-      ),
-    );
+    pairRows.push(...(await db.rows(pairResolveSql(ph, { heldSql: pairsHeldSql }))));
   }
 
   const resolved = new Map();
@@ -1117,11 +1118,10 @@ async function main() {
       ID_CHUNK,
     )) {
       const ph = sqlIdList(part);
-      for (const r of d1Read(
-        target,
+      for (const r of await db.rows(
         `SELECT DISTINCT entity_id AS id FROM audit_log
           WHERE entity_id IN (${ph}) AND action = 'integration.deleted'
-            AND json_extract(metadata, '$.tool') = '${TOOL_PATH}'`,
+            AND metadata->>'tool' = '${TOOL_PATH}'`,
       )) {
         auditedIds.add(String(r.id).toLowerCase());
       }
@@ -1196,7 +1196,7 @@ async function main() {
     console.error(
       '\nA claimed or vendor-created integration belongs to its owner, and an upstream delete\n' +
         'is not a ruling on it (ADR 0035). Add each id to HOLD with the reason and re-run.\n' +
-        'Nothing was written to D1 or to the review app.',
+        'Nothing was written to the app database or to the review app.',
     );
     return 1;
   }
@@ -1239,7 +1239,7 @@ async function main() {
   }
   console.log(`affected products: ${affected.size}`);
 
-  const sentinelBefore = readSentinel(target);
+  const sentinelBefore = await readSentinel(db);
   console.log('\nAECI-878 negative sentinel (unanet-crm-aec ↔ viewpoint-vista), must survive:');
   console.table(sentinelBefore);
   if (sentinelBefore.length === 0) {
@@ -1259,7 +1259,7 @@ async function main() {
   // Nothing is written when the plan is empty: there is nothing to roll back, and a stub
   // file that LOOKS like a rollback is worse than no file.
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const rollbackPath = plan.length ? writeRollback(target, plan, stamp, ruling) : null;
+  const rollbackPath = plan.length ? await writeRollback(db, plan, stamp, ruling, io.outDir) : null;
   console.log(
     rollbackPath ? `rollback written: ${rollbackPath}` : 'rollback: skipped (empty plan)',
   );
@@ -1269,7 +1269,7 @@ async function main() {
     mode: ruling ? 'operator-ruling' : 'retraction-journal',
     tool: TOOL_PATH,
     env: envName,
-    db: target.db,
+    db: targetLabel,
     at: new Date().toISOString(),
     // Written verbatim so the preflight is self-contained: a future operator reading only
     // this file sees the whole ruling, not a path they then have to resolve at some commit.
@@ -1312,7 +1312,7 @@ async function main() {
     affectedProducts: affected.size,
     sentinel: { pair: SENTINEL_PAIR, before: sentinelBefore },
   };
-  const preflightPath = join(HERE, `preflight-${stamp}.json`);
+  const preflightPath = join(io.outDir, `preflight-${stamp}.json`);
   writeFileSync(preflightPath, `${JSON.stringify(preflight, null, 2)}\n`);
   console.log(`preflight written: ${preflightPath}`);
 
@@ -1325,7 +1325,7 @@ async function main() {
   }
 
   if (!apply) {
-    console.log(`\nDry run. Nothing was written to D1 or to the review app.`);
+    console.log(`\nDry run. Nothing was written to the app database or to the review app.`);
     console.log(
       `Re-run with: ${ruling ? `--ruling ${ruling.path} ` : ''}--apply --allow-production ` +
         `--confirm-count ${plan.length}`,
@@ -1366,8 +1366,9 @@ async function main() {
   }
 
   // ─── 6. Execute ────────────────────────────────────────────────────────────
-  // Each batch is one `wrangler d1 execute --file`: the vendor stamp, the audit rows, the
-  // deletes, then the derived repairs of what those deletes moved (AECI-2224). The repairs
+  // Each batch is one transaction: the vendor stamp, the audit rows, the deletes, then the
+  // derived repairs of what those deletes moved (AECI-2224). A throw rolls the whole batch
+  // back, so a batch commits whole or not at all. The repairs
   // ride in the batch because a run that stops after a batch commits re-plans only the rows
   // still live: a later repair step would never see the products of the rows already gone.
   // The filters are probed here, before any write, so a DDL read that fails exits before
@@ -1375,7 +1376,7 @@ async function main() {
   const repairFilters = countRepairFilters({
     integrationsDdl,
     pairsDdl,
-    productsDdl: ddlOf('products'),
+    productsDdl: await ddlOf('products'),
   });
   // AECI-2257: the stored taxonomy term counts count live integrations too. The same
   // recompute the API batches carry, from the seed file pinned to it, once the tier has
@@ -1385,14 +1386,16 @@ async function main() {
   // `taxonomy_count_drift` check repairs it. The per-product repair stays per batch because
   // nothing else would find those products again.
   const hasStoredTermCounts =
-    d1Read(
-      target,
-      `SELECT name FROM pragma_table_info('taxonomy_categories') WHERE name = 'product_count'`,
+    (
+      await db.rows(
+        `SELECT column_name AS name FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'taxonomy_categories'
+            AND column_name = 'product_count'`,
+      )
     ).length > 0;
   const termRecountSql = hasStoredTermCounts
     ? readFileSync(join(REPO_ROOT, 'apps/api/seed/taxonomy-counts.sql'), 'utf8')
     : '';
-  const scratch = mkdtempSync(join(tmpdir(), 'aeci-retract-'));
   const deleted = [];
   const batches = chunk(plan, WRITE_CHUNK);
   console.log(`\nDeleting ${plan.length} rows in ${batches.length} batches…`);
@@ -1430,8 +1433,8 @@ async function main() {
           }),
         );
       }
-      // Child → parent, per table. Explicit because D1 does not guarantee FK enforcement is
-      // on for a given `wrangler d1 execute`, so this works the same with cascades on or off.
+      // Child → parent, per table. Explicit, so the batch deletes the same rows whatever
+      // each foreign key's `ON DELETE` action is.
       const intIds = batch.filter((p) => p.table === 'integrations').map((p) => p.entry.supabaseId);
       const pairIds = batch
         .filter((p) => p.table === 'connector_evidenced_pairs')
@@ -1467,7 +1470,7 @@ async function main() {
       // at or behind the stored `products` watermark, so the 08:00 Algolia sync re-indexes
       // them.
       sql.push(...productCountRepairSql(batchProducts, repairFilters));
-      d1Write(target, `${sql.join('\n')}\n`, scratch, `delete-${i}`);
+      await db.transaction(sql); // delete-${i}: one batch, one transaction
       deleted.push(...batch);
       console.log(
         `  batch ${i + 1}/${batches.length}: ${batch.length} rows (${deleted.length} total)`,
@@ -1480,7 +1483,7 @@ async function main() {
     if (termRecountSql) {
       try {
         console.log('Recomputing the stored taxonomy term counts…');
-        d1Write(target, termRecountSql, scratch, 'taxonomy-counts');
+        await db.transaction([termRecountSql]); // taxonomy-counts
       } catch (err) {
         console.error(
           `\nThe taxonomy term recount failed: ${err?.message ?? err}\n` +
@@ -1496,7 +1499,7 @@ async function main() {
   );
 
   // ─── 8. Verify ─────────────────────────────────────────────────────────────
-  const sentinelAfter = readSentinel(target);
+  const sentinelAfter = await readSentinel(db);
   const sentinelIntact =
     sentinelAfter.length === sentinelBefore.length &&
     sentinelBefore.every((b) => sentinelAfter.some((a) => String(a.id) === String(b.id)));
@@ -1507,7 +1510,7 @@ async function main() {
     return 1;
   }
 
-  const verification = verifyDeleted(target, deleted);
+  const verification = await verifyDeleted(db, deleted);
   if (!verification) {
     console.error('\nVerification FAILED. Rows may be half-deleted.');
     console.error('NOTHING has been confirmed upstream, so every entry is still in the feed');
@@ -1525,16 +1528,16 @@ async function main() {
   const slugSql = purgeSlugsSql([...affected]);
   const purgeTags = retractionPurgeTags(
     deleted.map((d) => d.row),
-    slugSql ? d1Read(target, slugSql) : [],
+    slugSql ? await db.rows(slugSql) : [],
   );
   let unpurged = [];
   if (purgeTags.length && !TIER_HOSTS[envName]) {
     console.log(`\nCache: --env ${envName} has no edge cache to purge.`);
   } else if (purgeTags.length) {
-    if (!process.env.ADMIN_PURGE_TOKEN) {
+    if (!io.env.ADMIN_PURGE_TOKEN) {
       console.warn('\n⚠  Cache: ADMIN_PURGE_TOKEN unset. The purge calls are in the report.');
     }
-    unpurged = await purgeTier(envName, purgeTags);
+    unpurged = await io.purgeTier(envName, purgeTags, { env: io.env });
     const purgedCount = purgeTags.length - unpurged.flat().length;
     if (purgedCount) console.log(`\n✓ Cache: purged ${purgedCount} of ${purgeTags.length} tags.`);
     if (unpurged.length) {
@@ -1564,13 +1567,12 @@ async function main() {
       count: toConfirm.length,
     };
     console.log(`\nConfirming ${confirmToken.entryIds.length} journal entries…`);
-    await confirmRetractions(confirmToken);
+    await confirmRetractions(confirmToken, io.openMcpSession);
     confirmedCount = confirmToken.entryIds.length;
   }
 
   // ─── 10. Report ────────────────────────────────────────────────────────────
-  const after = d1Read(
-    target,
+  const after = await db.rows(
     `SELECT
        (SELECT COUNT(*) FROM integrations) AS integrations,
        (SELECT COUNT(*) FROM connector_evidenced_pairs) AS pairs,
@@ -1597,18 +1599,53 @@ async function main() {
   return 0;
 }
 
+/**
+ * The resolve read on `integrations` for the quoted id list `ph`. `heldSql` is the
+ * {@link vendorHeldColumnsSql} projection and `vendorLinksSql` the per-row link count (or
+ * `'0'`). Every camelCase alias is QUOTED: Postgres folds an unquoted `AS aSlug` to `aslug`,
+ * and the run reads `row.aSlug`, `row.vendorLinks` and `row.claimedAt`. An unquoted
+ * `claimedAt` would make every vendor-held row read as AECi's (AECI-2636).
+ */
+export function integrationResolveSql(ph, { heldSql, vendorLinksSql = '0' }) {
+  return `SELECT i.id AS id, s.slug AS "aSlug", t.slug AS "bSlug", i.name AS name,
+                i.mechanism_kind AS "mechanismKind", i.source_product_id AS p1,
+                i.target_product_id AS p2, NULL::text AS p3, ${heldSql},
+                (SELECT COUNT(*) FROM claims WHERE integration_id = i.id) AS claims,
+                (SELECT COUNT(*) FROM attestations WHERE claim_id IN
+                   (SELECT id FROM claims WHERE integration_id = i.id)) AS attestations,
+                ${vendorLinksSql} AS "vendorLinks"
+           FROM integrations i
+           LEFT JOIN products s ON s.id = i.source_product_id
+           LEFT JOIN products t ON t.id = i.target_product_id
+          WHERE i.id IN (${ph})`;
+}
+
+/** The resolve read on `connector_evidenced_pairs`, the twin of {@link integrationResolveSql}. */
+export function pairResolveSql(ph, { heldSql }) {
+  return `SELECT e.id AS id, a.slug AS "aSlug", b.slug AS "bSlug", e.name AS name,
+                e.mechanism_name AS "mechanismKind", e.product_a_id AS p1,
+                e.product_b_id AS p2, e.connector_product_id AS p3, ${heldSql},
+                (SELECT COUNT(*) FROM claims WHERE connector_evidenced_pair_id = e.id) AS claims,
+                (SELECT COUNT(*) FROM attestations WHERE claim_id IN
+                   (SELECT id FROM claims WHERE connector_evidenced_pair_id = e.id)) AS attestations,
+                0 AS "vendorLinks"
+           FROM connector_evidenced_pairs e
+           LEFT JOIN products a ON a.id = e.product_a_id
+           LEFT JOIN products b ON b.id = e.product_b_id
+          WHERE e.id IN (${ph})`;
+}
+
 /** The sentinel pair, queried in BOTH orientations across BOTH tables. */
-function readSentinel(target) {
+async function readSentinel(db) {
   const [a, b] = SENTINEL_PAIR.map((s) => `'${s}'`);
-  return d1Read(
-    target,
-    `SELECT i.id AS id, s.slug AS aSlug, t.slug AS bSlug, i.mechanism_kind AS kind, 'integrations' AS src
+  return await db.rows(
+    `SELECT i.id AS id, s.slug AS "aSlug", t.slug AS "bSlug", i.mechanism_kind AS kind, 'integrations' AS src
        FROM integrations i
        JOIN products s ON s.id = i.source_product_id
        JOIN products t ON t.id = i.target_product_id
       WHERE s.slug IN (${a},${b}) AND t.slug IN (${a},${b})
       UNION ALL
-     SELECT e.id AS id, pa.slug AS aSlug, pb.slug AS bSlug, e.mechanism_name AS kind, 'pairs' AS src
+     SELECT e.id AS id, pa.slug AS "aSlug", pb.slug AS "bSlug", e.mechanism_name AS kind, 'pairs' AS src
        FROM connector_evidenced_pairs e
        JOIN products pa ON pa.id = e.product_a_id
        JOIN products pb ON pb.id = e.product_b_id
@@ -1617,22 +1654,22 @@ function readSentinel(target) {
 }
 
 /**
- * Rollback SQL, written on the dry run too — D1 has no undo at the statement level.
+ * Rollback SQL, written on the dry run too: a committed batch has no statement-level undo.
  *
- * The database-level undo that DOES exist is Cloudflare D1 Time Travel, which keeps a
- * 30-day window and restores the WHOLE database to a bookmark rather than selected rows.
- * That is the backstop when this file is missing; see the lane README for the bookmark
- * captured before the 2026-09-13 run.
+ * The database-level undo is a point-in-time restore of the WHOLE database (ADR 0065: on
+ * PlanetScale, from 2 days ago to 5 minutes ago), not of selected rows. That is the
+ * backstop when this file is missing. On D1 it was Time Travel; see the lane README for the
+ * bookmark captured before the 2026-09-13 run.
  *
- * Replay order is parent → child so the FKs hold, and `INSERT OR IGNORE` makes a re-run
- * safe. `claims.anchor_id` is omitted on purpose: it is a STORED generated column
- * (AECI-721) and SQLite refuses an INSERT that supplies it.
+ * Replay order is parent → child so the FKs hold, and `ON CONFLICT DO NOTHING` makes a
+ * re-run safe. `claims.anchor_id` is omitted on purpose: it is a STORED generated column
+ * (AECI-721) and Postgres refuses an INSERT that supplies it.
  *
  * Read the caveat in the emitted file before replaying it. Recreating these rows restores
  * the STRANDED state, not curator control — no upstream record carries these ids any
  * more, so nothing can ever update or re-delete them through a promote.
  */
-function writeRollback(target, plan, stamp, ruling) {
+async function writeRollback(db, plan, stamp, ruling, outDir) {
   const intIds = plan.filter((p) => p.table === 'integrations').map((p) => p.entry.supabaseId);
   const pairIds = plan
     .filter((p) => p.table === 'connector_evidenced_pairs')
@@ -1642,9 +1679,10 @@ function writeRollback(target, plan, stamp, ruling) {
     ruling
       ? `-- Rollback for the ${ruling.issue} operator-ruling run of the retraction consumer.`
       : '-- Rollback for the AECI-882 retraction-consumer run.',
-    '-- Replay order is parent -> child so the FKs hold; INSERT OR IGNORE makes re-runs safe.',
+    '-- Replay order is parent -> child so the FKs hold. ON CONFLICT DO NOTHING makes re-runs safe.',
+    '-- Replay it as one transaction with psql: psql --single-transaction -f <this file>.',
     '-- `claims.anchor_id` is omitted on purpose: it is a STORED generated column (AECI-721)',
-    '-- and SQLite refuses an INSERT that supplies it.',
+    '-- and Postgres refuses an INSERT that supplies it.',
     '--',
     '-- Recreating these rows does NOT restore integration_count: re-run',
     '--   RECONCILE_ENV=production pnpm --filter @aeci/api db:reconcile-counts -- --fix --allow-production',
@@ -1681,16 +1719,15 @@ function writeRollback(target, plan, stamp, ruling) {
     const attestations = [];
     for (const part of chunk(ids, ID_CHUNK)) {
       const ph = sqlIdList(part);
-      rows.push(...d1Read(target, `SELECT * FROM ${table} WHERE id IN (${ph}) ORDER BY id`));
+      rows.push(...(await db.rows(`SELECT * FROM ${table} WHERE id IN (${ph}) ORDER BY id`)));
       claims.push(
-        ...d1Read(target, `SELECT * FROM claims WHERE ${claimCol} IN (${ph}) ORDER BY id`),
+        ...(await db.rows(`SELECT * FROM claims WHERE ${claimCol} IN (${ph}) ORDER BY id`)),
       );
       attestations.push(
-        ...d1Read(
-          target,
+        ...(await db.rows(
           `SELECT * FROM attestations WHERE claim_id IN
              (SELECT id FROM claims WHERE ${claimCol} IN (${ph})) ORDER BY id`,
-        ),
+        )),
       );
     }
     lines.push(
@@ -1702,14 +1739,29 @@ function writeRollback(target, plan, stamp, ruling) {
     );
   }
 
-  const path = join(HERE, `rollback-${stamp}.sql`);
+  const path = join(outDir, `rollback-${stamp}.sql`);
   writeFileSync(path, lines.join('\n'));
   return path;
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((err) => {
-    console.error(err instanceof Error ? err.message : err);
-    process.exit(2);
-  });
+// Run only when node runs this file, not when a spec imports it.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // A THROW IS "COULD NOT CHECK", NOT "FOUND NOTHING" — and not "found something" either.
+  // Node exits 1 on an uncaught throw, which is this script's refusal code. Route every
+  // unexpected failure to 2 instead, which means exactly one thing: the run did not
+  // complete, so its verdict is not usable. Registered before any work so it also covers
+  // the MCP handshake.
+  for (const signal of ['uncaughtException', 'unhandledRejection']) {
+    process.on(signal, (err) => {
+      console.error(`\nerror (${signal}): ${err?.stack ?? err}`);
+      console.error('the run did not complete — this is NOT a clean result. Exit 2.');
+      process.exit(2);
+    });
+  }
+  main()
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      console.error(err instanceof Error ? err.message : err);
+      process.exit(2);
+    });
+}
