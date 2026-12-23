@@ -9,8 +9,9 @@
  * Only the content of `<main>` is converted. The header, footer and consent band sit
  * outside it. Inside it, interactive chrome is dropped: buttons, forms, inputs, SVG
  * icons, anything `hidden` or `aria-hidden="true"`, and any element a template marks
- * `data-md-skip`. Images are dropped too: the only images are logos, whose alt text
- * repeats the heading beside them.
+ * `data-md-skip`. `hidden="until-found"` is the exception: it marks content the page
+ * folds away, such as the rows behind "Show more", so it stays in the copy. Images are
+ * dropped too: the only images are logos, whose alt text repeats the heading beside them.
  *
  * The output opens with a YAML front-matter block (title, canonical URL, description)
  * read from `<head>`. The keys are machine field names, not prose.
@@ -83,7 +84,9 @@ function attr(attrs: Record<string, string>, name: string): string | undefined {
 
 function isSkipped(name: string, attrs: Record<string, string>): boolean {
   if (SKIPPED_ELEMENTS.has(name)) return true;
-  if (attr(attrs, 'hidden') !== undefined) return true;
+  // `until-found` is folded content a reader can still find, not hidden chrome (AECI-2670).
+  const hidden = attr(attrs, 'hidden');
+  if (hidden !== undefined && hidden.toLowerCase() !== 'until-found') return true;
   if (attr(attrs, 'aria-hidden') === 'true') return true;
   if (attr(attrs, 'data-md-skip') !== undefined) return true;
   // A responsive pair renders the same content twice: `hidden lg:block` from a

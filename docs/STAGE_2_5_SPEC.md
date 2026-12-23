@@ -144,8 +144,8 @@ Chris ruled on 2026-12-16: build both URL forms for the Markdown copies, and shi
 
 - The copy matches the page on the same deploy, and it can never show something the page hides. Every plan gate, publication floor and caption has already been applied.
 - There is no Markdown cache entry and no Markdown `Cache-Tag`. Purging the HTML page purges its copy.
-- A 404 stays a 404 (plain text). A redirect points at the target's copy. A 5xx is `private, no-store`.
-- Interactive chrome is left out: buttons, forms, filters, sort controls, in-page jump links, the integrations wheel, the mailing-list band. A template marks anything else with `data-md-skip`. Of a responsive pair (`hidden lg:block` / `block lg:hidden`) the copy keeps the wide-screen half.
+- A 404 stays a 404 (plain text). A redirect keeps its status. For `/x.md` it points at the target's copy, when the target has one. For the `Accept` form it points at the target page, where the caller sends the header again. A 5xx is `private, no-store`, and so is the plain-text 500 for any response that is not a page, a redirect or an error (AECI-2669).
+- Interactive chrome is left out: buttons, forms, filters, sort controls, in-page jump links, the integrations wheel, the mailing-list band. A template marks anything else with `data-md-skip`. Plain `hidden` is left out too. `hidden="until-found"` is kept, so the copy holds every integration behind "Show more" (AECI-2670). Of a responsive pair (`hidden lg:block` / `block lg:hidden`) the copy keeps the wide-screen half.
 
 **Headers on a copy.** `Content-Type: text/markdown; charset=utf-8`. `Link: <HTML canonical>; rel="canonical"`, so a search engine does not index the copy as a duplicate. The HTML page's `X-Robots-Tag`, or `noindex` when the page's robots meta says so. The suffix form takes the HTML page's `Cache-Control`. The `Accept` form shares its URL with the HTML page, and AGENTS.md allows only `Vary: Accept-Language`, so it is `private, max-age=0` with a `Content-Location` naming the `.md` URL.
 

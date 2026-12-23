@@ -24,7 +24,7 @@ import {
   markdownTwinSourcePath,
   prefersMarkdown,
 } from '../app/core/markdown-twin';
-import { htmlToMarkdown } from './html-to-markdown';
+import { htmlToMarkdown, type MarkdownCopy } from './html-to-markdown';
 
 export type MarkdownVia = 'suffix' | 'accept';
 
@@ -65,11 +65,29 @@ export function markdownRequestFor(
   return null;
 }
 
-/** The request the gateway sends to `Renderer` for the HTML page. */
+/** Headers that could turn the HTML page into a 304 or a 206, which cannot be converted. */
+const PARTIAL_RESPONSE_HEADERS = [
+  'If-Match',
+  'If-Modified-Since',
+  'If-None-Match',
+  'If-Range',
+  'If-Unmodified-Since',
+  'Range',
+];
+
+/**
+ * The request the gateway sends to `Renderer` for the HTML page.
+ *
+ * `redirect: 'manual'` is load-bearing (AECI-2669). A constructed `Request` defaults to
+ * `follow`, unlike the visitor's own. The loopback would then follow a page's 301 itself,
+ * under the same `cf.cacheKey` on every hop, so a cached 301 answers every hop until the
+ * runtime throws "Too many redirects".
+ */
 export function htmlRequestFor(request: Request, htmlUrl: URL): Request {
   const headers = new Headers(request.headers);
   headers.set('Accept', 'text/html');
-  return new Request(htmlUrl, { method: 'GET', headers });
+  for (const name of PARTIAL_RESPONSE_HEADERS) headers.delete(name);
+  return new Request(htmlUrl, { method: 'GET', headers, redirect: 'manual' });
 }
 
 const PLAIN_TEXT = 'text/plain; charset=utf-8';
@@ -80,9 +98,27 @@ function statusBody(status: number): string {
   return `${status}\n`;
 }
 
+/** The URL a redirect points at, or `null` when the response is not a usable redirect. */
+function redirectTarget(response: Response, base: URL): URL | null {
+  if (response.status < 300 || response.status >= 400) return null;
+  const location = response.headers.get('Location');
+  return location ? URL.parse(location, base) : null;
+}
+
+/** Read and convert the page. `null` when its body fails part-way through. */
+async function convertPage(htmlResponse: Response, origin: string): Promise<MarkdownCopy | null> {
+  try {
+    return htmlToMarkdown(await htmlResponse.text(), { origin });
+  } catch (error) {
+    console.error('markdown copy: the HTML page could not be converted', error);
+    return null;
+  }
+}
+
 /**
  * Turn the HTML page's response into the Markdown copy's response. Consumes or
- * releases `htmlResponse`'s body on every path.
+ * releases `htmlResponse`'s body on every path. No response makes it throw: whatever is
+ * not a page, a redirect or an error status becomes a plain-text 500 (AECI-2669).
  */
 export async function markdownResponseFrom(
   request: Request,
@@ -99,43 +135,39 @@ export async function markdownResponseFrom(
   const upstreamCacheControl = htmlResponse.headers.get('Cache-Control') ?? 'private, no-store';
   const cacheControl = mdRequest.via === 'accept' ? 'private, max-age=0' : upstreamCacheControl;
 
-  // A redirect: point the suffix form at the target's copy, when it has one.
-  if (htmlResponse.status >= 300 && htmlResponse.status < 400) {
+  // A redirect: point the suffix form at the target's copy, when it has one. The `Accept`
+  // form keeps the page's own address, because the caller sends the header again there.
+  const target = redirectTarget(htmlResponse, requestUrl);
+  if (target) {
     discardResponseBody(htmlResponse);
-    const location = htmlResponse.headers.get('Location');
-    if (location) {
-      const target = new URL(location, requestUrl);
-      if (mdRequest.via === 'suffix' && target.origin === requestUrl.origin) {
-        const { path } = stripLocale(target.pathname);
-        const twin = markdownTwinPath(path);
-        if (twin !== null) target.pathname = `${localePrefixOf(target.pathname, path)}${twin}`;
-      }
-      headers.set(
-        'Location',
-        target.origin === requestUrl.origin
-          ? `${target.pathname}${target.search}`
-          : target.toString(),
-      );
+    if (mdRequest.via === 'suffix' && target.origin === requestUrl.origin) {
+      const { path } = stripLocale(target.pathname);
+      const twin = markdownTwinPath(path);
+      if (twin !== null) target.pathname = `${localePrefixOf(target.pathname, path)}${twin}`;
     }
+    headers.set(
+      'Location',
+      target.origin === requestUrl.origin
+        ? `${target.pathname}${target.search}`
+        : target.toString(),
+    );
     headers.set('Cache-Control', cacheControl);
     return new Response(null, { status: htmlResponse.status, headers });
   }
 
   const contentType = htmlResponse.headers.get('Content-Type') ?? '';
-  if (htmlResponse.status !== 200 || !contentType.startsWith('text/html')) {
+  const isPage = htmlResponse.status === 200 && contentType.startsWith('text/html');
+  const copy = isPage ? await convertPage(htmlResponse, requestUrl.origin) : null;
+  if (!copy) {
     discardResponseBody(htmlResponse);
+    const status = htmlResponse.status >= 400 ? htmlResponse.status : 500;
     headers.set('Content-Type', PLAIN_TEXT);
-    headers.set('Cache-Control', htmlResponse.status >= 500 ? 'private, no-store' : cacheControl);
+    headers.set('Cache-Control', status >= 500 ? 'private, no-store' : cacheControl);
     const retryAfter = htmlResponse.headers.get('Retry-After');
     if (retryAfter) headers.set('Retry-After', retryAfter);
-    return new Response(isHead ? null : statusBody(htmlResponse.status), {
-      status: htmlResponse.status === 200 ? 500 : htmlResponse.status,
-      headers,
-    });
+    return new Response(isHead ? null : statusBody(status), { status, headers });
   }
 
-  const html = await htmlResponse.text();
-  const copy = htmlToMarkdown(html, { origin: requestUrl.origin });
   headers.set('Content-Type', 'text/markdown; charset=utf-8');
   headers.set('Cache-Control', cacheControl);
   if (!robots && copy.noindex) headers.set('X-Robots-Tag', 'noindex');

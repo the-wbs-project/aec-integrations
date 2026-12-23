@@ -179,6 +179,145 @@ describe('Markdown copies through the gateway (AECI-1433)', () => {
   });
 });
 
+/** Run a request through the gateway against a `Renderer` that answers `respond(request)`. */
+async function viaRenderer(
+  respond: (request: Request) => Response,
+  request: Request,
+): Promise<{ res: Response; asked: Request[] }> {
+  const asked: Request[] = [];
+  const ctx = {
+    ...fakeExecutionContext(),
+    exports: {
+      Renderer: {
+        fetch: async (req: Request) => {
+          asked.push(req);
+          return respond(req);
+        },
+      },
+    },
+  } as unknown as ExecutionContext;
+  return { res: await cacheGateway.fetch(request, env, ctx), asked };
+}
+
+describe('Markdown copies of a response that is not a page (AECI-2669)', () => {
+  const RETIRED = '/products/autodesk-construction-cloud';
+
+  // `Renderer` is stubbed as the runtime behaves: a `follow` request never surfaces the
+  // 3xx. Every hop reuses the one `cf.cacheKey`, so a cached 301 answers every hop, and
+  // the loopback throws "Too many redirects".
+  function redirecting(status: number, location: string): (request: Request) => Response {
+    return (request) => {
+      if (request.redirect !== 'manual') throw new TypeError('Too many redirects.');
+      return new Response(null, {
+        status,
+        headers: { Location: location, 'Cache-Control': 'public, max-age=0, s-maxage=900' },
+      });
+    };
+  }
+
+  it.each([301, 302, 303, 307, 308])(
+    'answers a %i with the target copy address',
+    async (status) => {
+      const { res } = await viaRenderer(
+        redirecting(status, '/products/autodesk-forma'),
+        new Request(`${ORIGIN}${RETIRED}.md`),
+      );
+      expect(res.status).toBe(status);
+      expect(res.headers.get('location')).toBe('/products/autodesk-forma.md');
+      expect(res.headers.get('vary')).toBeNull();
+    },
+  );
+
+  it('keeps the target query, and leaves a target with no copy alone', async () => {
+    const taxonomy = await viaRenderer(
+      redirecting(301, '/categories/bim?page=2'),
+      new Request(`${ORIGIN}/categories/old-bim.md?page=2`),
+    );
+    expect(taxonomy.res.headers.get('location')).toBe('/categories/bim.md?page=2');
+    const search = await viaRenderer(
+      redirecting(301, '/search?q=x'),
+      new Request(`${ORIGIN}${RETIRED}.md`),
+    );
+    expect(search.res.headers.get('location')).toBe('/search?q=x');
+  });
+
+  it('sends the Accept form to the target page itself, privately', async () => {
+    const { res } = await viaRenderer(
+      redirecting(301, '/products/autodesk-forma'),
+      new Request(`${ORIGIN}${RETIRED}`, { headers: { Accept: 'text/markdown' } }),
+    );
+    expect(res.status).toBe(301);
+    expect(res.headers.get('location')).toBe('/products/autodesk-forma');
+    expect(res.headers.get('cache-control')).toBe('private, max-age=0');
+    expect(res.headers.get('vary')).toBeNull();
+  });
+
+  it('asks for the whole page, never a revalidation or a range', async () => {
+    const { asked } = await viaRenderer(
+      () => new Response(PAGE, { headers: { 'content-type': 'text/html' } }),
+      new Request(`${ORIGIN}/products/revit`, {
+        headers: {
+          Accept: 'text/markdown',
+          'If-None-Match': '"abc"',
+          'If-Modified-Since': 'Wed, 23 Dec 2026 00:00:00 GMT',
+          Range: 'bytes=0-10',
+        },
+      }),
+    );
+    for (const name of ['if-none-match', 'if-modified-since', 'range']) {
+      expect(asked[0]!.headers.get(name)).toBeNull();
+    }
+  });
+
+  const brokenBody = () =>
+    new ReadableStream({
+      start(controller) {
+        controller.error(new Error('render aborted'));
+      },
+    });
+  const html = { 'content-type': 'text/html' };
+
+  it.each<[string, () => Response, number]>([
+    ['a redirect with no Location', () => new Response(null, { status: 301 }), 500],
+    [
+      'a redirect with a malformed Location',
+      () => new Response(null, { status: 301, headers: { Location: 'http://[' } }),
+      500,
+    ],
+    ['a 304', () => new Response(null, { status: 304 }), 500],
+    ['a 204', () => new Response(null, { status: 204 }), 500],
+    ['a 200 that is not HTML', () => Response.json({ a: 1 }), 500],
+    ['a 200 with no content type', () => new Response(null), 500],
+    ['a body that fails mid-read', () => new Response(brokenBody(), { headers: html }), 500],
+    ['a 410', () => new Response('gone', { status: 410, headers: html }), 410],
+    ['a 503', () => new Response('down', { status: 503, headers: html }), 503],
+  ])('answers %s with a plain-text error on both forms', async (_name, respond, status) => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const request of [
+      new Request(`${ORIGIN}/products/revit.md`),
+      new Request(`${ORIGIN}/products/revit`, { headers: { Accept: 'text/markdown' } }),
+      new Request(`${ORIGIN}/products/revit.md`, { method: 'HEAD' }),
+    ]) {
+      const { res } = await viaRenderer(respond, request);
+      expect(res.status).toBe(status);
+      expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+      expect(res.headers.get('vary')).toBeNull();
+      if (status >= 500) expect(res.headers.get('cache-control')).toBe('private, no-store');
+    }
+    errorLog.mockRestore();
+  });
+
+  it('releases the body of a response it does not read', async () => {
+    const cancel = vi.fn();
+    const { res } = await viaRenderer(
+      () => new Response(new ReadableStream({ cancel }), { status: 503, headers: html }),
+      new Request(`${ORIGIN}/products/revit.md`),
+    );
+    expect(res.status).toBe(503);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+});
+
 describe('GET /llms.txt (AECI-785)', () => {
   it('serves the static index with absolute Markdown links', async () => {
     const app = createApp({ ssrRenderer: htmlRenderer() });
