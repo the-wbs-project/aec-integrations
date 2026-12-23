@@ -135,7 +135,7 @@ describe('the Clef checker', () => {
     // through the named gateway.
     const [call] = calls;
     expect(call!.model).toBe('@cf/cloudflare/clef-flash');
-    expect(call!.options).toEqual({ gateway: { id: 'aeci-agent-spike' } });
+    expect(call!.options).toEqual({ gateway: { id: 'aeci-agent-spike', skipCache: true } });
     const inputs = call!.inputs as { model: string; state: string; questions: object };
     expect(inputs.model).toBe('clef-flash');
     expect(inputs.state).toContain(evidenceText(INPUT.evidence));
@@ -196,7 +196,7 @@ describe('the Sonnet checker', () => {
     const [call] = calls;
     expect(call!.model).toBe(BINDING_MODEL_ID);
     expect(call!.options).toEqual({
-      gateway: { id: 'aeci-agent-spike' },
+      gateway: { id: 'aeci-agent-spike', skipCache: true },
       returnRawResponse: true,
     });
     const body = call!.inputs as ReturnType<typeof sonnetCheckBody>;

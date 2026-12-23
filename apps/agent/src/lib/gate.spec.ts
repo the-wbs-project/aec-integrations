@@ -122,7 +122,7 @@ describe('runGate', () => {
     await runGate(ai, 'Does Procore talk to Sage?', OPTIONS);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.model).toBe('@cf/cloudflare/clef-flash');
-    expect(calls[0]?.options).toEqual({ gateway: { id: 'aeci-agent-spike' } });
+    expect(calls[0]?.options).toEqual({ gateway: { id: 'aeci-agent-spike', skipCache: true } });
     expect(calls[0]?.inputs).toEqual({
       model: 'clef-flash',
       state: 'Does Procore talk to Sage?',

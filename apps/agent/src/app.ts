@@ -19,6 +19,7 @@ import { catalogModelProvider } from './model';
 import { createCheckRoutes } from './routes/check';
 import { reindexRoutes } from './routes/reindex';
 import { stackRoutes } from './routes/stack';
+import { aiGatewayOptions } from './lib/gateway';
 
 /**
  * The AI Gateway every model call from this Worker routes through.
@@ -69,7 +70,7 @@ const chatPage = chatPageSource.replace(
 setProvider(
   catalogModelProvider({
     binding: (env as unknown as Env).AI,
-    gateway: { id: AI_GATEWAY_ID },
+    gateway: aiGatewayOptions(AI_GATEWAY_ID),
   }),
 );
 
