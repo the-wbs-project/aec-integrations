@@ -129,7 +129,7 @@ test('the other cross-package reads are mapped', () => {
     '@aeci/agent',
     '@aeci/api',
   ]);
-  assert.deepEqual(withHiddenReaders(['@aeci/api'], ['apps/api/migrations/0099_x.sql']), [
+  assert.deepEqual(withHiddenReaders(['@aeci/api'], ['apps/api/migrations-sqlite-archive/0099_x.sql']), [
     '@aeci/api',
     '@aeci/datatool',
     '@aeci/agent',

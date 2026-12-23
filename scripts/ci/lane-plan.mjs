@@ -66,8 +66,8 @@ export function rootLevelFiles(changedFiles) {
  *                          source (algolia-builder-parity, count-lockstep,
  *                          review-reply-ranking-firewall).
  *   apps/agent/            apps/api's count-lockstep spec scans agent source.
- *   apps/api/migrations/   apps/datatool and apps/agent apply the api migrations in
- *                          their test D1 (src/test/d1.ts).
+ *   apps/api/migrations-sqlite-archive/  apps/datatool and apps/agent apply the archived
+ *                          SQLite migrations in their test D1 (src/test/d1.ts).
  *   apps/api/src/,         packages/shared's version-diff consult-sites spec scans
  *   apps/web/src/          both trees.
  *   apps/api/eslint.config apps/web/src/eslint-config.spec.ts resolves apps/api's ESLint
@@ -81,7 +81,7 @@ export const HIDDEN_READERS = [
   ['docs/', [API_PACKAGE]],
   ['apps/datatool/', ['@aeci/agent', API_PACKAGE]],
   ['apps/agent/', [API_PACKAGE]],
-  ['apps/api/migrations/', ['@aeci/datatool', '@aeci/agent']],
+  ['apps/api/migrations-sqlite-archive/', ['@aeci/datatool', '@aeci/agent']],
   ['apps/api/src/', ['@aeci/shared']],
   ['apps/web/src/', ['@aeci/shared']],
   ['apps/api/eslint.config', [WEB_PACKAGE]],

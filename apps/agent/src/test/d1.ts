@@ -16,7 +16,10 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 
 // vitest runs with cwd = apps/datatool; the migrations live in the sibling api app.
-const MIGRATIONS_DIR = join(process.cwd(), '..', 'api', 'migrations');
+// AECI-2619: the API moved to Postgres, and its SQLite migrations are archived read-only.
+// This Worker still binds D1 until AECI-2637 ports or retires it, so its shim keeps
+// building the D1 schema from the archive.
+const MIGRATIONS_DIR = join(process.cwd(), '..', 'api', 'migrations-sqlite-archive');
 
 function migrationStatements(): string[] {
   const files = readdirSync(MIGRATIONS_DIR)
