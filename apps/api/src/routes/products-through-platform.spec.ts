@@ -736,7 +736,7 @@ describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
       // D1's SQLITE_MAX_COMPOUND_SELECT is 5 terms on every statement of the batch.
       expect((source.match(compound) ?? []).length + 1).toBeLessThanOrEqual(5);
     }
-    // The family is `IN (subquery)`, never a compound SELECT (§14.8).
+    // The family is `= ANY (ARRAY(subquery))`, never a compound SELECT (§14.8).
     for (const source of lane) expect(source).not.toMatch(compound);
     // AECI-2407: the two connector-delivered pair statements are in the same batch, key
     // on the slug subquery (one bound slug per use, never a parameter per family member

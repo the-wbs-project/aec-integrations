@@ -1704,12 +1704,13 @@ describe('the vendor rules: reach for the public count, built-by for ownership (
       await readRaw('src/lib/live-integration.ts'),
       'export function vendorReachCountSql',
     )!;
+    // On Postgres each leg is `= ANY (ARRAY(owned))`, an index condition (AECI-1483).
     for (const leg of [
-      'ri.source_product_id IN (',
-      'ri.target_product_id IN (',
-      'rep.product_a_id IN (',
-      'rep.product_b_id IN (',
-      'rep.connector_product_id IN (',
+      'ri.source_product_id = ANY (ARRAY(',
+      'ri.target_product_id = ANY (ARRAY(',
+      'rep.product_a_id = ANY (ARRAY(',
+      'rep.product_b_id = ANY (ARRAY(',
+      'rep.connector_product_id = ANY (ARRAY(',
     ]) {
       expect(builder).toContain(leg);
     }

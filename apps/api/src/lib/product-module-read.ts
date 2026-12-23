@@ -19,9 +19,9 @@
  * platform, so a module whose platform AECi hid reads as an ordinary product: no "Part
  * of" card, no lane and no list.
  *
- * **D1 limits (`docs/TESTING_STRATEGY.md` §6.3).** The family is `IN (subquery)`, never a
- * compound SELECT, and no statement binds a parameter per row. `products.spec.ts` asserts
- * both on the emitted SQL, because the test harness enforces neither.
+ * **No parameter per row, no compound SELECT.** The family is `= ANY (ARRAY(subquery))`,
+ * and no statement binds a parameter per row. `products-through-platform.spec.ts`
+ * asserts both on the emitted SQL.
  *
  * None of this reaches `integration_count` or a §13.5 lockstep site (§14.11).
  */
@@ -103,15 +103,20 @@ function siblingIdsOf(db: Db, productId: string | SQL) {
 }
 
 /**
- * `column IN (platform) OR column IN (siblings)`: the column names a record of
- * `productId`'s family other than itself. Product detail widens the hides and
+ * `column = ANY (ARRAY(platform)) OR column = ANY (ARRAY(siblings))`: the column names a
+ * record of `productId`'s family other than itself. Product detail widens the hides and
  * corrections keys of both delivered-tier tables with it, so an AECi value hide or
  * correction applies to a shared row exactly as to a direct one (§14.8 "Hides apply").
+ *
+ * Why arrays, not `IN (subquery)` (`public-read-plans.spec.ts`). Postgres evaluates an
+ * `IN` joined by `OR` as a hashed subplan over every row of the table. `ARRAY(subquery)`
+ * is uncorrelated, so it runs once as an init plan, and `column = ANY (array)` is an
+ * index condition on the endpoint index, alone or in an OR (a BitmapOr).
  */
 export function inModuleFamilyOf(db: Db, productId: string | SQL, column: EndpointColumn): SQL {
   return or(
-    inArray(column, platformIdsOf(db, productId)),
-    inArray(column, siblingIdsOf(db, productId)),
+    sql`${column} = ANY (ARRAY(${platformIdsOf(db, productId)}))`,
+    sql`${column} = ANY (ARRAY(${siblingIdsOf(db, productId)}))`,
   ) as SQL;
 }
 

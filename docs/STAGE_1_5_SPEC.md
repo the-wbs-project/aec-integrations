@@ -3516,7 +3516,9 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
   (`publicClaims`, `isClaimRefuted`). So step 6 runs there, on the row's hydrated claims. Do not
   write a second SQL copy of the public-claim rule.
 - **Two statements, one per side,** like `integrations_as_source` and `integrations_as_target`, so
-  each uses its endpoint index. Use `IN (subquery)` for the family, never a compound `SELECT`.
+  each uses its endpoint index. Use `= ANY (ARRAY(subquery))` for the family, never a compound
+  `SELECT`. On Postgres that is an index condition. An `IN (subquery)` joined by `OR` is a hashed
+  subplan over every row (AECI-2635, `public-read-plans.spec.ts`).
   The pairs take two more, one per canonical slot (`sharedPairsAsA`, `sharedPairsAsB`), keyed
   the same way. Their claim test is a correlated `EXISTS` over `claims` written as a raw
   template, so the relational builder maps the pair id to its root alias (AECI-2407).

@@ -218,9 +218,12 @@ async function subtractCounts(db: Db, all: SQLWrapper, touchingHidden: SQLWrappe
  *     the vendor's own products satisfies the OR once, so it counts once. Summing the
  *     stored `products.integration_count` would count it twice.
  *   - **The index plan (AECI-1483).** The OR sits at the top level of each WHERE, one
- *     `IN (owned set)` per endpoint column, so SQLite drives each leg off that column's
- *     index (`integrations_source_idx`, `connector_evidenced_pairs_product_a_idx` and
- *     the rest). Do not fold it into one correlated `EXISTS`.
+ *     `= ANY (ARRAY(owned set))` per endpoint column, so each leg is an index condition
+ *     on that column's index (`integrations_source_idx`,
+ *     `connector_evidenced_pairs_product_a_idx` and the rest), joined by a BitmapOr.
+ *     The array is computed once per vendor. Not `IN (owned set)`: Postgres runs OR'd
+ *     `IN`s as hashed subplans over every edge row (`public-read-plans.spec.ts`). Do not
+ *     fold it into one correlated `EXISTS` either.
  *   - **Visible products only.** The owned set uses the `productCount` extra's test.
  *     The live predicates already drop an edge with a hidden endpoint, so this is
  *     the same answer stated where a reader of the set looks for it.
@@ -235,11 +238,13 @@ async function subtractCounts(db: Db, all: SQLWrapper, touchingHidden: SQLWrappe
 export function vendorReachCountSql(vendorIdSql: string): SQL<number> {
   const owned = `SELECT pv.product_id FROM product_vendors pv JOIN products vp ON vp.id = pv.product_id WHERE pv.vendor_id = ${vendorIdSql} AND ${visibleProductSql('vp')}`;
   return sql<number>`((SELECT count(*) FROM integrations ri WHERE (
-      ri.source_product_id IN (${sql.raw(owned)}) OR ri.target_product_id IN (${sql.raw(owned)})
+      ri.source_product_id = ANY (ARRAY(${sql.raw(owned)}))
+        OR ri.target_product_id = ANY (ARRAY(${sql.raw(owned)}))
     ) AND ${sql.raw(liveIntegrationSql('ri'))})
     + (SELECT count(*) FROM connector_evidenced_pairs rep WHERE (
-      rep.product_a_id IN (${sql.raw(owned)}) OR rep.product_b_id IN (${sql.raw(owned)})
-        OR rep.connector_product_id IN (${sql.raw(owned)})
+      rep.product_a_id = ANY (ARRAY(${sql.raw(owned)}))
+        OR rep.product_b_id = ANY (ARRAY(${sql.raw(owned)}))
+        OR rep.connector_product_id = ANY (ARRAY(${sql.raw(owned)}))
     ) AND ${sql.raw(liveEvidencedPairSql('rep'))}))`;
 }
 
