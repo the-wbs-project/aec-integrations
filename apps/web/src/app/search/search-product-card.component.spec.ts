@@ -158,7 +158,7 @@ describe('SearchProductCard surface (AECI-1765)', () => {
     expect(card.textContent).toContain('12');
     expect(card.textContent).toContain('Procore Technologies');
     expect(link.textContent).not.toContain('Procore Technologies');
-    const title = el.querySelector('p')!;
+    const title = el.querySelector('h2 > span')!;
     expect(title.classList.contains('text-t-20')).toBe(true);
     expect(title.classList.contains('leading-tight')).toBe(true);
   });

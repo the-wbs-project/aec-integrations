@@ -86,7 +86,7 @@ type LoadState = 'idle' | 'loading' | 'loaded' | 'failed';
               [attr.data-request-id]="request.id"
             >
               <div class="min-w-0 space-y-1">
-                <p class="text-sm font-semibold text-(--text-primary)">{{ request.name }}</p>
+                <div class="text-sm font-semibold text-(--text-primary)">{{ request.name }}</div>
                 <p class="text-xs text-(--text-secondary)">
                   <span>{{ request.maker }}</span>
                   <span aria-hidden="true"> · </span>

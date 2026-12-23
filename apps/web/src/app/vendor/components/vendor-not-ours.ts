@@ -174,13 +174,13 @@ export function selfDisclaimStands(contest: VendorContest | null): boolean {
         data-testid="not-ours-form"
       >
         <div class="space-y-1">
-          <p
+          <h4
             [id]="fieldId('title')"
             class="text-sm font-semibold text-(--text-primary)"
             i18n="@@vendor.notOurs.form.title"
           >
             Tell AEC Integrations this is not yours
-          </p>
+          </h4>
           <p class="text-xs text-(--text-secondary)" i18n="@@vendor.notOurs.form.intro">
             Your company is listed as the vendor that offers this integration. If that is wrong, AEC
             Integrations reviews it and corrects the listing. Until it answers, this integration no

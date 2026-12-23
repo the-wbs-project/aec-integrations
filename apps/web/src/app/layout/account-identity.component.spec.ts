@@ -59,7 +59,9 @@ describe('AccountIdentity', () => {
   }
 
   function lines(root: HTMLElement): string[] {
-    return [...root.querySelectorAll('div > div > p')].map((p) => p.textContent!.trim());
+    return [...root.querySelectorAll('div > div.truncate, div > div > p')].map((p) =>
+      p.textContent!.trim(),
+    );
   }
 
   function pill(root: HTMLElement): string | null {

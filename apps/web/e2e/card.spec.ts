@@ -59,7 +59,7 @@ test.describe('aecCard rendered (AECI-1765)', () => {
     });
 
     await test.step('the card title is 20px on a 25px line', async () => {
-      const title = page.locator(CARD).nth(1).locator('p').first();
+      const title = page.locator(CARD).nth(1).locator('h2 > span');
       const s = await title.evaluate((el) => {
         const c = getComputedStyle(el);
         return { size: c.fontSize, line: c.lineHeight };

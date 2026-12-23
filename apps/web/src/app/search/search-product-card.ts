@@ -47,13 +47,16 @@ import { LogoOrInitial } from '../shared/logo-or-initial/logo-or-initial';
         />
       </div>
       <div class="min-w-0 flex-1">
-        <p class="truncate font-display text-t-20 leading-tight font-semibold">
-          <a
-            [routerLink]="['/products', record().slug]"
-            class="text-(--text-primary) no-underline transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
-            >{{ record().name }}</a
-          >
-        </p>
+        <h2>
+          <!-- The size sits on the span, not the h2 (DESIGN.md, the Unlayered-Heading Rule). -->
+          <span class="block truncate text-t-20 leading-tight">
+            <a
+              [routerLink]="['/products', record().slug]"
+              class="text-(--text-primary) no-underline transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
+              >{{ record().name }}</a
+            >
+          </span>
+        </h2>
         <p class="mt-1 truncate text-sm text-(--text-secondary)">
           @if (record().vendor_name; as vendorName) {
             {{ vendorName }}

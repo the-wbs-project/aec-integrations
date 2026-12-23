@@ -61,7 +61,7 @@ describe('SearchIntegrationCard', () => {
 // AECI-1939: the record is oriented so the source sends on a one-way record. The
 // headline glyph and the meta line follow `record().direction`, never a fixed arrow.
 describe('SearchIntegrationCard direction (AECI-1939)', () => {
-  const glyphOf = (el: HTMLElement) => el.querySelector('h3 a span[aria-hidden="true"]')!;
+  const glyphOf = (el: HTMLElement) => el.querySelector('h2 a span[aria-hidden="true"]')!;
 
   it.each([
     ['one-way', '→', 'Revit sends to Navisworks', true],
@@ -102,7 +102,7 @@ describe('SearchIntegrationCard direction (AECI-1939)', () => {
 });
 
 describe('SearchIntegrationCard surface (AECI-1765)', () => {
-  it('is a shadowed card with the title size on the block link, not the h3', () => {
+  it('is a shadowed card with the title size on the block link, not the h2', () => {
     const el = setup();
     expect(el.querySelector('aec-search-integration-card')!.classList.contains('group/card')).toBe(
       true,
@@ -110,10 +110,10 @@ describe('SearchIntegrationCard surface (AECI-1765)', () => {
     const article = el.querySelector('article')!;
     expect(article.classList.contains('shadow-card')).toBe(true);
     expect(article.classList.contains('rounded-card')).toBe(true);
-    const h3 = el.querySelector('h3')!;
-    // The unlayered h3 rule beats a text-* utility on the h3 itself.
-    expect(h3.className).not.toMatch(/text-(t-|base|lg)/);
-    const link = h3.querySelector('a')!;
+    const heading = el.querySelector('h2')!;
+    // The unlayered h2 rule beats a text-* utility on the h2 itself.
+    expect(heading.className).not.toMatch(/text-(t-|base|lg)/);
+    const link = heading.querySelector('a')!;
     expect(link.classList.contains('text-t-20')).toBe(true);
     expect(link.classList.contains('leading-tight')).toBe(true);
   });
