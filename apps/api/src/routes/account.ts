@@ -662,7 +662,7 @@ export function auditNameErasure(db: Db, userId: string): BatchStmt[] {
   const holdsText = (column: JsonColumn, path: string) =>
     sql`(CASE WHEN ${jsonValid(column)} THEN ${jsonType(column, sql`${path}`)} END) = 'text'`;
   const cleared = (column: JsonColumn, path: string) =>
-    sql`CASE WHEN ${jsonValid(column)} THEN ${jsonReplace(column, sql`${path}`, sql`NULL`)} ELSE ${column} END`;
+    sql`CASE WHEN ${jsonValid(column)} THEN ${jsonReplace(column, sql`${path}`, null)} ELSE ${column} END`;
   const meta = auditLog.metadata;
   const marked = jsonSet(sql`coalesce(${meta}, '{}')`, [
     ['$.names_cleared', NAMES_CLEARED_BY_ERASURE],
@@ -674,7 +674,7 @@ export function auditNameErasure(db: Db, userId: string): BatchStmt[] {
       .set({
         beforeState: cleared(auditLog.beforeState, profileStates),
         afterState: cleared(auditLog.afterState, profileStates),
-        metadata: sql`CASE WHEN ${jsonValid(sql`coalesce(${meta}, '{}')`)} THEN ${jsonReplace(marked, sql`${profileMetadata}`, sql`NULL`)} ELSE ${meta} END`,
+        metadata: sql`CASE WHEN ${jsonValid(sql`coalesce(${meta}, '{}')`)} THEN ${jsonReplace(marked, sql`${profileMetadata}`, null)} ELSE ${meta} END`,
       })
       .where(
         and(
