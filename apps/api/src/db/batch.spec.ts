@@ -106,13 +106,17 @@ describe('isAbortError', () => {
     expect(isAbortError(wrapped)).toBe(true);
     expect(isAbortError(wrapped, 'race-token')).toBe(true);
     expect(isAbortError(wrapped, ['other', 'race-'])).toBe(true);
-    expect(isAbortError(wrapped, 'other')).toBe(false);
+    // The D1 rule, kept: any guard's abort matches any token.
+    expect(isAbortError(wrapped, 'other')).toBe(true);
+    expect(isAbortError(new Error('raised race-token'), 'race-token')).toBe(true);
+    expect(isAbortError(new Error('raised race-token'), 'other')).toBe(false);
     expect(isAbortError(new BatchAbortError('race-token'), 'race-token')).toBe(true);
   });
 
   it('reads a string that names AE001', () => {
     expect(isAbortError('ERROR: AE001 race-token', 'race-token')).toBe(true);
     expect(isAbortError('ERROR: authentication failed')).toBe(false);
+    expect(isAbortError('ERROR: authentication failed', 'race-token')).toBe(false);
     expect(isAbortError('')).toBe(false);
   });
 

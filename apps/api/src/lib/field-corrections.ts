@@ -41,12 +41,20 @@ export const CAPTION_COLUMNS = {
   integration: { ...CONTEST_FIELD_COLUMNS, ...EDIT_FIELD_COLUMNS },
 } as const satisfies Record<'vendor' | 'product' | 'integration', Readonly<Record<string, string>>>;
 
-/** `CASE field WHEN 'website' THEN "website" ... END`. A field with no column (a facet)
- *  reads NULL, and the mapper compares it against the product's slugs instead. */
+/** `CASE field WHEN 'website' THEN to_jsonb("website") ... END`. A field with no column
+ *  (a facet) reads NULL, and the mapper compares it against the product's slugs instead.
+ *  Postgres needs one type across the arms, and the columns mix text and integer, so each
+ *  arm is jsonb and the read parses it back to the column's own JS type. */
 function liveValue(table: PgTable, columns: Readonly<Record<string, string>>): SQL {
   const byKey = table as unknown as Record<string, PgColumn>;
-  const arms = Object.entries(columns).map(([field, key]) => sql`WHEN ${field} THEN ${byKey[key]}`);
+  const arms = Object.entries(columns).map(([field, key]) => sql`WHEN ${field} THEN to_jsonb(${byKey[key]})`);
   return sql`CASE ${fieldOverrides.field} ${sql.join(arms, sql` `)} END`;
+}
+
+/** The jsonb text of a live value, back to its JS value. SQL NULL and JSON null both read null. */
+function parseLive(raw: unknown): CorrectionRow['live'] {
+  if (raw === null || raw === undefined) return null;
+  return JSON.parse(String(raw)) as CorrectionRow['live'];
 }
 
 function correctionsQuery(
@@ -65,7 +73,7 @@ function correctionsQuery(
       value: fieldOverrides.value,
       sourceUrl: fieldOverrides.sourceUrl,
       setAt: fieldOverrides.setAt,
-      live: sql<CorrectionRow['live']>`${liveValue(table, columns)}`,
+      live: sql<CorrectionRow['live']>`(${liveValue(table, columns)})::text`.mapWith(parseLive),
     })
     .from(fieldOverrides)
     .innerJoin(table, eq(id, fieldOverrides.entityId))

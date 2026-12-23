@@ -221,9 +221,13 @@ async function countDay(db: Db, day: string): Promise<{ views: number; classific
 // Encoding
 // ---------------------------------------------------------------------------
 
-/** One JSON object per line, each line ending in `\n`. Empty input is empty text. */
+/** One JSON object per line, each line ending in `\n`. Empty input is empty text.
+ *  A boolean writes as 0 or 1, the form the archive has held since D1, so every day in
+ *  the bucket reads with one schema whichever database wrote it. */
 export function toNdjson(rows: Record<string, unknown>[]): string {
-  return rows.map((row) => `${JSON.stringify(row)}\n`).join('');
+  return rows
+    .map((row) => `${JSON.stringify(row, (_key, v: unknown) => (typeof v === 'boolean' ? Number(v) : v))}\n`)
+    .join('');
 }
 
 /** Gzip text into a buffer. `CompressionStream` is native in workerd and Node. */

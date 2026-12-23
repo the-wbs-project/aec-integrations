@@ -415,11 +415,11 @@ function firstOwnerSql(vendorId: string) {
 /**
  * The conflict half of the owner rule: never demote. A row that is already an owner
  * seat of THIS vendor stays one. Any other row takes the value the INSERT computed
- * (`excluded.seat_owner`). SQLite evaluates every `SET` expression against the old
+ * (`excluded.seat_owner`). Postgres evaluates every `SET` expression against the old
  * row, so `role` and `vendor_id` here are the values before this upsert.
  */
 function keepOwnerSql(vendorId: string) {
-  return sql<boolean>`CASE WHEN "profiles"."role" = ${VENDOR_ADMIN_ROLE} AND "profiles"."vendor_id" = ${vendorId} AND ${isTrue(sql`"profiles"."seat_owner"`)} THEN 1 ELSE excluded.seat_owner END`;
+  return sql<boolean>`CASE WHEN "profiles"."role" = ${VENDOR_ADMIN_ROLE} AND "profiles"."vendor_id" = ${vendorId} AND ${isTrue(sql`"profiles"."seat_owner"`)} THEN true ELSE excluded.seat_owner END`;
 }
 
 /** The claim's name as the grant may write it: trimmed, non-empty, and within the

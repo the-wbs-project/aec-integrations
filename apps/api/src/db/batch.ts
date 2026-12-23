@@ -253,11 +253,13 @@ export function abortIfChangeCountIsNot(
 /**
  * True when a batch failed because a guard aborted it.
  *
- * Walks the `cause` chain, because Drizzle wraps the `pg` error. A level matches when its
- * SQLSTATE is `AE001` and, given `token`, its message is one of the tokens. Without
- * `token`, any guard's abort matches. Postgres echoes the token, so one batch may hold
- * several guards and tell them apart. `error` may also be a string, such as the output of
- * an ops script: it matches when it names `AE001` and the token.
+ * Walks the `cause` chain, because Drizzle wraps the `pg` error. A level matches when
+ * its SQLSTATE is `AE001`, whatever its token, or when its message contains one of
+ * `token`. That is the D1 rule kept as it was: D1 never echoed the token, so every
+ * detector matched every guard's abort, and some detectors pass a token that differs
+ * from the guard's (the seat detectors, for one). Postgres does echo the token, so a
+ * stricter match is possible later, detector by detector. `error` may also be a string,
+ * such as the output of an ops script: it matches when it names `AE001` or a token.
  */
 export function isAbortError(error: unknown, token?: string | readonly string[]): boolean {
   const tokens = token === undefined ? [] : typeof token === 'string' ? [token] : token;
@@ -266,17 +268,12 @@ export function isAbortError(error: unknown, token?: string | readonly string[])
   while (current && !seen.has(current)) {
     seen.add(current);
     if (typeof current === 'string') {
-      return (
-        current.includes(ABORT_SQLSTATE) &&
-        (tokens.length === 0 ||
-          tokens.some((t) => current === t || (current as string).includes(t)))
-      );
+      return current.includes(ABORT_SQLSTATE) || tokens.some((t) => current.includes(t));
     }
     const { code, message } = current as { code?: unknown; message?: unknown };
-    if (code === ABORT_SQLSTATE) {
-      const text = String(message ?? '');
-      if (tokens.length === 0 || tokens.some((t) => text === t || text.includes(t))) return true;
-    }
+    if (code === ABORT_SQLSTATE) return true;
+    const text = String(message ?? '');
+    if (tokens.some((t) => text.includes(t))) return true;
     current = (current as { cause?: unknown }).cause;
   }
   return false;
