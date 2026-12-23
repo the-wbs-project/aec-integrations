@@ -36,6 +36,7 @@ interface Snapshot {
   tables: Record<string, { foreignKeys?: Record<string, SnapshotFk> }>;
 }
 
+// The Postgres baseline's snapshot. Its tables are keyed `public.<name>`.
 const META_DIR = join(process.cwd(), 'migrations-pg', 'meta');
 
 function latestSnapshot(): { file: string; snapshot: Snapshot } {
@@ -44,7 +45,11 @@ function latestSnapshot(): { file: string; snapshot: Snapshot } {
     .sort()
     .at(-1);
   if (!file) throw new Error(`no drizzle-kit snapshot under ${META_DIR}`);
-  return { file, snapshot: JSON.parse(readFileSync(join(META_DIR, file), 'utf8')) as Snapshot };
+  const raw = JSON.parse(readFileSync(join(META_DIR, file), 'utf8')) as Snapshot;
+  const tables = Object.fromEntries(
+    Object.entries(raw.tables).map(([key, def]) => [key.replace(/^public\./, ''), def]),
+  );
+  return { file, snapshot: { ...raw, tables } };
 }
 
 function fksIntoVendors(snapshot: Snapshot): string[] {

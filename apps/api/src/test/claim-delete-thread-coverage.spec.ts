@@ -39,6 +39,7 @@ interface Snapshot {
 
 const API_DIR = process.cwd();
 const REPO = join(API_DIR, '..', '..');
+// The Postgres baseline's snapshot. Its tables are keyed `public.<name>`.
 const META_DIR = join(API_DIR, 'migrations-pg', 'meta');
 
 /** The roots a claim delete can live in. `apps/web` never writes D1. */
@@ -114,7 +115,11 @@ function latestSnapshot(): Snapshot {
     .sort()
     .at(-1);
   if (!file) throw new Error(`no drizzle-kit snapshot under ${META_DIR}`);
-  return JSON.parse(readFileSync(join(META_DIR, file), 'utf8')) as Snapshot;
+  const raw = JSON.parse(readFileSync(join(META_DIR, file), 'utf8')) as Snapshot;
+  const tables = Object.fromEntries(
+    Object.entries(raw.tables).map(([key, def]) => [key.replace(/^public\./, ''), def]),
+  );
+  return { ...raw, tables };
 }
 
 /** `claims` plus every table whose DELETE cascades into it, transitively. */

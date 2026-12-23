@@ -36,6 +36,7 @@ import {
   vendorSeatInvites,
   vendors,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import type { EmailOutcome } from './email';
 import { PREFERENCES_CREATED_ACTION, PREFERENCES_UPDATED_ACTION } from './notification-preferences';
@@ -44,6 +45,23 @@ import {
   runVendorClaimNudgeSweep,
   vendorClaimNudgeKey,
 } from './vendor-claim-nudge';
+
+// Every batch goes through `runBatch`, so the spec watches it: the statements of
+// each batch are its second argument.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const { runBatch: realRunBatch } =
+  await vi.importActual<typeof import('../db/batch')>('../db/batch');
+
+/** The `runBatch` spy, cleared and back on the real implementation. */
+function batchSpy() {
+  const spy = vi.mocked(runBatch);
+  spy.mockReset();
+  spy.mockImplementation(realRunBatch);
+  return spy;
+}
 
 const NOW = new Date('2026-10-29T15:00:00.000Z');
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString();
@@ -60,7 +78,10 @@ beforeEach(async () => {
   vi.clearAllMocks();
   await t.db.insert(vendors).values({ id: VENDOR, slug: 'acme', companyName: 'Acme' });
 });
-afterEach(() => t.dispose());
+afterEach(() => {
+  t.dispose();
+  batchSpy();
+});
 
 const ctx = () => ({
   env: { ...TEST_ENV, PUBLIC_SITE_URL: 'https://www.aecintegrations.com' },
@@ -397,12 +418,12 @@ describe('runVendorClaimNudgeSweep', () => {
 
   it('mints the row and its audit row in one batch, and returns the entries', async () => {
     const id = await seedAccount(1);
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
 
     const result = await run();
 
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(2);
+    expect(batch.mock.calls[0]![1]).toHaveLength(2);
     const audit = await t.db
       .select()
       .from(auditLog)
@@ -421,12 +442,12 @@ describe('runVendorClaimNudgeSweep', () => {
   it('mints a token on an existing nudge row with an updated audit row, in one batch', async () => {
     const id = await seedAccount(1);
     await t.db.insert(notificationPreferences).values({ profileId: id, muteToken: 'nudge-tok' });
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
 
     await run();
 
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(2);
+    expect(batch.mock.calls[0]![1]).toHaveLength(2);
     const audit = await t.db
       .select()
       .from(auditLog)

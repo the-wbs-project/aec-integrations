@@ -10,6 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { ChangeCountGuard } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { grantableForTest } from './grantable-account.testing';
 import {
@@ -167,7 +168,13 @@ describe('batch shapes', () => {
   afterEach(() => t.dispose());
 
   const sqlOf = (stmts: ReturnType<typeof createInviteStatements>['stmts']) =>
-    stmts.map((s) => (s as unknown as { toSQL(): { sql: string } }).toSQL().sql);
+    stmts.map((s) =>
+      // A change-count guard runs no SQL: `runBatch` checks the previous statement's
+      // row count. It reads here as the token it aborts with and whether a miss aborts.
+      s instanceof ChangeCountGuard
+        ? `guard ${s.token} aborts on 0: ${!s.accepts(0)}, passes 1: ${s.accepts(1)}`
+        : (s as unknown as { toSQL(): { sql: string } }).toSQL().sql,
+    );
 
   it('create: one insert + its audit row, in the SAME batch (§26.1)', () => {
     const batch = createInviteStatements(t.db, {
@@ -218,7 +225,7 @@ describe('batch shapes', () => {
     const [update] = sqlOf(batch.stmts);
     expect(update).toContain('"accepted_at" is null');
     expect(update).toContain('"revoked_at" is null');
-    expect(update).toContain('"vendor_id" = ?');
+    expect(update).toMatch(/"vendor_id" = \$\d+/);
     expect(batch.auditEntry.action).toBe('vendor_seat.invite_revoked');
   });
 
@@ -248,7 +255,7 @@ describe('batch shapes', () => {
     // matched nothing (a revoke or another redeem won, AECI-1374).
     expect(spend).toContain('"accepted_at" is null');
     expect(spend).toContain('"revoked_at" is null');
-    expect(sentinel).toContain('changes() = 0');
+    expect(sentinel).toBe('guard seat-invite-spent aborts on 0: true, passes 1: true');
     expect(audit).toContain('audit_log');
     expect(batch.auditEntry.action).toBe('vendor_seat.invite_accepted');
   });
@@ -365,7 +372,7 @@ describe('batch shapes', () => {
     // ...and a compare-and-swap on top of it. Unlike the revoke, nothing this
     // statement SETS is read by the four terms above, so without this term two
     // concurrent re-sends would both apply and carry `send_count` past the cap.
-    expect(update).toMatch(/"send_count" = \?/);
+    expect(update).toMatch(/"send_count" = \$\d+/);
     // Incremented in SQL, so the read that produced `sendCountBefore` cannot
     // become a lost update.
     expect(update).toMatch(/"send_count" = "vendor_seat_invites"\."send_count" \+ 1/);

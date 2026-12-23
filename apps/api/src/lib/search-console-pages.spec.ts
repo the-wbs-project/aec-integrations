@@ -28,6 +28,7 @@ import {
   searchConsoleWindowPulls,
   vendors,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { shiftDay } from './admin-analytics';
 import { GOOGLE_TOKEN_ENDPOINT, SEARCH_CONSOLE_SITE } from './google-service-account';
@@ -48,6 +49,23 @@ import {
   type SearchConsolePagesDeps,
 } from './search-console-pages';
 import { SEARCH_INGEST_WWW_PAGE_REGEX } from './search-ingest';
+
+// Every batch goes through `runBatch`, so the spec watches it: the statements of
+// each batch are its second argument.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const { runBatch: realRunBatch } =
+  await vi.importActual<typeof import('../db/batch')>('../db/batch');
+
+/** The `runBatch` spy, cleared and back on the real implementation. */
+function batchSpy() {
+  const spy = vi.mocked(runBatch);
+  spy.mockReset();
+  spy.mockImplementation(realRunBatch);
+  return spy;
+}
 
 vi.mock('./search-ingest', async (importActual) => ({
   ...(await importActual<typeof import('./search-ingest')>()),
@@ -144,6 +162,7 @@ beforeEach(async () => {
 afterEach(() => {
   t.dispose();
   vi.restoreAllMocks();
+  batchSpy();
 });
 
 const deps = (
@@ -496,12 +515,11 @@ describe('the weekly phase', () => {
 
   it('throws a D1 error so the queue retries the message', async () => {
     await fillLedger();
-    const batch = t.db.batch.bind(t.db);
     const sqlOf = (stmts: unknown[]) =>
       stmts.map((x) => (x as { toSQL: () => { sql: string } }).toSQL().sql).join(';');
-    vi.spyOn(t.db, 'batch').mockImplementation(((stmts: never) => {
+    batchSpy().mockImplementation(((db: never, stmts: never) => {
       if (sqlOf(stmts).includes('search_console_pulls')) throw new Error('D1_ERROR');
-      return batch(stmts);
+      return realRunBatch(db, stmts);
     }) as never);
     await expect(runSearchConsolePagesChunk(deps(google()), { phase: 'weekly' })).rejects.toThrow(
       'D1_ERROR',
@@ -713,21 +731,20 @@ describe('query windows', () => {
       source: 'backfill' as const,
       fetchedAt: '2026-12-20T22:00:00.000Z',
     };
-    const batch = t.db.batch.bind(t.db);
     let n = 0;
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation(((stmts: never) => {
+    const spy = batchSpy().mockImplementation(((db: never, stmts: never) => {
       n++;
       if (n === 2) throw new Error('D1_ERROR');
-      return batch(stmts);
+      return realRunBatch(db, stmts);
     }) as never);
     await expect(writeSearchConsoleWindow(t.db, write)).rejects.toThrow('D1_ERROR');
     // Batch 1 committed: some rows, no ledger row. The window reads as not done.
     expect((await windowRows()).length).toBeGreaterThan(0);
     expect((await windowLedger()).map((x) => x.windowEnd)).not.toContain(ends[0]);
-    spy.mockRestore();
+    spy.mockImplementation(realRunBatch);
 
     // The retried message asks for the window again and writes it whole.
-    const recorded = vi.spyOn(t.db, 'batch');
+    const recorded = batchSpy();
     const fetchImpl = google({
       window: () => ({ rows: [{ keys: [`${WWW}/`, 'aec'], clicks: 0, impressions: 1 }] }),
     });
@@ -743,7 +760,7 @@ describe('query windows', () => {
       expect.objectContaining({ windowEnd: ends[0], rows: 1 }),
     );
     const windowBatches = recorded.mock.calls
-      .map(([stmts]) => stmts as unknown as unknown[])
+      .map(([, stmts]) => stmts as unknown as unknown[])
       .filter((stmts) => stmts.some((x) => sqlOf(x).includes('search_console_window_pulls')));
     expect(windowBatches).toHaveLength(1);
     const stmts = windowBatches[0]!;
@@ -774,13 +791,13 @@ describe('the ledger invariant', () => {
   it('puts the ledger row last, so a large day spans batches and the ledger commits with the last', async () => {
     // 7 rows a statement: 400 rows are 58 statements, plus two deletes and the
     // ledger, in 2 batches.
-    const spy = vi.spyOn(t.db, 'batch');
+    const spy = batchSpy();
     const out = await writeSearchConsoleDay(t.db, input(400));
     expect(out).toEqual({ statements: 61, batches: 2 });
-    const firstBatch = spy.mock.calls[0]![0] as unknown as unknown[];
+    const firstBatch = spy.mock.calls[0]![1] as unknown as unknown[];
     expect(sqlOf(firstBatch[0])).toMatch(/^delete from "search_console_daily"/);
     expect(sqlOf(firstBatch[1])).toMatch(/^delete from "search_console_pulls"/);
-    const lastBatch = spy.mock.calls[spy.mock.calls.length - 1]![0] as unknown as unknown[];
+    const lastBatch = spy.mock.calls[spy.mock.calls.length - 1]![1] as unknown as unknown[];
     const lastSql = (lastBatch[lastBatch.length - 1] as { toSQL: () => { sql: string } }).toSQL()
       .sql;
     expect(lastSql).toContain('search_console_pulls');
@@ -789,12 +806,11 @@ describe('the ledger invariant', () => {
   });
 
   it('leaves no ledger row when a later batch fails: the day reads as a gap, never as complete', async () => {
-    const batch = t.db.batch.bind(t.db);
     let n = 0;
-    vi.spyOn(t.db, 'batch').mockImplementation(((stmts: never) => {
+    batchSpy().mockImplementation(((db: never, stmts: never) => {
       n++;
       if (n === 2) throw new Error('D1_ERROR');
-      return batch(stmts);
+      return realRunBatch(db, stmts);
     }) as never);
     await expect(writeSearchConsoleDay(t.db, input(400))).rejects.toThrow('D1_ERROR');
     expect((await dailyRows()).length).toBeGreaterThan(0);
@@ -849,12 +865,11 @@ describe('replace, not merge', () => {
       fetchedAt: '2026-12-20T22:00:00.000Z',
     });
     await writeSearchConsoleDay(t.db, input(3, 'old'));
-    const batch = t.db.batch.bind(t.db);
     let n = 0;
-    vi.spyOn(t.db, 'batch').mockImplementation(((stmts: never) => {
+    batchSpy().mockImplementation(((db: never, stmts: never) => {
       n++;
       if (n === 2) throw new Error('D1_ERROR');
-      return batch(stmts);
+      return realRunBatch(db, stmts);
     }) as never);
     await expect(writeSearchConsoleDay(t.db, input(400, 'new'))).rejects.toThrow('D1_ERROR');
     // The old rows went with batch 1 and the ledger row with them: a gap, which
@@ -867,7 +882,7 @@ describe('replace, not merge', () => {
 
 describe('limits and the chain', () => {
   it("keeps every daily and window statement within D1's 100 bound parameters", async () => {
-    const spy = vi.spyOn(t.db, 'batch');
+    const spy = batchSpy();
     await writeSearchConsoleDay(t.db, {
       day: '2026-09-01',
       rows: Array.from({ length: DAILY_ROWS_PER_STATEMENT }, (_, i) => ({
@@ -897,7 +912,7 @@ describe('limits and the chain', () => {
       fetchedAt: 'x',
     });
     // The better-sqlite3 harness does not enforce D1's cap, so count the params.
-    const stmts = spy.mock.calls.flatMap(([b]) => b as unknown as unknown[]);
+    const stmts = spy.mock.calls.flatMap(([, b]) => b as unknown as unknown[]);
     const daily = stmts.find((x) => sqlOf(x).startsWith('insert into "search_console_daily"'));
     const window = stmts.find((x) =>
       sqlOf(x).startsWith('insert into "search_console_query_windows"'),

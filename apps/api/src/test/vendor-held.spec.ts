@@ -34,9 +34,19 @@ import {
   integrationEntry,
   // @ts-expect-error — plain-ESM ops module, deliberately untyped.
 } from '../../../../scripts/ops/2026-09-stranded-row-audit/classify.mjs';
-import { makeTestDb } from './d1';
+import { makeTestDb, type TestDb } from './d1';
+import { catalogDdl } from './pg-catalog';
 
-const DDL_SQL = `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`;
+/** A tier before migration `0044` (on `integrations`) or `0049` (on
+ *  `connector_evidenced_pairs`): the two vendor-held columns are gone. The harness clones
+ *  a fresh database for the next test once the schema has changed. */
+async function tierWithoutVendorHeld(
+  table: 'integrations' | 'connector_evidenced_pairs',
+): Promise<TestDb> {
+  const t = await makeTestDb();
+  await t.exec(`ALTER TABLE ${table} DROP COLUMN claimed_at CASCADE, DROP COLUMN origin CASCADE`);
+  return t;
+}
 
 describe('isVendorHeld — the plain-JS copy agrees with the API Worker', () => {
   const cases = [
@@ -62,7 +72,7 @@ describe('the DDL probe', () => {
   it('finds both columns after 0044, and projects them', async () => {
     const t = await makeTestDb();
     try {
-      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(t, 'integrations'))!;
       expect(ddlHasColumn(ddl, 'claimed_at')).toBe(true);
       expect(ddlHasColumn(ddl, 'origin')).toBe(true);
       const sql = vendorHeldColumnsSql('i', ddl);
@@ -74,9 +84,9 @@ describe('the DDL probe', () => {
   });
 
   it('finds neither before 0044, and projects NULLs that still run', async () => {
-    const t = await makeTestDb({ upToExclusive: '0044_slippery_edwin_jarvis.sql' });
+    const t = await tierWithoutVendorHeld('integrations');
     try {
-      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(t, 'integrations'))!;
       expect(ddlHasColumn(ddl, 'claimed_at')).toBe(false);
       expect(ddlHasColumn(ddl, 'origin')).toBe(false);
       const sql = vendorHeldColumnsSql('i', ddl);
@@ -90,14 +100,14 @@ describe('the DDL probe', () => {
   it('finds both on connector_evidenced_pairs after 0049, and neither before it (AECI-1088)', async () => {
     const t = await makeTestDb();
     try {
-      const ddl = ((await t.get(DDL_SQL, 'connector_evidenced_pairs')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(t, 'connector_evidenced_pairs'))!;
       expect(vendorHeldColumnsSql('e', ddl)).toBe('e.claimed_at AS claimedAt, e.origin AS origin');
     } finally {
       t.dispose();
     }
-    const pre = await makeTestDb({ upToExclusive: '0049_majestic_mentallo.sql' });
+    const pre = await tierWithoutVendorHeld('connector_evidenced_pairs');
     try {
-      const ddl = ((await pre.get(DDL_SQL, 'connector_evidenced_pairs')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(pre, 'connector_evidenced_pairs'))!;
       expect(vendorHeldColumnsSql('e', ddl)).toBe('NULL AS claimedAt, NULL AS origin');
     } finally {
       pre.dispose();
@@ -202,7 +212,7 @@ describe('the consumer DELETE re-checks vendor-held at write time (AECI-1005 rev
   it('keeps a row claimed after the plan, and is a no-op clause before 0044', async () => {
     const t = await makeTestDb();
     try {
-      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(t, 'integrations'))!;
       const clause = notVendorHeldSql(ddl);
       expect(clause).toBe(` AND "claimed_at" IS NULL AND "origin" <> 'vendor'`);
       const now = '2026-09-22T00:00:00.000Z';
@@ -231,9 +241,9 @@ describe('the consumer DELETE re-checks vendor-held at write time (AECI-1005 rev
     } finally {
       t.dispose();
     }
-    const pre = await makeTestDb({ upToExclusive: '0044_slippery_edwin_jarvis.sql' });
+    const pre = await tierWithoutVendorHeld('integrations');
     try {
-      const ddl = ((await pre.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(pre, 'integrations'))!;
       expect(notVendorHeldSql(ddl)).toBe('');
     } finally {
       pre.dispose();
@@ -286,7 +296,7 @@ describe('the consumer DELETEs on connector_evidenced_pairs keep vendor-held pai
         );
         await run(
           `INSERT INTO attestations (id, claim_id, source, asserted, created_at, updated_at)
-             VALUES (?, ?, 'aeci', 1, ?, ?)`,
+             VALUES (?, ?, 'aeci', true, ?, ?)`,
           `att-${id}`,
           `claim-${id}`,
           NOW,
@@ -297,7 +307,7 @@ describe('the consumer DELETEs on connector_evidenced_pairs keep vendor-held pai
       await pair('claimed', 'p2', NOW, 'aeci');
       await pair('vendor', 'p3', null, 'vendor');
 
-      const ddl = ((await t.get(DDL_SQL, 'connector_evidenced_pairs')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(t, 'connector_evidenced_pairs'))!;
       const statements = guardedAnchorDeleteSql({
         table: 'connector_evidenced_pairs',
         anchorColumn: 'connector_evidenced_pair_id',
@@ -406,7 +416,7 @@ describe('the consumer DELETEs detach and close private row threads (AECI-1542, 
       await thread('t-closed', 'c-closed', true);
       await thread('t-held', 'c-held', false);
 
-      const ddl = ((await t.get(DDL_SQL, 'integrations')) as { sql: string }).sql;
+      const ddl = (await catalogDdl(t, 'integrations'))!;
       const statements = guardedAnchorDeleteSql({
         table: 'integrations',
         anchorColumn: 'integration_id',

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { LICENSE_END_REASONS, licensePlanSnapshot } from '@aeci/shared/entitlements';
 import { describe, expect, it } from 'vitest';
 
+import { isAbortError } from '../db/batch';
 import { recomputeSql } from '../../scripts/reconcile-product-counts';
 import {
   PRODUCT_FRESHNESS_STAMP_SQL as CONSUMER_PRODUCT_STAMP,
@@ -11,22 +12,19 @@ import {
   // @ts-expect-error — plain-ESM ops module, deliberately untyped.
 } from '../../../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { catalogDdl, foreignKeyCheck, withoutForeignKeys } from '../test/pg-catalog';
 
 import {
   buildCacheTagsForProduct,
   buildDeleteStatements,
   buildEdgeScopeSql,
   buildFootprintSql,
-  AUDIT_LOG_DDL_SQL,
   ddlHasAuditVendorColumns,
   ddlHasVendorHeldColumns,
-  EVIDENCED_PAIRS_DDL_SQL,
   RETRACT_VENDOR_HELD_TOKEN,
   tableDdlOrThrow,
   isVendorHeldAbort,
   VENDOR_HELD_ABORT_MESSAGE,
-  INTEGRATIONS_DDL_SQL,
-  PAGE_VIEWS_DDL_SQL,
   ddlHasPageViewPairColumns,
   buildProductLookupSql,
   classifyRetraction,
@@ -267,11 +265,11 @@ describe('buildDeleteStatements', () => {
   it('writes every per-row tombstone BEFORE the rows it reads are deleted', () => {
     const pairs: Array<[string, string]> = [
       [
-        "'integration.deleted', 'integration', \"id\", json_object('table', 'integrations'",
+        "'integration.deleted', 'integration', \"id\", jsonb_build_object('table', 'integrations'::text",
         'DELETE FROM "integrations"',
       ],
       [
-        "json_object('table', 'connector_evidenced_pairs'",
+        "jsonb_build_object('table', 'connector_evidenced_pairs'::text",
         'DELETE FROM "connector_evidenced_pairs"',
       ],
       ["'integration.updated'", 'UPDATE "integrations" SET "powered_by_product_id" = NULL'],
@@ -360,6 +358,11 @@ const Q = 'prod-other';
 const R = 'prod-third';
 const C = 'prod-connector';
 const TS = "'2026-09-01T00:00:00.000Z'";
+
+/** Stands in for a tier before migration 0044: the two vendor-held columns it added to
+ *  `integrations` are gone. The harness clones a fresh database for the next test. */
+const DROP_0044 =
+  'ALTER TABLE integrations DROP COLUMN claimed_at CASCADE, DROP COLUMN origin CASCADE';
 
 async function seed(t: TestDb): Promise<void> {
   const run = async (sql: string) => await t.exec(sql);
@@ -451,8 +454,7 @@ async function seed(t: TestDb): Promise<void> {
 /** AECI-929: does this harness carry migration 0067's `page_views` pair columns?
  *  The older-schema cases below seed a database without them. */
 async function hasPageViewPairColumns(t: TestDb): Promise<boolean> {
-  const ddl = ((await t.get(PAGE_VIEWS_DDL_SQL)) as { sql: string } | undefined)?.sql;
-  return ddlHasPageViewPairColumns(ddl);
+  return ddlHasPageViewPairColumns(await catalogDdl(t, 'page_views'));
 }
 
 async function footprintOf(t: TestDb, id: string): Promise<RetractFootprint> {
@@ -538,7 +540,11 @@ describe('a tier without migration 0067 (AECI-929)', () => {
     expect(without).not.toContain('pair_product_');
     expect(buildFootprintSql(P, { pageViewPairColumns: false })).not.toContain('pair_product_');
     // The probe reads the real DDL either side of the migration.
-    const before = await makeTestDb({ upToExclusive: '0067_nappy_thor_girl.sql' });
+    // A tier before 0067: the pair columns dropped. The next makeTestDb clones afresh.
+    const before = await makeTestDb();
+    await before.exec(
+      'ALTER TABLE page_views DROP COLUMN pair_product_a_id CASCADE, DROP COLUMN pair_product_b_id CASCADE',
+    );
     expect(await hasPageViewPairColumns(before)).toBe(false);
     before.dispose();
     const after = await makeTestDb();
@@ -751,7 +757,7 @@ describe('buildDeleteStatements against the migrated schema', () => {
       // l1 live and assigned, flagged to release at renewal; l2 ended, its product kept
       // as history (decision 14, revoked); l3 live on another product, untouched.
       await t.exec(
-        `INSERT INTO licenses (id, billing_account_id, source, starts_at, ends_at, assigned_product_id, assigned_at, release_at_renewal, created_at, updated_at) VALUES ('l1', 'ba1', 'complimentary', ${TS}, '2027-09-01T00:00:00.000Z', '${LIC_P}', ${TS}, 1, ${TS}, ${TS});`,
+        `INSERT INTO licenses (id, billing_account_id, source, starts_at, ends_at, assigned_product_id, assigned_at, release_at_renewal, created_at, updated_at) VALUES ('l1', 'ba1', 'complimentary', ${TS}, '2027-09-01T00:00:00.000Z', '${LIC_P}', ${TS}, true, ${TS}, ${TS});`,
       );
       await t.exec(
         `INSERT INTO licenses (id, billing_account_id, source, starts_at, ended_at, end_reason, assigned_product_id, assigned_at, created_at, updated_at) VALUES ('l2', 'ba1', 'invoice', ${TS}, '2026-09-10T00:00:00.000Z', 'revoked', '${LIC_P}', ${TS}, ${TS}, ${TS});`,
@@ -770,7 +776,7 @@ describe('buildDeleteStatements against the migrated schema', () => {
       id: string;
       assigned_product_id: string | null;
       assigned_at: string | null;
-      release_at_renewal: number;
+      release_at_renewal: boolean;
       updated_at: string;
     };
     const licenseRows = async (t: TestDb) =>
@@ -810,21 +816,19 @@ describe('buildDeleteStatements against the migrated schema', () => {
       });
       // FK enforcement OFF: the SET NULL cannot do the work, so the rows below were
       // changed by the plan's own statements.
-      await t.exec('PRAGMA foreign_keys = OFF');
-      await apply(t, plan);
-      await t.exec('PRAGMA foreign_keys = ON');
+      await withoutForeignKeys(t, () => apply(t, plan));
 
       expect(await t.get(`SELECT count(*) AS n FROM products WHERE id = '${LIC_P}'`)).toEqual({
         n: 0,
       });
-      expect(await t.all('PRAGMA foreign_key_check')).toEqual([]);
+      expect(await foreignKeyCheck(t)).toEqual([]);
       expect(await licenseRows(t)).toEqual([
         // Live: what `unassignLicenseStatements` writes.
         {
           id: 'l1',
           assigned_product_id: null,
           assigned_at: null,
-          release_at_renewal: 0,
+          release_at_renewal: false,
           updated_at: NOW,
         },
         // Ended: only the pointer, as the FK would, plus the bump.
@@ -832,20 +836,20 @@ describe('buildDeleteStatements against the migrated schema', () => {
           id: 'l2',
           assigned_product_id: null,
           assigned_at: '2026-09-01T00:00:00.000Z',
-          release_at_renewal: 0,
+          release_at_renewal: false,
           updated_at: NOW,
         },
         {
           id: 'l3',
           assigned_product_id: Q,
           assigned_at: '2026-09-01T00:00:00.000Z',
-          release_at_renewal: 0,
+          release_at_renewal: false,
           updated_at: '2026-09-01T00:00:00.000Z',
         },
       ]);
 
       const rows = (await t.all(
-        `SELECT actor_id, actor_type, action, entity_type, entity_id, before_state, after_state, metadata, vendor_id, product_id, vendor_tier, vendor_entitlement_status, created_at FROM audit_log WHERE action = 'license.unassigned' ORDER BY json_extract(metadata, '$.license_id')`,
+        `SELECT actor_id, actor_type, action, entity_type, entity_id, before_state, after_state, metadata, vendor_id, product_id, vendor_tier, vendor_entitlement_status, created_at FROM audit_log WHERE action = 'license.unassigned' ORDER BY metadata->>'license_id'`,
       )) as Array<Record<string, string | null>>;
       expect(rows).toHaveLength(2);
       for (const r of rows) {
@@ -1029,7 +1033,7 @@ describe('buildDeleteStatements against the migrated schema', () => {
 
 describe('vendor-held integrations are refused, --force or not (AECI-1005)', () => {
   const footprintWithProbe = async (t: TestDb, id: string): Promise<RetractFootprint> => {
-    const ddl = ((await t.get(INTEGRATIONS_DDL_SQL)) as { sql: string } | undefined)?.sql;
+    const ddl = await catalogDdl(t, 'integrations');
     return parseFootprint(
       (await t.get(
         buildFootprintSql(id, {
@@ -1091,9 +1095,21 @@ describe('vendor-held integrations are refused, --force or not (AECI-1005)', () 
   });
 
   it('still reads a footprint on a database without migration 0044', async () => {
-    const t = await makeTestDb({ upToExclusive: '0044_slippery_edwin_jarvis.sql' });
+    // A tier before 0044: the vendor-held columns dropped from integrations, and every
+    // later table and column the flags below mark absent dropped too.
+    const t = await makeTestDb();
+    await t.exec(DROP_0044);
+    await t.exec(
+      [
+        'ALTER TABLE connector_evidenced_pairs DROP COLUMN claimed_at CASCADE, DROP COLUMN origin CASCADE',
+        'ALTER TABLE page_views DROP COLUMN pair_product_a_id CASCADE, DROP COLUMN pair_product_b_id CASCADE',
+        'ALTER TABLE audit_log DROP COLUMN vendor_id CASCADE, DROP COLUMN product_id CASCADE, DROP COLUMN vendor_tier CASCADE, DROP COLUMN vendor_entitlement_status CASCADE',
+        'ALTER TABLE integration_field_challenges DROP COLUMN evidenced_pair_id CASCADE',
+        'DROP TABLE integration_vendor_links, review_responses, review_updates, product_data_objects, licenses, claim_threads, claim_owner_answers, claim_aeci_corrections CASCADE',
+      ].join(';\n'),
+    );
     await seed(t);
-    const ddl = ((await t.get(INTEGRATIONS_DDL_SQL)) as { sql: string }).sql;
+    const ddl = await catalogDdl(t, 'integrations');
     expect(ddlHasVendorHeldColumns(ddl)).toBe(false);
     expect((await footprintWithProbe(t, P)).vendorHeldIntegrations).toBe(0);
     t.dispose();
@@ -1102,12 +1118,13 @@ describe('vendor-held integrations are refused, --force or not (AECI-1005)', () 
 
 describe('vendor-held evidenced pairs are refused, whatever the flags (AECI-1088)', () => {
   const footprintWithProbes = async (t: TestDb, id: string): Promise<RetractFootprint> => {
-    const ddl = async (sql: string) => ((await t.get(sql)) as { sql: string } | undefined)?.sql;
     return parseFootprint(
       (await t.get(
         buildFootprintSql(id, {
-          vendorHeldColumns: ddlHasVendorHeldColumns(await ddl(INTEGRATIONS_DDL_SQL)),
-          vendorHeldPairColumns: ddlHasVendorHeldColumns(await ddl(EVIDENCED_PAIRS_DDL_SQL)),
+          vendorHeldColumns: ddlHasVendorHeldColumns(await catalogDdl(t, 'integrations')),
+          vendorHeldPairColumns: ddlHasVendorHeldColumns(
+            await catalogDdl(t, 'connector_evidenced_pairs'),
+          ),
           vendorLinksTable: Boolean(await t.get(VENDOR_LINKS_TABLE_SQL)),
           reviewResponsesTable: Boolean(await t.get(REVIEW_RESPONSES_TABLE_SQL)),
           pageViewPairColumns: await hasPageViewPairColumns(t),
@@ -1154,9 +1171,13 @@ describe('vendor-held evidenced pairs are refused, whatever the flags (AECI-1088
   });
 
   it('still reads a footprint on a database without migration 0049', async () => {
-    const t = await makeTestDb({ upToExclusive: '0049_majestic_mentallo.sql' });
+    // A tier before 0049: the vendor-held columns dropped from connector_evidenced_pairs.
+    const t = await makeTestDb();
+    await t.exec(
+      'ALTER TABLE connector_evidenced_pairs DROP COLUMN claimed_at CASCADE, DROP COLUMN origin CASCADE',
+    );
     await seed(t);
-    const ddl = ((await t.get(EVIDENCED_PAIRS_DDL_SQL)) as { sql: string }).sql;
+    const ddl = await catalogDdl(t, 'connector_evidenced_pairs');
     expect(ddlHasVendorHeldColumns(ddl)).toBe(false);
     expect((await footprintWithProbes(t, P)).vendorHeldEvidencedPairs).toBe(0);
     t.dispose();
@@ -1204,7 +1225,9 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
       // ...then the owner claims before the execute runs.
       await t.run(claim);
       const before = await snapshot(t);
-      await expect(apply(t, statements)).rejects.toThrow(/malformed JSON/i);
+      await expect(apply(t, statements)).rejects.toSatisfy((e) =>
+        isAbortError(e, RETRACT_VENDOR_HELD_TOKEN),
+      );
       expect(await snapshot(t)).toEqual(before);
       t.dispose();
     },
@@ -1242,11 +1265,15 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
 
   it('reads 0063 off the audit_log DDL', async () => {
     const t = await makeTestDb();
-    const ddl = ((await t.get(AUDIT_LOG_DDL_SQL)) as { sql: string }).sql;
+    const ddl = await catalogDdl(t, 'audit_log');
     expect(ddlHasAuditVendorColumns(ddl)).toBe(true);
     t.dispose();
-    const old = await makeTestDb({ upToExclusive: '0063_dazzling_wolf_cub.sql' });
-    const oldDdl = ((await old.get(AUDIT_LOG_DDL_SQL)) as { sql: string }).sql;
+    // A tier before 0063: its audit_log columns dropped.
+    const old = await makeTestDb();
+    await old.exec(
+      'ALTER TABLE audit_log DROP COLUMN vendor_id CASCADE, DROP COLUMN product_id CASCADE, DROP COLUMN vendor_tier CASCADE, DROP COLUMN vendor_entitlement_status CASCADE',
+    );
+    const oldDdl = await catalogDdl(old, 'audit_log');
     expect(ddlHasAuditVendorColumns(oldDdl)).toBe(false);
     old.dispose();
   });
@@ -1262,7 +1289,19 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
   });
 
   it('never names the columns on a tier without them', async () => {
-    const t = await makeTestDb({ upToExclusive: '0044_slippery_edwin_jarvis.sql' });
+    // A tier before 0044: the vendor-held columns dropped from integrations, and every
+    // later table and column the flags below mark absent dropped too.
+    const t = await makeTestDb();
+    await t.exec(DROP_0044);
+    await t.exec(
+      [
+        'ALTER TABLE connector_evidenced_pairs DROP COLUMN claimed_at CASCADE, DROP COLUMN origin CASCADE',
+        'ALTER TABLE page_views DROP COLUMN pair_product_a_id CASCADE, DROP COLUMN pair_product_b_id CASCADE',
+        'ALTER TABLE audit_log DROP COLUMN vendor_id CASCADE, DROP COLUMN product_id CASCADE, DROP COLUMN vendor_tier CASCADE, DROP COLUMN vendor_entitlement_status CASCADE',
+        'ALTER TABLE integration_field_challenges DROP COLUMN evidenced_pair_id CASCADE',
+        'DROP TABLE integration_vendor_links, review_responses, review_updates, product_data_objects, licenses, claim_threads, claim_owner_answers, claim_aeci_corrections CASCADE',
+      ].join(';\n'),
+    );
     await seed(t);
     const footprint = parseFootprint(
       (await t.get(
@@ -1344,23 +1383,25 @@ describe('private row threads on a deleted claim (AECI-1536)', () => {
       }),
     );
 
-    const threads = await t.all(
-      'SELECT id, claim_id, closed_at, closed_reason, anchor_snapshot FROM claim_threads ORDER BY id',
-    );
+    const threads = (
+      (await t.all(
+        'SELECT id, claim_id, closed_at, closed_reason, anchor_snapshot FROM claim_threads ORDER BY id',
+      )) as Array<Record<string, unknown> & { anchor_snapshot: string }>
+    ).map((r) => ({ ...r, anchor_snapshot: JSON.parse(r.anchor_snapshot) as unknown }));
     expect(threads).toEqual([
       {
         id: 'th1',
         claim_id: null,
         closed_at: NOW,
         closed_reason: 'claim_removed',
-        anchor_snapshot: JSON.stringify({ anchorId: 'i1', dataObjectId: 'do1' }),
+        anchor_snapshot: { anchorId: 'i1', dataObjectId: 'do1' },
       },
       {
         id: 'th2',
         claim_id: null,
         closed_at: '2026-09-01T00:00:00.000Z',
         closed_reason: 'retired',
-        anchor_snapshot: JSON.stringify({ anchorId: 'ep1', dataObjectId: 'do1' }),
+        anchor_snapshot: { anchorId: 'ep1', dataObjectId: 'do1' },
       },
     ]);
     // The message survives, text and all, for AECi and both companies (§15.10).
@@ -1465,8 +1506,8 @@ describe('tableDdlOrThrow: an empty DDL read is could-not-check (AECI-1088 revie
 
   it('returns the definition it was given, for both tables', async () => {
     const t = await makeTestDb();
-    for (const probe of [INTEGRATIONS_DDL_SQL, EVIDENCED_PAIRS_DDL_SQL]) {
-      const sql = ((await t.get(probe)) as { sql: string }).sql;
+    for (const table of ['integrations', 'connector_evidenced_pairs']) {
+      const sql = await catalogDdl(t, table);
       expect(ddlHasVendorHeldColumns(tableDdlOrThrow(sql, 'x'))).toBe(true);
     }
     t.dispose();
@@ -1558,7 +1599,7 @@ async function clearConnectorRefusals(t: TestDb, productId: string): Promise<voi
 async function tableCounts(t: TestDb): Promise<Record<string, number>> {
   const tables = (
     (await t.all(
-      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`,
+      `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`,
     )) as Array<{ name: string }>
   ).map((r) => r.name);
   return Object.fromEntries(
@@ -1634,19 +1675,19 @@ describe('connector-evidenced pairs (AECI-904)', () => {
 
       // FK enforcement OFF: the cascade cannot do the work, so every row gone below
       // was removed by an explicit statement.
-      await t.exec('PRAGMA foreign_keys = OFF');
-      await apply(
-        t,
-        buildDeleteStatements({
-          product: await productRow(t, id),
-          footprint: fp,
-          auditId: 'audit-904',
-          now: NOW,
-          force: true,
-          deleteEvidencedPairs: true,
-        }),
+      await withoutForeignKeys(t, async () =>
+        apply(
+          t,
+          buildDeleteStatements({
+            product: await productRow(t, id),
+            footprint: fp,
+            auditId: 'audit-904',
+            now: NOW,
+            force: true,
+            deleteEvidencedPairs: true,
+          }),
+        ),
       );
-      await t.exec('PRAGMA foreign_keys = ON');
 
       const after = await tableCounts(t);
       const delta = Object.fromEntries(
@@ -1669,7 +1710,7 @@ describe('connector-evidenced pairs (AECI-904)', () => {
       expect(delta).toEqual(expected);
 
       // No orphan survives the missing cascade.
-      expect(await t.all('PRAGMA foreign_key_check')).toEqual([]);
+      expect(await foreignKeyCheck(t)).toEqual([]);
       // Pairs the product is not part of keep their rows, claims and attestations.
       expect(
         await t.all(
@@ -1678,7 +1719,7 @@ describe('connector-evidenced pairs (AECI-904)', () => {
         ),
       ).toEqual(survivingPairs);
       const pairTombstones = (await t.get(
-        `SELECT count(*) AS n FROM audit_log WHERE action = 'integration.deleted' AND json_extract(metadata, '$.table') = 'connector_evidenced_pairs'`,
+        `SELECT count(*) AS n FROM audit_log WHERE action = 'integration.deleted' AND metadata->>'table' = 'connector_evidenced_pairs'`,
       )) as { n: number };
       expect(pairTombstones.n).toBe(pairs);
       t.dispose();
@@ -1992,9 +2033,9 @@ describe('edge scope and endpoint recount (AECI-2249)', () => {
   });
 
   it('reads the products field of the watermark, and keeps the vendors stamp text', () => {
-    expect(PRODUCT_FRESHNESS_STAMP_SQL).toContain(`'$.products'`);
+    expect(PRODUCT_FRESHNESS_STAMP_SQL).toContain(`'strict $.products'`);
     expect(PRODUCT_FRESHNESS_STAMP_SQL).toBe(
-      VENDOR_FRESHNESS_STAMP_SQL.replace(`'$.vendors'`, `'$.products'`),
+      VENDOR_FRESHNESS_STAMP_SQL.replaceAll(`'strict $.vendors'`, `'strict $.products'`),
     );
   });
 

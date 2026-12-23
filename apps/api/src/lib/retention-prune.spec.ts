@@ -905,17 +905,28 @@ describe('runRetentionPrune', () => {
     await seedClassifications(await pageViewIds());
     // Swap the cascade for a hard refusal. If the prune ever deleted a page view
     // before its classification, the batch would now fail instead of cascading.
+    // Dropped after, because the reset between tests deletes rows, not schema.
     await t.exec(`
+      CREATE FUNCTION pvc_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM page_view_classifications WHERE page_view_id = OLD.id) THEN
+          RAISE EXCEPTION 'classification would cascade';
+        END IF;
+        RETURN OLD;
+      END $$;
       CREATE TRIGGER pvc_guard BEFORE DELETE ON page_views
-      WHEN EXISTS (SELECT 1 FROM page_view_classifications WHERE page_view_id = OLD.id)
-      BEGIN SELECT RAISE(ABORT, 'classification would cascade'); END;
+      FOR EACH ROW EXECUTE FUNCTION pvc_guard();
     `);
 
-    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+    try {
+      const result = await runRetentionPrune(t.db, NOW, WINDOWS);
 
-    expect(result.rowsDeleted).toBe(2);
-    expect(await classificationCount()).toBe(0);
-    expect(await tally(pageViews)).toBe(0);
+      expect(result.rowsDeleted).toBe(2);
+      expect(await classificationCount()).toBe(0);
+      expect(await tally(pageViews)).toBe(0);
+    } finally {
+      await t.exec('DROP TRIGGER pvc_guard ON page_views; DROP FUNCTION pvc_guard();');
+    }
   });
 
   it('a truncated page_views run deletes no classification past its cursor', async () => {
@@ -1470,27 +1481,30 @@ describe('two runs at once (AECI-1917)', () => {
   /**
    * Hold the first batch until the second run reaches its own batch, then commit the
    * first, then let the second commit. Both plans are read before either commit, which
-   * is the interleaving an overlapping run produces.
+   * is the interleaving an overlapping run produces. The hold is before the batch takes
+   * the connection, so the second run can still read.
    */
   function interleave() {
-    const realBatch = t.db.batch.bind(t.db);
+    const realBatch = t.db.$client.exclusive.bind(t.db.$client);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     let first: Promise<unknown> | null = null;
     let calls = 0;
-    return vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    return vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (
+      fn: () => Promise<unknown>,
+    ) => {
       calls += 1;
       if (calls === 1) {
-        first = gate.then(() => realBatch(stmts));
+        first = gate.then(() => realBatch(fn));
         return first;
       }
       if (calls === 2) {
         release();
         await first;
       }
-      return realBatch(stmts);
+      return realBatch(fn);
     }) as never);
   }
 
@@ -1595,13 +1609,15 @@ describe('two runs at once (AECI-1917)', () => {
     // inside the planned range, as a backdated import would.
     await seedJobRuns([0, 1, 2].map((n) => shiftDay(JR_CUTOFF_DAY, -1 - n)));
     await t.run(`DELETE FROM job_runs WHERE id = 2`);
-    const realBatch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const realBatch = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.run(
         `INSERT INTO job_runs (id, job, started_at) VALUES (2, 'home-stats', ?)`,
         at(shiftDay(JR_CUTOFF_DAY, -5)),
       );
-      return realBatch(stmts);
+      return realBatch(fn);
     }) as never);
     await expect(runRetentionPrune(t.db, NOW, WINDOWS)).rejects.toSatisfy(isRetentionRaceError);
     spy.mockRestore();
@@ -1635,9 +1651,12 @@ describe('two runs at once (AECI-1917)', () => {
 
   it('a second race in a row is reported as skipped: concurrent_run, not thrown', async () => {
     await seedAllKinds();
+    // The batch abort, as the sentinel raises it: SQLSTATE AE001.
     const spy = vi
-      .spyOn(t.db, 'batch')
-      .mockRejectedValue(new Error('D1_ERROR: malformed JSON') as never);
+      .spyOn(t.db.$client, 'exclusive')
+      .mockRejectedValue(
+        Object.assign(new Error('retention-prune-race'), { code: 'AE001' }) as never,
+      );
     const result = await runRetentionPruneWithReplan(t.db, NOW, WINDOWS);
     spy.mockRestore();
     expect(result).toMatchObject({ status: 'skipped', reason: 'concurrent_run', rowsDeleted: 0 });
@@ -1648,7 +1667,9 @@ describe('two runs at once (AECI-1917)', () => {
 
   it('any other error still throws', async () => {
     await seedAllKinds();
-    const spy = vi.spyOn(t.db, 'batch').mockRejectedValue(new Error('D1_ERROR: network') as never);
+    const spy = vi
+      .spyOn(t.db.$client, 'exclusive')
+      .mockRejectedValue(new Error('D1_ERROR: network') as never);
     await expect(runRetentionPruneWithReplan(t.db, NOW, WINDOWS)).rejects.toThrow('network');
     spy.mockRestore();
   });

@@ -18,8 +18,26 @@ import {
   taxonomyTrades,
   vendors,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { type TestDb, makeTestDb } from '../test/d1';
 import { buildCatalogSitemap } from './sitemap-build';
+
+// Every batch goes through `runBatch`, so the spec watches it: the statements of
+// each batch are its second argument.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const { runBatch: realRunBatch } =
+  await vi.importActual<typeof import('../db/batch')>('../db/batch');
+
+/** The `runBatch` spy, cleared and back on the real implementation. */
+function batchSpy() {
+  const spy = vi.mocked(runBatch);
+  spy.mockReset();
+  spy.mockImplementation(realRunBatch);
+  return spy;
+}
 
 const BASE = 'https://www.aecintegrations.com';
 const OLD = '2026-01-01T00:00:00.000Z';
@@ -40,7 +58,10 @@ beforeEach(async () => {
   ]);
 });
 
-afterEach(() => t.dispose());
+afterEach(() => {
+  t.dispose();
+  batchSpy();
+});
 
 describe('buildCatalogSitemap', () => {
   it('lists every product and vendor with its updated_at as lastmod', async () => {
@@ -194,10 +215,10 @@ describe('buildCatalogSitemap', () => {
   });
 
   it('reads the catalog in ONE batch', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     await buildCatalogSitemap(t.db, BASE);
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]?.[0]).toHaveLength(5);
+    expect(batch.mock.calls[0]?.[1]).toHaveLength(5);
   });
 
   it('renders the same elements buildSitemapXml would for its entries', async () => {

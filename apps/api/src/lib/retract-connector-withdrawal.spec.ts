@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { isAbortError } from '../db/batch';
 import { recomputeSql } from '../../scripts/reconcile-product-counts';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
@@ -67,7 +68,7 @@ async function seed(t: TestDb): Promise<void> {
   }
   await sql(
     t,
-    `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES ('${SYNC}', 'v-sync', 1, ${TS})`,
+    `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES ('${SYNC}', 'v-sync', true, ${TS})`,
   );
   await sql(
     t,
@@ -252,7 +253,9 @@ describe('the withdrawal plan', () => {
     const statements = await planFor(t);
     expect(statements[0]).toContain(RETRACT_VENDOR_HELD_TOKEN);
     await sql(t, `UPDATE connector_evidenced_pairs SET claimed_at = ${TS} WHERE id = 'w-late'`);
-    await expect(apply(t, statements)).rejects.toThrow(/malformed JSON/i);
+    await expect(apply(t, statements)).rejects.toSatisfy((e) =>
+      isAbortError(e, RETRACT_VENDOR_HELD_TOKEN),
+    );
     expect(await count(t, 'connector_evidenced_pairs')).toBe(3);
     expect(await count(t, 'audit_log')).toBe(0);
     t.dispose();
@@ -271,7 +274,9 @@ describe('the withdrawal plan', () => {
   it('without the flag the plan keeps every held pair out, as before', async () => {
     const t = await makeTestDb();
     await seed(t);
-    await expect(planFor(t, {}).then((plan) => apply(t, plan))).rejects.toThrow(/malformed JSON/i);
+    await expect(planFor(t, {}).then((plan) => apply(t, plan))).rejects.toSatisfy((e) =>
+      isAbortError(e, RETRACT_VENDOR_HELD_TOKEN),
+    );
     expect(await count(t, 'connector_evidenced_pairs')).toBe(2);
     t.dispose();
   });

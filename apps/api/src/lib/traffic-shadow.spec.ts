@@ -62,7 +62,7 @@ describe('pull SQL', () => {
     });
     expect(sql).toContain(`SELECT ${PULL_COLUMNS.join(', ')} FROM page_views`);
     expect(sql).toContain('id > 42 ORDER BY id LIMIT 500');
-    expect(sql).not.toContain('is_operator = 1');
+    expect(sql).not.toContain('is_operator = true');
   });
 
   it('narrows to operator anchors on request', () => {
@@ -73,7 +73,7 @@ describe('pull SQL', () => {
       limit: 1,
       operatorOnly: true,
     });
-    expect(sql).toContain('AND is_operator = 1');
+    expect(sql).toContain('AND is_operator = true');
   });
 
   it('refuses a malformed bound rather than interpolating it', () => {

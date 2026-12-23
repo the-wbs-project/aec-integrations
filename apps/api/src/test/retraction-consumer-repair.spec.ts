@@ -34,6 +34,7 @@ import {
 } from '../../../../scripts/ops/2026-09-retraction-consumer/purge-tags.mjs';
 import { pairCacheTag } from '../routes/promote-pair';
 import { makeTestDb, type TestDb } from './d1';
+import { catalogDdl } from './pg-catalog';
 
 const TS = '2026-09-01T00:00:00.000Z';
 const A = '00000000-0000-4000-8000-00000000000a';
@@ -43,7 +44,6 @@ const D = '00000000-0000-4000-8000-00000000000d';
 const EDGE_GONE = '00000000-0000-4000-8000-0000000000e1';
 const EDGE_KEPT = '00000000-0000-4000-8000-0000000000e2';
 const PAIR_GONE = '00000000-0000-4000-8000-0000000000f1';
-const DDL_SQL = `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`;
 
 /** A–B twice (one row to delete, one to keep), and a pair B–C via connector D to delete.
  *  Every stored count is stale on purpose, so only a recompute gets them right. */
@@ -82,7 +82,7 @@ async function fixture(): Promise<TestDb> {
 }
 
 async function filtersOf(t: TestDb) {
-  const ddl = async (table: string) => ((await t.get(DDL_SQL, table)) as { sql: string }).sql;
+  const ddl = async (table: string) => (await catalogDdl(t, table))!;
   return countRepairFilters({
     integrationsDdl: await ddl('integrations'),
     pairsDdl: await ddl('connector_evidenced_pairs'),

@@ -44,7 +44,7 @@ async function seeded(): Promise<TestDb> {
     `INSERT INTO products (id, slug, name, created_at, updated_at) VALUES ('p1', 'coda', 'Coda', ${TS}, ${TS}), ('p2', 'taken', 'Taken', ${TS}, ${TS});`,
   );
   await t.exec(
-    `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES ('p1', 'v1', 1, ${TS});`,
+    `INSERT INTO product_vendors (product_id, vendor_id, is_primary, created_at) VALUES ('p1', 'v1', true, ${TS});`,
   );
   return t;
 }
@@ -229,9 +229,10 @@ describe('buildRenameStatements against the migrated schema', () => {
       entity_id: 'v1',
       vendor_id: 'v1',
       product_id: null,
-      before_state: '{"slug":"coda"}',
-      after_state: '{"slug":"superhuman"}',
     });
+    // jsonb columns come back as JSON text with Postgres's own spacing.
+    expect(JSON.parse(audit.before_state!)).toEqual({ slug: 'coda' });
+    expect(JSON.parse(audit.after_state!)).toEqual({ slug: 'superhuman' });
     expect(JSON.parse(audit.metadata!)).toMatchObject({
       source: 'ops',
       script: 'ops:rename-slug',
@@ -311,9 +312,13 @@ describe('buildRenameStatements against the migrated schema', () => {
       issue: undefined,
       reason: undefined,
     });
-    await expect(t.transaction(async () => await t.exec(statements.join('\n')))).rejects.toThrow(
-      /malformed JSON/i,
-    );
+    let message = '';
+    try {
+      await t.transaction(async () => await t.exec(statements.join('\n')));
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(isPreconditionAbort(message)).toBe(true);
     expect(await t.get(`SELECT slug FROM products WHERE id = 'p1'`)).toEqual({
       slug: 'coda',
     });

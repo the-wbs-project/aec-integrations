@@ -537,16 +537,27 @@ describe('runGoogleSearchIngest', () => {
 
   it('throws, and records nothing ok, when the catalog figure upsert fails in D1', async () => {
     // The catalog read succeeds. Only the D1 write of the catalog key fails.
-    await t.run(`CREATE TRIGGER catalog_key_guard BEFORE INSERT ON metrics_daily
-         WHEN NEW.metric = 'search.google.www_page.catalog_pages_with_impressions_28d'
-         BEGIN SELECT RAISE(ABORT, 'd1 write failed'); END;`);
-    const fetchImpl = google();
-    await expect(runGoogleSearchIngest(deps(fetchImpl))).rejects.toThrow('d1 write failed');
-    expect(
-      await valueOf('2026-11-19', 'search.google.www_page.catalog_pages_with_impressions_28d'),
-    ).toBeUndefined();
-    // The run stopped at the throw: the later calls never ran.
-    expect(bodies(fetchImpl).map(callOf)).not.toContain('queries');
+    await t.exec(`CREATE FUNCTION catalog_key_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'd1 write failed'; END $$;
+       CREATE TRIGGER catalog_key_guard BEFORE INSERT ON metrics_daily FOR EACH ROW
+         WHEN (NEW.metric = 'search.google.www_page.catalog_pages_with_impressions_28d')
+         EXECUTE FUNCTION catalog_key_guard();`);
+    try {
+      const fetchImpl = google();
+      // Drizzle wraps the driver error, so the trigger's message is on the cause.
+      await expect(runGoogleSearchIngest(deps(fetchImpl))).rejects.toSatisfy(
+        (e) => ((e as Error).cause as Error | undefined)?.message === 'd1 write failed',
+      );
+      expect(
+        await valueOf('2026-11-19', 'search.google.www_page.catalog_pages_with_impressions_28d'),
+      ).toBeUndefined();
+      // The run stopped at the throw: the later calls never ran.
+      expect(bodies(fetchImpl).map(callOf)).not.toContain('queries');
+    } finally {
+      await t.exec(
+        'DROP TRIGGER catalog_key_guard ON metrics_daily; DROP FUNCTION catalog_key_guard();',
+      );
+    }
   });
 
   it('records no sitemap rows when Google lists no www sitemap', async () => {

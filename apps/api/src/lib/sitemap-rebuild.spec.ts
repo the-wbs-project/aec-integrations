@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { products } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { type TestDb, makeTestDb } from '../test/d1';
 import { memoryKv } from '../test/memory-kv';
 import { runSitemapRebuild, sitemapBase } from './sitemap-rebuild';
@@ -17,6 +18,23 @@ import {
   splitSitemapTag,
 } from './sitemap-store';
 
+// Every batch goes through `runBatch`, so the spec watches it: the statements of
+// each batch are its second argument.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const { runBatch: realRunBatch } =
+  await vi.importActual<typeof import('../db/batch')>('../db/batch');
+
+/** The `runBatch` spy, cleared and back on the real implementation. */
+function batchSpy() {
+  const spy = vi.mocked(runBatch);
+  spy.mockReset();
+  spy.mockImplementation(realRunBatch);
+  return spy;
+}
+
 let t: TestDb;
 
 beforeEach(async () => {
@@ -27,6 +45,7 @@ beforeEach(async () => {
 afterEach(() => {
   t.dispose();
   vi.restoreAllMocks();
+  batchSpy();
 });
 
 describe('splitSitemapTag', () => {
@@ -104,7 +123,7 @@ describe('runSitemapRebuild', () => {
   it('skips with not_dirty, touching neither D1 nor the edge, when nothing changed', async () => {
     const m = memoryKv();
     const send = vi.fn(async () => undefined);
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     const report = await runSitemapRebuild(env(m.kv, send), { db: t.db });
     expect(report).toEqual({
       outcome: 'skipped',
@@ -163,7 +182,7 @@ describe('runSitemapRebuild', () => {
     const m = memoryKv();
     await m.kv.put(SITEMAP_DIRTY_KEY, '2026-10-28T10:00:00.000Z');
     const send = vi.fn(async () => undefined);
-    vi.spyOn(t.db, 'batch').mockRejectedValue(new Error('D1_ERROR'));
+    batchSpy().mockRejectedValue(new Error('D1_ERROR'));
     await expect(runSitemapRebuild(env(m.kv, send), { db: t.db })).rejects.toThrow('D1_ERROR');
     expect(m.store.has(SITEMAP_XML_KEY)).toBe(false);
     expect(m.store.has(SITEMAP_BUILT_AT_KEY)).toBe(false);

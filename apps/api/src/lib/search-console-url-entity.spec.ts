@@ -2,12 +2,30 @@ import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { products, slugRedirects, vendors } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
   NO_SEARCH_CONSOLE_ENTITY,
   parseSearchConsoleUrl,
   resolveSearchConsoleUrlEntities,
 } from './search-console-url-entity';
+
+// Every batch goes through `runBatch`, so the spec watches it: the statements of
+// each batch are its second argument.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const { runBatch: realRunBatch } =
+  await vi.importActual<typeof import('../db/batch')>('../db/batch');
+
+/** The `runBatch` spy, cleared and back on the real implementation. */
+function batchSpy() {
+  const spy = vi.mocked(runBatch);
+  spy.mockReset();
+  spy.mockImplementation(realRunBatch);
+  return spy;
+}
 
 const WWW = 'https://www.aecintegrations.com';
 // Ids chosen so BINARY order is the reverse of the slug order in the pair URLs below.
@@ -28,6 +46,7 @@ beforeEach(async () => {
 afterEach(() => {
   t.dispose();
   vi.restoreAllMocks();
+  batchSpy();
 });
 
 async function resolveOne(url: string) {
@@ -184,7 +203,7 @@ describe('resolveSearchConsoleUrlEntities', () => {
   });
 
   it('resolves nothing on the wrong host or a non-catalogue path, and runs no query for them', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     const urls = [
       'https://demo.aecintegrations.com/products/revit',
       `${WWW}/categories/bim`,
@@ -206,7 +225,7 @@ describe('resolveSearchConsoleUrlEntities', () => {
     }));
     for (let i = 0; i < many.length; i += 20)
       await t.db.insert(products).values(many.slice(i, i + 20));
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     const select = vi.spyOn(t.db, 'select');
     const urls = [...many.map((p) => `${WWW}/products/${p.slug}`), `${WWW}/vendors/bentley`];
     const out = await resolveSearchConsoleUrlEntities(t.db, urls);

@@ -806,7 +806,7 @@ describe('partial failure', () => {
   it('returns the rest of the report when the crawl read throws', async () => {
     await views(2, IN, { productId: P1 });
     const stop = t.onStatement((source) => {
-      if (source.includes('"is_bot" = 1')) throw new Error('boom');
+      if (source.includes('"is_bot" = true')) throw new Error('boom');
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -1672,37 +1672,75 @@ describe('outbound clicks (§3.8)', () => {
 });
 
 describe('query plans', () => {
+  interface PlanNode {
+    'Node Type': string;
+    'Relation Name'?: string;
+    'Index Name'?: string;
+    Alias?: string;
+    Plans?: PlanNode[];
+  }
+  /** Every node of the Postgres plan, as `Node Type on alias using index`. Sequential
+   *  scans are priced out, as SQLite never chose one here: on a handful of test rows
+   *  Postgres would otherwise scan every table, whatever indexes exist. */
   const plan = async (q: { toSQL: () => { sql: string; params: unknown[] } }) => {
     const { sql, params } = q.toSQL();
-    return ((await t.all(`EXPLAIN QUERY PLAN ${sql}`, ...params)) as { detail: string }[])
-      .map((r) => r.detail)
-      .join('\n');
+    // Background traffic that names no entity in scope, so the planner's statistics
+    // look like a real table: the entity seeks are selective, a walk is not.
+    await t.exec(`INSERT INTO page_views (path, created_at, is_bot)
+      SELECT '/x', to_char(timestamp '2026-10-01' + g * interval '15 minutes', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), g % 2 = 0
+        FROM generate_series(1, 20000) AS g;
+      INSERT INTO page_view_classifications (page_view_id, class, reason_codes, classifier_version,
+          evaluated_at, evidence_from, evidence_to, view_day, created_at)
+        SELECT id, 'unresolved', '[]', 'tc-1', created_at, created_at, created_at,
+          substr(created_at, 1, 10), created_at
+          FROM page_views WHERE path = '/x';
+      ANALYZE page_views; ANALYZE page_view_classifications;`);
+    const rows = await t.transaction(async () => {
+      await t.exec('SET LOCAL enable_seqscan = off');
+      return t.all<{ 'QUERY PLAN': string }>(
+        `EXPLAIN (FORMAT JSON) ${sql}`,
+        ...(params as never[]),
+      );
+    });
+    const out: string[] = [];
+    const walk = (node: PlanNode) => {
+      const on = node['Relation Name']
+        ? ` on ${node['Relation Name']} ${node.Alias ?? ''}`.trimEnd()
+        : '';
+      const using = node['Index Name'] ? ` using ${node['Index Name']}` : '';
+      out.push(`${node['Node Type']}${on}${using}`);
+      for (const child of node.Plans ?? []) walk(child);
+    };
+    // The app's type parsers leave `json` as text.
+    walk((JSON.parse(rows[0]!['QUERY PLAN']) as [{ Plan: PlanNode }])[0].Plan);
+    return out.join('\n');
   };
   const scope = { vendorId: V, productIds: [P1, P2] };
 
+  /** One index seek per arm of the entity union. */
   const SEEKS = [
-    'SEARCH pv_e USING COVERING INDEX page_views_vendor_idx (vendor_id=? AND created_at>? AND created_at<?)',
-    'SEARCH pv_e USING COVERING INDEX page_views_product_idx (product_id=? AND created_at>? AND created_at<?)',
-    'SEARCH pv_e USING COVERING INDEX page_views_pair_a_idx (pair_product_a_id=? AND created_at>? AND created_at<?)',
-    'SEARCH pv_e USING COVERING INDEX page_views_pair_b_idx (pair_product_b_id=? AND created_at>? AND created_at<?)',
+    /Index (Only )?Scan on page_views pv_e\w* using page_views_vendor_idx/,
+    /Index (Only )?Scan on page_views pv_e\w* using page_views_product_idx/,
+    /Index (Only )?Scan on page_views pv_e\w* using page_views_pair_a_idx/,
+    /Index (Only )?Scan on page_views pv_e\w* using page_views_pair_b_idx/,
   ];
 
-  it('the views walk seeks the four entity indexes and fetches rows by rowid', async () => {
+  it('the views walk seeks the four entity indexes and fetches rows by primary key', async () => {
     const id = await view(IN, { productId: P1 });
     await classify(id, 'unresolved', 'tc-1', '2026-12-02T00:00:00.000Z');
     const classes = await automationClassFilterForWindow(t.db, '2026-10-16', '2026-12-14');
     const p = await plan(
       viewsWalkQuery(t.db, scope, classes.predicate, '2026-10-16', '2026-12-14'),
     );
-    // The union drives; each entity row is then fetched by rowid.
-    expect(p).toMatch(/SCAN e\nSEARCH page_views USING INTEGER PRIMARY KEY \(rowid=\?\)/);
-    for (const seek of SEEKS) expect(p).toContain(seek);
+    // The union drives; each entity row is then fetched by its primary key.
+    expect(p).toContain('Index Scan on page_views page_views using page_views_pkey');
+    for (const seek of SEEKS) expect(p).toMatch(seek);
     // Never the bot index: with HUMAN beside a plain OR, that walks every human row.
     expect(p).not.toContain('page_views_bot_idx');
     expect(p).toContain(
-      'SEARCH pvc USING INDEX page_view_classifications_view_version_idx (page_view_id=? AND classifier_version=?)',
+      'Index Scan on page_view_classifications pvc using page_view_classifications_view_version_idx',
     );
-    expect(p).not.toMatch(/SCAN page_views\b/);
+    expect(p).not.toMatch(/Seq Scan on page_views\b/);
   });
 
   it('the crawls walk takes the same four seeks, not the bot index', async () => {
@@ -1716,9 +1754,9 @@ describe('query plans', () => {
         retentionFloor: '2025-11-10',
       }),
     );
-    expect(p).toContain('SEARCH page_views USING INTEGER PRIMARY KEY (rowid=?)');
-    for (const seek of SEEKS) expect(p).toContain(seek);
+    expect(p).toContain('Index Scan on page_views page_views using page_views_pkey');
+    for (const seek of SEEKS) expect(p).toMatch(seek);
     expect(p).not.toContain('page_views_bot_idx');
-    expect(p).not.toMatch(/SCAN page_views\b/);
+    expect(p).not.toMatch(/Seq Scan on page_views\b/);
   });
 });

@@ -16,6 +16,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { runBatch } from '../db/batch';
 import { auditLog, legalVersions, profiles, termsAcceptances } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { sha256Hex } from './hash';
@@ -37,6 +38,19 @@ vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
   ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
 }));
+
+// `runBatch` goes through a module mock, so a test can count batches and their statements.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+
+/** The `runBatch` mock, its calls cleared. Call `.mock.calls[i]![1]` for the statements. */
+function batchSpy() {
+  const spy = vi.mocked(runBatch);
+  spy.mockClear();
+  return spy;
+}
 
 const READER = '00000000-0000-4000-8000-000000000001';
 const DAY = '2027-01-15';
@@ -144,13 +158,13 @@ describe('writeSignInTermsAcceptance', () => {
 
   it('writes one row and its audit row for the version in force, with the evidence', async () => {
     await publish(false);
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     const entry = await write();
     expect(entry?.action).toBe('terms.accepted');
 
     // One read batch, then one write batch holding the row AND its audit row.
     expect(batch).toHaveBeenCalledTimes(2);
-    expect(batch.mock.calls[1]![0]).toHaveLength(2);
+    expect(batch.mock.calls[1]![1]).toHaveLength(2);
 
     const rows = await t.db.select().from(termsAcceptances);
     expect(rows).toHaveLength(1);
@@ -216,7 +230,7 @@ describe('writeSignInTermsAcceptance', () => {
 
   it('with no version in force it reads nothing and writes nothing', async () => {
     await publish(true);
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     expect(await write({ maps: LEGAL_IN_FORCE_MAPS })).toBeNull();
     expect(batch).not.toHaveBeenCalled();
     expect(await write({ now: new Date(MOMENT - 1) })).toBeNull();
@@ -264,11 +278,11 @@ describe('writeSignInTermsAcceptance', () => {
 
   it('the tick writes the row with the box label, its hash and the unticked flag, with its audit row', async () => {
     await publish(true);
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     const result = await tick();
     expect(result.entry?.action).toBe('terms.accepted');
     expect(result.entry?.metadata).toEqual({ source: 'terms-box' });
-    expect(batch.mock.calls[1]![0]).toHaveLength(2);
+    expect(batch.mock.calls[1]![1]).toHaveLength(2);
     const rows = await t.db.select().from(termsAcceptances);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -311,11 +325,11 @@ describe('writeSignInTermsAcceptance', () => {
   it('a tick that loses a race to another tab answers with the winning acceptance', async () => {
     await publish(true);
     // The other tab's row lands between this tick's read and its insert.
-    const real = t.db.batch.bind(t.db);
-    let calls = 0;
-    vi.spyOn(t.db, 'batch').mockImplementation(async (stmts) => {
-      calls += 1;
-      if (calls === 2) {
+    const real = (await vi.importActual<typeof import('../db/batch')>('../db/batch')).runBatch;
+    // The tick's read batch runs as is. Its write batch finds the other tab's row.
+    batchSpy()
+      .mockImplementationOnce(real)
+      .mockImplementationOnce(async (db, stmts) => {
         await t.db.insert(termsAcceptances).values({
           document: 'terms',
           version: '1.2',
@@ -326,9 +340,8 @@ describe('writeSignInTermsAcceptance', () => {
           checkboxLabelSha256: 'c'.repeat(64),
           checkboxDefaultUnticked: true,
         });
-      }
-      return real(stmts as never);
-    });
+        return real(db, stmts);
+      });
     const result = await tick();
     expect(result).toEqual({ entry: null, acceptedAt: '2027-01-16T09:00:00.000Z' });
     expect(await t.db.select().from(termsAcceptances)).toHaveLength(1);
@@ -394,13 +407,13 @@ describe('writeSignInTermsAcceptance', () => {
   });
 
   it('readTermsBoxPending reads nothing while no version can be in force', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     expect(await readTermsBoxPending(t.db, READER, AFTER)).toBeNull();
     expect(batch).not.toHaveBeenCalled();
   });
 
   it('refuses while no version is in force, with no read', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = batchSpy();
     await expect(
       writeTermsBoxAcceptance(t.db, {
         profileId: READER,
