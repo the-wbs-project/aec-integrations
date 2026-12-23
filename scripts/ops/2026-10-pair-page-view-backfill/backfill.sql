@@ -18,11 +18,11 @@
 WITH split AS (
   SELECT id,
          substr(concrete_path, 11) AS rest,
-         instr(substr(concrete_path, 11), '/integrations/') AS k
+         strpos(substr(concrete_path, 11), '/integrations/') AS k
     FROM page_views
    WHERE pair_product_a_id IS NULL
      AND pair_product_b_id IS NULL
-     AND concrete_path GLOB '/products/*/integrations/*'
+     AND concrete_path LIKE '/products/%/integrations/%'
 ),
 parsed AS (
   SELECT id, substr(rest, 1, k - 1) AS a_slug, substr(rest, k + 14) AS b_slug
@@ -32,9 +32,9 @@ parsed AS (
 candidates AS (
   SELECT id, a_slug, b_slug
     FROM parsed
-   WHERE instr(a_slug, '/') = 0
+   WHERE strpos(a_slug, '/') = 0
      AND b_slug <> ''
-     AND instr(b_slug, '/') = 0
+     AND strpos(b_slug, '/') = 0
      AND a_slug <> b_slug
 ),
 resolved AS (
