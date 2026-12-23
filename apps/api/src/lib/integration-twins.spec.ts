@@ -1,9 +1,11 @@
 /**
- * `strongMatchWhere` (AECI-1484): the `+mechanism_kind` form.
+ * `strongMatchWhere` (AECI-1484): the kind filter.
  *
- * The unary plus only changes which index drives the plan. These pin that the
- * matched rows are the same as the plain `mechanism_kind` comparison, for a value,
- * for NULL and for "any kind", and that the endpoint indexes now drive the plan.
+ * These pin that the matched rows are the same as the plain `mechanism_kind`
+ * comparison, for a value, for NULL and for "any kind". On D1 the predicate used
+ * `+mechanism_kind` to steer SQLite's planner, and a spec read EXPLAIN QUERY PLAN to
+ * pin that. Postgres has no unary plus on text and plans from table statistics, so
+ * the predicate is plain and the plan spec is gone (AECI-2624 rule a).
  */
 
 import { and, eq, isNull, or } from 'drizzle-orm';
@@ -73,18 +75,5 @@ describe('strongMatchWhere', () => {
     const current = await ids(strongMatchWhere({ ...base, mechanismKind: kind }));
     expect(current).toEqual(await ids(legacyWhere(kind)));
     expect(current).toEqual([...want].sort());
-  });
-
-  it('drives the plan off the endpoint indexes, not the kind index', async () => {
-    const { sql, params } = t.db
-      .select({ id: integrations.id })
-      .from(integrations)
-      .where(strongMatchWhere({ ...base, mechanismKind: 'api' }))
-      .toSQL();
-    const plan = (
-      (await t.all(`EXPLAIN QUERY PLAN ${sql}`, ...params)) as { detail: string }[]
-    ).map((r) => r.detail);
-    expect(plan.join('\n')).not.toContain('integrations_mechanism_kind_idx');
-    expect(plan.join('\n')).toMatch(/integrations_(source|target)_idx/);
   });
 });

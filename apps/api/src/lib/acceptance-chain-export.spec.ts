@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { isUniqueViolation } from '../db/errors';
 import {
   acceptanceChainExports,
   acceptanceChainRows,
@@ -228,7 +229,7 @@ describe('runAcceptanceChainExport', () => {
     expect(text).not.toContain('Mozilla');
     expect(text).not.toContain('signer@example.com');
     // The fingerprint is of the row WITHOUT them: the same with them blanked.
-    const [row] = await t.db.all<Record<string, unknown>>('SELECT * FROM agreement_acceptances');
+    const [row] = await t.all<Record<string, unknown>>('SELECT * FROM agreement_acceptances');
     const file = await fileAt(1);
     expect(file.entries[0]!.fingerprint).toBe(
       await rowFingerprint('agreement_acceptances', { ...row, ip: null, user_agent: null }),
@@ -272,10 +273,10 @@ describe('runAcceptanceChainExport', () => {
       })),
     );
     const d1Rows = {
-      agreement_acceptances: await t.db.all<Record<string, unknown>>(
+      agreement_acceptances: await t.all<Record<string, unknown>>(
         'SELECT * FROM agreement_acceptances',
       ),
-      license_grants: await t.db.all<Record<string, unknown>>('SELECT * FROM license_grants'),
+      license_grants: await t.all<Record<string, unknown>>('SELECT * FROM license_grants'),
     };
     const verified = await verifyAcceptanceChain({
       lockRules: null,
@@ -292,7 +293,7 @@ describe('runAcceptanceChainExport', () => {
       files,
       d1Rows: {
         ...d1Rows,
-        license_grants: await t.db.all<Record<string, unknown>>('SELECT * FROM license_grants'),
+        license_grants: await t.all<Record<string, unknown>>('SELECT * FROM license_grants'),
       },
       pruneAuditIds: new Set(['agreement_acceptances:acc-1']),
     });
@@ -398,7 +399,7 @@ describe('runAcceptanceChainExport', () => {
     const results = await Promise.allSettled([run(NIGHT_1), run(NIGHT_1)]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
-    expect(String(rejected.reason)).toMatch(/UNIQUE|PRIMARY/);
+    expect(isUniqueViolation(rejected.reason)).toBe(true);
     expect(await exportsRows()).toHaveLength(1);
   });
 });

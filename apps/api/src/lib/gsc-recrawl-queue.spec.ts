@@ -22,7 +22,7 @@
 import { count, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { gscRecrawlQueue } from '../db/schema';
+import { gscRecrawlQueue, slugRedirects } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 
 import {
@@ -44,6 +44,22 @@ const BASE = 'https://www.aecintegrations.com';
 let t: TestDb;
 beforeEach(async () => {
   t = await makeTestDb();
+  // The two redirects SQLite migration 0039 seeded. The Postgres baseline carries no
+  // data and the harness empties every table per test, so the spec seeds them.
+  await t.db.insert(slugRedirects).values([
+    {
+      entity: 'product',
+      fromSlug: 'autodesk-construction-cloud',
+      toSlug: 'autodesk-forma',
+      createdAt: '2026-09-15T00:00:00.000Z',
+    },
+    {
+      entity: 'vendor',
+      fromSlug: 'bluebeam',
+      toSlug: 'nemetschek-group',
+      createdAt: '2026-09-15T00:00:00.000Z',
+    },
+  ]);
 });
 afterEach(() => t.dispose());
 
@@ -210,7 +226,7 @@ describe('enqueueGscRecrawl — the conflict rule', () => {
 
 describe('enqueueGscRecrawl — retired slugs', () => {
   it('never queues a URL that only redirects', async () => {
-    // Migration 0039 seeds `autodesk-construction-cloud` -> `autodesk-forma`.
+    // The beforeEach seeds (as migration 0039 did) `autodesk-construction-cloud` -> `autodesk-forma`.
     // Google's Request Indexing quota is the tightest channel we have, and this
     // list is worked by hand, so a retired URL costs a submission AND the
     // operator's attention.

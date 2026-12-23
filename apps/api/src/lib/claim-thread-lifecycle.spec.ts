@@ -5,6 +5,7 @@
  */
 
 import { eq, sql } from 'drizzle-orm';
+import { isAbortError, runBatch } from '../db/batch';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
@@ -119,7 +120,7 @@ describe('planClaimRemovedThreadCloses (§15.5)', () => {
       t.db.delete(claims).where(eq(claims.id, C_1)),
       ...plan.audits.map((entry) => auditInsert(t.db, entry)),
     ];
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
     const [row] = await t.db.select().from(claimThreads);
     expect(row).toMatchObject({
       claimId: null,
@@ -153,7 +154,7 @@ describe('planClaimRemovedThreadCloses (§15.5)', () => {
         .where(eq(claimThreads.id, uuid(200))),
       ...plan.stmts,
     ];
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
     expect((await t.db.select().from(claimThreads))[0]).toMatchObject({
       claimId: null,
       closedReason: 'not_attestable',
@@ -170,7 +171,9 @@ describe('planClaimRemovedThreadCloses (§15.5)', () => {
       metadata: {},
     });
     await thread(uuid(200), C_1);
-    await expect(t.db.batch(plan.stmts as BatchTuple)).rejects.toThrow(/malformed JSON/i);
+    await expect(runBatch(t.db, plan.stmts as BatchTuple)).rejects.toSatisfy((e: unknown) =>
+      isAbortError(e, 'thread-changed-during-promote'),
+    );
     expect(await anyThreadDetachRaced(t.db, [plan.planned])).toBe(true);
   });
 
@@ -188,7 +191,9 @@ describe('planClaimRemovedThreadCloses (§15.5)', () => {
       .update(claimThreads)
       .set({ closedAt: OLD, closedReason: 'withdrawn' })
       .where(eq(claimThreads.id, uuid(200)));
-    await expect(t.db.batch(plan.stmts as BatchTuple)).rejects.toThrow(/malformed JSON/i);
+    await expect(runBatch(t.db, plan.stmts as BatchTuple)).rejects.toSatisfy((e: unknown) =>
+      isAbortError(e, 'thread-changed-during-promote'),
+    );
     expect(await anyThreadDetachRaced(t.db, [plan.planned])).toBe(true);
   });
 });
@@ -211,7 +216,7 @@ describe('claimRemovedThreadDetachWhere (§15.5, AECI-1542)', () => {
       // The anchor DELETE cascades the claims, as the stale-twin delete does.
       t.db.delete(integrations).where(eq(integrations.id, I_1)),
     ];
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     const rows = await t.db.select().from(claimThreads).orderBy(claimThreads.id);
     expect(rows[0]).toMatchObject({
@@ -255,7 +260,8 @@ describe('claimRemovedThreadDetachWhere (§15.5, AECI-1542)', () => {
       .update(claimThreads)
       .set({ closedAt: OLD, closedReason: 'retired' })
       .where(eq(claimThreads.id, uuid(201)));
-    await t.db.batch(
+    await runBatch(
+      t.db,
       claimRemovedThreadDetachWhere(t.db, {
         claimIds: sql`SELECT ${claims.id} FROM ${claims} WHERE ${claims.integrationId} = ${I_1}`,
         now: RECENT,
@@ -317,8 +323,9 @@ describe('claimRemovedThreadDetachWhere (§15.5, AECI-1542)', () => {
       actor: { actorId: null, actorType: 'system' },
       metadata: {},
     });
-    await t.db.batch(perClaim.stmts as BatchTuple);
-    await t.db.batch(
+    await runBatch(t.db, perClaim.stmts as BatchTuple);
+    await runBatch(
+      t.db,
       claimRemovedThreadDetachWhere(t.db, {
         claimIds: sql`SELECT ${claims.id} FROM ${claims} WHERE ${claims.id} = ${C_2}`,
         now: RECENT,
@@ -345,7 +352,8 @@ describe('claimRemovedThreadDetachWhere (§15.5, AECI-1542)', () => {
 
   it('touches nothing outside the scope', async () => {
     await thread(uuid(200), C_1);
-    await t.db.batch(
+    await runBatch(
+      t.db,
       claimRemovedThreadDetachWhere(t.db, {
         claimIds: sql`SELECT ${claims.id} FROM ${claims} WHERE ${claims.id} = ${C_2}`,
         now: RECENT,
@@ -380,7 +388,7 @@ describe('threadCloseStatements (§15.10)', () => {
       ...plan.stmts,
       noOpenThreadsOnAnchorSentinel(t.db, I_1, 'test-race'),
     ];
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
     const [row] = await t.db.select().from(claimThreads);
     expect(row).toMatchObject({ closedAt: RECENT, closedReason: 'retired', claimId: C_1 });
     const audits = await t.db
@@ -411,7 +419,9 @@ describe('threadCloseStatements (§15.10)', () => {
       metadata: {},
       onRace: { abort: 'test-race' },
     });
-    await expect(t.db.batch(plan.stmts as BatchTuple)).rejects.toThrow(/malformed JSON/i);
+    await expect(runBatch(t.db, plan.stmts as BatchTuple)).rejects.toSatisfy((e: unknown) =>
+      isAbortError(e, 'test-race'),
+    );
     expect((await t.db.select().from(auditLog)).length).toBe(0);
   });
 
@@ -430,7 +440,7 @@ describe('threadCloseStatements (§15.10)', () => {
       metadata: {},
       onRace: 'skip',
     });
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
     const [row] = await t.db.select().from(claimThreads);
     expect(row).toMatchObject({ closedAt: OLD, closedReason: 'retired' });
     expect((await t.db.select().from(auditLog)).length).toBe(0);
@@ -439,8 +449,8 @@ describe('threadCloseStatements (§15.10)', () => {
   it('the no-open sentinel aborts when a thread the read did not see is open', async () => {
     await thread(uuid(200), C_1);
     await expect(
-      t.db.batch([noOpenThreadsOnAnchorSentinel(t.db, I_1, 'test-race')] as BatchTuple),
-    ).rejects.toThrow(/malformed JSON/i);
+      runBatch(t.db, [noOpenThreadsOnAnchorSentinel(t.db, I_1, 'test-race')] as BatchTuple),
+    ).rejects.toSatisfy((e: unknown) => isAbortError(e, 'test-race'));
   });
 });
 
@@ -466,7 +476,7 @@ describe('the close notice (AECI-1548, §15.8)', () => {
       actor,
       metadata: {},
     });
-    await t.db.batch([
+    await runBatch(t.db, [
       ...plan.stmts,
       t.db.delete(claims).where(eq(claims.id, C_1)),
       ...plan.audits.map((entry) => auditInsert(t.db, entry)),
@@ -504,7 +514,7 @@ describe('the close notice (AECI-1548, §15.8)', () => {
       actor,
       metadata: {},
     });
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
     expect(await notices()).toEqual([]);
   });
 
@@ -520,7 +530,7 @@ describe('the close notice (AECI-1548, §15.8)', () => {
         metadata: {},
         onRace: { abort: 'test-race' },
       });
-      await t.db.batch(plan.stmts as BatchTuple);
+      await runBatch(t.db, plan.stmts as BatchTuple);
       const rows = await notices();
       expect(rows.map((r) => r.vendorId)).toEqual([V_A, V_B]);
       expect(rows[0]!.metadata).toMatchObject({
@@ -542,7 +552,7 @@ describe('the close notice (AECI-1548, §15.8)', () => {
       metadata: {},
       onRace: 'skip',
     });
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
     expect((await notices()).map((r) => r.metadata)).toEqual([
       expect.objectContaining({ vendorId: V_A, closedReason: 'withdrawn' }),
       expect.objectContaining({ vendorId: V_B, closedReason: 'withdrawn' }),
@@ -564,7 +574,7 @@ describe('the close notice (AECI-1548, §15.8)', () => {
       metadata: {},
       onRace: 'skip',
     });
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
     expect(await notices()).toEqual([]);
   });
 });

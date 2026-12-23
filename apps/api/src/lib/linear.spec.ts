@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 
@@ -11,7 +11,7 @@ vi.mock('../posthog', () => ({
   submitDistribution: vi.fn(),
 }));
 
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 import {
   auditLog,
@@ -1185,9 +1185,13 @@ describe('drizzleLinearStore', () => {
     const store = drizzleLinearStore(t.db, 'request-submit');
     // The workflow update is the batch's last statement. Failing it must undo the
     // two before it.
-    await t.db.run(
-      sql`CREATE TRIGGER fail_wf BEFORE UPDATE ON workflow_instances BEGIN SELECT RAISE(ABORT, 'boom'); END`,
-    );
+    await t.exec(`
+      CREATE FUNCTION fail_wf() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'boom'; END $$;
+      CREATE TRIGGER fail_wf BEFORE UPDATE ON workflow_instances
+        FOR EACH ROW EXECUTE FUNCTION fail_wf();
+    `);
+    onTestFinished(() => t.exec('DROP FUNCTION IF EXISTS fail_wf() CASCADE'));
 
     await expect(
       store.linkIssue(REQUEST_ID, WORKFLOW_ID, 'iss_1', 'https://linear.app/1'),

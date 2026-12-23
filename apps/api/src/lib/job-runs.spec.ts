@@ -14,6 +14,7 @@
 import { asc } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { constraintViolation } from '../db/errors';
 import { jobRuns } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import type { DataQualityCheckResult } from './data-quality';
@@ -170,7 +171,7 @@ describe('startJobRun / finishJobRun', () => {
     expect(sleep).not.toHaveBeenCalled();
   });
 
-  it('reports the D1 cause of a failed write, not the params dump (AECI-2326)', async () => {
+  it('reports the database cause of a failed write, not the params dump (AECI-2326)', async () => {
     const sink = vi.fn();
     const handle = await startJobRun(t.db, 'metrics-snapshot', AT);
     await breakTable();
@@ -194,7 +195,7 @@ describe('startJobRun / finishJobRun', () => {
       noSleep,
     );
     const reason = (sink.mock.calls[0]?.[0] as { reason?: string }).reason ?? '';
-    expect(reason).toMatch(/no such table/i);
+    expect(reason).toMatch(/relation "job_runs" does not exist/i);
     expect(reason).not.toContain('params:');
     expect(reason).not.toContain('xxxx');
   });
@@ -223,13 +224,15 @@ describe('the outcome CHECK constraint', () => {
   });
 
   it('accepts NULL — that is how an in-flight run is represented', async () => {
-    // SQLite satisfies a CHECK when the expression is true OR null, and
+    // Postgres satisfies a CHECK when the expression is true OR null, as SQLite did, and
     // `NULL IN (…)` is null. The whole "no fourth member" decision rests on this.
     await expect(insert(null)).resolves.not.toThrow();
   });
 
   it.each(['running', 'partial', ''])('rejects %s', async (outcome) => {
-    await expect(insert(outcome)).rejects.toThrow(/CHECK constraint failed/);
+    await expect(insert(outcome)).rejects.toSatisfy(
+      (e) => constraintViolation(e)?.kind === 'check',
+    );
   });
 });
 

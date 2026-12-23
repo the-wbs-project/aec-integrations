@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { runBatch } from '../db/batch';
 import { describe, expect, it } from 'vitest';
 
 import { INTEGRATION_IDS_SQL } from '../../scripts/reconcile-algolia-drift';
@@ -956,7 +957,7 @@ describe('a retired row counts nowhere, on either arm (AECI-1010, AECI-1091 / §
 
       // Site 1's second caller: the in-batch statement both retire batches write.
       await t.run(`UPDATE products SET integration_count = 9`);
-      await t.db.batch([
+      await runBatch(t.db, [
         integrationCountRecomputeStmt(t.db, ENDPOINT_A),
         integrationCountRecomputeStmt(t.db, ENDPOINT_B),
         integrationCountRecomputeStmt(t.db, CONNECTOR),
@@ -1369,7 +1370,7 @@ describe('a row touching a hidden product counts nowhere, on either arm (AECI-12
       expect(after.get(ENDPOINT_A)).toBe(2);
       expect(after.get(CONNECTOR)).toBe(1);
       await t.run(`UPDATE products SET integration_count = 9`);
-      await t.db.batch([
+      await runBatch(t.db, [
         integrationCountRecomputeStmt(t.db, ENDPOINT_A),
         integrationCountRecomputeStmt(t.db, CONNECTOR),
       ]);

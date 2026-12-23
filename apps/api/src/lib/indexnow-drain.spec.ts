@@ -43,6 +43,7 @@ import {
 } from '../db/schema';
 import type { Env } from '../env';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { withFailingBatches } from '../test/racing-factory';
 
 import { INDEXNOW_MAX_URLS } from './indexnow';
 import { runIndexNowPipeline as drainIndexNowQueue } from '../test/indexnow-pipeline';
@@ -88,6 +89,22 @@ const ENV = {
 let t: TestDb;
 beforeEach(async () => {
   t = await makeTestDb();
+  // The two redirects SQLite migration 0039 seeded. The Postgres baseline carries no
+  // data and the harness empties every table per test, so the spec seeds them.
+  await t.db.insert(slugRedirects).values([
+    {
+      entity: 'product',
+      fromSlug: 'autodesk-construction-cloud',
+      toSlug: 'autodesk-forma',
+      createdAt: '2026-09-15T00:00:00.000Z',
+    },
+    {
+      entity: 'vendor',
+      fromSlug: 'bluebeam',
+      toSlug: 'nemetschek-group',
+      createdAt: '2026-09-15T00:00:00.000Z',
+    },
+  ]);
 });
 afterEach(() => t.dispose());
 
@@ -289,7 +306,7 @@ describe('the drain end to end: cron, batch, runner request, result', () => {
   });
 
   it('does not submit a URL whose slug has retired (AECI-978)', async () => {
-    // Migration 0039 seeds `autodesk-construction-cloud` -> `autodesk-forma`. A
+    // The beforeEach seeds (as migration 0039 did) `autodesk-construction-cloud` -> `autodesk-forma`. A
     // promote can buffer the old URL minutes before the retirement row lands, so
     // this drain-time filter is the only gate that catches it. Asking an engine to
     // crawl a 301 spends one of a strictly limited number of submissions.
@@ -964,13 +981,9 @@ describe('recrawl_submissions (AECI-1183)', () => {
 
   it('still reports a refusal when the refusal log batch fails, and warns instead of throwing', async () => {
     await enqueueIndexNowUrls(t.db, [url('a'), url('b')]);
-    // Every other D1 call goes through; only the refusal-log batch fails.
-    const db = new Proxy(t.db, {
-      get(target, prop, receiver) {
-        if (prop === 'batch') return () => Promise.reject(new Error('D1_ERROR: boom'));
-        return Reflect.get(target, prop, receiver) as unknown;
-      },
-    });
+    // Every read goes through. Every batch fails, and the refusal log is the only one
+    // this path runs.
+    const db = withFailingBatches(t.db, () => new Error('boom'));
     const s = sinks();
     const result = await drainIndexNowQueue({
       db,

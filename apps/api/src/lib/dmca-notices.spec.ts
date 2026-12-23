@@ -19,6 +19,7 @@
  */
 
 import type { DmcaNotice } from '@aeci/shared';
+import { runBatch } from '../db/batch';
 import { count } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -203,7 +204,7 @@ describe('the per-account counts', () => {
   }
 
   async function counts(accountId = ACCOUNT) {
-    const [takedowns, counters] = await t.db.batch(accountCountStatements(t.db, accountId));
+    const [takedowns, counters] = await runBatch(t.db, accountCountStatements(t.db, accountId));
     return { takedowns: takedowns[0]?.value, counters: counters[0]?.value };
   }
 

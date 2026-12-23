@@ -261,7 +261,9 @@ async function seriesBeforeAeci1463(days: Map<string, string>) {
     .from(pageViewClassifications)
     .innerJoin(pageViews, eq(pageViews.id, pageViewClassifications.pageViewId))
     .where(or(...pairs))
-    .groupBy(pageViewClassifications.viewDay, internal, pageViewClassifications.class);
+    // By position: Postgres matches a GROUP BY expression to the select list by its text,
+    // and the bound parameters inside `internal` get new numbers in each place.
+    .groupBy(sql`1`, sql`2`, sql`3`);
   const out = new Map<string, Record<string, number>>();
   for (const [day] of days) {
     out.set(day, Object.fromEntries(TRAFFIC_CLASSES.map((c) => [c, 0])));
@@ -564,14 +566,8 @@ describe('readTopUnresolvedClients (AECI-1579)', () => {
     expect(clients.slice(0, 3).map((c) => c.userAgentHash)).toEqual(['zz-big', 'h0', 'h1']);
   });
 
-  it('yields no codes rather than throwing on an unreadable stored value', async () => {
-    const id = await view(`${D1}T10:00:00.000Z`);
-    await classify(id, 'unresolved', 'v1', AT);
-    await t.run(`UPDATE page_view_classifications SET reason_codes = 'not json'`);
-
-    const clients = await readTopUnresolvedClients(t.db, D1);
-    expect(clients[0]?.reasonCodes).toEqual([]);
-  });
+  // AECI-2624: the test of an unreadable stored `reason_codes` is gone. The column is
+  // `jsonb`, so Postgres refuses malformed text at write time and the state cannot exist.
 });
 
 describe('readTopUnresolvedIdentities (AECI-1644)', () => {
@@ -878,6 +874,7 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
   });
 
   it('seeks the (page_view_id, classifier_version) index on both columns, the one-day point read', async () => {
+    const AT0 = '2026-10-02T00:45:00.000Z';
     await classify(
       await view(`${D1}T10:00:00.000Z`),
       'unresolved',
@@ -897,15 +894,28 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
         ),
       )
       .toSQL();
-    const plan = (
-      (await t.all(`EXPLAIN QUERY PLAN ${q.sql}`, ...q.params)) as { detail: string }[]
-    ).map((r) => r.detail);
-    expect(plan).toContain(
-      'SEARCH pvc USING INDEX page_view_classifications_view_version_idx (page_view_id=? AND classifier_version=?)',
+    // Planner statistics for a table of some size, as production has: other days, other
+    // versions. Sequential scans go off, because a table this small still costs less to
+    // scan than to seek. The plan then shows which index the predicate can seek.
+    for (let i = 0; i < 300; i++) {
+      const day = `2026-09-${String(1 + (i % 28)).padStart(2, '0')}`;
+      await classify(await view(`${day}T10:00:00.000Z`), 'unresolved', `v${i % 5}`, AT0);
+    }
+    await t.exec('ANALYZE page_view_classifications; ANALYZE page_views');
+    const plan = await t.transaction(async () => {
+      await t.exec('SET LOCAL enable_seqscan = off');
+      const rows = await t.all<{ 'QUERY PLAN': string }>(`EXPLAIN ${q.sql}`, ...q.params);
+      return rows.map((r) => r['QUERY PLAN']).join('\n');
+    });
+    expect(plan).toMatch(
+      /Index (Only )?Scan using page_view_classifications_view_version_idx on page_view_classifications pvc/,
+    );
+    expect(plan).toMatch(
+      /Index Cond: \(\(page_view_id = [^)]+\) AND \(classifier_version = [^)]+\)\)/,
     );
     // No per-row walk of the version map (the `json_each` join the plan proposed).
-    expect(plan.join('\n')).not.toMatch(/VIRTUAL TABLE/);
-    expect(plan.join('\n')).not.toContain('page_view_classifications_day_idx');
+    expect(plan).not.toMatch(/Function Scan/);
+    expect(plan).not.toContain('page_view_classifications_day_idx');
   });
 
   it('the one-day wrapper keeps exactly the rows the AECI-1460 predicate kept', async () => {

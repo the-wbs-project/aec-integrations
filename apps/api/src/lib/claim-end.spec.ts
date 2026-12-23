@@ -4,6 +4,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { runBatch } from '../db/batch';
 import { join } from 'node:path';
 
 import type { BatchTuple } from './audit';
@@ -99,7 +100,7 @@ describe('planOwnerSeatLapse', () => {
       claimEndCause: CLAIM_END_CAUSES.accountErased,
     });
     expect(plan.purgeTags).toEqual(['vendor:acme', 'product:widget', 'index:products']);
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
     expect(await vendorRow()).toMatchObject({ claimEndedAt: NOW, updatedAt: NOW, ownedAt: OLD });
     expect((await productRow()).updatedAt).toBe(NOW);
     const [row] = await rows('vendor.claim_ended');
@@ -123,7 +124,7 @@ describe('planOwnerSeatLapse', () => {
 describe('planVendorHandback', () => {
   it('sets the date although the caller clears owned_at first in its batch', async () => {
     const plan = await planVendorHandback(t.db, { ...params, claimEndCause: 'vendor-terminated' });
-    await t.db.batch([
+    await runBatch(t.db, [
       t.db.update(vendors).set({ ownedAt: null }).where(eq(vendors.id, VENDOR)),
       ...plan.stmts,
     ] as BatchTuple);
@@ -139,7 +140,7 @@ describe('planVendorHandback', () => {
   it('keeps the seat loss date, so the 14 days do not restart', async () => {
     await t.db.update(vendors).set({ claimEndedAt: OLD }).where(eq(vendors.id, VENDOR));
     const plan = await planVendorHandback(t.db, params);
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
     expect((await vendorRow()).claimEndedAt).toBe(OLD);
     expect(await rows('vendor.claim_ended')).toEqual([]);
   });
@@ -161,7 +162,7 @@ describe('the seat return', () => {
   it('clears the date and both stamps with a restored row, and purges', async () => {
     const plan = await planOwnerSeatReturn(t.db, params);
     expect(plan.purgeTags).toEqual(['vendor:acme', 'product:widget', 'index:products']);
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
     expect(await vendorRow()).toMatchObject({
       claimEndedAt: null,
       brandAssetsHoldAt: null,
@@ -181,7 +182,7 @@ describe('the seat return', () => {
   it('refuses to restore with no live seat, and aborts rather than audit a false return', async () => {
     await t.db.update(profiles).set({ bannedAt: NOW }).where(eq(profiles.id, SEAT));
     const plan = await planOwnerSeatReturn(t.db, params);
-    await expect(t.db.batch(plan.stmts as BatchTuple)).rejects.toSatisfy(isSeatsChangedError);
+    await expect(runBatch(t.db, plan.stmts as BatchTuple)).rejects.toSatisfy(isSeatsChangedError);
     expect((await vendorRow()).claimEndedAt).toBe(OLD);
   });
 
@@ -189,7 +190,7 @@ describe('the seat return', () => {
     await t.db.update(vendors).set({ claimEndedAt: null }).where(eq(vendors.id, VENDOR));
     const plan = await planOwnerSeatReturn(t.db, params);
     await t.db.update(vendors).set({ claimEndedAt: NOW }).where(eq(vendors.id, VENDOR));
-    await expect(t.db.batch(plan.stmts as BatchTuple)).rejects.toSatisfy(isSeatsChangedError);
+    await expect(runBatch(t.db, plan.stmts as BatchTuple)).rejects.toSatisfy(isSeatsChangedError);
   });
 
   it('a banned new seat on a never-owned company leaves it Unclaimed', async () => {
@@ -199,7 +200,7 @@ describe('the seat return', () => {
       .where(eq(vendors.id, VENDOR));
     await t.db.update(profiles).set({ bannedAt: NOW }).where(eq(profiles.id, SEAT));
     const plan = await planSeatGrantReturn(t.db, params, SEAT);
-    await t.db.batch([
+    await runBatch(t.db, [
       ...stampOwnershipStatements(t.db, VENDOR, NOW),
       ...plan!.stmts,
     ] as BatchTuple);
@@ -210,13 +211,13 @@ describe('the seat return', () => {
 describe('stampOwnershipStatements', () => {
   it('moves updated_at on the vendor and its products when it lands', async () => {
     await t.db.update(vendors).set({ ownedAt: null }).where(eq(vendors.id, VENDOR));
-    await t.db.batch(stampOwnershipStatements(t.db, VENDOR, NOW) as BatchTuple);
+    await runBatch(t.db, stampOwnershipStatements(t.db, VENDOR, NOW) as BatchTuple);
     expect(await vendorRow()).toMatchObject({ ownedAt: NOW, updatedAt: NOW });
     expect((await productRow()).updatedAt).toBe(NOW);
   });
 
   it('moves nothing on an owned vendor', async () => {
-    await t.db.batch(stampOwnershipStatements(t.db, VENDOR, NOW) as BatchTuple);
+    await runBatch(t.db, stampOwnershipStatements(t.db, VENDOR, NOW) as BatchTuple);
     expect((await vendorRow()).updatedAt).toBe(OLD);
     expect((await productRow()).updatedAt).toBe(OLD);
   });
@@ -648,7 +649,11 @@ describe("the integrations wheel's marks (ruling 64)", () => {
   });
 });
 
-describe('the ops backfills (AECI-1618)', () => {
+// AECI-2624: skipped on the Postgres flip draft. The scripts under
+// `scripts/ops/2026-11-brand-asset-backfill/` are D1 one-offs in SQLite SQL (`randomblob`,
+// `strftime`, `json_extract`). AECI-2636 decides whether they are ported or marked
+// historical; un-skip this block if they are ported.
+describe.skip('the ops backfills (AECI-1618)', () => {
   const ops = join(process.cwd(), '..', '..', 'scripts', 'ops', '2026-11-brand-asset-backfill');
   const file = (name: string) => readFileSync(join(ops, name), 'utf8');
 

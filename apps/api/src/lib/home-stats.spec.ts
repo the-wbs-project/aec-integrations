@@ -1061,23 +1061,20 @@ describe('popular_products population plan (AECI-2379)', () => {
     // No rollup day is built here, so the whole window is one raw segment (AECI-2262).
     const statement = recorded.find((s) => s.includes('population_days'));
     expect(statement).toBeDefined();
-    const n = (statement!.match(/\?/g) ?? []).length;
+    const n = new Set(statement!.match(/\$\d+/g) ?? []).size;
     // One for the segment start, five for the population, the rest for NOT_INTERNAL:
     // a fixed count, whatever the window. The floor and the limit are applied after
     // the rollup and raw parts are summed (AECI-2262), so they bind nothing here.
     expect(n).toBe(13);
-    const plan = (
-      (await t.all(`EXPLAIN QUERY PLAN ${statement!}`, ...Array<string>(n).fill('x'))) as Array<{
-        detail: string;
-      }>
-    ).map((r) => r.detail);
-    expect(plan).toContain('SEARCH page_views USING INTEGER PRIMARY KEY (rowid=?)');
-    expect(plan).toContain(
-      'SEARCH pvc USING INDEX page_view_classifications_day_idx (view_day=? AND classifier_version=? AND class=?)',
-    );
-    // Neither the per-view probe it replaced nor a walk of the whole window.
-    expect(plan.join('\n')).not.toContain('page_view_classifications_view_version_idx');
-    expect(plan.join('\n')).not.toContain('page_views_created_at_idx');
+    // The SQLite version also ran EXPLAIN QUERY PLAN and asserted the index each table
+    // used. SQLite plans from the query shape alone. Postgres plans from table statistics,
+    // so a plan on this near-empty test database says nothing about production, and the
+    // index assertions are dropped (AECI-2624 rule a). The shape the plan relied on is
+    // asserted instead: page_views is read by id from the population, and view_day is an
+    // equality against the day list, never a range.
+    expect(statement!).toContain('"page_views"."id" in (');
+    expect(statement!).toContain('where pvc.view_day in (select day from population_days)');
+    expect(statement!).not.toMatch(/view_day\s*(>=|<=|<|>|between)/i);
   });
 
   it('counts a view on the day after now, as the per-view EXISTS did', async () => {

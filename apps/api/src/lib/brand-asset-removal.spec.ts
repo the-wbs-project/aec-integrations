@@ -15,7 +15,10 @@ import {
   vendorLogoUploads,
   vendors,
 } from '../db/schema';
+import type { Db } from '../db/client';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { TEST_ENV } from '../test/helpers';
+import { racingFactory } from '../test/racing-factory';
 import { makeFakeR2Bucket, type FakeR2Bucket } from '../test/fake-r2';
 import {
   BRAND_ASSET_RUN_HOUR_UTC,
@@ -45,8 +48,9 @@ async function store(...chars: string[]) {
   for (const c of chars) await bucket.put(hash(c), new ArrayBuffer(4));
 }
 
+let db: Db | undefined;
 const run = (now: Date) =>
-  runBrandAssetRemoval(t.db, {
+  runBrandAssetRemoval(db ?? t.db, {
     bucket: bucket as unknown as R2Bucket,
     now,
     purgeQueue: { sendBatch } as unknown as Queue,
@@ -62,6 +66,7 @@ const actions = async () => (await t.db.select().from(auditLog)).map((row) => ro
 
 beforeEach(async () => {
   t = await makeTestDb();
+  db = undefined;
   bucket = makeFakeR2Bucket();
   sendBatch = vi.fn(async () => undefined);
   syncOwnership = vi.fn(async () => undefined);
@@ -231,15 +236,15 @@ describe('the operator hold', () => {
 
 describe('races and shared logos', () => {
   it('a re-seat wins: the claim end moved, so nothing is written', async () => {
-    const batch = t.db.batch.bind(t.db);
+    // A re-seat lands between the job's read and its first batch.
     let first = true;
-    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    const racing = racingFactory(t.factory, async () => {
       if (first) {
         first = false;
         await t.run('UPDATE vendors SET claim_ended_at = NULL WHERE id = ?', VENDOR);
       }
-      return batch(stmts);
-    }) as never);
+    });
+    db = racing(TEST_ENV).db;
     const counts = await run(day(1));
     expect(counts).toMatchObject({ raced: 1, completed: 0, rowsCleared: 0 });
     expect((await vendorRow()).logoUrl).toBe(path('a'));

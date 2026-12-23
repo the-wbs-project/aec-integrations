@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agreementAcceptances, licenseGrants, licenses, profiles, vendors } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { seedBillingAccount } from '../test/licenses';
+import { isAbortError, runBatch } from '../db/batch';
 import type { BatchTuple } from './audit';
 import {
   activateLicenseGrantStatements,
@@ -95,7 +96,7 @@ describe('activateLicenseGrantStatements', () => {
     expect(batch.verifiedFlipped).toBe(true);
     expect(batch.groups).toEqual([{ endsAt: '2027-06-30T00:00:00.000Z', count: 3 }]);
 
-    await t.db.batch([...create.stmts, ...batch.stmts] as BatchTuple);
+    await runBatch(t.db, [...create.stmts, ...batch.stmts] as BatchTuple);
     const [grant] = await t.db.select().from(licenseGrants);
     expect(grant).toMatchObject({ status: 'accepted', acceptanceId: batch.acceptanceId });
     const [acceptance] = await t.db.select().from(agreementAcceptances);
@@ -111,10 +112,12 @@ describe('activateLicenseGrantStatements', () => {
 
   it('a second activation of the same grant aborts on the sentinel, writing nothing', async () => {
     const create = created();
-    await t.db.batch([...create.stmts, ...(await activation(create.row)).stmts] as BatchTuple);
+    await runBatch(t.db, [...create.stmts, ...(await activation(create.row)).stmts] as BatchTuple);
     // Built from the stale pending row, as a racing request would.
     const again = await activation(create.row);
-    await expect(t.db.batch(again.stmts as BatchTuple)).rejects.toThrow(/malformed JSON/i);
+    await expect(runBatch(t.db, again.stmts as BatchTuple)).rejects.toSatisfy((e) =>
+      isAbortError(e),
+    );
     expect(await t.db.select().from(agreementAcceptances)).toHaveLength(1);
     expect(await t.db.select().from(licenses)).toHaveLength(3);
   });
@@ -127,7 +130,7 @@ describe('activateLicenseGrantStatements', () => {
 
   it('a withdraw after an accept matches nothing and aborts', async () => {
     const create = created();
-    await t.db.batch([...create.stmts, ...(await activation(create.row)).stmts] as BatchTuple);
+    await runBatch(t.db, [...create.stmts, ...(await activation(create.row)).stmts] as BatchTuple);
     const close = closeLicenseGrantStatements(t.db, {
       actorId: ADMIN,
       actorType: 'admin',
@@ -138,7 +141,9 @@ describe('activateLicenseGrantStatements', () => {
       vendorPlan: null,
       auditSource: 'admin-license',
     });
-    await expect(t.db.batch(close.stmts as BatchTuple)).rejects.toThrow(/malformed JSON/i);
+    await expect(runBatch(t.db, close.stmts as BatchTuple)).rejects.toSatisfy((e) =>
+      isAbortError(e),
+    );
     const [grant] = await t.db.select().from(licenseGrants);
     expect(grant!.status).toBe('accepted');
   });

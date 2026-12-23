@@ -5,6 +5,7 @@
  */
 
 import { Hono } from 'hono';
+import { runBatch } from '../db/batch';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { auditLog, productVendors, products, vendors } from '../db/schema';
@@ -48,7 +49,7 @@ afterEach(() => t.dispose());
 
 describe('auditInsert maps the AECI-1192 / AECI-1193 columns', () => {
   it('writes vendor, product and plan when the entry carries them', async () => {
-    await t.db.batch([
+    await runBatch(t.db, [
       auditInsert(t.db, {
         actorType: 'system',
         action: 'product.updated',
@@ -69,7 +70,7 @@ describe('auditInsert maps the AECI-1192 / AECI-1193 columns', () => {
   });
 
   it('leaves all four NULL when the entry is not about a vendor', async () => {
-    await t.db.batch([auditInsert(t.db, { actorType: 'system', action: 'job.ran' })]);
+    await runBatch(t.db, [auditInsert(t.db, { actorType: 'system', action: 'job.ran' })]);
     const [row] = await t.db.select().from(auditLog);
     expect(row).toMatchObject({
       vendorId: null,

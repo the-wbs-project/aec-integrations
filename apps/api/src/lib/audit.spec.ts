@@ -7,6 +7,7 @@
  */
 
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
+import { runBatch } from '../db/batch';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { auditLog } from '../db/schema';
@@ -26,7 +27,7 @@ describe('auditInsert id stamping', () => {
     const stmt = auditInsert(t.db, entry);
     expect(entry.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 
-    await t.db.batch([stmt] as BatchTuple);
+    await runBatch(t.db, [stmt] as BatchTuple);
     const rows = await t.db.select({ id: auditLog.id }).from(auditLog);
     expect(rows).toEqual([{ id: entry.id }]);
   });
@@ -37,7 +38,7 @@ describe('auditInsert id stamping', () => {
       actorType: 'system',
       action: 'product.updated',
     };
-    await t.db.batch([auditInsert(t.db, entry)] as BatchTuple);
+    await runBatch(t.db, [auditInsert(t.db, entry)] as BatchTuple);
     expect(entry.id).toBe('11111111-1111-4111-8111-111111111111');
     const rows = await t.db.select({ id: auditLog.id }).from(auditLog);
     expect(rows).toEqual([{ id: entry.id }]);

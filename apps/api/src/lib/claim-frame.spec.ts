@@ -6,6 +6,7 @@
  * a real migrated schema, on the two collisions a naive flip cannot survive.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runBatch } from '../db/batch';
 
 import {
   attestations,
@@ -105,7 +106,7 @@ const flipSlot = (row: string) =>
 async function applyWithDrizzle(db: TestDb) {
   const plan = planClaimReframe(await loadReframeClaims(db.db, PAIR));
   const [first, ...rest] = reframeStatements(db.db, plan.ops).statements;
-  await db.db.batch([first!, ...rest]);
+  await runBatch(db.db, [first!, ...rest]);
   return plan;
 }
 

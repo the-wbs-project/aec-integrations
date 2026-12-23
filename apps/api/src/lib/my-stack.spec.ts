@@ -17,6 +17,7 @@ import { ZodError } from 'zod';
 import { products, profiles, stackGroups, stackItems } from '../db/schema';
 import { ApiError } from '../errors';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { runBatch } from '../db/batch';
 import type { BatchTuple } from './audit';
 import {
   isStackLimitAbort,
@@ -83,7 +84,7 @@ describe('stackLimitSentinel', () => {
       );
     let caught: unknown;
     try {
-      await t.db.batch([
+      await runBatch(t.db, [
         t.db.insert(stackGroups).values({ profileId: ME, label: 'Over', position: 20 }),
         stackLimitSentinel(t.db, ME, 'groups'),
       ] as BatchTuple);
@@ -99,7 +100,7 @@ describe('stackLimitSentinel', () => {
       .insert(products)
       .values({ id: u(1), slug: 'p', name: 'P', promotionStatus: 'promoted' });
     await t.db.insert(stackItems).values({ profileId: OTHER, productId: u(1) });
-    await t.db.batch([
+    await runBatch(t.db, [
       t.db.insert(stackItems).values({ profileId: ME, productId: u(1) }),
       stackLimitSentinel(t.db, ME, 'items'),
     ] as BatchTuple);
@@ -124,7 +125,7 @@ describe('stackErasureStatements', () => {
       { profileId: ME, productId: u(1), groupId: u(10) },
       { profileId: OTHER, productId: u(1), groupId: u(11) },
     ]);
-    await t.db.batch(stackErasureStatements(t.db, ME) as BatchTuple);
+    await runBatch(t.db, stackErasureStatements(t.db, ME) as BatchTuple);
     expect((await t.db.select().from(stackItems)).map((r) => r.profileId)).toEqual([OTHER]);
     expect((await t.db.select().from(stackGroups)).map((r) => r.profileId)).toEqual([OTHER]);
   });
@@ -153,7 +154,11 @@ describe('scrubStackError (§4.6, logs hold no contents)', () => {
   it('turns a foreign key failure into a 404', () => {
     const scrubbed = scrubStackError(
       new Error('Failed query: insert params: x', {
-        cause: new Error('FOREIGN KEY constraint failed'),
+        // The pg driver error: SQLSTATE 23503 is a foreign key violation.
+        cause: Object.assign(
+          new Error('insert or update on table "stack_items" violates foreign key constraint'),
+          { code: '23503' },
+        ),
       }),
     );
     expect(scrubbed).toBeInstanceOf(ApiError);

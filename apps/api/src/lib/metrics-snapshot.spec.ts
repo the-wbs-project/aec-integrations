@@ -17,7 +17,7 @@ import {
   PAGE_VIEWS_RETENTION_DAYS,
 } from '@aeci/shared';
 import { and, eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
   auditLog,
@@ -78,9 +78,10 @@ async function stored(day = DAY): Promise<Map<string, number>> {
   return new Map(rows.map((r) => [r.metric, r.value]));
 }
 
-/** Drop a table so exactly one producer's query throws. */
+/** Drop a table so exactly one producer's query throws. CASCADE drops the foreign keys
+ *  other tables hold into it, which Postgres otherwise refuses. */
 async function dropTable(name: string): Promise<void> {
-  await t.run(`DROP TABLE ${name}`);
+  await t.run(`DROP TABLE ${name} CASCADE`);
 }
 
 /** The catalog/audience/queue rows the stock metrics count. */
@@ -499,9 +500,14 @@ describe('runMetricsSnapshot — failure isolation', () => {
       source: 'promote',
       queuedAt: '2026-08-08T00:15:00.000Z',
     });
-    await t.run(`CREATE TRIGGER age_guard BEFORE INSERT ON metrics_daily
-         WHEN NEW.metric = 'queue.reindex_oldest_tier12_age_days'
-         BEGIN SELECT RAISE(ABORT, 'age write failed'); END;`);
+    await t.exec(`
+      CREATE FUNCTION age_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'age write failed'; END $$;
+      CREATE TRIGGER age_guard BEFORE INSERT ON metrics_daily FOR EACH ROW
+        WHEN (NEW.metric = 'queue.reindex_oldest_tier12_age_days')
+        EXECUTE FUNCTION age_guard();
+    `);
+    onTestFinished(() => t.exec('DROP FUNCTION IF EXISTS age_guard() CASCADE'));
     const result = await runMetricsSnapshot(t.db, DAY, NOW);
     expect(result.metrics.find((m) => m.metric === ABSENT_ON_EMPTY_QUEUE)?.status).toBe('failed');
     const count = await storedRow(DAY, 'queue.reindex_tier12_pending');

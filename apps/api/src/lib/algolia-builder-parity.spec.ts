@@ -266,7 +266,11 @@ async function seed() {
   });
 }
 
-describe('Algolia builder parity: datatool full reindex vs Worker transform (AECI-1038)', () => {
+// Skipped on the Postgres flip (AECI-2624). The datatool builders are SQLite SQL written
+// for D1 (`sqlite_master`, `group_concat`, `json_each`), so they cannot run against the
+// Postgres harness. AECI-2637 retires `apps/datatool`; it deletes this spec and the doc
+// lines that cite it. Until then the Worker transform keeps its own specs.
+describe.skip('Algolia builder parity: datatool full reindex vs Worker transform (AECI-1038)', () => {
   it('builds every vendor record identically on both paths', async () => {
     await seed();
     const reindexed = await buildVendorRecords(asD1(t));

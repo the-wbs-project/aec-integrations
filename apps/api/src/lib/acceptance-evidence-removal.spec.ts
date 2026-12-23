@@ -144,15 +144,23 @@ describe('runAcceptanceEvidenceRemoval', () => {
       { id: 'a-1', acceptedAt: daysAgo(100) },
       { id: 'a-2', acceptedAt: daysAgo(95) },
     ]);
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = vi.spyOn(t.db.$client, 'exclusive');
+    // The statements between the batch's BEGIN and COMMIT.
+    const inBatch: string[] = [];
+    let open = false;
+    const stop = t.onStatement((text) => {
+      if (/^BEGIN/.test(text)) open = true;
+      else if (text === 'COMMIT') open = false;
+      else if (open) inBatch.push(text);
+    });
 
     await runAcceptanceEvidenceRemoval(t.db, { now: NOW });
+    stop();
 
     expect(batchSpy).toHaveBeenCalledTimes(1);
-    const stmts = batchSpy.mock.calls[0][0] as unknown as { toSQL(): { sql: string } }[];
-    expect(stmts).toHaveLength(2);
-    expect(stmts[0].toSQL().sql).toMatch(/^update "agreement_acceptances"/);
-    expect(stmts[1].toSQL().sql).toMatch(/^insert into "audit_log"/);
+    expect(inBatch).toHaveLength(2);
+    expect(inBatch[0]).toMatch(/^update "agreement_acceptances"/);
+    expect(inBatch[1]).toMatch(/^insert into "audit_log"/);
 
     const audits = await removalAudits();
     expect(audits).toHaveLength(1);
@@ -228,7 +236,7 @@ describe('runAcceptanceEvidenceRemoval', () => {
   });
 
   it('writes nothing when no row is due', async () => {
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = vi.spyOn(t.db.$client, 'exclusive');
     const result = await runAcceptanceEvidenceRemoval(t.db, { now: NOW });
     expect(result).toMatchObject({ removed: 0, batches: 0, truncated: false });
     expect(batchSpy).not.toHaveBeenCalled();

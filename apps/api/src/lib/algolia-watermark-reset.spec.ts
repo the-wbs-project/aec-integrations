@@ -142,7 +142,9 @@ describe('the compare-and-swap against the migrated schema', () => {
       `UPDATE stats_cache SET value = '${newer}' WHERE key = '${ALGOLIA_WATERMARK_KEY}'`,
     );
     expect((await t.run(buildResetSql(plan.rawBefore, plan.rawNext))).changes).toBe(0);
-    expect(((await t.get(WATERMARK_READ_SQL)) as { value: string }).value).toBe(newer);
+    // `stats_cache.value` is `jsonb`, which stores the keys in its own order.
+    const value = ((await t.get(WATERMARK_READ_SQL)) as { value: string }).value;
+    expect(JSON.parse(value)).toEqual(JSON.parse(newer));
     t.dispose();
   });
 });

@@ -1,26 +1,22 @@
 /**
- * AECI-2395: the hidden-endpoint probe reads `products_hidden_idx`, and fails loudly
- * without it.
+ * AECI-2395: the hidden-endpoint probe and `products_hidden_idx`.
  *
- * The live predicates end in `NOT EXISTS (SELECT 1 FROM products lh_hp INDEXED BY
- * products_hidden_idx WHERE lh_hp.id IN (…) AND lh_hp.hidden_at IS NOT NULL)`. Without
- * the hint SQLite seeks the `products` primary key once per endpoint, and D1 counts each
- * seek as a row read. `INDEXED BY` makes the index a hard dependency: a statement that
- * names a missing index, or an index whose `WHERE` no longer implies the probe's
- * `hidden_at IS NOT NULL`, does not prepare. So this spec pins four things:
+ * On D1 the live predicates read `products` through `INDEXED BY products_hidden_idx`,
+ * because SQLite seeked the primary key once per endpoint and D1 billed each seek. That
+ * made the index a hard dependency, and this spec pinned the hint in every copy of the
+ * probe, the plan, and the prepare failure without the index. Postgres has no index
+ * hints and plans for itself, so AECI-2621 dropped the hint (rule 4 in
+ * `@aeci/shared/listing-visibility`). The plan and prepare-failure specs are gone with it
+ * (AECI-2624 rule a). What this spec still pins:
  *
  *   1. The index, by name, column and partial predicate, in `schema.ts` and in the
  *      migrated database.
- *   2. Every copy of the probe text names it: the shared string, the Drizzle form, the
- *      retraction consumer's `.mjs` literal and the taxonomy seed file.
- *   3. Parity: each live and not-live form returns the same rows with and without the
- *      hint, on the seeded catalog with hidden sources, targets and connectors.
- *   4. The plan: every probe searches `products_hidden_idx`, never the primary key.
- *      With the index dropped or its predicate changed, the statement fails to prepare.
+ *   2. The probe names no index: the shared string and the Drizzle form are the same
+ *      text, and neither carries a hint.
+ *   3. Every live and not-live form runs on Postgres and the hidden products knock rows
+ *      out of both arms. The catalog comes from `seedLiveCatalog`, because the seed files
+ *      this used are not Postgres SQL yet (AECI-2630).
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { HIDDEN_PRODUCTS_INDEX, endpointsVisibleSql } from '@aeci/shared/listing-visibility';
 import {
   liveEvidencedPairSql,
@@ -28,12 +24,12 @@ import {
   notLiveEvidencedPairSql,
   notLiveIntegrationSql,
 } from '@aeci/shared/live-integration';
-import { TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { connectorEvidencedPairs, integrations, products, vendors } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { seedLiveCatalog } from '../test/live-catalog-fixture';
 import { noHiddenEndpointOn } from './listing-visibility';
 import {
   liveEvidencedPairWhere,
@@ -43,28 +39,11 @@ import {
   vendorReachCountSql,
 } from './live-integration';
 
-const HINT = ` INDEXED BY ${HIDDEN_PRODUCTS_INDEX}`;
-const API_ROOT = process.cwd();
-
-/** The seed files `public-read-plans.spec.ts` loads: a catalog with both arms. */
-const SEED = [
-  'taxonomy.sql',
-  'data-objects.sql',
-  'trades.sql',
-  'catalog.sql',
-  'phase2-fixtures.sql',
-  'connector-fixtures.sql',
-  'extension-fixtures.sql',
-  'long-list-fixtures.sql',
-  'product-relations-fixtures.sql',
-  'connector-lists-fixtures.sql',
-];
-
 let t: TestDb;
 
 beforeAll(async () => {
   t = await makeTestDb();
-  for (const file of SEED) await t.exec(readFileSync(join(API_ROOT, 'seed', file), 'utf8'));
+  await seedLiveCatalog(t);
   // Hide a source, a target, an integration connector, an evidenced endpoint and an
   // evidenced connector, so every endpoint column has a hidden id to find.
   const pick = async (q: string) => ((await t.get(q)) as { id: string }).id;
@@ -129,12 +108,6 @@ function forms(): Array<[string, string, unknown[]]> {
   ];
 }
 
-async function plan(statement: string, params: unknown[] = []): Promise<string[]> {
-  return (
-    (await t.all(`EXPLAIN QUERY PLAN ${statement}`, ...params)) as Array<{ detail: string }>
-  ).map((r) => r.detail.trim());
-}
-
 describe('AECI-2395: the index the probe names', () => {
   it('schema.ts declares products_hidden_idx on products (id) WHERE hidden_at IS NOT NULL', () => {
     const idx = getTableConfig(products).indexes.find(
@@ -146,108 +119,42 @@ describe('AECI-2395: the index the probe names', () => {
   });
 
   it('the migrated database carries it with the same partial predicate', async () => {
-    const row = (await t.get(
-      `SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name = ?`,
+    const row = await t.get<{ tablename: string; indexdef: string }>(
+      `SELECT tablename, indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?`,
       HIDDEN_PRODUCTS_INDEX,
-    )) as { tbl_name: string; sql: string } | undefined;
+    );
     expect(row, `no migration creates ${HIDDEN_PRODUCTS_INDEX}`).toBeDefined();
-    expect(row!.tbl_name).toBe('products');
-    expect(row!.sql).toMatch(/ON `products` \(`id`\) WHERE "hidden_at" IS NOT NULL$/);
+    expect(row!.tablename).toBe('products');
+    expect(row!.indexdef).toMatch(
+      /ON public\.products USING btree \(id\) WHERE \(hidden_at IS NOT NULL\)$/,
+    );
   });
 });
 
-describe('AECI-2395: every copy of the probe names the index', () => {
-  it('the shared string and the Drizzle form are the same text', () => {
-    expect(endpointsVisibleSql(['x.a'])).toContain(`FROM products lh_hp${HINT} WHERE`);
+describe('AECI-2395: the probe names no index (AECI-2621)', () => {
+  it('the shared string and the Drizzle form are the same text, with no hint', () => {
+    const shared = endpointsVisibleSql(['x.a']);
+    expect(shared).toContain('FROM products lh_hp WHERE');
+    expect(shared).not.toMatch(/INDEXED BY/i);
     const drizzleText = t.db
       .select({ id: integrations.id })
       .from(integrations)
       .where(noHiddenEndpointOn([integrations.sourceProductId]))
       .toSQL().sql;
     expect(drizzleText).toContain(endpointsVisibleSql(['"integrations"."source_product_id"']));
-  });
-
-  it('the retraction consumer literal and the taxonomy seed file carry it', () => {
-    const mjs = readFileSync(
-      join(API_ROOT, '../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs'),
-      'utf8',
-    );
-    expect(mjs).toContain(`FROM products lh_hp${HINT} WHERE`);
-    const seed = readFileSync(join(API_ROOT, 'seed/taxonomy-counts.sql'), 'utf8');
-    expect(seed.match(/FROM products lh_hp WHERE/g)).toBeNull();
-    expect(seed).toContain(`FROM products lh_hp${HINT} WHERE`);
+    for (const [label, statement] of forms()) expect(statement, label).not.toMatch(/INDEXED BY/i);
   });
 });
 
-describe('AECI-2395: same rows with and without the hint', () => {
+describe('AECI-2395: every form runs', () => {
   it('every live and not-live form, on a catalog with hidden endpoints on every column', async () => {
     let hiddenRows = 0;
     for (const [label, statement, params] of forms()) {
-      expect(statement, label).toContain(HINT);
-      // Rows as arrays: an unaliased expression column is named by its own text.
-      const withHint = await t.values(statement, ...params);
-      const without = await t.values(statement.replaceAll(HINT, ''), ...params);
-      expect(withHint, label).toEqual(without);
-      expect(withHint.length, label).toBeGreaterThan(0);
-      if (label.startsWith('notLive')) hiddenRows += withHint.length;
+      const rows = await t.values(statement, ...params);
+      expect(rows.length, label).toBeGreaterThan(0);
+      if (label.startsWith('notLive')) hiddenRows += rows.length;
     }
     // Not vacuous: the hidden products knock rows out of both arms.
     expect(hiddenRows).toBeGreaterThan(1);
-  });
-
-  it('the taxonomy recompute stores the same counts', async () => {
-    const snapshot = () =>
-      Promise.all(
-        ['taxonomy_categories', 'taxonomy_audiences', 'taxonomy_phases', 'taxonomy_trades'].map(
-          (table) => t.all(`SELECT id, product_count, integration_count FROM ${table} ORDER BY id`),
-        ),
-      );
-    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) await t.run(stmt.replaceAll(HINT, ''));
-    const without = await snapshot();
-    await t.exec(`UPDATE taxonomy_categories SET product_count = -1, integration_count = -1`);
-    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) await t.run(stmt);
-    expect(await snapshot()).toEqual(without);
-  });
-});
-
-describe('AECI-2395: the probe plans on the partial index', () => {
-  it('searches products_hidden_idx, never the products primary key', async () => {
-    const statements: Array<[string, string, unknown[]]> = [
-      ...forms(),
-      ...TAXONOMY_COUNT_RECOMPUTE_SQL.map(
-        (s, i) => [`taxonomy ${i}`, s, []] as [string, string, unknown[]],
-      ),
-    ];
-    for (const [label, statement, params] of statements) {
-      const probes = (await plan(statement, params)).filter((d) => /\blh_hp\b/.test(d));
-      expect(probes.length, label).toBeGreaterThan(0);
-      for (const d of probes) {
-        expect(d, label).toBe(`SEARCH lh_hp USING INDEX ${HIDDEN_PRODUCTS_INDEX} (id=?)`);
-      }
-      // The control: the same text without the hint is the primary-key seek this fixed.
-      expect(
-        (await plan(statement.replaceAll(HINT, ''), params)).some((d) =>
-          /^SEARCH lh_hp USING INDEX sqlite_autoindex_products_1/.test(d),
-        ),
-        label,
-      ).toBe(true);
-    }
-  });
-
-  // Last, because they change the shared database's index.
-  it('fails to prepare when the partial predicate no longer implies hidden_at IS NOT NULL', async () => {
-    await t.exec(
-      `DROP INDEX ${HIDDEN_PRODUCTS_INDEX}; CREATE INDEX ${HIDDEN_PRODUCTS_INDEX} ON products (id) WHERE hidden_at IS NULL;`,
-    );
-    await expect(
-      t.all(`SELECT 1 FROM integrations i WHERE ${liveIntegrationSql('i')}`),
-    ).rejects.toThrow(/no query solution/);
-  });
-
-  it('fails with the index name when the index is gone', async () => {
-    await t.exec(`DROP INDEX ${HIDDEN_PRODUCTS_INDEX}`);
-    await expect(
-      t.all(`SELECT 1 FROM integrations i WHERE ${liveIntegrationSql('i')}`),
-    ).rejects.toThrow(`no such index: ${HIDDEN_PRODUCTS_INDEX}`);
   });
 });

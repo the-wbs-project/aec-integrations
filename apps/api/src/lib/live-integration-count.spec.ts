@@ -4,19 +4,22 @@
  * `count(*) WHERE liveIntegrationWhere` probed `products` three times per row and read
  * about 10,600 rows a run on production. `countLiveIntegrations` and
  * `countLiveEvidencedPairs` count (not retired, not vetoed) minus (the same, with a
- * hidden endpoint). This spec proves the two forms agree on the seeded catalog with
- * hidden products, retired, vetoed and connector-less rows. It also plans each
- * statement: the hidden arm must drive off the endpoint indexes, and nothing may probe
- * `products` per row.
+ * hidden endpoint). This spec proves the two forms agree on a catalog with hidden
+ * products, retired, vetoed and connector-less rows. It also pins each count to one
+ * statement whose hidden arm is an uncorrelated list of hidden ids.
+ *
+ * On D1 the spec also planned each statement with EXPLAIN QUERY PLAN and asserted the
+ * endpoint indexes. Postgres plans from table statistics, so a plan on this tiny test
+ * database says nothing about production, and those assertions are gone (AECI-2624
+ * rule a). The seed files it loaded are not Postgres SQL yet (AECI-2630), so the catalog
+ * comes from `seedLiveCatalog`.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { count } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { connectorEvidencedPairs, integrations } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { seedLiveCatalog } from '../test/live-catalog-fixture';
 import {
   countLiveEvidencedPairs,
   countLiveIntegrations,
@@ -24,26 +27,12 @@ import {
   liveIntegrationWhere,
 } from './live-integration';
 
-/** The seed files `public-read-plans.spec.ts` loads: a catalog with both arms. */
-const SEED = [
-  'taxonomy.sql',
-  'data-objects.sql',
-  'trades.sql',
-  'catalog.sql',
-  'phase2-fixtures.sql',
-  'connector-fixtures.sql',
-  'extension-fixtures.sql',
-  'long-list-fixtures.sql',
-  'product-relations-fixtures.sql',
-  'connector-lists-fixtures.sql',
-];
-
 let t: TestDb;
 let recorded: string[] = [];
 
 beforeAll(async () => {
   t = await makeTestDb();
-  for (const file of SEED) await t.exec(readFileSync(join(process.cwd(), 'seed', file), 'utf8'));
+  await seedLiveCatalog(t);
   t.onStatement((source) => {
     recorded.push(source);
   });
@@ -66,17 +55,11 @@ async function cheapCounts(): Promise<{ direct: number; evidenced: number }> {
   return { direct, evidenced };
 }
 
-/** Run `fn` and return the statements it sent, planned. */
-async function plansOf(fn: () => Promise<unknown>): Promise<string[][]> {
+/** Run `fn` and return the distinct statements it sent. */
+async function statementsOf(fn: () => Promise<unknown>): Promise<string[]> {
   recorded = [];
   await fn();
-  return Promise.all(
-    [...new Set(recorded)].map(async (statement) =>
-      ((await t.all(`EXPLAIN QUERY PLAN ${statement}`)) as Array<{ detail: string }>).map((r) =>
-        r.detail.trim(),
-      ),
-    ),
-  );
+  return [...new Set(recorded)];
 }
 
 describe('AECI-2393: the cheap live counts', () => {
@@ -126,50 +109,32 @@ describe('AECI-2393: the cheap live counts', () => {
     expect(await cheapCounts()).toEqual(after);
   });
 
-  it('read each table once and reach the hidden rows through the endpoint indexes', async () => {
+  it('send one statement per count, whose hidden arm is an uncorrelated list of hidden ids', async () => {
     const cases: Array<[string, () => Promise<unknown>, string, string[]]> = [
       [
         'integrations',
         () => countLiveIntegrations(t.db),
         'integrations',
-        ['integrations_source_idx', 'integrations_target_idx', 'integrations_powered_by_idx'],
+        ['source_product_id', 'target_product_id', 'powered_by_product_id'],
       ],
       [
         'connector_evidenced_pairs',
         () => countLiveEvidencedPairs(t.db),
         'connector_evidenced_pairs',
-        [
-          'connector_evidenced_pairs_product_a_idx',
-          'connector_evidenced_pairs_product_b_idx',
-          'connector_evidenced_pairs_connector_idx',
-        ],
+        ['product_a_id', 'product_b_id', 'connector_product_id'],
       ],
     ];
-    for (const [name, fn, table, indexes] of cases) {
-      const plans = await plansOf(fn);
-      expect(plans, name).toHaveLength(1);
-      const plan = plans[0]!;
-      // The one pass over the table: the "not retired, not vetoed" count.
-      expect(
-        plan.filter((d) => d === `SCAN ${table}`),
-        name,
-      ).toHaveLength(1);
-      // No per-row probe of `products`, the cost this replaced.
-      expect(
-        plan.some((d) => /^CORRELATED/.test(d)),
-        `${name}: ${plan.join(' | ')}`,
-      ).toBe(false);
-      // The hidden arm: one index search per endpoint column, fed by the hidden ids.
-      for (const index of indexes) {
-        expect(
-          plan.some((d) => d.startsWith(`SEARCH ${table} USING INDEX ${index} `)),
-          `${name} uses ${index}: ${plan.join(' | ')}`,
-        ).toBe(true);
+    for (const [name, fn, table, columns] of cases) {
+      const statements = await statementsOf(fn);
+      expect(statements, name).toHaveLength(1);
+      const statement = statements[0]!;
+      // The hidden arm: each endpoint column tested against the hidden ids, a subquery
+      // that names no outer column, so nothing probes `products` per row.
+      for (const column of columns) {
+        expect(statement, `${name} ${column}`).toContain(
+          `"${table}"."${column}" in (select "id" from "products" where "products"."hidden_at" is not null)`,
+        );
       }
-      expect(
-        plan.every((d) => !/^SCAN products$/.test(d)),
-        name,
-      ).toBe(true);
     }
   });
 });

@@ -9,6 +9,7 @@
  */
 
 import { eq } from 'drizzle-orm';
+import { runBatch } from '../db/batch';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { integrationFieldChallenges, integrations, products } from '../db/schema';
@@ -35,7 +36,7 @@ beforeEach(async () => {
 });
 afterEach(() => t.dispose());
 
-const run = (stmts: unknown[]) => t.db.batch(stmts as unknown as BatchTuple);
+const run = (stmts: unknown[]) => runBatch(t.db, stmts as unknown as BatchTuple);
 
 describe('claimRaceSentinel', () => {
   it('raises when the guarded UPDATE matched nothing because the row is gone', async () => {

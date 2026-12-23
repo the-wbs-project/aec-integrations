@@ -22,6 +22,7 @@ import {
 import type { Db } from '../db/client';
 import type { Env } from '../env';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory } from '../test/racing-factory';
 import { stubPosthogIntake } from '../test/posthog-intake';
 import type { EmailContext } from './email';
 import {
@@ -216,21 +217,10 @@ describe('the scan', () => {
   });
 });
 
-/** A db whose `batch` runs `before(attempt)` first, the way a concurrent write lands
+/** A db whose batches run `before(attempt)` first, the way a concurrent write lands
  *  between the term's read and its batch. `attempt` counts batches from 1. */
 function racingDb(before: (attempt: number) => void | Promise<void>): Db {
-  let attempt = 0;
-  return new Proxy(t.db, {
-    get(target, prop, receiver) {
-      if (prop === 'batch') {
-        return async (stmts: Parameters<Db['batch']>[0]) => {
-          await before(++attempt);
-          return target.batch(stmts);
-        };
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-  }) as Db;
+  return racingFactory(t.factory, before)({} as Env).db;
 }
 
 describe('the race guard', () => {

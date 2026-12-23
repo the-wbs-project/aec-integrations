@@ -505,13 +505,13 @@ describe('indexEntity — integrations', () => {
     await seedProduct('tgt', { promotionStatus: 'promoted' });
     await seedIntegration('good', 'src', 'tgt', { mechanismKind: 'native' });
     // The DB CHECK guards a bad mechanism_kind on INSERT/UPDATE, so seed a valid
-    // row and corrupt the column with the CHECK temporarily suspended — this
-    // plants the exact data-integrity violation the transform's fail-loud branch
-    // exists to catch, and drives it through the real query path.
+    // row and corrupt the column with the CHECK dropped — this plants the exact
+    // data-integrity violation the transform's fail-loud branch exists to catch, and
+    // drives it through the real query path. Dropping it changes the schema, so the
+    // harness clones a fresh database for the next test.
     await seedIntegration('bad', 'src', 'tgt', { mechanismKind: 'webhook' });
-    await t.exec('PRAGMA ignore_check_constraints = ON');
+    await t.exec('ALTER TABLE integrations DROP CONSTRAINT integrations_mechanism_kind_check');
     await t.run(`UPDATE integrations SET mechanism_kind = 'telepathy' WHERE id = ?`, 'bad');
-    await t.exec('PRAGMA ignore_check_constraints = OFF');
     const { fetchImpl, calls } = makeFetch();
 
     const result = await indexEntity(t.db, fetchImpl, CREDS, ENV, 'integrations', ALL);

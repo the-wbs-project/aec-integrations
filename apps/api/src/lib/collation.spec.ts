@@ -1,11 +1,15 @@
 /**
- * AECI-825 — case-insensitive ordering, proved against REAL SQLite.
+ * AECI-825 — case-insensitive ordering, proved against a REAL Postgres.
  *
- * These run through `makeTestDb` (better-sqlite3 + the committed migrations) and
+ * These run through `makeTestDb` (the Postgres harness and the baseline schema) and
  * the real list handlers (for integrations, the real ORDER BY builder), not a
- * mocked client. A unit test that only asserted the SQL string would pass while
- * `COLLATE NOCASE` did nothing, which is exactly the failure mode worth guarding:
+ * mocked client. A unit test that only asserted the SQL string would pass while the
+ * `lower()` fold did nothing, which is exactly the failure mode worth guarding:
  * the defect is silent, and the endpoint returns 200 either way.
+ *
+ * Every name here is ASCII. The database locale is open (`AECI_PG_LOCALE`, `C` or
+ * `C.UTF-8`, AECI-2596), and both sort ASCII by byte and fold it the same way, so no
+ * assertion here depends on which one wins.
  */
 
 import { compareText } from '@aeci/shared/text-sort';
@@ -75,8 +79,8 @@ function integrationsByName() {
     .orderBy(...resolveIntegrationOrderBy('name'));
 }
 
-/** Order `CATALOG` (plus `extra`) through raw SQLite with the given ORDER BY tail. */
-async function orderThroughSqlite(
+/** Order `names` through raw SQL with the given ORDER BY tail. */
+async function orderThroughSql(
   table: string,
   orderBy: string,
   names: readonly string[],
@@ -93,12 +97,12 @@ async function orderThroughSqlite(
 // The primitive
 // ---------------------------------------------------------------------------
 
-describe('COLLATE NOCASE in SQLite', () => {
-  it('is what the default BINARY collation is not: case-blind', async () => {
-    const binary = await orderThroughSqlite('probe_binary', 'n', CATALOG);
-    const nocase = await orderThroughSqlite('probe_nocase', 'n COLLATE NOCASE', CATALOG);
+describe('the lower() fold on Postgres (what textAsc sorts on)', () => {
+  it('is what the default byte order is not: case-blind', async () => {
+    const binary = await orderThroughSql('probe_binary', 'n', CATALOG);
+    const nocase = await orderThroughSql('probe_nocase', 'lower(n)', CATALOG);
 
-    // The defect, reproduced against the same engine D1 runs.
+    // The defect, reproduced: a bare ORDER BY sorts ASCII by byte under either locale.
     expect(binary.slice(0, 4)).toEqual([
       'ADP Workforce Now',
       'AEC Integrations',
@@ -112,7 +116,7 @@ describe('COLLATE NOCASE in SQLite', () => {
 
   it('agrees with `compareText`, so the SQL and in-memory paths cannot diverge', async () => {
     const mixed = [...CATALOG, 'e-Zone', 'eBuilder', '4D Sim', 'Sage 20', 'Sage 100'];
-    const nocase = await orderThroughSqlite('probe_agreement', 'n COLLATE NOCASE', mixed);
+    const nocase = await orderThroughSql('probe_agreement', 'lower(n)', mixed);
 
     expect(nocase).toEqual([...mixed].sort(compareText));
   });
@@ -141,7 +145,7 @@ describe('GET /api/products?sort=name', () => {
   });
 
   it('pages stably when two names differ only in case', async () => {
-    // NOCASE calls these EQUAL, so the AECI-99 `id ASC` tiebreaker is the only
+    // The fold calls these EQUAL, so the AECI-99 `id ASC` tiebreaker is the only
     // thing standing between this and a row that appears on both pages or neither.
     await t.db.insert(products).values([
       { id: u(2), slug: 'adp-lower', name: 'adp', promotionStatus: 'promoted' },
@@ -269,33 +273,47 @@ async function probeOrder(...terms: SQL[]): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-const nocaseOf = (column: typeof probe.v) => sql`${column} collate nocase`;
+/** The probe ids ordered in memory by `compareText`, NULL first ascending and last
+ *  descending (SQLite's default, which the helpers state), `id` as the tiebreaker. */
+function memoryOrder(ascending: boolean): string[] {
+  const nullRank = (v: string | null) => (v === null ? (ascending ? -1 : 1) : 0);
+  return [...PROBE_ROWS]
+    .sort(
+      (a, b) =>
+        nullRank(a.v) - nullRank(b.v) ||
+        (a.v === null || b.v === null ? 0 : (ascending ? 1 : -1) * compareText(a.v, b.v)) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+    .map((r) => r.id);
+}
 
 describe('NULL order (AECI-2610): each helper states SQLite’s default', () => {
   beforeEach(withProbe);
 
-  it('ascNullsFirst sorts the NULL first, as a bare asc does on SQLite', async () => {
+  // Postgres's own default is the opposite of SQLite's: a bare asc puts the NULL last
+  // and a bare desc puts it first. The helpers exist to override that.
+  it('ascNullsFirst sorts the NULL first, where a bare asc on Postgres puts it last', async () => {
     const explicit = await probeOrder(ascNullsFirst(probe.v));
     expect(explicit).toEqual(['p2', 'p4', 'p3', 'p1']);
-    expect(explicit).toEqual(await probeOrder(asc(probe.v)));
+    expect(await probeOrder(asc(probe.v))).toEqual(['p4', 'p3', 'p1', 'p2']);
   });
 
-  it('descNullsLast sorts the NULL last, as a bare desc does on SQLite', async () => {
+  it('descNullsLast sorts the NULL last, where a bare desc on Postgres puts it first', async () => {
     const explicit = await probeOrder(descNullsLast(probe.v));
     expect(explicit).toEqual(['p1', 'p3', 'p4', 'p2']);
-    expect(explicit).toEqual(await probeOrder(desc(probe.v)));
+    expect(await probeOrder(desc(probe.v))).toEqual(['p2', 'p1', 'p3', 'p4']);
   });
 
   it('textAsc sorts the NULL first, then A to Z with case ignored', async () => {
     const explicit = await probeOrder(textAsc(probe.v));
     expect(explicit).toEqual(['p2', 'p4', 'p3', 'p1']);
-    expect(explicit).toEqual(await probeOrder(asc(nocaseOf(probe.v))));
+    expect(explicit).toEqual(memoryOrder(true));
   });
 
   it('textDesc sorts the NULL last, after Z to A with case ignored', async () => {
     const explicit = await probeOrder(textDesc(probe.v));
     expect(explicit).toEqual(['p1', 'p3', 'p4', 'p2']);
-    expect(explicit).toEqual(await probeOrder(desc(nocaseOf(probe.v))));
+    expect(explicit).toEqual(memoryOrder(false));
   });
 
   it('textDir follows textAsc and textDesc', async () => {
@@ -305,9 +323,9 @@ describe('NULL order (AECI-2610): each helper states SQLite’s default', () => 
 
   it('blankLast is never NULL, and puts the NULL and the empty name last both ways', async () => {
     const keys = await t.db
-      .select({ id: probe.id, key: sql<number | null>`${blankLast(probe.v)}` })
+      .select({ id: probe.id, key: sql<boolean | null>`${blankLast(probe.v)}` })
       .from(probe);
-    expect(keys.every((r) => r.key === 0 || r.key === 1)).toBe(true);
+    expect(keys.every((r) => r.key === false || r.key === true)).toBe(true);
     expect(await probeOrder(blankLast(probe.v), textAsc(probe.v))).toEqual([
       'p3',
       'p1',

@@ -26,6 +26,7 @@ vi.mock('../posthog', () => ({
 import { auditLog, vendorRequests, vendors } from '../db/schema';
 import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory } from '../test/racing-factory';
 import {
   OWNER_FALLBACK_ACTION,
   OWNER_REVIEW_DAYS,
@@ -125,16 +126,15 @@ describe('runClaimOwnerFallback', () => {
     await seedClaim({ id: 'req-2' });
     const sendAlert = vi.fn(async () => 'sent' as const);
     // The owner accepts req-2 after the eligibility read and before the batch.
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: Parameters<typeof batch>[0]) => {
+    const db = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
       await t.db
         .update(vendorRequests)
         .set({ status: 'resolved' })
         .where(eq(vendorRequests.id, 'req-2'));
-      return batch(stmts);
-    }) as unknown as typeof batch);
+    })(TEST_ENV).db;
 
-    const result = await runClaimOwnerFallback(makeCtx(), t.db, {
+    const result = await runClaimOwnerFallback(makeCtx(), db, {
       sendAlert: sendAlert as never,
       now: NOW,
     });
@@ -166,16 +166,15 @@ describe('runClaimOwnerFallback', () => {
   it('sends nothing when every claim it read was decided before the batch (AECI-1333)', async () => {
     await seedClaim({ id: 'req-1' });
     const sendAlert = vi.fn(async () => 'sent' as const);
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: Parameters<typeof batch>[0]) => {
+    const db = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
       await t.db
         .update(vendorRequests)
         .set({ status: 'rejected' })
         .where(eq(vendorRequests.id, 'req-1'));
-      return batch(stmts);
-    }) as unknown as typeof batch);
+    })(TEST_ENV).db;
 
-    const result = await runClaimOwnerFallback(makeCtx(), t.db, {
+    const result = await runClaimOwnerFallback(makeCtx(), db, {
       sendAlert: sendAlert as never,
       now: NOW,
     });

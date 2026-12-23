@@ -10,7 +10,7 @@
  *  4. An ended license keeps `assigned_product_id`.
  *  5. Every date is stored as full ISO (`toISOString()`), including date-only input.
  *
- * Asserted by observed effect (build → `db.batch` → read back) on the real migrations,
+ * Asserted by observed effect (build → `runBatch` → read back) on the real migrations,
  * plus SQL-level checks on the statements.
  */
 
@@ -27,6 +27,7 @@ import {
   profiles,
   vendors,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { type BatchStmt, type BatchTuple } from './audit';
 import {
@@ -80,7 +81,7 @@ beforeEach(async () => {
 afterEach(() => t.dispose());
 
 const run = async (batch: LicenseBatch) => {
-  if (batch.stmts.length > 0) await t.db.batch(batch.stmts as BatchTuple);
+  if (batch.stmts.length > 0) await runBatch(t.db, batch.stmts as BatchTuple);
 };
 const vendorOf = async (id = VENDOR_ID) =>
   (await t.db.select().from(vendors).where(eq(vendors.id, id)))[0]!;
@@ -439,7 +440,7 @@ describe('setReleaseAtRenewalStatements', () => {
         licenseId: 'l-1',
         release: true,
       });
-      expect(sqlOf(set.stmts[0]!).sql).toMatch(/"licenses"\."assigned_product_id" = \?/i);
+      expect(sqlOf(set.stmts[0]!).sql).toMatch(/"licenses"\."assigned_product_id" = \$\d+/i);
 
       await t.db
         .update(licenses)
@@ -809,7 +810,7 @@ describe('endLicensesStatements — expectEndsAt (AECI-1404)', () => {
       endReason: 'lapsed',
       expectEndsAt: TERM,
     });
-    expect(sqlOf(batch.stmts[0]!).sql).toMatch(/"ends_at" = \?/);
+    expect(sqlOf(batch.stmts[0]!).sql).toMatch(/"ends_at" = \$\d+/);
     // An admin extend commits between the read and the batch.
     await t.db.update(licenses).set({ endsAt: '2028-10-14T00:00:00.000Z' });
     await run(batch);
@@ -898,7 +899,7 @@ describe('lapseTermStatements (AECI-1404)', () => {
     for (const q of ends) expect(q.sql).toMatch(/"assigned_product_id"/);
     expect(ends.some((q) => /"assigned_product_id" is null/i.test(q.sql))).toBe(true);
     expect(
-      ends.some((q) => /"assigned_product_id" = \?/i.test(q.sql) && q.params.includes(P1)),
+      ends.some((q) => /"assigned_product_id" = \$\d+/i.test(q.sql) && q.params.includes(P1)),
     ).toBe(true);
 
     // A vendor assign that lands after the read: the pool license's UPDATE matches no row.

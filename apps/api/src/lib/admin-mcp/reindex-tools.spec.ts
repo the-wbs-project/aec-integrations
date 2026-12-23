@@ -146,14 +146,17 @@ const auditRows = () => t.db.select().from(auditLog);
 // ─── 1. One batch for both callers ────────────────────────────────────────────
 
 describe('reindex_mark_done and the Done button', () => {
-  /** The SQL of every statement in every `db.batch` call, in order. */
+  /** The SQL of every statement in every batch transaction, in order. */
   function captureBatches() {
     const seen: string[][] = [];
-    const real = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementation(((stmts: { toSQL: () => { sql: string } }[]) => {
-      seen.push(stmts.map((s) => s.toSQL().sql));
-      return real(stmts as never);
-    }) as never);
+    let open: string[] | null = null;
+    t.onStatement((text) => {
+      if (/^BEGIN/.test(text)) open = [];
+      else if (text === 'COMMIT' || text === 'ROLLBACK') {
+        if (open) seen.push(open);
+        open = null;
+      } else open?.push(text);
+    });
     return seen;
   }
 

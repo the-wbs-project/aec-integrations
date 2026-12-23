@@ -14,7 +14,9 @@ import { AUDIT_LOG_PRUNE_EXEMPT_ACTIONS } from '@aeci/shared';
 import { AUDIT_ENTITY_TYPES } from '@aeci/shared/audit-entity-types';
 import { eq, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { BatchAbortError } from '../db/batch';
 
 import {
   agreementAcceptances,
@@ -59,6 +61,7 @@ import {
   workflowTransitions,
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory, withFailingBatches, wrappedFactory } from '../test/racing-factory';
 import {
   ACCEPTANCE_CHAIN_PREFIX,
   ACCEPTANCE_CHAIN_SCHEMA,
@@ -110,6 +113,13 @@ beforeEach(async () => {
   t = await makeTestDb();
 });
 afterEach(() => t.dispose());
+
+/**
+ * `t.db` with `before` run ahead of each batch attempt, the way a concurrent writer lands
+ * between the plan's reads and its batch. `attempt` counts from 1.
+ */
+const racingDb = (before: (attempt: number) => void | Promise<void>) =>
+  racingFactory(t.factory, before)({} as never).db;
 
 const auditRows = () => t.db.select().from(auditLog);
 const acceptanceIds = async () =>
@@ -320,7 +330,7 @@ describe('the four-year audit part', () => {
     await t.run(
       `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO audit_log (id, actor_type, action, created_at)
-         SELECT printf('a-%06d', i), 'system', 'vendor.updated', ? FROM s`,
+         SELECT ('a-' || lpad(i::text, 6, '0')), 'system', 'vendor.updated', ? FROM s`,
       n,
       at,
     );
@@ -342,8 +352,8 @@ describe('the four-year audit part', () => {
     await t.run(
       `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO audit_log (id, actor_type, action, created_at)
-         SELECT printf('b-%06d', i), 'system', 'vendor.updated',
-                strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-' || (i % 50) || ' seconds') FROM s`,
+         SELECT ('b-' || lpad(i::text, 6, '0')), 'system', 'vendor.updated',
+                to_char((?::timestamptz - make_interval(secs => i % 50)) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM s`,
       cap + 3,
       shift(CUT.audit, -1),
     );
@@ -552,7 +562,7 @@ describe('the acceptance part', () => {
     await t.run(
       `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO agreement_acceptances (id, document, version, source, email, vendor_id, accepted_at, created_at)
-         SELECT printf('acc-%04d', i), 'vendor_terms', '1.0', 'claim', 'x@example.test', 'v-many', ?, ? FROM s`,
+         SELECT ('acc-' || lpad(i::text, 4, '0')), 'vendor_terms', '1.0', 'claim', 'x@example.test', 'v-many', ?, ? FROM s`,
       LEGAL_RETENTION_IDS_PER_TABLE + 5,
       yearsAgo(10),
       yearsAgo(10),
@@ -841,13 +851,11 @@ describe('every arm under a global hold', () => {
 
   it('a global hold placed after planning aborts the batch for every arm', async () => {
     await seedEveryArm();
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await seedHold('global', null);
-      return batch(stmts);
     });
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
-    spy.mockRestore();
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
     expect(isLegalRetentionRaceError(error)).toBe(true);
     expect(await acceptanceIds()).toEqual(['acc-a', 'acc-b', 'acc-c', 'acc-d']);
     expect((await auditRows()).map((r) => r.id)).toContain('vd-v-d');
@@ -1065,17 +1073,18 @@ describe('the agreement.* rows that list acceptance ids', () => {
         linkedRow('au-l-string', 'acc-claim'),
         evidenceRow('au-e-empty', []),
       ]);
-    // A malformed JSON value, written raw: the guard must keep it and not abort the batch.
+    // A `jsonb` column cannot hold malformed text, so the oddest value it can hold stands
+    // in: a top-level scalar, not an object. The guard must keep it and not abort the batch.
     await t.run(
       `INSERT INTO audit_log (id, actor_type, action, vendor_id, after_state, created_at)
-         VALUES ('au-l-bad', 'admin', 'agreement.linked', 'v-two', '{not json', ?)`,
+         VALUES ('au-l-bad', 'admin', 'agreement.linked', 'v-two', to_jsonb('{not json'::text), ?)`,
       ancient,
     );
 
     await runLegalRetentionPrune(t.db, NOW);
 
     expect(await acceptanceIds()).toEqual([]);
-    // Read raw: Drizzle's JSON column would refuse to parse the malformed row. None was a
+    // Read raw, as on D1. None was a
     // companion: each names no acceptance, so each is an orphan four years past (AECI-1971).
     const left = ((await t.all('SELECT id FROM audit_log')) as { id: string }[]).map((r) => r.id);
     for (const id of ['au-l-empty', 'au-l-string', 'au-e-empty', 'au-l-bad']) {
@@ -1348,18 +1357,12 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
     await seedAcceptance('acc-live', 'v-live', { acceptedAt: yearsAgo(10) });
     await seedRow('o-1', 'agreement.accepted', OLD, { entityId: 'acc-gone' });
     await seedRow('k-1', 'agreement.accepted', OLD, { entityId: 'acc-live' });
-    const batch = t.db.batch.bind(t.db);
-    let first = true;
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation(async (stmts) => {
-      if (first) {
-        first = false;
-        await t.run(`DELETE FROM agreement_acceptances WHERE id = 'acc-live'`);
-      }
-      return batch(stmts);
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
+      await t.run(`DELETE FROM agreement_acceptances WHERE id = 'acc-live'`);
     });
 
-    const result = await runLegalRetentionPruneWithReplan(t.db, NOW);
-    spy.mockRestore();
+    const result = await runLegalRetentionPruneWithReplan(db, NOW);
 
     expect(result).toMatchObject({ status: 'pruned', replanned: true });
     const ids = (await auditRows()).map((r) => r.id);
@@ -1372,7 +1375,7 @@ describe('orphan acceptance audit rows, four years after the action (AECI-1971, 
     await t.run(
       `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, created_at)
-         SELECT printf('o-%06d', i), 'system', 'agreement.accepted', 'agreement_acceptance', 'acc-gone', ? FROM s`,
+         SELECT ('o-' || lpad(i::text, 6, '0')), 'system', 'agreement.accepted', 'agreement_acceptance', 'acc-gone', ? FROM s`,
       cap + 5,
       OLD,
     );
@@ -1627,21 +1630,19 @@ describe('litigation holds', () => {
   it('a hold placed after planning aborts the batch, and nothing is deleted', async () => {
     const old = await seedDue();
     // Place the hold between the reads and the batch, as a concurrent admin would.
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await t.db.insert(litigationHolds).values({
         scope: 'global',
         reason: 'Late hold',
         placedBy: 'admin-1',
         placedAt: '2034-06-15T02:59:00.000Z',
       });
-      return batch(stmts);
     });
 
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
 
     expect(isLegalRetentionRaceError(error)).toBe(true);
-    spy.mockRestore();
     expect(await acceptanceIds()).toEqual(['acc-free', 'acc-held']);
     expect((await auditRows()).map((r) => r.id)).toEqual([old]);
   });
@@ -1657,16 +1658,14 @@ describe('litigation holds', () => {
       entityId: 'v-late',
       createdAt: shift(CUT.audit, -1),
     });
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await seedHold('vendor', 'v-late');
-      return batch(stmts);
     });
 
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
 
     expect(isLegalRetentionRaceError(error)).toBe(true);
-    spy.mockRestore();
     expect((await auditRows()).map((r) => r.id).sort()).toEqual(['au-late', free].sort());
     // The replan reads the hold, keeps the held company's row and deletes the other.
     await runLegalRetentionPruneWithReplan(t.db, NOW);
@@ -1677,16 +1676,14 @@ describe('litigation holds', () => {
   it('a reclaim after planning aborts the batch too', async () => {
     await seedVendor('v-race', { claimEndedAt: yearsAgo(7) });
     await seedAcceptance('acc-race', 'v-race', { acceptedAt: yearsAgo(10) });
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await t.db.update(vendors).set({ claimEndedAt: null }).where(eq(vendors.id, 'v-race'));
-      return batch(stmts);
     });
 
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
 
     expect(isLegalRetentionRaceError(error)).toBe(true);
-    spy.mockRestore();
     expect(await acceptanceIds()).toEqual(['acc-race']);
     expect(await pruneRows()).toEqual([]);
   });
@@ -1908,9 +1905,11 @@ describe('a vendor hold keeps only its company’s audit rows (ruling 55, AECI-1
       await row('unowned-product', { entityType: 'product', entityId: 'p-c' }),
       await row('a-in-free-text', { afterState: { note: 'v-a' } }),
     ];
-    // Metadata that is not JSON: never parsed, never matched, and no "malformed JSON" abort.
-    await t.db.run(
-      sql`INSERT INTO "audit_log" ("id", "actor_type", "action", "metadata", "created_at") VALUES ('bad-json', 'system', 'test.action', 'not json {', ${OLD})`,
+    // Metadata that is not an object (a `jsonb` column cannot hold malformed text, so a
+    // top-level string stands in): never matched, and no abort.
+    await t.run(
+      `INSERT INTO "audit_log" ("id", "actor_type", "action", "metadata", "created_at") VALUES ('bad-json', 'system', 'test.action', to_jsonb('not json {'::text), ?)`,
+      OLD,
     );
     deleted.push('bad-json');
     return { kept, deleted };
@@ -2357,36 +2356,32 @@ describe('two runs at once (a queued run beside an inline fallback)', () => {
    * interleaving a duplicate delivery produces.
    */
   function interleave() {
-    const realBatch = t.db.batch.bind(t.db);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     let first: Promise<unknown> | null = null;
-    let calls = 0;
-    return vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
-      calls += 1;
-      if (calls === 1) {
-        first = gate.then(() => realBatch(stmts));
+    return wrappedFactory(t.factory, async (attempt, run) => {
+      if (attempt === 1) {
+        first = gate.then(run);
         return first;
       }
-      if (calls === 2) {
+      if (attempt === 2) {
         release();
         await first;
       }
-      return realBatch(stmts);
-    }) as never);
+      return run();
+    })({} as never).db;
   }
 
   it('commits once: the loser aborts, replans, finds nothing and writes no audit row', async () => {
     const old = await seedDueAuditAndHold();
-    const spy = interleave();
+    const db = interleave();
 
     const [winner, loser] = await Promise.all([
-      runLegalRetentionPruneWithReplan(t.db, NOW),
-      runLegalRetentionPruneWithReplan(t.db, NOW),
+      runLegalRetentionPruneWithReplan(db, NOW),
+      runLegalRetentionPruneWithReplan(db, NOW),
     ]);
-    spy.mockRestore();
 
     const runs = await pruneRows();
     expect(runs).toHaveLength(1);
@@ -2410,12 +2405,11 @@ describe('two runs at once (a queued run beside an inline fallback)', () => {
 
   it('without the replan, the losing batch throws a race error and deletes nothing', async () => {
     await seedDueAuditAndHold();
-    const spy = interleave();
+    const db = interleave();
     const results = await Promise.allSettled([
-      runLegalRetentionPrune(t.db, NOW),
-      runLegalRetentionPrune(t.db, NOW),
+      runLegalRetentionPrune(db, NOW),
+      runLegalRetentionPrune(db, NOW),
     ]);
-    spy.mockRestore();
     expect(results[0].status).toBe('fulfilled');
     expect(results[1].status).toBe('rejected');
     expect(isLegalRetentionRaceError((results[1] as PromiseRejectedResult).reason)).toBe(true);
@@ -2426,12 +2420,8 @@ describe('two runs at once (a queued run beside an inline fallback)', () => {
     // No hold and no acceptance: the four-year chunks are the only deletes, which had no
     // sentinel before this fix.
     await seedAudit('vendor.updated', shift(CUT.audit, -1));
-    const spy = interleave();
-    await Promise.allSettled([
-      runLegalRetentionPrune(t.db, NOW),
-      runLegalRetentionPrune(t.db, NOW),
-    ]);
-    spy.mockRestore();
+    const db = interleave();
+    await Promise.allSettled([runLegalRetentionPrune(db, NOW), runLegalRetentionPrune(db, NOW)]);
     const runs = await pruneRows();
     expect(runs).toHaveLength(1);
     expect(runs[0]!.metadata).toMatchObject({ rowsDeleted: 1 });
@@ -2439,20 +2429,16 @@ describe('two runs at once (a queued run beside an inline fallback)', () => {
 
   it('a second race in a row is reported as skipped: concurrent_run, not thrown', async () => {
     await seedDueAuditAndHold();
-    const spy = vi
-      .spyOn(t.db, 'batch')
-      .mockRejectedValue(new Error('D1_ERROR: malformed JSON') as never);
-    const result = await runLegalRetentionPruneWithReplan(t.db, NOW);
-    spy.mockRestore();
+    const db = withFailingBatches(t.db, () => new BatchAbortError('legal_retention_race'));
+    const result = await runLegalRetentionPruneWithReplan(db, NOW);
     expect(result).toMatchObject({ status: 'skipped', reason: 'concurrent_run', rowsDeleted: 0 });
     expect(await pruneRows()).toEqual([]);
   });
 
   it('any other error still throws', async () => {
     await seedDueAuditAndHold();
-    const spy = vi.spyOn(t.db, 'batch').mockRejectedValue(new Error('D1_ERROR: network') as never);
-    await expect(runLegalRetentionPruneWithReplan(t.db, NOW)).rejects.toThrow('network');
-    spy.mockRestore();
+    const db = withFailingBatches(t.db, () => new Error('network'));
+    await expect(runLegalRetentionPruneWithReplan(db, NOW)).rejects.toThrow('network');
   });
 });
 
@@ -2628,8 +2614,8 @@ describe('the Terms acceptance part (AECI-1718)', () => {
       `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO terms_acceptances (id, document, version, profile_id, email, accepted_at,
            checkbox_label, checkbox_label_sha256, checkbox_default_unticked, created_at)
-         SELECT printf('t-%06d', i), 'terms', printf('v%06d', i), 'p-many', 'reader@example.test',
-           ?, 'line', 'hash', 0, ? FROM s`,
+         SELECT ('t-' || lpad(i::text, 6, '0')), 'terms', ('v' || lpad(i::text, 6, '0')), 'p-many', 'reader@example.test',
+           ?, 'line', 'hash', false, ? FROM s`,
       n,
       yearsAgo(10),
       yearsAgo(10),
@@ -2654,16 +2640,14 @@ describe('the Terms acceptance part (AECI-1718)', () => {
   it('aborts when the profile comes back after planning', async () => {
     await seedTerms('t-old', 'p-old');
     await seedAccountDeleted('p-old', yearsAgo(7));
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await t.db.insert(profiles).values({ id: 'p-old' });
-      return batch(stmts);
     });
 
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
 
     expect(isLegalRetentionRaceError(error)).toBe(true);
-    spy.mockRestore();
     expect(await termsIds()).toEqual(['t-old']);
   });
 });
@@ -2689,7 +2673,7 @@ describe('metrics', () => {
     ]);
 
     counts.length = 0;
-    await t.db.run(sql`DELETE FROM litigation_holds`);
+    await t.run('DELETE FROM litigation_holds');
     await seedHold('global', null);
     emitLegalRetentionPruneMetrics(sink, await runLegalRetentionPrune(t.db, NOW), 5);
     expect(counts.find((c) => c.metric === LEGAL_RETENTION_RUN_METRIC)?.tags).toEqual([
@@ -3108,21 +3092,19 @@ describe('the workflow tables, four years after the action (AECI-1913)', () => {
 
   it('a transition written after planning on a planned instance aborts the batch; the replan keeps it', async () => {
     await seedInstance('wf-race', { transitions: [{ id: 'tr-race-old', createdAt: OLD }] });
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await t.db.insert(workflowTransitions).values({
         id: 'tr-race-new',
         workflowId: 'wf-race',
         toState: 'approved',
         createdAt: '2034-06-15T02:59:00.000Z',
       });
-      return batch(stmts);
     });
 
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
 
     expect(isLegalRetentionRaceError(error)).toBe(true);
-    spy.mockRestore();
     expect(await instanceIds()).toEqual(['wf-race']);
     expect(await pruneRows()).toEqual([]);
 
@@ -3317,31 +3299,27 @@ describe('copyright notices, three years after the matter closes (AECI-1905)', (
 
   it('aborts when a counter-notice is logged against a planned notice after planning', async () => {
     await seedNotice('dn-old', { closedAt: yearsAgo(5) });
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await seedNotice('cn-late', { kind: 'counter_notice', noticeId: 'dn-old', closedAt: null });
-      return batch(stmts);
     });
 
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
 
     expect(isLegalRetentionRaceError(error)).toBe(true);
-    spy.mockRestore();
     expect(await dmcaIds()).toEqual(['cn-late', 'dn-old']);
   });
 
   it('a vendor hold placed after planning aborts the batch', async () => {
     await seedNotice('dn-old', { closedAt: yearsAgo(5), vendorId: 'v-late' });
-    const batch = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+    const db = racingDb(async (attempt) => {
+      if (attempt !== 1) return;
       await seedHold('vendor', 'v-late');
-      return batch(stmts);
     });
 
-    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+    const error = await runLegalRetentionPrune(db, NOW).catch((e: unknown) => e);
 
     expect(isLegalRetentionRaceError(error)).toBe(true);
-    spy.mockRestore();
     expect(await dmcaIds()).toEqual(['dn-old']);
   });
 
@@ -3351,7 +3329,7 @@ describe('copyright notices, three years after the matter closes (AECI-1905)', (
       `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
          INSERT INTO dmca_notices (id, kind, received_at, action, closed_at, created_by,
            created_at, updated_by, updated_at)
-         SELECT printf('dn-%06d', i), 'notice', ?, 'no_action', ?, 'admin-1', ?, 'admin-1', ?
+         SELECT ('dn-' || lpad(i::text, 6, '0')), 'notice', ?, 'no_action', ?, 'admin-1', ?, 'admin-1', ?
          FROM s`,
       n,
       yearsAgo(6),

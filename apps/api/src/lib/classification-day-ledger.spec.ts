@@ -20,6 +20,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { pageViews } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { TEST_ENV } from '../test/helpers';
+import { wrappedFactory } from '../test/racing-factory';
 import {
   automationClassFilterForWindow,
   latestVersionPerDay,
@@ -152,16 +154,14 @@ describe('the ledger the writer keeps', () => {
     // An older version on the same day, from before the ledger, so the first batch's
     // refresh has something to re-derive too.
     await preLedgerRows(DAY, 'tc-old', '2026-10-01T23:00:00.000Z');
-    const batch = t.db.batch.bind(t.db);
-    let calls = 0;
-    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: Parameters<typeof batch>[0]) => {
-      calls += 1;
-      if (calls === 3) throw new Error('D1_ERROR: simulated failure on the third chunk');
-      return batch(stmts);
-    }) as unknown as typeof batch);
+    // The third batch fails, as a database error on the third chunk would.
+    const failing = wrappedFactory(t.factory, (attempt, run) =>
+      attempt === 3
+        ? Promise.reject(new Error('D1_ERROR: simulated failure on the third chunk'))
+        : run(),
+    )(TEST_ENV).db;
 
-    await expect(classifyDay(t.db, DAY, NOW)).rejects.toThrow(/third chunk/);
-    vi.restoreAllMocks();
+    await expect(classifyDay(failing, DAY, NOW)).rejects.toThrow(/third chunk/);
 
     const stored = (await t.get(
       `SELECT count(*) AS n FROM page_view_classifications WHERE classifier_version = ?`,
@@ -244,7 +244,10 @@ describe('the fallback before the ops backfill runs', () => {
   });
 });
 
-describe('the one-time ops backfill (scripts/ops/2026-12-classification-day-ledger-backfill)', () => {
+// AECI-2624: skipped on the Postgres flip draft. The backfill's SQL is D1 SQL (`date(…)`
+// and other SQLite functions) and its run.sh calls `wrangler d1`. AECI-2636 decides
+// whether the D1 ops scripts are ported or marked historical; un-skip if ported.
+describe.skip('the one-time ops backfill (scripts/ops/2026-12-classification-day-ledger-backfill)', () => {
   /** Run backfill.sql until remaining.sql reads 0, as run.sh does. */
   async function runBackfill(): Promise<number> {
     let chunks = 0;

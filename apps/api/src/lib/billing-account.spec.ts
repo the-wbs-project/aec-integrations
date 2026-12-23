@@ -8,6 +8,7 @@
  */
 
 import { eq } from 'drizzle-orm';
+import { runBatch } from '../db/batch';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { auditLog, billingAccounts, profiles, vendors } from '../db/schema';
@@ -69,7 +70,7 @@ describe('loadBillingAccount', () => {
 
   it('returns the account id once one exists', async () => {
     const batch = ensureBillingAccountStatements(t.db, args());
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     expect(await loadBillingAccount(t.db, VENDOR_ID)).toEqual({ id: batch.billingAccountId });
   });
 });
@@ -78,7 +79,7 @@ describe('ensureBillingAccountStatements', () => {
   it('first owner: INSERTs one account and its audit row', async () => {
     const batch = ensureBillingAccountStatements(t.db, args());
     expect(batch.stmts).toHaveLength(2);
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
 
     const accounts = await t.db.select().from(billingAccounts);
     expect(accounts).toHaveLength(1);
@@ -120,7 +121,7 @@ describe('ensureBillingAccountStatements', () => {
 
   it('existing account: the frozen no-op, nothing written, nothing audited', async () => {
     const first = ensureBillingAccountStatements(t.db, args());
-    await t.db.batch(first.stmts as BatchTuple);
+    await runBatch(t.db, first.stmts as BatchTuple);
 
     const second = ensureBillingAccountStatements(
       t.db,
@@ -139,7 +140,7 @@ describe('ensureBillingAccountStatements', () => {
   it('never names `vendors`, so vendors.updated_at stays put', async () => {
     const batch = ensureBillingAccountStatements(t.db, args());
     expect(batch.stmts.map(sqlOf).filter((sql) => /"vendors"/.test(sql))).toEqual([]);
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     const [vendor] = await t.db.select().from(vendors).where(eq(vendors.id, VENDOR_ID));
     expect(vendor!.updatedAt).toBe(OLD_TS);
   });
@@ -149,7 +150,7 @@ describe('ensureBillingAccountStatements', () => {
       t.db,
       args({ now: '2026-10-14T12:00:00Z', sourceRequestId: undefined }),
     );
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     const [account] = await t.db.select().from(billingAccounts);
     expect(account!.createdAt).toBe(NOW);
     const [audit] = await t.db.select().from(auditLog);
@@ -157,10 +158,10 @@ describe('ensureBillingAccountStatements', () => {
   });
 
   it('a second INSERT for the same vendor trips the unique index (the race rolls back)', async () => {
-    await t.db.batch(ensureBillingAccountStatements(t.db, args()).stmts as BatchTuple);
+    await runBatch(t.db, ensureBillingAccountStatements(t.db, args()).stmts as BatchTuple);
     // Both racers saw `existing: null`; the loser's batch must fail whole.
     const loser = ensureBillingAccountStatements(t.db, args());
-    const error = await t.db.batch(loser.stmts as BatchTuple).then(
+    const error = await runBatch(t.db, loser.stmts as BatchTuple).then(
       () => null,
       (e: unknown) => e,
     );
@@ -172,16 +173,25 @@ describe('ensureBillingAccountStatements', () => {
 });
 
 describe('isBillingAccountRaceError (AECI-1380)', () => {
+  // A `pg` unique violation, as `db/errors.ts` reads it: SQLSTATE, table, constraint, DETAIL.
+  const uniqueViolation = (table: string, constraint: string, column: string) =>
+    Object.assign(new Error(`duplicate key value violates unique constraint "${constraint}"`), {
+      code: '23505',
+      table,
+      constraint,
+      detail: `Key (${column})=(x) already exists.`,
+    });
+
   it('matches the vendor unique key through a wrapped cause', () => {
-    const inner = new Error('D1_ERROR: UNIQUE constraint failed: billing_accounts.vendor_id');
+    const inner = uniqueViolation('billing_accounts', 'billing_accounts_vendor_key', 'vendor_id');
     expect(isBillingAccountRaceError(new Error('Failed query', { cause: inner }))).toBe(true);
   });
 
   it('does not match another unique violation, or a non-error', () => {
     expect(
-      isBillingAccountRaceError(new Error('UNIQUE constraint failed: billing_accounts.id')),
+      isBillingAccountRaceError(uniqueViolation('billing_accounts', 'billing_accounts_pkey', 'id')),
     ).toBe(false);
-    expect(isBillingAccountRaceError(new Error('UNIQUE constraint failed: licenses.id'))).toBe(
+    expect(isBillingAccountRaceError(uniqueViolation('licenses', 'licenses_pkey', 'id'))).toBe(
       false,
     );
     expect(isBillingAccountRaceError(null)).toBe(false);
@@ -195,7 +205,7 @@ describe('billingEmailStatements (AECI-1389)', () => {
     // `audit_log.actor_id` references `profiles`.
     await t.db.insert(profiles).values({ id: OWNER_ID, role: 'vendor_admin', vendorId: VENDOR_ID });
     const batch = ensureBillingAccountStatements(t.db, args());
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     await t.db.delete(auditLog);
     return batch.billingAccountId!;
   }
@@ -217,7 +227,7 @@ describe('billingEmailStatements (AECI-1389)', () => {
     const id = await seedAccount();
     const batch = billingEmailStatements(t.db, emailArgs(id, { email: '  AP@Autodesk.com ' }));
     expect(batch.billingEmail).toBe('ap@autodesk.com');
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
 
     expect(await loadBillingAccountEmail(t.db, VENDOR_ID)).toEqual({
       id,
@@ -247,7 +257,7 @@ describe('billingEmailStatements (AECI-1389)', () => {
       t.db,
       emailArgs(id, { before: 'ap@autodesk.com', email: null }),
     );
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     expect(batch.billingEmail).toBeNull();
     const [audit] = await t.db.select().from(auditLog);
     expect(audit!.afterState).toEqual({ billing_email: null });

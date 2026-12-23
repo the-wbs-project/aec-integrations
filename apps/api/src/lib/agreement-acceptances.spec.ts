@@ -30,6 +30,8 @@ import {
   vendorRequests,
   vendors,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
+import { isUniqueViolation } from '../db/errors';
 import { ApiError } from '../errors';
 import { makeTestDb, type TestDb } from '../test/d1';
 import type { BatchTuple } from './audit';
@@ -119,13 +121,13 @@ function expectValidationFailed(fn: () => unknown, field: string): void {
 
 describe('agreementAcceptanceStatements', () => {
   it('returns the INSERT plus its audit row and never runs a batch itself', async () => {
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = vi.spyOn(t.db.$client, 'exclusive');
     const out = agreementAcceptanceStatements(t.db, claim());
     expect(out.stmts).toHaveLength(2);
     expect(batchSpy).not.toHaveBeenCalled();
     expect(await t.db.select().from(agreementAcceptances)).toEqual([]);
 
-    await t.db.batch(out.stmts as BatchTuple);
+    await runBatch(t.db, out.stmts as BatchTuple);
     const [row] = await t.db.select().from(agreementAcceptances);
     expect(row).toMatchObject({
       id: out.acceptanceId,
@@ -176,7 +178,7 @@ describe('agreementAcceptanceStatements', () => {
         signer: { name: 'Ada Lane', title: 'VP Product', companyLegalName: 'Procore, Inc.' },
       }),
     );
-    await t.db.batch(stmts as never);
+    await runBatch(t.db, stmts as never);
     const [row] = await t.db.select().from(agreementAcceptances);
     expect(row).toMatchObject({
       signerName: 'Ada Lane',
@@ -191,7 +193,7 @@ describe('agreementAcceptanceStatements', () => {
 
   it('leaves the signer columns NULL when none is passed, as a checkout does (AECI-1617)', async () => {
     const { stmts } = agreementAcceptanceStatements(t.db, claim());
-    await t.db.batch(stmts as never);
+    await runBatch(t.db, stmts as never);
     const [row] = await t.db.select().from(agreementAcceptances);
     expect(row).toMatchObject({ signerName: null, signerTitle: null, companyLegalName: null });
   });
@@ -202,7 +204,7 @@ describe('agreementAcceptanceStatements', () => {
         t.db,
         claim({ checkbox: uncheckedBoxFor('vendor_terms') }),
       );
-      await t.db.batch(stmts as never);
+      await runBatch(t.db, stmts as never);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({
         checkboxLabelSha256: AGREEMENT_CHECKBOX_LABELS.vendor_terms.sha256,
@@ -214,7 +216,7 @@ describe('agreementAcceptanceStatements', () => {
 
     it('leaves all three NULL when no box is passed, as a signed deal does', async () => {
       const { stmts } = agreementAcceptanceStatements(t.db, claim());
-      await t.db.batch(stmts as never);
+      await runBatch(t.db, stmts as never);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({
         checkboxLabelSha256: null,
@@ -226,10 +228,12 @@ describe('agreementAcceptanceStatements', () => {
     // AECI-1619: the label text on each source that shows a box.
     it('stores the Managed plan label text on a checkout and on a portal grant accept', async () => {
       const box = uncheckedBoxFor('managed_plan');
-      await t.db.batch(
+      await runBatch(
+        t.db,
         agreementAcceptanceStatements(t.db, checkout({ checkbox: box })).stmts as BatchTuple,
       );
-      await t.db.batch(
+      await runBatch(
+        t.db,
         agreementAcceptanceStatements(
           t.db,
           checkout({
@@ -293,7 +297,7 @@ describe('agreementAcceptanceStatements', () => {
         t.db,
         claim({ profileId, vendorId: VENDOR, acceptedAt, signer }),
       );
-      await t.db.batch(stmts as never);
+      await runBatch(t.db, stmts as never);
     };
 
     it("takes the seat's own title and the newest legal name, and prefers the profile's name", async () => {
@@ -425,7 +429,7 @@ describe('agreementAcceptanceStatements', () => {
         t.db,
         checkout({ version: '1.0', allowSupersededVersion: true }),
       );
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({ version: '1.0', source: 'checkout' });
     });
@@ -464,7 +468,7 @@ describe('agreementAcceptanceStatements', () => {
         t.db,
         claim({ policyVersions: currentPolicyVersions() }),
       );
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({
         listingAccuracyVersion: LEGAL_POLICY_CURRENT_VERSIONS.listing_accuracy,
@@ -481,7 +485,7 @@ describe('agreementAcceptanceStatements', () => {
 
     it('writes NULL when none is passed, as a legacy pending claim does', async () => {
       const { stmts } = agreementAcceptanceStatements(t.db, claim({ policyVersions: null }));
-      await t.db.batch(stmts as never);
+      await runBatch(t.db, stmts as never);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({ listingAccuracyVersion: null, reviewGuidelinesVersion: null });
     });
@@ -532,7 +536,7 @@ describe('agreementAcceptanceStatements', () => {
         t.db,
         checkout({ plansVersion: PLANS_PAGE_CURRENT_VERSION }),
       );
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({
         plansPageVersion: PLANS_PAGE_CURRENT_VERSION,
@@ -548,7 +552,7 @@ describe('agreementAcceptanceStatements', () => {
 
     it('writes NULL to both when none is passed, as a legacy checkout session does', async () => {
       const { stmts } = agreementAcceptanceStatements(t.db, checkout());
-      await t.db.batch(stmts as never);
+      await runBatch(t.db, stmts as never);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({ plansPageVersion: null, plansPageSha256: null });
     });
@@ -591,7 +595,7 @@ describe('agreementAcceptanceStatements', () => {
 
     it('records the pinned version even when superseded, with IP, user agent and the grant columns', async () => {
       const out = agreementAcceptanceStatements(t.db, grantAcceptance());
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({
         source: 'grant',
@@ -613,7 +617,7 @@ describe('agreementAcceptanceStatements', () => {
         t.db,
         grantAcceptance({ plansVersion: PLANS_PAGE_CURRENT_VERSION }),
       );
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({
         plansPageVersion: PLANS_PAGE_CURRENT_VERSION,
@@ -635,7 +639,7 @@ describe('agreementAcceptanceStatements', () => {
           grant: grantFields({ method: 'signed_deal', seatRole: null, dealReference: 'MSA-1' }),
         }),
       );
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({ ip: null, userAgent: null, dealReference: 'MSA-1' });
     });
@@ -661,7 +665,7 @@ describe('agreementAcceptanceStatements', () => {
         t.db,
         portal({ policyVersions: currentPolicyVersions() }),
       );
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
       const [row] = await t.db.select().from(agreementAcceptances);
       expect(row).toMatchObject({ source: 'portal', version: '1.4', ip: null, userAgent: null });
       expect(PORTAL_RECORDS_EVIDENCE).toBe(false);
@@ -709,14 +713,14 @@ describe('agreementAcceptanceStatements', () => {
       t.db,
       checkout({ requestHeaders: claimHeaders('Stripe/1.0') }),
     );
-    await t.db.batch(out.stmts as BatchTuple);
+    await runBatch(t.db, out.stmts as BatchTuple);
     const [row] = await t.db.select().from(agreementAcceptances);
     expect(row).toMatchObject({ ip: null, userAgent: null, billingAccountId: ACCOUNT });
   });
 
   it('allows the request context to be absent', async () => {
     const out = agreementAcceptanceStatements(t.db, claim({ requestHeaders: undefined }));
-    await t.db.batch(out.stmts as BatchTuple);
+    await runBatch(t.db, out.stmts as BatchTuple);
     const [row] = await t.db.select().from(agreementAcceptances);
     expect(row).toMatchObject({ ip: null, userAgent: null });
   });
@@ -726,16 +730,17 @@ describe('agreementAcceptanceStatements', () => {
       t.db,
       claim({ requestHeaders: claimHeaders('x'.repeat(2000)) }),
     );
-    await t.db.batch(out.stmts as BatchTuple);
+    await runBatch(t.db, out.stmts as BatchTuple);
     const [row] = await t.db.select().from(agreementAcceptances);
     expect(row!.userAgent).toHaveLength(USER_AGENT_MAX_LENGTH);
   });
 
   it('fails the whole batch on a repeated Stripe session id rather than writing twice', async () => {
     const first = agreementAcceptanceStatements(t.db, checkout());
-    await t.db.batch(first.stmts as BatchTuple);
+    await runBatch(t.db, first.stmts as BatchTuple);
     const replay = agreementAcceptanceStatements(t.db, checkout());
-    await expect(t.db.batch(replay.stmts as BatchTuple)).rejects.toThrow(/UNIQUE/);
+    const error = await runBatch(t.db, replay.stmts as BatchTuple).catch((e: unknown) => e);
+    expect(isUniqueViolation(error)).toBe(true);
 
     expect(await t.db.select().from(agreementAcceptances)).toHaveLength(1);
     // The replay's audit row rolled back with it.
@@ -757,7 +762,7 @@ describe('agreementAcceptanceStatements', () => {
       t.db,
       claim({ vendorId: null, listingRequestId: LISTING }),
     );
-    await t.db.batch(out.stmts as BatchTuple);
+    await runBatch(t.db, out.stmts as BatchTuple);
     const [row] = await t.db.select().from(agreementAcceptances);
     expect(row).toMatchObject({ listingRequestId: LISTING, vendorRequestId: null });
     expect(out.auditEntry.afterState).toMatchObject({ listing_request_id: LISTING });
@@ -771,7 +776,7 @@ describe('agreementAcceptanceStatements', () => {
   it('lets many acceptances carry no Stripe session id', async () => {
     for (let i = 0; i < 2; i++) {
       const out = agreementAcceptanceStatements(t.db, claim());
-      await t.db.batch(out.stmts as BatchTuple);
+      await runBatch(t.db, out.stmts as BatchTuple);
     }
     expect(await t.db.select().from(agreementAcceptances)).toHaveLength(2);
   });
@@ -785,7 +790,11 @@ describe('listVendorAcceptances', () => {
     );
     const byAccountOnly = agreementAcceptanceStatements(t.db, checkout({ vendorId: null }));
     const foreign = agreementAcceptanceStatements(t.db, claim({ vendorId: OTHER_VENDOR }));
-    await t.db.batch([...byVendor.stmts, ...byAccountOnly.stmts, ...foreign.stmts] as BatchTuple);
+    await runBatch(t.db, [
+      ...byVendor.stmts,
+      ...byAccountOnly.stmts,
+      ...foreign.stmts,
+    ] as BatchTuple);
 
     const rows = await listVendorAcceptances(t.db, VENDOR);
     expect(rows.map((r) => r.id)).toEqual([byAccountOnly.acceptanceId, byVendor.acceptanceId]);
@@ -851,7 +860,7 @@ describe('linkClaimAcceptanceStatements', () => {
   /** A claim-time acceptance: the email and the claim, nothing else. */
   async function acceptOn(vendorRequestId: string): Promise<string> {
     const batch = agreementAcceptanceStatements(t.db, claim({ vendorId: null, vendorRequestId }));
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     return batch.acceptanceId;
   }
 
@@ -874,7 +883,7 @@ describe('linkClaimAcceptanceStatements', () => {
 
     const link = linkClaimAcceptanceStatements(t.db, linkArgs([mine]));
     expect(link.stmts).toHaveLength(2);
-    await t.db.batch(link.stmts as BatchTuple);
+    await runBatch(t.db, link.stmts as BatchTuple);
 
     const rows = await t.db.select().from(agreementAcceptances);
     const byId = new Map(rows.map((r) => [r.id, r]));

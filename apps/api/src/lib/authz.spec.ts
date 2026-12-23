@@ -101,9 +101,9 @@ async function mintToken(opts: SignOptions = {}): Promise<string> {
  *  the JWT verifies). Reset in `beforeEach`. */
 let t: TestDb;
 let dbCalls: number;
-const dbFor: DbFactory = (env, bookmark) => {
+const dbFor: DbFactory = (env) => {
   dbCalls++;
-  return t.factory(env, bookmark);
+  return t.factory(env);
 };
 
 beforeEach(async () => {
@@ -864,11 +864,34 @@ describe('requireAuth / requireAdmin do not read licenses', () => {
    */
   function fakeDb(row: Record<string, unknown>) {
     const findFirst = vi.fn(async () => row);
+    // `batch` records each `runBatch` transaction: it is called once per transaction, with
+    // the statements the transaction awaited, and a throw from it fails the transaction.
+    const batch = vi.fn(async (_stmts: unknown[]): Promise<unknown> => [[row], [], []]);
+    let current: unknown[] | null = null;
     const chain: Record<string, unknown> = {};
     for (const step of ['from', 'innerJoin', 'where', 'limit']) chain[step] = () => chain;
+    // A statement awaited inside the transaction: the first reads the profile row, the
+    // rest read nothing.
+    chain.then = (resolve: (rows: unknown) => void) => {
+      const index = current!.length;
+      current!.push(chain);
+      resolve(index === 0 ? [row] : []);
+    };
     const select = vi.fn(() => chain);
-    const batch = vi.fn(async () => [[row], [], []]);
-    const db = { query: { profiles: { findFirst } }, select, batch } as unknown as Db;
+    const $client = {
+      query: async () => ({ rows: [], rowCount: 0 }),
+      exclusive: async <T>(fn: () => Promise<T>): Promise<T> => {
+        current = [];
+        try {
+          const out = await fn();
+          await batch(current);
+          return out;
+        } finally {
+          current = null;
+        }
+      },
+    };
+    const db = { query: { profiles: { findFirst } }, select, $client } as unknown as Db;
     const dbFor: DbFactory = () => ({ db, getBookmark: () => null });
     return { findFirst, batch, dbFor };
   }
@@ -934,10 +957,10 @@ describe('requireAuth / requireAdmin do not read licenses', () => {
   // fail open into a write the block should have refused. Reads never run the statements.
   it('a D1 error in the Vendor Terms read fails closed: the write answers 500, no handler', async () => {
     const { batch, dbFor: fake } = fakeDb(VENDOR_ROW);
-    batch.mockImplementation((async (stmts: unknown) => {
-      if ((stmts as unknown[]).length > 3) throw new Error('D1_ERROR: network');
+    batch.mockImplementation(async (stmts: unknown[]) => {
+      if (stmts.length > 3) throw new Error('D1_ERROR: network');
       return [[VENDOR_ROW], [], []];
-    }) as unknown as () => Promise<Record<string, unknown>[][]>);
+    });
     const handler = vi.fn((c: Context) => c.json({}));
     const app = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     app.onError(errorHandler());
