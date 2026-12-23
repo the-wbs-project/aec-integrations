@@ -1,4 +1,4 @@
-import { defineConfig, type ReporterDescription } from '@playwright/test';
+import { defineConfig, devices, type ReporterDescription } from '@playwright/test';
 import base from './playwright.config';
 
 // AECI-1875: the accessibility nightly. A separate Playwright config so the PR
@@ -21,8 +21,19 @@ const reporter: ReporterDescription[] = [
   ['./e2e-a11y/summary-reporter.ts'],
 ];
 
+// Scratch branch only.
 export default defineConfig({
   ...base,
   testDir: './e2e-a11y',
-  reporter,
+  testMatch: 'verify.spec.ts',
+  reporter: [['list'], ['./e2e-a11y/verify-reporter.ts'], ...reporter.slice(1)],
+  workers: 4,
+  retries: 0,
+  globalTimeout: 21 * 60_000,
+  use: { ...base.use, video: 'off', trace: 'off' },
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+  ],
 });
