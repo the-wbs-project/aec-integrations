@@ -166,7 +166,7 @@ describe('2026-10-pair-page-view-backfill', () => {
   });
 
   it('matches the path case-sensitively, like the ingest regex', async () => {
-    // LIKE would match this; GLOB and the regex do not.
+    // SQLite's LIKE would match this. Postgres LIKE, like the regex, does not.
     await seed('/PRODUCTS/zeta/integrations/alpha');
     expect(await runBackfill()).toBe(0);
     expect(await pairOf('/PRODUCTS/zeta/integrations/alpha')).toEqual([null, null]);

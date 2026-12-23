@@ -114,7 +114,7 @@ describe('resolveOwnerVisit', () => {
   });
 
   it('resolves false rather than throwing when the read fails', async () => {
-    t.dispose();
+    await t.db.$client.end(); // later statements throw
     await expect(resolveOwnerVisit(t.db, OURS, row({ productId: 'p-ours' }))).resolves.toBe(false);
     t = await makeTestDb(); // so afterEach's dispose stays valid
   });

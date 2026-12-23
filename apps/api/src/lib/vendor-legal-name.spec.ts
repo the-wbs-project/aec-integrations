@@ -8,6 +8,7 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { runBatch } from '../db/batch';
 import { auditLog, vendors } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import type { BatchTuple } from './audit';
@@ -43,7 +44,7 @@ describe('vendorLegalNameStatements', () => {
       params({ onlyIfEmpty: true, sourceRequestId: 'req-1' }),
     );
     expect(batch.stmts).toHaveLength(2);
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     expect(await stored()).toBe('Acme, Inc.');
     const [audit] = await t.db.select().from(auditLog);
     expect(audit).toMatchObject({ action: 'vendor.legal_name_changed', entityId: VENDOR });
@@ -66,7 +67,7 @@ describe('vendorLegalNameStatements', () => {
   it('writes neither row when a rival write filled the column after the read', async () => {
     const batch = vendorLegalNameStatements(t.db, params({ onlyIfEmpty: true }));
     await t.db.update(vendors).set({ legalName: 'Rival LLC' }).where(eq(vendors.id, VENDOR));
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     expect(await stored()).toBe('Rival LLC');
     expect(await t.db.select().from(auditLog)).toHaveLength(0);
   });
@@ -74,14 +75,14 @@ describe('vendorLegalNameStatements', () => {
   it('overwrites without onlyIfEmpty, the edit routes', async () => {
     await t.db.update(vendors).set({ legalName: 'Acme Inc' }).where(eq(vendors.id, VENDOR));
     const batch = vendorLegalNameStatements(t.db, params({ before: 'Acme Inc' }));
-    await t.db.batch(batch.stmts as BatchTuple);
+    await runBatch(t.db, batch.stmts as BatchTuple);
     expect(await stored()).toBe('Acme, Inc.');
   });
 
   it('leaves vendors.updated_at alone: no public page reads the column', async () => {
     const before = (await t.db.select().from(vendors))[0]!.updatedAt;
     await new Promise((r) => setTimeout(r, 5));
-    await t.db.batch(vendorLegalNameStatements(t.db, params({})).stmts as BatchTuple);
+    await runBatch(t.db, vendorLegalNameStatements(t.db, params({})).stmts as BatchTuple);
     expect((await t.db.select().from(vendors))[0]!.updatedAt).toBe(before);
   });
 });

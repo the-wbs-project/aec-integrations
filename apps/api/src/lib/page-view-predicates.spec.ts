@@ -55,10 +55,10 @@ describe('OPERATOR_PAIR_MATCH — the two properties that must not be refactored
   });
 
   it('reproduces the stored timestamp format exactly', () => {
-    // `created_at` is `toISOString()` — `2026-08-26T05:46:00.000Z`. Bare
-    // `datetime()` returns a SPACE where the stored value has a `T`, and a space
-    // sorts BEFORE `T`, so the comparison is silently wrong at the boundary.
-    expect(compile(OPERATOR_PAIR_MATCH).sql).toContain('%Y-%m-%dT%H:%M:%fZ');
+    // `created_at` is `toISOString()` — `2026-08-26T05:46:00.000Z`. A shifted bound
+    // in any other text form (a SPACE where the stored value has a `T`, or no
+    // milliseconds) compares wrongly as text at the boundary.
+    expect(compile(OPERATOR_PAIR_MATCH).sql).toContain(`'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`);
   });
 
   it('binds two parameters no matter how many operator pairs exist', () => {

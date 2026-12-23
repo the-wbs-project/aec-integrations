@@ -40,6 +40,7 @@ import {
   workflowInstances,
   workflowTransitions,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { type BatchStmt, type BatchTuple } from './audit';
 import { ensureBillingAccountStatements } from './billing-account';
@@ -141,7 +142,7 @@ describe('the claim builders never emit a `vendors` statement (§6 point 1)', ()
     expect(vendorsStatements(stmts)).toEqual([]);
     expect(stmts).toHaveLength(6);
     // AECI-1333: the decision-race sentinel is first, ahead of every write.
-    expect(sqlOf(stmts[0]!)).toMatch(/json\(/);
+    expect(sqlOf(stmts[0]!)).toMatch(/aeci_abort\(/);
     // Positively: the seat, the request resolve, the workflow + its transition, the audit.
     const sql = stmts.map(sqlOf).join('\n');
     expect(sql).toContain('"profiles"');
@@ -211,7 +212,7 @@ describe('running the grant batch alone leaves `vendors` byte-identical', () => 
     const before = await vendorOf();
 
     const { stmts } = grantSeatStatements(t.db, grantArgs(false));
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     const after = await vendorOf();
     // The seat DID land — this is a real grant, not a no-op batch.
@@ -232,7 +233,7 @@ describe('the claim audit row', () => {
   it('records no verified flip, equal before/after snapshots and no plan', async () => {
     await seed(false);
     const { stmts, auditEntry } = grantSeatStatements(t.db, grantArgs(false));
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     expect(auditEntry.beforeState).toMatchObject({ vendor_verified: false });
     expect(auditEntry.afterState).toMatchObject({ vendor_verified: false });
@@ -285,7 +286,7 @@ describe('grantSeatStatements owner rule (Portal §11a.4)', () => {
 
   it('makes the first claimant on a vendor with no owner an owner', async () => {
     await seed(false);
-    await t.db.batch(grantSeatStatements(t.db, grantArgs(false)).stmts as BatchTuple);
+    await runBatch(t.db, grantSeatStatements(t.db, grantArgs(false)).stmts as BatchTuple);
     expect(await ownerOf(CLAIMANT_ID)).toBe(true);
   });
 
@@ -294,7 +295,7 @@ describe('grantSeatStatements owner rule (Portal §11a.4)', () => {
     await t.db
       .insert(profiles)
       .values({ id: OTHER_ID, role: 'vendor_admin', vendorId: VENDOR_ID, seatOwner: true });
-    await t.db.batch(grantSeatStatements(t.db, grantArgs(false)).stmts as BatchTuple);
+    await runBatch(t.db, grantSeatStatements(t.db, grantArgs(false)).stmts as BatchTuple);
 
     expect(await ownerOf(CLAIMANT_ID)).toBe(false);
     expect(await ownerOf(OTHER_ID)).toBe(true);
@@ -324,7 +325,7 @@ describe('grantSeatStatements owner rule (Portal §11a.4)', () => {
         seatOwner: true,
       },
     ]);
-    await t.db.batch(grantSeatStatements(t.db, grantArgs(false)).stmts as BatchTuple);
+    await runBatch(t.db, grantSeatStatements(t.db, grantArgs(false)).stmts as BatchTuple);
 
     expect(await ownerOf(CLAIMANT_ID)).toBe(true);
   });
@@ -344,8 +345,8 @@ describe('grantSeatStatements owner rule (Portal §11a.4)', () => {
         workflowId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       }),
     );
-    await t.db.batch(first.stmts as BatchTuple);
-    await t.db.batch(second.stmts as BatchTuple);
+    await runBatch(t.db, first.stmts as BatchTuple);
+    await runBatch(t.db, second.stmts as BatchTuple);
 
     expect(await ownerOf(CLAIMANT_ID)).toBe(true);
     expect(await ownerOf(OTHER_ID)).toBe(false);
@@ -358,7 +359,8 @@ describe('grantSeatStatements owner rule (Portal §11a.4)', () => {
     await t.db
       .insert(profiles)
       .values({ id: CLAIMANT_ID, role: 'vendor_admin', vendorId: VENDOR_ID, seatOwner: true });
-    await t.db.batch(
+    await runBatch(
+      t.db,
       grantSeatStatements(
         t.db,
         grantArgs(false, {
@@ -377,7 +379,8 @@ describe('grantSeatStatements owner rule (Portal §11a.4)', () => {
       .values({ id: OTHER_ID, role: 'vendor_admin', vendorId: VENDOR_ID, seatOwner: true });
     // A stale `seat_owner = 1` on a reviewer row (owner of nothing here) is not kept.
     await t.db.insert(profiles).values({ id: CLAIMANT_ID, role: 'reviewer', seatOwner: true });
-    await t.db.batch(
+    await runBatch(
+      t.db,
       grantSeatStatements(
         t.db,
         grantArgs(false, {
@@ -441,7 +444,7 @@ describe('grantSeatStatements fills an empty display_name from the claim (AECI-1
         submitterName: '  Sam Submitter ',
       }),
     );
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     expect(await seatName()).toBe('Sam Submitter');
     expect(auditEntry.metadata).toMatchObject({ display_name_filled: true });
@@ -462,7 +465,7 @@ describe('grantSeatStatements fills an empty display_name from the claim (AECI-1
         submitterName: 'Sam Submitter',
       }),
     );
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     expect(await seatName()).toBe('Jane Doe');
     expect(auditEntry.metadata).toMatchObject({ display_name_filled: false });
@@ -483,7 +486,7 @@ describe('grantSeatStatements fills an empty display_name from the claim (AECI-1
         submitterName: 'Sam Submitter',
       }),
     );
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     expect(await seatName()).toBe('Set Mid-Flight');
   });
@@ -494,7 +497,7 @@ describe('grantSeatStatements fills an empty display_name from the claim (AECI-1
       t.db,
       grantArgs(false, { submitterName: 'Sam Submitter' }),
     );
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     expect(await seatName()).toBe('Sam Submitter');
     expect(auditEntry.metadata).toMatchObject({ display_name_filled: true });
@@ -610,7 +613,7 @@ describe('provisionSeatStatements is a seat and nothing else (§8.9(2))', () => 
     await seed(false);
     const beforeRow = await vendorOf();
 
-    await t.db.batch(provisionSeatStatements(t.db, provisionArgs()).stmts as BatchTuple);
+    await runBatch(t.db, provisionSeatStatements(t.db, provisionArgs()).stmts as BatchTuple);
 
     expect(await vendorOf()).toEqual(beforeRow);
     const seat = (await t.db.select().from(profiles).where(eq(profiles.id, CLAIMANT_ID)))[0];
@@ -644,7 +647,7 @@ describe('the seat batch plus ensureBillingAccountStatements', () => {
     const account = ensureBillingAccountStatements(t.db, accountArgs(null));
     const stmts = [...grant.stmts, ...account.stmts];
     expect(vendorsStatements(stmts)).toEqual([]);
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     expect(await vendorOf()).toEqual(before);
     expect(await t.db.select().from(billingAccounts)).toHaveLength(1);
@@ -670,7 +673,7 @@ describe('the seat batch plus ensureBillingAccountStatements', () => {
       ...ensureBillingAccountStatements(t.db, accountArgs(null)).stmts,
     ];
     expect(vendorsStatements(stmts)).toEqual([]);
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     expect(await vendorOf()).toEqual(before);
     expect((await t.db.select().from(auditLog)).map((r) => r.action).sort()).toEqual([
@@ -700,7 +703,7 @@ describe('rejectClaimStatements with a null actor (AECI-1420)', () => {
       vendorId: VENDOR_ID,
       extraMetadata: { conflict: 'other_vendor', other_vendor_id: CLAIMANT_ID },
     });
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     const [request] = await t.db.select().from(vendorRequests);
     expect(request).toMatchObject({ status: 'rejected', resolvedById: null, resolvedAt: NOW });

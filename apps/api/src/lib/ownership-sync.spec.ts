@@ -569,7 +569,7 @@ describe('resolveMirrorVendorIds', () => {
   });
 
   it('dedupes a vendor named several ways, in one batch of reads', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = vi.spyOn(t.db.$client, 'exclusive');
     expect(
       await resolve({
         vendorIds: [V],
@@ -645,7 +645,7 @@ describe('dispatchMirrorSync', () => {
   });
 
   it('a write with no mirrored entity, or a Worker with no queue, reads nothing', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = vi.spyOn(t.db.$client, 'exclusive');
     const bound = producer({ send: vi.fn(), sendBatch: vi.fn() });
     dispatchMirrorSync(bound.c, entry({ entityType: 'profile', entityId: u(93) }), 'vendor', t.db);
     const unbound = producer(undefined);
@@ -663,7 +663,7 @@ describe('dispatchMirrorSync', () => {
   it.each([['1'], ['']])(
     'a v1 tier (REVIEW_APP_MIRROR_SCHEMA=%j) reads and sends nothing',
     async (schema) => {
-      const batch = vi.spyOn(t.db, 'batch');
+      const batch = vi.spyOn(t.db.$client, 'exclusive');
       const send = vi.fn();
       const { c, ctx } = producer({ send, sendBatch: vi.fn() }, schema);
       dispatchMirrorSync(c, entry({ entityType: 'vendor', entityId: V }), 'vendor', t.db);
@@ -686,7 +686,7 @@ describe('dispatchMirrorSync', () => {
   });
 
   it('a D1 read failure is swallowed and warned, with nothing sent', async () => {
-    vi.spyOn(t.db, 'batch').mockRejectedValueOnce(new Error('D1 down'));
+    vi.spyOn(t.db.$client, 'exclusive').mockRejectedValueOnce(new Error('D1 down'));
     const send = vi.fn();
     const { c, drain } = producer({ send, sendBatch: vi.fn() });
     dispatchMirrorSync(c, entry({ entityType: 'vendor', entityId: V }), 'vendor', t.db);

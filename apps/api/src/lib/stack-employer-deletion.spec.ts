@@ -11,6 +11,7 @@ import { FREE_EMAIL_DOMAINS } from '@aeci/shared/free-email-domains';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { runBatch } from '../db/batch';
 import { main, type Io, type RunSql } from '../../scripts/stack-employer-delete';
 import { auditLog, products, profiles, stackGroups, stackItems } from '../db/schema';
 import type { Env } from '../env';
@@ -178,14 +179,20 @@ describe('stack-employer-delete main()', () => {
 
   it('a failed audit insert rolls back that batch’s deletes', async () => {
     const x = io();
-    // A trigger makes the audit insert fail inside the batch.
+    // A trigger makes the audit insert fail inside the batch. Dropped after, because
+    // the reset between tests deletes rows, not schema.
     await t.exec(
-      `CREATE TRIGGER no_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'no'); END;`,
+      `CREATE FUNCTION no_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+       CREATE TRIGGER no_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION no_audit();`,
     );
-    await expect(main([...APPLY, '--ids', ANA, '--confirm-count', '1'], x)).rejects.toThrow();
-    expect(await t.db.select().from(stackItems).where(eq(stackItems.profileId, ANA))).toHaveLength(
-      2,
-    );
+    try {
+      await expect(main([...APPLY, '--ids', ANA, '--confirm-count', '1'], x)).rejects.toThrow();
+      expect(
+        await t.db.select().from(stackItems).where(eq(stackItems.profileId, ANA)),
+      ).toHaveLength(2);
+    } finally {
+      await t.exec(`DROP TRIGGER no_audit ON audit_log; DROP FUNCTION no_audit();`);
+    }
   });
 
   it('refuses --apply without the matching --confirm-count', async () => {
@@ -427,7 +434,7 @@ describe('employerDeletionStatements', () => {
       ],
       { reason: 'employer', operator: 'o@x.com', basis: 'ids' },
     );
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
     expect(await t.db.select().from(auditLog)).toHaveLength(2);
     expect((await t.db.select().from(stackItems)).map((r) => r.profileId)).toEqual([KEEP]);
   });
@@ -443,15 +450,23 @@ describe('stackCountsQuery', () => {
 describe('inlineParams', () => {
   it('writes parameters as literals and escapes quotes', () => {
     expect(inlineParams({ sql: 'select ?, ?, ?, ?', params: ["o'k", 1, null, true] })).toBe(
-      "select 'o''k', 1, NULL, 1",
+      "select 'o''k', 1, NULL, TRUE",
+    );
+    expect(inlineParams({ sql: 'select $2, $1, $3', params: [1, "o'k", false] })).toBe(
+      "select 'o''k', 1, FALSE",
     );
   });
   it('leaves a ? inside a quoted name or string alone', () => {
     expect(inlineParams({ sql: `select "a?", 'b?', ?`, params: [2] })).toBe(`select "a?", 'b?', 2`);
+    expect(inlineParams({ sql: `select "a$1", 'b$1', $1`, params: [2] })).toBe(
+      `select "a$1", 'b$1', 2`,
+    );
   });
   it('refuses a count mismatch', () => {
     expect(() => inlineParams({ sql: 'select ?', params: [] })).toThrow();
     expect(() => inlineParams({ sql: 'select 1', params: [1] })).toThrow();
+    expect(() => inlineParams({ sql: 'select $2', params: [1] })).toThrow();
+    expect(() => inlineParams({ sql: 'select $1', params: [1, 2] })).toThrow();
   });
   it('renders statements that run the same as the batch', async () => {
     const sqlText = renderStatementsSql(
@@ -462,13 +477,13 @@ describe('inlineParams', () => {
       }),
     );
     await t.exec(sqlText);
-    expect(await t.get('select metadata from audit_log')).toEqual({
-      metadata: JSON.stringify({
-        source: 'employer_notice',
-        basis: 'ids',
-        operator: "o'brien@x.com",
-        counts: { items: 2, groups: 1 },
-      }),
+    // `metadata` is jsonb: it comes back as JSON text with its own key order.
+    const row = await t.get<{ metadata: string }>('select metadata from audit_log');
+    expect(JSON.parse(row!.metadata)).toEqual({
+      source: 'employer_notice',
+      basis: 'ids',
+      operator: "o'brien@x.com",
+      counts: { items: 2, groups: 1 },
     });
   });
 });

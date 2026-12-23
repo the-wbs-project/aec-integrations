@@ -15,6 +15,7 @@ import {
   workflowInstances,
   workflowTransitions,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { workflowTransitionInsert, type BatchTuple } from './audit';
 import { rerouteToAeciStatements, type ContestRow } from './integration-contests';
@@ -82,7 +83,7 @@ describe('contestWorkflowStmts', () => {
       stmts: [],
     });
     const closing = contestWorkflowStmts(t.db, row, 'contest', NOW, { currentState: 'accepted' });
-    await t.db.batch(closing.stmts as BatchTuple);
+    await runBatch(t.db, closing.stmts as BatchTuple);
     const [instance] = await t.db.select().from(workflowInstances);
     expect(instance).toMatchObject({ id: 'wf-live', currentState: 'accepted' });
   });
@@ -91,7 +92,7 @@ describe('contestWorkflowStmts', () => {
     const row = await seedContest();
     const { workflowId, stmts } = contestWorkflowStmts(t.db, row, 'contest', NOW);
     expect(workflowId).toBe(restoredWorkflowId('contest', 'fc-1'));
-    await t.db.batch([
+    await runBatch(t.db, [
       ...stmts,
       workflowTransitionInsert(t.db, { workflowId, fromState: 'open', toState: 'open' }),
     ] as unknown as BatchTuple);
@@ -115,7 +116,7 @@ describe('contestWorkflowStmts', () => {
       completedAt: NOW,
       finalOutcome: 'cancelled',
     });
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
     expect(await contestRow()).toMatchObject({
       workflowId: 'wf-live',
       protestWorkflowId: restoredWorkflowId('protest', 'fc-1'),
@@ -131,9 +132,9 @@ describe('contestWorkflowStmts', () => {
     const row = await seedContest();
     const first = contestWorkflowStmts(t.db, row, 'contest', NOW);
     const second = contestWorkflowStmts(t.db, row, 'contest', NOW);
-    await t.db.batch(first.stmts as BatchTuple);
+    await runBatch(t.db, first.stmts as BatchTuple);
     await expect(
-      t.db.batch([
+      runBatch(t.db, [
         ...second.stmts,
         workflowTransitionInsert(t.db, {
           workflowId: second.workflowId,
@@ -158,7 +159,7 @@ describe('the reroute to AECi after the prune', () => {
       'owner lost the record',
       {},
     );
-    await t.db.batch(stmts as BatchTuple);
+    await runBatch(t.db, stmts as BatchTuple);
 
     const restored = restoredWorkflowId('contest', 'fc-1');
     expect(await contestRow()).toMatchObject({ routedTo: 'aeci', workflowId: restored });
@@ -178,7 +179,7 @@ describe('a contest decision after the prune (closeWorkflow)', () => {
       { actorId: null, reason: 'decided', metadata: {} },
       NOW,
     );
-    await t.db.batch(stmts as unknown as BatchTuple);
+    await runBatch(t.db, stmts as unknown as BatchTuple);
 
     const restored = restoredWorkflowId('contest', 'fc-1');
     expect(transition.workflowId).toBe(restored);

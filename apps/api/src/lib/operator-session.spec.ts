@@ -218,7 +218,7 @@ describe('resolveVisitorSession', () => {
     // Runs inside the caller's fire-and-forget `waitUntil`: a D1 hiccup must cost
     // the flag, never the page-view row.
     const token = await mintToken({ sub: ADMIN_ID, supabaseUrl: SUPABASE_URL });
-    t.dispose();
+    await t.db.$client.end(); // later statements throw
     await expect(ask({ Authorization: `Bearer ${token}` })).resolves.toBe(false);
     t = await makeTestDb(); // so afterEach's dispose stays valid
   });

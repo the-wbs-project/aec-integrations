@@ -132,11 +132,20 @@ describe('productAttributedViews', () => {
     expect(sql).toContain('cross join');
     // The only compound SELECT is the two-row fan-out.
     expect(sql.match(/union all/gi)).toHaveLength(1);
-    // And SQLite walks `page_views` once for it.
-    const plan = (await t.all(`EXPLAIN QUERY PLAN ${sql}`, WINDOW_START)) as {
-      detail: string;
-    }[];
-    expect(plan.filter((r) => /\bpage_views\b/.test(r.detail))).toHaveLength(1);
+    // And Postgres scans `page_views` once for it.
+    const [row] = await t.all<{ 'QUERY PLAN': unknown }>(
+      `EXPLAIN (FORMAT JSON) ${sql}`,
+      WINDOW_START,
+    );
+    const scans: string[] = [];
+    const walk = (node: { 'Relation Name'?: string; Plans?: unknown[] }) => {
+      if (node['Relation Name']) scans.push(node['Relation Name']);
+      for (const child of node.Plans ?? []) walk(child as typeof node);
+    };
+    // The app's type parsers leave `json` as text.
+    const plan = JSON.parse(row!['QUERY PLAN'] as string) as [{ Plan: Parameters<typeof walk>[0] }];
+    walk(plan[0].Plan);
+    expect(scans.filter((name) => name === 'page_views')).toHaveLength(1);
   });
 
   it('counts an in-app (SPA) view once, by the id ingest now stores (AECI-940)', async () => {

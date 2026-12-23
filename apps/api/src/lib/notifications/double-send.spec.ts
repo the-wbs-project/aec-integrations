@@ -30,8 +30,10 @@ import { createModerateReviewHandler } from '../../routes/admin-reviews';
 import { createSubscribeHandler, createUnsubscribeHandler } from '../../routes/landing-forms';
 import { createClaimSubmitHandler } from '../../routes/requests';
 import { makeTestDb, type TestDb } from '../../test/d1';
+import { wrappedFactory } from '../../test/racing-factory';
 import { buildAppWithHandler, fakeExecutionContext, signedInAsTyped } from '../../test/helpers';
 import type { AuthzVariables } from '../authz';
+import type { DbFactory } from '../handler-utils';
 import { runClaimStaleCheck } from '../claim-stale-check';
 import { runReconciliationSweep } from '../reconciliation-sweep';
 import { ledgerDb } from './send-ledger';
@@ -273,7 +275,7 @@ describe('review moderation', () => {
   const ADMIN = u(900);
   const REVIEWER = u(901);
 
-  function moderate(id: string, body: unknown) {
+  function moderate(id: string, body: unknown, factory: DbFactory = t.factory) {
     const app = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     app.onError(errorHandler());
     app.use('*', async (c, next) => {
@@ -289,7 +291,7 @@ describe('review moderation', () => {
     });
     app.patch(
       '/api/admin/reviews/:id',
-      createModerateReviewHandler(t.factory, async () => new Map([[REVIEWER, 'rev@example.com']])),
+      createModerateReviewHandler(factory, async () => new Map([[REVIEWER, 'rev@example.com']])),
     );
     const ctx = fakeExecutionContext();
     return {
@@ -323,25 +325,28 @@ describe('review moderation', () => {
 
     // Hold the first batch until the second has committed, so both pass the pending
     // pre-read and the late batch's guarded UPDATE matches nothing.
-    const original = t.db.batch.bind(t.db);
+    // The wrap runs before the batch takes the connection, so the held first batch
+    // leaves it free for the second.
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    let calls = 0;
-    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
-      calls++;
-      if (calls === 1) {
+    const held = wrappedFactory(t.factory, async (attempt, run) => {
+      if (attempt === 1) {
         await gate;
-        return original(stmts);
+        return run();
       }
       try {
-        return await original(stmts);
+        return await run();
       } finally {
         release();
       }
-    }) as never);
+    });
 
-    const a = moderate(u(11), { action: 'approve' });
-    const b = moderate(u(11), { action: 'reject', rejection_reason: 'Not a genuine review.' });
+    const a = moderate(u(11), { action: 'approve' }, held);
+    const b = moderate(
+      u(11),
+      { action: 'reject', rejection_reason: 'Not a genuine review.' },
+      held,
+    );
     const [resA, resB] = await Promise.all([a.res, b.res]);
     await Promise.all([drain(a.ctx), drain(b.ctx)]);
 

@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+import { HIDDEN_PRODUCTS_INDEX } from '@aeci/shared/listing-visibility';
 import { TAXONOMY_COUNT_FACETS, TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -17,6 +18,7 @@ import {
   taxonomyAudiences,
   taxonomyCategories,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { checkTaxonomyCountDrift } from './data-quality';
 import {
@@ -135,7 +137,7 @@ describe('recompute rule', () => {
   it('runs inside a caller batch, after the mutation before it', async () => {
     await seed();
     await recomputeTaxonomyCounts(t.db);
-    await t.db.batch([
+    await runBatch(t.db, [
       t.db.insert(productCategories).values({ productId: u(13), categoryId: u(2) }),
       ...taxonomyCountRecomputeStmts(t.db),
     ] as never);
@@ -196,6 +198,21 @@ describe('taxonomy_count_drift (data-quality check)', () => {
 });
 
 describe('the verbatim copies of the recompute SQL', () => {
+  it('migration 0143 backfilled with exactly the shared statements, which carry no index hint', () => {
+    // The SQLite migrations are archived: the Postgres baseline replaced them.
+    const migration = readFileSync(
+      join(API_ROOT, 'migrations-sqlite-archive/0143_taxonomy_stored_counts.sql'),
+      'utf8',
+    );
+    // AECI-2395 added SQLite's `INDEXED BY products_hidden_idx` after 0143 shipped. The
+    // Postgres port dropped it: Postgres has no index hint, and the hint changed the
+    // plan, not the answer. So the shared text is again the backfill's text.
+    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) {
+      expect(stmt).not.toContain(`INDEXED BY ${HIDDEN_PRODUCTS_INDEX}`);
+      expect(migration).toContain(`${stmt};`);
+    }
+  });
+
   it('seed/taxonomy-counts.sql is exactly the shared statements, and runs last in the seed chain', async () => {
     const seedSql = readFileSync(join(API_ROOT, 'seed/taxonomy-counts.sql'), 'utf8');
     const statements = seedSql.split('\n').filter((line) => line.trim() && !line.startsWith('--'));
@@ -211,11 +228,15 @@ describe('the verbatim copies of the recompute SQL', () => {
 
 describe('query plan (the OR scan AECI-2257 removed)', () => {
   it('reads integrations through its endpoint indexes, never a full scan', async () => {
+    // The test tables hold a few rows, where Postgres prefers a sequential scan to any
+    // index. With sequential scans priced out, the plan shows whether each arm CAN
+    // seek its endpoint index, which is what the UNION form is for.
     for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) {
-      const plan = (await t.all(`EXPLAIN QUERY PLAN ${stmt}`)).map((r) =>
-        String((r as { detail: string }).detail),
-      );
-      expect(plan.filter((d) => /^SCAN (i|s|t|integrations)\b/.test(d))).toEqual([]);
+      const plan = await t.transaction(async () => {
+        await t.exec('SET LOCAL enable_seqscan = off');
+        return (await t.values(`EXPLAIN ${stmt}`)).map((r) => String(r[0]));
+      });
+      expect(plan.filter((d) => /Seq Scan on integrations\b/.test(d))).toEqual([]);
       expect(plan.some((d) => d.includes('integrations_source_idx'))).toBe(true);
       expect(plan.some((d) => d.includes('integrations_target_idx'))).toBe(true);
     }

@@ -10,6 +10,7 @@ import type { Env } from '../env';
 import { submitCount } from '../posthog';
 import { createPageViewsHandler, createTurnstileVerdictHandler } from '../routes/page-views';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { withFailingBatches } from '../test/racing-factory';
 import { buildAppWithHandler, TEST_ENV } from '../test/helpers';
 import type { DbFactory } from './handler-utils';
 import {
@@ -218,7 +219,7 @@ describe('the consumer', () => {
 
   it('inserts a batch in ONE db.batch, with created_at from the capture, not the insert', async () => {
     const sent = await views(3);
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = vi.spyOn(t.db.$client, 'exclusive');
     vi.spyOn(Date, 'now').mockReturnValue(9_999_999_999);
     await consume(sent.map((b) => msg(b)));
     expect(batchSpy).toHaveBeenCalledOnce();
@@ -258,7 +259,7 @@ describe('the consumer', () => {
     await consume(q.sent.map((b) => msg(b)));
     const slugReads = prepared
       .map((sql) => String(sql))
-      .filter((sql) => /from "products".*"slug" = \?/i.test(sql));
+      .filter((sql) => /from "products".*"slug" = \$\d+/i.test(sql));
     // `/products/revit` in-app, `/products/ghost` in-app, `/products/revit` arrival.
     expect(slugReads).toHaveLength(3);
 
@@ -292,10 +293,10 @@ describe('the consumer', () => {
     const sent = await views(2);
     const overloaded: DbFactory = (env, o) => {
       const real = t.factory(env, o);
-      const db = Object.create(real.db) as typeof real.db;
-      (db as unknown as { batch: () => Promise<never> }).batch = async () => {
-        throw new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed.');
-      };
+      const db = withFailingBatches(
+        real.db,
+        () => new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed.'),
+      );
       return { ...real, db };
     };
     const messages = sent.map((b) => msg(b));

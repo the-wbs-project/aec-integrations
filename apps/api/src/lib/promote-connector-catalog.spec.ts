@@ -19,6 +19,8 @@ import {
   taxonomyDataObjects,
   vendors,
 } from '../db/schema';
+import { runBatch } from '../db/batch';
+import { isUniqueViolation } from '../db/errors';
 import { ApiError } from '../errors';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { auditInsert, type BatchTuple } from './audit';
@@ -106,7 +108,7 @@ function claimPage(overrides: Record<string, unknown> = {}): PromoteConnectorPag
 /** Commit a plan the way the ingest will: statements + audit rows, one batch. */
 async function commit(t: TestDb, plan: Awaited<ReturnType<typeof planConnectorCatalogPage>>) {
   const stmts = [...plan.statements, ...plan.audits.map((e) => auditInsert(t.db, e))];
-  if (stmts.length) await t.db.batch(stmts as BatchTuple);
+  if (stmts.length) await runBatch(t.db, stmts as BatchTuple);
   return plan;
 }
 
@@ -1572,7 +1574,7 @@ describe('natural-key replacement across pages (AECI-2439)', () => {
       }),
     );
     expect(plan.replaced).toEqual([]);
-    await expect(commit(t, plan)).rejects.toThrow(/UNIQUE/);
+    await expect(commit(t, plan)).rejects.toSatisfy((e) => isUniqueViolation(e));
     const rows = await t.db.select().from(connectorStubMappings);
     expect(rows.map((r) => r.id)).toEqual([X]);
     t.dispose();
@@ -1616,7 +1618,7 @@ describe('natural-key replacement across pages (AECI-2439)', () => {
       makePage({ stubs: [{ id: 'recStubProcore02', slug: 'procore', ...STAMPS }] }),
     );
     expect(plan.replaced).toEqual([]);
-    await expect(commit(t, plan)).rejects.toThrow(/UNIQUE/);
+    await expect(commit(t, plan)).rejects.toSatisfy((e) => isUniqueViolation(e));
     t.dispose();
   });
 });
