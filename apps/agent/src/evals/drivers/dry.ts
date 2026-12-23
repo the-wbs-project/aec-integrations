@@ -29,10 +29,12 @@ import { init, observe, type AgentInstanceHandle } from '@flue/runtime';
 import { start } from '@flue/runtime/node';
 import { env } from 'cloudflare:workers';
 import { Hono } from 'hono';
+import * as v from 'valibot';
 
 import { CatalogClaude } from '../../agents/catalog';
 import { chatGuard, type ChatGuardEnv } from '../../lib/chat-guard';
 import type { GateAiBinding } from '../../lib/gate';
+import { StackProductSchema, type StackProduct } from '../../lib/stack';
 import {
   createUsageCollector,
   type GateRecord,
@@ -148,6 +150,12 @@ export class DryDriver implements Driver {
         sendGateRecord: async (_env, record) => {
           this.gates.push(record);
         },
+        // The dry D1 shim holds no catalog rows, so the real `vetStack` would
+        // drop every saved product. The cases carry production slugs and names,
+        // so stand in for a catalog that holds each one: keep every well-formed
+        // entry. `src/lib/stack.spec.ts` tests the real lookup (AECI-2667).
+        vetStack: async (_env, entries) =>
+          entries.filter((entry): entry is StackProduct => v.is(StackProductSchema, entry)),
       }),
     );
     // What Flue's agent route does after the guard: admit the message, answer 202.

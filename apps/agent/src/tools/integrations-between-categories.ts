@@ -56,6 +56,7 @@ import { visibleProductSql } from '@aeci/shared/listing-visibility';
 import { orderByTextThenId } from '../lib/collation';
 import { slugExists, type Facet } from '../lib/vocabulary';
 import { roleClause, rolesFor, ROLE_CHOICES, type ProductRole } from './find-products';
+import { slugArg } from '../lib/slug';
 
 /** Products returned when the model does not ask for a number. */
 export const DEFAULT_ROWS = 25;
@@ -73,14 +74,8 @@ const ROLE_HELP =
   '"application", "connector", "hybrid" or "all". Leave it out for applications and hybrids.';
 
 export const IntegrationsBetweenCategoriesInput = v.object({
-  category: v.pipe(
-    v.string(),
-    v.description('Category slug of the products to list, e.g. "accounting-erp".'),
-  ),
-  partnerCategory: v.pipe(
-    v.string(),
-    v.description('Category slug the partners must be in, e.g. "ai".'),
-  ),
+  category: slugArg('Category slug of the products to list, e.g. "accounting-erp".'),
+  partnerCategory: slugArg('Category slug the partners must be in, e.g. "ai".'),
   productRole: v.optional(
     v.pipe(v.picklist(ROLE_CHOICES), v.description(`Roles of the listed products: ${ROLE_HELP}`)),
   ),

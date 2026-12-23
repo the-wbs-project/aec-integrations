@@ -14,11 +14,16 @@
  *
  * Tools take their bindings by argument, never from module scope, so a spec can
  * pass the in-memory D1 shim and a stub fetcher.
+ *
+ * Every tool gets `DB` through `withReadOnlyDb()` (AECI-2667,
+ * `src/lib/read-only-d1.ts`): a statement that is not one plain read throws
+ * before D1 sees it.
  */
 import type { ToolDefinition } from '@flue/runtime';
 
 import type { AlgoliaCaller } from '../lib/algolia';
 import type { ApiCaller } from '../lib/api-client';
+import { withReadOnlyDb } from '../lib/read-only-d1';
 import { countIntegrationsTool } from './count-integrations';
 import { findProductsTool } from './find-products';
 import { getPairTool } from './get-pair';
@@ -49,7 +54,8 @@ export type CatalogToolDeps = {
  * text out of every lookup. Its code stays in `./search-catalog.ts` for a later
  * measurement. `index.spec.ts` asserts it stays unregistered.
  */
-export function createCatalogTools(env: CatalogToolDeps): ToolDefinition[] {
+export function createCatalogTools(deps: CatalogToolDeps): ToolDefinition[] {
+  const env = withReadOnlyDb(deps);
   return [
     findProductsTool(env),
     countIntegrationsTool(env.DB),

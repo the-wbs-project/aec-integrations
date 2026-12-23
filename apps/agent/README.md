@@ -18,7 +18,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | The agent | `src/agents/catalog.ts` | One instruction, one tool set, one `useModel(...)` call. |
 | The instruction | `src/lib/instruction.ts` | Built from one list of profile fields and one line per lookup (AECI-2495). See "The instruction". |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
-| Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
+| Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. A person's Access login opens it alone. A service-token Access JWT also needs the bearer `TOOL_TOKEN` (AECI-2667). |
 | Ten tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
 | Vendor-text rule | `src/lib/vendor-text.ts` | Every free-text field the lookups return, kept or dropped, and why. |
@@ -45,6 +45,8 @@ The ten tools the agent has:
 | `integrations_between_categories` | D1 directly. The products in one category that integrate with any product in a second, with partner names, delivery and a true `total` (AECI-2554). Both delivered-tier tables, live rows only, both endpoints promoted, through the same shared predicates as `count_integrations`. Applications and hybrids on both sides by default. Names and slugs only. |
 | `similar_products` | The `related_products` list of `GET /api/products/:slug`: the page's "Similar products", in its order. Named fields only (AECI-2489). |
 | `integrations_with_partners` | The integration rows of `GET /api/products/:slug` for up to 25 products, read six at a time, filtered to partners named by slug or category, and optionally to one data object (AECI-2561). The rows are `list_integrations`' rows, so no new visibility rule. Partner slugs are checked in D1 first. Says which products had no match, which the catalog lacks, and which could not be read. |
+
+**Every slug argument must look like a slug** (AECI-2667). Each product, vendor and taxonomy slug a tool takes from the model is checked against one pattern, lower-case words joined by single hyphens (`src/lib/slug.ts`). Flue checks tool arguments against the schema before a tool runs, so `..` or `a/b` never reaches D1 or the API Worker. `pathSegment()` in `src/lib/api-client.ts` refuses a non-slug as a second layer.
 
 `search_catalog` (AI Search over the R2 corpus) is **not registered** since AECI-2487. The corpus copies vendor-written text verbatim, and Phase A answers from structured lookups only (plan question 7). Its code and spec stay in `src/tools/search-catalog.ts` for a later measurement. `src/tools/index.spec.ts` asserts it stays unregistered.
 
@@ -132,7 +134,8 @@ Since AECI-2486, both blocks bind the **production** app database and API Worker
 
 **Read-only is enforced by our code, not by the binding.** D1 has no read-only binding, so `DB` could write. Nothing does:
 
-- No file in `src/tools/`, `src/lib/` or `src/routes/` contains write SQL or calls `.batch()` or `.exec()`. `src/read-only.spec.ts` scans for both.
+- No non-spec `.ts` file under `src/` contains write SQL or calls `.batch()` or `.exec()`. `src/read-only.spec.ts` scans for both, case-insensitively. Only `src/test/` and `src/evals/` are left out: they seed the in-memory test database (AECI-2667).
+- At runtime every D1 handle goes through `readOnlyD1()` in `src/lib/read-only-d1.ts`. It refuses, before D1 sees it, any statement that does not start with `SELECT` or `WITH`, holds write SQL, or holds a second statement. `batch()`, `exec()`, `dump()` and `withSession()` throw. The tool registry wraps the tools' `DB`, and a middleware in `src/app.ts` wraps every route's `c.env.DB` (AECI-2667).
 - `wrangler.jsonc` declares no `migrations_dir`. `src/wrangler-config.spec.ts` asserts that and the production binding names.
 - The `API` binding is only ever sent `GET` requests to public read endpoints (`src/lib/api-client.ts`).
 
@@ -161,7 +164,10 @@ It checks, cheapest first:
 | 1 | The message is a `signal` or carries attachments. A signal would otherwise skip the gate and still reach the model. | No |
 | 2 | The message is over the character cap. | No |
 | 3 | The conversation already holds the turn cap. Turns are the user messages in Flue's snapshot (`GET /:id`). | No |
-| 4 | Clef-flash scores it clearly off topic or clearly an instruction attack. | Yes |
+| 4 | A sent software list could not be checked against the catalog (503, see below). | No |
+| 5 | Clef-flash scores it clearly off topic or clearly an instruction attack. | Yes |
+
+**The software list is rebuilt from the catalog** (AECI-2667). A send may carry `initialData.stack`, and its names reach the model's instructions. The gate reads only the message body. So before Flue sees the request, the guard looks each slug up in the catalog, gives it the catalog's name and drops any slug the public catalog lacks (`vetStack()` in `src/lib/stack.ts`). It rewrites the request body in place, so the client's own name never reaches Flue. If the lookup fails, the send gets a 503 and no conversation is created.
 
 **Why middleware and not an agent hook.** In Flue 2.3.1 no hook can skip the model call. `useAgentStart` can only append or throw, and a throw lands after the message is already in the conversation's history, so Sonnet would read it next turn.
 
@@ -426,6 +432,7 @@ The instruction is built once, at module load, and holds no date or per-request 
 - **The list is set when the conversation is created, never by the model.** It is the agent's `initialData`, which Flue records once on the creating send and ignores after. There is no tool argument for it. Changing the list on the page starts a new conversation.
 - **The agent gets the list as one extra instruction,** a line saying the list exists and one line per product with its slug. A conversation with no list gets no extra text.
 - **The schema keeps names to one plain line.** No control characters, no angle brackets, at most 120 characters, at most 25 products. Slugs must look like slugs.
+- **The name the agent sees is the catalog's, not the client's** (AECI-2667). The chat guard looks each sent slug up in the catalog, promoted and not hidden, and replaces the name with the catalog's. An unknown slug is dropped. A client that sends its own text as a name gets the catalog name in its place.
 - **No `stack_*` table is read** (`docs/MY_STACK_SPEC.md` §4.9). `src/lib/stack.spec.ts` scans the source for one.
 
 The eval suite passes the same list as `initialData: { stack: [...] }`. It can import `CatalogInitialDataSchema` and `resolveStack` from `src/lib/stack.ts`.
@@ -533,7 +540,7 @@ A first deploy creates the hostnames `https://aeci-agent.thewbsproject.workers.d
 
 ### 6. Build the corpus and index it
 
-A `curl` has to clear **two** gates: Cloudflare Access at the edge, and `requireAccess()` in the Worker. A browser behind Access clears the first for free; a script needs the `aeci-gh-actions` service token.
+A `curl` has to clear **two** gates: Cloudflare Access at the edge, and `requireAccess()` in the Worker. A browser behind Access clears the first for free; a script needs the `aeci-gh-actions` service token. The service token does not clear the Worker's gate on its own. The script must also send the bearer `TOOL_TOKEN`, or it gets a 403 (AECI-2667).
 
 ```bash
 curl -sS -X POST https://aeci-agent.thewbsproject.workers.dev/admin/reindex \

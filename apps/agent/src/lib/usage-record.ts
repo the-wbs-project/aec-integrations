@@ -105,7 +105,8 @@ export type QuestionUsageRecord = {
 export type GateRecord = {
   readonly conversationId: string;
   readonly submissionId: string | null;
-  /** `admitted`: Flue answered 202. `refused`: the guard refused it. `rejected`: Flue refused it. */
+  /** `admitted`: Flue answered 202. `refused`: the guard refused it. `rejected`: Flue refused it,
+   *  or the guard could not check the software list against the catalog (503, AECI-2667). */
   readonly outcome: 'admitted' | 'refused' | 'rejected';
   readonly refusalReason: RefusalReason | null;
   /** The HTTP status the sender got. */

@@ -39,6 +39,7 @@ import * as v from 'valibot';
 
 import { liveEvidencedPairSql, liveIntegrationSql } from '@aeci/shared/live-integration';
 import { visibleProductSql } from '@aeci/shared/listing-visibility';
+import { slugArg } from '../lib/slug';
 
 /** Ceiling on returned groups. The mechanism vocabulary is seven plus one bucket. */
 export const MAX_GROUPS = 20;
@@ -56,10 +57,7 @@ export const CONNECTOR_EVIDENCED_BUCKET = 'connector-evidenced';
 export const UNKNOWN_MECHANISM_BUCKET = 'unspecified';
 
 export const CountIntegrationsInput = v.object({
-  productSlug: v.pipe(
-    v.string(),
-    v.description('The product slug, e.g. "procore". Get one from find_products.'),
-  ),
+  productSlug: slugArg('The product slug, e.g. "procore". Get one from find_products.'),
 });
 
 export type CountIntegrationsArgs = v.InferOutput<typeof CountIntegrationsInput>;

@@ -21,11 +21,13 @@
  */
 import * as v from 'valibot';
 
+import { visibleProductSql } from '@aeci/shared/listing-visibility';
 import { compareText } from '@aeci/shared/text-sort';
 
 import { CHAT_MODEL_KEYS, MODEL_EFFORTS } from '../model';
 import { MAX_ROWS, runFindProducts, type ProductRow } from '../tools/find-products';
 import type { AlgoliaCaller } from './algolia';
+import { isSlug, SLUG_PATTERN } from './slug';
 
 /** Most products a list may hold. Well above any real stack, low enough to bound the lookups. */
 export const MAX_STACK = 25;
@@ -36,9 +38,6 @@ export const MAX_NAME_LENGTH = 120;
 /** Candidates returned for a name that matched more than one product. */
 export const MAX_CANDIDATES = 5;
 
-/** A catalog slug: lower-case words joined by single hyphens. */
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 /**
  * No control characters, no Unicode line or paragraph separators, and no angle
  * brackets. The name reaches the model's instructions, so it must stay one
@@ -47,7 +46,7 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PLAIN_LINE = /^[^\p{Cc}\p{Zl}\p{Zp}<>]+$/u;
 
 export const StackProductSchema = v.object({
-  slug: v.pipe(v.string(), v.maxLength(MAX_NAME_LENGTH), v.regex(SLUG)),
+  slug: v.pipe(v.string(), v.maxLength(MAX_NAME_LENGTH), v.regex(SLUG_PATTERN)),
   name: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_NAME_LENGTH), v.regex(PLAIN_LINE)),
 });
 export type StackProduct = v.InferOutput<typeof StackProductSchema>;
@@ -95,6 +94,59 @@ export function stackInstruction(stack: readonly StackProduct[]): string | undef
       '"my software", "what I use" or "my stack".',
     ...items,
   ].join('\n');
+}
+
+// ── Vetting the list a client sends (AECI-2667) ─────────────────────────────
+
+/** `promotion_status` value that marks a product live on the public site. */
+const PROMOTED = 'promoted';
+
+/**
+ * The software list as it will reach the instruction: each slug the client
+ * sent, looked up in the catalog, carrying the CATALOG's name.
+ *
+ * The client's `name` is free text. The test page fills it from `POST
+ * /stack/resolve`, but any caller can send any 120 characters there, and
+ * {@link stackInstruction} copies it into the model's instructions. The gate
+ * only reads the message body, so nothing else would vet it. So the chat
+ * guard calls this on the send and replaces the list with what it returns
+ * before Flue sees it:
+ *
+ *  - a slug the public catalog has (promoted, not hidden: the same predicate
+ *    every tool uses) keeps its place and takes the catalog's name;
+ *  - anything else is dropped: a non-slug, an unknown or unpublished slug, a
+ *    repeat, an entry that is not an object, and an entry past {@link MAX_STACK};
+ *  - a catalog name that the schema would refuse is dropped too, so a curated
+ *    name never fails the creating send.
+ *
+ * One D1 read, every slug bound. No read at all when no entry has a slug.
+ */
+export async function vetStack(
+  db: D1Database,
+  entries: readonly unknown[],
+): Promise<StackProduct[]> {
+  const slugs: string[] = [];
+  for (const entry of entries.slice(0, MAX_STACK)) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const slug = (entry as { slug?: unknown }).slug;
+    if (typeof slug === 'string' && isSlug(slug) && !slugs.includes(slug)) slugs.push(slug);
+  }
+  if (slugs.length === 0) return [];
+
+  const { results } = await db
+    .prepare(
+      'SELECT p.slug AS slug, p.name AS name FROM products p ' +
+        `WHERE p.promotion_status = ? AND ${visibleProductSql('p')} ` +
+        `AND p.slug IN (${slugs.map(() => '?').join(', ')})`,
+    )
+    .bind(PROMOTED, ...slugs)
+    .all<{ slug: string; name: string }>();
+  const names = new Map(results.map((row) => [row.slug, row.name]));
+
+  return slugs.flatMap((slug) => {
+    const product = { slug, name: names.get(slug) };
+    return v.is(StackProductSchema, product) ? [product] : [];
+  });
 }
 
 // ── Resolution ──────────────────────────────────────────────────────────────

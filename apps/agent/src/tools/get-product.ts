@@ -31,12 +31,13 @@ import { apiGetJson, pathSegment, type ApiCaller } from '../lib/api-client';
 import { orderedIntegrationRows, type Lane } from '../lib/integration-lanes';
 import { isRecord, list, num, slugName, slugNames, str, type Json } from '../lib/pick';
 import { withoutVendorText } from '../lib/vendor-text';
+import { slugArg } from '../lib/slug';
 
 /** Partners listed on the profile. `integrations.rows_on_page` is the full number. */
 export const MAX_PARTNERS_LISTED = 25;
 
 export const GetProductInput = v.object({
-  slug: v.pipe(v.string(), v.description('The product slug, e.g. "procore".')),
+  slug: slugArg('The product slug, e.g. "procore".'),
 });
 
 export type GetProductArgs = v.InferOutput<typeof GetProductInput>;

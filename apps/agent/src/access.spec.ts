@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTVerifyGetKey } from 'jose';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { requireAccess, type AccessVariables } from './access';
 import type { Env } from './env';
@@ -145,6 +146,94 @@ describe('requireAccess', () => {
         Origin: 'https://evil.example.workers.dev',
       });
       expect(res.status).toBe(200);
+    });
+  });
+
+  describe('Access JWTs: a person alone, a service token only with the bearer (AECI-2667)', () => {
+    const TEAM = 'example.cloudflareaccess.com';
+    const AUD = 'aud-value';
+    let getKey: JWTVerifyGetKey;
+    let sign: (claims: Record<string, unknown>) => Promise<string>;
+
+    beforeAll(async () => {
+      const { privateKey, publicKey } = await generateKeyPair('RS256');
+      const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256' };
+      getKey = createLocalJWKSet({ keys: [jwk] });
+      sign = (claims) =>
+        new SignJWT(claims)
+          .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+          .setIssuer(`https://${TEAM}`)
+          .setAudience(AUD)
+          .setIssuedAt()
+          .setExpirationTime('5m')
+          .sign(privateKey);
+    });
+
+    function jwtApp(env: Partial<Env>) {
+      const app = new Hono<{ Bindings: Env; Variables: AccessVariables }>();
+      app.use('*', requireAccess({ getKey }));
+      app.get('/guarded', (c) => c.json({ operator: c.get('operator') }));
+      return (headers: Record<string, string>) =>
+        app.request('/guarded', { headers }, {
+          ACCESS_AUD: AUD,
+          ACCESS_TEAM_DOMAIN: TEAM,
+          ...env,
+        } as Env);
+    }
+
+    const PERSON = { email: 'chris@example.com', type: 'app' };
+    // The shape the edge issues for the shared `aeci-gh-actions` service token.
+    const SERVICE = { common_name: 'a0591e50.access', type: 'app' };
+
+    it("accepts a person's Access JWT alone and records their email", async () => {
+      const res = await jwtApp({ TOOL_TOKEN: 'secret' })({
+        'Cf-Access-Jwt-Assertion': await sign(PERSON),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ operator: 'chris@example.com' });
+    });
+
+    // Guards: the shared CI service token reaches every gated Worker on the
+    // account. A valid signature alone proves only "some CI job".
+    it('refuses a service-token JWT alone', async () => {
+      const res = await jwtApp({ TOOL_TOKEN: 'secret' })({
+        'Cf-Access-Jwt-Assertion': await sign(SERVICE),
+      });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('FORBIDDEN');
+    });
+
+    it('refuses a service-token JWT with a wrong bearer token', async () => {
+      const res = await jwtApp({ TOOL_TOKEN: 'secret' })({
+        'Cf-Access-Jwt-Assertion': await sign(SERVICE),
+        Authorization: 'Bearer wrong',
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('refuses a JWT whose email claim is empty or not a string', async () => {
+      for (const email of ['', '   ', 42, null]) {
+        const res = await jwtApp({})({
+          'Cf-Access-Jwt-Assertion': await sign({ ...SERVICE, email }),
+        });
+        expect(res.status).toBe(403);
+      }
+    });
+
+    it('accepts a service-token JWT together with the bearer token', async () => {
+      const res = await jwtApp({ TOOL_TOKEN: 'secret' })({
+        'Cf-Access-Jwt-Assertion': await sign(SERVICE),
+        Authorization: 'Bearer secret',
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ operator: 'tool-token' });
+    });
+
+    it("refuses a person's JWT for another audience", async () => {
+      const res = await jwtApp({ ACCESS_AUD: 'other-aud' })({
+        'Cf-Access-Jwt-Assertion': await sign(PERSON),
+      });
+      expect(res.status).toBe(403);
     });
   });
 });

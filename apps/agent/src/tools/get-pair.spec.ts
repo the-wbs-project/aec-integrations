@@ -122,9 +122,14 @@ describe('get_pair', () => {
     expect(stub.cancelled()).toBe(true);
   });
 
-  it('encodes both model-supplied slugs', async () => {
+  it('never sends a slug that is not one to the API Worker (AECI-2667)', async () => {
     const stub = makeApiStub(() => ({ status: 404, body: {} }));
-    await getPair(caller(stub), { slug: 'a/b', otherSlug: 'c/d' });
-    expect(stub.calls).toEqual(['/api/products/a%2Fb/integrations/c%2Fd']);
+    await expect(getPair(caller(stub), { slug: 'zoho', otherSlug: '..' })).rejects.toThrow(
+      RangeError,
+    );
+    await expect(getPair(caller(stub), { slug: 'a/b', otherSlug: 'esub' })).rejects.toThrow(
+      RangeError,
+    );
+    expect(stub.calls).toEqual([]);
   });
 });
