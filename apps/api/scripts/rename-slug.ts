@@ -43,6 +43,9 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 import { discardResponseBody } from '@aeci/shared/response-drain';
+import { sql } from 'drizzle-orm';
+
+import { runBatch } from '../src/db/batch';
 
 import {
   buildEndpointMovesCountSql,
@@ -73,13 +76,7 @@ import {
   type RetractCliTarget,
 } from '../src/lib/retract-followups';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
-import {
-  describePgTarget,
-  pgRows,
-  pgTargetFor,
-  pgTransaction,
-  type PgTarget,
-} from './lib/pg-script';
+import { describePgTarget, pgRows, pgTargetFor, type PgTarget } from './lib/pg-script';
 import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 
 /** The `wrangler kv` target for the sitemap put. The database is reached through Postgres. */
@@ -291,9 +288,11 @@ async function run(
   }
 
   try {
-    await pgTransaction(client, async () => {
-      for (const statement of statements) await client.query(statement);
-    });
+    // `runBatch`, not `pgTransaction(client, …)`: the app client retries a lone read on a
+    // fresh connection after a transient error, which inside a hand-opened transaction would
+    // run the rest outside it. Inside `runBatch` it holds the connection and never retries.
+    const [first, ...rest] = statements.map((statement) => sdb.db.execute(sql.raw(statement)));
+    await runBatch(sdb.db, [first!, ...rest]);
   } catch (err) {
     if (isPreconditionAbort(err)) {
       console.error(PRECONDITION_ABORT_MESSAGE);
