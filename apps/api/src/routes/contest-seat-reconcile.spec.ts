@@ -34,6 +34,7 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
+import { runBatch } from '../db/batch';
 import type { BatchTuple } from '../lib/audit';
 import type { resolveClaimantIdentity } from '../lib/claimant-identity';
 import { isContestRaceError } from '../lib/integration-contests';
@@ -498,13 +499,15 @@ describe('a seat grant that loses the contest to a concurrent grant writes nothi
     await banSeatDirectly(SEAT_B);
     const id = await stampedContest({ integrationId: I_PLAIN });
     // The first grant's return commits between the second grant's read and its batch.
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db
         .update(integrationFieldChallenges)
         .set({ routedTo: 'owner', ownerSeatLapsedAt: null })
         .where(eq(integrationFieldChallenges.id, id));
-      return original(stmts);
+      return original(fn);
     }) as never);
     const res = await provisionSeat(VENDOR_B);
     expect(res.status).toBe(409);
@@ -531,7 +534,7 @@ describe('a seat grant that loses the contest to a concurrent grant writes nothi
       .where(eq(integrationFieldChallenges.id, id));
     let error: unknown = null;
     try {
-      await t.db.batch(plan!.stmts as BatchTuple);
+      await runBatch(t.db, plan!.stmts as BatchTuple);
     } catch (e) {
       error = e;
     }

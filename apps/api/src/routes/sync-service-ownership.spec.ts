@@ -2,7 +2,7 @@
  * AECI-2045 — a Sync Service sees and asks for the pairs it delivers, and AECi sets
  * the owner of a connector-delivered pair directly.
  *
- * Real migrations on in-memory SQLite, `db.batch` shimmed onto one transaction, so
+ * Real migrations on a Postgres test database, `runBatch` on one transaction, so
  * the audit-in-batch rule and the race sentinels are exercised, not mocked. Blocks:
  *
  *   - `GET /api/vendor/products/:id/delivered-pairs`: ownership 404, empty on a
@@ -49,6 +49,7 @@ import type { DbFactory } from '../lib/handler-utils';
 import { isIntegrationClaimed } from '../lib/integration-contests';
 import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory } from '../test/racing-factory';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import { createModerateContestHandler } from './admin-contests';
 import {
@@ -620,18 +621,12 @@ describe('PUT /api/admin/integrations/:id/owner', () => {
   });
 
   it('writes nothing and answers 409 when the row is claimed between the read and the batch', async () => {
-    factory = (env) => {
-      const handle = t.factory(env);
-      const batch = handle.db.batch.bind(handle.db);
-      handle.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        await t.db
-          .update(connectorEvidencedPairs)
-          .set({ builtByVendorId: VENDOR_A, claimedAt: CLAIMED_AT })
-          .where(eq(connectorEvidencedPairs.id, PAIR_UNOWNED));
-        return batch(stmts);
-      }) as unknown as typeof handle.db.batch;
-      return handle;
-    };
+    factory = racingFactory(t.factory, async () => {
+      await t.db
+        .update(connectorEvidencedPairs)
+        .set({ builtByVendorId: VENDOR_A, claimedAt: CLAIMED_AT })
+        .where(eq(connectorEvidencedPairs.id, PAIR_UNOWNED));
+    });
     const res = await setOwner(PAIR_UNOWNED, VENDOR_R);
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('INTEGRATION_CHANGED_WHILE_SAVING');
@@ -642,16 +637,11 @@ describe('PUT /api/admin/integrations/:id/owner', () => {
 
 // ─── The connector holder's authority holds at commit (AECI-2042 review) ──────
 
-/** Run `statement` once, just before the next `db.batch` commits. */
+/** Run `statement` once, just before the next batch commits. */
 function raceBeforeBatch(statement: string, ...params: unknown[]): void {
-  type BatchFn = (s: unknown[]) => Promise<unknown[]>;
-  const holder = t.db as unknown as { batch: BatchFn };
-  const realBatch = holder.batch.bind(t.db) as BatchFn;
-  holder.batch = async (stmts) => {
-    holder.batch = realBatch;
-    await t.run(statement, ...params);
-    return realBatch(stmts);
-  };
+  factory = racingFactory(t.factory, async (attempt) => {
+    if (attempt === 1) await t.run(statement, ...params);
+  });
 }
 
 describe('the connector holder’s owner request re-checks its authority at commit', () => {

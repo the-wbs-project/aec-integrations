@@ -164,17 +164,24 @@ describe('raw page-view store (AECI-1384)', () => {
       const raced: (string | null)[] = [];
       const db = new Proxy(handle.db, {
         get(target, prop, receiver) {
-          if (prop === 'batch') {
-            return async (stmts: never) => {
-              for (const dedupeKey of raced.splice(0)) {
-                await t.run(
-                  'insert into page_views (path, created_at, dedupe_key) values (?, ?, ?)',
-                  '/products/leap-crm',
-                  '2026-10-16T00:00:00.000Z',
-                  dedupeKey,
-                );
-              }
-              return target.batch(stmts);
+          if (prop === '$client') {
+            // `runBatch` takes the connection through `$client.exclusive`: the racing
+            // rows land just before the batch's transaction opens.
+            const real = target.$client;
+            return {
+              query: real.query.bind(real),
+              end: real.end.bind(real),
+              exclusive: async <T>(fn: () => Promise<T>) => {
+                for (const dedupeKey of raced.splice(0)) {
+                  await t.run(
+                    'insert into page_views (path, created_at, dedupe_key) values (?, ?, ?)',
+                    '/products/leap-crm',
+                    '2026-10-16T00:00:00.000Z',
+                    dedupeKey,
+                  );
+                }
+                return real.exclusive(fn);
+              },
             };
           }
           if (prop !== 'insert') return Reflect.get(target, prop, receiver);

@@ -34,6 +34,7 @@ import { errorHandler } from '../errors';
 import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
 import type { AuthzVariables } from '../lib/authz';
 import type { DbFactory } from '../lib/handler-utils';
+import { racingFactory } from '../test/racing-factory';
 import { VENDOR_OWNED_TWIN } from '../lib/integration-twins';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
@@ -68,7 +69,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost:8787/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 const deps = (dbFor: DbFactory = t.factory): PromoteIngestDeps => ({
@@ -466,26 +466,17 @@ describe('promote contest move: guards that must still hold (AECI-1110)', () => 
     await seedIntegrationEdge();
     const before = await contests();
     const LATE = uuid(70);
-    const racing: DbFactory = (env, opts) => {
-      const ctx = t.factory(env, opts);
-      const batch = ctx.db.batch.bind(ctx.db);
-      let fired = false;
-      (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
-        if (!fired) {
-          fired = true;
-          await t.run(
-            `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
-            LATE,
-            EDGE,
-            SUBMITTER,
-            '2026-09-24T00:00:00.000Z',
-            '2026-09-24T00:00:00.000Z',
-          );
-        }
-        return batch(stmts);
-      }) as typeof batch;
-      return ctx;
-    };
+    const racing = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
+      await t.run(
+        `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
+        LATE,
+        EDGE,
+        SUBMITTER,
+        '2026-09-24T00:00:00.000Z',
+        '2026-09-24T00:00:00.000Z',
+      );
+    });
 
     await expect(
       ingest(push({ poweredByProduct: { supabaseId: AGAVE } }), {
@@ -604,26 +595,17 @@ describe('promote contest move: guards that must still hold (AECI-1110)', () => 
       targetProductId: NAVIS,
     });
     const LATE = uuid(71);
-    const racing: DbFactory = (env, opts) => {
-      const ctx = t.factory(env, opts);
-      const batch = ctx.db.batch.bind(ctx.db);
-      let fired = false;
-      (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
-        if (!fired) {
-          fired = true;
-          await t.run(
-            `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
-            LATE,
-            EDGE,
-            SUBMITTER,
-            '2026-09-24T00:00:00.000Z',
-            '2026-09-24T00:00:00.000Z',
-          );
-        }
-        return batch(stmts);
-      }) as typeof batch;
-      return ctx;
-    };
+    const racing = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
+      await t.run(
+        `INSERT INTO integration_field_challenges (id, integration_id, field, reason, submitter_vendor_id, routed_to, status, created_at, updated_at) VALUES (?, ?, 'description', 'late', ?, 'aeci', 'open', ?, ?)`,
+        LATE,
+        EDGE,
+        SUBMITTER,
+        '2026-09-24T00:00:00.000Z',
+        '2026-09-24T00:00:00.000Z',
+      );
+    });
 
     await expect(
       ingest(push({ poweredByProduct: { supabaseId: AGAVE } }), {
@@ -763,26 +745,17 @@ describe('promote move into connector_evidenced_pairs closes private threads (AE
     await t.db
       .insert(claims)
       .values({ id: LATE_CLAIM, integrationId: EDGE, dataObjectId: DO, direction: 'both' });
-    const racing: DbFactory = (env, opts) => {
-      const ctx = t.factory(env, opts);
-      const batch = ctx.db.batch.bind(ctx.db);
-      let fired = false;
-      (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
-        if (!fired) {
-          fired = true;
-          await t.run(
-            `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-            uuid(85),
-            LATE_CLAIM,
-            SUBMITTER,
-            OWNER,
-            '2026-10-29T00:00:00.000Z',
-          );
-        }
-        return batch(stmts);
-      }) as typeof batch;
-      return ctx;
-    };
+    const racing = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
+      await t.run(
+        `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+        uuid(85),
+        LATE_CLAIM,
+        SUBMITTER,
+        OWNER,
+        '2026-10-29T00:00:00.000Z',
+      );
+    });
 
     await expect(
       ingest(push({ poweredByProduct: { supabaseId: AGAVE } }), {
@@ -812,26 +785,17 @@ describe('promote move into connector_evidenced_pairs closes private threads (AE
     await t.db
       .insert(claims)
       .values({ id: CLAIM, integrationId: EDGE, dataObjectId: DO, direction: 'a_to_b' });
-    const racing: DbFactory = (env, opts) => {
-      const ctx = t.factory(env, opts);
-      const batch = ctx.db.batch.bind(ctx.db);
-      let fired = false;
-      (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
-        if (!fired) {
-          fired = true;
-          await t.run(
-            `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-            THREAD,
-            CLAIM,
-            SUBMITTER,
-            OWNER,
-            '2026-10-29T00:00:00.000Z',
-          );
-        }
-        return batch(stmts);
-      }) as typeof batch;
-      return ctx;
-    };
+    const racing = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
+      await t.run(
+        `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+        THREAD,
+        CLAIM,
+        SUBMITTER,
+        OWNER,
+        '2026-10-29T00:00:00.000Z',
+      );
+    });
     const claimsList = [
       {
         dataObject: 'rfis',

@@ -443,8 +443,8 @@ describe('POST /api/page-views/browser-evidence (AECI-1713)', () => {
     'makes exactly two attempts on a %s report that never matches, then counts no_match',
     async (evidence) => {
       let attempts = 0;
-      const counting: Parameters<typeof createBrowserEvidenceHandler>[0] = (env, opts) => {
-        const ctx = t.factory(env, opts);
+      const counting: Parameters<typeof createBrowserEvidenceHandler>[0] = (env) => {
+        const ctx = t.factory(env);
         const db = new Proxy(ctx.db, {
           get(target, prop, receiver) {
             if (prop === 'update') attempts += 1;

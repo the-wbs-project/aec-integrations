@@ -299,16 +299,15 @@ describe('DELETE /api/account on a vendor seat (AECI-1106)', () => {
   it('erasing the last seat freezes the record in the erasure batch (AECI-1415)', async () => {
     const before = {
       vendor: await vendorRow(),
-      products: await t.db.select().from(products),
-      integrations: await t.db.select().from(integrations),
+      products: await t.db.select().from(products).orderBy(products.id),
+      integrations: await t.db.select().from(integrations).orderBy(integrations.id),
     };
-    const batchSpy = vi.spyOn(t.db, 'batch');
+    const batchSpy = vi.spyOn(t.db.$client, 'exclusive');
     const { status, send } = await erase();
     expect(status).toBe(200);
 
     // One batch carries the erasure AND the re-route, audit rows included (§26.1).
-    const writes = batchSpy.mock.calls.filter(([stmts]) => stmts.length > 0);
-    expect(writes).toHaveLength(1);
+    expect(batchSpy).toHaveBeenCalledTimes(1);
     batchSpy.mockRestore();
 
     expect(await profileExists(SEAT_A)).toBe(false);
@@ -319,11 +318,16 @@ describe('DELETE /api/account on a vendor seat (AECI-1106)', () => {
     expect({ ...vendorAfter, claimEndedAt: null, updatedAt: before.vendor.updatedAt }).toEqual(
       before.vendor,
     );
-    expect((await t.db.select().from(products)).map((p) => ({ ...p, updatedAt: '' }))).toEqual(
-      before.products.map((p) => ({ ...p, updatedAt: '' })),
-    );
+    expect(
+      (await t.db.select().from(products).orderBy(products.id)).map((p) => ({
+        ...p,
+        updatedAt: '',
+      })),
+    ).toEqual(before.products.map((p) => ({ ...p, updatedAt: '' })));
     expect((await audits()).map((r) => r.action)).toContain('vendor.claim_ended');
-    expect(await t.db.select().from(integrations)).toEqual(before.integrations);
+    expect(await t.db.select().from(integrations).orderBy(integrations.id)).toEqual(
+      before.integrations,
+    );
     const moved = await contest();
     expect(moved.routedTo).toBe('aeci');
     expect(moved.ownerSeatLapsedAt).not.toBeNull();
@@ -424,10 +428,12 @@ describe('DELETE /api/account on a vendor seat (AECI-1106)', () => {
 
 describe('an erasure that loses a seat race re-plans instead of failing', () => {
   it('a seat provisioned mid-erasure: the retry plans "none" and moves nothing', async () => {
-    const original = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce((async (
+      fn: () => Promise<unknown>,
+    ) => {
       await t.db.insert(profiles).values({ id: SEAT_B, role: 'vendor_admin', vendorId: VENDOR });
-      return original(stmts);
+      return original(fn);
     }) as never);
     const { status, deleteAuthUser } = await erase();
     spy.mockRestore();
@@ -443,12 +449,14 @@ describe('an erasure that loses a seat race re-plans instead of failing', () => 
 
   it(`answers 409 and writes nothing after ${ERASURE_SEAT_ATTEMPTS} lost races`, async () => {
     // Flip a colleague's seat in and out before every batch, so each plan is stale.
-    const original = t.db.batch.bind(t.db);
-    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    const spy = vi.spyOn(t.db.$client, 'exclusive').mockImplementation((async (
+      fn: () => Promise<unknown>,
+    ) => {
       if (await profileExists(SEAT_B)) await t.db.delete(profiles).where(eq(profiles.id, SEAT_B));
       else
         await t.db.insert(profiles).values({ id: SEAT_B, role: 'vendor_admin', vendorId: VENDOR });
-      return original(stmts);
+      return original(fn);
     }) as never);
     const { status, deleteAuthUser } = await erase();
     const attempts = spy.mock.calls.length;

@@ -61,7 +61,6 @@ function makeResult(overrides: Partial<PromoteIngestResult> = {}): PromoteIngest
     response: emptyResponse,
     removedTradeSlugs: [],
     wrote: true,
-    bookmark: null,
     auditEntries: [],
     staleSupabaseIds: [],
     ...overrides,
@@ -96,7 +95,6 @@ function makeRc(env: Env): { rc: PromoteRunCtx; settled: () => Promise<void> } {
       tasks.push(promise);
       execCtx.waitUntil(promise);
     },
-    bookmark: () => null,
   };
   return { rc, settled: async () => void (await Promise.all(tasks)) };
 }

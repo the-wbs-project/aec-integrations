@@ -130,7 +130,7 @@ async function submit(
   a.post(
     '/api/account/reviews/:reviewId/updates',
     createSubmitReviewUpdateHandler(opts.factory ?? t.factory, async () =>
-      'score' in opts ? (opts.score ?? null) : 0.1,
+      'score' in opts ? (opts.score ?? null) : 10,
     ),
   );
   const execCtx = fakeExecutionContext();
@@ -170,10 +170,18 @@ const auditRows = () => t.db.select().from(auditLog);
 
 describe('POST /api/account/reviews/:reviewId/updates', () => {
   it('stores a pending update with its audit row in the same batch, and sends both emails', async () => {
-    let batched: unknown[] = [];
-    const factory = wrappedFactory(t.factory, async (_attempt, run, stmts) => {
-      batched = stmts as unknown[];
-      return run();
+    // The statements the batch's transaction runs, between its BEGIN and COMMIT.
+    let batched: string[] = [];
+    const factory = wrappedFactory(t.factory, async (_attempt, run) => {
+      batched = [];
+      const stop = t.onStatement((sql) => {
+        if (!/^(BEGIN|COMMIT|ROLLBACK)\b/.test(sql)) batched.push(sql);
+      });
+      try {
+        return await run();
+      } finally {
+        stop();
+      }
     });
     const res = await submit(
       R_APPROVED,
@@ -196,7 +204,7 @@ describe('POST /api/account/reviews/:reviewId/updates', () => {
       id: res.body.update.id,
       reviewId: R_APPROVED,
       status: 'pending',
-      toxicityScore: 0.1,
+      toxicityScore: 10,
     });
     expect(await auditRows()).toEqual([
       expect.objectContaining({
@@ -213,7 +221,7 @@ describe('POST /api/account/reviews/:reviewId/updates', () => {
     );
     expect(sendReviewUpdateSubmittedAlert).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ toxicityScore: 0.1 }),
+      expect.objectContaining({ toxicityScore: 10 }),
     );
     // The original review is never written.
     const [original] = await t.db.select().from(reviews).where(eq(reviews.id, R_APPROVED));

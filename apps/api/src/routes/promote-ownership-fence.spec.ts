@@ -26,7 +26,8 @@ import {
 import type { Env } from '../env';
 import type { DbFactory } from '../lib/handler-utils';
 import { makeTestDb, type TestDb } from '../test/d1';
-import { racingFactory, wrappedFactory } from '../test/racing-factory';
+import { batchRecordingFactory } from '../test/batch-statements';
+import { racingFactory } from '../test/racing-factory';
 import {
   BLOCKED_OWNED_ENDPOINT_REASON,
   BLOCKED_PRODUCT_REASON,
@@ -57,7 +58,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost:8787/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 const deps = (dbFor: DbFactory = t.factory): PromoteIngestDeps => ({
@@ -359,15 +359,12 @@ describe('the commit-time ownership sentinel', () => {
   });
 
   it('keeps the promote_jobs ledger insert as the first statement', async () => {
-    let first = '';
-    const spying = wrappedFactory(t.factory, (_attempt, run, stmts) => {
-      first = (stmts as unknown as Array<{ toSQL(): { sql: string } }>)[0]!.toSQL().sql;
-      return run();
-    });
+    const spying = batchRecordingFactory(t);
     await ingest(
       { vendors: [{ ref: 'v1', supabaseId: FREE, companyName: 'Autodesk' }] },
-      { jobId: 'job-order', dbFor: spying },
+      { jobId: 'job-order', dbFor: spying.factory },
     );
-    expect(first).toMatch(/insert into "promote_jobs"/i);
+    expect(spying.batches).toHaveLength(1);
+    expect(spying.batches[0]![0]).toMatch(/insert into "promote_jobs"/i);
   });
 });

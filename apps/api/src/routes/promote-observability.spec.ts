@@ -56,7 +56,6 @@ async function promote(body: unknown) {
     env: baseEnv,
     request: new Request('http://localhost:8787/api/promote'),
     waitUntil: (promise) => execCtx.waitUntil(promise),
-    bookmark: () => null,
   };
   const deps = {
     dbFor: t.factory,
@@ -292,7 +291,6 @@ describe('promote unresolved-link observability (AECI-730)', () => {
       env: baseEnv,
       request: new Request('http://localhost:8787/api/promote'),
       waitUntil: () => {},
-      bookmark: () => null,
     };
     const legacyResponse = {
       vendors: [],
@@ -314,7 +312,6 @@ describe('promote unresolved-link observability (AECI-730)', () => {
           response: legacyResponse,
           removedTradeSlugs: [],
           wrote: false,
-          bookmark: null,
           auditEntries: [],
           staleSupabaseIds: [],
         },

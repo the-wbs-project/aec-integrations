@@ -411,16 +411,21 @@ describe('DELETE /api/account', () => {
       { id: u(74), profileId: ADMIN_USER, productId: u(1), groupId: u(71) },
     ]);
     // With foreign keys off, no cascade fires: only the batch's own statements can
-    // remove the rows.
-    await t.exec('PRAGMA foreign_keys = OFF');
-
-    const res = await run(
-      createDeleteAccountHandler(
-        t.factory,
-        vi.fn(async () => ({ ok: true })),
-      ),
-      'delete',
-    );
+    // remove the rows. On Postgres the `replica` role skips the FK triggers, cascades
+    // included. The connection is shared, so it is set back before any assertion.
+    await t.exec('SET session_replication_role = replica');
+    let res: Response;
+    try {
+      res = await run(
+        createDeleteAccountHandler(
+          t.factory,
+          vi.fn(async () => ({ ok: true })),
+        ),
+        'delete',
+      );
+    } finally {
+      await t.exec('SET session_replication_role = DEFAULT');
+    }
 
     expect(res.status).toBe(200);
     expect((await t.db.select().from(stackItems)).map((r) => r.id)).toEqual([u(74)]);
@@ -444,7 +449,7 @@ describe('DELETE /api/account', () => {
       checkboxLabelSha256: 'hash',
       checkboxDefaultUnticked: false,
     });
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = vi.spyOn(t.db.$client, 'exclusive');
 
     const res = await run(
       createDeleteAccountHandler(
@@ -697,7 +702,7 @@ describe('DELETE /api/account', () => {
       .insert(listingRequests)
       .values([listing(u(62), 'me@example.com'), listing(u(63), 'other@example.com')]);
 
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = vi.spyOn(t.db.$client, 'exclusive');
     const res = await run(
       createDeleteAccountHandler(
         t.factory,
@@ -1078,10 +1083,18 @@ describe('DELETE /api/account', () => {
     // A new FK to `profiles` must be nulled in the erasure batch (or be SET NULL and
     // nulled explicitly) and added to the §8 table. This count fails first, so the
     // person adding the column is sent to both places.
-    const rows = (await t.all(`SELECT m.name AS tbl, f."from" AS col FROM sqlite_master m,
-                pragma_foreign_key_list(m.name) f
-          WHERE m.type = 'table' AND f."table" = 'profiles'
-          ORDER BY m.name, f."from"`)) as Array<{ tbl: string; col: string }>;
+    const rows = (
+      await t.all<{ tbl: string; col: string }>(
+        `SELECT c.conrelid::regclass::text AS tbl, a.attname AS col
+           FROM pg_constraint c
+           JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+          WHERE c.contype = 'f' AND c.confrelid = 'profiles'::regclass`,
+      )
+    )
+      .map((r) => ({ tbl: r.tbl.replace(/^"|"$/g, ''), col: r.col }))
+      .sort((x, y) =>
+        x.tbl < y.tbl ? -1 : x.tbl > y.tbl ? 1 : x.col < y.col ? -1 : x.col > y.col ? 1 : 0,
+      );
     expect(rows.map((r) => `${r.tbl}.${r.col}`)).toEqual([
       'audit_log.actor_id',
       // AECI-2139 (0138). SET NULL, and nulled explicitly by the erasure.
@@ -1302,7 +1315,7 @@ describe('DELETE /api/account: a ban that lands mid-request (AECI-2369)', () => 
       { id: USER, role: 'vendor_admin', vendorId: u(2), bannedAt: BANNED_AT },
       { id: u(903), role: 'vendor_admin', vendorId: u(2) },
     ]);
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = vi.spyOn(t.db.$client, 'exclusive');
 
     const res = await run(
       createDeleteAccountHandler(
@@ -1576,9 +1589,11 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
       },
     ]);
     // A malformed value written by hand must not block the erasure (security review).
+    // The columns are jsonb on Postgres, so text that is not JSON cannot be stored. The
+    // nearest hand-written value is a bare JSON string, which no path can walk.
     await t.run(
       `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, before_state, metadata, created_at)
-         VALUES (?, 'system', 'profile.updated', 'profile', ?, 'not json', 'not json', '2026-01-01T00:00:00.000Z')`,
+         VALUES (?, 'system', 'profile.updated', 'profile', ?, '"not json"', '"not json"', '2026-01-01T00:00:00.000Z')`,
       u(964),
       USER,
     );

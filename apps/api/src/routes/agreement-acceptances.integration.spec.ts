@@ -29,6 +29,7 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import { agreementAcceptanceStatements } from '../lib/agreement-acceptances';
+import { runBatch } from '../db/batch';
 import type { BatchTuple } from '../lib/audit';
 import { requireAdmin, requireVendor, type AuthzVariables } from '../lib/authz';
 import { makeTestJwks, type TestJwks } from '../test/auth';
@@ -116,7 +117,7 @@ describe('agreement acceptances, written in a caller batch and read back', () =>
       acceptedAt: '2026-10-15T10:00:00.000Z',
       actorType: 'system',
     });
-    await t.db.batch([
+    await runBatch(t.db, [
       t.db.insert(vendorRequests).values({
         id: CLAIM,
         kind: 'claim',
@@ -127,7 +128,7 @@ describe('agreement acceptances, written in a caller batch and read back', () =>
       }),
       ...terms.stmts,
     ] as BatchTuple);
-    await t.db.batch(plan.stmts as BatchTuple);
+    await runBatch(t.db, plan.stmts as BatchTuple);
 
     expect(await t.db.select().from(auditLog)).toHaveLength(2);
 
@@ -164,7 +165,7 @@ describe('agreement acceptances, written in a caller batch and read back', () =>
       submitterEmail: 'ada@procore.com',
       body: '',
     });
-    await expect(t.db.batch([badClaim, ...terms.stmts] as BatchTuple)).rejects.toThrow();
+    await expect(runBatch(t.db, [badClaim, ...terms.stmts] as BatchTuple)).rejects.toThrow();
     expect(await t.db.select().from(agreementAcceptances)).toEqual([]);
     expect(await t.db.select().from(auditLog)).toEqual([]);
   });
@@ -180,7 +181,7 @@ describe('agreement acceptances, written in a caller batch and read back', () =>
       acceptedAt: '2026-10-14T10:00:00.000Z',
       actorType: 'user',
     });
-    await t.db.batch([
+    await runBatch(t.db, [
       t.db.insert(vendorRequests).values({
         id: CLAIM,
         kind: 'claim',

@@ -205,7 +205,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost:8787/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 const deps = (): PromoteIngestDeps => ({
   dbFor: t.factory,

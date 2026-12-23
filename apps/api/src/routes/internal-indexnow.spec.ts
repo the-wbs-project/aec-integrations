@@ -249,7 +249,7 @@ describe('POST /api/internal/indexnow/batch/:batchId/result', () => {
       { url: url('b'), priority: 4 },
     ]);
     const plan = await batch();
-    const spy = vi.spyOn(t.db, 'batch');
+    const spy = vi.spyOn(t.db.$client, 'exclusive');
 
     const res = await post(resultPath(plan.batchId), { body: report(plan.ids) });
 

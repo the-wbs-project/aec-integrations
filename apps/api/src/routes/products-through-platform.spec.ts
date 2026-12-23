@@ -710,6 +710,10 @@ describe('cache tags for connector-delivered pairs (§14.12(a), AECI-2407)', () 
   });
 });
 
+/** The number of parameters a statement binds: its highest `$n` placeholder. */
+const boundParams = (source: string) =>
+  Math.max(0, ...[...source.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+
 describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
   // The harness is better-sqlite3, which allows 32,766 bound parameters and 500
   // compound terms. D1 allows 100 and 5. A result-level test cannot fail on either, so
@@ -719,7 +723,7 @@ describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
     const stop = t.onStatement((source) => {
       prepared.push(source);
     });
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = vi.spyOn(t.db.$client, 'exclusive');
     await detail('fixture-keystone-quality');
     stop();
     expect(batch).toHaveBeenCalledTimes(1);
@@ -728,7 +732,7 @@ describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
     expect(lane.length).toBeGreaterThanOrEqual(3);
     const compound = /\b(union|intersect|except)\b/gi;
     for (const source of prepared) {
-      expect((source.match(/\?/g) ?? []).length).toBeLessThan(100);
+      expect(boundParams(source)).toBeLessThan(100);
       // D1's SQLITE_MAX_COMPOUND_SELECT is 5 terms on every statement of the batch.
       expect((source.match(compound) ?? []).length + 1).toBeLessThanOrEqual(5);
     }
@@ -744,7 +748,7 @@ describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
         '"lane_claims"."connector_evidenced_pair_id" = "connectorEvidencedPairs"."id"',
       );
       expect(source).not.toMatch(compound);
-      expect((source.match(/\?/g) ?? []).length).toBeLessThan(100);
+      expect(boundParams(source)).toBeLessThan(100);
     }
   });
 });

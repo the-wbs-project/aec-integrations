@@ -28,7 +28,8 @@ import {
 import type { Env } from '../env';
 import type { DbFactory } from '../lib/handler-utils';
 import { makeTestDb, type TestDb } from '../test/d1';
-import { racingFactory, wrappedFactory } from '../test/racing-factory';
+import { batchRecordingFactory } from '../test/batch-statements';
+import { racingFactory } from '../test/racing-factory';
 import {
   ALREADY_PROPOSED_REASONS,
   PROPOSAL_REF_REFUSED_REASON,
@@ -56,7 +57,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost:8787/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 const deps = (dbFor: DbFactory = t.factory): PromoteIngestDeps => ({
@@ -110,15 +110,14 @@ describe('a new product for an owned vendor becomes a proposal', () => {
   it('stores the frozen payload and its audit row in one batch, and creates nothing', async () => {
     const body = newProductBody([{ ref: 'v1', supabaseId: OWNED, name: 'Bentley' }]);
     const productsBefore = await t.db.select().from(products);
-    let batchSql: string[] = [];
-    const spying = wrappedFactory(t.factory, (_attempt, run, stmts) => {
-      batchSql = (stmts as unknown as Array<{ toSQL(): { sql: string } }>).map((s) =>
-        s.toSQL().sql.toLowerCase(),
-      );
-      return run();
-    });
+    const spying = batchRecordingFactory(t);
 
-    const { response, wrote } = await ingest(body, { jobId: 'job-propose', dbFor: spying });
+    const { response, wrote } = await ingest(body, {
+      jobId: 'job-propose',
+      dbFor: spying.factory,
+    });
+    expect(spying.batches).toHaveLength(1);
+    const batchSql = spying.batches[0]!.map((s) => s.toLowerCase());
 
     const rows = await proposals();
     expect(rows).toHaveLength(1);

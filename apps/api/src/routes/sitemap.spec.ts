@@ -10,6 +10,18 @@ import { type TestDb, makeTestDb } from '../test/d1';
 import { TEST_ENV, buildAppWithHandler, fakeExecutionContext } from '../test/helpers';
 import { memoryKv } from '../test/memory-kv';
 import { createSitemapFragmentHandler } from './sitemap';
+import { runBatch } from '../db/batch';
+
+// AECI-2627: `runBatch` wrapped in a pass-through spy, so a test can count the
+// batches a request runs and the statements each one holds, as it did on `db.batch`.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const batchSpy = vi.mocked(runBatch);
+beforeEach(() => {
+  batchSpy.mockReset();
+});
 
 let t: TestDb;
 
@@ -53,7 +65,8 @@ describe('GET /api/sitemap.xml', () => {
         urlCount: 1,
       },
     });
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
 
     const res = await call({ ...TEST_ENV, TAXONOMY_KV: m.kv });
 
@@ -92,7 +105,7 @@ describe('GET /api/sitemap.xml', () => {
   });
 
   it('answers 500 when the inline build fails', async () => {
-    vi.spyOn(t.db, 'batch').mockRejectedValue(new Error('D1_ERROR'));
+    batchSpy.mockRejectedValue(new Error('D1_ERROR'));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await call({ ...TEST_ENV, TAXONOMY_KV: memoryKv().kv });
     expect(res.status).toBe(500);

@@ -50,6 +50,7 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
+import { runBatch } from '../db/batch';
 import type { BatchTuple } from '../lib/audit';
 import type { DbFactory } from '../lib/handler-utils';
 import { logBatchToPosthog } from '../posthog';
@@ -697,7 +698,7 @@ describe('a protest on a pair contest', () => {
 // ─── The in-batch guards ────────────────────────────────────────────────────
 
 describe('the AECI-1092 batch sentinels', () => {
-  const run = (stmts: unknown[]) => t.db.batch(stmts as unknown as BatchTuple);
+  const run = (stmts: unknown[]) => runBatch(t.db, stmts as unknown as BatchTuple);
 
   it('the state and value sentinels read the pair table for a pair anchor', async () => {
     const anchor = { kind: 'evidenced_pair' as const, id: PAIR };

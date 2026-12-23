@@ -23,8 +23,9 @@ import {
 } from '../db/schema';
 import type { Env } from '../env';
 import type { DbFactory } from '../lib/handler-utils';
-import { makeTestDb, recordingFactory, type TestDb } from '../test/d1';
-import type { BatchTuple } from '../lib/audit';
+import { batchRecordingFactory } from '../test/batch-statements';
+import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory } from '../test/racing-factory';
 import type { PromoteRunCtx } from './promote';
 import { dispatchConnectorHooks, runConnectorCatalogIngest } from './promote-connector';
 
@@ -56,7 +57,6 @@ function runCtx(): PromoteRunCtx {
     env: { ENV: 'staging' } as Env,
     request: new Request('https://api.test/api/promote/connector-catalog'),
     waitUntil: () => {},
-    bookmark: () => null,
   };
 }
 
@@ -171,17 +171,15 @@ describe('runConnectorCatalogIngest (AECI-714)', () => {
 
     // Re-point the stale row in the gap between the plan's read and the commit batch,
     // which is the one leading with the ledger insert.
-    const batch = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: BatchTuple) => {
-      const first = stmts[0] as unknown as { toSQL?: () => { sql: string } };
-      if (first.toSQL?.().sql.includes('promote_jobs')) {
-        await t.db
-          .update(connectorStubMappings)
-          .set({ productId: OTHER_ID })
-          .where(eq(connectorStubMappings.id, 'recMapStaleX0001'));
-      }
-      return batch(stmts);
-    }) as unknown as typeof t.db.batch);
+    // The plan reads in a batch of its own, so the commit batch is the second.
+    const recorder = batchRecordingFactory(t);
+    const racing = racingFactory(recorder.factory, async (attempt) => {
+      if (attempt !== 2) return;
+      await t.db
+        .update(connectorStubMappings)
+        .set({ productId: OTHER_ID })
+        .where(eq(connectorStubMappings.id, 'recMapStaleX0001'));
+    });
 
     const incoming = page({
       mappings: [
@@ -194,8 +192,15 @@ describe('runConnectorCatalogIngest (AECI-714)', () => {
       ],
     });
     await expect(
-      runConnectorCatalogIngest(runCtx(), incoming, deps(), { jobId: JOB_ID }),
+      runConnectorCatalogIngest(runCtx(), incoming, { dbFor: racing }, { jobId: JOB_ID }),
     ).rejects.toMatchObject({ status: 409, code: 'CONNECTOR_ROW_CHANGED_DURING_PROMOTE' });
+    // The race ran between the plan's read batch and the commit batch, which the
+    // ledger insert leads. Only reads follow the failed commit.
+    const reads = (batch: string[]) => batch.every((sql) => /^select /i.test(sql));
+    const [plan, commit, ...after] = recorder.batches;
+    expect(reads(plan!)).toBe(true);
+    expect(commit![0]).toMatch(/insert into "promote_jobs"/i);
+    expect(after.every(reads)).toBe(true);
     expect(await t.db.select().from(promoteJobs)).toHaveLength(0);
     expect(
       (await t.db.select().from(connectorStubMappings)).map((r) => [r.id, r.productId]),
@@ -309,17 +314,12 @@ describe('dispatchConnectorHooks — the reach-line purge', () => {
     return { env, sent };
   }
 
-  async function flush(
-    env: Env,
-    purgeProductIds: string[],
-    over: { dbFor?: DbFactory; bookmark?: string | null } = {},
-  ) {
+  async function flush(env: Env, purgeProductIds: string[], over: { dbFor?: DbFactory } = {}) {
     const tasks: Promise<unknown>[] = [];
     const rc: PromoteRunCtx = {
       env,
       request: new Request('https://api.test/api/promote/connector-catalog'),
       waitUntil: (p: Promise<unknown>) => tasks.push(p),
-      bookmark: () => over.bookmark ?? null,
     };
     dispatchConnectorHooks(
       rc,
@@ -339,7 +339,6 @@ describe('dispatchConnectorHooks — the reach-line purge', () => {
           skipped: [],
         },
         wrote: purgeProductIds.length > 0,
-        bookmark: null,
         auditEntries: [],
         purgeProductIds,
       },
@@ -369,21 +368,6 @@ describe('dispatchConnectorHooks — the reach-line purge', () => {
       'product:procore',
       'product:sage-intacct',
     ]);
-  });
-
-  it('resumes the write session for the slug read, rather than reading unconstrained', async () => {
-    // The one anchor this read must not take is the default. With no `opts` it
-    // resolves to `first-unconstrained`, and once D1 read replication is enabled a
-    // product a recent promote created is simply absent from the SELECT — its
-    // `product:{slug}` tag is dropped and nothing is logged on either side. The
-    // product arm's post-commit reads anchor on `rc.bookmark()` for exactly this
-    // reason (AECI-250); this asserts the connector arm does too.
-    await seedConnector();
-    const rec = recordingFactory(t.db);
-    const { env, sent } = queueEnv();
-    await flush(env, [CONNECTOR_ID], { dbFor: rec.factory, bookmark: 'bm-after-commit' });
-    expect(rec.calls).toEqual([{ bookmark: 'bm-after-commit' }]);
-    expect(sent[0]!.tags).toEqual(['product:mindcloud']);
   });
 
   it('enqueues NOTHING for a page that changed nothing', async () => {

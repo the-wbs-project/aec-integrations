@@ -25,7 +25,8 @@ import {
 import type { Env } from '../env';
 import type { DbFactory } from '../lib/handler-utils';
 import { makeTestDb, type TestDb } from '../test/d1';
-import { racingFactory, wrappedFactory } from '../test/racing-factory';
+import { batchRecordingFactory } from '../test/batch-statements';
+import { racingFactory } from '../test/racing-factory';
 import {
   BLOCKED_INTEGRATION_REASON,
   BLOCKED_OWNED_ENDPOINT_REASON,
@@ -68,7 +69,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost:8787/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 const deps = (dbFor: DbFactory = t.factory): PromoteIngestDeps => ({
@@ -572,12 +572,10 @@ describe('the ledger and the commit-time sentinel', () => {
   });
 
   it('keeps the promote_jobs ledger insert first and the Sync Service sentinel last', async () => {
-    let sqls: string[] = [];
-    const spying = wrappedFactory(t.factory, (_attempt, run, stmts) => {
-      sqls = (stmts as unknown as Array<{ toSQL(): { sql: string } }>).map((s) => s.toSQL().sql);
-      return run();
-    });
-    await ingest(syncEdge, { jobId: 'job-order', dbFor: spying });
+    const spying = batchRecordingFactory(t);
+    await ingest(syncEdge, { jobId: 'job-order', dbFor: spying.factory });
+    expect(spying.batches).toHaveLength(1);
+    const sqls = spying.batches[0]!;
     expect(sqls[0]).toMatch(/insert into "promote_jobs"/i);
     expect(sqls[sqls.length - 1]).toMatch(/connector_kind/);
     expect(sqls.some((s) => /on conflict do nothing/i.test(s))).toBe(false);

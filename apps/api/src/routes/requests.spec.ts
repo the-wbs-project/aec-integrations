@@ -40,6 +40,18 @@ import {
   createClaimTargetHandler,
   createCorrectionSubmitHandler,
 } from './requests';
+import { runBatch } from '../db/batch';
+
+// AECI-2627: `runBatch` wrapped in a pass-through spy, so a test can count the
+// batches a request runs and the statements each one holds, as it did on `db.batch`.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const batchSpy = vi.mocked(runBatch);
+beforeEach(() => {
+  batchSpy.mockReset();
+});
 
 const VENDOR_ID = '11111111-1111-4111-8111-111111111111';
 const PRODUCT_ID = '22222222-2222-4222-8222-222222222222';
@@ -1402,16 +1414,17 @@ describe('POST /api/requests/claim → vendor terms acceptance and receipt (AECI
 
   it('commits the claim, its workflow, both audit rows and the acceptance in ONE db.batch', async () => {
     await seedProduct({ slug: 'acme-build', vendorWebsite: 'https://acme.com' });
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     await submit();
     expect(batch).toHaveBeenCalledTimes(1);
     // claim, workflow instance, genesis transition, claim audit, acceptance, its audit
-    expect(batch.mock.calls[0]![0]).toHaveLength(6);
+    expect(batch.mock.calls[0]![1]).toHaveLength(6);
   });
 
   it('writes neither the claim nor the acceptance when the batch fails', async () => {
     await seedProduct({ slug: 'acme-build', vendorWebsite: 'https://acme.com' });
-    vi.spyOn(t.db, 'batch').mockRejectedValueOnce(new Error('D1 down'));
+    batchSpy.mockRejectedValueOnce(new Error('D1 down'));
     const res = await submit();
     expect(res.status).toBe(500);
     expect(await t.db.select().from(vendorRequests)).toHaveLength(0);
@@ -1653,7 +1666,8 @@ describe('POST /api/requests/claim → an address that already manages another c
 
   it('stores the claim rejected by the system in the insert batch, unrouted, with both transitions and both audit rows', async () => {
     await seedSeat();
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     const resolve = realResolverFinding(CLAIMANT_ID);
     const res = await submit(resolve);
 
@@ -1669,7 +1683,7 @@ describe('POST /api/requests/claim → an address that already manages another c
     // One batch: claim, workflow, genesis, created audit, reject transition, reject
     // audit, the acceptance and its audit.
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(8);
+    expect(batch.mock.calls[0]![1]).toHaveLength(8);
 
     const { request_id, row } = await createdRow(res);
     expect(row).toMatchObject({

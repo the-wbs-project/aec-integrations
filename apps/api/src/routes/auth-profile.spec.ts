@@ -228,9 +228,9 @@ describe('POST /api/auth/profile/ensure: the sign-in Terms acceptance (AECI-1637
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     // The first batch is the ensure's fenced insert (AECI-2356), so the profile is
     // made. Every batch after it, the acceptance write included, fails.
-    const real = t.db.batch.bind(t.db);
+    const real = t.db.$client.exclusive.bind(t.db.$client);
     const batch = vi
-      .spyOn(t.db, 'batch')
+      .spyOn(t.db.$client, 'exclusive')
       .mockImplementationOnce(real as never)
       .mockRejectedValue(new Error('D1 is down'));
     const res = await post({ deps, headers: HEADERS });

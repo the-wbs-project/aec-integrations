@@ -22,6 +22,18 @@ import {
   TEST_ENV,
 } from '../test/helpers';
 import { createListingRequestHandler, LISTING_REQUEST_RECEIVED } from './listing-requests';
+import { runBatch } from '../db/batch';
+
+// AECI-2627: `runBatch` wrapped in a pass-through spy, so a test can count the
+// batches a request runs and the statements each one holds, as it did on `db.batch`.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const batchSpy = vi.mocked(runBatch);
+beforeEach(() => {
+  batchSpy.mockReset();
+});
 
 let t: TestDb;
 beforeEach(async () => {
@@ -121,10 +133,11 @@ describe('POST /api/requests/listing', () => {
   });
 
   it('commits the insert and its audit row in ONE db.batch (ADR 0022)', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     await post(validBody);
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(2);
+    expect(batch.mock.calls[0]![1]).toHaveLength(2);
   });
 
   // ── AECI-1705: a request to be listed, not a claim ─────────────────────────
@@ -173,7 +186,7 @@ describe('POST /api/requests/listing', () => {
   });
 
   it('writes neither the request nor its audit row when the batch fails', async () => {
-    vi.spyOn(t.db, 'batch').mockRejectedValueOnce(new Error('D1 down'));
+    batchSpy.mockRejectedValueOnce(new Error('D1 down'));
     const res = await post(validBody);
     expect(res.status).toBe(500);
     expect(await t.db.select().from(listingRequests)).toHaveLength(0);

@@ -35,6 +35,7 @@ import type { Env } from '../env';
 import type { DbFactory } from '../lib/handler-utils';
 import { VENDOR_OWNED_TWIN } from '../lib/integration-twins';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { recordStatements } from '../test/batch-statements';
 import { racingFactory, wrappedFactory } from '../test/racing-factory';
 import {
   REFUSED_CLAIMED_INTEGRATION,
@@ -64,7 +65,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost:8787/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 const deps = (dbFor: DbFactory = t.factory): PromoteIngestDeps => ({
@@ -355,12 +355,9 @@ describe('the review probe: the two reported twin paths now skip', () => {
 /** A DbFactory that records the SQL of every statement the promote batch sends, after
  *  running `before` (the mid-promote race window). */
 function capturingBatch(sent: string[], before: () => void | Promise<void> = () => {}): DbFactory {
-  return wrappedFactory(t.factory, async (_attempt, run, stmts) => {
-    for (const stmt of stmts as unknown as Array<{ toSQL(): { sql: string } }>) {
-      sent.push(stmt.toSQL().sql);
-    }
+  return wrappedFactory(t.factory, async (_attempt, run) => {
     await before();
-    return run();
+    return recordStatements(t, sent, run);
   });
 }
 
@@ -393,6 +390,7 @@ describe('a twin-skipped edge carries no claim sentinel (AECI-1088 review)', () 
       dbFor: racing,
     });
     expectTwinSkip(response);
+    expect(sent.length).toBeGreaterThan(0);
     expect(sent.some((sql) => sql.includes(CLAIM_SENTINEL))).toBe(false);
   });
 

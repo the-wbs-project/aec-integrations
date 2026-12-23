@@ -30,6 +30,7 @@ import {
 import type { Env } from '../env';
 import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
 import type { DbFactory } from '../lib/handler-utils';
+import { racingFactory } from '../test/racing-factory';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { runPromoteIngest, type PromoteIngestDeps, type PromoteRunCtx } from './promote';
 
@@ -50,7 +51,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost:8787/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 const deps = (dbFor: DbFactory = t.factory): PromoteIngestDeps => ({
@@ -130,27 +130,18 @@ async function seedEdge(
 }
 
 /** Opens a thread on `claimId` right before the first batch commits: the race. */
-function racingFactory(threadId: string, claimId: string): DbFactory {
-  return (env, opts) => {
-    const ctx = t.factory(env, opts);
-    const batch = ctx.db.batch.bind(ctx.db);
-    let fired = false;
-    (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
-      if (!fired) {
-        fired = true;
-        await t.run(
-          `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-          threadId,
-          claimId,
-          SUBMITTER,
-          OWNER,
-          '2026-10-29T00:00:00.000Z',
-        );
-      }
-      return batch(stmts);
-    }) as typeof batch;
-    return ctx;
-  };
+function threadRacingFactory(threadId: string, claimId: string): DbFactory {
+  return racingFactory(t.factory, async (attempt) => {
+    if (attempt !== 1) return;
+    await t.run(
+      `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+      threadId,
+      claimId,
+      SUBMITTER,
+      OWNER,
+      '2026-10-29T00:00:00.000Z',
+    );
+  });
 }
 
 beforeEach(async () => {
@@ -272,7 +263,7 @@ describe('promote makes an integrations row connector-powered in place (AECI-154
     await expect(
       ingest(push({ mechanismKind: 'iPaaS', claims: keepBoth }), {
         jobId: 'job-in-place-race',
-        dbFor: racingFactory(uuid(85), LATE_CLAIM),
+        dbFor: threadRacingFactory(uuid(85), LATE_CLAIM),
       }),
     ).rejects.toMatchObject({ status: 409, code: 'THREAD_CHANGED_DURING_PROMOTE' });
     const row = await t.db.query.integrations.findFirst({ where: eq(integrations.id, EDGE) });
@@ -289,7 +280,7 @@ describe('promote makes an integrations row connector-powered in place (AECI-154
     await expect(
       ingest(push({ mechanismKind: 'iPaaS' }), {
         jobId: 'job-in-place-first-race',
-        dbFor: racingFactory(THREAD, CLAIM),
+        dbFor: threadRacingFactory(THREAD, CLAIM),
       }),
     ).rejects.toMatchObject({ status: 409, code: 'THREAD_CHANGED_DURING_PROMOTE' });
     const row = await t.db.query.integrations.findFirst({ where: eq(integrations.id, EDGE) });

@@ -39,6 +39,18 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { createPairAlternativesHandler, createProductPairHandler } from './integrations';
 import { createProductDetailHandler } from './products';
+import { runBatch } from '../db/batch';
+
+// AECI-2627: `runBatch` wrapped in a pass-through spy, so a test can count the
+// batches a request runs and the statements each one holds, as it did on `db.batch`.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const batchSpy = vi.mocked(runBatch);
+beforeEach(() => {
+  batchSpy.mockReset();
+});
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -2290,11 +2302,13 @@ describe('GET …/integrations/:otherSlug — one D1 round trip (AECI-1506)', ()
   async function roundTrips(url: string) {
     const prepare = vi.fn<(sql: string, params: unknown[]) => void>();
     const stopPrepare = t.onStatement(prepare);
-    const batch = t.db.batch.bind(t.db);
+    const { runBatch: realRunBatch } =
+      await vi.importActual<typeof import('../db/batch')>('../db/batch');
     let insideBatch = 0;
-    const batchSpy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+    batchSpy.mockClear();
+    batchSpy.mockImplementation((async (db: never, stmts: never) => {
       const before = prepare.mock.calls.length;
-      const out = await batch(stmts);
+      const out = await realRunBatch(db, stmts);
       insideBatch += prepare.mock.calls.length - before;
       return out;
     }) as never);
@@ -2302,10 +2316,10 @@ describe('GET …/integrations/:otherSlug — one D1 round trip (AECI-1506)', ()
     const result = {
       status: res.status,
       batches: batchSpy.mock.calls.length,
-      statements: (batchSpy.mock.calls[0]?.[0] as readonly unknown[] | undefined)?.length,
+      statements: (batchSpy.mock.calls[0]?.[1] as readonly unknown[] | undefined)?.length,
       outsideBatch: prepare.mock.calls.length - insideBatch,
     };
-    batchSpy.mockRestore();
+    batchSpy.mockReset();
     stopPrepare();
     return result;
   }
@@ -2576,10 +2590,11 @@ describe('GET /api/products/:slug/integrations/:otherSlug — listed_integration
 
   it('adds no statement to the one-trip batch', async () => {
     await seedListed();
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     await get('/api/products/procore/integrations/revit');
-    expect((batch.mock.calls[0]?.[0] as readonly unknown[]).length).toBe(12);
-    batch.mockRestore();
+    expect((batch.mock.calls[0]?.[1] as readonly unknown[]).length).toBe(12);
+    batch.mockReset();
   });
 });
 
@@ -2664,12 +2679,13 @@ describe('GET /api/products/:slug/integrations/:otherSlug/alternatives', () => {
   it('withholds a match rating under five reviews and reads one statement per product', async () => {
     await seedAlternatives();
     await t.db.insert(productCategories).values({ productId: u(5), categoryId: u(302) });
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     const body = PairAlternativesSchema.parse(
       await (await alternatives('/api/products/procore/integrations/revit/alternatives')).json(),
     );
-    expect((batch.mock.calls[0]?.[0] as readonly unknown[]).length).toBe(2);
-    batch.mockRestore();
+    expect((batch.mock.calls[0]?.[1] as readonly unknown[]).length).toBe(2);
+    batch.mockReset();
     const beta = body.lanes.context.matches.find((m) => m.product.slug === 'beta-erp')!;
     expect(beta.review_count).toBe(7);
     expect(beta.rating_overall_avg).toBe(4.2);

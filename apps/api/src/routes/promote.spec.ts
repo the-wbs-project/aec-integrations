@@ -59,7 +59,8 @@ import {
   PRESERVED_VENDOR_ATTESTATIONS,
   PRESERVED_VENDOR_CLAIM,
 } from '../lib/promote-claims';
-import { makeTestDb, recordingFactory, type TestDb } from '../test/d1';
+import { makeTestDb, type TestDb } from '../test/d1';
+import { racingFactory, withFailingBatches } from '../test/racing-factory';
 import { seedLicense } from '../test/licenses';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { memoryKv } from '../test/memory-kv';
@@ -112,24 +113,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/**
- * `PromoteRunCtx` over a Hono context — the test-lane equivalent of what
- * `createWorkflowRunCtx` builds for a real run. `setBookmark` mirrors the workflow's
- * mutable holder: the post-commit seams read `rc.bookmark()`, and the bookmark only
- * exists once the ingest has returned.
- */
-function testRunCtx(
-  c: Context<{ Bindings: Env }>,
-): PromoteRunCtx & { setBookmark(bookmark: string | null): void } {
-  let bookmark: string | null = null;
+/** `PromoteRunCtx` over a Hono context: the test-lane equivalent of what
+ *  `createWorkflowRunCtx` builds for a real run. */
+function testRunCtx(c: Context<{ Bindings: Env }>): PromoteRunCtx {
   return {
     env: c.env,
     request: c.req.raw,
     waitUntil: (promise) => c.executionCtx.waitUntil(promise),
-    bookmark: () => bookmark,
-    setBookmark: (next) => {
-      bookmark = next;
-    },
   };
 }
 
@@ -172,7 +162,6 @@ function buildApp(
     const payload = PromotePayloadSchema.parse(raw);
     const rc = testRunCtx(c);
     const result = await runPromoteIngest(rc, payload, deps);
-    rc.setBookmark(result.bookmark);
     dispatchPromoteHooks(rc, result, deps);
     return json(result.response);
   });
@@ -204,45 +193,6 @@ const seedProduct = (
 ) => t.db.insert(products).values({ id, slug, name, promotionStatus: 'promoted', ...extra });
 const seedDataObject = (id: string, slug: string, name: string, aliases: string[] = []) =>
   t.db.insert(taxonomyDataObjects).values({ id, slug, name, aliases });
-
-describe('runPromoteIngest — Sessions API anchoring (AECI-250 / AECI-563)', () => {
-  it('anchors the write session at first-primary and returns the outbound bookmark', async () => {
-    const rec = recordingFactory(t.db);
-    rec.setBookmark('bk-after-write');
-
-    const rc: PromoteRunCtx = {
-      env: baseEnv,
-      request: new Request('http://localhost:8787/api/promote'),
-      waitUntil: () => {},
-      bookmark: () => null,
-    };
-
-    const result = await runPromoteIngest(
-      rc,
-      PromotePayloadSchema.parse({
-        vendors: [{ ref: 'v1', companyName: 'Autodesk' }],
-        product: { ref: 'p1', name: 'Revit' },
-        integrations: [],
-      }),
-      {
-        dbFor: rec.factory,
-        syncAlgolia: noopAlgolia,
-        notifyIndexNow: noopIndexNow,
-        refreshHomeStats: noopHomeStats,
-      },
-    );
-
-    // The write anchor reaches getDb. There is no inbound bookmark to thread any more:
-    // the ingest runs in a Workflow step, not on a request, so there is no
-    // `x-d1-bookmark` header and `bookmarkMiddleware` never sees this path (AECI-563).
-    expect(rec.calls[0]).toEqual({ bookmark: null, constraint: 'first-primary' });
-    // The session bookmark rides the result instead of a response header — that is what
-    // the workflow feeds to `rc.setBookmark` so the post-commit re-reads see the write.
-    expect(result.bookmark).toBe('bk-after-write');
-    // The real write still happened over the recording factory's client.
-    expect(await t.db.select().from(products)).toHaveLength(1);
-  });
-});
 
 describe('runPromoteIngest', () => {
   it('creates a product with vendor and taxonomy', async () => {
@@ -792,7 +742,6 @@ describe('runPromoteIngest', () => {
         env: baseEnv,
         request: new Request('http://localhost:8787/api/promote'),
         waitUntil: () => {},
-        bookmark: () => null,
       };
       const deps: PromoteIngestDeps = {
         dbFor: t.factory,
@@ -849,7 +798,6 @@ describe('runPromoteIngest', () => {
       env: baseEnv,
       request: new Request('http://localhost:8787/api/promote'),
       waitUntil: () => {},
-      bookmark: () => null,
     });
     const ledgerDeps = (): PromoteIngestDeps => ({
       dbFor: t.factory,
@@ -939,7 +887,7 @@ describe('runPromoteIngest', () => {
       const first = await ingest(REVIT, LEDGER_JOB);
 
       // If the replay reached the batch at all, this spy would fire.
-      const batch = vi.spyOn(t.db, 'batch');
+      const batch = vi.spyOn(t.db.$client, 'exclusive');
       const second = await ingest(REVIT, LEDGER_JOB);
 
       expect(batch).not.toHaveBeenCalled();
@@ -969,10 +917,20 @@ describe('runPromoteIngest', () => {
 
     it('still returns 409 SLUG_CONFLICT when a jobId is supplied', async () => {
       // The new duplicate branch must not swallow the AECI-98 path.
-      t.db.batch = (() =>
-        Promise.reject(new Error('UNIQUE constraint failed: products.slug'))) as never;
+      // A racing promote takes the slug between this one's plan and its batch, so the
+      // batch trips the real `products` slug key after the ledger insert.
+      const deps: PromoteIngestDeps = {
+        ...ledgerDeps(),
+        dbFor: racingFactory(t.factory, async () => {
+          await seedProduct(uuid(90), 'revit', 'Revit');
+        }),
+      };
 
-      await expect(ingest(REVIT, LEDGER_JOB)).rejects.toMatchObject({
+      await expect(
+        runPromoteIngest(ledgerRc(), PromotePayloadSchema.parse(REVIT), deps, {
+          jobId: LEDGER_JOB,
+        }),
+      ).rejects.toMatchObject({
         status: 409,
         code: 'SLUG_CONFLICT',
       });
@@ -1328,11 +1286,19 @@ describe('runPromoteIngest', () => {
   });
 
   it('returns 409 SLUG_CONFLICT when the batch trips a slug unique constraint', async () => {
-    // Inject the SQLite UNIQUE error the DB would raise on a racing duplicate slug.
-    (t.db as unknown as { batch: () => Promise<unknown[]> }).batch = () =>
-      Promise.reject(new Error('UNIQUE constraint failed: products.slug'));
-
-    const res = await promote({ product: { ref: 'p1', name: 'Revit' } });
+    // A racing promote takes the slug between this one's plan and its batch, so the
+    // batch trips the real `products` slug key.
+    const app = buildApp({
+      dbFor: racingFactory(t.factory, async () => {
+        await seedProduct(uuid(90), 'revit', 'Revit');
+      }),
+    });
+    const res = await app.request(
+      '/api/promote',
+      post({ product: { ref: 'p1', name: 'Revit' } }),
+      baseEnv,
+      fakeExecutionContext(),
+    );
     expect(res.status).toBe(409);
     const b = (await res.json()) as {
       error: { code: string; details?: { target?: unknown } };
@@ -1344,14 +1310,27 @@ describe('runPromoteIngest', () => {
   });
 
   it('still returns 500 for a non-slug unique violation (no mislabeling)', async () => {
-    (t.db as unknown as { batch: () => Promise<unknown[]> }).batch = () =>
-      Promise.reject(
-        new Error(
-          'UNIQUE constraint failed: product_vendors.product_id, product_vendors.vendor_id',
-        ),
-      );
-
-    const res = await promote({ product: { ref: 'p1', name: 'Revit' } });
+    // The error `pg` raises for a unique key, wrapped as Drizzle wraps it.
+    const unique = Object.assign(
+      new Error('duplicate key value violates unique constraint "product_vendors_pkey"'),
+      {
+        code: '23505',
+        table: 'product_vendors',
+        constraint: 'product_vendors_pkey',
+        detail: 'Key (product_id, vendor_id)=(p, v) already exists.',
+      },
+    );
+    const app = buildApp({
+      dbFor: () => ({
+        db: withFailingBatches(t.db, () => new Error('Failed query', { cause: unique })),
+      }),
+    });
+    const res = await app.request(
+      '/api/promote',
+      post({ product: { ref: 'p1', name: 'Revit' } }),
+      baseEnv,
+      fakeExecutionContext(),
+    );
     expect(res.status).toBe(500);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('INTERNAL_ERROR');
   });
@@ -1581,12 +1560,7 @@ describe('runPromoteIngest — trades ingest (AECI-542)', () => {
 
   it('writes the join rows and the product audit row in ONE atomic batch (§26.1)', async () => {
     await seedTrade(uuid(1), 'electrical', 'Electrical');
-    const realBatch = t.db.batch.bind(t.db) as (s: unknown[]) => Promise<unknown[]>;
-    let batchCalls = 0;
-    (t.db as unknown as { batch: (s: unknown[]) => Promise<unknown[]> }).batch = (stmts) => {
-      batchCalls += 1;
-      return realBatch(stmts);
-    };
+    const exclusive = vi.spyOn(t.db.$client, 'exclusive');
 
     const res = await promote({
       product: { ref: 'p1', name: 'Revit', trades: ['electrical'] },
@@ -1595,7 +1569,7 @@ describe('runPromoteIngest — trades ingest (AECI-542)', () => {
     expect(res.status).toBe(200);
     const b = (await res.json()) as Body;
     // One batch — so the join rows and the audit row commit or roll back together.
-    expect(batchCalls).toBe(1);
+    expect(exclusive).toHaveBeenCalledTimes(1);
     expect(await tradeSlugsFor(b.product.id)).toEqual(['electrical']);
     // Resolve-only: the product audit row lands, but no term was minted, so there
     // is no `trade.created` action to log.
@@ -2697,7 +2671,6 @@ describe('runPromoteIngest — claims ingest (AECI-297)', () => {
       env: baseEnv,
       request: new Request('http://localhost:8787/api/promote'),
       waitUntil: () => {},
-      bookmark: () => null,
     };
     const result = await runPromoteIngest(
       rc,
@@ -2715,7 +2688,7 @@ describe('runPromoteIngest — claims ingest (AECI-297)', () => {
         ],
       }),
       {
-        dbFor: recordingFactory(t.db).factory,
+        dbFor: t.factory,
         syncAlgolia: noopAlgolia,
         notifyIndexNow: noopIndexNow,
         refreshHomeStats: noopHomeStats,
@@ -3676,26 +3649,17 @@ describe('runPromoteIngest — replace-by-origin claim coexistence (AECI-604)', 
     const OTHER = uuid(51);
     await seedVendor(OTHER, 'bentley', 'Bentley');
     await seedClaim(uuid(30), RFIS, 'a_to_b');
-    const racing: DbFactory = (env, opts) => {
-      const ctx = t.factory(env, opts);
-      const batch = ctx.db.batch.bind(ctx.db);
-      let fired = false;
-      (ctx.db as unknown as { batch: typeof batch }).batch = (async (stmts: never) => {
-        if (!fired) {
-          fired = true;
-          await t.run(
-            `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-            uuid(62),
-            uuid(30),
-            VENDOR,
-            OTHER,
-            '2026-10-29T00:00:00.000Z',
-          );
-        }
-        return batch(stmts);
-      }) as typeof batch;
-      return ctx;
-    };
+    const racing = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
+      await t.run(
+        `INSERT INTO claim_threads (id, claim_id, vendor_a_id, vendor_b_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+        uuid(62),
+        uuid(30),
+        VENDOR,
+        OTHER,
+        '2026-10-29T00:00:00.000Z',
+      );
+    });
 
     const res = await buildApp({ dbFor: racing }).request(
       '/api/promote',
@@ -4309,7 +4273,6 @@ describe('IndexNow submission after promote (AECI-236)', () => {
     env,
     request: new Request('http://localhost:8787/api/promote'),
     waitUntil: () => {},
-    bookmark: () => null,
   });
 
   /** A minimal committed-promote response: one created product, nothing else.
@@ -4470,7 +4433,6 @@ describe('IndexNow submission after promote (AECI-236)', () => {
         response: productResponse(),
         removedTradeSlugs: [],
         wrote: false,
-        bookmark: null,
         auditEntries: [],
         staleSupabaseIds: [],
       } as unknown as Parameters<typeof dispatchPromoteHooks>[1],
@@ -4614,7 +4576,6 @@ describe('home-stats refresh after promote (AECI-305 → WC-5 / AECI-319)', () =
         env: { ...baseEnv, POSTHOG_PROJECT_KEY: 'phc_test' },
         waitUntil: () => {},
         request: new Request('https://api.local/api/promote', { method: 'POST' }),
-        bookmark: () => null,
       };
       await refreshHomeStatsAfterPromote(rc, t.db);
 
@@ -5418,9 +5379,15 @@ describe('createPromoteHandler — review-app curation fields are not stored', (
     expect(vendor).toEqual({ company_name: 'Autodesk' });
 
     const columnsOf = async (table: string) =>
-      ((await t.all(`SELECT name FROM pragma_table_info(?)`, table)) as { name: string }[]).map(
-        (c) => c.name,
-      );
+      (
+        (await t.all(
+          `SELECT column_name AS name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = ?`,
+          table,
+        )) as { name: string }[]
+      ).map((c) => c.name);
+    // The query reads the live columns: a known one is there.
+    expect(await columnsOf('products')).toContain('description');
     expect(await columnsOf('products')).not.toContain('research_notes');
     expect(await columnsOf('vendors')).not.toContain('source_url');
   });
@@ -5497,8 +5464,8 @@ describe('AECI-955 promote logo ownership', () => {
     await seedVendor(vendorId, 'logo-vendor', 'Logo vendor');
     await seedProduct(productId, 'logo-product', 'Logo product');
     // The planner sees null ownership; only SQL-time checks can preserve this save.
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (queries) => {
       await t.run(
         "UPDATE vendors SET logo_url = ?, logo_source = 'admin' WHERE id = ?",
         'https://local.example/vendor.png',
@@ -5636,8 +5603,8 @@ describe('AECI-963 promote usefulness ownership', () => {
   it('preserves a vendor save made after planning but before the batch commits', async () => {
     // The planner reads `usefulness_source: null`, so only the SQL-time CASE can
     // save this. If the guard ever moves into the planner, this test fails.
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementationOnce(async (queries) => {
+    const original = t.db.$client.exclusive.bind(t.db.$client);
+    vi.spyOn(t.db.$client, 'exclusive').mockImplementationOnce(async (queries) => {
       await t.run(
         "UPDATE products SET usefulness = ?, usefulness_source = 'vendor' WHERE id = ?",
         JSON.stringify(vendorBlock),
@@ -6017,7 +5984,6 @@ describe('promote refreshes every vendor whose reach moved (AECI-1897)', () => {
       env: baseEnv,
       request: new Request('http://localhost:8787/api/promote'),
       waitUntil: () => {},
-      bookmark: () => null,
     };
     const deps: PromoteIngestDeps = { dbFor: t.factory };
     const first = await runPromoteIngest(rc, payload, deps, { jobId: 'job-1897' });

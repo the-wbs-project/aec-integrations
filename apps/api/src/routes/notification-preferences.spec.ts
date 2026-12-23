@@ -28,6 +28,18 @@ import {
   createNudgeMuteHandler,
   createUpdateNotificationPreferencesHandler,
 } from './notification-preferences';
+import { runBatch } from '../db/batch';
+
+// AECI-2627: `runBatch` wrapped in a pass-through spy, so a test can count the
+// batches a request runs and the statements each one holds, as it did on `db.batch`.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const batchSpy = vi.mocked(runBatch);
+beforeEach(() => {
+  batchSpy.mockReset();
+});
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -168,10 +180,11 @@ describe('PUT /api/vendor/notification-preferences', () => {
   });
 
   it('writes the preference and its audit row in ONE db.batch', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     await put({ nudges_muted: true });
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(2);
+    expect(batch.mock.calls[0]![1]).toHaveLength(2);
   });
 
   it('rolls the preference back when its audit row cannot be written', async () => {
@@ -195,7 +208,8 @@ describe('PUT /api/vendor/notification-preferences', () => {
   });
 
   it('an unmute from a seat with no row writes no row and no audit row', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     const res = await put({ nudges_muted: false });
     expect(res).toEqual({ status: 200, body: { nudges_muted: false, nudges_muted_at: null } });
     expect(batch).not.toHaveBeenCalled();
@@ -207,10 +221,11 @@ describe('PUT /api/vendor/notification-preferences', () => {
     await put({ nudges_muted: true });
     const mutedToken = (await prefRows())[0]!.muteToken;
 
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     await put({ nudges_muted: false });
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(2);
+    expect(batch.mock.calls[0]![1]).toHaveLength(2);
 
     const [row] = await prefRows();
     expect(row!.muteToken).toMatch(/^[0-9a-f-]{36}$/);

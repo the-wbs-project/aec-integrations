@@ -39,6 +39,18 @@ import { buildAppWithHandler, fakeExecutionContext, noSession } from '../test/he
 import { createListingRequestHandler } from './listing-requests';
 import { createConfirmRequestHandler } from './request-confirmations';
 import { createClaimSubmitHandler } from './requests';
+import { runBatch } from '../db/batch';
+
+// AECI-2627: `runBatch` wrapped in a pass-through spy, so a test can count the
+// batches a request runs and the statements each one holds, as it did on `db.batch`.
+vi.mock('../db/batch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/batch')>();
+  return { ...actual, runBatch: vi.fn(actual.runBatch) };
+});
+const batchSpy = vi.mocked(runBatch);
+beforeEach(() => {
+  batchSpy.mockReset();
+});
 
 vi.mock('../lib/notifications/send-ledger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/notifications/send-ledger')>();
@@ -196,7 +208,8 @@ function tokenFromMail(): string {
 
 describe('POST /api/requests/claim, anonymous (the confirm path)', () => {
   it('writes only the pending row and its audit row, in one batch', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     const res = await submitClaim(claimBody, {
       headers: { 'cf-connecting-ip': '198.51.100.7', 'user-agent': 'Mozilla/5.0 (submit)' },
     });
@@ -210,7 +223,7 @@ describe('POST /api/requests/claim, anonymous (the confirm path)', () => {
     expect(json.message).toMatch(/not sent until you click the link/);
 
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0]![0]).toHaveLength(2);
+    expect(batch.mock.calls[0]![1]).toHaveLength(2);
 
     const [pending] = await t.db.select().from(requestConfirmations);
     expect(pending).toMatchObject({
@@ -405,11 +418,14 @@ describe('POST /api/requests/confirm, a claim', () => {
     const token = tokenFromMail();
     // The winner commits between this confirm's read and its batch: stamp the row,
     // then fail the batch the way the request's primary key would.
-    vi.spyOn(t.db, 'batch').mockImplementationOnce(async () => {
+    batchSpy.mockImplementationOnce(async () => {
       await t.db
         .update(requestConfirmations)
         .set({ confirmedAt: new Date().toISOString(), payload: null });
-      throw new Error('D1_ERROR: UNIQUE constraint failed: vendor_requests.id');
+      throw Object.assign(
+        new Error('duplicate key value violates unique constraint "vendor_requests_pkey"'),
+        { code: '23505', constraint: 'vendor_requests_pkey' },
+      );
     });
     fetchSpy.mockClear();
     const res = await confirm(token);
@@ -422,7 +438,7 @@ describe('POST /api/requests/confirm, a claim', () => {
   it('a batch failure with the row still unconfirmed is a 500, not a false success', async () => {
     await submitClaim();
     const token = tokenFromMail();
-    vi.spyOn(t.db, 'batch').mockRejectedValueOnce(new Error('D1 down'));
+    batchSpy.mockRejectedValueOnce(new Error('D1 down'));
     const res = await confirm(token);
     expect(res.status).toBe(500);
     expect(await t.db.select().from(vendorRequests)).toHaveLength(0);
@@ -830,7 +846,8 @@ describe('runRequestConfirmationExpiry', () => {
       .set({ expiresAt: '2026-01-01T00:00:00.000Z' })
       .where(eq(requestConfirmations.id, rows[1]!.id));
     const before = (await t.db.select().from(auditLog)).length;
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
 
     const result = await runRequestConfirmationExpiry(t.db);
     expect(result).toMatchObject({ deleted: 2, unconfirmed: 1, capped: 0 });
@@ -847,7 +864,8 @@ describe('runRequestConfirmationExpiry', () => {
 
   it('writes nothing when nothing has expired', async () => {
     await submitClaim();
-    const batch = vi.spyOn(t.db, 'batch');
+    batchSpy.mockClear();
+    const batch = batchSpy;
     expect(await runRequestConfirmationExpiry(t.db)).toMatchObject({ deleted: 0 });
     expect(batch).not.toHaveBeenCalled();
   });

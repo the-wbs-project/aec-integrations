@@ -327,16 +327,23 @@ describe('logo routes', () => {
   });
   it('rolls the logo back when the audit insert fails', async () => {
     await t.exec(
-      "CREATE TRIGGER fail_logo_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'audit failed'); END",
+      `CREATE FUNCTION fail_logo_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'audit failed'; END $$;
+       CREATE TRIGGER fail_logo_audit BEFORE INSERT ON audit_log
+         FOR EACH ROW EXECUTE FUNCTION fail_logo_audit();`,
     );
-    expect(
-      (
-        await patch(`/api/admin/vendors/${uuid(2)}/logo`, {
-          logo_url: 'https://example.com/new.png',
-          reason: REASON,
-        })
-      ).status,
-    ).toBe(500);
+    try {
+      expect(
+        (
+          await patch(`/api/admin/vendors/${uuid(2)}/logo`, {
+            logo_url: 'https://example.com/new.png',
+            reason: REASON,
+          })
+        ).status,
+      ).toBe(500);
+    } finally {
+      await t.exec('DROP TRIGGER fail_logo_audit ON audit_log; DROP FUNCTION fail_logo_audit();');
+    }
     expect((await t.db.select().from(vendors))[0]).toMatchObject({
       logoUrl: null,
       logoSource: null,

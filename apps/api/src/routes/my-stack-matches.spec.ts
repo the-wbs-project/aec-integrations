@@ -602,10 +602,15 @@ describe('GET /api/account/stack/matches', () => {
     const SOLO = u(904);
     beforeEach(async () => {
       // Both tables forbid a self-edge by CHECK. The match rule must not lean on that,
-      // so the rows go in with the checks off. SOLO's whole stack is S1.
+      // so the rows go in with the checks dropped. SOLO's whole stack is S1. Postgres
+      // cannot switch a CHECK off, so the two are dropped. The schema then differs from
+      // the template, and the next `makeTestDb` clones a fresh database.
       await t.db.insert(profiles).values({ id: SOLO });
       await t.db.insert(stackItems).values({ profileId: SOLO, productId: S1 });
-      await t.exec('PRAGMA ignore_check_constraints = ON');
+      await t.exec(
+        `ALTER TABLE integrations DROP CONSTRAINT integrations_distinct_endpoints_check;
+         ALTER TABLE connector_evidenced_pairs DROP CONSTRAINT connector_evidenced_pairs_canonical_order;`,
+      );
       await t.run(
         `INSERT INTO integrations (id, source_product_id, target_product_id, name, created_at, updated_at)
            SELECT ?, ?, ?, 'S1 to S1', created_at, updated_at FROM integrations WHERE id = ?`,
@@ -622,7 +627,6 @@ describe('GET /api/account/stack/matches', () => {
         S1,
         u(71),
       );
-      await t.exec('PRAGMA ignore_check_constraints = OFF');
     });
 
     it('the rows exist, on both arms', async () => {

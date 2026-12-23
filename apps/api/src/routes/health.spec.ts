@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AppPgClient, drizzleOver } from '../db/pg-client';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { createHealthHandler, HEALTH_DB_ERROR } from './health';
@@ -44,8 +45,17 @@ describe('GET /api/health', () => {
   });
 
   it('returns 500 db:error when the query throws', async () => {
-    t.dispose(); // close the connection → the SELECT 1 throws
-    const res = await app().request('/api/health', {}, TEST_ENV, fakeExecutionContext());
+    // A client whose connection is closed: the SELECT 1 throws. The worker's shared
+    // connection stays open for the next test, so a closed client stands in for it.
+    const closed = new AppPgClient(() => {
+      throw new Error('connection closed');
+    });
+    await closed.end();
+    const res = await buildAppWithHandler({
+      method: 'get',
+      path: '/api/health',
+      handler: createHealthHandler(() => ({ db: drizzleOver(closed) })),
+    }).request('/api/health', {}, TEST_ENV, fakeExecutionContext());
     expect(res.status).toBe(500);
     const body = (await res.json()) as { ok: boolean; db: string };
     expect(body.ok).toBe(false);

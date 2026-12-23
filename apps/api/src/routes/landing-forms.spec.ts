@@ -10,10 +10,9 @@ import { LANDING_CF_HEADERS } from '@aeci/shared';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { bookmarkMiddleware } from '../bookmark-middleware';
 import { feedback, mailingList } from '../db/schema';
 import type { Env } from '../env';
-import { makeTestDb, recordingFactory, type TestDb } from '../test/d1';
+import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import {
   createFeedbackHandler,
@@ -207,34 +206,6 @@ describe('POST /api/subscribe', () => {
     const after = await onlyMailingRow();
     expect(after.unsubscribedAt).toBeNull();
     expect(after.unsubscribeToken).toBe(token);
-    expect(await t.db.select().from(mailingList)).toHaveLength(1);
-  });
-
-  // AECI-250 — subscribe is the single-insert write shape: it anchors first-primary
-  // + emits the bookmark (feedback/page-views deliberately don't — see handlers).
-  it('threads first-primary into getDb and emits x-d1-bookmark', async () => {
-    const rec = recordingFactory(t.db);
-    rec.setBookmark('bk-sub');
-    const env = { ...TEST_ENV } as Env;
-
-    const app = new Hono<{ Bindings: Env }>();
-    app.use('*', bookmarkMiddleware());
-    app.post('/api/subscribe', createSubscribeHandler(rec.factory));
-
-    const res = await app.request(
-      '/api/subscribe',
-      {
-        method: 'POST',
-        body: JSON.stringify({ email: 'ryw@example.com' }),
-        headers: { 'content-type': 'application/json', 'x-d1-bookmark': 'in-7' },
-      },
-      env,
-      fakeExecutionContext(),
-    );
-
-    expect(res.status).toBe(201);
-    expect(rec.calls[0]).toEqual({ bookmark: 'in-7', constraint: 'first-primary' });
-    expect(res.headers.get('x-d1-bookmark')).toBe('bk-sub');
     expect(await t.db.select().from(mailingList)).toHaveLength(1);
   });
 });

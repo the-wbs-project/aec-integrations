@@ -19,7 +19,9 @@ import {
   taxonomyDataObjects,
 } from '../db/schema';
 import type { Env } from '../env';
+import type { DbFactory } from '../lib/handler-utils';
 import { extensionHostSlugs } from '../lib/product-extensions';
+import { raceBeforeBatchLedBy } from '../test/batch-statements';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
   dispatchPromoteHooks,
@@ -59,7 +61,6 @@ const rc = (
   waitUntil: (p) => {
     waits.push(p);
   },
-  bookmark: () => null,
 });
 const deps = (): PromoteIngestDeps => ({
   dbFor: t.factory,
@@ -67,10 +68,15 @@ const deps = (): PromoteIngestDeps => ({
   notifyIndexNow: async () => {},
   refreshHomeStats: async () => {},
 });
-const ingest = (product: Record<string, unknown>) =>
-  runPromoteIngest(rc(), PromotePayloadSchema.parse({ product }), deps(), {
-    jobId: `relations-${++jobN}`,
-  });
+const ingest = (product: Record<string, unknown>, dbFor: DbFactory = t.factory) =>
+  runPromoteIngest(
+    rc(),
+    PromotePayloadSchema.parse({ product }),
+    { ...deps(), dbFor },
+    {
+      jobId: `relations-${++jobN}`,
+    },
+  );
 
 const moduleRows = () =>
   t.db
@@ -229,29 +235,18 @@ describe('promote moduleOf (§14.6)', () => {
   // The commit-time nesting sentinel: an admin links MODULE_A under PLATFORM_2 between
   // the plan and the batch of a promote that makes PLATFORM_2 a module of PLATFORM.
   it('fails the job when the platform-to-be gains a module between the plan and the batch', async () => {
-    const original = t.db.batch.bind(t.db);
-    let fired = false;
-    vi.spyOn(t.db, 'batch').mockImplementation(async (queries) => {
-      const sqlText = JSON.stringify(
-        queries.map((q) => (q as { toSQL?: () => unknown }).toSQL?.()),
-      );
-      if (!fired && sqlText.includes('promote_jobs')) {
-        fired = true;
-        await t.db
-          .insert(productExtensions)
-          .values({ productId: MODULE_A, hostProductId: PLATFORM_2, kind: 'module' });
-      }
-      return original(queries);
+    const race = raceBeforeBatchLedBy(t, /^insert into "promote_jobs"/i, async () => {
+      await t.db
+        .insert(productExtensions)
+        .values({ productId: MODULE_A, hostProductId: PLATFORM_2, kind: 'module' });
     });
     await expect(
-      ingest({
-        ref: 'p',
-        supabaseId: PLATFORM_2,
-        name: 'Forma',
-        moduleOf: { supabaseId: PLATFORM },
-      }),
+      ingest(
+        { ref: 'p', supabaseId: PLATFORM_2, name: 'Forma', moduleOf: { supabaseId: PLATFORM } },
+        race.factory,
+      ),
     ).rejects.toMatchObject({ status: 409, code: 'MODULE_LINK_CHANGED_DURING_PROMOTE' });
-    vi.restoreAllMocks();
+    expect(race.fired()).toBe(true);
     // Nothing from the promote committed: no link, no audit row, no ledger row.
     expect(await moduleRows()).not.toContainEqual({ productId: PLATFORM_2, host: PLATFORM });
     expect(await actions()).toEqual([]);
@@ -398,26 +393,17 @@ describe('promote dataObjects (§14.4, §14.6)', () => {
   // The fence is in the SQL: a vendor edit landing after the plan still wins.
   it('the SQL fence holds when the vendor edits between the plan and the batch', async () => {
     await t.db.insert(productDataObjects).values({ productId: MODULE_B, dataObjectId: DO_BUDGETS });
-    const original = t.db.batch.bind(t.db);
-    vi.spyOn(t.db, 'batch').mockImplementation(async (queries) => {
-      const sqlText = JSON.stringify(
-        queries.map((q) => (q as { toSQL?: () => unknown }).toSQL?.()),
-      );
-      if (sqlText.includes('product_data_objects') && sqlText.includes('promote_jobs')) {
-        await t.db
-          .update(products)
-          .set({ dataObjectsSource: 'vendor' })
-          .where(eq(products.id, MODULE_B));
-      }
-      return original(queries);
+    const race = raceBeforeBatchLedBy(t, /^insert into "promote_jobs"/i, async () => {
+      await t.db
+        .update(products)
+        .set({ dataObjectsSource: 'vendor' })
+        .where(eq(products.id, MODULE_B));
     });
-    const { auditEntries } = await ingest({
-      ref: 'p',
-      supabaseId: MODULE_B,
-      name: 'Keystone Financials',
-      dataObjects: ['inspections'],
-    });
-    vi.restoreAllMocks();
+    const { auditEntries } = await ingest(
+      { ref: 'p', supabaseId: MODULE_B, name: 'Keystone Financials', dataObjects: ['inspections'] },
+      race.factory,
+    );
+    expect(race.fired()).toBe(true);
     expect(await listOf(MODULE_B)).toEqual(['budgets']);
     // The audit row is gated on the same fence: no phantom row, and no forward.
     expect(await actions()).toEqual(['product.updated']);

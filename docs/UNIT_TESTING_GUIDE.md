@@ -159,6 +159,8 @@ Don't mock the Drizzle client deeply. Mock the specific call you're hitting (`db
 
 **Race windows: use `racingFactory`, never patch the shared client.** A race test lands a concurrent write between a handler's read and its batch. Build that factory with `racingFactory(t.factory, before)` or `wrappedFactory(t.factory, wrap)` from `apps/api/src/test/racing-factory.ts`. `before(attempt)` runs ahead of each batch attempt. `attempt` counts attempts across every request the factory serves, so a one-shot race is `attempt === 1`. The helpers hand each request a fresh prototype-linked `db` whose `$client.exclusive` runs the wrapper (AECI-1111). `racing-factory.spec.ts` pins that property.
 
+**Reading a batch's SQL: use `test/batch-statements.ts`.** A batch is a transaction, not a statement list, so there is nothing to call `toSQL()` on. `batchRecordingFactory(t)` records the SQL of each batch attempt, without `BEGIN`, `COMMIT` and `ROLLBACK`. The promote specs read it to pin the `promote_jobs` ledger insert as the first statement (ADR 0021). Bound parameters are not in the text. When a flow also reads in batches of its own, `raceBeforeBatchLedBy(t, /^insert into "promote_jobs"/i, race)` runs the race just before the batch that statement leads, and `fired()` confirms it ran (AECI-2627).
+
 **Seed and read raw SQL through the async harness API.**
 
 | Method | Use |
