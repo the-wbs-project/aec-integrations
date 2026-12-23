@@ -835,7 +835,7 @@ export async function checkLogo404Sample(
 /** AECI-1060: the digest shows {@link SAMPLE_LIMIT} lines per check. Past that, the note
  *  names the ops script that prints every line of the link-check findings. */
 export const LINK_CHECK_FULL_LIST_COMMAND =
-  'pnpm --filter @aeci/api ops:list-dead-links -- --env production';
+  'pnpm --filter @aeci/api ops:list-dead-links -- --env production --allow-production';
 
 function withFullListNote(finding: CheckFinding): CheckFinding {
   return finding.lines.length > SAMPLE_LIMIT

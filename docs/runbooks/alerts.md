@@ -1328,8 +1328,8 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > says "vendor-held", promote refuses that row. Contact the vendor while its claim is live. If the
 > claim has ended, an admin can use "Return records to AECi" on the vendor, then fix it in the review
 > app. The digest shows 10 lines per check. For the full list, run
-> `pnpm --filter @aeci/api ops:list-dead-links -- --env production` with a D1-read
-> `CLOUDFLARE_API_TOKEN`. A link that leaves every
+> `pnpm --filter @aeci/api ops:list-dead-links -- --env production --allow-production` with
+> `AECI_PG_URL_PRODUCTION_READONLY` set. A link that leaves every
 > public page drops off the list at once, so does a corrected one: the old URL is no longer on a
 > page. The new URL is checked at the next weekly run. Do not edit
 > `outbound_link_checks` by hand. If the Tuesday run is missing, look for `aeci.link_check.crashed` in

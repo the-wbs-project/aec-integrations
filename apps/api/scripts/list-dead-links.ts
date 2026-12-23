@@ -1,138 +1,92 @@
 /**
- * list-dead-links.ts — the full outbound link-check findings for one tier (AECI-1060).
+ * list-dead-links.ts: the full outbound link-check findings for one tier (AECI-1060).
  *
  * The data-quality digest and `/admin/system` show at most 10 lines per check
  * (`SAMPLE_LIMIT`). This prints every line of `outbound_links_dead` and
  * `outbound_links_unverifiable`, so an operator can work through all of them.
  *
- * It runs the digest's own check functions (`lib/outbound-links.ts`) through Drizzle's
- * `sqlite-proxy` driver over the D1 HTTP `/raw` endpoint. The query code is the same,
- * so the list cannot drift from what the digest counts.
+ * It runs the digest's own check functions (`lib/outbound-links.ts`) through the app's
+ * Drizzle client over one direct Postgres connection (`scripts/lib/pg-script.ts`,
+ * AECI-2636). The query code is the same, so the list cannot drift from what the digest
+ * counts.
  *
  * SAFETY:
- *   - Read-only. Only SELECT statements are sent; any other statement throws first.
+ *   - Read-only. It connects as the `readonly` role and sets the session read-only, so
+ *     a write fails in Postgres before it runs.
+ *   - Production needs `--allow-production`.
  *
- * USAGE (from the repo root, with `CLOUDFLARE_API_TOKEN` set: Account → D1 → Read):
- *   pnpm --filter @aeci/api ops:list-dead-links -- --env production
- *   pnpm --filter @aeci/api ops:list-dead-links -- --env production --dead-only
+ * USAGE (from the repo root, with `AECI_PG_URL_<TIER>_READONLY` set):
+ *   pnpm --filter @aeci/api ops:list-dead-links -- --env production --allow-production
+ *   pnpm --filter @aeci/api ops:list-dead-links -- --env production --allow-production --dead-only
  *
  * Flags:
- *   --env staging|demo|production   the tier to read (required)
- *   --dead-only                     skip the failing (5xx, timeout) list
+ *   --env local|staging|demo|production   the tier to read (required)
+ *   --allow-production                    required for production
+ *   --dead-only                           skip the failing (5xx, timeout) list
  */
 
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
-
-import { drizzle } from 'drizzle-orm/sqlite-proxy';
-
-import type { Db } from '../src/db/client';
-import * as schema from '../src/db/schema';
 import { checkOutboundLinksDead, checkOutboundLinksUnverifiable } from '../src/lib/outbound-links';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
+import { describePgTarget, parsePgScriptArgs, type PgScriptArgs } from './lib/pg-script';
 
-const TIERS = ['staging', 'demo', 'production'] as const;
-type Tier = (typeof TIERS)[number];
+export type ListDeadLinksArgs =
+  | { ok: true; pg: PgScriptArgs; deadOnly: boolean }
+  | { ok: false; error: string };
 
-interface WranglerConfig {
-  account_id: string;
-  env: Record<string, { d1_databases?: { binding: string; database_id: string }[] }>;
-}
-
-/** Whole-line comments and trailing commas only, as the wrangler specs parse it. */
-export function parseWranglerConfig(raw: string): WranglerConfig {
-  return JSON.parse(
-    raw
-      .split('\n')
-      .filter((line) => !line.trim().startsWith('//'))
-      .join('\n')
-      .replace(/,(\s*[}\]])/g, '$1'),
-  ) as WranglerConfig;
-}
-
-/** The account and the `DB` binding's database id for a tier. */
-export function d1Target(config: WranglerConfig, tier: Tier): { accountId: string; dbId: string } {
-  const db = config.env[tier]?.d1_databases?.find((d) => d.binding === 'DB');
-  if (!db) throw new Error(`no DB binding for env "${tier}" in wrangler.jsonc`);
-  return { accountId: config.account_id, dbId: db.database_id };
-}
-
-type ProxyMethod = 'run' | 'all' | 'values' | 'get';
-
-/**
- * The `sqlite-proxy` callback: one statement to D1's `/raw` endpoint, which returns rows
- * as arrays in column order (what the proxy driver expects). Refuses any statement that
- * is not a SELECT.
- */
-export function d1RawProxy(opts: {
-  accountId: string;
-  dbId: string;
-  token: string;
-  fetchImpl?: typeof fetch;
-}) {
-  const url = `https://api.cloudflare.com/client/v4/accounts/${opts.accountId}/d1/database/${opts.dbId}/raw`;
-  return async (
-    sql: string,
-    params: unknown[],
-    method: ProxyMethod,
-  ): Promise<{ rows: unknown[] }> => {
-    if (!/^\s*(select|with)\b/i.test(sql)) {
-      throw new Error(`refusing a non-SELECT statement: ${sql.slice(0, 40)}`);
-    }
-    const res = await (opts.fetchImpl ?? fetch)(url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${opts.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ sql, params }),
-    });
-    const body = (await res.json()) as {
-      success: boolean;
-      errors?: { message: string }[];
-      result?: { results?: { rows?: unknown[][] } }[];
-    };
-    if (!res.ok || !body.success) {
-      const reason = body.errors?.map((e) => e.message).join('; ') ?? `HTTP ${res.status}`;
-      throw new Error(`D1 query failed: ${reason}`);
-    }
-    const rows = body.result?.[0]?.results?.rows ?? [];
-    return { rows: method === 'get' ? (rows[0] ?? []) : rows };
-  };
-}
-
-async function main(): Promise<void> {
-  const { values } = parseArgs({
-    options: { env: { type: 'string' }, 'dead-only': { type: 'boolean', default: false } },
-  });
-  const tier = values.env as Tier | undefined;
-  if (!tier || !TIERS.includes(tier)) {
-    console.error(`--env must be one of ${TIERS.join(', ')}`);
-    process.exit(2);
+/** `--env` (or `--local`), `--allow-production` and `--dead-only`. Anything else is refused. */
+export function parseListDeadLinksArgs(argv: readonly string[]): ListDeadLinksArgs {
+  const parsed = parsePgScriptArgs(argv, { role: 'readonly', supportsDryRun: false });
+  if (!parsed.ok) return parsed;
+  let deadOnly = false;
+  for (const a of parsed.args.rest) {
+    if (a === '--dead-only') deadOnly = true;
+    else return { ok: false, error: `Unknown argument: ${a}` };
   }
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (!token) {
-    console.error('CLOUDFLARE_API_TOKEN is unset (needs Account → D1 → Read).');
-    process.exit(2);
-  }
-  const config = parseWranglerConfig(
-    readFileSync(fileURLToPath(new URL('../wrangler.jsonc', import.meta.url)), 'utf8'),
-  );
-  const db = drizzle(d1RawProxy({ ...d1Target(config, tier), token }), {
-    schema,
-  }) as unknown as Db;
+  return { ok: true, pg: parsed.args, deadOnly };
+}
 
-  const dead = await checkOutboundLinksDead(db);
-  console.log(`Dead on two consecutive weekly checks (${dead.lines.length}), ${tier}:`);
-  for (const line of dead.lines) console.log(`  ${line}`);
-  if (!values['dead-only']) {
-    const failing = await checkOutboundLinksUnverifiable(db);
-    console.log(`\nFailing on two consecutive weekly checks (${failing.lines.length}), ${tier}:`);
-    for (const line of failing.lines) console.log(`  ${line}`);
+export interface ListDeadLinksIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connection the caller owns (a spec's test database). Not ended here. */
+  sdb?: ScriptDb;
+  log?: (line: string) => void;
+}
+
+export async function main(argv: string[], io: ListDeadLinksIo = {}): Promise<number> {
+  const args = parseListDeadLinksArgs(argv);
+  if (!args.ok) {
+    console.error(args.error);
+    return 2;
+  }
+  const log = io.log ?? ((line: string) => console.log(line));
+  const sdb =
+    io.sdb ?? (await openScriptDb(args.pg, { env: io.env, applicationName: 'list-dead-links' }));
+  try {
+    // A second guard beside the role: every later statement runs read-only.
+    await sdb.client.query('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY');
+    const tier = args.pg.tier;
+    log(`Reading ${describePgTarget(args.pg)}.`);
+    const dead = await checkOutboundLinksDead(sdb.db);
+    log(`Dead on two consecutive weekly checks (${dead.lines.length}), ${tier}:`);
+    for (const line of dead.lines) log(`  ${line}`);
+    if (!args.deadOnly) {
+      const failing = await checkOutboundLinksUnverifiable(sdb.db);
+      log(`\nFailing on two consecutive weekly checks (${failing.lines.length}), ${tier}:`);
+      for (const line of failing.lines) log(`  ${line}`);
+    }
+    return 0;
+  } finally {
+    if (io.sdb) await sdb.client.query('SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE');
+    else await sdb.end();
   }
 }
 
 if (isEntryPoint(import.meta.url)) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  });
+  main(process.argv.slice(2))
+    .then((code) => process.exit(code))
+    .catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    });
 }

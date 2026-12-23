@@ -7340,7 +7340,8 @@ a 429 or a login wall, so they are never checked (AECI-2513).
 still on a public page) and `outbound_links_unverifiable` (`info`, failing on two runs in a row and
 still public, AECI-2515). Neither is a seed obligation: no
 seed writes this table. The digest shows 10 lines per check. `pnpm --filter @aeci/api
-ops:list-dead-links -- --env production` prints every line through the same check functions.
+ops:list-dead-links -- --env production --allow-production` prints every line through the same
+check functions.
 
 **Log-class, not domain state** (ADR 0022, 2026-12-07 amendment). No `audit_log` row on write.
 
