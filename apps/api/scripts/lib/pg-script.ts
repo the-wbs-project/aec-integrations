@@ -353,6 +353,21 @@ export async function pgChanges(c: PgQueryable, text: string, values?: unknown[]
  * and the operator re-runs the dry run first.
  */
 export async function pgTransaction<T>(c: PgQueryable, fn: () => Promise<T>): Promise<T> {
+  // An `AppPgClient` retries a lone read on a fresh connection after a transient error.
+  // Inside a transaction that retry would run outside it, so hold the connection the way
+  // `runBatch` does: a statement inside `exclusive` is never retried.
+  const exclusive = (c as Partial<Exclusive>).exclusive;
+  if (typeof exclusive === 'function') {
+    return exclusive.call(c, () => transactionBody(c, fn)) as Promise<T>;
+  }
+  return transactionBody(c, fn);
+}
+
+interface Exclusive {
+  exclusive<T>(fn: () => Promise<T>): Promise<T>;
+}
+
+async function transactionBody<T>(c: PgQueryable, fn: () => Promise<T>): Promise<T> {
   await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
   try {
     const out = await fn();

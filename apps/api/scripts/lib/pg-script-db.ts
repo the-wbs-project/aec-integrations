@@ -12,12 +12,16 @@
  * schema. Importing this module also installs the app's type parsers (int8 and numeric as
  * numbers, json and jsonb as their text), so a script reads rows in the Worker's shape.
  *
+ * It also turns off the Worker's per-statement start and finish log lines, which would
+ * bury a script's report.
+ *
  * The write freeze is not checked here. A script is an operator act, as a
  * `wrangler d1 execute` run was.
  */
 import pg from 'pg';
 
 import { AppPgClient, drizzleOver, type Db } from '../../src/db/pg-client';
+import { silenceQueryLog } from '../../src/db/query-log';
 import {
   describePgTarget,
   PgScriptError,
@@ -26,6 +30,8 @@ import {
   type ConnectOptions,
   type PgTarget,
 } from './pg-script';
+
+silenceQueryLog();
 
 export interface ScriptDb {
   db: Db;

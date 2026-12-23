@@ -28,6 +28,16 @@ export interface OpenCall {
 
 const openCalls = new Set<OpenCall>();
 let nextCallId = 0;
+let logLines = true;
+
+/**
+ * Stop the start and finish lines in this process. Only an ops script calls it
+ * (`scripts/lib/pg-script-db.ts`): on a terminal the two lines per statement bury the
+ * report. The open-call set is still kept. The Worker never calls it.
+ */
+export function silenceQueryLog(): void {
+  logLines = false;
+}
 
 export interface OpenDbCalls {
   /** Database calls still waiting in this isolate, across every request it is serving. */
@@ -59,12 +69,13 @@ export function beginQuery(op: DbOperation, sql: string): OpenCall {
     if (first) openCalls.delete(first);
   }
   openCalls.add(call);
-  console.log({
-    message: `Starting DB Query - ${new Date(startedAt).toISOString()}`,
-    query_id: call.id,
-    op,
-    sql: call.sql,
-  });
+  if (logLines)
+    console.log({
+      message: `Starting DB Query - ${new Date(startedAt).toISOString()}`,
+      query_id: call.id,
+      op,
+      sql: call.sql,
+    });
   return call;
 }
 
@@ -72,15 +83,16 @@ export function beginQuery(op: DbOperation, sql: string): OpenCall {
 export function finishQuery(call: OpenCall, outcome: 'ok' | 'error', rows?: number | null): void {
   openCalls.delete(call);
   const finishedAt = Date.now();
-  console.log({
-    message: `Finished DB Query ${new Date(finishedAt).toISOString()}`,
-    query_id: call.id,
-    op: call.op,
-    sql: call.sql,
-    outcome,
-    duration_ms: finishedAt - call.startedAt,
-    ...(rows === undefined || rows === null ? {} : { rows }),
-  });
+  if (logLines)
+    console.log({
+      message: `Finished DB Query ${new Date(finishedAt).toISOString()}`,
+      query_id: call.id,
+      op: call.op,
+      sql: call.sql,
+      outcome,
+      duration_ms: finishedAt - call.startedAt,
+      ...(rows === undefined || rows === null ? {} : { rows }),
+    });
 }
 
 /** Run `fn` between a start line and a finish line. */

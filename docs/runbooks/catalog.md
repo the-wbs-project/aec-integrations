@@ -440,7 +440,7 @@ For a production product it is:
    `preview_id`, and wrangler refuses the put until told which (AECI-2300).
 2. Purge the edge cache with the `POST /admin/purge` body the run printed. It needs
    `ADMIN_PURGE_TOKEN`. A vendor retraction says to run it on each tier you touched.
-3. Measure Algolia drift: `db:reconcile-algolia-drift -- --env production`. This is a check. The
+3. Measure Algolia drift: `db:reconcile-algolia-drift -- --env production --allow-production`. This is a check. The
    run already removed its own records. A product run says how many edge records it removed. It
    should report no orphan. When the run says it did not de-index, the drift check finds those
    records. Re-run it with `--apply --allow-production`.
