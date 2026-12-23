@@ -1,9 +1,10 @@
 # Postgres cutover
 
 > **Draft. Do not run.** This runbook waits for the go or no-go ruling (AECI-2600) and for the
-> production cluster (AECI-2646). Neither exists on 2026-12-23. The loader (AECI-2641) and the
-> Postgres migration runner (AECI-2633) are not built, so their commands below are placeholders.
-> The demo rehearsal (AECI-2645) fills in the measured times and corrects the steps.
+> production cluster (AECI-2646). Neither exists on 2026-12-23. The loader (AECI-2641) is built
+> as a draft and tested on a local Postgres only (`apps/api/scripts/pg-load/README.md`). The
+> Postgres migration runner (AECI-2633) is a draft too. The demo rehearsal (AECI-2645) fills in
+> the measured times and corrects the steps.
 
 How to move one tier's app database from D1 to PlanetScale Postgres behind Hyperdrive. Decision
 record: ADR 0065. The production run is AECI-2647. The demo rehearsal is AECI-2645. Staging uses the
@@ -44,30 +45,39 @@ Every box must be checked. Most are other issues.
 
 These need no freeze.
 
-1. **Chris:** apply the Postgres baseline to the tier's empty database. Use AECI-2633's migration
+1. **Chris:** on the machine you will use, load two connection strings of the new database into
+   the shell: the read-only role and the migrator role, both from AECI-2646. The loader reads
+   them by these names (`apps/api/scripts/lib/pg-script.ts`). Each command reads one without
+   echoing it. Paste it at the prompt. Never paste it into Linear or a commit.
+
+   ```bash
+   read -rs AECI_PG_URL_PRODUCTION_READONLY && export AECI_PG_URL_PRODUCTION_READONLY
+   ```
+
+   ```bash
+   read -rs AECI_PG_URL_PRODUCTION_MIGRATOR && export AECI_PG_URL_PRODUCTION_MIGRATOR
+   ```
+
+2. **Chris:** apply the Postgres baseline to the tier's empty database. Use AECI-2633's migration
    runner with the tier's migrator connection. Its command is not built yet. The production
    database is empty, so this touches nothing live.
-2. **Chris:** run the loader's preflight against a fresh export of the tier. It checks every column
-   with `typeof()` and scans for U+0000 and invalid UTF-8. A failing row must be fixed in D1 before
-   the day, never coerced. The export blocks the D1 database for about 26 seconds, reads included,
-   so run it in a quiet hour. The preflight flags are to be confirmed by AECI-2641.
+3. **Chris:** run the loader's preflight against a fresh export of the tier. It checks every column
+   with `typeof()` and scans for U+0000 and invalid UTF-8. It also checks that D1 and Postgres hold
+   the same tables and columns. A failing row must be fixed in D1 before the day, never coerced.
+   The export blocks the D1 database for about 26 seconds, reads included, so run it in a quiet
+   hour.
 
    ```bash
    mkdir -p .context/pg-cutover && (cd apps/api && env -u CLOUDFLARE_API_TOKEN pnpm exec wrangler d1 export aeci-app-production --env production --remote --output ../../.context/pg-cutover/preflight.sql)
    ```
 
    ```bash
-   pnpm --filter @aeci/api ops:pg-load preflight --env production --file .context/pg-cutover/preflight.sql
+   pnpm --filter @aeci/api ops:pg-load preflight --env production --export .context/pg-cutover/preflight.sql --allow-production
    ```
 
-3. **Chris:** pick the window. See "Choosing the window" below.
-4. **Chris:** on the machine you will use, load the read-only connection string of the new
-   database into the shell. The read-only role comes from AECI-2646. The command reads it without
-   echoing it. Paste it at the prompt. Never paste it into Linear or a commit.
+   It must print `Preflight clean`. Each failure names the table, column and primary key.
 
-   ```bash
-   read -rs AECI_PG_PROD_RO_URL && export AECI_PG_PROD_RO_URL
-   ```
+4. **Chris:** pick the window. See "Choosing the window" below.
 
 ## Choosing the window
 
@@ -165,10 +175,11 @@ Workers bind D1 directly and the freeze does not cover them.
 
 ### 7. Drain buffers
 
-**Open question, see the end of this file.** The buffer tables, such as `indexnow_queue` and
-`gsc_recrawl_queue`, empty only when a cron or a person deletes their rows. The freeze refuses those
-deletes. Until AECI-2641 settles this, record each buffer's row count here and let the rows travel
-with the load. The verify step then proves they arrived.
+**Do not drain them.** The buffer tables, such as `indexnow_queue` and `gsc_recrawl_queue`, empty
+only when a cron or a person deletes their rows. The freeze refuses those deletes. The loader copies
+buffer rows like any other table (AECI-2641). Record each buffer's row count here. The rows travel
+with the load, step 10 proves they arrived, and the buffer's own cron drains them on Postgres after
+the unfreeze.
 
 ```bash
 (cd apps/api && env -u CLOUDFLARE_API_TOKEN pnpm exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT 'indexnow_queue' AS t, count(*) AS n FROM indexnow_queue UNION ALL SELECT 'gsc_recrawl_queue', count(*) FROM gsc_recrawl_queue")
@@ -188,21 +199,22 @@ deletes it within 30 days of the cutover.
 
 ### 9. Load
 
-**Chris.** The loader truncates and reloads, so a rerun is safe. It loads tables in foreign-key order
-and resets every identity sequence. The flags are to be confirmed by AECI-2641.
+**Chris.** The loader runs preflight first and refuses to load if it fails. Then, in one
+transaction, it truncates every table, loads in foreign-key order and resets every identity
+sequence. A rerun truncates and reloads, so it is safe. It prints the time per table and the total.
+Without `--apply` it prints the plan and writes nothing.
 
 ```bash
-pnpm --filter @aeci/api ops:pg-load load --env production --file .context/pg-cutover/production.sql
+pnpm --filter @aeci/api ops:pg-load load --env production --export .context/pg-cutover/production.sql --apply --allow-production
 ```
 
 ### 10. Verify
 
 **Chris or agent.** It compares the row count and a checksum of every table between the export and
-Postgres. It checks every foreign key and CHECK. It must report every table equal. The flags are to
-be confirmed by AECI-2641.
+Postgres. It checks every foreign key and CHECK. It must print `VERIFY CLEAN`.
 
 ```bash
-pnpm --filter @aeci/api ops:pg-load verify --env production --file .context/pg-cutover/production.sql
+pnpm --filter @aeci/api ops:pg-load verify --env production --export .context/pg-cutover/production.sql --allow-production
 ```
 
 If any table differs, stop. Go to "Rollback before the promote".
@@ -210,11 +222,23 @@ If any table differs, stop. Go to "Rollback before the promote".
 ### 11. Re-read D1 row counts and compare them with the export
 
 **Chris or agent.** This proves nothing wrote to D1 after the export. With the queues paused and the
-flag set, no table may differ, the visitor tables included. Whether this is a `verify` mode or its
-own subcommand is to be confirmed by AECI-2641.
+flag set, no table may differ, the visitor tables included. First write the count query. It counts
+every table in the export.
 
 ```bash
-pnpm --filter @aeci/api ops:pg-load verify --env production --file .context/pg-cutover/production.sql --against-live-d1
+pnpm --filter @aeci/api ops:pg-load d1-count-sql --env production --export .context/pg-cutover/production.sql --out .context/pg-cutover/d1-counts.sql --allow-production
+```
+
+Run it on D1. `--file` returns no rows, so the query goes in `--command`.
+
+```bash
+(cd apps/api && env -u CLOUDFLARE_API_TOKEN pnpm exec wrangler d1 execute aeci-app-production --env production --remote --json --command "$(cat ../../.context/pg-cutover/d1-counts.sql)" > ../../.context/pg-cutover/d1-counts.json)
+```
+
+Then compare. It reruns step 10's checks and adds the live counts. It must print `VERIFY CLEAN`.
+
+```bash
+pnpm --filter @aeci/api ops:pg-load verify --env production --export .context/pg-cutover/production.sql --d1-counts .context/pg-cutover/d1-counts.json --allow-production
 ```
 
 If any table differs, stop. Go to "Rollback before the promote".
@@ -275,7 +299,7 @@ pnpm --filter @aeci/api ops:write-freeze status --env production --execute
 Then check that writes land in Postgres. A page view should arrive within a minute.
 
 ```bash
-psql "$AECI_PG_PROD_RO_URL" -c "SELECT count(*) AS n, max(created_at) AS newest FROM page_views"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT count(*) AS n, max(created_at) AS newest FROM page_views"
 ```
 
 ### 16. Replay dead-letter queues
@@ -321,8 +345,9 @@ reference. Its data is smaller.
 
 **Expected freeze length.** Not measured yet. AECI-2645 states it here from the demo times. Until
 then, the fixed parts add up to about 21 minutes: the two 90-second waits, 10 minutes of audit quiet,
-the 26-second export and a promote of about 7 minutes. Load and verify time is unknown until
-AECI-2641 records it.
+the 26-second export and a promote of about 7 minutes. Load and verify took 7 s and 6.5 s for a
+synthetic 170 MB export on a local Postgres (AECI-2641). A remote target adds network time, and
+step 11 runs verify a second time.
 
 ## The point of no return
 
@@ -337,7 +362,7 @@ examples:
 Check after the unfreeze, and before any rollback. `CUTOVER_AT` is the time recorded in step 14.
 
 ```bash
-psql "$AECI_PG_PROD_RO_URL" -c "SELECT (SELECT count(*) FROM agreement_acceptances WHERE accepted_at >= '$CUTOVER_AT') AS acceptances, (SELECT count(*) FROM stripe_events WHERE received_at >= '$CUTOVER_AT') AS stripe_events"
+psql "$AECI_PG_URL_PRODUCTION_READONLY" -c "SELECT (SELECT count(*) FROM agreement_acceptances WHERE accepted_at >= '$CUTOVER_AT') AS acceptances, (SELECT count(*) FROM stripe_events WHERE received_at >= '$CUTOVER_AT') AS stripe_events"
 ```
 
 If either count is above 0, the point of no return has passed.
@@ -401,13 +426,13 @@ the table above.
 
 ## Open questions this runbook depends on
 
-1. **The loader's commands.** Subcommands, flags and the live-D1 re-read in step 11 are placeholders
-   until AECI-2641.
+1. **The loader's commands.** Settled by AECI-2641 as a draft. The live-D1 re-read in step 11 has
+   not run against a real D1. Whether one `wrangler d1 execute --json` call returns one result per
+   statement is checked at the demo rehearsal.
 2. **The migration runner.** How the baseline is applied, and what the promote's migration step does
    on an already-applied baseline, wait for AECI-2633.
-3. **Draining buffers under the freeze.** The freeze refuses the deletes a drain makes. Either drain
-   before step 3, which lets new rows arrive, or let the rows travel with the load. AECI-2641 or the
-   rehearsal decides.
+3. **Draining buffers under the freeze.** Settled: the rows travel with the load (step 7). The
+   loader copies buffer tables like any other.
 4. **Flag before pause.** AECI-2645 sets the flag before pausing the queues. `write-freeze.md` pauses
    first so no delivery attempt is spent. The rehearsal should settle which order to keep.
 5. **Replaying `audit_log` into D1.** The pre-point-of-no-return rollback needs it. No tool exists.
