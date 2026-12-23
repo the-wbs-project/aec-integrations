@@ -12,6 +12,12 @@ migration 0144. Live writers keep them true from then on.
 zero to write. The readers no longer read the audit history, so a new tier must run this
 before it serves vendor data from before migration 0144.
 
+**Historical since the Postgres move (AECI-2636).** Every Postgres tier is loaded from a D1
+tier this already filled (`apps/api/scripts/pg-load.ts`), so no Postgres tier can hold
+vendor data from before migration 0144 without the two stores. Its SQL is SQLite, so it
+does not run on Postgres. Its spec, `vendor-provenance-backfill.spec.ts`, was removed for
+that reason. Read it from git history if you need it.
+
 | Tier | Logo rows | Hash keys |
 |---|---|---|
 | staging | 0 | 1 |
