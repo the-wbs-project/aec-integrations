@@ -479,7 +479,8 @@ export function insertSubmissionsFromQueue(
       db.insert(recrawlSubmissions).select(
         db
           .select({
-            id: sql<number>`NULL`.as('id'),
+            // Postgres refuses NULL for an identity column, so take the next value.
+            id: sql<number>`nextval(pg_get_serial_sequence('recrawl_submissions', 'id'))`.as('id'),
             url: indexnowQueue.url,
             channel: sql<string>`'indexnow'`.as('channel'),
             outcome: sql<string>`${fields.outcome}`.as('outcome'),
