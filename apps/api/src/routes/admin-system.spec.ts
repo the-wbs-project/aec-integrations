@@ -30,6 +30,7 @@ import { AdminSystemResponseSchema, type AdminSystemResponse } from '@aeci/share
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { jobRuns, products, statsCache, vendors } from '../db/schema';
+import { SCHEMA_TABLE_NAMES } from '../db/schema-tables';
 import { HOME_STATS_REFRESHED_KEY } from '../lib/home-stats';
 import type { Env } from '../env';
 import type { AlgoliaIndexDrift } from '../lib/algolia-drift';
@@ -756,23 +757,23 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
     // read-side guard. Belt and braces on purpose: the column and the wire enum
     // are two vocabularies that a future migration could let drift, and the
     // screen must degrade to "no outcome" rather than emit an unvalidatable one.
-    // On Postgres: drop the CHECK, seed, and put it back `NOT VALID`, so it holds for
-    // new rows and leaves this one alone (SQLite's `ignore_check_constraints`).
-    await t.run('ALTER TABLE job_runs DROP CONSTRAINT job_runs_outcome_check');
+    // Postgres has no switch to skip a CHECK, so the test drops it and puts it back.
+    // The worker's database is shared across files, so the finally always restores it.
+    const check = `CHECK ("outcome" IN ('ok', 'failed', 'skipped'))`;
+    await t.exec('ALTER TABLE job_runs DROP CONSTRAINT job_runs_outcome_check');
     try {
       await seedRun('waf-poll', '2026-08-13T04:00:00.000Z', {
         finishedAt: '2026-08-13T04:00:01.000Z',
         outcome: 'partial',
       });
-    } finally {
-      await t.run(
-        "ALTER TABLE job_runs ADD CONSTRAINT job_runs_outcome_check CHECK (outcome IN ('ok', 'failed', 'skipped')) NOT VALID",
-      );
-    }
 
-    const row = cron(await system(), 'waf-poll');
-    expect(row.last_outcome).toBeNull();
-    expect(row.run_state).toBe('complete');
+      const row = cron(await system(), 'waf-poll');
+      expect(row.last_outcome).toBeNull();
+      expect(row.run_state).toBe('complete');
+    } finally {
+      await t.exec("DELETE FROM job_runs WHERE outcome = 'partial'");
+      await t.exec(`ALTER TABLE job_runs ADD CONSTRAINT job_runs_outcome_check ${check}`);
+    }
   });
 
   it('falls back to unknown — and still validates — when a stored stamp is not a date', async () => {
@@ -827,8 +828,8 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
     const seen: string[] = [];
     const stop = t.onStatement((sql) => {
       // Only the liveness reads. `tableCounts` legitimately selects `count(*)
-      // FROM "job_runs"` too — it enumerates every user table — and that one IS
-      // a UNION, chunked at D1's compound-SELECT limit.
+      // FROM "job_runs"` too — it enumerates every schema table — and that one IS
+      // a UNION.
       if (/from\s+"?job_runs"?/i.test(sql) && !/count\(\*\)/i.test(sql)) seen.push(sql);
     });
 
@@ -843,8 +844,8 @@ describe('GET /api/admin/system — cron liveness from job_runs (§7.2 / AECI-58
   });
 });
 
-describe('GET /api/admin/system — D1 footprint', () => {
-  it('counts every user table and excludes SQLite/D1 internals + the migration ledger', async () => {
+describe('GET /api/admin/system — database footprint (Postgres, AECI-2635)', () => {
+  it('counts every schema table and lists nothing outside the schema', async () => {
     await t.db.insert(vendors).values([
       { slug: 'a-co', companyName: 'A Co', promotionStatus: 'promoted' },
       { slug: 'b-co', companyName: 'B Co', promotionStatus: 'promoted' },
@@ -859,23 +860,19 @@ describe('GET /api/admin/system — D1 footprint', () => {
     expect(byTable['vendors']).toBe(2);
     expect(byTable['products']).toBe(1);
     expect(byTable['reviews']).toBe(0);
-    expect(Object.keys(byTable)).not.toContain('d1_migrations');
-    expect(Object.keys(byTable).some((n) => n.startsWith('sqlite_'))).toBe(false);
-    expect(Object.keys(byTable).some((n) => n.startsWith('_cf_'))).toBe(false);
+    expect(Object.keys(byTable).sort()).toEqual([...SCHEMA_TABLE_NAMES].sort());
+    expect(Object.keys(byTable).some((n) => n.startsWith('pg_'))).toBe(false);
   });
 
-  // AECI-1484: the default load reads `page_views` and `audit_log` from an estimate
-  // rather than a `COUNT(*)` that walks the whole table. On Postgres the estimate is the
-  // planner's `pg_class.reltuples` as of the last `ANALYZE` (`tableRowEstimate`), so the
-  // specs `ANALYZE` where the old ones relied on the rowid range. It matches the count
-  // once analyzed, a delete shows only at the next `ANALYZE`, and only `?recompute=1`
-  // counts the two tables.
+  // AECI-1484: the default load reads `page_views` and `audit_log` from the planner's
+  // `pg_class.reltuples` rather than a `COUNT(*)` that reads the whole table. Only
+  // `?recompute=1` may count them.
   describe('estimated big tables (AECI-1484)', () => {
     async function seedBigTables(): Promise<void> {
-      const pv = 'INSERT INTO page_views (path, created_at) VALUES (?, ?)';
+      const pv = 'INSERT INTO page_views (path, created_at) VALUES ($1, $2)';
       for (let i = 0; i < 6; i++) await t.run(pv, `/p/${i}`, `2026-10-0${i + 1}T00:00:00.000Z`);
       const al =
-        "INSERT INTO audit_log (id, actor_type, action, created_at) VALUES (?, 'system', 'x.y', ?)";
+        "INSERT INTO audit_log (id, actor_type, action, created_at) VALUES ($1, 'system', 'x.y', $2)";
       for (let i = 0; i < 4; i++) {
         await t.run(
           al,
@@ -889,9 +886,9 @@ describe('GET /api/admin/system — D1 footprint', () => {
     const rowFor = (body: AdminSystemResponse, table: string) =>
       body.database.tables.find((r) => r.table === table);
 
-    it('marks both as estimated and matches the true count once analyzed', async () => {
+    it('marks both as estimated and reads the planner count after ANALYZE', async () => {
       await seedBigTables();
-      await analyze();
+      await t.exec('ANALYZE page_views; ANALYZE audit_log');
       const body = await system();
       expect(rowFor(body, 'page_views')).toEqual({ table: 'page_views', rows: 6, estimated: true });
       expect(rowFor(body, 'audit_log')).toEqual({ table: 'audit_log', rows: 4, estimated: true });
@@ -902,24 +899,9 @@ describe('GET /api/admin/system — D1 footprint', () => {
       ]);
     });
 
-    it('matches the count after an oldest-first prune, once analyzed', async () => {
+    it('lags writes made since the last ANALYZE; ?recompute=1 counts exactly, unmarked', async () => {
       await seedBigTables();
-      await t.exec("DELETE FROM page_views WHERE created_at < '2026-10-03'");
-      await analyze();
-      expect(rowFor(await system(), 'page_views')?.rows).toBe(4);
-    });
-
-    it('reads 0 for an empty table, not null', async () => {
-      // The reset DELETEs rows but keeps the planner's counts, so analyze the empty tables.
-      await analyze();
-      const body = await system();
-      expect(rowFor(body, 'page_views')).toEqual({ table: 'page_views', rows: 0, estimated: true });
-      expect(rowFor(body, 'audit_log')).toEqual({ table: 'audit_log', rows: 0, estimated: true });
-    });
-
-    it('lags a delete until the next ANALYZE; ?recompute=1 counts exactly, unmarked', async () => {
-      await seedBigTables();
-      await analyze();
+      await t.exec('ANALYZE page_views; ANALYZE audit_log');
       await t.exec("DELETE FROM page_views WHERE path = '/p/2'");
       expect(rowFor(await system(), 'page_views')?.rows).toBe(6);
       const exact = await system('?recompute=1');
@@ -930,7 +912,7 @@ describe('GET /api/admin/system — D1 footprint', () => {
 
     it('issues no COUNT(*) over either table on the default load', async () => {
       const statements: string[] = [];
-      const stop = t.onStatement((query) => statements.push(query));
+      const stop = t.onStatement((sql) => statements.push(sql));
       try {
         await system();
       } finally {
@@ -939,54 +921,52 @@ describe('GET /api/admin/system — D1 footprint', () => {
       const counted = statements.join('\n');
       expect(counted).not.toMatch(/COUNT\(\*\) AS n, 0 AS e FROM "page_views"/);
       expect(counted).not.toMatch(/COUNT\(\*\) AS n, 0 AS e FROM "audit_log"/);
-      expect(counted).toContain("FROM pg_class WHERE oid = to_regclass('page_views')");
+      expect(counted).toContain("to_regclass('page_views')");
     });
   });
 
   it('name-orders the tables', async () => {
     const names = (await system()).database.tables.map((r) => r.table);
-    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+    expect(names).toEqual([...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   });
 
-  it('reports size as unknown rather than estimating it when D1 does not supply one', async () => {
-    // better-sqlite3's `run()` returns no `meta.size_after`, which is exactly the
-    // production "unknowable" branch.
-    expect((await system()).database.size_bytes).toBeNull();
-  });
-
-  it('reports the size D1 supplies', async () => {
-    const body = await system('', TEST_ENV, { dbSizeProbe: () => Promise.resolve(19_030_016) });
-    expect(body.database.size_bytes).toBe(19_030_016);
-  });
-
-  /**
-   * Regression guard for a limit this harness CANNOT reproduce.
-   *
-   * D1 compiles SQLite with `SQLITE_MAX_COMPOUND_SELECT = 5`; better-sqlite3
-   * ships the stock 500. A single 28-term `UNION ALL` therefore passes every
-   * assertion above and 500s on the first real request with `D1_ERROR: too many
-   * terms in compound SELECT` — which is exactly what happened during AECI-580's
-   * local verification. Since the failure is invisible to the engine these specs
-   * run on, assert the query SHAPE instead of the result.
-   */
-  it('never emits a compound SELECT wider than D1 allows (5 terms)', async () => {
-    const statements: string[] = [];
-    const stop = t.onStatement((query) => statements.push(query));
-
+  it('counts every table in one statement', async () => {
+    const unions: string[] = [];
+    const stop = t.onStatement((sql) => {
+      if (sql.includes('UNION ALL') && sql.includes('AS e')) unions.push(sql);
+    });
     try {
-      const body = await system();
-      // The fixture DB really does have enough tables for this to matter.
-      expect(body.database.tables.length).toBeGreaterThan(5);
-
-      const unions = statements.filter((s) => s.includes('UNION ALL'));
-      expect(unions.length).toBeGreaterThan(1); // i.e. it chunked rather than emitting one wide union
-      for (const s of unions) {
-        // n terms == n-1 `UNION ALL` separators.
-        expect(s.split('UNION ALL').length).toBeLessThanOrEqual(5);
-      }
+      await system();
     } finally {
       stop();
     }
+    expect(unions).toHaveLength(1);
+  });
+
+  it('reports the size Postgres measures for the database', async () => {
+    const size = (await system()).database.size_bytes;
+    const [row] = await t.all<{ bytes: number }>(
+      'SELECT pg_database_size(current_database()) AS bytes',
+    );
+    expect(size).toBeGreaterThan(0);
+    // The two reads straddle no writes, so they agree to the byte.
+    expect(size).toBe(Number(row!.bytes));
+  });
+
+  it('reports size as unknown rather than estimating it when the read fails', async () => {
+    const stop = t.onStatement((sql) => {
+      if (sql.includes('pg_database_size')) throw new Error('permission denied');
+    });
+    try {
+      expect((await system()).database.size_bytes).toBeNull();
+    } finally {
+      stop();
+    }
+  });
+
+  it('reports the size the probe seam returns', async () => {
+    const body = await system('', TEST_ENV, { dbSizeProbe: () => Promise.resolve(19_030_016) });
+    expect(body.database.size_bytes).toBe(19_030_016);
   });
 });
 

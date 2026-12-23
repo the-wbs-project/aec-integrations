@@ -27,8 +27,9 @@
  *      unfinished run structurally cannot render as `'ok'`.
  *   2. **The orphan sweep** is read from the 09:00 drift run's `job_runs.detail`.
  *      `null` means no completed run has stored one — never "clean".
- *   3. **D1 size.** Read from D1's own `meta.size_after`; `null` where that is
- *      unavailable rather than estimated from the row counts.
+ *   3. **Database size.** Read from Postgres, `pg_database_size(current_database())`
+ *      (AECI-2635); `null` where that read fails rather than estimated from the row
+ *      counts.
  *
  * Everything crossing the `job_runs` boundary is treated as untrusted: another
  * process wrote it, so stamps are normalized through `Date`, outcomes are narrowed
@@ -91,7 +92,7 @@ import { CRON_JOBS, CRON_SCHEDULES } from '../lib/cron-schedules';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { HOME_STATS_KEY_PATTERN } from '../lib/home-stats';
 import { latestJobRuns, orphanSweepDetail, type JobRunRow } from '../lib/job-runs';
-import { dbAll, dbRun } from '../db/raw';
+import { dbAll } from '../db/raw';
 
 // The `requireAdmin()` gate (index.ts) enforces access and sets `c.get('auth')`,
 // but this handler reads no auth context — so it is typed on Bindings alone,
@@ -99,16 +100,16 @@ import { dbAll, dbRun } from '../db/raw';
 type AdminContext = Context<{ Bindings: Env }>;
 
 /** Seams the specs replace: the clock, the two network seams that
- *  `runExpensiveStatusItems` consumes, and the D1 size probe (whose value comes
- *  from a D1-only response field). Production defaults are the real ones. */
+ *  `runExpensiveStatusItems` consumes, and the database size probe. Production
+ *  defaults are the real ones. */
 export interface AdminSystemDeps extends ExpensiveStatusDeps {
   now?: () => Date;
-  /** Returns the D1 file size in bytes, or null when unknowable. */
+  /** Returns the database size in bytes, or null when unknowable. */
   dbSizeProbe?: (db: Db) => Promise<number | null>;
 }
 
 /**
- * The only two crons whose last run leaves a trace in D1 *other than* its
+ * The only two crons whose last run leaves a trace in the database *other than* its
  * `job_runs` row, and what to read it from.
  *
  * Since AECI-583 this is a **fallback, not the primary source**: a `job_runs` row
@@ -130,18 +131,6 @@ const CRON_DERIVATIONS: Partial<Record<AdminCronJob, string>> = {
   // The 08:00 sync upserts the singleton watermark row after pushing.
   'algolia-sync': `stats_cache['${ALGOLIA_WATERMARK_KEY}'].computed_at`,
 };
-
-/**
- * **D1 compiles SQLite with `SQLITE_MAX_COMPOUND_SELECT = 5`.** A sixth `UNION
- * ALL` term fails at runtime with `D1_ERROR: too many terms in compound SELECT`.
- *
- * This is NOT catchable by the specs: `test/d1.ts` runs better-sqlite3, which
- * ships the stock limit of 500, so a single 28-term union passes every unit test
- * and 500s on the first real request. Found exactly that way against local D1
- * (AECI-580) and measured by bisecting term counts through
- * `wrangler d1 execute --local`. Keep the chunking, and keep this number at 5.
- */
-const D1_MAX_COMPOUND_SELECT = 5;
 
 /** The stored orphan-sweep half of a `job_runs.detail` payload. Zod rather than a
  *  cast: another process wrote it, and `validateResponseInDev` would throw on a
@@ -208,58 +197,43 @@ const ESTIMATED_TABLES: ReadonlySet<string> = new Set(['page_views', 'audit_log'
 /**
  * Per-table row counts for every table the Drizzle schema declares.
  *
- * The list is {@link SCHEMA_TABLE_NAMES} (AECI-2614), not the database's own catalogue,
- * which exists only on SQLite. drizzle-kit generates every migration from the schema,
- * and a deployed tier migrates before the Worker deploys, so the two agree;
- * `db/schema-tables.spec.ts` asserts it on the harness. A table on the database that
- * the schema does not declare is not listed.
+ * The list is {@link SCHEMA_TABLE_NAMES} (AECI-2614), not the database's own catalogue.
+ * drizzle-kit generates every migration from the schema, and a deployed tier migrates
+ * before the Worker deploys, so the two agree; `db/schema-tables.spec.ts` asserts it on
+ * the harness. A table on the database that the schema does not declare is not listed.
  *
- * The names are interpolated into `UNION ALL`s of `COUNT(*)`, batched at
- * {@link D1_MAX_COMPOUND_SELECT} and issued concurrently. The interpolation is over
- * identifiers from the schema, never from user input.
+ * The names are interpolated into one `UNION ALL` of `COUNT(*)`s, over identifiers from
+ * the schema, never from user input. One statement, not chunks: the D1 limit of five
+ * compound-SELECT terms is gone (AECI-2635), and the request's single `pg` client runs
+ * statements one at a time, so chunks issued together never ran in parallel anyway.
  *
- * **The two big tables are estimated on the default load (AECI-1484).** D1 bills a
- * `COUNT(*)` by every index entry it walks, and `page_views` (~258K) plus
- * `audit_log` (~90K) were ~90% of the ~390K rows each load read. For the tables in
- * {@link ESTIMATED_TABLES} the default load reads {@link tableRowEstimate} instead, a
- * handful of rows. On D1 that is `max(rowid) − min(rowid) + 1`, read as two b-tree
- * edge probes: an upper bound, exact while rows are only appended or pruned from the
- * oldest end (the §7.4 retention prune on `page_views`; nothing prunes `audit_log`
- * from the middle), and high by any row deleted from the middle. On Postgres it will
- * be the planner's estimate. The row carries `estimated: true`. `?recompute=1` counts
- * every table exactly, and then no row carries the marker. No snapshot holds either
- * count, so there was nothing cheaper to read.
+ * **The two big tables are estimated on the default load (AECI-1484).** A `COUNT(*)`
+ * of `page_views` reads the whole table. For the tables in {@link ESTIMATED_TABLES} the
+ * default load reads {@link tableRowEstimate} instead: the planner's
+ * `pg_class.reltuples`, as of the last `ANALYZE` or autovacuum. It is neither an upper
+ * nor a lower bound, it lags writes since that analyze, and a never-analyzed table
+ * reads 0. The row carries `estimated: true`. `?recompute=1` counts every table
+ * exactly, and then no row carries the marker.
  */
 async function tableCounts(db: Db, exact: boolean): Promise<AdminTableCount[]> {
   const names = SCHEMA_TABLE_NAMES;
   if (names.length === 0) return [];
 
-  const chunks: string[][] = [];
-  for (let i = 0; i < names.length; i += D1_MAX_COMPOUND_SELECT) {
-    chunks.push(names.slice(i, i + D1_MAX_COMPOUND_SELECT));
-  }
-
-  const results = await Promise.all(
-    chunks.map((chunk) => {
-      const union = sql.join(
-        chunk.map((name) => {
-          const literal = sql.raw(`'${name.replaceAll("'", "''")}'`);
-          if (!exact && ESTIMATED_TABLES.has(name)) {
-            return sql`SELECT ${literal} AS t, ${tableRowEstimate(name)} AS n, 1 AS e`;
-          }
-          return sql`SELECT ${literal} AS t, COUNT(*) AS n, 0 AS e FROM ${sql.identifier(name)}`;
-        }),
-        sql` UNION ALL `,
-      );
-      return dbAll<{ t: string; n: number; e: number }>(db, union);
+  const union = sql.join(
+    names.map((name) => {
+      const literal = sql.raw(`'${name.replaceAll("'", "''")}'`);
+      if (!exact && ESTIMATED_TABLES.has(name)) {
+        return sql`SELECT ${literal} AS t, ${tableRowEstimate(name)} AS n, 1 AS e`;
+      }
+      return sql`SELECT ${literal} AS t, COUNT(*) AS n, 0 AS e FROM ${sql.identifier(name)}`;
     }),
+    sql` UNION ALL `,
   );
+  const rows = await dbAll<{ t: string; n: number; e: number }>(db, union);
 
-  // Re-sort: the chunks resolve out of order and UNION ALL does not guarantee
-  // branch order back either.
+  // Re-sort: UNION ALL does not guarantee branch order.
   return (
-    results
-      .flat()
+    rows
       .map(
         (r): AdminTableCount =>
           Number(r.e) === 1
@@ -273,22 +247,20 @@ async function tableCounts(db: Db, exact: boolean): Promise<AdminTableCount[]> {
 }
 
 /**
- * D1 reports the post-query database size on every response's `meta.size_after`
- * — there is no supported `PRAGMA page_count` on D1, so this is the size read.
- * `dbRun(db, sql\`SELECT 1\`)` is the cheapest carrier (the same probe
- * `routes/health.ts` already uses).
+ * The database's size on disk, `pg_database_size(current_database())`: every table,
+ * index and TOAST relation in it (AECI-2635, replacing D1's `meta.size_after`).
  *
- * Returns null wherever the field is absent — notably the better-sqlite3 test
- * harness, whose `run()` returns a `RunResult` with no `meta`. Null renders as
- * "unknown"; it is never approximated.
+ * Returns null when the read fails or returns no number. Null renders as "unknown"; it
+ * is never approximated.
  */
 async function probeDbSize(db: Db): Promise<number | null> {
   try {
-    const result = (await dbRun(db, sql`SELECT 1`)) as unknown as {
-      meta?: { size_after?: number };
-    };
-    const size = result?.meta?.size_after;
-    return typeof size === 'number' && Number.isFinite(size) ? size : null;
+    const [row] = await dbAll<{ bytes: number | string | null }>(
+      db,
+      sql`SELECT pg_database_size(current_database()) AS bytes`,
+    );
+    const size = Number(row?.bytes);
+    return row?.bytes !== null && Number.isFinite(size) ? size : null;
   } catch {
     // A size read must never take the screen down; the whole page is diagnostic.
     return null;

@@ -1847,10 +1847,11 @@ export const AdminAlgoliaStatusSchema = z.object({
 export type AdminAlgoliaStatus = z.infer<typeof AdminAlgoliaStatusSchema>;
 
 /**
- * `estimated: true` marks a `rows` figure read from the table's rowid range rather
- * than counted (AECI-1484): `page_views` and `audit_log` on the default load. It
- * is an upper bound, exact unless rows were deleted from the middle. Absent means
- * counted. `?recompute=1` counts every table, so no row carries it there.
+ * `estimated: true` marks a `rows` figure read from the Postgres planner's
+ * `pg_class.reltuples` rather than counted (AECI-1484, AECI-2635): `page_views` and
+ * `audit_log` on the default load. It is the count as of the last `ANALYZE` or
+ * autovacuum, neither an upper nor a lower bound, and 0 for a table never analyzed.
+ * Absent means counted. `?recompute=1` counts every table, so no row carries it there.
  */
 export const AdminTableCountSchema = z.object({
   table: z.string().min(1),
@@ -1860,14 +1861,13 @@ export const AdminTableCountSchema = z.object({
 export type AdminTableCount = z.infer<typeof AdminTableCountSchema>;
 
 /**
- * D1 footprint. `tables` is every user table (SQLite/Cloudflare internals and
- * `d1_migrations` excluded), name-ordered, enumerated from `sqlite_master` at
- * request time rather than from a hardcoded list — so a table added by a
- * migration appears without a code change.
+ * Database footprint. `tables` is every table the Drizzle schema declares
+ * (`SCHEMA_TABLE_NAMES`, AECI-2614), name-ordered. A table added by a migration
+ * appears once the schema declares it.
  *
- * `size_bytes` comes from D1's own `meta.size_after` and is null where that is
- * unavailable (notably the better-sqlite3 test harness). Null renders as
- * "unknown"; it is never approximated from the row counts.
+ * `size_bytes` is `pg_database_size(current_database())` on Postgres (AECI-2635): every
+ * table, index and TOAST relation. Null when that read fails. Null renders as "unknown";
+ * it is never approximated from the row counts.
  */
 export const AdminDatabaseStatusSchema = z.object({
   size_bytes: z.number().int().nonnegative().nullable(),
