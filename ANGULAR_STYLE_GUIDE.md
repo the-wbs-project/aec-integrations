@@ -555,6 +555,7 @@ These live in `tsBase`, so they apply to `apps/api`, `apps/datatool`, and `packa
 | `no-restricted-imports` | `@prisma/*`, `@prisma/extension-accelerate`, `pg`, `postgres`, `@neondatabase/serverless`, `drizzle-orm/node-postgres`, `drizzle-orm/postgres-js` | no | Drizzle over D1 (ADR 0016) |
 | `no-restricted-imports` | `zone.js`, `zone.js/*`, and `NgZone` / `provideZoneChangeDetection` from `@angular/core` | no | Zoneless (§3) |
 | `no-restricted-syntax` | `getPrisma` / `prismaFor` / `PrismaClient` identifiers; `DATABASE_URL` / `DIRECT_URL` | no | Drizzle over D1 (ADR 0016) |
+| `no-restricted-syntax` | `AECI_PG_URL_*` names (string, template piece or member) outside a `scripts/` folder. Draft, AECI-2633/2636: files under `scripts/` may also import `pg` and `drizzle-orm/node-postgres` (`SCRIPT_FILES` in `eslint.config.base.mjs`) | no | Postgres connection strings stay in ops scripts (ADR 0065 draft) |
 | `no-restricted-syntax` | `dark:` Tailwind variants (incl. stacked `md:dark:`); `.theme-dark` | yes | Light only (AECI-226) |
 | `no-restricted-syntax` | `Vary` set to anything but `Accept-Language`, via `headers.set` / `append` or an object literal | yes | Edge-cache discipline |
 | `no-restricted-syntax` | a `verified` key in `db.update(vendors).set({…})` or `db.insert(vendors).values({…})` | yes | Entitlement mirror sole-writer (`docs/STAGE_2_PAID_TIERS_SPEC.md` §2.1) |
