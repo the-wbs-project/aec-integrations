@@ -1,13 +1,13 @@
 /**
- * retract-vendor.ts — Tier-0 ops CLI to remove a promoted vendor from a deployed D1
- * (ADR 0016), when and ONLY when that vendor owns nothing. There is no vendor arm on the
+ * retract-vendor.ts — Tier-0 ops CLI to remove a promoted vendor from a deployed
+ * database, when and ONLY when that vendor owns nothing. There is no vendor arm on the
  * retraction journal (`docs/REVIEW_APP_PROMOTE_API.md` §5.1 carries products and
  * integrations only) and the review app refuses to delete a vendor that is live in
  * production, so the AECI-1016 leftovers — eight vendor rows that own nothing and keep the
  * daily strand audit's `vendorNoLiveProducts` bucket red — can only come down by hand.
  * This is the Node shell around the tested core (`src/lib/retract-vendor.ts`): it supplies
- * argv, the `wrangler d1 execute` I/O, credentials, and `console`. Same shape as
- * `retract-product.ts`.
+ * argv, the Postgres I/O (`scripts/lib/pg-script.ts`, AECI-2636, DRAFT pending the go
+ * ruling AECI-2600), credentials, and `console`. Same shape as `retract-product.ts`.
  *
  * THE RULE (owner ruling, 2026-09-18, AECI-1024). Retractable ⟺ zero products AND zero
  * owned edges, where "owned edges" is BOTH `integrations.built_by_vendor_id` AND
@@ -17,12 +17,12 @@
  * vendor that owns something is not a retraction, it is a merge or a product-level fix.
  * **One refusing vendor refuses the whole run.**
  *
- * WHAT IT DOES (on `--apply`, per vendor, in one `wrangler d1 execute` batch):
- *   1. D1: DELETE the vendor's review replies and the field contests it filed; NULL
+ * WHAT IT DOES (on `--apply`, per vendor, in one SERIALIZABLE transaction):
+ *   1. Database: DELETE the vendor's review replies and the field contests it filed; NULL
  *      `integration_field_challenges.owner_vendor_id`, `page_views.vendor_id`,
  *      `claims.created_by_vendor_id` and `attestations.attested_by_vendor_id`; then
  *      DELETE the vendor, then INSERT the `audit_log` row, which counts every row
- *      deleted or detached — in that order, in that batch (AECI-1226).
+ *      deleted or detached — in that order, in that transaction (AECI-1226).
  *   2. Algolia: delete the `<env>_vendors` object (objectID = vendor id) so search does
  *      not keep an orphan (reuses the AECI-267 orphan-purge core).
  *   3. Sitemap: put `sitemap:dirty` in TAXONOMY_KV through `wrangler kv`, so the next
@@ -33,7 +33,8 @@
  * SAFETY:
  *   - Dry-run by default; `--apply` performs the writes.
  *   - `--apply` additionally requires `--confirm-count N` equal to the resolved plan size.
- *   - Refuses `production` writes without `--allow-production`.
+ *   - Refuses any `production` run, a dry run included, without `--allow-production`.
+ *   - A dry run connects as the `readonly` role, `--apply` as `app`.
  *   - Writes ONE `audit_log` row per deleted vendor, in the same batch (§26.1), as
  *     `retract-product.ts` does for products since AECI-687.
  *
@@ -48,15 +49,18 @@
  *     command for the operator. Staging, demo and production are cached (AECI-1443),
  *     so run that command on each tier the retraction touched.
  *
- * USAGE (from the repo root; remote needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID):
+ * USAGE (from the repo root). The connection string comes from
+ * `AECI_PG_URL_<TIER>_READONLY` for a dry run and `AECI_PG_URL_<TIER>_APP` for `--apply`.
+ * The sitemap put still uses `wrangler kv`, so a deployed tier also needs
+ * CLOUDFLARE_API_TOKEN with Workers KV edit:
  *   # dry-run, one vendor by slug:
- *   pnpm --filter @aeci/api ops:retract-vendor -- --slug skyway-consulting --env production
+ *   pnpm --filter @aeci/api ops:retract-vendor -- --slug skyway-consulting --env production --allow-production
  *   # dry-run, a cohort by id:
- *   pnpm --filter @aeci/api ops:retract-vendor -- --ids <uuid>,<uuid>,<uuid> --env production
+ *   pnpm --filter @aeci/api ops:retract-vendor -- --ids <uuid>,<uuid>,<uuid> --env production --allow-production
  *   # apply (production requires both extra guards):
  *   pnpm --filter @aeci/api ops:retract-vendor -- --ids <uuid>,<uuid> --env production \
  *     --apply --allow-production --confirm-count 2
- *   # against the local seeded D1:
+ *   # against the local Postgres:
  *   pnpm --filter @aeci/api ops:retract-vendor -- --id <uuid> --local --apply --confirm-count 1
  *
  * Side-effect credentials (best-effort; missing → warn + print the manual command):
@@ -103,16 +107,26 @@ import {
   type RetractCliTarget,
 } from '../src/lib/retract-followups';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import {
+  describePgTarget,
+  pgChanges,
+  pgRows,
+  pgTargetFor,
+  pgTransaction,
+  productionRefusal,
+  type PgTier,
+} from './lib/pg-script';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 
 // ─── Args + target resolution ────────────────────────────────────────────────
 
-// The preview tier retired with AECI-1268; `--local` still reads the local D1.
-const D1_ENVS = ['staging', 'demo', 'production'] as const;
-type D1Env = (typeof D1_ENVS)[number];
+// The preview tier retired with AECI-1268; `--local` reads the local Postgres.
+const DEPLOYED_ENVS = ['staging', 'demo', 'production'] as const;
+type DeployedEnv = (typeof DEPLOYED_ENVS)[number];
 
-/** Which Algolia index env a D1 env de-indexes against — 1:1, as in `retract-product.ts`.
- *  Only `--local` has no `target.env` and so skips Algolia. */
-function algoliaEnvFor(env: D1Env): AlgoliaEnv {
+/** Which Algolia index env a deployed tier de-indexes against — 1:1, as in
+ *  `retract-product.ts`. Only `--local` has no `target.env` and so skips Algolia. */
+function algoliaEnvFor(env: DeployedEnv): AlgoliaEnv {
   switch (env) {
     case 'staging':
       return 'staging';
@@ -123,13 +137,12 @@ function algoliaEnvFor(env: D1Env): AlgoliaEnv {
   }
 }
 
-interface Target {
-  label: string;
-  db: string;
-  flags: string[];
-  remote: boolean;
-  /** undefined for --local (the local D1 has no matching remote Algolia env). */
-  env: D1Env | undefined;
+/** The tier. The database is reached over `pg` (`scripts/lib/pg-script.ts`). `flags` and
+ *  `remote` still select the tier's `TAXONOMY_KV` for the `wrangler kv` sitemap put. */
+interface Target extends RetractCliTarget {
+  tier: PgTier;
+  /** undefined for --local (the local database has no matching remote Algolia env). */
+  env: DeployedEnv | undefined;
 }
 
 function readValueFlag(argv: string[], name: string): string | undefined {
@@ -152,22 +165,16 @@ function readRepeatedFlag(argv: string[], name: string): string[] {
 
 function resolveTarget(argv: string[]): Target {
   if (argv.includes('--local')) {
-    return {
-      label: 'local',
-      db: 'aeci-app-preview',
-      flags: ['--local'],
-      remote: false,
-      env: undefined,
-    };
+    return { label: 'local', tier: 'local', flags: ['--local'], remote: false, env: undefined };
   }
   const env = readValueFlag(argv, '--env');
-  if (!env || !(D1_ENVS as readonly string[]).includes(env)) {
+  if (!env || !(DEPLOYED_ENVS as readonly string[]).includes(env)) {
     throw new Error(
-      `Set --env ${D1_ENVS.join('|')} (or --local for the seeded local D1). Got: ${env ?? '(unset)'}.`,
+      `Set --env ${DEPLOYED_ENVS.join('|')} (or --local for the local Postgres). Got: ${env ?? '(unset)'}.`,
     );
   }
-  const e = env as D1Env;
-  return { label: e, db: `aeci-app-${e}`, flags: ['--env', e, '--remote'], remote: true, env: e };
+  const e = env as DeployedEnv;
+  return { label: e, tier: e, flags: ['--env', e, '--remote'], remote: true, env: e };
 }
 
 /** `--slug` (exactly one vendor) XOR `--ids` / repeated `--id` (a cohort). */
@@ -192,46 +199,18 @@ function resolveVendorTargets(argv: string[]): RetractVendorTarget[] {
   return unique.map((id) => ({ id }));
 }
 
-// ─── Wrangler I/O (mirrors retract-product.ts) ───────────────────────────────
+// ─── Postgres I/O ────────────────────────────────────────────────────────────
 
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
-  meta?: { changes?: number };
-}
-
-function parseWranglerJson<T>(stdout: string): D1ExecResult<T>[] {
-  const start = stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${stdout}`);
-  return JSON.parse(stdout.slice(start)) as D1ExecResult<T>[];
-}
-
-function wranglerMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-}
-
-const WRANGLER_HINT =
-  'Run via pnpm so wrangler is on PATH:\n  pnpm --filter @aeci/api ops:retract-vendor -- …';
-
-function runD1<T>(target: Target, sql: string): D1ExecResult<T>[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
+/** The first preflight read that fails, or null: the tier lacks a table or column. */
+async function preflightFails(sdb: ScriptDb, statements: readonly string[]): Promise<unknown> {
+  for (const statement of statements) {
+    try {
+      await sdb.client.query(statement);
+    } catch (err) {
+      return err;
+    }
   }
-  if (res.status !== 0) {
-    const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Edit and Account→Workers KV Storage→Edit) + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
-      : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
-    throw new Error(
-      `wrangler d1 execute failed on "${target.db}" (exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-    );
-  }
-  return parseWranglerJson<T>(res.stdout);
+  return null;
 }
 
 // ─── Algolia ─────────────────────────────────────────────────────────────────
@@ -244,7 +223,10 @@ interface AlgoliaCtx {
 /** Resolve the vendors index + an authenticated client once for the whole run, or explain
  *  why not. Returns `undefined` when Algolia cannot be reached; the caller degrades to
  *  "not checked" in the report and prints the manual purge command. */
-function resolveAlgolia(target: Target): AlgoliaCtx | undefined {
+function resolveAlgolia(
+  target: Target,
+  env: Readonly<Record<string, string | undefined>>,
+): AlgoliaCtx | undefined {
   const algoliaEnv = target.env ? algoliaEnvFor(target.env) : undefined;
   if (!algoliaEnv) {
     console.warn(
@@ -253,7 +235,7 @@ function resolveAlgolia(target: Target): AlgoliaCtx | undefined {
     );
     return undefined;
   }
-  const creds = resolveAlgoliaCreds(algoliaEnv, process.env);
+  const creds = resolveAlgoliaCreds(algoliaEnv, env);
   if (!creds.appId || !creds.apiKey) {
     console.warn(
       '⚠  Algolia: ALGOLIA_APP_ID / ALGOLIA_ADMIN_KEY unset — search will keep orphans. ' +
@@ -307,8 +289,14 @@ function markSitemapDirty(target: RetractCliTarget): boolean {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
-export async function main(argv: string[]): Promise<number> {
-  const apply = argv.includes('--apply');
+export interface RetractVendorIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connected database, for a spec. The script opens and ends its own otherwise. */
+  sdb?: ScriptDb;
+}
+
+export async function main(argv: string[], io: RetractVendorIo = {}): Promise<number> {
+  const env = io.env ?? process.env;
   const target = resolveTarget(argv);
   const vendorTargets = resolveVendorTargets(argv);
 
@@ -319,46 +307,59 @@ export async function main(argv: string[]): Promise<number> {
     );
     return 1;
   }
-  if (target.remote && !process.env.CLOUDFLARE_API_TOKEN) {
-    console.warn('⚠  CLOUDFLARE_API_TOKEN is unset — wrangler --remote will fail to authenticate.');
-  }
-  if (apply && target.label === 'production' && !argv.includes('--allow-production')) {
-    console.error(
-      'Refusing to --apply against PRODUCTION without --allow-production. Re-run with both if intended.',
-    );
+  // Every production connection needs the flag, a dry run included (`pg-script.ts`).
+  const refusal = productionRefusal(target.tier, argv.includes('--allow-production'));
+  if (refusal) {
+    console.error(refusal);
     return 1;
   }
+  const apply = argv.includes('--apply');
+  // A dry run only reads, so it connects as the read-only role.
+  const pgTarget = pgTargetFor(target.tier, apply ? 'app' : 'readonly');
+  const sdb = io.sdb ?? (await openScriptDb(pgTarget, { env, applicationName: 'retract-vendor' }));
+  try {
+    return await run(argv, env, target, vendorTargets, describePgTarget(pgTarget), sdb);
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
+}
 
+async function run(
+  argv: string[],
+  env: Readonly<Record<string, string | undefined>>,
+  target: Target,
+  vendorTargets: RetractVendorTarget[],
+  where: string,
+  sdb: ScriptDb,
+): Promise<number> {
+  const apply = argv.includes('--apply');
   console.log(`── retract-vendor ──────────────────────────────────────────`);
   console.log(`Mode:  ${apply ? 'APPLY' : 'DRY RUN'}`);
-  console.log(
-    `DB:    ${target.db}${target.remote ? ` (--env ${target.label}, remote)` : ' (local)'}`,
-  );
+  console.log(`DB:    ${where}`);
   console.log('');
 
   // 0. AECI-2612: prove the tier carries every table and column the schema says the plan
   //    may name, before any read of its rows and before any write. Until AECI-2612 the
-  //    CLI probed `sqlite_master` and narrowed the plan instead.
-  try {
-    runD1(target, buildSchemaPreflightStatements(RETRACT_VENDOR_SCHEMA).join('\n'));
-  } catch (err) {
-    if (err instanceof Error && err.message.startsWith('wrangler d1 execute failed')) {
-      console.error(SCHEMA_PREFLIGHT_MESSAGE);
-      console.error(err.message);
-      return 1;
-    }
-    throw err;
+  //    CLI probed the tier's DDL and narrowed the plan instead.
+  const preflight = await preflightFails(
+    sdb,
+    buildSchemaPreflightStatements(RETRACT_VENDOR_SCHEMA),
+  );
+  if (preflight) {
+    console.error(SCHEMA_PREFLIGHT_MESSAGE);
+    console.error(preflight instanceof Error ? preflight.message : String(preflight));
+    return 1;
   }
 
   // 1. Resolve every vendor. Ids go in one statement; a slug is its own lookup.
   const byId = vendorTargets.filter((t): t is { id: string } => 'id' in t).map((t) => t.id);
   const vendors: VendorRow[] = [];
   if (byId.length > 0) {
-    vendors.push(...(runD1<VendorRow>(target, buildVendorLookupSqlForIds(byId))[0]?.results ?? []));
+    vendors.push(...(await pgRows<VendorRow>(sdb.client, buildVendorLookupSqlForIds(byId))));
     const found = new Set(vendors.map((v) => v.id));
     const missing = byId.filter((id) => !found.has(id));
     if (missing.length > 0) {
-      console.error(`Not found in ${target.db}:`);
+      console.error(`Not found on ${target.label}:`);
       for (const id of missing) console.error(`  • ${id}`);
       console.error(
         '\nRefusing the whole run. A missing id means the cohort is not what you think it is.',
@@ -368,9 +369,9 @@ export async function main(argv: string[]): Promise<number> {
   }
   for (const t of vendorTargets) {
     if (!('slug' in t)) continue;
-    const row = runD1<VendorRow>(target, buildVendorLookupSql(t))[0]?.results[0];
+    const [row] = await pgRows<VendorRow>(sdb.client, buildVendorLookupSql(t));
     if (!row) {
-      console.error(`No vendor found for slug "${t.slug}" in ${target.db}.`);
+      console.error(`No vendor found for slug "${t.slug}" on ${target.label}.`);
       return 1;
     }
     vendors.push(row);
@@ -378,7 +379,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // 2. Algolia presence, read once per vendor for the report.
   const skipAlgolia = argv.includes('--skip-algolia');
-  const algolia = skipAlgolia ? undefined : resolveAlgolia(target);
+  const algolia = skipAlgolia ? undefined : resolveAlgolia(target, env);
   if (skipAlgolia) console.log('Algolia: skipped (--skip-algolia).\n');
 
   // 3. Footprint + classification, per vendor. Every optional table and column comes
@@ -395,8 +396,8 @@ export async function main(argv: string[]): Promise<number> {
   } = retractVendorSchemaOptions();
   const plan: VendorPlanEntry[] = [];
   for (const vendor of vendors) {
-    const raw = runD1<RawVendorFootprintRow>(
-      target,
+    const [raw] = await pgRows<RawVendorFootprintRow>(
+      sdb.client,
       buildVendorFootprintSql(vendor.id, {
         reviewResponsesTable,
         billingAccountsTable,
@@ -404,7 +405,7 @@ export async function main(argv: string[]): Promise<number> {
         claimThreadsTable,
         vendorSuspensionsTable,
       }),
-    )[0]?.results[0];
+    );
     if (!raw) {
       console.error(`Could not read footprint for ${vendor.id} (empty result).`);
       return 1;
@@ -466,7 +467,7 @@ export async function main(argv: string[]): Promise<number> {
   if (!apply) {
     console.log(`DRY RUN — nothing deleted. ${plan.length} vendor(s) are retractable.`);
     console.log(
-      `On --apply: delete them from ${target.db} with ${removed.replies} review reply(ies) and ` +
+      `On --apply: delete them from ${target.label} with ${removed.replies} review reply(ies) and ` +
         `${removed.contests} filed field contest(s); detach ${detached.claims} claim(s), ` +
         `${detached.attestations} attestation(s), ${detached.pageViews} page_view(s) and ` +
         `${detached.contestsOwned} owned field contest(s);`,
@@ -489,9 +490,10 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
-  // 7. Apply: one execute per vendor (detach → delete → audit, in that batch).
+  // 7. Apply: one SERIALIZABLE transaction per vendor (detach → delete → audit, in that
+  //    order), as one D1 execute per vendor was.
   const now = new Date().toISOString();
-  console.log(`Deleting ${plan.length} vendor(s) from D1…`);
+  console.log(`Deleting ${plan.length} vendor(s) from the database…`);
   for (const entry of plan) {
     const statements = buildVendorDeleteStatements({
       vendor: entry.vendor,
@@ -501,11 +503,13 @@ export async function main(argv: string[]): Promise<number> {
       reviewResponsesTable,
       auditVendorColumns,
       claimOwnerAnswersTable,
-    }).join('\n');
-    const results = runD1<unknown>(target, statements);
-    const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
+    });
+    let changed = 0;
+    await pgTransaction(sdb.client, async () => {
+      for (const statement of statements) changed += await pgChanges(sdb.client, statement);
+    });
     console.log(
-      `✓ D1: ${entry.vendor.slug} — ${changed} row(s) changed across ${results.length} statement(s), ` +
+      `✓ Database: ${entry.vendor.slug} — ${changed} row(s) changed across ${statements.length} statement(s), ` +
         `audit_log action=vendor.deleted entity_id=${entry.vendor.id}.`,
     );
   }
@@ -523,7 +527,7 @@ export async function main(argv: string[]): Promise<number> {
   if (cacheSkipped) console.log('Cache: skipped (--skip-cache).');
 
   console.log('');
-  console.log(`✓ Retracted ${plan.length} vendor(s) from ${target.db}.`);
+  console.log(`✓ Retracted ${plan.length} vendor(s) from ${target.label}.`);
   console.log('');
   console.log(
     formatFollowUps(vendorRetractFollowUps({ target, tags, cacheSkipped, sitemapMarked })),

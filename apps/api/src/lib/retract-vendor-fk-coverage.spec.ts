@@ -36,7 +36,7 @@ interface Snapshot {
   tables: Record<string, { foreignKeys?: Record<string, SnapshotFk> }>;
 }
 
-// The Postgres baseline's snapshot. Its tables are keyed `public.<name>`.
+// The Postgres migration set (ADR 0065). drizzle-kit keys its tables `public.<name>`.
 const META_DIR = join(process.cwd(), 'migrations-pg', 'meta');
 
 function latestSnapshot(): { file: string; snapshot: Snapshot } {
