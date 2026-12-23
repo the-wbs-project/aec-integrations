@@ -213,7 +213,7 @@ export async function referencedLogoPaths(db: Db, paths: readonly string[]): Pro
     for (const row of [...v, ...vs, ...p, ...ps]) if (row.url) found.add(row.url);
   }
   // An open product proposal carries its own logo in its payload, and an accept would
-  // store it. A LIKE per path: the payload is JSON, and a proposal logo is rare.
+  // store it. A LIKE per path over the payload's JSON text: a proposal logo is rare.
   for (const path of paths) {
     const open = await db
       .select({ id: productProposals.id })
@@ -221,7 +221,7 @@ export async function referencedLogoPaths(db: Db, paths: readonly string[]): Pro
       .where(
         and(
           isNull(productProposals.decision),
-          sql`${productProposals.payload} LIKE ${`%${path}%`}`,
+          sql`${productProposals.payload}::text LIKE ${`%${path}%`}`,
         ),
       )
       .limit(1);
