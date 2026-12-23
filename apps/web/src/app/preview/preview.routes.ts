@@ -169,6 +169,12 @@ export const previewRoutes: Routes = [
     loadComponent: () =>
       import('./admin-activity/admin-activity-preview').then((m) => m.AdminActivityPreview),
   },
+  // AECI-2544: `/admin/ai-traffic` over fixtures, `?state=default|empty|failed|loading`.
+  {
+    path: 'admin-ai-traffic',
+    loadComponent: () =>
+      import('./admin-ai-traffic/admin-ai-traffic-preview').then((m) => m.AdminAiTrafficPreview),
+  },
   // AECI-822: `/admin/seo` Panels 1 and 2 over a fake API, with a gallery of the
   // empty, no-site-address and failed states, for review without a session.
   {

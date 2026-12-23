@@ -10,6 +10,7 @@ import type {
   VendorPerformanceResponse,
 } from '@aeci/shared/api/vendor-performance';
 import {
+  AI_ASSISTANT_SOURCE_KEY,
   type CrawlDisplayGroup,
   MAX_SUGGESTIONS,
   SMALL_SAMPLE_VIEWS,
@@ -326,6 +327,14 @@ interface ShownCell {
             Countries count every view by people. A source is what the browser reported, so it can
             be wrong. "Direct or not recorded" mixes typed addresses, bookmarks and browsers that
             send nothing.
+          </p>
+          <p
+            class="m-0 mt-2 max-w-measure text-t-14 text-(--text-secondary)"
+            i18n="@@performance.sources.aiDesc"
+            data-perf-ai-note
+          >
+            "AI assistants" counts arrivals where ChatGPT, Perplexity, Gemini, Claude or Copilot
+            told us it sent the visitor. Many send nothing, so the real number is higher.
           </p>
           <div class="mt-4 grid gap-6 lg:grid-cols-2">
             @for (b of breakdowns(); track b.key) {
@@ -691,6 +700,9 @@ export class PerformanceDiscovery {
 
   private cellLabel(kind: 'sources' | 'countries', key: string): string {
     if (kind === 'sources') {
+      if (key === AI_ASSISTANT_SOURCE_KEY) {
+        return $localize`:@@performance.sources.ai:AI assistants`;
+      }
       return key.toLowerCase() === 'direct'
         ? $localize`:@@performance.sources.direct:Direct or not recorded`
         : key;

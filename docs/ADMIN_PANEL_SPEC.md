@@ -127,7 +127,7 @@ The four questions that motivated this document, answered against §3.
 
 ## 5. Information architecture
 
-Thirty routes under the existing `AdminShell` (`app/admin/admin-shell.ts`): **twenty-three nav-able screens** (the exact length of `ADMIN_NAV_GROUPS`, and `admin-shell.component.spec.ts` asserts the ordered list), **five parameterised detail routes** that no nav entry can address, and **two redirects** (`/admin` → Overview, `/admin/reviewers` → the banned filter). *(Fifteen / eleven / two until AECI-722 added the §5.9 connector pair; seventeen with three detail routes until AECI-739 added `/admin/claims/:id`; eighteen / twelve until AECI-859 added `/admin/subscribers`; nineteen / thirteen until AECI-946 added `/admin/reindex`; twenty / fourteen until AECI-1008 added `/admin/contests`; twenty-one / fifteen until AECI-1177 added `/admin/review-responses` on 2026-10-02; twenty-two / sixteen until AECI-1223 added `/admin/email`; twenty-three / seventeen until AECI-653 added `/admin/audit`. Twenty-four / eighteen until AECI-1539 added `/admin/threads` and `/admin/threads/:id`. Twenty-six / nineteen until AECI-1613 added `/admin/review-updates` on 2026-11-06. Twenty-seven / twenty until AECI-1688 added `/admin/legal` on 2026-11-12. Twenty-eight / twenty-one until AECI-1665 added `/admin/dmca` on 2026-11-17. Twenty-nine / twenty-two until AECI-822 added `/admin/seo` on 2026-11-24. The nav-able count is unchanged by a parameterised route, by construction.)* The shell's `h1` changes from "Moderation" to "Admin" and its flat nav becomes three groups.
+Thirty-one routes under the existing `AdminShell` (`app/admin/admin-shell.ts`): **twenty-four nav-able screens** (the exact length of `ADMIN_NAV_GROUPS`, and `admin-shell.component.spec.ts` asserts the ordered list), **five parameterised detail routes** that no nav entry can address, and **two redirects** (`/admin` → Overview, `/admin/reviewers` → the banned filter). *(Fifteen / eleven / two until AECI-722 added the §5.9 connector pair; seventeen with three detail routes until AECI-739 added `/admin/claims/:id`; eighteen / twelve until AECI-859 added `/admin/subscribers`; nineteen / thirteen until AECI-946 added `/admin/reindex`; twenty / fourteen until AECI-1008 added `/admin/contests`; twenty-one / fifteen until AECI-1177 added `/admin/review-responses` on 2026-10-02; twenty-two / sixteen until AECI-1223 added `/admin/email`; twenty-three / seventeen until AECI-653 added `/admin/audit`. Twenty-four / eighteen until AECI-1539 added `/admin/threads` and `/admin/threads/:id`. Twenty-six / nineteen until AECI-1613 added `/admin/review-updates` on 2026-11-06. Twenty-seven / twenty until AECI-1688 added `/admin/legal` on 2026-11-12. Twenty-eight / twenty-one until AECI-1665 added `/admin/dmca` on 2026-11-17. Twenty-nine / twenty-two until AECI-822 added `/admin/seo` on 2026-11-24. Thirty / twenty-three until AECI-2544 added `/admin/ai-traffic` on 2026-12-23. The nav-able count is unchanged by a parameterised route, by construction.)* The shell's `h1` changes from "Moderation" to "Admin" and its flat nav becomes three groups.
 
 ```
 /admin                     → redirect to /admin/overview
@@ -135,6 +135,7 @@ Thirty routes under the existing `AdminShell` (`app/admin/admin-shell.ts`): **tw
     /admin/overview        §5.1
     /admin/activity        §5.2
     /admin/traffic         §5.3
+    /admin/ai-traffic      §5.3a (AI crawler trends and AI-referred visits, AECI-2544)
     /admin/seo             §5.24 (the search console, Panels 1 and 2 AECI-822, Panel 3 AECI-823, Panel 4 AECI-936)
     /admin/audience        §5.4  (aggregates)
     /admin/subscribers     §5.4  (the roster — AECI-859)
@@ -512,7 +513,7 @@ UI rather than while writing P1.1:
 | Asked for | Why it does not exist yet |
 |---|---|
 | sources **over time** | `/traffic/breakdown` returns one flat total per group — no time axis — and `/metrics/timeseries` has a fixed metric vocabulary with no group-by |
-| crawler activity per bot **over time** | same |
+| crawler activity per bot **over time** | same. **AI crawlers got it in AECI-2544, on their own screen (§5.3a).** Other crawlers are still a windowed total here |
 | geography by **colo** | `colo` is not a member of `AdminBreakdownDimensionSchema`, though `page_views.cf_colo` is populated |
 
 §10 scopes P1.4 as **UI only**, so rather than widen a UI ticket into API work,
@@ -532,6 +533,37 @@ failed most panels. A Traffic type click now re-reads only the five breakdowns t
 take `traffic`. The three day series and the crawler breakdown do not depend on it.
 A range or internal-filter change still re-reads all nine. A newer load always wins
 over an older one still in flight.
+
+### 5.3a AI traffic (AECI-2544, 2026-12-23)
+
+`/admin/ai-traffic` answers two questions: what AI crawlers read, by page and by engine over time, and
+how many people an AI assistant sent. One read, `GET /api/admin/traffic/ai` (§6), feeds the screen. How to
+read the numbers is `BOT_TRAFFIC_CLASSIFICATION.md` "Reading AI crawls and AI-referred visits".
+
+**A screen of its own, not a Traffic panel.** `/admin/traffic` already fires nine live reads, and that
+load has taken D1 down on demo (§5.3, AECI-2225). **PENDING RULING 2026-12-23**: this placement.
+
+| Block | What it shows |
+|---|---|
+| Three tiles | AI crawler requests, assistant fetches, visits from AI assistants, each with a daily line |
+| Requests per day | Stacked by purpose: AI training, AI search indexing, assistant fetch, mixed (old label) |
+| Requests by crawler | Every AI crawler with a request in the window, its purpose and its count |
+| One crawler in detail | A picker, then that crawler's requests per day and its 10 most requested pages |
+| Visits from AI assistants | Visits per day, then a count for each assistant and the 10 top landing pages |
+
+- **Window.** 7, 30 or 90 days, 30 by default, in UTC, as on Traffic.
+- **Crawlers.** The labels in `AI_CRAWLER_LABELS`. The purpose comes from the stored label
+  (`aiCrawlerPurpose` in `lib/ai-traffic.ts`), so the screen agrees with the vendor Performance report on
+  a crawler both name. The retired label `OpenAI` held two purposes, so it shows as mixed.
+- **Visits.** Arrivals by people whose stored referring host is in `AI_REFERRER_HOSTS`
+  (`lib/referrer-classification.ts`). Bots, our own traffic, views classed as automation and in-app
+  navigation are out. The label is decided at read time, so history is covered with no backfill.
+- **What the page says about itself.** A request is not an indexing, a training use or a citation. The
+  visit count is an undercount, because it needs a referring site.
+- **No ratio of visits to crawls.** The issue asks for none, and a crawl does not cause a visit.
+- **Indexes.** Both crawl reads pin `page_views_crawl_path_idx`, which covers them. The visits read uses
+  `page_views_bot_idx`. No index was added. The crawl index does not lead with the date, so those two
+  reads walk every stored row of the AI labels, whatever the window.
 
 ### 5.4 Audience — SHIPPED (AECI-586, 2026-08-13)
 
@@ -3880,6 +3912,7 @@ All endpoints are admin-gated and register on the existing `authAdmin` sub-route
 | `GET /api/admin/page-views` | §5.2 feed | Paginated + filtered; entity-hydrated `LinkRef` |
 | `GET /api/admin/metrics/timeseries` | `?metric=&from=&to=&interval=day&basis=additions\|net` | Serves `metrics_daily` (§7.1); falls back to live aggregation for the uncovered days only, one query from the first uncovered day to the last (AECI-2225). `basis=net` (AECI-686, `catalog.*` only) counts surviving rows by `created_at`, bypasses the snapshot, and is a 400 on any other metric |
 | `GET /api/admin/traffic/breakdown` | `?dimension=source\|country\|path\|product\|bot` | Grouped counts over a window. The rows and the distinct-group `total` come from one statement (`count(*) over ()`), AECI-1492. On every dimension but `product`, `window_total` comes from that statement too (`sum(count(*)) over ()`), AECI-2225 |
+| `GET /api/admin/traffic/ai` | §5.3a, **AECI-2544** | Read-only. `?from&to`. AI crawler requests per crawler and UTC day with top pages, and visits by people whose referring site was an AI assistant. Three `page_views` statements plus the traffic-class lookup |
 | `GET /api/admin/catalog/coverage` | §5.5 gap lists + funnel | Capped sample rows, exact counts. `?sample=` (0–50, default 10); `0` returns counts only. **No `window`** — see the P1.5 notes below |
 | `GET /api/admin/audience` | §5.4 aggregates — **SHIPPED (AECI-586)** | Subscribers, churn, UTM, geo. `?from=&to=` (both inclusive) + `?breakdown_limit=` (1–50, default 8). Derived **live** from `mailing_list`, not from `metrics_daily` — see §5.4 note (1) |
 | `GET /api/admin/feedback` | Paginated feedback list — **SHIPPED (AECI-586)** | First read surface for the table. `PageQuerySchema` only; no window (the windowed count rides on `/audience`) |

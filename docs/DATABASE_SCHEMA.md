@@ -4332,7 +4332,7 @@ Two consequences of the queue to know when reading the table:
 | `page_views_pair_a_idx`, `page_views_pair_b_idx` | per-product reads that must find either pair side | 13 statements scan, each |
 | `page_views_asn_idx` | `DISTINCT cf_asn` for the ASN registry | 7 statements scan |
 | `page_views_operator_pair_idx` | the `NOT_INTERNAL` retro-join | 118 statements, up to +179 ms each |
-| `page_views_crawl_path_idx` | the crawler report (`INDEXED BY`) | the statement fails |
+| `page_views_crawl_path_idx` | the crawler report and `/admin/ai-traffic` (`INDEXED BY`) | the statement fails |
 | `page_views_dedupe_key_partial_idx` | the dedupe probe and the UNIQUE guard. The full `page_views_dedupe_key_idx` beside it was dropped by AECI-2269 (migration 0145) | correctness |
 
 `page_views_country_idx` was dropped: its 19 readers re-planned onto `page_views_bot_idx` with no scan and no measurable cost. Index entries written per insert on the synthetic table: 7.68 before, 7.13 with both dedupe indexes, 6.13 since AECI-2269 dropped the full one. Production, rows written per insert with the table row included (`wrangler d1 insights` on `aeci-app-production-us`, every statement one row):
@@ -4531,6 +4531,7 @@ create table page_views (
   -- named sites ("LinkedIn"/"Google"/"Bing"/…), or "Other". Best-effort: browser
   -- Referrer-Policy strips the header, so external sources are under-counted. Null on
   -- rows captured before this shipped (the Referer was never stored → not backfillable).
+  -- An AI assistant is not named here: readers name it from `referrer` (AECI-2544).
   referrer_source text,
 
   -- Whether the request carried a VERIFIED admin session (ADMIN_PANEL_SPEC.md §13 D13,

@@ -26,6 +26,7 @@ import { untilAppStable } from './hydration';
 
 const ROUTES = [
   '/preview/admin-activity',
+  '/preview/admin-ai-traffic',
   '/preview/admin-brand-asset-removals',
   '/preview/admin-console-legend',
   '/preview/admin-contests',

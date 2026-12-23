@@ -537,6 +537,12 @@ export const routes: Routes = [
         path: 'traffic',
         loadComponent: () => import('./admin/traffic/traffic').then((m) => m.AdminTraffic),
       },
+      // AECI-2544: AI crawler trends and AI-referred visits (§5.3a). Same gate, same
+      // client-side fetch, one endpoint.
+      {
+        path: 'ai-traffic',
+        loadComponent: () => import('./admin/ai-traffic/ai-traffic').then((m) => m.AdminAiTraffic),
+      },
       // AECI-822: the §5.24 search console, Panels 1 and 2. Same gate, same
       // non-cacheable branch. Each panel reads its own `/api/admin/seo/*` endpoint
       // client-side, and the screen writes nothing.

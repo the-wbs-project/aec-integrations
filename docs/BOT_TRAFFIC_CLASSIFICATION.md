@@ -127,6 +127,24 @@ We ran each of these through the real classifier code.
 - **The group definitions have versions.** When the rules change, reports mark the change and do not compare across it. Old results are kept.
 - **A day can be flagged as degraded.** If more than 5% of arrivals lost their network details, the report says the network checks could not run. This happened from 2026-09-07 until the fix on 2026-09-13, when four blind days looked like a good week.
 
+### Reading AI crawls and AI-referred visits
+
+Three different things happen, and the admin page **AI traffic** keeps them apart.
+
+| What | Who made the request | What it tells you | What it does not tell you |
+|---|---|---|---|
+| **AI crawl** (training or search indexing) | A company's crawler, on its own schedule | The company read the page | That the page was indexed, trained on or cited |
+| **Assistant fetch** (ChatGPT-User, Claude-User, Perplexity-User) | An assistant, because a person asked it something | A person's question led it to this page | That the answer used or named the page |
+| **AI-referred visit** | A person who followed a link in an assistant | The assistant sent us a visitor | How many more came without saying so |
+
+- **AI-referred visits are an undercount.** We count one only when the browser names the assistant as the referring site. Many assistants and phone apps send nothing, and those visits read as Direct. Some add a tag to the link instead, such as `utm_source=chatgpt.com`. We do not store that tag. In September 2026, 51 visits carried ChatGPT's tag and only 2 named ChatGPT as the referring site.
+- **Read the direction, not the size.** A rise means more people came that way, or that an assistant began to name itself. A fall can be a change in the assistant's privacy settings.
+- **Do not divide visits by crawls.** One crawl can serve many answers, and most answers send nobody.
+- **Google's AI answers and Bing's chat are not in it.** They send the plain search address, so they count as Google and Bing.
+- **A visit that asks not to be tracked keeps no referring site**, so it is never counted here.
+- **The referring site is a claim.** Anything can send one. The crawler's name is a claim too.
+- **Old crawler names mixed purposes.** Until 2026-12-21 `OpenAI` covered a search crawler and an assistant, so the page shows it as mixed. Before that date `PerplexityBot` also held Perplexity's assistant fetches, and `ClaudeBot` held some of Claude's until November 2026.
+
 ### Where you see this
 
 | Where | What it shows |
@@ -136,6 +154,7 @@ We ran each of these through the real classifier code.
 | **Admin activity page** | The group for each individual view, with a filter |
 | **Top products and top sources** | Views with known or suspected bots removed, and views from the listed data center networks |
 | **Vendor performance report, admin Insights read (AECI-940)** | Views with known or suspected bots removed on each day's latest classifier version, plus the operator's and the vendor's own visits. Built for the operator first; vendors will never see the groups. |
+| **Admin AI traffic page** (AECI-2544) | AI crawler requests by purpose, crawler and page, and visits from AI assistants with known or suspected bots removed |
 | **Public "trending" card on the home page** | The older, simpler filter. It does not use the four groups yet. See question 2. |
 | **Public "Most viewed" row on the home page** | Views in Browser with human evidence or Unresolved. Known and suspected bots are out. |
 
@@ -331,6 +350,8 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | Digest top Unresolved browser identities (`readTopUnresolvedIdentities`, AECI-1644) | The same population, grouped by `user_agent_hash` alone, with `countDistinct(cf_asn)` as the network count. A NULL hash never joins, so no-user-agent rows and privacy rows are dropped. A NULL ASN adds views but no network. | Yes. Report-only. |
 | Digest groups of Unresolved browser identities by main network (`readTopUnresolvedNetworkGroups`, AECI-1647) | The same population. Each identity's main network is its busiest non-NULL `cf_asn`, ties to the lower ASN. Identities that share one are grouped, and a group's views are its members' views on every network, NULL included. A group needs `NETWORK_GROUP_MIN_IDENTITIES` members. The main-network rule is `mainNetworkByIdentity` in `lib/coordinated-identities.ts`, shared with the AECI-1659 candidate so the two cannot disagree. An identity seen only with no network joins none. | Yes. Report-only. |
 | Vendor performance, not built (AECI-940, `docs/VENDOR_PERFORMANCE_SPEC.md` §2.2) | Specified as `HUMAN`, `NOT_INTERNAL`, `NOT_OWNER_VISIT`, minus automation classes on each view's own day's latest version. The class filter is built: `automationClassFilterForWindow`, of which `automationClassFilterForDay` is the one-day form. The reader is not. Its crawl groups are a read-time allow-list on `bot_name`, described below the alarms. | Filter only, as specified. No class counts or codes are shown to vendors. |
+| `/admin/ai-traffic` crawlers (`readAiTraffic`, AECI-2544) | `is_bot = 1` rows with a label in `AI_CRAWLER_LABELS` and a recorded path. The purpose shown comes from the label, not `bot_purpose` | No |
+| `/admin/ai-traffic` visits (`aiVisitsQuery`, AECI-2544) | `HUMAN`, `NOT_INTERNAL`, `navigation` not `spa`, minus the automation classes on each day's latest version, with a `referrer` host in `AI_REFERRER_HOSTS` | Yes |
 | Public home trending (`lib/home-stats.ts`) | `HUMAN`, `NOT_INTERNAL` | **No** |
 | Public home "Most viewed" row, `home.popular_products` (`lib/home-stats.ts`, AECI-1586) | `NOT_INTERNAL`, with a row at the current `TRAFFIC_CLASSIFIER_VERSION` in `browser_with_human_evidence` or `unresolved` | Filter only. A version bump empties it until the window is backfilled (`docs/runbooks/alerts.md`, "Backfill traffic classifications"). Closed days are read from `page_view_product_daily`, whose stored class is this filter at the build's version (AECI-2262, `DATABASE_SCHEMA.md` §9.18). |
 | `traffic.page_views_human` in `metrics_daily` | `HUMAN`, `NOT_INTERNAL` | No, raw by design |
@@ -385,6 +406,16 @@ classified, non-internal views, 0 for an empty list, or -1 when the list could n
 alert fires above the same 0.05, and a check that did not run fires too. No hash, ASN or network
 name is in the gauge. No rule input changed. Since AECI-2390 the email carries no alert line, so
 PostHog is the only delivery.
+
+**AI referrer hosts (AECI-2544).** `AI_REFERRER_HOSTS` in `lib/referrer-classification.ts` is the one list, applied at read time. It is an allow-list kept on purpose, not a full list. A host matches exactly, or with `www.` in front, and no other subdomain matches. To add a host, add its source beside it. **PENDING RULING 2026-12-23**: which assistants it names.
+
+| Assistant | Hosts |
+|---|---|
+| ChatGPT | `chatgpt.com`, `chat.openai.com` |
+| Perplexity | `perplexity.ai` |
+| Gemini | `gemini.google.com` |
+| Claude | `claude.ai` |
+| Copilot | `copilot.microsoft.com`, `copilot.com`, `copilot.cloud.microsoft` |
 
 ### 2.10 Changing a rule
 

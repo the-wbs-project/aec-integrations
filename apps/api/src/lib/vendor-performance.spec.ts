@@ -855,6 +855,29 @@ describe('in-app navigation (SPA), AECI-940', () => {
     ]);
   });
 
+  it('folds AI assistant hosts into one source, whatever source was stored (AECI-2544)', async () => {
+    await views(20, IN, { productId: P1 });
+    await views(3, IN, { productId: P1, referrer: 'chatgpt.com', referrerSource: 'Other' });
+    await views(2, IN, { productId: P1, referrer: 'gemini.google.com', referrerSource: 'Google' });
+    await view(IN, { productId: P1, referrer: 'procore.com', referrerSource: 'Other' });
+    // An in-app hop is a view, not an arrival.
+    await view(IN, { productId: P1, referrer: 'claude.ai', navigation: 'spa' });
+    const r = await report();
+    if (!('cells' in r.sources)) throw new Error('withheld');
+    expect(
+      r.sources.cells.map((c) => [c.key, c.count, 'below_floor' in c && c.below_floor]),
+    ).toEqual([
+      ['Google', 20, false],
+      ['AI assistants', 5, false],
+      ['Other', 1, true],
+    ]);
+    // The floor of 5 applies to the AI cell like any other.
+    await views(9, IN, { productId: P2, referrerSource: 'Bing' });
+    await views(4, IN, { productId: P2, referrer: 'claude.ai', referrerSource: 'Other' });
+    const p2 = await report({ product: P2 }, 'vendor');
+    expect(JSON.stringify(p2.sources)).not.toContain('"count":4');
+  });
+
   it('keeps sources to arrivals, while countries count every view', async () => {
     await views(10, IN, { productId: P1, referrerSource: 'Google', cfCountry: 'US' });
     await views(10, IN, {

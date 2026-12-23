@@ -184,6 +184,9 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       { path: '/admin/overview', label: $localize`:@@admin.shell.nav.overview:Overview` },
       { path: '/admin/activity', label: $localize`:@@admin.shell.nav.activity:Activity` },
       { path: '/admin/traffic', label: $localize`:@@admin.shell.nav.traffic:Traffic` },
+      // AECI-2544 (`ADMIN_PANEL_SPEC.md` §5.3a). Its own screen, not a Traffic panel:
+      // Traffic already fires nine live reads. PENDING RULING 2026-12-23: this placement.
+      { path: '/admin/ai-traffic', label: $localize`:@@admin.shell.nav.aiTraffic:AI traffic` },
       // AECI-822 (`ADMIN_PANEL_SPEC.md` §5.24.4). Right after Traffic, because it
       // reads crawls of the same pages. Not a queue, so no badge and no part of
       // any §5.0c sum: its re-index lane is already counted on Re-index queue.
