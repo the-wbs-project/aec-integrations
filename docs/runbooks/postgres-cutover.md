@@ -59,8 +59,12 @@ These need no freeze.
    ```
 
 2. **Chris:** apply the Postgres baseline to the tier's empty database. Use AECI-2633's migration
-   runner with the tier's migrator connection. Its command is not built yet. The production
-   database is empty, so this touches nothing live.
+   runner with the tier's migrator connection. The production database is empty, so this touches
+   nothing live.
+
+   ```bash
+   pnpm --filter @aeci/api db:migrate:pg -- --env production --apply --allow-production
+   ```
 3. **Chris:** run the loader's preflight against a fresh export of the tier. It checks every column
    with `typeof()` and scans for U+0000 and invalid UTF-8. It also checks that D1 and Postgres hold
    the same tables and columns. A failing row must be fixed in D1 before the day, never coerced.
@@ -429,8 +433,9 @@ the table above.
 1. **The loader's commands.** Settled by AECI-2641 as a draft. The live-D1 re-read in step 11 has
    not run against a real D1. Whether one `wrangler d1 execute --json` call returns one result per
    statement is checked at the demo rehearsal.
-2. **The migration runner.** How the baseline is applied, and what the promote's migration step does
-   on an already-applied baseline, wait for AECI-2633.
+2. **The migration runner.** Built by AECI-2633 as a draft (`db:migrate:pg`). On an
+   already-applied baseline the promote's migration step applies nothing and re-upserts the three
+   reference seeds. The flags above are confirmed at the demo rehearsal.
 3. **Draining buffers under the freeze.** Settled: the rows travel with the load (step 7). The
    loader copies buffer tables like any other.
 4. **Flag before pause.** AECI-2645 sets the flag before pausing the queues. `write-freeze.md` pauses
