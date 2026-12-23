@@ -14,12 +14,14 @@ import { AdminNoteCodeSchema } from './admin-panel';
 import {
   FlooredCellSchema,
   PerformanceProductsPageSchema,
+  PerformanceSearchPagesSchema,
   VendorNoteCodeSchema,
   VendorPerformanceCompositionResponseSchema,
   VendorPerformancePairsQuerySchema,
   VendorPerformanceProductsQuerySchema,
   VendorPerformanceQuerySchema,
   VendorPerformanceResponseSchema,
+  type SearchEngineData,
   type VendorPerformanceResponse,
 } from './vendor-performance';
 import {
@@ -944,5 +946,117 @@ describe('vendor-performance-rules', () => {
     const source = readFileSync(join(__dirname, 'vendor-performance-rules.ts'), 'utf8');
     expect(source).not.toMatch(/from ['"]zod/);
     expect(source).not.toMatch(/^import (?!type)/m);
+  });
+});
+
+describe('the search section', () => {
+  const figures = { impressions: 100, clicks: 4, ctr: 0.04, position: 8.2 };
+
+  function connected(mode: 'operator' | 'vendor'): SearchEngineData {
+    return {
+      totals: figures,
+      previous: null,
+      series: [
+        { day: DAYS[0]!, ...figures },
+        { day: DAYS[1]!, unavailable: true, reason: 'missing' },
+        { day: DAYS[2]!, unavailable: true, reason: 'waiting' },
+      ],
+      coverage: {
+        stored_from: '2026-07-05',
+        newest_day: DAYS[0]!,
+        days_stored: 1,
+        days_waiting: 1,
+        days_missing: 1,
+        days_before_collection: 0,
+        days_truncated: 0,
+        previous_days_stored: 3,
+      },
+      last_pulled_at: '2026-12-10T22:05:00.000Z',
+      stale: false,
+      pages: {
+        floor_mode: mode,
+        rows: [
+          {
+            url: 'https://www.aecintegrations.com/products/summit-model',
+            entity: { type: 'product', product: P1 },
+            ...figures,
+          },
+        ],
+        total: 1,
+        zero_activity: 0,
+        unlisted: 0,
+        offset: 0,
+        limit: TABLE_FIRST_ROWS,
+      },
+      ...(mode === 'operator'
+        ? {
+            phrases: {
+              windows: [
+                {
+                  from: '2026-11-13',
+                  to: '2026-12-10',
+                  phrases: [
+                    { query: 'summit sync', impressions: 9, clicks: 1, position: 3, pages: 1 },
+                  ],
+                },
+              ],
+              windows_total: 1,
+            },
+          }
+        : {}),
+    };
+  }
+  const bing = { unavailable: 'not_connected' as const };
+  const operator = (g: SearchEngineData = connected('operator')) => ({
+    ...operatorResponse(),
+    search: { google: g, bing },
+  });
+  const vendor = (g: unknown = connected('vendor')) => ({
+    ...vendorResponse(),
+    search: { google: g, bing },
+  });
+
+  it('accepts a connected engine in both modes', () => {
+    expect(issues(operator())).toEqual([]);
+    expect(issues(vendor())).toEqual([]);
+  });
+
+  it('refuses phrases in a vendor response, wherever they ride (ruling X)', () => {
+    const phrases = connected('operator').phrases;
+    expect(issues(vendor({ ...connected('vendor'), phrases }))).not.toEqual([]);
+    expect(
+      issues(vendor({ ...connected('vendor'), phrases: { unavailable: 'failed' } })),
+    ).not.toEqual([]);
+    const g = connected('vendor');
+    const rows = [{ ...g.pages.rows[0]!, top_queries: [{ query: 'summit sync' }] }];
+    expect(issues(vendor({ ...g, pages: { ...g.pages, rows } }))).not.toEqual([]);
+    expect(PerformanceSearchPagesSchema.safeParse({ ...g.pages, rows }).success).toBe(false);
+  });
+
+  it('requires phrases, even failed ones, in an operator response', () => {
+    const { phrases: _p, ...without } = connected('operator');
+    expect(issues(operator(without))).not.toEqual([]);
+    expect(issues(operator({ ...without, phrases: { unavailable: 'failed' } }))).toEqual([]);
+  });
+
+  it('refuses a comparison unless both windows are complete', () => {
+    expect(issues(operator({ ...connected('operator'), previous: figures }))).toContain(
+      'A comparison needs every day of both windows stored',
+    );
+  });
+
+  it('refuses totals with no stored day, and coverage that does not add up', () => {
+    const g = connected('operator');
+    expect(issues(operator({ ...g, totals: null }))).toContain(
+      'Totals are null exactly when no day of the window is stored',
+    );
+    expect(issues(operator({ ...g, coverage: { ...g.coverage, days_missing: 0 } }))).toContain(
+      'Every window day is stored or has one gap reason',
+    );
+  });
+
+  it('opens a position sort at the top and counts high to low', () => {
+    expect(defaultTableDir('position')).toBe('asc');
+    expect(defaultTableDir('clicks')).toBe('desc');
   });
 });

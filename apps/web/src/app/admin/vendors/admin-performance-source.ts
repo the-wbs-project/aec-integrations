@@ -7,6 +7,7 @@
  *   GET /api/admin/vendors/:id/performance              summary, with the suggestions
  *   GET /api/admin/vendors/:id/performance/products     one page of the Products table
  *   GET /api/admin/vendors/:id/performance/pairs        one page of the Integrations table
+ *   GET /api/admin/vendors/:id/performance/search-pages one page of the Google pages table
  *   GET /api/admin/vendors/:id/performance/export       CSV (a plain link)
  *
  * The operator-only composition read has its own panel, `admin-vendor-composition.ts`,
@@ -69,7 +70,7 @@ export class HttpPerformanceSource implements PerformanceSource {
     kind: K,
     query: PerformanceTableQuery<K>,
   ): Promise<PerformanceTablePages[K]> {
-    const path = kind === 'products' ? 'products' : 'pairs';
+    const path = kind === 'search_pages' ? 'search-pages' : kind;
     return firstValueFrom(
       this.http.get<PerformanceTablePages[K]>(`${this.base()}/${path}${queryString(query)}`),
     );

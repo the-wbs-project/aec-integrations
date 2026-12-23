@@ -3,12 +3,14 @@ import { InjectionToken } from '@angular/core';
 import type {
   PerformancePairsPage,
   PerformanceProductsPage,
+  PerformanceSearchPages,
   PerformanceZeroMode,
   VendorPerformanceResponse,
 } from '@aeci/shared/api/vendor-performance';
 import type {
   PairTableSort,
   ProductTableSort,
+  SearchPageSort,
   UnlistedMode,
 } from '@aeci/shared/api/vendor-performance-rules';
 
@@ -33,18 +35,20 @@ export interface PerformanceQuery {
   readonly product?: string;
 }
 
-export type PerformanceTableKind = 'products' | 'pairs';
+export type PerformanceTableKind = 'products' | 'pairs' | 'search_pages';
 
 /** The sort keys each table accepts. */
 export interface PerformanceTableSorts {
   products: ProductTableSort;
   pairs: PairTableSort;
+  search_pages: SearchPageSort;
 }
 
 /** The rows each table returns. */
 export interface PerformanceTablePages {
   products: PerformanceProductsPage;
   pairs: PerformancePairsPage;
+  search_pages: PerformanceSearchPages;
 }
 
 /** One page of a table: the summary query plus sort, direction, slice, search and zero mode. */
@@ -67,7 +71,7 @@ export interface PerformanceExportQuery extends PerformanceQuery {
 export interface PerformanceSource {
   /** The summary: every section, and the first rows of each table. */
   summary(query: PerformanceQuery): Promise<VendorPerformanceResponse>;
-  /** One page of the Products or Integrations table. */
+  /** One page of the Products, Integrations or Google pages table. */
   table<K extends PerformanceTableKind>(
     kind: K,
     query: PerformanceTableQuery<K>,

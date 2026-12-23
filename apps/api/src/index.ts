@@ -131,6 +131,7 @@ import {
   createAdminVendorPerformanceExportHandler,
   createAdminVendorPerformanceHandler,
   createAdminVendorPerformancePairsHandler,
+  createAdminVendorPerformanceSearchPagesHandler,
   createAdminVendorPerformanceProductsHandler,
 } from './routes/admin-vendor-performance';
 import {
@@ -1381,6 +1382,11 @@ authAdmin.get(
   '/api/admin/vendors/:id/performance/pairs',
   requireAdmin(),
   createAdminVendorPerformancePairsHandler(),
+);
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/search-pages',
+  requireAdmin(),
+  createAdminVendorPerformanceSearchPagesHandler(),
 );
 // The report as CSV, from the same reader (§4.2). A read: no audit row, no limiter.
 authAdmin.get(

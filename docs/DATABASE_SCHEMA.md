@@ -7384,6 +7384,9 @@ unknown until AECI-938 captures a real response. `period_days` exists so a Bing 
 (pair_product_a_id, day)` and `search_console_daily_pair_b_idx (pair_product_b_id, day)`, each
 `WHERE <column> IS NOT NULL`.
 
+**Read by** the vendor Performance report, `apps/api/src/lib/vendor-performance-search.ts` (AECI-940),
+through those four indexes. It counts a day only when §9.23 has its row.
+
 **Retraction.** Every entity FK is `ON DELETE SET NULL`. A product or vendor retraction detaches
 the entity and keeps the row and its URL. This table is the only copy of the data, and the engines
 keep a limited history (`ADMIN_PANEL_SPEC.md` §5.24.10). Both retraction lanes leave it to the FK action
@@ -7432,7 +7435,8 @@ The URL Inspection budget is not this table's to set. `ADMIN_PANEL_SPEC.md` §5.
 
 The query aggregate of one URL over one window: how many distinct queries it showed for, and the
 engine's own top ten query strings (`VENDOR_PERFORMANCE_SPEC.md` §6.1, §2.4). Never joined to a
-visitor, a session or a `page_views` row. Operator-only, an unruled default (AECI-936). It is not in
+visitor, a session or a `page_views` row. Operator only for now (ruling X, `VENDOR_PERFORMANCE_SPEC.md`
+§1.1). Read by the operator mode of the vendor Performance report (AECI-940). It is not in
 the §3.6 text as first written. It holds what §6.1 says is pulled, which `search_console_daily` has
 no column for.
 

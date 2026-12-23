@@ -1,5 +1,5 @@
 /**
- * The five admin Insights reads (AECI-940) mounted as handlers over the real-D1
+ * The six admin Insights reads (AECI-940) mounted as handlers over the real-D1
  * harness. The 401/403 matrix behind the real `requireAdmin()` is in
  * `admin-panel.authz-matrix.spec.ts`; this file covers the handlers and the
  * registration: shapes, 404s, 400s, no audit row, no rate limiter.
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
   PerformancePairsPageSchema,
   PerformanceProductsPageSchema,
+  PerformanceSearchPagesSchema,
   VendorPerformanceCompositionResponseSchema,
   VendorPerformanceResponseSchema,
 } from '@aeci/shared';
@@ -30,6 +31,7 @@ import {
   createAdminVendorPerformanceHandler,
   createAdminVendorPerformancePairsHandler,
   createAdminVendorPerformanceProductsHandler,
+  createAdminVendorPerformanceSearchPagesHandler,
 } from './admin-vendor-performance';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -89,6 +91,10 @@ function app() {
     createAdminVendorPerformancePairsHandler(t.factory, deps),
   );
   a.get(
+    '/api/admin/vendors/:id/performance/search-pages',
+    createAdminVendorPerformanceSearchPagesHandler(t.factory, deps),
+  );
+  a.get(
     '/api/admin/vendors/:id/performance/export',
     createAdminVendorPerformanceExportHandler(t.factory, deps),
   );
@@ -144,6 +150,7 @@ describe('GET /api/admin/vendors/:id/performance', () => {
     await get(`/api/admin/vendors/${V}/performance`);
     await get(`/api/admin/vendors/${V}/performance/products`);
     await get(`/api/admin/vendors/${V}/performance/pairs`);
+    await get(`/api/admin/vendors/${V}/performance/search-pages`);
     await get(`/api/admin/vendors/${V}/performance/export`);
     await get(`/api/admin/vendors/${V}/performance/composition`);
     expect(await t.db.select().from(auditLog)).toEqual([]);
@@ -164,6 +171,16 @@ describe('the table pages', () => {
     expect(res.status).toBe(200);
     const body = PerformancePairsPageSchema.parse(await res.json());
     expect(body.rows.map((r) => r.pair_key)).toEqual([`${P1}:${OTHER}`]);
+  });
+
+  it('search pages: parsed, and empty before the first pull', async () => {
+    const res = await get(`/api/admin/vendors/${V}/performance/search-pages`);
+    expect(res.status).toBe(200);
+    const body = PerformanceSearchPagesSchema.parse(await res.json());
+    expect(body).toMatchObject({ floor_mode: 'operator', rows: [], total: 0, limit: 25 });
+    const base = `/api/admin/vendors/${V}/performance/search-pages`;
+    expect((await get(`${base}?sort=views`)).status).toBe(400);
+    expect((await get(`${base}?product=${OTHER}`)).status).toBe(404);
   });
 
   it('rejects a sort key the table does not have', async () => {
@@ -235,6 +252,7 @@ describe('registration in index.ts', () => {
     '/api/admin/vendors/:id/performance',
     '/api/admin/vendors/:id/performance/products',
     '/api/admin/vendors/:id/performance/pairs',
+    '/api/admin/vendors/:id/performance/search-pages',
     '/api/admin/vendors/:id/performance/export',
     '/api/admin/vendors/:id/performance/composition',
   ])('%s is a GET behind requireAdmin() with no rate limiter', (path) => {

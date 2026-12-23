@@ -91,6 +91,7 @@ import {
   createAdminVendorPerformanceExportHandler,
   createAdminVendorPerformanceHandler,
   createAdminVendorPerformancePairsHandler,
+  createAdminVendorPerformanceSearchPagesHandler,
   createAdminVendorPerformanceProductsHandler,
 } from './admin-vendor-performance';
 import { createAdminLicenseReleaseRequestsListHandler } from './admin-license-release-requests';
@@ -186,6 +187,10 @@ const ROUTES = [
   {
     name: 'GET /api/admin/vendors/:id/performance/pairs',
     url: `/api/admin/vendors/${VENDOR}/performance/pairs`,
+  },
+  {
+    name: 'GET /api/admin/vendors/:id/performance/search-pages',
+    url: `/api/admin/vendors/${VENDOR}/performance/search-pages`,
   },
   {
     name: 'GET /api/admin/vendors/:id/performance/export',
@@ -396,6 +401,11 @@ function makeApp() {
     '/api/admin/vendors/:id/performance/pairs',
     requireAdmin(guard),
     createAdminVendorPerformancePairsHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance/search-pages',
+    requireAdmin(guard),
+    createAdminVendorPerformanceSearchPagesHandler(t.factory, clock),
   );
   app.get(
     '/api/admin/vendors/:id/performance/export',

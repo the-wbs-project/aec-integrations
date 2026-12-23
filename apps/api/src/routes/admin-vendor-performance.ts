@@ -5,6 +5,7 @@
  *   GET /api/admin/vendors/:id/performance           the report, first rows of each table
  *   GET /api/admin/vendors/:id/performance/products  one page of the Products table
  *   GET /api/admin/vendors/:id/performance/pairs     one page of the Integrations table
+ *   GET /api/admin/vendors/:id/performance/search-pages  one page of the Google pages table
  *   GET /api/admin/vendors/:id/performance/export    the report as CSV (§4.2)
  *   GET /api/admin/vendors/:id/performance/composition  operator only, what the counted
  *                                                    views are made of (ruled 2026-12-16)
@@ -23,10 +24,12 @@ import {
   VendorPerformanceCompositionResponseSchema,
   VendorPerformanceExportQuerySchema,
   PerformanceProductsPageSchema,
+  PerformanceSearchPagesSchema,
   VendorPerformancePairsQuerySchema,
   VendorPerformanceProductsQuerySchema,
   VendorPerformanceQuerySchema,
   VendorPerformanceResponseSchema,
+  VendorPerformanceSearchPagesQuerySchema,
 } from '@aeci/shared';
 import type { Context } from 'hono';
 
@@ -40,6 +43,7 @@ import {
   readVendorPerformance,
   readVendorPerformancePairs,
   readVendorPerformanceProducts,
+  readVendorPerformanceSearchPages,
 } from '../lib/vendor-performance';
 import { readVendorPerformanceComposition } from '../lib/vendor-performance-composition';
 import { exportVendorPerformanceCsv } from '../lib/vendor-performance-export';
@@ -119,6 +123,27 @@ export function createAdminVendorPerformancePairsHandler(
       now: clock(),
     });
     validateResponseInDev(c.env, () => PerformancePairsPageSchema.parse(body));
+    return json(body);
+  };
+}
+
+/** `GET /api/admin/vendors/:id/performance/search-pages`. */
+export function createAdminVendorPerformanceSearchPagesHandler(
+  dbFor: DbFactory = getDb,
+  deps: AdminVendorPerformanceDeps = {},
+): (c: AdminContext) => Promise<Response> {
+  const clock = deps.now ?? (() => new Date());
+  return async (c) => {
+    const vendorId = vendorIdOf(c);
+    const query = VendorPerformanceSearchPagesQuerySchema.parse(searchParams(c));
+    const { db } = dbFor(c.env);
+    const body = await readVendorPerformanceSearchPages(db, {
+      vendorId,
+      mode: 'operator',
+      query,
+      now: clock(),
+    });
+    validateResponseInDev(c.env, () => PerformanceSearchPagesSchema.parse(body));
     return json(body);
   };
 }

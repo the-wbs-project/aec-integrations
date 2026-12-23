@@ -7,14 +7,11 @@ import type {
   OtherCrawler,
   PerformanceProductRef,
   PerformanceSuggestion,
-  SearchEngineData,
-  SearchPageRow,
   VendorPerformanceResponse,
 } from '@aeci/shared/api/vendor-performance';
 import {
   type CrawlDisplayGroup,
   MAX_SUGGESTIONS,
-  SEARCH_CONSOLE_STALE_DAYS,
   SMALL_SAMPLE_VIEWS,
   type WithheldCause,
 } from '@aeci/shared/api/vendor-performance-rules';
@@ -34,8 +31,10 @@ import {
   PERF_TABLE,
 } from './performance-classes';
 import { performanceFloorWording } from './performance-floor-wording';
-import { formatCount, formatDay, formatInstant } from './performance-format';
+import { formatCount, formatInstant } from './performance-format';
 import { PerformanceHeading } from './performance-heading';
+import { PerformanceSearch } from './performance-search';
+import type { PerformanceQuery } from './performance-source';
 
 export type PerformanceMode = 'operator' | 'vendor';
 
@@ -57,9 +56,10 @@ interface ShownCell {
 /**
  * §5.2 item 6, crawlers and discovery (AECI-941): crawls by purpose with the crawl
  * disclaimer, where visitors came from (claimed source and country, under the §2.4
- * floor), the search engines block, and at most three suggestions.
+ * floor), the search engines block (`performance-search.ts`), and at most three
+ * suggestions.
  *
- * The three ruled operator differences live here, driven by `mode` and the data:
+ * Three of the operator differences live here, driven by `mode` and the data:
  * - **Hidden cells.** The vendor sees "Hidden for privacy", listed last by key, with no
  *   total and nothing that says which hidden cell was small (`planSuppression`). The
  *   operator sees the exact count with a text marker and the total.
@@ -69,7 +69,7 @@ interface ShownCell {
  */
 @Component({
   selector: 'aec-perf-discovery',
-  imports: [AecButton, AecIcon, PerformanceHeading],
+  imports: [AecButton, AecIcon, PerformanceHeading, PerformanceSearch],
   host: { class: 'block' },
   template: `
     <section [attr.aria-labelledby]="idPrefix() + '-s6-h'" data-perf-section="discovery">
@@ -482,160 +482,16 @@ interface ShownCell {
         </div>
 
         <!-- ── Search engines ── -->
-        <div [class]="card" class="mt-4" data-perf-block="search">
-          <aec-perf-heading [level]="level() + 1" look="group" [headingId]="idPrefix() + '-sc-h'"
-            ><span i18n="@@performance.search.heading">Search engines</span></aec-perf-heading
-          >
-          @switch (searchState()) {
-            @case ('off') {
-              <div class="mt-3 max-w-measure" data-perf-search="off">
-                <p class="m-0 text-t-14 text-(--text-primary)">
-                  <strong i18n="@@performance.search.offLead"
-                    >Search engine data is not connected yet.</strong
-                  >&ngsp;
-                  <span i18n="@@performance.search.offBody"
-                    >When it is, this shows how often your pages appeared in Google and in Bing
-                    results, how often people clicked, and whether each page is indexed. Google and
-                    Bing are shown apart, never added together.</span
-                  >
-                </p>
-                <p
-                  class="m-0 mt-2 text-t-13 text-(--text-secondary)"
-                  i18n="@@performance.search.offHelp"
-                >
-                  Nothing for you to do. AEC Integrations connects it for every listing.
-                </p>
-              </div>
-            }
-            @default {
-              @for (e of engines(); track e.key) {
-                @if (e.data?.stale) {
-                  <p [class]="notice" class="mt-3 flex items-start gap-2" data-perf-search="stale">
-                    <span class="inline-flex mt-0.5"
-                      ><aec-icon name="clock" decorative [size]="4" /></span
-                    >&ngsp;
-                    <span>{{ staleText(e.name, e.data!) }}</span>
-                  </p>
-                }
-              }
-              <div class="mt-4 grid gap-4 md:grid-cols-2" data-perf-search="on">
-                @for (e of engines(); track e.key) {
-                  <section
-                    class="rounded-panel border border-(--border-default) p-4"
-                    [attr.aria-labelledby]="idPrefix() + '-eng-' + e.key"
-                  >
-                    <aec-perf-heading
-                      [level]="level() + 2"
-                      look="block"
-                      [headingId]="idPrefix() + '-eng-' + e.key"
-                      >{{ e.name }}</aec-perf-heading
-                    >
-                    @if (e.data; as d) {
-                      <dl class="m-0 mt-3 grid grid-cols-2 gap-3">
-                        <div>
-                          <dt [class]="label" i18n="@@performance.search.shown">
-                            Shown in results
-                          </dt>
-                          <dd class="m-0 font-display text-t-20 font-semibold tabular-nums">
-                            {{ fmt(d.impressions) }}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt [class]="label" i18n="@@performance.search.clicks">
-                            Clicks from results
-                          </dt>
-                          <dd class="m-0 font-display text-t-20 font-semibold tabular-nums">
-                            {{ fmt(d.clicks) }}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt [class]="label" i18n="@@performance.search.position">
-                            Average position
-                          </dt>
-                          <dd class="m-0 font-display text-t-20 font-semibold tabular-nums">
-                            {{ d.average_position ?? '' }}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt [class]="label" i18n="@@performance.search.indexed">Pages indexed</dt>
-                          <dd class="m-0 text-t-14">{{ indexedText(d) }}</dd>
-                        </div>
-                      </dl>
-                      <p class="m-0 mt-3 text-t-13 text-(--text-secondary)">
-                        {{ pulledText(e.key, d) }}
-                      </p>
-                    } @else {
-                      <p class="m-0 mt-2 text-t-14 text-(--text-secondary)">
-                        {{ e.failed ? failedText(e.name) : notConnectedText }}
-                      </p>
-                    }
-                  </section>
-                }
-              </div>
-              @if (googlePages(); as pages) {
-                @if (pages.length > 0) {
-                  <div
-                    [class]="t.region"
-                    class="mt-4"
-                    role="region"
-                    [attr.aria-labelledby]="idPrefix() + '-gp-cap'"
-                    tabindex="0"
-                  >
-                    <table [class]="t.table" class="min-w-[36rem]">
-                      <caption
-                        [id]="idPrefix() + '-gp-cap'"
-                        class="pb-2 text-start text-t-14 font-semibold"
-                        i18n="@@performance.search.pagesCaption"
-                      >
-                        Your pages in Google results
-                      </caption>
-                      <thead>
-                        <tr>
-                          <th scope="col" [class]="t.head" i18n="@@performance.search.col.page">
-                            Page
-                          </th>
-                          <th scope="col" [class]="t.headNum" i18n="@@performance.search.col.shown">
-                            Shown
-                          </th>
-                          <th
-                            scope="col"
-                            [class]="t.headNum"
-                            i18n="@@performance.search.col.clicks"
-                          >
-                            Clicks
-                          </th>
-                          <th
-                            scope="col"
-                            [class]="t.headNum"
-                            i18n="@@performance.search.col.position"
-                          >
-                            Position
-                          </th>
-                          <th scope="col" [class]="t.head" i18n="@@performance.search.col.index">
-                            Index status
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        @for (p of pages; track p.url) {
-                          <tr>
-                            <th scope="row" [class]="t.rowHead" class="font-normal">
-                              {{ pageName(p) }}
-                            </th>
-                            <td [class]="t.num">{{ fmt(p.impressions) }}</td>
-                            <td [class]="t.num">{{ fmt(p.clicks) }}</td>
-                            <td [class]="t.num">{{ p.position ?? '' }}</td>
-                            <td [class]="t.cell">{{ indexStatus(p) }}</td>
-                          </tr>
-                        }
-                      </tbody>
-                    </table>
-                  </div>
-                }
-              }
-            }
-          }
-        </div>
+        <aec-perf-search
+          class="mt-4"
+          [level]="level() + 1"
+          [idPrefix]="idPrefix()"
+          [mode]="mode()"
+          [report]="report()!"
+          [query]="query()"
+          (retry)="retry.emit()"
+          (unlistedShown)="unlistedShown.emit($event)"
+        />
 
         <!-- ── Suggestions ── -->
         @if (suggestions().length > 0) {
@@ -694,7 +550,11 @@ export class PerformanceDiscovery {
    * shows its time and an inline retry).
    */
   readonly keptCrawls = input<{ groups: readonly CrawlGroup[]; at: string } | null>(null);
+  /** The page's filters, for the Google pages table's own reads. */
+  readonly query = input<PerformanceQuery>({});
   readonly retry = output<void>();
+  /** The Google pages table lists the rows not on the public site, or stopped. */
+  readonly unlistedShown = output<boolean>();
 
   protected readonly t = PERF_TABLE;
   protected readonly card = PERF_CARD;
@@ -710,7 +570,6 @@ export class PerformanceDiscovery {
   /** The operator's words for hidden cells, one PENDING RULING 2026-12-15 block. */
   protected readonly floor = performanceFloorWording();
   protected readonly unnamedBot = $localize`:@@performance.other.unnamed:No crawler name`;
-  protected readonly notConnectedText = $localize`:@@performance.search.engineOff:Not connected yet.`;
   protected readonly crawlsLabel = $localize`:@@performance.crawls.label:Crawl counts`;
   protected readonly otherLabel = $localize`:@@performance.other.label:The Other breakdown`;
 
@@ -941,70 +800,6 @@ export class PerformanceDiscovery {
     }
     const n = this.fmt(rows);
     return $localize`:@@performance.sources.tooFewViews:Too few views in this period to break down. Breakdowns show once a period has ${SMALL_SAMPLE_VIEWS}:MIN: or more views. This one has ${n}:ROWS:.`;
-  }
-
-  // ── Search ──
-
-  protected readonly engines = computed(() => {
-    const s = this.report()?.search;
-    const one = (key: 'google' | 'bing', name: string) => {
-      const e = s?.[key];
-      const data = e && !('unavailable' in e) ? e : null;
-      return { key, name, data, failed: !!e && 'unavailable' in e && e.unavailable === 'failed' };
-    };
-    return [one('google', 'Google'), one('bing', 'Bing')];
-  });
-
-  protected readonly searchState = computed<'off' | 'on'>(() =>
-    this.engines().every((e) => !e.data && !e.failed) ? 'off' : 'on',
-  );
-
-  protected readonly googlePages = computed(
-    () => this.engines()[0]?.data?.pages.slice(0, 10) ?? null,
-  );
-
-  protected indexedText(d: SearchEngineData): string {
-    return $localize`:@@performance.search.indexedOf:${d.pages_indexed}:N: of ${d.pages_total}:TOTAL: pages`;
-  }
-
-  protected pulledText(key: 'google' | 'bing', d: SearchEngineData): string {
-    const when = formatDay(d.last_pulled_at.slice(0, 10), this.locale, true);
-    return key === 'google'
-      ? $localize`:@@performance.search.pulledGoogle:Last pulled ${when}:WHEN:. Google's data runs 2 to 3 days behind.`
-      : $localize`:@@performance.search.pulledBing:Last pulled ${when}:WHEN:. Bing reports by week.`;
-  }
-
-  protected staleText(name: string, d: SearchEngineData): string {
-    const when = formatInstant(d.last_pulled_at, this.locale);
-    const through = formatDay(d.data_through, this.locale, true);
-    const days = SEARCH_CONSOLE_STALE_DAYS;
-    return $localize`:@@performance.search.staleDays:${name}:ENGINE: data is out of date. The last pull was ${when}:WHEN:, more than ${days}:DAYS: days ago. The figures stop on ${through}:THROUGH:.`;
-  }
-
-  protected pageName(p: SearchPageRow): string {
-    switch (p.entity.type) {
-      case 'product':
-        return p.entity.product.name;
-      case 'vendor':
-        return $localize`:@@performance.search.companyPage:Your company profile`;
-      default: {
-        const [a, b] = p.entity.products;
-        return $localize`:@@performance.search.pairPage:${a.name}:A: and ${b.name}:B:`;
-      }
-    }
-  }
-
-  protected indexStatus(p: SearchPageRow): string {
-    switch (p.index_verdict) {
-      case 'indexed':
-        return $localize`:@@performance.search.isIndexed:Indexed`;
-      case 'not_indexed':
-        return p.coverage_state
-          ? $localize`:@@performance.search.notIndexedWhy:Not indexed: ${p.coverage_state}:WHY:`
-          : $localize`:@@performance.search.notIndexed:Not indexed`;
-      default:
-        return $localize`:@@performance.search.notChecked:Not checked`;
-    }
   }
 
   // ── Suggestions ──
