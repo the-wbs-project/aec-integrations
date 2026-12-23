@@ -19,6 +19,7 @@ them by name.
 | [`gsc-reindex.md`](./gsc-reindex.md) | Working the Google Search Console re-crawl queue |
 | [`hosts-and-keys.md`](./hosts-and-keys.md) | A hostname starts or stops serving the app and must be added to or removed from the WAF rules, or `INDEXNOW_KEY` must be rotated |
 | [`write-freeze.md`](./write-freeze.md) | A tier must stop every database write for a maintenance window, such as the database cutover (ADR 0065), or a freeze must be lifted. Also how to check the queue backlog and running promote Workflows |
+| [`postgres-cutover.md`](./postgres-cutover.md) | Draft, pending AECI-2600 and the cluster. A tier's app database moves from D1 to PlanetScale Postgres (ADR 0065): staging (AECI-2640), the demo rehearsal (AECI-2645) and production (AECI-2647, not before 2027-01-10). Holds the point of no return and both rollbacks |
 | [`launch-cutover.md`](./launch-cutover.md) | Historical. The record of the one-time 2026-07 go-live. Do not run it again as written |
 
 ## Procedures with no file of their own
