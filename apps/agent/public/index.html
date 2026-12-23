@@ -644,7 +644,9 @@
         }
 
         function addError(col, text) {
-          addTurn(col, 'error', 'error').body.textContent = text;
+          var turn = addTurn(col, 'error', 'error');
+          turn.body.textContent = text;
+          return turn;
         }
 
         function noticeAll(text) {
@@ -798,27 +800,39 @@
 
         // ── Cost ──────────────────────────────────────────────────────────
         // One entry per answer: the answer's usage record, the gate header and
-        // the check results. The page adds; it never estimates.
+        // the check results. The page adds; it never estimates. A refused or
+        // rejected send also gets an entry, because the gate may have run and
+        // cost money before the send went no further.
 
         function costEntry(col, turn, gate) {
           var line = document.createElement('div');
           line.className = 'cost';
           turn.appendChild(line);
-          var entry = { usage: null, gate: gate, checks: [], line: line, refusal: false };
+          var entry = {
+            usage: null,
+            gate: gate,
+            checks: [],
+            line: line,
+            refusal: false,
+            rejected: false,
+          };
           entry.cost = R.answerCost(null, gate, []);
           col.costs.push(entry);
           return entry;
         }
 
         function updateCost(col, entry) {
-          entry.cost = R.answerCost(entry.usage, entry.gate, entry.checks);
-          if (entry.refusal) entry.cost.known = true;
+          var noAnswer = entry.refusal || entry.rejected;
+          entry.cost = R.answerCost(entry.usage, entry.gate, entry.checks, noAnswer);
           var c = entry.cost;
           var parts = [];
           if (entry.usage) {
             var t = c.tokens;
+            // `complete: false`: the agent restarted mid-answer, so a call
+            // before the restart may be missing. The figure is a floor.
             parts.push(
               'answer ' +
+                (c.answerKnown ? '' : 'at least ') +
                 R.formatUsd(c.modelUsd) +
                 ' (in ' +
                 R.formatCount(t.input) +
@@ -829,20 +843,30 @@
                 ', cache write ' +
                 R.formatCount(t.cacheWrite) +
                 '; ' +
+                (c.answerKnown ? '' : 'at least ') +
                 entry.usage.modelCalls +
                 (entry.usage.modelCalls === 1 ? ' model call' : ' model calls') +
                 (entry.usage.effort ? ', effort ' + entry.usage.effort : '') +
                 ')',
             );
-          } else if (!entry.refusal) {
+          } else if (!noAnswer) {
             parts.push('answer cost not available yet');
           }
           parts.push(
-            'gate ' + (entry.gate && entry.gate.ran ? R.formatUsd(c.gateUsd) : 'did not run'),
+            'gate ' +
+              (!entry.gate || !entry.gate.ran
+                ? 'did not run'
+                : c.gateKnown
+                  ? R.formatUsd(c.gateUsd)
+                  : 'cost not reported'),
           );
-          if (entry.checks.length) parts.push('check ' + R.formatUsd(c.checkUsd));
+          if (entry.checks.length) {
+            parts.push(
+              'check ' + (c.checkKnown ? R.formatUsd(c.checkUsd) : 'cost not reported'),
+            );
+          }
           entry.line.textContent =
-            'Cost ' + (c.known ? '' : 'so far ') + R.formatUsd(c.totalUsd) + ': ' + parts.join(' + ');
+            'Cost ' + (c.known ? '' : 'at least ') + R.formatUsd(c.totalUsd) + ': ' + parts.join(' + ');
           renderTotals(col);
         }
 
@@ -853,9 +877,12 @@
             }),
           );
           var answers = col.costs.filter(function (e) {
-            return !e.refusal;
+            return !e.refusal && !e.rejected;
           }).length;
-          var refused = col.costs.length - answers;
+          var refused = col.costs.filter(function (e) {
+            return e.refusal;
+          }).length;
+          var rejected = col.costs.length - answers - refused;
           var t = total.tokens;
           col.totalsEl.textContent =
             'Conversation total ' +
@@ -865,6 +892,7 @@
             answers +
             (answers === 1 ? ' answer' : ' answers') +
             (refused ? ' and ' + refused + ' refused' : '') +
+            (rejected ? ' and ' + rejected + ' rejected' : '') +
             ': answers ' +
             R.formatUsd(total.modelUsd) +
             ', gate ' +
@@ -899,7 +927,7 @@
           grandTotalEl.textContent =
             'Total so far ' +
             R.formatUsd(total.totalUsd) +
-            (total.known ? '' : ' (some costs still arriving)') +
+            (total.known ? '' : ' (some costs still arriving or not reported)') +
             (perColumn.length > 1 ? ': ' + perColumn.join(', ') : '');
         }
 
@@ -1204,7 +1232,14 @@
             return;
           }
           if (res.status !== 202 || !body) {
-            addError(col, 'Send rejected: ' + errorText(res.status, body));
+            var rejectedTurn = addError(col, 'Send rejected: ' + errorText(res.status, body));
+            // The gate runs before Flue sees the send, so it may have cost
+            // money even though the send went no further.
+            if (gate && gate.ran) {
+              var rejectedEntry = costEntry(col, rejectedTurn.turn, gate);
+              rejectedEntry.rejected = true;
+              updateCost(col, rejectedEntry);
+            }
             return;
           }
 

@@ -76,9 +76,17 @@
       );
     });
     html = emphasis(html);
-    return html.replace(/(\d+)/g, function (_, i) {
-      return held[Number(i)];
-    });
+    // A held link can hold a held code span in its label, so one pass is not enough: restore
+    // until no placeholder is left. Each pass opens at least one level, and nesting is never
+    // deeper than the number of held pieces, so the loop is bounded.
+    var placeholder = /(\d+)/g;
+    for (var pass = 0; pass <= held.length && placeholder.test(html); pass++) {
+      placeholder.lastIndex = 0;
+      html = html.replace(placeholder, function (_, i) {
+        return held[Number(i)];
+      });
+    }
+    return html;
   }
 
   var TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -200,22 +208,51 @@
     return typeof value === 'number' && isFinite(value) ? value : 0;
   }
 
+  // A check that stopped before it called its model costs nothing. Any other check called it,
+  // so a check with no reported cost there has an unknown cost, not a zero one.
+  var CHECK_ERRORS_BEFORE_THE_CALL = ['empty_answer', 'answer_too_long', 'evidence_too_large'];
+
+  function costReported(value) {
+    return typeof value === 'number' && isFinite(value);
+  }
+
+  function checkCostKnown(check) {
+    if (!check) return true;
+    if (costReported(check.costUsd)) return true;
+    return (
+      check.verdict === 'error' && CHECK_ERRORS_BEFORE_THE_CALL.indexOf(check.errorType) !== -1
+    );
+  }
+
   /**
    * One answer's cost from the three figures the page receives:
    *   usage  - `metadata.usage` on the answer (the agent's usage record, `AnswerUsage`)
    *   gate   - the `X-Chat-Gate-Usage` header on the send (`GateUsage`)
    *   checks - the `results` of `POST /check` (`AccuracyCheckResult[]`)
-   * `known` is false until the answer's usage has arrived.
+   *   noAnswer - true for a send that never reached the model (refused or rejected), so no
+   *              usage is coming
+   * `known` is false while any part is missing or unreported:
+   *   - the answer's usage has not arrived, or it is `complete: false` (the agent restarted
+   *     mid-answer, so a summarizing call before the restart may be missing);
+   *   - the gate ran but reported no cost;
+   *   - a check called its model but reported no cost.
+   * An unknown part adds nothing to the sums, so `totalUsd` is then a lower bound.
    */
-  function answerCost(usage, gate, checks) {
+  function answerCost(usage, gate, checks, noAnswer) {
     var tokens = (usage && usage.tokens) || {};
     var model = usage && usage.costUsd ? num(usage.costUsd.total) : 0;
     var gateUsd = gate ? num(gate.costUsd) : 0;
     var checkUsd = (checks || []).reduce(function (sum, check) {
       return sum + num(check && check.costUsd);
     }, 0);
+    var answerKnown = !!noAnswer || (!!usage && usage.complete !== false);
+    var gateKnown = !gate || !gate.ran || costReported(gate.costUsd);
+    var checkKnown = (checks || []).every(checkCostKnown);
     return {
-      known: !!usage,
+      known: answerKnown && gateKnown && checkKnown,
+      answerKnown: answerKnown,
+      gateKnown: gateKnown,
+      checkKnown: checkKnown,
       modelUsd: model,
       gateUsd: gateUsd,
       checkUsd: checkUsd,
@@ -231,8 +268,7 @@
 
   /** A conversation's running total: the sum of its answers' and refusals' costs. */
   function addCosts(costs) {
-    var total = answerCost(null, null, []);
-    total.known = true;
+    var total = answerCost(null, null, [], true);
     (costs || []).forEach(function (cost) {
       if (!cost.known) total.known = false;
       total.modelUsd += cost.modelUsd;

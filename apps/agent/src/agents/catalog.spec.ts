@@ -137,6 +137,8 @@ describe('the cost the test page receives (AECI-2556)', () => {
     expect(usage!.model).toBe(OPUS_BINDING_MODEL_ID);
     expect(usage!.effort).toBe('medium');
     expect(usage!.modelCalls).toBe(1);
+    // AECI-2667: this isolate saw the answer from its first attempt.
+    expect(usage!.complete).toBe(true);
 
     // The record the PostHog subscriber finishes at settlement, from the same events.
     for (let i = 0; i < 200 && !buildUsageRecord(submissionId, events); i++) {
@@ -145,6 +147,7 @@ describe('the cost the test page receives (AECI-2556)', () => {
     const record = buildUsageRecord(submissionId, events)!;
     expect(usage!.tokens).toEqual(record.tokens);
     expect(usage!.costUsd).toEqual(record.costUsd);
+    expect(record.usageComplete).toBe(true);
     // The faux model estimates tokens (prompt tokens count as cache writes) and charges $0.
     expect(usage!.tokens.total).toBeGreaterThan(0);
   });

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { GATE_CONFIG } from './chat-config';
 import type { GateResult } from './gate';
 import {
+  adoptResponseUsage,
   answerUsageOf,
   buildUsageRecord,
   checkEventProperties,
@@ -287,7 +288,10 @@ describe('the figures the test page receives (AECI-2556)', () => {
       modelCalls: 2,
       tokens: record.tokens,
       costUsd: record.costUsd,
+      complete: true,
     });
+    expect(record.usageComplete).toBe(true);
+    expect(posthog.usage_complete).toBe(true);
     expect(page.costUsd.total).toBe(posthog.cost_usd);
     expect(page.tokens.input).toBe(posthog.input_tokens);
     expect(page.tokens.output).toBe(posthog.output_tokens);
@@ -333,6 +337,122 @@ describe('the figures the test page receives (AECI-2556)', () => {
       }).gate_cost_usd,
     );
     expect(gateUsageOf(null)).toEqual({ ran: false, inputTokens: null, costUsd: null });
+  });
+});
+
+describe('the answer cost after a Durable Object restart (AECI-2667)', () => {
+  // Flue's `response.usage` for the recorded question: its two answer steps, summed.
+  const durable = () => {
+    const a = usage(12000, 150, 0, 11000);
+    const b = usage(1500, 600, 11000, 0);
+    return {
+      input: a.input + b.input,
+      output: a.output + b.output,
+      cacheRead: a.cacheRead + b.cacheRead,
+      cacheWrite: a.cacheWrite + b.cacheWrite,
+      totalTokens: a.totalTokens + b.totalTokens,
+      cost: {
+        input: a.cost.input + b.cost.input,
+        output: a.cost.output + b.cost.output,
+        cacheRead: a.cost.cacheRead + b.cost.cacheRead,
+        cacheWrite: a.cost.cacheWrite + b.cost.cacheWrite,
+        total: a.cost.total + b.cost.total,
+      },
+    };
+  };
+
+  const compactionTurn = (ms: number) =>
+    ev(ms, {
+      type: 'turn',
+      turnId: 'tc',
+      purpose: 'compaction',
+      durationMs: 300,
+      isError: false,
+      request: {
+        providerId: 'cloudflare',
+        providerName: 'cloudflare',
+        requestedModel: 'anthropic/claude-sonnet-5.5',
+        api: 'x',
+      },
+      response: { usage: usage(4000, 200, 0, 0) },
+    });
+
+  it('changes nothing when the isolate saw the whole answer', () => {
+    const collector = createUsageCollector();
+    const events = recordedQuestion();
+    for (const e of events.slice(0, -1)) collector.push(e);
+    const live = answerUsageOf(collector.peek(CONVERSATION)!);
+    const adopted = answerUsageOf(adoptResponseUsage(collector.peek(CONVERSATION)!, durable()));
+    expect(adopted.tokens).toEqual(live.tokens);
+    expect(adopted.costUsd.total).toBeCloseTo(live.costUsd.total, 12);
+    expect(adopted.complete).toBe(true);
+  });
+
+  it('counts the answer steps from before the restart, and marks the figure incomplete', () => {
+    // The new isolate sees the second attempt start and only the second answer step.
+    const collector = createUsageCollector();
+    const events = recordedQuestion();
+    const afterRestart = [
+      ev(2000, {
+        type: 'submission_running',
+        submissionId: SUB,
+        kind: 'direct',
+        attemptCount: 2,
+        maxAttempts: 3,
+      }),
+      ...events.slice(8),
+    ];
+    for (const e of afterRestart.slice(0, -1)) collector.push(e);
+    const acc = collector.peek(CONVERSATION)!;
+    // Before the fix the page got this partial figure as final.
+    expect(answerUsageOf(acc).tokens.input).toBe(1500);
+
+    const page = answerUsageOf(adoptResponseUsage(acc, durable()));
+    expect(page.tokens).toEqual({
+      input: 13500,
+      output: 750,
+      cacheRead: 11000,
+      cacheWrite: 11000,
+      total: 36250,
+    });
+    expect(page.costUsd.total).toBeCloseTo(0.0631, 12);
+    expect(page.complete).toBe(false);
+
+    // The PostHog record is finished from the same entry, so it matches the page.
+    const record = collector.push(afterRestart.at(-1)!)!;
+    expect(record.tokens).toEqual(page.tokens);
+    expect(record.costUsd).toEqual(page.costUsd);
+    expect(record.usageComplete).toBe(false);
+    expect(questionEventProperties(record).usage_complete).toBe(false);
+  });
+
+  it('adds the compaction calls Flue leaves out of response.usage', () => {
+    const collector = createUsageCollector();
+    const events = recordedQuestion();
+    // A compaction call between the two answer steps.
+    const withCompaction = [...events.slice(0, 8), compactionTurn(1150), ...events.slice(8)];
+    for (const e of withCompaction.slice(0, -1)) collector.push(e);
+    const page = answerUsageOf(adoptResponseUsage(collector.peek(CONVERSATION)!, durable()));
+    expect(page.tokens.input).toBe(13500 + 4000);
+    expect(page.tokens.output).toBe(750 + 200);
+    expect(page.modelCalls).toBe(3);
+    expect(page.complete).toBe(true);
+    const record = collector.push(withCompaction.at(-1)!)!;
+    expect(record.tokens).toEqual(page.tokens);
+  });
+
+  it('keeps a live answer step Flue did not record, because it still cost money', () => {
+    const collector = createUsageCollector();
+    const events = recordedQuestion();
+    for (const e of events.slice(0, -1)) collector.push(e);
+    const firstStepOnly = usage(12000, 150, 0, 11000);
+    const page = answerUsageOf(adoptResponseUsage(collector.peek(CONVERSATION)!, firstStepOnly));
+    expect(page.tokens.input).toBe(13500);
+  });
+
+  it('marks a record built without the first attempt start as incomplete', () => {
+    const events = recordedQuestion().filter((e) => e.type !== 'submission_running');
+    expect(buildUsageRecord(SUB, events)!.usageComplete).toBe(false);
   });
 });
 

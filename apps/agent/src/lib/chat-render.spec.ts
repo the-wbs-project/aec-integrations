@@ -10,6 +10,9 @@ import source from '../../public/chat-render.js?raw';
 
 type Cost = {
   known: boolean;
+  answerKnown: boolean;
+  gateKnown: boolean;
+  checkKnown: boolean;
   modelUsd: number;
   gateUsd: number;
   checkUsd: number;
@@ -19,7 +22,7 @@ type Cost = {
 
 type ChatRender = {
   renderMarkdown(text: string): string;
-  answerCost(usage: unknown, gate: unknown, checks: unknown[]): Cost;
+  answerCost(usage: unknown, gate: unknown, checks: unknown[], noAnswer?: boolean): Cost;
   addCosts(costs: Cost[]): Cost;
   formatUsd(value: number): string;
 };
@@ -74,6 +77,17 @@ describe('renderMarkdown: the forms the answers use', () => {
     );
   });
 
+  it('renders a code span inside a link label', () => {
+    expect(md('See [the `get_pair` page](https://x.com/a).')).toBe(
+      '<p>See <a href="https://x.com/a" target="_blank" rel="noopener noreferrer">' +
+        'the <code>get_pair</code> page</a>.</p>',
+    );
+  });
+
+  it('renders a code span inside an unlinked label', () => {
+    expect(md('[run `x`](javascript:void)')).toBe('<p>run <code>x</code></p>');
+  });
+
   it('renders fenced code as escaped text', () => {
     expect(md('```\n<b>x</b>\n```')).toBe('<pre><code>&lt;b&gt;x&lt;/b&gt;</code></pre>');
   });
@@ -107,6 +121,13 @@ describe('renderMarkdown: model text is sanitised', () => {
   it('escapes HTML inside table cells and link labels', () => {
     const html = md('| a |\n|---|\n| <svg onload=x> |\n\n[<i>x</i>](https://a.example)');
     expect(html).not.toMatch(/<svg|<i>/);
+  });
+
+  it('keeps a code span in a link label escaped', () => {
+    const html = md('[`<img src=x onerror=alert(1)>`](https://a.example)');
+    expect(html).not.toMatch(/<img/);
+    expect(html).toContain('<code>&lt;img src=x onerror=alert(1)&gt;</code>');
+    expect(html).not.toMatch(/[\uE000\uE001]/);
   });
 
   it('ignores placeholder characters the model sends', () => {
@@ -145,12 +166,62 @@ describe('answerCost and addCosts: the figures the page shows', () => {
   });
 
   it('keeps a running conversation total, refusals included', () => {
-    const refusal = answerCost(null, gate, []);
-    refusal.known = true; // a refusal is complete: it has a gate cost and nothing else
+    // A refusal is complete: it has a gate cost and nothing else.
+    const refusal = answerCost(null, gate, [], true);
+    expect(refusal.known).toBe(true);
     const total = addCosts([answerCost(usage, gate, checks), answerCost(usage, gate, []), refusal]);
     expect(total.totalUsd).toBeCloseTo(0.0631 * 2 + 0.0000152 * 3 + 0.0004, 12);
     expect(total.tokens.input).toBe(27000);
     expect(total.known).toBe(true);
+  });
+
+  it('counts a gate that ran with no reported cost as unknown, not $0', () => {
+    const silentGate = { ran: true, inputTokens: null, costUsd: null };
+    const answer = answerCost(usage, silentGate, []);
+    expect(answer.gateKnown).toBe(false);
+    expect(answer.known).toBe(false);
+    expect(answer.totalUsd).toBe(0.0631);
+    // A refused or rejected send keeps the same rule.
+    expect(answerCost(null, silentGate, [], true).known).toBe(false);
+    expect(addCosts([answerCost(usage, gate, []), answer]).known).toBe(false);
+  });
+
+  it('counts a gate that did not run as a known $0', () => {
+    const cost = answerCost(null, { ran: false, inputTokens: null, costUsd: null }, [], true);
+    expect(cost.known).toBe(true);
+    expect(cost.gateUsd).toBe(0);
+  });
+
+  it.each(['timeout', 'call_failed', 'bad_response', 'refused'])(
+    'counts a check that reached its model and failed with %s, no cost reported, as unknown',
+    (errorType) => {
+      const cost = answerCost(usage, gate, [{ verdict: 'error', errorType, costUsd: null }]);
+      expect(cost.checkKnown).toBe(false);
+      expect(cost.known).toBe(false);
+    },
+  );
+
+  it('counts a check that passed with no reported cost as unknown', () => {
+    expect(
+      answerCost(usage, gate, [{ verdict: 'pass', errorType: null, costUsd: null }]).known,
+    ).toBe(false);
+  });
+
+  it.each(['empty_answer', 'answer_too_long', 'evidence_too_large'])(
+    'counts a check that stopped before its model with %s as a known $0',
+    (errorType) => {
+      const cost = answerCost(usage, gate, [{ verdict: 'error', errorType, costUsd: null }]);
+      expect(cost.checkKnown).toBe(true);
+      expect(cost.known).toBe(true);
+    },
+  );
+
+  it('counts an answer whose usage is incomplete after a restart as unknown', () => {
+    const cost = answerCost({ ...usage, complete: false }, gate, checks);
+    expect(cost.answerKnown).toBe(false);
+    expect(cost.known).toBe(false);
+    expect(cost.modelUsd).toBe(0.0631);
+    expect(answerCost({ ...usage, complete: true }, gate, checks).known).toBe(true);
   });
 
   it('formats small figures so a gate cost is not shown as zero', () => {

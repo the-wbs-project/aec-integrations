@@ -13,7 +13,8 @@
  * conversation's own snapshot from the agent router (`GET /:id`, the same read the guard uses
  * to count turns), finds the assistant message of that submission, and takes:
  *
- *   - the answer: the message's text parts, as the page showed them;
+ *   - the answer: the message's text parts after its last lookup part, as the page showed them.
+ *     The page moves text written before a lookup into the workings, so that text is left out;
  *   - the evidence: every catalog lookup in that message that returned a result, as the tool
  *     returned it. Tool arguments and failed lookups are left out.
  *
@@ -115,11 +116,21 @@ export function answerFromSnapshot(
   if (!isObject(message) || !Array.isArray(message['parts'])) {
     return { found: false, status: 404, reason: 'answer_not_found' };
   }
+  const parts: unknown[] = message['parts'];
+  // The page moves text written before a lookup into the workings, and the answer starts again
+  // after it (`public/index.html`, the `tool-input` branch). So only text after the last lookup
+  // part, failed or not, is the answer the user saw.
+  let answerStart = 0;
+  parts.forEach((part, i) => {
+    if (isObject(part) && part['type'] === 'dynamic-tool') answerStart = i + 1;
+  });
   const texts: string[] = [];
   const evidence: CheckEvidence[] = [];
-  for (const part of message['parts']) {
+  for (const [i, part] of parts.entries()) {
     if (!isObject(part)) continue;
-    if (part['type'] === 'text' && typeof part['text'] === 'string') texts.push(part['text']);
+    if (i >= answerStart && part['type'] === 'text' && typeof part['text'] === 'string') {
+      texts.push(part['text']);
+    }
     if (
       part['type'] === 'dynamic-tool' &&
       part['state'] === 'output-available' &&
