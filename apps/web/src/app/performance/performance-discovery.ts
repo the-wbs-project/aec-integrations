@@ -31,7 +31,7 @@ import {
   PERF_TABLE,
 } from './performance-classes';
 import { performanceFloorWording } from './performance-floor-wording';
-import { formatCount, formatDay, formatInstant } from './performance-format';
+import { formatCount, formatInstant } from './performance-format';
 import { PerformanceHeading } from './performance-heading';
 import { PerformanceSearch } from './performance-search';
 import type { PerformanceQuery } from './performance-source';

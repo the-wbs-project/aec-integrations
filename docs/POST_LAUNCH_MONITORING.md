@@ -1702,6 +1702,7 @@ Either way the note fires for every 30-day chart window that contains the row. S
 | 2026-10-23 04:02 (`fedd6e1e7`) | staging | AECI-1460: residual and AutomationExclusion retired; `traffic.page_views_human_after_automation` frozen. | Class counts unchanged. The residual series ends. | yes |
 | 2026-10-26 01:30 (`08033ebd6`) | demo | AECI-1460: residual and AutomationExclusion retired; `traffic.page_views_human_after_automation` frozen. | Class counts unchanged. The residual series ends. | yes |
 | 2026-10-26 08:15 (`0cb6f1203`) | production | AECI-1460: residual and AutomationExclusion retired; `traffic.page_views_human_after_automation` frozen. | Class counts unchanged. The residual series ends. | yes |
+| 2026-12-21 02:50 (`70cc86f0`) | production | AECI-940: in-app (SPA) views of product and vendor pages name their product or vendor. | Per-product and per-vendor view counts rise from this deploy. Totals and classes do not move. 2026-12-21 is a partial day: views before 02:50 name no product or vendor. | yes |
 
 The writer itself does not change at a cache flip. A HIT skips the render, so from each tier's
 flip the render counts and the AECI-839 p95 measure misses only.
@@ -1714,7 +1715,7 @@ unchanged. The residual series ends. A row carries the deploy SHA, so the three 
 after the last tier deployed (AECI-1465). Each of those three times is the `DEPLOYED_AT` the deploy
 passed to `wrangler deploy`, cut to the minute. Production's row shows on the overview until 2026-11-25.
 
-**AECI-940: in-app navigation names its product or vendor (ruled 2026-12-16). Rows pending.**
+**AECI-940: in-app navigation names its product or vendor (ruled 2026-12-16). Production's row is added, staging's and demo's are pending.**
 From this deploy, ingest stores `product_id` or `vendor_id` on an in-app (SPA) view of a product or
 vendor page, by the slug in its path, as it already did for an arrival. No row is added or removed,
 and no class changes. So the overview's arrival and class series do not move, and each tier's row
@@ -1726,7 +1727,9 @@ entry. The row's change cell reads "AECI-940: in-app (SPA) views of product and 
 their product or vendor". Its effect cell reads "Per-product and per-vendor view counts rise from
 this deploy. Totals and classes do not move." The Performance report carries its own dated note
 for the same change, driven by `SPA_ENTITY_ATTRIBUTION_STARTS_AT` (`VENDOR_PERFORMANCE_SPEC.md`
-§4.4), which is set to production's deploy day in the same PR as production's row. A run of
+§4.4). It is set to production's deploy day, 2026-12-21, in the same PR as production's row. The
+evidence: production's SPA rows name a product or vendor from that day (10 of 27), and on no earlier
+day. A run of
 `scripts/ops/2026-12-spa-entity-backfill/` fills older rows. It is not a collection change and adds
 no row here. Its README says how it moves the Performance seam.
 

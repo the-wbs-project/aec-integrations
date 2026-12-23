@@ -89,6 +89,14 @@ export const COLLECTION_METHOD_CHANGES: readonly CollectionMethodChange[] = [
       'residual and AutomationExclusion retired; traffic.page_views_human_after_automation frozen',
     arrivalsComparable: true,
   },
+  {
+    at: '2026-12-21T02:50:00.000Z',
+    tier: 'production',
+    sha: '70cc86f0',
+    issue: 'AECI-940',
+    summary: 'in-app (SPA) views of product and vendor pages name their product or vendor',
+    arrivalsComparable: true,
+  },
 ];
 
 /**
