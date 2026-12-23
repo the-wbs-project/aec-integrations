@@ -455,15 +455,15 @@ runs.** Repairing that needs a full index rebuild, or a write that bumps the row
 - **Negative drift (orphans):** normally self-heals via the post-report sweep. If the safety cap
   refused the purge (the `AECi — Algolia orphan sweep capped` alert / a non-zero
   `aeci.algolia.orphans_skipped_cap`), confirm the orphan count is legitimate, then force it. The
-  script reads the deployed D1 over `wrangler d1 execute --remote`, so it needs the Cloudflare D1
-  token (`CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`):
+  script reads the tier's Postgres database as the read-only role, so it needs
+  `AECI_PG_URL_<TIER>_READONLY` for the tier. Use the demo or production variable for those tiers:
 
   ```bash
-  CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
-    pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|demo|production> --apply --force
+  AECI_PG_URL_STAGING_READONLY=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
+    pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging --apply --force
   ```
 
-  (production also requires `--allow-production`.)
+  Production needs `--allow-production` for any run, the dry run included.
 - **Positive drift (missing rows):** the 08:00 incremental sync repairs only what is still inside
   its watermark window. A row updated within the window is re-upserted on the next run; a record
   stuck outside it re-syncs only when something next touches it (e.g. a re-promote). **Waiting for
@@ -490,8 +490,8 @@ To re-check (dry-run, deletes nothing) on demand without waiting for the 09:00 U
 cron:
 
 ```bash
-CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
-  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|demo|production>
+AECI_PG_URL_STAGING_READONLY=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
+  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging
 ```
 
 **Escalation:** if the cap keeps refusing, or orphans reappear every day, that points at a

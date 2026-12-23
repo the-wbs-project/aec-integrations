@@ -2321,7 +2321,7 @@ review-side). And AECI-1065's endpoint-vendor mapping proposals, which were prec
 
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
 
-- **The two DELETE-authority sites do not share a file.** `drizzlePromotedIds` sits beside the drift counter in `apps/api/src/lib/algolia-drift-deps.ts`. `INTEGRATION_IDS_SQL` is in `apps/api/scripts/reconcile-algolia-drift.ts`, the CLI caller, which reaches a deployed D1 through `wrangler` because a Node process has no `env.DB`. What holds them together is `apps/api/src/lib/count-lockstep.spec.ts`, not proximity.
+- **The two DELETE-authority sites do not share a file.** `drizzlePromotedIds` sits beside the drift counter in `apps/api/src/lib/algolia-drift-deps.ts`. `INTEGRATION_IDS_SQL` is in `apps/api/scripts/reconcile-algolia-drift.ts`, the CLI caller, which reaches a deployed database directly as the tier's read-only Postgres role because a Node process has no Worker binding (AECI-2636). What holds them together is `apps/api/src/lib/count-lockstep.spec.ts`, not proximity.
 - **AECI-721 PR-A also added `integrator` to the AECI-705 attestation gate**, alongside the enums and `MECHANISM_RANK`.
 - **"Reach never counts" is guarded by a source scan** in `count-lockstep.spec.ts` (AECI-892).
 

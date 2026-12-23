@@ -1,75 +1,59 @@
 /**
- * reconcile-algolia-drift.ts — operator-invokable Algolia index-drift report +
- * orphan sweep for a DEPLOYED D1 (AECI-266; §23.1 / CICD_PLAN §3.2).
+ * reconcile-algolia-drift.ts: operator-invokable Algolia index-drift report and orphan
+ * sweep for a deployed app database (AECI-266; §23.1 / CICD_PLAN §3.2). Postgres since
+ * AECI-2636 (DRAFT for the AECI-2594 move).
  *
  * The orphan-removal RULE lives once in the DI'd core `src/lib/algolia-orphans.ts`
- * (`sweepAlgoliaOrphans`) — the same core the 09:00 Worker drift cron runs. This
- * script is the CI/CLI CALLER: it builds the authoritative promoted-id SETS from a
- * deployed D1 — which a plain Node process can only reach through
- * `wrangler d1 execute --remote`, not a Worker `env.DB` binding — then browses each
- * Algolia index and deletes the objects with no promoted D1 row (the orphans the
- * watermark sync structurally can't see to delete).
+ * (`sweepAlgoliaOrphans`), the same core the 09:00 Worker drift cron runs. This script
+ * is the CI/CLI CALLER. It builds the authoritative promoted-id SETS from the tier's
+ * Postgres database, which a plain Node process reaches directly as the `readonly` role
+ * through `scripts/lib/pg-script.ts`, then browses each Algolia index and deletes the
+ * objects with no promoted row (the orphans the watermark sync structurally can't see
+ * to delete).
  *
- * Drift (per entity) = promoted-rows(D1) − objects(Algolia). Negative drift =
- * orphans → this removes them. Positive drift = records MISSING from the index →
- * NOT this tool's job; the report surfaces it. The 08:00 incremental sync repairs
- * those only while the row's own `updated_at` is inside that run's watermark
- * window, so an older record needs a full rebuild (the datatool's
- * `POST /api/reindex`) rather than another sync (AECI-789).
+ * Drift (per entity) = promoted rows − objects in Algolia. Negative drift = orphans,
+ * which this removes. Positive drift = records MISSING from the index. That is NOT this
+ * tool's job; the report surfaces it. The 08:00 incremental sync repairs those only
+ * while the row's own `updated_at` is inside that run's watermark window, so an older
+ * record needs a full rebuild (`POST /api/reindex`) rather than another sync (AECI-789).
  *
- * **Or a watermark reset, which is cheaper than either (AECI-880).** Writing the
- * epoch sentinel into one entity's field of the `algolia_sync_watermark` row makes
- * the next 08:00 run sweep that entity's whole membership, without clearing the
- * index — so search keeps serving throughout, which `POST /api/reindex` cannot
- * promise. That is the right repair for a positive drift whose rows are simply
- * older than every window that has ever run. See `db:algolia-reset-watermark`
- * (`scripts/algolia-reset-watermark.ts`, AECI-1960) and `docs/SEARCH_RANKING.md` §1.2.
+ * **Or a watermark reset, which is cheaper than either (AECI-880).** Writing the epoch
+ * sentinel into one entity's field of the `algolia_sync_watermark` row makes the next
+ * 08:00 run sweep that entity's whole membership, without clearing the index. See
+ * `db:algolia-reset-watermark` (`scripts/algolia-reset-watermark.ts`, AECI-1960) and
+ * `docs/SEARCH_RANKING.md` §1.2.
  *
- * Default is a DRY-RUN (report only, delete nothing). `--apply` removes orphans;
- * the core's safety cap refuses an unexpectedly large purge unless `--force`.
+ * Default is a DRY-RUN (report only, delete nothing). `--apply` removes orphans; the
+ * core's safety cap refuses an unexpectedly large purge unless `--force`.
+ *
+ * The database read needs `AECI_PG_URL_<TIER>_READONLY` (for example
+ * `AECI_PG_URL_STAGING_READONLY`). The Algolia delete is the only write, and it goes to
+ * Algolia, so the database role stays read-only even under `--apply`.
  *
  * Usage:
- *   # report-only (dry-run) against a deployed env — needs CLOUDFLARE_API_TOKEN + ALGOLIA_*:
- *   ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=<per-env management key> CLOUDFLARE_API_TOKEN=… \
+ *   # report-only (dry-run) against a deployed tier:
+ *   ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=<per-env management key> AECI_PG_URL_STAGING_READONLY=… \
  *     pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging
- *   # demo has its own D1 and demo_* indexes (AECI-2023); no extra guard flag:
+ *   # demo has its own database and demo_* indexes (AECI-2023):
  *   … pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env demo
  *   # remove the orphans (deliberate):
  *   … pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging --apply
  *   # large/intended purge that exceeds the safety cap:
  *   … --env staging --apply --force
- *   # production --apply requires the extra guard flag:
- *   … --env production --apply --allow-production
- *   # against the seeded local D1 (no token; for testing the query). Reads
- *   # staging_* (AECI-1268); `--apply` is refused unless ALGOLIA_ALLOW_LOCAL_WRITES=true:
+ *   # production needs --allow-production for any run, a dry run included:
+ *   … --env production --allow-production [--apply]
+ *   # against the local database (`AECI_PG_URL_LOCAL_READONLY`). Reads staging_*
+ *   # (AECI-1268); `--apply` is refused unless ALGOLIA_ALLOW_LOCAL_WRITES=true:
  *   pnpm --filter @aeci/api db:reconcile-algolia-drift -- --local
  *
- * Emits the gauges `aeci.algolia.index_drift` (signed, per entity — the existing
- * §23.1 check) and `aeci.algolia.orphans_removed` (per entity) when POSTHOG_PROJECT_KEY is
- * set, mirroring the Worker `submitGauge` payload (that helper is ctx/Request-bound).
+ * Emits the gauges `aeci.algolia.index_drift` (signed, per entity, the existing §23.1
+ * check) and `aeci.algolia.orphans_removed` (per entity) when POSTHOG_PROJECT_KEY is set,
+ * mirroring the Worker `submitGauge` payload (that helper is ctx/Request-bound).
  */
 
-import { spawnSync } from 'node:child_process';
-
 import { DEFAULT_LOCALE, type AlgoliaEnv } from '@aeci/shared/algolia';
-import {
-  ddlHasRetiredColumn,
-  ddlHasVetoedColumn,
-  EVIDENCED_PAIRS_DDL_QUERY,
-  evidencedPairsDdlOrThrow,
-  INTEGRATIONS_DDL_QUERY,
-  integrationsDdlOrThrow,
-  liveEvidencedPairSqlIf,
-  liveIntegrationSqlIf,
-} from '@aeci/shared/live-integration';
-import {
-  ddlHasHiddenColumn,
-  listingDdlOrThrow,
-  PRODUCTS_DDL_QUERY,
-  VENDORS_DDL_QUERY,
-  visibleProductSqlIf,
-  visibleVendorSqlIf,
-} from '@aeci/shared/listing-visibility';
+import { liveEvidencedPairSqlIf, liveIntegrationSqlIf } from '@aeci/shared/live-integration';
+import { visibleProductSqlIf, visibleVendorSqlIf } from '@aeci/shared/listing-visibility';
 
 import {
   createAlgoliaDeleteClient,
@@ -82,13 +66,24 @@ import {
 } from '../src/lib/algolia-orphans';
 import { algoliaWritesAllowed } from '../src/lib/algolia-write-guard';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import {
+  describePgTarget,
+  pgRows,
+  pgTargetFor,
+  productionRefusal,
+  type PgQueryable,
+  type PgTarget,
+  type PgTier,
+} from './lib/pg-script';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 
 // ─── Authoritative promoted-id queries ───────────────────────────────────────
 // Plain `SELECT id` — only the membership rule, no transforms (that's what keeps
 // the orphan path ADR-0016-safe). The integration query reproduces the
 // both-endpoints-promoted filter `algolia-sync` / `drizzleDriftCounter` use.
-// AECI-1238: a hidden listing is in no id set. The column is DDL-probed per table,
-// like `retired_at`: without migration `0113` no row is hidden.
+// AECI-1238: a hidden listing is in no id set. The column flags stay for the shared
+// `*SqlIf` builders, but the Postgres baseline has every column, so the script passes
+// true for each (the D1-era DDL probes for lagging migrations went with D1, AECI-2636).
 export function productIdsSql(hiddenColumn = true): string {
   return `SELECT "id" AS id FROM "products" WHERE "promotion_status" = 'promoted' AND ${visibleProductSqlIf('"products"', hiddenColumn)};`;
 }
@@ -109,16 +104,15 @@ export const VENDOR_IDS_SQL = vendorIdsSql();
  * it — which is what AECI-789 fixed. Keep it byte-for-byte the rule
  * `drizzlePromotedIds` (`src/lib/algolia-drift-deps.ts`) and `buildIntegrationRequests`
  * (`src/lib/algolia-sync.ts`) apply; `src/lib/count-lockstep.spec.ts` runs this
- * exact string against the test D1 to hold the three together.
+ * exact string against the test database to hold the three together.
  *
  * Exported for that spec. The connector's own promotion is deliberately not a
  * condition — see `algolia-sync.ts` for why.
  *
  * Both arms are LIVE rows only: a retired `integrations` row (AECI-1010) or a
  * retired evidenced pair (AECI-1091) is not a member, so `--apply` removes its
- * record. Each filter is DDL-probed on its own table (`liveIntegrationSqlIf`,
- * `liveEvidencedPairSqlIf`): the CLI reaches deployed tiers whose migrations can lag,
- * and without the column no row of that table is retired.
+ * record (`liveIntegrationSqlIf`, `liveEvidencedPairSqlIf`). The column flags default
+ * to true. On Postgres every tier starts from one baseline, so no column can be missing.
  */
 export function integrationIdsSql(
   columns: {
@@ -158,10 +152,9 @@ function readValueFlag(argv: string[], name: string): string | undefined {
 export interface Target {
   /** Telemetry `env` dimension + display label. */
   label: string;
-  /** D1 database name (`wrangler.jsonc` `d1_databases[].database_name`). */
-  db: string;
-  /** Extra wrangler flags selecting local vs remote+env. */
-  flags: string[];
+  /** The Postgres tier the promoted ids are read from. */
+  tier: PgTier;
+  /** True for a deployed tier, false for `--local`. */
   remote: boolean;
   /** The Algolia env whose index set (`<prefix>_<entity>`) is swept. */
   algoliaEnv: AlgoliaEnv;
@@ -169,112 +162,39 @@ export interface Target {
 
 export function resolveTarget(argv: string[]): Target {
   if (argv.includes('--local')) {
-    // The local D1 keeps its local-only name. `development` folds onto staging_*
-    // since the preview tier retired (AECI-1268), so `--local --apply` would delete
-    // staging objects that the thin local seed lacks. `main` refuses that below.
-    return {
-      label: 'development',
-      db: 'aeci-app-preview',
-      flags: ['--local'],
-      remote: false,
-      algoliaEnv: 'development',
-    };
+    // `development` folds onto staging_* since the preview tier retired (AECI-1268), so
+    // `--local --apply` would delete staging objects that the thin local seed lacks.
+    // `main` refuses that below.
+    return { label: 'development', tier: 'local', remote: false, algoliaEnv: 'development' };
   }
   const env = (readValueFlag(argv, '--env') ?? process.env.RECONCILE_ENV ?? '').trim();
-  // AECI-2023: demo has its own D1 (`aeci-app-demo`) and its own `demo_*` indexes.
-  // Only production needs `--allow-production` to apply (see `main`).
+  // AECI-2023: demo has its own database and its own `demo_*` indexes.
   if (env !== 'staging' && env !== 'demo' && env !== 'production') {
     throw new Error(
-      `Set --env staging|demo|production (or RECONCILE_ENV), or pass --local for the seeded local D1. Got: ${env || '(unset)'}.`,
+      `Set --env staging|demo|production (or RECONCILE_ENV), or pass --local for the local database. Got: ${env || '(unset)'}.`,
     );
   }
+  return { label: env, tier: env, remote: true, algoliaEnv: env };
+}
+
+/** The database target: the tier's read-only role. `--apply` writes only to Algolia. */
+export function pgTargetOf(target: Target): PgTarget {
+  return pgTargetFor(target.tier, 'readonly');
+}
+
+// ─── Postgres I/O ────────────────────────────────────────────────────────────
+
+async function queryIds(client: PgQueryable, sql: string): Promise<Set<string>> {
+  return new Set((await pgRows<{ id: string }>(client, sql)).map((r) => r.id));
+}
+
+/** A `PromotedIdProvider` over the tier's database (a Node process has no Worker
+ *  binding, so it connects directly as the read-only role). */
+export function pgPromotedIds(client: PgQueryable): PromotedIdProvider {
   return {
-    label: env,
-    db: `aeci-app-${env}`,
-    flags: ['--env', env, '--remote'],
-    remote: true,
-    algoliaEnv: env,
-  };
-}
-
-// ─── Wrangler I/O ────────────────────────────────────────────────────────────
-
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
-}
-
-/** `wrangler d1 execute --json` prints `[{results, success, meta}, …]`; tolerate a
- *  leading banner by parsing from the first `[`. (Mirrors reconcile-product-counts.ts.) */
-function parseWranglerJson<T>(stdout: string): D1ExecResult<T>[] {
-  const start = stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${stdout}`);
-  return JSON.parse(stdout.slice(start)) as D1ExecResult<T>[];
-}
-
-function wranglerMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-}
-
-const WRANGLER_HINT =
-  'Run via pnpm so wrangler is on PATH:\n  pnpm --filter @aeci/api db:reconcile-algolia-drift';
-
-function queryIds(target: Target, sql: string): Set<string> {
-  return new Set(queryRows<{ id: string }>(target, sql).map((r) => r.id));
-}
-
-function queryRows<T>(target: Target, sql: string): T[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Read) + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
-      : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
-    throw new Error(
-      `Could not read promoted ids from D1 "${target.db}" (wrangler exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-    );
-  }
-  return parseWranglerJson<T>(res.stdout)[0]?.results ?? [];
-}
-
-/** Whether `hidden_at` exists on the target's table yet (AECI-1238, `0113`). An
- *  empty read throws ("could not check"). */
-function hiddenColumnOn(target: Target, table: 'products' | 'vendors'): boolean {
-  const ddl = queryRows<{ sql: string }>(
-    target,
-    table === 'products' ? PRODUCTS_DDL_QUERY : VENDORS_DDL_QUERY,
-  );
-  return ddlHasHiddenColumn(listingDdlOrThrow(ddl[0]?.sql, table));
-}
-
-/** A `PromotedIdProvider` backed by `wrangler d1 execute` (the deployed-D1 reach a
- *  Node process has, since there's no Worker `env.DB` binding here). */
-function wranglerPromotedIds(target: Target): PromotedIdProvider {
-  return {
-    productIds: async () => queryIds(target, productIdsSql(hiddenColumnOn(target, 'products'))),
-    vendorIds: async () => queryIds(target, vendorIdsSql(hiddenColumnOn(target, 'vendors'))),
-    integrationIds: async () => {
-      // AECI-1010 / AECI-1091: probe `retired_at` on each table first. An empty
-      // read throws ("could not check").
-      const ddl = queryRows<{ sql: string }>(target, INTEGRATIONS_DDL_QUERY);
-      const pairsDdl = queryRows<{ sql: string }>(target, EVIDENCED_PAIRS_DDL_QUERY);
-      return queryIds(
-        target,
-        integrationIdsSql({
-          integrations: ddlHasRetiredColumn(integrationsDdlOrThrow(ddl[0]?.sql)),
-          vetoed: ddlHasVetoedColumn(integrationsDdlOrThrow(ddl[0]?.sql)),
-          evidencedPairs: ddlHasRetiredColumn(evidencedPairsDdlOrThrow(pairsDdl[0]?.sql)),
-          productsHidden: hiddenColumnOn(target, 'products'),
-        }),
-      );
-    },
+    productIds: () => queryIds(client, PRODUCT_IDS_SQL),
+    vendorIds: () => queryIds(client, VENDOR_IDS_SQL),
+    integrationIds: () => queryIds(client, INTEGRATION_IDS_SQL),
   };
 }
 
@@ -354,7 +274,13 @@ async function emitGauges(result: OrphanSweepResult, env: string): Promise<void>
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
-export async function main(argv: string[]): Promise<number> {
+export interface DriftIo {
+  /** An open database for the target (a spec passes the test database's). */
+  sdb?: ScriptDb;
+  env?: Readonly<Record<string, string | undefined>>;
+}
+
+export async function main(argv: string[], io: DriftIo = {}): Promise<number> {
   const apply = argv.includes('--apply');
   const force = argv.includes('--force');
   const locale = readValueFlag(argv, '--locale') ?? DEFAULT_LOCALE;
@@ -370,8 +296,10 @@ export async function main(argv: string[]): Promise<number> {
     );
     return 0;
   }
-  if (target.remote && !process.env.CLOUDFLARE_API_TOKEN) {
-    console.warn('⚠  CLOUDFLARE_API_TOKEN is unset — wrangler --remote will fail to authenticate.');
+  const refusal = productionRefusal(target.tier, argv.includes('--allow-production'));
+  if (refusal) {
+    console.error(`${refusal} (live search index)`);
+    return 1;
   }
   if (
     !target.remote &&
@@ -382,38 +310,40 @@ export async function main(argv: string[]): Promise<number> {
     })
   ) {
     console.error(
-      'Refusing --local --apply: the local D1 is compared against staging_* (AECI-1268), so ' +
+      'Refusing --local --apply: the local database is compared against staging_* (AECI-1268), so ' +
         'this would delete staging objects the local seed lacks. Dry-run is fine. Set ' +
         'ALGOLIA_ALLOW_LOCAL_WRITES=true only if you mean to write staging_*.',
     );
     return 1;
   }
-  if (target.label === 'production' && apply && !argv.includes('--allow-production')) {
-    console.error(
-      'Refusing to --apply against PRODUCTION without --allow-production (live search index). Re-run with both flags if intended.',
-    );
-    return 1;
-  }
-
+  const pgTarget = pgTargetOf(target);
   console.log(
-    `Algolia orphan sweep on ${target.db} (algolia env ${target.algoliaEnv}, locale ${locale})${
-      target.remote ? `, remote --env ${target.label}` : ', local'
-    } — ${apply ? (force ? 'APPLY --force' : 'APPLY') : 'dry-run'}…`,
+    `Algolia orphan sweep on ${describePgTarget(pgTarget)} (algolia env ${target.algoliaEnv}, locale ${locale}): ${
+      apply ? (force ? 'APPLY --force' : 'APPLY') : 'dry-run'
+    }…`,
   );
 
-  const result = await sweepAlgoliaOrphans(
-    {
-      ids: wranglerPromotedIds(target),
-      browse: createAlgoliaObjectIdClient(appId, apiKey),
-      remove: createAlgoliaDeleteClient({ appId, apiKey }),
-    },
-    {
-      env: target.algoliaEnv,
-      locale,
-      apply,
-      safetyCap: { ...DEFAULT_SAFETY_CAP, override: force },
-    },
-  );
+  const sdb =
+    io.sdb ??
+    (await openScriptDb(pgTarget, { env: io.env, applicationName: 'reconcile-algolia-drift' }));
+  let result: OrphanSweepResult;
+  try {
+    result = await sweepAlgoliaOrphans(
+      {
+        ids: pgPromotedIds(sdb.client),
+        browse: createAlgoliaObjectIdClient(appId, apiKey),
+        remove: createAlgoliaDeleteClient({ appId, apiKey }),
+      },
+      {
+        env: target.algoliaEnv,
+        locale,
+        apply,
+        safetyCap: { ...DEFAULT_SAFETY_CAP, override: force },
+      },
+    );
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
 
   console.log(formatOrphanTable(result));
   for (const e of result.entities) {
@@ -441,7 +371,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   if (result.totalOrphans === 0) {
-    console.log('✓ No Algolia orphans — every index object maps to a promoted D1 row.');
+    console.log('✓ No Algolia orphans — every index object maps to a promoted row.');
     return 0;
   }
   if (apply) {

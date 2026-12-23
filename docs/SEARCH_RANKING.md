@@ -96,7 +96,9 @@ Five things to know before using it.
   orphans, and they are the drift reconciler's job, not this one. Run the reconciler against
   the same environment after the 08:00 sweep to confirm the drift is gone. It takes
   `--env staging`, `--env demo` or `--env production` (demo since AECI-2023). It is a dry run
-  unless you pass `--apply`, and `--apply` on production also needs `--allow-production`:
+  unless you pass `--apply`. Any production run, a dry run included, needs `--allow-production`.
+  It reads the tier's Postgres database as the read-only role, from `AECI_PG_URL_DEMO_READONLY`
+  and its siblings (AECI-2636):
 
   ```
   pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env demo
