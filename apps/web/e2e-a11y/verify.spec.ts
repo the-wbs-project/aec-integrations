@@ -19,6 +19,7 @@ const BANNER = '[aria-label="Analytics consent"]';
 // ── AECI-2195 and 2197: every Tab stop of every surface ─────────────────────
 for (const surface of SURFACES) {
   test(`walk ${surface.id}`, async ({ context, page }) => {
+    test.skip(who() !== 'firefox', 'measured in run 51236625861');
     test.setTimeout(180_000);
     await signInAs(context, surface.persona);
     await guardWrites(page);
@@ -74,7 +75,7 @@ const PIXELS: Record<string, string[]> = {
 };
 for (const surface of SURFACES.filter((s) => Object.values(PIXELS).flat().includes(s.id))) {
   test(`pixels ${surface.id}`, async ({ context, page }) => {
-    test.skip(!PIXELS[who()].includes(surface.id), 'not this browser');
+    test.skip(who() !== 'firefox' || !PIXELS[who()].includes(surface.id), 'not this browser');
     test.setTimeout(600_000);
     await signInAs(context, surface.persona);
     await guardWrites(page);
@@ -162,23 +163,55 @@ for (const route of FORMS) {
     rec('press', `${who()} ${route}: ${out.join('; ') || 'none'}`);
   });
 }
-for (let run = 1; run <= 3; run++) {
-  test(`login press ${run}`, async ({ page }) => {
+for (const where of ['asis', 'centre'] as const) {
+  test(`login press ${where}`, async ({ page }) => {
     await guardWrites(page);
     await page.goto('/auth/login');
     const submit = page.getByRole('button', { name: 'Email me a sign-in link' });
     await expect(submit).toBeEnabled({ timeout: 30_000 });
+    await untilAppStable(page, 20_000).catch(() => undefined);
     await page.locator('#login-email').fill('not-an-email');
-    await submit.scrollIntoViewIfNeeded();
+    if (where === 'asis') await submit.scrollIntoViewIfNeeded();
+    else await submit.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+      const log: string[] = [];
+      (window as unknown as { __log: string[] }).__log = log;
+      for (const t of ['mousedown', 'mouseup', 'click', 'submit', 'focusin', 'focusout', 'scroll'])
+        addEventListener(
+          t,
+          (e) => {
+            const el = e.target as Element;
+            log.push(`${t}:${el.id || el.tagName}@${Math.round(scrollY)}`);
+          },
+          true,
+        );
+    });
     const box = (await submit.boundingBox())!;
+    const hit = await page.evaluate(
+      ([x, y]) => {
+        const e = document.elementFromPoint(x, y);
+        return `${e?.tagName} ${e?.closest('[aria-label]')?.getAttribute('aria-label') ?? ''}`;
+      },
+      [box.x + box.width / 2, box.y + box.height / 2],
+    );
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.waitForTimeout(150);
+    const mid = (await submit.boundingBox())!;
     await page.mouse.up();
-    await page.waitForTimeout(200);
+    const err = page.locator('#login-email-error');
+    const seen: string[] = [];
+    for (const ms of [50, 200, 1000]) {
+      await page.waitForTimeout(ms);
+      seen.push(String(await err.isVisible()));
+    }
+    const log = await page.evaluate(() => (window as unknown as { __log: string[] }).__log);
     const focused = await page.evaluate(() => document.activeElement?.id);
-    const error = await page.locator('#login-email-error').isVisible();
-    rec('login', `${who()} run ${run}: focus ${focused}, error ${error}`);
+    rec(
+      'login',
+      `${who()} ${where}: y ${Math.round(box.y)} hit ${hit}, moved ${Math.round(mid.y - box.y)}, error ${seen.join('/')}, focus ${focused}, ${log.join(' ')}`,
+    );
   });
 }
 
@@ -187,7 +220,7 @@ const SIZE = 8;
 for (let i = 0; i < urls.length; i += SIZE) {
   const part = urls.slice(i, i + SIZE);
   test(`axe ${i / SIZE}`, async ({ browser, baseURL }) => {
-    test.skip(who() !== 'chromium', 'one engine is enough');
+    test.skip(true, 'measured in run 51236625861');
     test.setTimeout(240_000);
     for (const url of part) {
       const context = await browser.newContext({ baseURL });

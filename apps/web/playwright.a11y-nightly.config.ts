@@ -21,7 +21,8 @@ const reporter: ReporterDescription[] = [
   ['./e2e-a11y/summary-reporter.ts'],
 ];
 
-// Scratch branch only.
+// Scratch branch only. Firefox needs a HOME that root owns inside the image.
+if (IS_CI) process.env['HOME'] = '/root';
 export default defineConfig({
   ...base,
   testDir: './e2e-a11y',
