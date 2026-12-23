@@ -270,8 +270,6 @@ governs them.
 | `auth-error-rate` | AECi — Auth sign-in error rate > 30% (1 h) | hourly |
 | `cache-tags-truncated` | AECi — A page went uncached: its cache tags did not fit (any, 24 h) | daily |
 | `cron-job-failed` | AECi — Cron failure email not sent, or post-write sync failed | hourly |
-| `d1-read-over-budget` | AECi — A D1 read query averages over 5,000 rows a run | daily |
-| `d1-rows-read-growth` | AECi — D1 rows read rose over 50% week on week | daily |
 | `data-quality-error` | AECi — Data quality check found ERROR-severity issues | daily |
 | `detail-render-p95` | AECi — p95 detail page render > 2.5 s (1 h) | hourly |
 | `email-bounce-rate` | AECi — Emails bouncing (> 5% over 7 days, at least 2 bounced) | daily |
@@ -287,6 +285,8 @@ governs them.
 | `pageviews-turnstile-unknown` | AECi — Turnstile verdicts unknown > 20% (1 h) | hourly |
 | `pageviews-write-errors` | AECi — page_views write error rate > 10% (1 h) | hourly |
 | `profile-ensure-failed` | AECi — Account record could not be created (any, 1 h) | hourly |
+| `query-blocks-growth` | AECi — Database blocks read rose over 50% week on week | daily |
+| `query-over-budget` | AECi — A database read query averages over 1,000 blocks a call | daily |
 | `reconcile-persistent-stuck` | AECi — Linear reconciliation: persistent stuck requests | hourly |
 | `retention-runaway` | AECi — Retention prune runaway (> 5,000 rows/table/day) | hourly |
 | `toxicity-outage` | AECi — Toxicity scoring outage (> 50% errors, 1 h) | hourly |

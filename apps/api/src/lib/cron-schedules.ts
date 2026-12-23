@@ -68,14 +68,14 @@ import type { ScheduledJob } from '../env';
 export const ASN_REGISTRY_CRON = '0 2 * * 2';
 
 /**
- * Weekly D1 query-cost report (AECI-2264, `docs/OBSERVABILITY.md` "D1 query cost").
- * **Mondays 02:30 UTC** (Cloudflare day-of-week 2 = Monday, see
- * {@link ASN_REGISTRY_CRON}). It reads the seven whole UTC days before the run's
- * midnight, so the hour does not change the figures. 02:30 sits clear of the 02:00
- * `asn-registry` expression. Queue-less, like `waf`: one read-only GraphQL call, and
- * a missed week shows on the liveness sweep.
+ * Weekly query-cost watch (AECI-2635, replacing AECI-2264's D1 report;
+ * `docs/OBSERVABILITY.md` "Query cost"). **Mondays 02:30 UTC** (Cloudflare day-of-week
+ * 2 = Monday, see {@link ASN_REGISTRY_CRON}), the slot the D1 report held. It reads
+ * `pg_stat_statements` and reports the change since the previous run, so the hour does
+ * not matter. 02:30 sits clear of the 02:00 `asn-registry` expression. Rides the
+ * reconcile queue (AECI-2402), and a missed week shows on the liveness sweep.
  */
-export const D1_INSIGHTS_CRON = '30 2 * * 2';
+export const QUERY_COST_CRON = '30 2 * * 2';
 
 /**
  * Weekly outbound dead-link check (AECI-1060, `STAGE_2_5_SPEC.md` §4). **Tuesdays
@@ -505,7 +505,7 @@ export const SEARCH_INGEST_CRON = '0 22 * * 1';
 export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   'metrics-snapshot': SNAPSHOT_CRON,
   'asn-registry': ASN_REGISTRY_CRON,
-  'd1-insights': D1_INSIGHTS_CRON,
+  'query-cost': QUERY_COST_CRON,
   'link-check': LINK_CHECK_CRON,
   'retention-prune': RETENTION_CRON,
   'data-quality': DATA_QUALITY_CRON,
@@ -558,7 +558,7 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
 export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   snapshot: 'metrics-snapshot',
   asn_registry: 'asn-registry',
-  d1_insights: 'd1-insights',
+  query_cost: 'query-cost',
   link_check: 'link-check',
   retention: 'retention-prune',
   data_quality: 'data-quality',
@@ -600,7 +600,7 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
  *  order did not move. The weekly `asn-registry` sits at its 02:00
  *  slot in that same day-ordering rather than in a section of its own; its row
  *  carries the schedule, so "Mondays" is already visible beside it. The weekly
- *  `link-check` (Tuesdays 02:45) follows the 02:30 `d1-insights` the same way. The weekly
+ *  `link-check` (Tuesdays 02:45) follows the 02:30 `query-cost` the same way. The weekly
  *  `search-ingest` (Sundays 22:00) sits after the 18:00 `acceptance-chain` for the
  *  same reason. Matches
  *  `POST_LAUNCH_MONITORING.md` §1a. */
@@ -610,7 +610,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'traffic-classify',
   'stripe-reconcile',
   'asn-registry',
-  'd1-insights',
+  'query-cost',
   'link-check',
   'retention-prune',
   'legal-retention-prune',

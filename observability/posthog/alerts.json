@@ -487,9 +487,9 @@
       "runbook": "docs/waf-rate-limits.md for the rule expressions; docs/runbooks/alerts.md — 'WAF rate-limit / challenge spike'."
     },
     {
-      "key": "d1-read-over-budget",
-      "name": "AECi \u2014 A D1 read query averages over 5,000 rows a run",
-      "insightKey": "alert-d1-read-over-budget",
+      "key": "query-over-budget",
+      "name": "AECi \u2014 A database read query averages over 1,000 blocks a call",
+      "insightKey": "alert-query-over-budget",
       "enabled": true,
       "calculationInterval": "daily",
       "_calculationIntervalNote": "Daily over a 1-day window: the source runs weekly, so each run is evaluated once and a bad week sends one email.",
@@ -513,14 +513,14 @@
       "replaces": {
         "datadogMonitor": null,
         "datadogQuery": null,
-        "_note": "NEW with AECI-2264, no Datadog predecessor. Not applied to PostHog by AECI-2264: apply.sh is run by hand."
+        "_note": "NEW with AECI-2264 as a D1 alert; re-pointed at pg_stat_statements by AECI-2635. Not applied to PostHog by either: apply.sh is run by hand, and it does not update the threshold of an alert that already exists."
       },
-      "runbook": "docs/runbooks/alerts.md \u2014 'D1 query cost over budget'."
+      "runbook": "docs/runbooks/alerts.md \u2014 'Query cost over budget'."
     },
     {
-      "key": "d1-rows-read-growth",
-      "name": "AECi \u2014 D1 rows read rose over 50% week on week",
-      "insightKey": "alert-d1-rows-read-growth",
+      "key": "query-blocks-growth",
+      "name": "AECi \u2014 Database blocks read rose over 50% week on week",
+      "insightKey": "alert-query-blocks-growth",
       "enabled": true,
       "calculationInterval": "daily",
       "_calculationIntervalNote": "Daily over a 1-day window: the source runs weekly, so each run is evaluated once and a bad week sends one email.",
@@ -538,15 +538,15 @@
       "config": {
         "type": "HogQLAlertConfig",
         "evaluation": "last_row",
-        "column": "rows_read_growth",
+        "column": "blocks_growth",
         "label_column": "sample"
       },
       "replaces": {
         "datadogMonitor": null,
         "datadogQuery": null,
-        "_note": "NEW with AECI-2264, no Datadog predecessor. Not applied to PostHog by AECI-2264: apply.sh is run by hand."
+        "_note": "NEW with AECI-2264 as a D1 alert; re-pointed at pg_stat_statements by AECI-2635. Not applied to PostHog by either: apply.sh is run by hand, and it does not update the threshold of an alert that already exists."
       },
-      "runbook": "docs/runbooks/alerts.md \u2014 'D1 query cost over budget'."
+      "runbook": "docs/runbooks/alerts.md \u2014 'Query cost over budget'."
     },
     {
       "key": "detail-render-p95",

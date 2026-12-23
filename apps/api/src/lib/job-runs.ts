@@ -570,10 +570,10 @@ export type JobRunDetail =
       weekly?: EmailOutcome | 'not_due' | 'crashed';
     }
   | {
-      job: 'd1-insights';
-      window: { startIso: string; endIso: string };
-      rowsRead: number;
-      rowsReadPrevious: number;
+      job: 'query-cost';
+      window: { sinceIso: string | null; untilIso: string; sinceReset: boolean };
+      blocks: number;
+      blocksPerDay: number | null;
       overBudget: number;
       growth: number | null;
     }

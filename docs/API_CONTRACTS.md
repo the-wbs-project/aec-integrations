@@ -206,7 +206,7 @@ Never write `asc nulls last` or `desc nulls first`: each changes today's order. 
 
 **Index use is unchanged.** SQLite parses `ASC NULLS FIRST` and `DESC NULLS LAST` to the same sort as a bare `ASC` and `DESC`. `EXPLAIN QUERY PLAN` on the local harness gave the identical plan, explicit and plain, for the product list sorts (`created`, `name`, `rating`, `reviews`, `updated`), the vendor and integration name sorts, the admin user name sort, the contest Protests view, the vendor termination lookup and the review-update rating subquery. So D1 runs the explicit form; no dialect switch is needed.
 
-**The audit (2026-12-21).** About 330 sort sites in 143 files of `apps/api/src`: 267 `.orderBy(` calls in 117 files, 39 relational `orderBy:` options, and 21 raw `ORDER BY` strings that reach D1. Two more raw `ORDER BY`s are HogQL sent to PostHog, and `d1-insights.ts` orders a Cloudflare GraphQL query; neither reaches D1. Every site not listed below sorts on a value that cannot be NULL by the first or third rule above. The sites whose sort key can be NULL:
+**The audit (2026-12-21).** About 330 sort sites in 143 files of `apps/api/src`: 267 `.orderBy(` calls in 117 files, 39 relational `orderBy:` options, and 21 raw `ORDER BY` strings that reach D1. Two more raw `ORDER BY`s are HogQL sent to PostHog, and `d1-insights.ts` ordered a Cloudflare GraphQL query until AECI-2635 deleted it. Neither reaches D1. Every site not listed below sorts on a value that cannot be NULL by the first or third rule above. The sites whose sort key can be NULL:
 
 | Site | Nullable key | How its NULL order is stated |
 |---|---|---|
@@ -7533,7 +7533,7 @@ range, an over-long window, or `perPage > 100`.
 #### `GET /api/admin/system` (AECI-580 / Phase 8.3 P1.6)
 
 The §5.6 bundle — deploy identity, cron liveness, the data-quality checks,
-Algolia state, and the D1 footprint — in one round trip. Same conventions as the
+Algolia state, and the database footprint — in one round trip. Same conventions as the
 three above (read-only, no `audit_log`, no `Cache-Tag`, `private, no-store`).
 Handler: `apps/api/src/routes/admin-system.ts`.
 
@@ -7557,7 +7557,7 @@ export const AdminSystemResponseSchema = z.object({
     orphan_sweep: AdminOrphanSweepStatusSchema.nullable(), // AECI-583 persists it in the 09:00 run — see below
   }),
   database: z.object({
-    size_bytes: z.number().int().nonnegative().nullable(), // D1 meta.size_after
+    size_bytes: z.number().int().nonnegative().nullable(), // pg_database_size (AECI-2635)
     tables: z.array(z.object({
       table: z.string(),
       rows: z.number().int().nonnegative(),
@@ -7747,34 +7747,29 @@ completed with one index erroring still produced counts worth showing. `null` me
 cron skips for want of Algolia credentials. Null is never "clean". The per-index
 `orphan_ids` are deliberately not carried: unbounded, and already in the forwarded log.
 
-##### The D1 footprint
+##### The database footprint
 
 `database.tables` lists every table the Drizzle schema declares (`SCHEMA_TABLE_NAMES` in
-`apps/api/src/db/schema-tables.ts`, AECI-2614), then counts them in `UNION ALL`s chunked
-at D1's five-term compound limit, name-ordered. Before AECI-2614 the list came from
-`sqlite_master`, which Postgres does not have. drizzle-kit generates every migration from
-the schema, so a table added by a migration appears with no further code change.
+`apps/api/src/db/schema-tables.ts`, AECI-2614), name-ordered, and counts them all in one
+`UNION ALL` statement. Before AECI-2635 the counts were chunked at D1's five-term compound
+limit. Postgres has no such limit. drizzle-kit generates every migration from the schema,
+so a table added by a migration appears with no further code change.
 `schema-tables.spec.ts` asserts that the schema and the migrated database name the same
 tables. A table on the database that the schema does not declare is not listed.
 
 **`page_views` and `audit_log` are estimated on the default load** (AECI-1484). A
-`COUNT(*)` walks every index entry, and those two tables were about 90% of the rows
-each load read. Their `rows` is `tableRowEstimate` from `apps/api/src/db/dialect.ts`.
-On D1 that is `max(rowid) − min(rowid) + 1`, read as two scalar subqueries so each is
-one b-tree probe, and the row carries `estimated: true`. On D1 the figure is an upper
-bound. It is exact while rows are only appended or pruned from the
-oldest end, which is the §7.4 retention prune's shape on `page_views`. Nothing prunes
-`audit_log`. A row deleted from the middle makes it read high. `?recompute=1` counts
-every table exactly, and then no row carries `estimated`. An absent `estimated` means
-the figure was counted. No snapshot holds either count, so there was nothing cheaper to
-read. The web screen does not yet mark an estimated row. After the Postgres move
-(ADR 0065) the estimate will be `pg_class.reltuples`, the planner's figure as of the last
-`ANALYZE`, which can read low or high.
+`COUNT(*)` reads every row, and those two tables were about 90% of the rows each load
+read. Their `rows` is `tableRowEstimate` from `apps/api/src/db/dialect.ts`, and the row
+carries `estimated: true`. Since AECI-2635 the estimate is `pg_class.reltuples`, the
+planner's figure as of the last `ANALYZE` or autovacuum. It can read low or high, and it
+lags new rows until the next analyze. A table never analyzed reads 0. `?recompute=1`
+counts every table exactly, and then no row carries `estimated`. An absent `estimated`
+means the figure was counted. The web screen does not yet mark an estimated row.
 
-`size_bytes` comes from D1's own `meta.size_after` (there is no supported
-`PRAGMA page_count` on D1). It is `null` — rendered "unknown" — wherever that field
-is unavailable, notably the better-sqlite3 test harness. It is never approximated
-from the row counts.
+`size_bytes` is `pg_database_size(current_database())` since AECI-2635. It replaced
+D1's `meta.size_after` (ADR 0065 §4.2). It is `null`, rendered "unknown", when the read
+fails. It is never approximated from the row counts.
+
 #### `GET /api/admin/catalog/coverage`
 
 The §5.5 catalog readout (AECI-579 / Phase 8.3 P1.5): coverage gaps, the promotion

@@ -1972,74 +1972,85 @@ runbook below before touching a rule here.
 
 ---
 
-## D1 query cost over budget
+## Query cost over budget
 
-**Alerts:** `AECi — A D1 read query averages over 5,000 rows a run` and `AECi — D1 rows read rose over
-50% week on week` (PostHog, daily over a 1-day window). Each reads its own insight,
-`alert-d1-read-over-budget` and `alert-d1-rows-read-growth`. The source is the **weekly** `d1-insights` cron, Mondays 02:30 UTC
-(AECI-2264, `scheduled.ts` `runD1InsightsJob`). It reads the seven whole UTC days before the run
-from Cloudflare's `d1QueriesAdaptiveGroups` and `d1AnalyticsAdaptiveGroups`, the datasets
-`wrangler d1 insights` reads. A bad week sends one email. A missed week is caught by the CI liveness
-sweep (`d1-insights`, 14.25 days).
+**Alerts:** `AECi — A database read query averages over 1,000 blocks a call` and `AECi — Database
+blocks read rose over 50% week on week`. Both are PostHog alerts, evaluated daily over a 1-day window.
+Each reads its own insight: `alert-query-over-budget` and `alert-query-blocks-growth`. The source is
+the **weekly** `query-cost` cron, Mondays 02:30 UTC (AECI-2635, `scheduled.ts` `runQueryCostJob`).
+It reads `pg_stat_statements` on the env's Postgres database. It compares the counters with the
+snapshot it stored last week in `stats_cache` (key `query_cost_snapshot`). A bad week sends one
+email. A missed week is caught by the CI liveness sweep (`query-cost`, 14.25 days).
+
+A block is one 8 KB page that a statement read, from cache or from disk. Postgres counts blocks per
+statement. It does not count rows read the way D1 did, so the budget is in blocks.
 
 **Metrics:**
-- `aeci.d1_insights.over_budget` (gauge): read queries over budget this week. 0 on a clean week.
-- `aeci.d1_insights.rows_read{week:current|previous}` (gauge): total rows read on the env's database.
-- `aeci.d1_insights.rows_read_growth` (gauge): this week over last week. Not sent when last week read nothing.
-- `aeci.d1_insights.run{outcome:ok|failed|skipped_no_creds, trigger:cron|manual}`: the heartbeat.
+- `aeci.query_cost.over_budget` (gauge): read statements over budget this window. 0 on a clean week.
+- `aeci.query_cost.blocks_per_day{week:current|previous}` (gauge): blocks read per day on the env's
+  database.
+- `aeci.query_cost.blocks_growth` (gauge): this window's blocks per day over the last. It is not sent
+  when either window is unknown, such as the first run or the first run after a stats reset.
+- `aeci.query_cost.run{outcome:ok|failed, trigger:cron|manual}`: the heartbeat.
 
-**What "over budget" means.** A query is over budget when it is a read (`SELECT` or `WITH`), averages
-more than 5,000 rows per run, runs at least 5 times in the week, and is not on `D1_BUDGET_ALLOWLIST`
-in `lib/d1-insights.ts`. The stats carry SQL text only, never the request, so the budget holds every
-read and names its exceptions. Each exception says why it is not a public read. The 5-run floor
-drops one-off operator queries and migrations.
+**What "over budget" means.** A statement is over budget when all of these hold:
+- It is a read (`SELECT` or `WITH`).
+- It averages more than 1,000 blocks per call in the window.
+- It ran at least 5 times in the window.
+- It is not on `QUERY_BUDGET_ALLOWLIST` in `lib/query-cost.ts`.
+
+The stats carry SQL text only, never the request. So the budget holds every read and names its
+exceptions. Each exception says why it is not a public read. The 5-call floor drops one-off operator
+queries. Statements run by another role, such as an ops script on the read-only role, show as
+`<insufficient privilege>`. They count in the totals but never in the budget.
 
 **Triage:**
 
-1. In PostHog Logs, filter `source = d1-insights-cron`. Each `aeci.d1_insights.over_budget` line
-   names one query, with `avg_rows_read`, `runs` and the SQL.
+1. In PostHog Logs, filter `source = query-cost-cron`. Each `aeci.query_cost.over_budget` line names
+   one statement, with `avg_blocks`, `calls`, `query_id` and the SQL.
 2. Find the code that builds it. Search the SQL's distinctive fragment in `apps/api/src`.
 3. Decide which case it is:
    - **A public read that scans.** Fix it. Add an index, precompute the value, or cache the read.
      AECI-2257 (stored taxonomy counts) is the worked example.
-   - **Not a public read** (a cron, an admin screen, an ops script). Add an allowlist entry with the
-     reason, in the same PR as any fix you make. Prefer fixing it if it runs often.
-4. **Rows read rose over 50%.** Compare the top-query lines of this week and last week. A new heavy
+   - **Not a public read** (a cron, an admin screen). Add an allowlist entry with the reason, in the
+     same PR as any fix you make. Prefer fixing it if it runs often.
+4. **Blocks read rose over 50%.** Compare the top-query lines of this week and last week. A new heavy
    reader, a crawler burst, or a deploy that dropped an index are the usual causes.
 
-To read the same figures by hand:
+To read the same figures by hand, run this on the env's database as the migrator role:
 
 ```
-npx wrangler d1 insights aeci-app-production-us --time-period 7d --sort-by reads --limit 30 --json
+SELECT queryid, calls, shared_blks_hit + shared_blks_read AS blocks, left(query, 120) AS query FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) ORDER BY blocks DESC LIMIT 30;
 ```
 
-**Failed or skipped runs.** `outcome:failed` means Cloudflare refused the token or the query. The
-token is `CF_ANALYTICS_API_TOKEN`. It needs **Account Analytics: Read** on the account as well as Zone
-Analytics: Read. `skipped_no_creds` means the Worker lacks the token, `CF_ACCOUNT_ID` or
-`D1_INSIGHTS_DATABASE_ID`. The last two are vars in `wrangler.jsonc`.
+**Failed runs.** `outcome:failed` with reason `pg_stat_statements_unavailable` means the extension is
+missing on this database, or the server does not load it. Run `CREATE EXTENSION pg_stat_statements;`
+on the env's database as the migrator role. Any other reason is a database error. Read it in the
+`aeci.query_cost.failed` log line.
 
-**Run the report by hand** (AECI-2402). Use it after fixing the token, instead of waiting for
-Monday. The job rides the reconcile queue, so one message runs it through the same code path as
-the cron. It only reads, so a second run is harmless.
+**Run the report by hand** (AECI-2402). Use it after a fix, instead of waiting for Monday. The job
+rides the reconcile queue, so one message runs it through the same code path as the cron. A manual
+run closes the window early. The next Monday run then covers a shorter window, and blocks per day
+keeps the two comparable.
 
 1. In the Cloudflare dashboard, open **Storage & Databases → Queues → `aeci-reconcile-production`**
    (`-demo` or `-staging` for the other tiers).
 2. Open **Messages → Send message**, choose JSON, and send this body:
 
 ```
-{"job":"d1_insights"}
+{"job":"query_cost"}
 ```
 
-3. Within a minute, PostHog shows `aeci.d1_insights.run` tagged `trigger:manual`, and Logs show the
-   `aeci.d1_insights.week` line for `source = d1-insights-cron`. `outcome:failed` with a reason
-   means Cloudflare still refuses the token, and the usual cron-failure email follows.
+3. Within a minute, PostHog shows `aeci.query_cost.run` tagged `trigger:manual`. Logs show the
+   `aeci.query_cost.week` line for `source = query-cost-cron`. `outcome:failed` with a reason means
+   the read still fails, and the usual cron-failure email follows.
 
 The same push works from a shell with the Queues REST API. Set three shell variables first:
-`CF_ACCOUNT_ID` (the account in `apps/api/wrangler.jsonc`), `QUEUE_ID` (from
+`CF_ACCOUNT_ID` (the Cloudflare account id), `QUEUE_ID` (from
 `wrangler queues info aeci-reconcile-production`) and `CF_QUEUES_TOKEN` (a token with Queues Write).
 
 ```
-curl -X POST "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/queues/$QUEUE_ID/messages" -H "Authorization: Bearer $CF_QUEUES_TOKEN" -H "Content-Type: application/json" --data '{"body":{"job":"d1_insights"},"content_type":"json"}'
+curl -X POST "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/queues/$QUEUE_ID/messages" -H "Authorization: Bearer $CF_QUEUES_TOKEN" -H "Content-Type: application/json" --data '{"body":{"job":"query_cost"},"content_type":"json"}'
 ```
 
 A manual run emits the weekly gauges again, so a bad week's alerts can fire on that day too.
@@ -2154,24 +2165,29 @@ routine. Five means something the API waits on has stalled. The web Worker only 
 
 1. Find the window. In Workers Logs, filter `aeci-api-production` on the message `api.request.slow`.
    Read `route`, `db_in_flight`, `oldest_db_ms` and `oldest_db_sql`.
-2. Open a stalled request's trace in Workers Observability, and read its `Starting` and `Finished D1
-   Query` lines by `$workers.requestId`.
+2. Open a stalled request's trace in Workers Observability. Read its `Starting DB Query` and
+   `Finished DB Query` lines by `$workers.requestId` (`db/query-log.ts`). A `connect` line covers
+   the lazy connect to Hyperdrive before the first statement.
 3. Read the result against this table:
 
 | What you see | Meaning | Next step |
 |---|---|---|
-| D1 span is long, `sql_duration_ms` is small, `total_attempts` is above 1 | D1 routing or retries | Send the window and request ids to Cloudflare support |
-| D1 spans are long, `sql_duration_ms` is small, 1 attempt, and they all finish in the same millisecond | The request could not reach the database's Durable Object. Platform side, not our code | Record it in History. Send it to Cloudflare support only if it recurs more often or runs past a minute |
-| D1 spans are long and share one `served_by_region` | One replica is stuck | Consider pinning those reads to the primary |
-| D1 spans are short, another span is long | The cause is not D1 | The span names the call |
-| No span covers the wait | The Worker itself stalled | Check the platform and placement. The API is pinned to `aws:us-east-1` |
+| `oldest_db_op` is `connect`, or a `connect` start has no finish | The Worker could not reach Hyperdrive or the database | Check Hyperdrive and PlanetScale status. Send the window and request ids to the one that failed |
+| A `query` line is long and its SQL is the same in every stalled request | One slow statement, or a lock it waits on | Run `EXPLAIN` on it and check `pg_stat_activity` for a lock holder |
+| Many `query` lines are long and all finish in the same millisecond | The database or the pool was blocked, then released | Check PlanetScale metrics for the window, then Hyperdrive. Record it in History |
+| DB lines are short, another span is long | The cause is not the database | The span names the call |
+| No line covers the wait | The Worker itself stalled | Check the platform and placement. The API is pinned to `aws:us-east-1` |
 
-4. Check whether it is us. Read D1 analytics per minute: zero queries in the window means the requests
-   never reached D1. Check cloudflarestatus.com for IAD, ENAM, D1 and Workers. Compare `aeci-api-demo`,
-   which runs the same code unpinned, and other Workers on the account.
+4. Check whether it is us. Read the database's own metrics per minute in the PlanetScale console.
+   Zero statements in the window means the requests never reached it. Check cloudflarestatus.com
+   for IAD, Hyperdrive and Workers, and the PlanetScale status page. Compare `aeci-api-demo`, which
+   runs the same code unpinned, and other Workers on the account.
 5. Rule out a deploy with `gh run list --workflow promote-to-prod.yml`.
 
 ### History
+
+The entries below are from D1, before the Postgres flip (ADR 0065). The D1 terms in them are
+historical.
 
 **2026-11-11 16:55:35 to 16:56:12 UTC:** the first stall with traces. Five catalog reads waited 18 to
 37 s. Every D1 call started in that window returned in the same millisecond, 16:56:12.12, with

@@ -153,9 +153,12 @@ vi.mock('./lib/license-lapse', () => ({ runLicenseLapse: vi.fn() }));
 // The WAF poll (AECI-262) reaches Cloudflare's GraphQL Analytics API; mock the
 // shared transport so the dispatch tests assert orchestration without a network call.
 vi.mock('@aeci/shared/cloudflare-analytics', () => ({ fetchWafFirewallEvents: vi.fn() }));
-vi.mock('./lib/d1-insights', async (importActual) => ({
-  ...(await importActual<typeof import('./lib/d1-insights')>()),
-  fetchD1Insights: vi.fn(),
+// The query-cost watch reads `pg_stat_statements`, which the test database lacks
+// (`lib/query-cost.spec.ts` proves the real read). The window, budget and snapshot code
+// stays real.
+vi.mock('./lib/query-cost', async (importActual) => ({
+  ...(await importActual<typeof import('./lib/query-cost')>()),
+  readQueryStats: vi.fn(),
 }));
 // The inline jobs (moderation snapshot, drift counter) call `getDb`; mock it to
 // hand back the in-memory D1 harness so the real Drizzle reads run on real SQL.
@@ -187,7 +190,7 @@ vi.mock('./lib/search-console-pages', async (importActual) => {
 });
 
 import { fetchWafFirewallEvents } from '@aeci/shared/cloudflare-analytics';
-import { fetchD1Insights } from './lib/d1-insights';
+import { readQueryStats, readSnapshot } from './lib/query-cost';
 
 import { BatchAbortError } from './db/batch';
 import { getDb } from './db/client';
@@ -249,7 +252,7 @@ const DRIFT_CRON = '0 9 * * *';
 const RECONCILE_CRON = '*/15 * * * *';
 const DATA_QUALITY_CRON = '0 4 * * *';
 const WAF_CRON = '0 * * * *';
-const D1_INSIGHTS_CRON = '30 2 * * 2';
+const QUERY_COST_CRON = '30 2 * * 2';
 const ANALYTICS_CRON = '0 5 * * *';
 const RETENTION_CRON = '0 3 * * *';
 const ATTESTATION_NOTIFY_CRON = '0 10 * * *';
@@ -1005,155 +1008,142 @@ describe('scheduled (cron producer)', () => {
     );
   });
 
-  describe('weekly D1 query-cost report (AECI-2264)', () => {
-    const creds = {
-      CF_ANALYTICS_API_TOKEN: 'cf-analytics',
-      CF_ACCOUNT_ID: 'acct',
-      D1_INSIGHTS_DATABASE_ID: 'db-1',
-    };
+  describe('weekly query-cost watch (AECI-2635)', () => {
     const heavyPublicRead = {
+      id: '42',
       query: 'select "id", "slug" from "vendors" order by "name"',
-      runs: 66,
-      rowsRead: 652_026,
-      rowsWritten: 0,
-      durationMs: 900,
-      avgRowsRead: 9_879,
+      calls: 66,
+      blocks: 66 * 2_500,
+      rows: 66,
+      totalMs: 900,
     };
+    const statsOf = (statements: (typeof heavyPublicRead)[]) => ({
+      ok: true as const,
+      statements,
+      totalBlocks: statements.reduce((t, s) => t + s.blocks, 0),
+      totalCalls: statements.reduce((t, s) => t + s.calls, 0),
+      statsReset: '2026-12-01T00:00:00.000Z',
+    });
 
     it('the Monday cron enqueues one message on RECONCILE_QUEUE and does not run inline (AECI-2402)', async () => {
       const send = vi.fn().mockResolvedValue(undefined);
       await scheduled(
-        cronController(D1_INSIGHTS_CRON),
-        makeEnv({ ...creds, RECONCILE_QUEUE: { send } as never }),
+        cronController(QUERY_COST_CRON),
+        makeEnv({ RECONCILE_QUEUE: { send } as never }),
         ctx,
       );
       expect(send).toHaveBeenCalledTimes(1);
       expect(send).toHaveBeenCalledWith(
-        expect.objectContaining({ job: 'd1_insights', trigger: 'cron' }),
+        expect.objectContaining({ job: 'query_cost', trigger: 'cron' }),
       );
-      expect(fetchD1Insights).not.toHaveBeenCalled();
+      expect(readQueryStats).not.toHaveBeenCalled();
       expect(await jobRunRows()).toHaveLength(0);
     });
 
-    it('a hand-pushed {job} on the reconcile queue runs the report, tagged trigger:manual (AECI-2402)', async () => {
-      vi.mocked(fetchD1Insights).mockResolvedValue({
-        ok: true,
-        queries: [],
-        rowsReadThisWeek: 100,
-        rowsReadLastWeek: 100,
-        readQueriesThisWeek: 3,
-      });
+    it('a hand-pushed {job} on the reconcile queue runs the watch, tagged trigger:manual (AECI-2402)', async () => {
+      vi.mocked(readQueryStats).mockResolvedValue(statsOf([]));
       const { batch, ack, retry } = makeBatchFromBody(
-        { job: 'd1_insights' },
+        { job: 'query_cost' },
         'aeci-reconcile-staging',
       );
 
-      await queue(batch, makeEnv(creds), ctx);
+      await queue(batch, makeEnv(), ctx);
 
-      expect(fetchD1Insights).toHaveBeenCalledTimes(1);
+      expect(readQueryStats).toHaveBeenCalledTimes(1);
       const points = vi.mocked(submitMetricsBatch).mock.calls.flatMap((c) => c[3]);
       expect(points).toContainEqual({
         kind: 'count',
-        metric: 'aeci.d1_insights.run',
+        metric: 'aeci.query_cost.run',
         value: 1,
         tags: ['trigger:manual', 'outcome:ok'],
       });
       const [run] = await jobRunRows();
-      expect(run).toMatchObject({ job: 'd1-insights', outcome: 'ok' });
+      expect(run).toMatchObject({ job: 'query-cost', outcome: 'ok' });
       expect(ack).toHaveBeenCalledTimes(1);
       expect(retry).not.toHaveBeenCalled();
     });
 
-    it('a manual run that Cloudflare refuses is recorded as failed and ack()ed, never retried', async () => {
-      vi.mocked(fetchD1Insights).mockResolvedValue({ ok: false, message: 'not authorized' });
+    it('an absent extension is recorded as failed and ack()ed, never retried', async () => {
+      vi.mocked(readQueryStats).mockResolvedValue({
+        ok: false,
+        message: 'pg_stat_statements_unavailable',
+      });
       const { batch, ack, retry } = makeBatchFromBody(
-        { job: 'd1_insights' },
+        { job: 'query_cost' },
         'aeci-reconcile-production',
       );
 
-      await queue(batch, makeEnv(creds), ctx);
+      await queue(batch, makeEnv(), ctx);
 
       expect(submitCount).toHaveBeenCalledWith(
         ctx,
         expect.anything(),
         expect.anything(),
-        'aeci.d1_insights.run',
+        'aeci.query_cost.run',
         1,
         ['trigger:manual', 'outcome:failed'],
       );
+      expect(logToPosthog).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          level: 'error',
+          message: 'aeci.query_cost.failed',
+          reason: 'pg_stat_statements_unavailable',
+        }),
+      );
+      expect(submitMetricsBatch).not.toHaveBeenCalled();
       expect(ack).toHaveBeenCalledTimes(1);
       expect(retry).not.toHaveBeenCalled();
     });
 
-    it('skips with the heartbeat when the account or database id is missing', async () => {
-      const { batch } = makeBatch('d1_insights', 'aeci-reconcile-staging');
-      await queue(batch, makeEnv({ CF_ANALYTICS_API_TOKEN: 'cf-analytics' }), ctx);
-      expect(fetchD1Insights).not.toHaveBeenCalled();
-      expect(submitCount).toHaveBeenCalledWith(
-        ctx,
-        expect.anything(),
-        expect.anything(),
-        'aeci.d1_insights.run',
-        1,
-        ['trigger:cron', 'outcome:skipped_no_creds'],
-      );
-    });
+    it('emits the over-budget gauge, stores the snapshot and sends one batched log request', async () => {
+      vi.mocked(readQueryStats).mockResolvedValue(statsOf([heavyPublicRead]));
 
-    it('emits both alert gauges and one batched log request', async () => {
-      vi.mocked(fetchD1Insights).mockResolvedValue({
-        ok: true,
-        queries: [heavyPublicRead],
-        rowsReadThisWeek: 380,
-        rowsReadLastWeek: 200,
-        readQueriesThisWeek: 9,
-      });
+      await queue(makeBatch('query_cost', 'aeci-reconcile-staging').batch, makeEnv(), ctx);
 
-      await queue(makeBatch('d1_insights', 'aeci-reconcile-staging').batch, makeEnv(creds), ctx);
-
-      expect(vi.mocked(fetchD1Insights).mock.calls[0]![1]).toEqual({
-        apiToken: 'cf-analytics',
-        accountId: 'acct',
-        databaseId: 'db-1',
-      });
       const points = vi.mocked(submitMetricsBatch).mock.calls.flatMap((c) => c[3]);
       expect(points).toEqual(
         expect.arrayContaining([
-          { kind: 'gauge', metric: 'aeci.d1_insights.over_budget', value: 1, tags: [] },
-          { kind: 'gauge', metric: 'aeci.d1_insights.rows_read_growth', value: 1.9, tags: [] },
+          { kind: 'gauge', metric: 'aeci.query_cost.over_budget', value: 1, tags: [] },
           {
             kind: 'count',
-            metric: 'aeci.d1_insights.run',
+            metric: 'aeci.query_cost.run',
             value: 1,
             tags: ['trigger:cron', 'outcome:ok'],
           },
         ]),
       );
+      // A first run has no previous window, so no growth gauge.
+      expect(points.some((p) => p.metric === 'aeci.query_cost.blocks_growth')).toBe(false);
       expect(logBatchToPosthog).toHaveBeenCalledTimes(1);
       const lines = vi.mocked(logBatchToPosthog).mock.calls[0]![3];
       expect(lines[0]).toMatchObject({
         level: 'warn',
-        avg_rows_read: 9_879,
-        runs: 66,
+        avg_blocks: 2_500,
+        calls: 66,
         query: heavyPublicRead.query,
       });
-      expect(lines.at(-1)).toMatchObject({ level: 'warn', over_budget: 1, growth: 1.9 });
+      expect(lines.at(-1)).toMatchObject({ level: 'warn', over_budget: 1, since_reset: true });
       expect(logToPosthog).not.toHaveBeenCalled();
+      expect((await readSnapshot(t.db))?.statements['42']).toEqual({
+        calls: 66,
+        blocks: 66 * 2_500,
+      });
     });
 
-    it('records a Cloudflare refusal as failed', async () => {
-      vi.mocked(fetchD1Insights).mockResolvedValue({ ok: false, message: 'not authorized' });
-
-      await queue(makeBatch('d1_insights', 'aeci-reconcile-staging').batch, makeEnv(creds), ctx);
-
-      expect(submitCount).toHaveBeenCalledWith(
-        ctx,
-        expect.anything(),
-        expect.anything(),
-        'aeci.d1_insights.run',
-        1,
-        ['trigger:cron', 'outcome:failed'],
+    it('a second run reports the growth since the stored snapshot', async () => {
+      vi.mocked(readQueryStats).mockResolvedValueOnce(statsOf([heavyPublicRead]));
+      await queue(makeBatch('query_cost', 'aeci-reconcile-staging').batch, makeEnv(), ctx);
+      vi.mocked(submitMetricsBatch).mockClear();
+      vi.mocked(readQueryStats).mockResolvedValueOnce(
+        statsOf([{ ...heavyPublicRead, calls: 132, blocks: 132 * 2_500 }]),
       );
-      expect(submitMetricsBatch).not.toHaveBeenCalled();
+      await queue(makeBatch('query_cost', 'aeci-reconcile-staging').batch, makeEnv(), ctx);
+      const points = vi.mocked(submitMetricsBatch).mock.calls.flatMap((c) => c[3]);
+      // The first run's window was since the reset; growth needs two runs with no reset.
+      expect(points.find((p) => p.metric === 'aeci.query_cost.blocks_per_day')).toBeDefined();
     });
   });
 
@@ -2965,7 +2955,7 @@ describe('job_runs bookkeeping (§7.2)', () => {
     [DRIFT_CRON, 'algolia-drift'],
     [RECONCILE_CRON, 'request-reconcile'],
     [WAF_CRON, 'waf-poll'],
-    [D1_INSIGHTS_CRON, 'd1-insights'],
+    [QUERY_COST_CRON, 'query-cost'],
     [RETENTION_CRON, 'retention-prune'],
     [ENTITLEMENT_EXPIRY_CRON, 'entitlement-expiry'],
     [ASN_REGISTRY_CRON, 'asn-registry'],

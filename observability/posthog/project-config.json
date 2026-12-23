@@ -250,15 +250,15 @@
         "_note": "AECI-750. The ONLY weekly cron. maxAgeMinutes is 14.25 days \u2014 two refresh intervals plus slack, matching STALE_AFTER_HOURS = 24 * 14 in lib/asn-registry.ts. The daily house value of 1560 (26 h) would false-alarm every Tuesday. It arrived with the main->stage-2 reconcile carrying no absence signal at all: on main its absence was caught by a Datadog no-data monitor, and AECI-651 had already deleted that plane here."
       },
       {
-        "job": "d1-insights",
+        "job": "query-cost",
         "cron": "30 2 * * 2",
-        "metric": "aeci.d1_insights.run",
+        "metric": "aeci.query_cost.run",
         "maxAgeMinutes": 20520,
         "trigger": "cron",
         "activeFrom": "2026-12-15T00:00:00Z",
         "datadogMonitor": null,
         "datadogNoDataTimeframeMinutes": null,
-        "_note": "AECI-2264. WEEKLY, Mondays 02:30 UTC (Cloudflare day-of-week 2 = Monday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok, failed (Cloudflare refused the token or the query) or skipped_no_creds (no CF_ANALYTICS_API_TOKEN, CF_ACCOUNT_ID or D1_INSIGHTS_DATABASE_ID), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. An operator re-pull (ops:search-console-repull, AECI-936) is trigger:manual and phase:repull. The sweep catches a stop at 14.25 days; the error data-quality check search_console_pull_missed catches one missed Sunday on the Monday 04:00 UTC run. activeFrom is a placeholder past the expected production promote; move it to the day after the first Monday run in production, and delete it once the first production heartbeat is in."
+        "_note": "AECI-2635 (was AECI-2264's d1-insights in the same slot). WEEKLY, Mondays 02:30 UTC (Cloudflare day-of-week 2 = Monday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok or failed (pg_stat_statements absent or unreadable), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote; move it to the day after the first Monday run on Postgres in production, and delete it once the first production heartbeat is in."
       },
       {
         "job": "link-check",

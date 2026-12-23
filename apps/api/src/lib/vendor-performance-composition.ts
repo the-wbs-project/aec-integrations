@@ -24,7 +24,7 @@
  *
  * Cost: one pass over the window's entity rows, the H human ones probing the operator
  * index and the classification index. About 2V + 2H rows for the current window only,
- * on the existing `"page_views"` entry of `D1_BUDGET_ALLOWLIST`. It is a sibling
+ * on the existing `"page_views"` entry of `QUERY_BUDGET_ALLOWLIST`. It is a sibling
  * endpoint, so the summary's cost does not change.
  *
  * `page_views` is log-class: nothing here writes, so nothing writes an audit row.

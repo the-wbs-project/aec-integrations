@@ -74,8 +74,9 @@ describe('SQLite-only SQL ban', () => {
     // Postgres since AECI-2621, so the dialect module and the batch module are read too.
     expect(isScanned('src/db/dialect.ts')).toBe(true);
     expect(isScanned('src/db/batch.ts')).toBe(true);
-    expect(Object.keys(NOT_APP_SQL)).toEqual(['src/lib/d1-insights.ts']);
-    expect(isScanned('src/lib/d1-insights.ts')).toBe(false);
+    // AECI-2635 deleted the D1 query-cost report, the one file that held no app SQL.
+    expect(Object.keys(NOT_APP_SQL)).toEqual([]);
+    expect(isScanned('src/lib/query-cost.ts')).toBe(true);
   });
 
   it('finds db.batch calls, which AECI-2603 bans outside db/batch.ts', () => {

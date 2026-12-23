@@ -5801,8 +5801,8 @@ changes no count, because the class filter then finds nothing to drop, and the r
 prune reaches its day. `docs/migrations.md` §0 already makes any `page_views` recreate a reviewed
 event.
 
-**D1 read budget.** The ledger read is a few hundred rows for the longest window, under the
-5,000-row budget, so `D1_BUDGET_ALLOWLIST` (`apps/api/src/lib/d1-insights.ts`) has no entry for it.
+**Read budget.** The ledger read is a few hundred rows for the longest window, well under the
+weekly query-cost budget, so `QUERY_BUDGET_ALLOWLIST` (`apps/api/src/lib/query-cost.ts`) has no entry for it.
 The fallback scan and probe read `page_view_classifications`, which is listed already.
 
 **Parity.** `apps/api/src/lib/classification-day-ledger.spec.ts` compares the ledger read with the

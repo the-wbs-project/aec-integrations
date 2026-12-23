@@ -45,13 +45,11 @@ export const BATCH_FILE = 'src/db/batch.ts';
 
 /**
  * Files whose string literals are not app-database SQL, with the reason. Not an allowlist
- * of SQL: nothing here runs against Postgres.
+ * of SQL: nothing here runs against Postgres. Empty since AECI-2635 deleted the D1
+ * query-cost report, its one entry. Keep it empty unless a file's strings are another
+ * system's text.
  */
-export const NOT_APP_SQL = {
-  'src/lib/d1-insights.ts':
-    "Matches the text of D1's own query statistics from the Cloudflare GraphQL API. " +
-    'AECI-2635 deletes the file with the rest of the D1 query-cost report.',
-};
+export const NOT_APP_SQL = {};
 
 /** On since AECI-2603 moved every site to `runBatch`. */
 export const BAN_DB_BATCH = true;

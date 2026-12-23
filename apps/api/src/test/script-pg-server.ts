@@ -44,7 +44,12 @@ export function freePort(): Promise<number> {
   });
 }
 
-export async function startScriptPg(): Promise<ScriptPgServer> {
+export interface ScriptPgOptions {
+  /** Extra `postgres -c` settings, e.g. `['shared_preload_libraries=pg_stat_statements']`. */
+  settings?: string[];
+}
+
+export async function startScriptPg(opts: ScriptPgOptions = {}): Promise<ScriptPgServer> {
   const port = await freePort();
   const dir = mkdtempSync(join(process.env.AECI_PG_TEST_TMPDIR || tmpdir(), 'aeci-script-pg-'));
   const server = new EmbeddedPostgres({
@@ -61,6 +66,7 @@ export async function startScriptPg(): Promise<ScriptPgServer> {
       'synchronous_commit=off',
       '-c',
       'full_page_writes=off',
+      ...(opts.settings ?? []).flatMap((setting) => ['-c', setting]),
     ],
     onLog: () => {},
     onError: () => {},

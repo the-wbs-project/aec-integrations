@@ -75,9 +75,9 @@
  * previous period, so about 10,000 page views a day. A vendor drawing 5% of them over
  * the default 30 days and its previous 30 has V = 30,000. With half of them human that
  * is about 210,000 rows for one summary. A table page skips walk 3 (products also skip
- * walk 2). This is far over the weekly report's 5,000-row budget, so the `"page_views"`
- * entry of `D1_BUDGET_ALLOWLIST` (`d1-insights.ts`) names this read. An operator tab
- * rarely reaches the report's five runs a week. The vendor endpoint at the handoff will,
+ * walk 2). This was far over the weekly D1 report's 5,000-row budget, so the
+ * `"page_views"` entry of `QUERY_BUDGET_ALLOWLIST` (`query-cost.ts`, AECI-2635) names this
+ * read. An operator tab rarely reaches the watch's five calls a week. The vendor endpoint at the handoff will,
  * and a per-entity rollup (AECI-2499) should land before it.
  *
  * ─── States, never zeros ────────────────────────────────────────────────────
