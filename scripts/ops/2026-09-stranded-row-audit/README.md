@@ -1,7 +1,12 @@
 # AECI-767 — stranded row audit (upstream delete / reject)
 
-Read-only sweep for **production D1 rows whose upstream curation record is gone or
-rejected**. It answers the question AECI-595 could not be prioritised without: is the
+Read-only sweep for **production app-database rows whose upstream curation record is gone or
+rejected**.
+
+> **Postgres since AECI-2636 (draft for the AECI-2594 move).** The app-side reads go through
+> `pg-reader.mjs` as the tier's read-only role, in a read-only session. The connection string
+> is `AECI_PG_URL_PRODUCTION_READONLY`. "D1" in the history below means the app database as
+> it was then. The tier names are `local`, `staging`, `demo` and `production`. `preview` is gone. It answers the question AECI-595 could not be prioritised without: is the
 stranded tail two rows or two hundred?
 
 > **Status (2026-09-08): CLEAN. Zero rows in every bucket**, reconciling 252/252 products
@@ -251,6 +256,9 @@ with the consumer, and `apps/api/src/test/vendor-held.spec.ts` pins it.
 
 ## Run it
 
+Export `AECI_MCP_TOKEN` and `AECI_PG_URL_PRODUCTION_READONLY` first. The audit checks both
+before it reads anything, and exits `2` when either is missing.
+
 ```bash
 node scripts/ops/2026-09-stranded-row-audit/audit.mjs --env production
 node scripts/ops/2026-09-stranded-row-audit/audit.mjs --env production --json --out /tmp/r.json
@@ -283,7 +291,7 @@ every upstream read failed reported clean. That is the same defect class as the 
 of the workflow this lane replaced, which is why it was worth fixing here rather than in the
 caller. `report.clean` had always accounted for it; only the exit code had not.
 
-An uncaught throw — a wrangler failure, a dead MCP handshake — also lands on `2`. Node's
+An uncaught throw — a database connection failure, a dead MCP handshake — also lands on `2`. Node's
 default for an uncaught throw is `1`, which would have arrived wearing the costume of a real
 finding.
 
@@ -298,18 +306,25 @@ omission fails `reconciles`, so the run still exits `2`, and the row appears in
 The line between `1` and `2` is the one `scripts/ci/posthog-liveness-sweep.sh` draws for the
 same reason: "the sweep could not run" is not "the thing being swept is fine".
 
-**The classification is tested; the I/O is not.** AECI-897 split the pure half into
+**The classification is tested, and so is the database reader.** AECI-897 split the pure half into
 `classify.mjs`, and `apps/api/src/test/strand-classify.spec.ts` covers it — the 2026-09-10
 shape going red, the AECI-888 twin signature, the legitimate-twin negative, and the comparand
 gate's floor. That spec lives in `apps/api` because `scripts/ops/**` still has no harness of
 its own; the unit lane already runs in plain Node, so it imports the `.mjs` by relative path
 with no config change.
 
+`apps/api/src/test/strand-pg-reader.spec.ts` covers `pg-reader.mjs` against a throwaway local
+Postgres: the env var name, that the string never reaches an error, that `count(*)` reads as a
+number, that the session refuses a write, and that the vendor-held projection keeps its quoted
+`"claimedAt"` alias. Postgres folds an unquoted alias to lower case, which `isVendorHeld` does
+not read, so that last case guards the vendor-held exemption.
+
 Note what the fixture is: the real 215-row upstream snapshot is gitignored production catalog
 content, so the spec replays the **shape** of that state, not those ids.
 
-Everything else here — the wrangler reads, the MCP session, the exit codes — is still checked
-by hand: `--help` (2), a run with `AECI_MCP_TOKEN` unset (2), and a real production run.
+Everything else here — the MCP session and the exit codes — is still checked by hand:
+`--help` (2), a run with `AECI_MCP_TOKEN` or `AECI_PG_URL_PRODUCTION_READONLY` unset (2), and a
+real production run.
 
 ### Runs daily in CI
 
@@ -333,11 +348,10 @@ must not be able to turn the job into a replay of an old measurement.
 
 ### Credentials
 
-| Variable                | Used for                                                                                        |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | `wrangler d1 execute --remote`. Account → D1 → **Read** is sufficient; this sweep never writes. |
-| `CLOUDFLARE_ACCOUNT_ID` | ditto                                                                                           |
-| `AECI_MCP_TOKEN`        | the review-app MCP (`.mcp.json`, injected from the Conductor keychain)                          |
+| Variable                          | Used for                                                                                                  |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `AECI_PG_URL_PRODUCTION_READONLY` | the app database, as the read-only role. In CI it is a repository secret (see the workflow header). |
+| `AECI_MCP_TOKEN`                  | the review-app MCP (`.mcp.json`, injected from the Conductor keychain)                                    |
 
 No `AIRTABLE_TOKEN` — and as of 2026-09-07 that is no longer merely a convenience.
 **The review app is off Airtable**, so there is no Airtable base to point a token at;

@@ -132,8 +132,8 @@ could not read part of upstream (`unresolvedUpstream` non-empty) or its product 
 not reconcile; the bucket list is untrustworthy in both directions, so re-run rather than
 triaging it.
 
-**What it means:** production D1 and the review app's curation catalog disagree about which rows
-exist. The only link between them is the `supabase_*_id` column the review app holds — D1 stores no
+**What it means:** the production app database and the review app's curation catalog disagree about which rows
+exist. The only link between them is the `supabase_*_id` column the review app holds — the app database stores no
 curation-tool key (AECI-562 was rejected deliberately) — so one broken pointer makes a live row
 permanently unreachable. Which bucket fired tells you what broke:
 
@@ -142,10 +142,10 @@ permanently unreachable. Which bucket fired tells you what broke:
 | `integrationSourceGone` | An `integrations` edge no upstream record claims. **The common one.** |
 | `evidencedPairSourceGone` | A `connector_evidenced_pairs` edge no upstream record claims. **New 2026-09-14 (AECI-897)** — this table was counted but never classified, which is why the job read green on 2026-09-10 and 2026-09-11 with 215 retracted pairs live. **Its repair is not the same as the others, and it has two routes — see below.** Its first two findings were both real and were retracted the same day (AECI-916). |
 | `integrationEndpointStranded` | An edge whose endpoint, connector or builder is itself stranded. Falls out with that row. Spans **both** anchor tables; read the entry's `table` field. |
-| `productDeletedUpstream` | A D1 product no upstream record claims at all. |
-| `productRejectedUpstream` | A D1 product whose upstream record is `rejected` — promoted once, then rejected, never retracted here. |
-| `vendorSourceGone` | A D1 vendor whose upstream record is gone. |
-| `vendorNoLiveProducts` | A D1 vendor whose products have all moved to another vendor. Usually a re-parenting that left the old row behind. |
+| `productDeletedUpstream` | An app product no upstream record claims at all. |
+| `productRejectedUpstream` | An app product whose upstream record is `rejected` — promoted once, then rejected, never retracted here. |
+| `vendorSourceGone` | An app vendor whose upstream record is gone. |
+| `vendorNoLiveProducts` | An app vendor whose products have all moved to another vendor. Usually a re-parenting that left the old row behind. |
 
 `orphanChildren` is reported alongside them as cascade weight (claims and attestations that
 would go with the rows), not as a bucket — it does not affect the exit code. It reads **both**
@@ -194,7 +194,7 @@ shape, which is the AECI-888 signature.
 1. **Re-run locally for the full per-bucket dump** (the CI log prints the table and the ids; the
    report file and id list go to `RUNNER_TEMP` and are not uploaded):
    ```bash
-   AECI_MCP_TOKEN=<token> CLOUDFLARE_API_TOKEN=<token> \
+   AECI_MCP_TOKEN=<token> AECI_PG_URL_PRODUCTION_READONLY=<url> \
      node scripts/ops/2026-09-stranded-row-audit/audit.mjs --env production --refresh-cache
    ```
 2. **`integrationSourceGone`: was this an editorial retraction, or duplicate residue?** Read the affected

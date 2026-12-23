@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 //
-// audit.mjs — find production D1 rows whose UPSTREAM curation record is gone or
+// audit.mjs — find production app-database rows whose UPSTREAM curation record is gone or
 // rejected, and report what each one is still exposing publicly (AECI-767).
 //
-// STRICTLY READ-ONLY. There is no --apply flag and no write path: SELECTs against D1,
+// The app database is Postgres since AECI-2636 (DRAFT for the AECI-2594 move). This file
+// still says "D1" for the app-side rows in its history notes below; read it as "the app
+// database". The reads go through `pg-reader.mjs` as the tier's read-only role.
+//
+// STRICTLY READ-ONLY. There is no --apply flag and no write path: SELECTs against the app
+// database as its read-only role, in a read-only session,
 // read-only MCP tools against the review app (mcp-client.mjs enforces the allow-list).
 // Retraction stays a separate, authorized action — `pnpm --filter @aeci/api
 // ops:retract-product` for a product, the datatool prune for integrations.
@@ -98,7 +103,7 @@
 // base, not one per tier — so pointing this at staging/demo/preview compares them
 // against an unrelated seeded catalog and reports near-total mismatch.
 //
-// USAGE (needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID + AECI_MCP_TOKEN):
+// USAGE (needs AECI_PG_URL_PRODUCTION_READONLY + AECI_MCP_TOKEN):
 //   node scripts/ops/2026-09-stranded-row-audit/audit.mjs
 //   node scripts/ops/2026-09-stranded-row-audit/audit.mjs --json --out report.json
 //
@@ -111,7 +116,6 @@
 // the full contract for why it is scheduled rather than a PR check lives in that file's
 // header. Anything that changes the exit codes or the flags changes that workflow too.
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,16 +129,18 @@ import {
   integrationEndpoints,
   integrationEntry,
 } from './classify.mjs';
-import {
-  tableDdlOrThrow,
-  vendorHeldColumnsSql,
-} from '../2026-09-retraction-consumer/vendor-held.mjs';
 import { listAll, mapWithConcurrency, openMcpSession } from './mcp-client.mjs';
+import {
+  openAuditReader,
+  PG_AUDIT_TIERS,
+  readonlyConnectionString,
+  vendorHeldSelectSql,
+} from './pg-reader.mjs';
 
 // A THROW IS "COULD NOT CHECK", NOT "FOUND NOTHING" — and not "found something" either.
 //
 // Node exits 1 on an uncaught throw, which is this script's "stranded rows found" code. So a
-// wrangler failure, a dead MCP handshake or an unreachable D1 would arrive at a scheduled
+// database connection failure, a dead MCP handshake or an unreachable D1 would arrive at a scheduled
 // consumer wearing the costume of a real finding, and the operator would go looking for a
 // stranded row that was never reported. Route every unexpected failure to 2 instead, which
 // means exactly one thing: the sweep did not complete, so its verdict is not usable.
@@ -150,11 +156,8 @@ for (const signal of ['uncaughtException', 'unhandledRejection']) {
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, '..', '..', '..');
-const WRANGLER = join(ROOT, 'apps', 'api', 'node_modules', '.bin', 'wrangler');
-const CONFIG = join(ROOT, 'apps', 'api', 'wrangler.jsonc');
 
-const ENVS = ['preview', 'staging', 'demo', 'production'];
+const ENVS = PG_AUDIT_TIERS;
 const BUCKETS = [
   'productRejectedUpstream',
   'productDeletedUpstream',
@@ -250,7 +253,7 @@ const RESOLVABLE_STATUSES = new Set([
 function usage(msg) {
   if (msg) console.error(`error: ${msg}\n`);
   console.error(
-    'usage: audit.mjs [--env <preview|staging|demo|production>] [--json] [--out <path>]\n' +
+    'usage: audit.mjs [--env <local|staging|demo|production>] [--json] [--out <path>]\n' +
       '                 [--ids-out <path>] [--all-statuses] [--cache <path>] [--refresh-cache]',
   );
   process.exit(2);
@@ -282,7 +285,7 @@ for (let i = 2; i < process.argv.length; i++) {
 if (!ENVS.includes(env)) usage(`--env must be one of ${ENVS.join(' | ')}`);
 if (env !== 'production') {
   console.error(
-    `warning: --env ${env} — the review app holds PRODUCTION uuids (one curation base\n` +
+    `warning: --env ${env}: the review app holds PRODUCTION uuids (one curation base\n` +
       `         for all tiers), so every bucket below will be noise. Only\n` +
       `         --env production is a real audit.\n`,
   );
@@ -295,33 +298,27 @@ if (!process.env.AECI_MCP_TOKEN) {
   );
 }
 
-// ─── readers ─────────────────────────────────────────────────────────────────
-
-/** Run one SELECT against the deployed D1 and return its rows. */
-function readD1(sql) {
-  const out = execFileSync(
-    WRANGLER,
-    [
-      'd1',
-      'execute',
-      `aeci-app-${env}`,
-      '--env',
-      env,
-      '--remote',
-      '--json',
-      '--config',
-      CONFIG,
-      '--command',
-      sql,
-    ],
-    { cwd: join(ROOT, 'apps', 'api'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  // wrangler prints its banner on stderr, but a stray line on stdout would break
-  // JSON.parse — slice from the first bracket rather than trusting the whole buffer.
-  return JSON.parse(out.slice(out.indexOf('[')))[0].results;
+// The database credential is checked before any upstream work, like AECI_MCP_TOKEN above,
+// so a missing secret is a usage error (exit 2) and costs no review-app reads.
+try {
+  readonlyConnectionString(env);
+} catch (err) {
+  usage(err.message);
 }
 
-/** SQLite string-literal escape, mirroring `apps/api/src/lib/retract-product.ts`. */
+// ─── readers ─────────────────────────────────────────────────────────────────
+
+/** The read-only connection, opened when the app-side half of the sweep starts. */
+let reader = null;
+
+/** Run one SELECT against the tier's app database and return its rows. */
+async function readDb(sql) {
+  reader ??= await openAuditReader(env);
+  return reader.rows(sql);
+}
+
+/** SQL string-literal escape (standard_conforming_strings), mirroring
+ *  `apps/api/src/lib/retract-product.ts`. */
 const lit = (v) => `'${String(v).replace(/'/g, "''")}'`;
 
 // ─── reachability ────────────────────────────────────────────────────────────
@@ -570,51 +567,50 @@ for (const r of upstreamIntegrations) if (r.supabaseId) claimedIntegrations.set(
 
 // ─── prod ────────────────────────────────────────────────────────────────────
 
-const d1Products = readD1(
+const d1Products = await readDb(
   `SELECT id, slug, name, website, promotion_status, created_at FROM products`,
 );
 // NOTE: every count here is a GROUP BY aggregate joined in JS, never a correlated
 // subquery per row. The obvious `(SELECT count(*) … WHERE c.integration_id = i.id)`
 // form over 927 integrations tripped D1's CPU limit outright
-// ("D1 DB exceeded its CPU time limit and was reset", code 7429) on 2026-09-07.
-const d1Vendors = readD1(
+// ("D1 DB exceeded its CPU time limit and was reset", code 7429) on 2026-09-07. Postgres
+// has no such limit, but the aggregate form stays: it is one scan per table.
+const d1Vendors = await readDb(
   `SELECT v.id, v.slug, v.company_name AS name, v.promotion_status, v.verified
    FROM vendors v`,
 );
 const vendorProductCounts = new Map(
-  readD1(`SELECT vendor_id, count(*) AS n FROM product_vendors GROUP BY vendor_id`).map((r) => [
-    r.vendor_id,
-    r.n,
-  ]),
+  (await readDb(`SELECT vendor_id, count(*) AS n FROM product_vendors GROUP BY vendor_id`)).map(
+    (r) => [r.vendor_id, r.n],
+  ),
 );
 for (const v of d1Vendors) v.product_count = vendorProductCounts.get(v.id) ?? 0;
 
-// AECI-1005: the vendor-held columns, probed from the live DDL. Migration 0044 reaches
-// production only at the next prod promote, and naming a missing column would turn every
-// daily run into exit 2 until then. A table without them projects NULL, which is also
-// the right answer for it (`../2026-09-retraction-consumer/vendor-held.mjs`).
-// An empty read THROWS, which the handler above routes to exit 2 ("could not check"),
-// never falls back to '' and quietly switches the vendor-held exemption off.
-const ddlOf = (table) =>
-  tableDdlOrThrow(
-    readD1(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '${table}'`),
-    table,
-  );
-const d1Integrations = readD1(
+// AECI-1005: the vendor-held columns. On D1 they were probed from the live DDL, because a
+// migration could lag on a tier. Every Postgres tier starts from one baseline that has both
+// columns, so they are named directly, and a missing one fails the query (exit 2, "could
+// not check"), never a quiet NULL that would switch the vendor-held exemption off.
+// The projection is `vendorHeldSelectSql` in `pg-reader.mjs`, which keeps its alias quoted.
+const VENDOR_HELD_SELECT = vendorHeldSelectSql;
+const d1Integrations = await readDb(
   `SELECT id, name, mechanism_kind, source_product_id, target_product_id,
           built_by_vendor_id, powered_by_product_id,
-          ${vendorHeldColumnsSql('integrations', ddlOf('integrations'))}
+          ${VENDOR_HELD_SELECT('integrations')}
    FROM integrations`,
 );
 const claimCounts = new Map(
-  readD1(`SELECT integration_id, count(*) AS n FROM claims WHERE integration_id IS NOT NULL
-          GROUP BY integration_id`).map((r) => [r.integration_id, r.n]),
+  (
+    await readDb(`SELECT integration_id, count(*) AS n FROM claims WHERE integration_id IS NOT NULL
+          GROUP BY integration_id`)
+  ).map((r) => [r.integration_id, r.n]),
 );
 const attestationCounts = new Map(
-  readD1(`SELECT c.integration_id AS integration_id, count(*) AS n
+  (
+    await readDb(`SELECT c.integration_id AS integration_id, count(*) AS n
           FROM attestations a JOIN claims c ON c.id = a.claim_id
           WHERE c.integration_id IS NOT NULL
-          GROUP BY c.integration_id`).map((r) => [r.integration_id, r.n]),
+          GROUP BY c.integration_id`)
+  ).map((r) => [r.integration_id, r.n]),
 );
 for (const i of d1Integrations) {
   i.claim_count = claimCounts.get(i.id) ?? 0;
@@ -625,25 +621,29 @@ for (const i of d1Integrations) {
 // other code in the repo that reads both anchor tables as one shape: endpoints are
 // `product_a_id` / `product_b_id`, the mechanism label is `mechanism_name` (no
 // `mechanism_kind` column exists here), and the connector is a third product.
-const d1EvidencedPairs = readD1(
+const d1EvidencedPairs = await readDb(
   `SELECT id, name, mechanism_name, product_a_id, product_b_id,
           connector_product_id, built_by_vendor_id,
-          ${vendorHeldColumnsSql('connector_evidenced_pairs', ddlOf('connector_evidenced_pairs'))}
+          ${VENDOR_HELD_SELECT('connector_evidenced_pairs')}
    FROM connector_evidenced_pairs`,
 );
 const evidencedPairCount = d1EvidencedPairs.length;
 // GROUP BY aggregates joined in JS, for the same reason the `integrations` counts above
 // are: the correlated per-row form tripped D1's CPU limit outright on 2026-09-07.
 const pairClaimCounts = new Map(
-  readD1(`SELECT connector_evidenced_pair_id, count(*) AS n FROM claims
+  (
+    await readDb(`SELECT connector_evidenced_pair_id, count(*) AS n FROM claims
           WHERE connector_evidenced_pair_id IS NOT NULL
-          GROUP BY connector_evidenced_pair_id`).map((r) => [r.connector_evidenced_pair_id, r.n]),
+          GROUP BY connector_evidenced_pair_id`)
+  ).map((r) => [r.connector_evidenced_pair_id, r.n]),
 );
 const pairAttestationCounts = new Map(
-  readD1(`SELECT c.connector_evidenced_pair_id AS pair_id, count(*) AS n
+  (
+    await readDb(`SELECT c.connector_evidenced_pair_id AS pair_id, count(*) AS n
           FROM attestations a JOIN claims c ON c.id = a.claim_id
           WHERE c.connector_evidenced_pair_id IS NOT NULL
-          GROUP BY c.connector_evidenced_pair_id`).map((r) => [r.pair_id, r.n]),
+          GROUP BY c.connector_evidenced_pair_id`)
+  ).map((r) => [r.pair_id, r.n]),
 );
 for (const e of d1EvidencedPairs) {
   e.claim_count = pairClaimCounts.get(e.id) ?? 0;
@@ -926,7 +926,7 @@ const orphanChildren = {
 };
 if (strandedEdges.length > 0) {
   const inList = strandedEdges.map((e) => lit(e.id)).join(', ');
-  orphanChildren.claimIds = readD1(
+  orphanChildren.claimIds = await readDb(
     `SELECT id, integration_id, connector_evidenced_pair_id FROM claims
      WHERE integration_id IN (${inList}) OR connector_evidenced_pair_id IN (${inList})`,
   );
@@ -940,7 +940,7 @@ for (const entry of strandedProducts) {
   const p = lit(entry.id);
   // Scoped to ONE product id, so each subquery is index-bounded — unlike the whole-table
   // correlated form above, this is cheap, and the bucket is small by construction.
-  const [row] = readD1(`SELECT
+  const [row] = await readDb(`SELECT
     (SELECT count(*) FROM "integrations" WHERE "source_product_id" = ${p} OR "target_product_id" = ${p}) AS integrations,
     (SELECT count(*) FROM "integrations" WHERE "powered_by_product_id" = ${p}) AS powered_by,
     (SELECT count(*) FROM "reviews" WHERE "product_id" = ${p}) AS reviews,
@@ -1191,4 +1191,5 @@ if (!asJson) console.log(`\nreport written to ${target}\nid list written to ${id
 // Matches scripts/ci/posthog-liveness-sweep.sh, which draws the same 1-vs-2 line for the same
 // reason: "the sweep could not run" is not "the thing being swept is fine".
 const incomplete = unresolvedUpstream.length > 0 || !report.reconciles;
+await reader?.end();
 process.exit(incomplete ? 2 : dirty ? 1 : 0);

@@ -1,13 +1,13 @@
 # AEC Integrations — promote strand audit (AECI-568 / AECI-593 / AECI-796).
 #
-# Scheduled READ-ONLY cross-reference of production D1 against the review app's curation
-# catalog. Runs `scripts/ops/2026-09-stranded-row-audit/audit.mjs`, which classifies every
+# Scheduled READ-ONLY cross-reference of the production app database (Postgres since
+# AECI-2636) against the review app's curation catalog. Runs `scripts/ops/2026-09-stranded-row-audit/audit.mjs`, which classifies every
 # public row that no upstream record claims and exits non-zero if any bucket is non-empty:
 #
-#   productRejectedUpstream      D1 product whose upstream record is `rejected`
-#   productDeletedUpstream       D1 product no upstream record claims at all
-#   vendorNoLiveProducts         D1 vendor whose products have all moved away
-#   vendorSourceGone             D1 vendor whose upstream record is gone
+#   productRejectedUpstream      Prod product whose upstream record is `rejected`
+#   productDeletedUpstream       Prod product no upstream record claims at all
+#   vendorNoLiveProducts         Prod vendor whose products have all moved away
+#   vendorSourceGone             Prod vendor whose upstream record is gone
 #   integrationSourceGone        an `integrations` edge no upstream record claims
 #   evidencedPairSourceGone      a `connector_evidenced_pairs` edge no upstream record claims
 #   integrationEndpointStranded  an edge (EITHER table) whose endpoint, connector or
@@ -47,10 +47,10 @@
 # only inputs are three secrets, all passed via `env:` and referenced as shell variables.
 #
 # WHY THIS IS SCHEDULED, not a PR check. The link between the two systems lives only in the
-# review app's `supabase_*_id` columns — D1 stores no curation-tool key (AECI-562 was
-# rejected deliberately). So drift is created by *operator* actions against live data, not
+# review app's `supabase_*_id` columns — the app database stores no curation-tool key
+# (AECI-562 was rejected deliberately). So drift is created by *operator* actions against live data, not
 # by merging code, and the most durable source is one promote cannot guard at all: **a
-# curator deleting a record whose D1 row still exists.** Promote cannot retract — it deletes
+# curator deleting a record whose app row still exists.** Promote cannot retract — it deletes
 # only rows a payload names by id, never rows a payload omits — so that always leaves a
 # stranded row, and nothing else will ever notice. AECI-593 was exactly
 # that — two retracted Polycam edges, live and indexed for four WEEKS under an issue marked
@@ -103,18 +103,20 @@
 #   AECI_MCP_TOKEN        Bearer for https://review.aecintegrations.com/mcp — the same
 #                         credential `.mcp.json` uses for the `aeci-review` server.
 #                         Read-only by construction on this side (the client's allow-list).
-#   CLOUDFLARE_API_TOKEN  Account → D1 → Read (CICD_PLAN §7.1); authenticates the
-#                         `wrangler d1 execute --remote` reads.
-#   CLOUDFLARE_ACCOUNT_ID Passed for parity with the other wrangler jobs. Not strictly
-#                         required — `apps/api/wrangler.jsonc` already declares
-#                         `account_id` — which is why it gets no empty-check below.
+#   AECI_PG_URL_PRODUCTION_READONLY
+#                         The production app database's read-only role connection string
+#                         (AECI-2636, `apps/api/scripts/lib/pg-script.ts` naming). The audit
+#                         reads Postgres directly with it (`pg-reader.mjs`) in a read-only
+#                         session. It is a REPOSITORY secret, not a `production` environment
+#                         secret: that environment requires Chris's approval on every job,
+#                         which would stall a daily scheduled read. The role can only read.
 
 name: promote-strand-audit
 
 on:
   schedule:
     # Daily at 09:00 UTC — an hour after reconcile-counts.yml so the two read-only
-    # prod-D1 drift guards don't contend, and the overnight promote window is done.
+    # production drift guards don't contend, and the overnight promote window is done.
     - cron: '0 9 * * *'
   workflow_dispatch: {}
 
@@ -154,14 +156,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'pnpm'
 
-      # The script shells out to apps/api's local wrangler binary.
+      # The script resolves `pg` from apps/api's dependencies.
       - run: pnpm install --frozen-lockfile
 
-      - name: Audit production D1 against the review app
+      - name: Audit the production database against the review app
         env:
           AECI_MCP_TOKEN: ${{ secrets.AECI_MCP_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AECI_PG_URL_PRODUCTION_READONLY: ${{ secrets.AECI_PG_URL_PRODUCTION_READONLY }}
         run: |
           # exit 2, not 0 and not 1. See the header: an unchecked audit is not a pass, and it
           # is not a finding either. The script draws the same line internally.
@@ -169,8 +170,8 @@ jobs:
             echo "::error::AECI_MCP_TOKEN is not set, so the strand audit is UNCHECKED — this is not a pass. It is the bearer for https://review.aecintegrations.com/mcp (the same one .mcp.json uses). Add it under Settings → Secrets and variables → Actions."
             exit 2
           fi
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::CLOUDFLARE_API_TOKEN secret is empty, so the production D1 half cannot be read. Account → D1 → Read is sufficient. Configure it under Settings → Secrets and variables → Actions."
+          if [ -z "$AECI_PG_URL_PRODUCTION_READONLY" ]; then
+            echo "::error::AECI_PG_URL_PRODUCTION_READONLY is not set, so the production database half cannot be read. It is the read-only role's connection string. Add it as a repository secret under Settings → Secrets and variables → Actions."
             exit 2
           fi
           # Every writable path goes to RUNNER_TEMP. All three outputs hold production catalog
@@ -200,5 +201,5 @@ jobs:
             echo "::error::  5. pendingRetractions is the exception to 4, and ONLY that bucket: the ruling already exists upstream. Its repair is one command, and it deletes then verifies then confirms, in that order: node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production (dry-run; add --apply --allow-production --confirm-count N to execute). Never confirm an entry you have not deleted. Check each entry's entity first: the consumer handles integration-class entries only and parks the rest, so a product entry goes through pnpm --filter @aeci/api ops:retract-product instead."
             echo "::error::  6. evidencedPairSourceGone has NO repair command. Do not hand-DELETE: ops:retract-product and the datatool prune both cannot touch connector_evidenced_pairs, and raw SQL skips the audit_log row and the integration_count reconcile. Confirm the ruling upstream, have the curator delete the record so it lands in the retraction journal, then let the consumer in 5 execute it. Each finding carries table and, where one exists, twin — the row on the other anchor table for the same product pair. A twin is not itself a defect; only a twin with one side unreferenced upstream is (AECI-888)."
             echo "::error::Re-run locally for the full dump:"
-            echo "::error::  AECI_MCP_TOKEN=<token> CLOUDFLARE_API_TOKEN=<token> node scripts/ops/2026-09-stranded-row-audit/audit.mjs --env production --refresh-cache"
+            echo "::error::  AECI_MCP_TOKEN=<token> AECI_PG_URL_PRODUCTION_READONLY=<url> node scripts/ops/2026-09-stranded-row-audit/audit.mjs --env production --refresh-cache"
           }
