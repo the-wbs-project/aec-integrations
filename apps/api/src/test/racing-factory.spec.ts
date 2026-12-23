@@ -1,12 +1,12 @@
 /**
  * The racing factory must intercept exactly one batch per request and never leak
- * its wrapper into the shared test client (AECI-1111). The old in-place pattern
- * (`ctx.db.batch = …` on the shared `t.db`) fails every assertion below: request
- * two ran the injection twice, and a plain `t.factory` request ran it once.
+ * its wrapper into the shared test client (AECI-1111, AECI-2623). It wraps
+ * `db.$client.exclusive`, which `runBatch` holds for its transaction.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { runBatch } from '../db/batch';
 import { vendors } from '../db/schema';
 import type { Env } from '../env';
 import { makeTestDb, type TestDb } from './d1';
@@ -21,7 +21,7 @@ afterEach(() => t.dispose());
 
 const env = TEST_ENV as Env;
 const insertVendor = (db: TestDb['db'], n: number) =>
-  db.batch([
+  runBatch(db, [
     db.insert(vendors).values({
       id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
       slug: `v${n}`,
@@ -42,7 +42,7 @@ describe('racingFactory', () => {
   });
 
   it('leaves the shared client untouched, so a plain request sees no injection', async () => {
-    const shared = t.db.batch;
+    const shared = t.db.$client;
     let injections = 0;
     const racing = racingFactory(t.factory, () => {
       injections += 1;
@@ -50,7 +50,7 @@ describe('racingFactory', () => {
     await insertVendor(racing(env).db, 1);
     // Compared as booleans: a failed identity check on a Drizzle client makes
     // vitest pretty-print the whole client, which runs the worker out of memory.
-    expect(t.db.batch === shared).toBe(true);
+    expect(t.db.$client === shared).toBe(true);
     await insertVendor(t.factory(env).db, 2);
     expect(injections).toBe(1);
   });
@@ -76,18 +76,5 @@ describe('racingFactory', () => {
     });
     await insertVendor(racing(env).db, 1);
     expect(order).toEqual(['before', 'after']);
-  });
-
-  it('passes the statements the handler sent to the wrapper', async () => {
-    const sent: string[] = [];
-    const racing = wrappedFactory(t.factory, (_attempt, run, stmts) => {
-      for (const s of stmts as unknown as Array<{ toSQL(): { sql: string } }>) {
-        sent.push(s.toSQL().sql);
-      }
-      return run();
-    });
-    await insertVendor(racing(env).db, 1);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatch(/^insert into "vendors"/);
   });
 });

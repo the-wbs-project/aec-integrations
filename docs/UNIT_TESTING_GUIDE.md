@@ -146,16 +146,20 @@ Use Miniflare for integration tests. For pure handler logic, extract and test as
 - Use async/await; never use done callbacks
 - Time-dependent code uses `vi.useFakeTimers()` — never real `setTimeout` in tests
 
-### Drizzle/D1 queries
+### Database queries
 
 - Pure transformations of query results: unit test with a mocked Drizzle client (`getDb` double)
-- The query itself: integration test against a local D1 (covered in `TESTING_STRATEGY.md` integration testing — not unit tests)
+- The query itself: run it on the Postgres harness, `apps/api/src/test/d1.ts` (AECI-2623)
 
-Don't mock the Drizzle client deeply. Mock the specific call you're hitting (`db.query.*`, `db.select`, `db.batch`) and assert on the call's input. Production code calls `runBatch(db, …)` from `db/batch.ts`, which calls `db.batch`, so a spy on `db.batch` still sees every batch (AECI-2602).
+**The harness is a real Postgres (ADR 0065 §7.1).** `apps/api/vitest.config.ts` names a globalSetup, `src/test/pg-global-setup.ts`. It starts one embedded Postgres per run (the `embedded-postgres` package, no Docker), or uses the server in `AECI_TEST_PG_URL`. It builds one baseline template database from `apps/api/migrations-pg/`, with the locale in `AECI_PG_LOCALE` (`C` by default, a provisional test-only default pending AECI-2596). Each worker slot clones the template once and keeps one connection. `makeTestDb()` deletes every row, children before parents, resets every identity sequence, and returns a fresh production `AppPgClient` and Drizzle client over that connection. So `runBatch`, the write freeze seam and the type parsers run as they do in the Worker. The embedded server's data directory sits under `.context/tmp/` and is deleted when the run ends.
 
-**Race windows: use `racingFactory`, never patch the shared client.** A race test lands a concurrent write between a handler's read and its `db.batch`. Build that factory with `racingFactory(t.factory, before)` or `wrappedFactory(t.factory, wrap)` from `apps/api/src/test/racing-factory.ts`. `before(attempt)` runs ahead of each batch; `attempt` counts batches across every request the factory serves, so a one-shot race is `attempt === 1`. Do not write `ctx.db.batch = …` inside a factory. The harness's `t.factory` returns the same `db` on every call, so that assignment patches the shared test client. The wrapper then outlives the request, a second request stacks a second wrapper, and a later plain request runs the race again (AECI-1111). The helpers put the wrapper on a fresh prototype-linked `db` per call. `racing-factory.spec.ts` pins that property. A one-test `vi.spyOn(t.db, 'batch').mockImplementationOnce(…)` is still fine: it fires once and then falls through to the real batch.
+Two consequences. A spy you put on `t.db` or `t.db.$client` dies with the test, because the next `makeTestDb()` builds a new client. Two `TestDb`s in one test share one database, so they are not independent.
 
-**Seed and read raw SQL through the async harness API, never `t.raw` (AECI-2615).** The harness is moving to Postgres (ADR 0065), and no Postgres test engine has a synchronous handle. So `TestDb` carries async methods that run on the same better-sqlite3 handle today:
+Don't mock the Drizzle client deeply. Mock the specific call you're hitting (`db.query.*`, `db.select`) and assert on the call's input. A batch is `runBatch(db, …)` from `db/batch.ts`. It runs one SERIALIZABLE transaction inside `db.$client.exclusive`, so `vi.spyOn(t.db.$client, 'exclusive')` counts batches. There is no `db.batch`.
+
+**Race windows: use `racingFactory`, never patch the shared client.** A race test lands a concurrent write between a handler's read and its batch. Build that factory with `racingFactory(t.factory, before)` or `wrappedFactory(t.factory, wrap)` from `apps/api/src/test/racing-factory.ts`. `before(attempt)` runs ahead of each batch attempt. `attempt` counts attempts across every request the factory serves, so a one-shot race is `attempt === 1`. The helpers hand each request a fresh prototype-linked `db` whose `$client.exclusive` runs the wrapper (AECI-1111). `racing-factory.spec.ts` pins that property.
+
+**Seed and read raw SQL through the async harness API.**
 
 | Method | Use |
 |---|---|
@@ -164,23 +168,19 @@ Don't mock the Drizzle client deeply. Mock the specific call you're hitting (`db
 | `await t.get<T>(sql, ...params)` | The first row, or `undefined`. |
 | `await t.all<T>(sql, ...params)` | Every row, as objects. |
 | `await t.values(sql, ...params)` | Every row, as arrays. Two columns with the same name both survive. |
-| `await t.query<T>(sql, ...params)` | A reader or a writer, the way `wrangler d1 execute` runs one: `{ rows, changes }`. |
+| `await t.query<T>(sql, ...params)` | A reader or a writer: `{ rows, changes }`. |
 | `await t.transaction(async () => { … })` | Several statements that commit or roll back together. |
-| `t.onStatement((sql, params) => { … })` | Hear every statement the database executes, drizzle's included. Throw to fail one. Returns a function that stops listening. |
+| `t.onStatement((sql, params) => { … })` | Hear every statement the connection runs, drizzle's included. Throw to fail one. Returns a function that stops listening. |
 
-Parameters are positional, or one object for `@name` placeholders. Pass JS booleans as they are: the harness binds `true` and `false` as 1 and 0, as drizzle stores a `mode: 'boolean'` column. Put `await` on every call, so a sync `it` callback or helper becomes `async` and its callers await it. A constraint check reads `await expect(t.run(…)).rejects.toThrow(/CHECK constraint failed/)`. Record or fail statements with `onStatement`, not `vi.spyOn(t.raw, 'prepare')`. Plan a recorded statement with `t.all('EXPLAIN QUERY PLAN ' + sql, ...params)`.
+The SQL is Postgres SQL. A `?` placeholder outside a quoted string is rewritten to `$1`, `$2`, …, so either style works. Pass JS booleans as they are: boolean columns are `boolean`. Ask a constraint failure through `db/errors.ts` (`isUniqueViolation`), never by its message text. Plan a statement with `t.all('EXPLAIN ' + sql, ...params)`.
 
 ```ts
 await t.run('INSERT INTO page_views (path, is_bot, created_at) VALUES (?, ?, ?)', '/p', true, AT);
-const row = await t.get<{ n: number }>('SELECT count(*) AS n FROM page_views WHERE is_bot = 1');
+const row = await t.get<{ n: number }>('SELECT count(*) AS n FROM page_views WHERE is_bot');
 expect(row).toEqual({ n: 1 });
 ```
 
-`t.raw` is the better-sqlite3 handle itself. Only the `migration-NNNN.spec.ts` files use it, until AECI-2629 retires them. An ops script's SQL runner is async, so its spec stands in for `wrangler d1 execute` with `await t.transaction(…)` and `await t.query(…)` (AECI-2652). The SQLite-only ratchet (`apps/api/scripts/check-sqlite-only-sql.mjs`) fails any other spec or test helper that uses it (AECI-2617).
-
-**Two reads that pass on better-sqlite3 and break in a real D1 batch (AECI-1506).** The harness's `batch` shim refuses both, so a spec fails where production would. (1) A relational `findFirst` that matches nothing throws inside drizzle 0.45's D1 batch mapper, and the shim throws on that miss too (AECI-1507). Batch `findMany({ limit: 1 })` and take `[0]`. (2) D1's batch path rebuilds each row from its column names, so two output columns with the same name collapse and every later field shifts. The shim rejects a batched statement with a duplicate column name. Alias one with `sql\`…\`.as('name')`. Relational `db.query.*` reads batch fine otherwise. The shim runs them through `.sync()`, which returns the same mapped rows D1 does.
-
-**A spec file must let the event loop turn at least once a minute (AECI-1916).** The harness is synchronous, and a route spec over it settles in microtasks alone. A file that never yields cannot read the main process's reply to vitest's `onTaskUpdate` RPC. Past birpc's fixed 60 s timeout the run exits 1 with `Timeout calling "onTaskUpdate"`, though every test passed. `makeTestDb()` now yields one macrotask with the real `setImmediate` before it opens a database, so a spec that builds its DB per test is covered. A long spec that does not use the harness and never awaits real I/O needs its own `await new Promise((r) => setImmediate(r))` between tests. Do not raise the RPC timeout instead. `makeTestDb()` also opens a copy of a migrated image built once per spec file, rather than replaying every migration per test. Connection pragmas are set again on each open. A spec that needs a pragma sets it itself with `await t.exec('PRAGMA foreign_keys = OFF')`. `apps/datatool`'s `makeShimDb()` follows the same two rules: it is async, yields once, and opens a copy of a migrated image built once per spec file.
+`count(*)` and other `bigint` and `numeric` results come back as JS numbers, and `json`/`jsonb` values as text, the same as in the Worker (`db/client.ts`). There is no synchronous handle and no `applyMigration`. The `migration-NNNN.spec.ts` files still use the old SQLite API and fail until AECI-2629 retires them.
 
 ### Workflow state machines
 

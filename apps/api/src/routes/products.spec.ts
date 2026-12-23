@@ -1644,14 +1644,13 @@ describe('GET /api/products/:slug — partner categories, agreement, data-object
       const stop = t.onStatement((source) => {
         prepared.push(source);
       });
-      const batch = vi.spyOn(t.db, 'batch');
+      const batch = vi.spyOn(t.db.$client, 'exclusive');
       const res = await get(detailApp(), `/api/products/${slug}`);
       expect(res.status).toBe(200);
       expect(batch).toHaveBeenCalledTimes(1);
-      const sent = batch.mock.calls[0]![0].length;
       stop();
       batch.mockRestore();
-      return { sent, prepared: prepared.length };
+      return { prepared: prepared.length };
     };
 
     await seedProduct(u(1), 'one', 'One');
@@ -1772,18 +1771,18 @@ describe('GET /api/products/:slug — related products', () => {
 describe('GET /api/products/:slug — one D1 round trip (AECI-1507)', () => {
   it('runs every read inside a single db.batch', async () => {
     await seedProduct(u(1), 'revit', 'Revit');
-    // Every statement better-sqlite3 prepares OUTSIDE the batch shim is a second
-    // round trip in production.
+    // Every statement run OUTSIDE the batch's transaction is an extra round trip.
     let inBatch = false;
     const outside: string[] = [];
     t.onStatement((source) => {
       if (!inBatch) outside.push(source);
     });
-    const runBatch = t.db.batch.bind(t.db);
-    const batch = vi.spyOn(t.db, 'batch').mockImplementation(async (stmts) => {
+    const client = t.db.$client;
+    const exclusive = client.exclusive.bind(client);
+    const batch = vi.spyOn(client, 'exclusive').mockImplementation(async (fn) => {
       inBatch = true;
       try {
-        return await runBatch(stmts);
+        return await exclusive(fn);
       } finally {
         inBatch = false;
       }
@@ -1796,7 +1795,7 @@ describe('GET /api/products/:slug — one D1 round trip (AECI-1507)', () => {
   });
 
   it('404s an unknown slug from the batch result', async () => {
-    const batch = vi.spyOn(t.db, 'batch');
+    const batch = vi.spyOn(t.db.$client, 'exclusive');
     const res = await get(detailApp(), '/api/products/nope');
     expect(res.status).toBe(404);
     expect(batch).toHaveBeenCalledTimes(1);

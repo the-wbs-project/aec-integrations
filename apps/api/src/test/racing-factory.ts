@@ -1,49 +1,46 @@
 /**
- * Race-window factories for route and promote specs (AECI-1111).
+ * Race-window factories for route and promote specs (AECI-1111, AECI-2623).
  *
- * A "racing factory" is a `DbFactory` whose `db.batch` runs something first, the
- * way a concurrent request would land between a handler's read and its batch.
+ * A "racing factory" is a `DbFactory` whose `runBatch` runs something first, the way a
+ * concurrent request would land between a handler's read and its batch. `runBatch`
+ * reaches the connection through `db.$client.exclusive`, so the factory hands each
+ * request a db whose `$client` wraps `exclusive` and passes `query` straight through.
  *
- * The wrapper MUST go on a fresh object per factory call. The in-memory harness's
- * `t.factory` hands every call the SAME `db`, so assigning `ctx.db.batch = …` there
- * patches the shared test client: the wrapper outlives the request, a second
- * request through the racing factory stacks a second wrapper on top of the first,
- * and even a plain `t.factory` request afterwards runs the race injection. That
- * produces phantom failures (false UNIQUE errors, a second "concurrent" write)
- * that have nothing to do with the code under test.
- *
- * These helpers return a NEW db object per call, prototype-linked to the shared
- * one, so the wrapper is visible to exactly one request and never leaks.
+ * The wrapper goes on a fresh object per factory call, prototype-linked to the shared
+ * test db, so it is visible to exactly one request and never leaks into `t.db`.
  */
 
+import type { AppPgClient } from '../db/client';
 import type { DbFactory } from '../lib/handler-utils';
 
-type Batch = (stmts: never) => Promise<unknown>;
-
 /**
- * A factory whose `db.batch` runs `wrap` around the real batch. `attempt` counts
- * batch calls across every request this factory serves, starting at 1, so a
- * one-shot race is `attempt === 1` and a retry loop can be driven per attempt.
- * `stmts` is what the handler sent, for specs that inspect the SQL.
+ * A factory whose batches run `wrap` around the real transaction. `attempt` counts
+ * batch attempts across every request this factory serves, starting at 1. A
+ * serialization retry inside `runBatch` is a new attempt.
  */
 export function wrappedFactory(
   base: DbFactory,
-  wrap: (attempt: number, run: () => Promise<unknown>, stmts: never) => Promise<unknown>,
+  wrap: (attempt: number, run: () => Promise<unknown>) => Promise<unknown>,
 ): DbFactory {
   let attempt = 0;
-  return (env, opts) => {
-    const ctx = base(env, opts);
-    const real = (ctx.db.batch as unknown as Batch).bind(ctx.db);
+  return (env) => {
+    const ctx = base(env);
+    const real = ctx.db.$client;
+    const client = {
+      query: real.query.bind(real),
+      end: real.end.bind(real),
+      exclusive: <T>(fn: () => Promise<T>) => {
+        attempt += 1;
+        return wrap(attempt, () => real.exclusive(fn)) as Promise<T>;
+      },
+    } as unknown as AppPgClient;
     const db = Object.create(ctx.db) as typeof ctx.db;
-    (db as unknown as { batch: Batch }).batch = (stmts: never) => {
-      attempt += 1;
-      return wrap(attempt, () => real(stmts), stmts);
-    };
+    Object.defineProperty(db, '$client', { value: client });
     return { ...ctx, db };
   };
 }
 
-/** A factory whose `db.batch` runs `before` first, then the real batch. */
+/** A factory whose batches run `before` first, then the real transaction. */
 export function racingFactory(
   base: DbFactory,
   before: (attempt: number) => void | Promise<void>,

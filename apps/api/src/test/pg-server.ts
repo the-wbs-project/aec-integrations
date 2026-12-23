@@ -39,7 +39,10 @@ export function pgMigrationStatements(file: string, dir = PG_MIGRATIONS_DIR): st
 }
 
 /** A short hash of every migration file and the locale, to name a template that matches. */
-export function migrationsFingerprint(locale: PgLocale = pgLocale(), dir = PG_MIGRATIONS_DIR): string {
+export function migrationsFingerprint(
+  locale: PgLocale = pgLocale(),
+  dir = PG_MIGRATIONS_DIR,
+): string {
   const h = createHash('sha256').update(locale);
   for (const f of pgMigrationFiles(dir)) h.update(f).update(readFileSync(join(dir, f)));
   return h.digest('hex').slice(0, 12);
@@ -110,6 +113,31 @@ export async function ensureBaselineDatabase(
     if (opts.isTemplate) await admin.query(`ALTER DATABASE ${name} WITH IS_TEMPLATE true`);
     return true;
   });
+}
+
+/**
+ * A digest of the public schema: every column of every table and index, every
+ * constraint and every function. The test harness compares a worker's database with the
+ * template's to notice a spec that changed the schema.
+ */
+export const SCHEMA_SIGNATURE = `SELECT
+  (SELECT coalesce(sum(hashtext(c.relname || ':' || a.attname || ':' || a.atttypid::text || ':' || a.attnotnull::text)), 0)
+     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped)::text
+  || ':' || (SELECT coalesce(sum(hashtext(conname)), 0) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'public')::text
+  || ':' || (SELECT coalesce(sum(hashtext(proname)), 0) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public')::text
+  AS signature`;
+
+/** The schema signature of one database. */
+export async function schemaSignature(url: string, database: string): Promise<string> {
+  const client = new pg.Client({ connectionString: withDatabase(url, database) });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ signature: string }>(SCHEMA_SIGNATURE);
+    return rows[0]!.signature;
+  } finally {
+    await client.end();
+  }
 }
 
 /** A free TCP port on this machine. */

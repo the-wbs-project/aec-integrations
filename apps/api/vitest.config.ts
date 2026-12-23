@@ -38,6 +38,9 @@ export default defineConfig({
     // AECI-2073: any fetch to a host that is not this machine fails the test.
     // See src/test/network-guard.ts and docs/UNIT_TESTING_GUIDE.md "Mocking rules".
     setupFiles: ['src/test/setup-network-guard.ts'],
+    // AECI-2623: one Postgres per run (embedded, or `AECI_TEST_PG_URL`) and one baseline
+    // template database. Each worker clones the template once (`src/test/d1.ts`).
+    globalSetup: ['src/test/pg-global-setup.ts'],
     // Integration tests live in src/integration/** and run via
     // `pnpm test:integration` (vitest.integration.config.ts). Keep them out
     // of the default unit lane so missing live-service env vars never break
