@@ -226,6 +226,9 @@ scope:
     # 2026-12-15 amendment. Its only deletes replace a day or window it re-pulls in the
     # same run (that amendment's "leg (4) is narrowed"). Any other delete must audit.
     - apps/api/src/lib/search-console-pages.ts
+    # Added 2026-12-23 (AECI-937): the Google URL Inspection sweep. It upserts
+    # `search_console_url_status`, exempt under the same amendment. It never deletes.
+    - apps/api/src/lib/search-console-urls.ts
     # Added 2026-12-16 (AECI-940): the outbound click ingest. It writes `outbound_click_daily`
     # and its ledger `outbound_click_pulls`, exempt under ADR 0022's 2026-12-16 amendment.
     # Its deletes replace the day it posts and prune rows past 730 days, in the same batch.

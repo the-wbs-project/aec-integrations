@@ -1666,6 +1666,10 @@ export type AdminTrafficBreakdownResponse = z.infer<typeof AdminTrafficBreakdown
  * Sunday 22:00 `search-ingest` tick enqueues it beside that job. It pulls Google's
  * per-page Search Analytics into the `search_console_*` tables and backfills their
  * history in chained messages on the reconcile queue.
+ *
+ * `search-console-urls` is the thirty-fifth (AECI-937) and adds no trigger: the same
+ * Sunday tick enqueues it third. It asks Google's URL Inspection API about catalog
+ * pages under a fixed budget and stores each answer in `search_console_url_status`.
  */
 export const AdminCronJobSchema = z.enum([
   'metrics-snapshot', // 15 0 * * *
@@ -1702,6 +1706,7 @@ export const AdminCronJobSchema = z.enum([
   'search-ingest', // 0 22 * * 1  (weekly; CF day-of-week is 1=Sunday, so Sundays)
   'legal-first-effective-notice', // 0 12 * * *  (run by the protest-reply-reminder tick)
   'search-console-pages', // 0 22 * * 1  (enqueued by the search-ingest tick)
+  'search-console-urls', // 0 22 * * 1  (enqueued by the search-ingest tick)
 ]);
 export type AdminCronJob = z.infer<typeof AdminCronJobSchema>;
 

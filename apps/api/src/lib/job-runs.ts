@@ -45,6 +45,7 @@ import type { HomeStatKeyOutcome } from './home-stats';
 import type { MetricsRecheckSummary, MetricsSnapshotResult } from './metrics-snapshot';
 import type { ContestReconcileResult, ReconcileResult } from './reconciliation-sweep';
 import type { SearchConsolePagesChunkResult, SearchConsoleRepull } from './search-console-pages';
+import type { UrlStatusChunkResult, UrlStatusTarget } from './search-console-urls';
 import type { GoogleSearchIngestResult } from './search-ingest';
 import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
@@ -541,6 +542,20 @@ export type JobRunDetail =
       chainEnqueueFailed?: boolean;
       chainCapped?: boolean;
     }
+  /** The AECI-937 URL Inspection sweep. One row per MESSAGE, all of a run sharing
+   *  `runId`. `requests` is the budget ledger: `readInspectionUsage` adds it up over 24
+   *  hours, and charges a row without it a full chunk. `next` is how many URLs were
+   *  passed on, null when the run ended here. Anything short of clean records `failed`,
+   *  and `reason` names the pages and the `ops:search-console-reinspect` command. */
+  | ({
+      job: 'search-console-urls';
+      runId: string;
+      chunk: number;
+      trigger: string;
+      target: UrlStatusTarget;
+      next: number | null;
+      chainEnqueueFailed?: boolean;
+    } & Omit<UrlStatusChunkResult, 'outcome' | 'next'>)
   | {
       job: 'claim-stale-check';
       checked: number;

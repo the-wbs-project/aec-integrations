@@ -8,7 +8,10 @@
  * `GET /api/admin/seo/search-console-pulls` (AECI-936): the Google per-page pull's
  * ledger, every day and window with its state, the gaps and their re-pull commands.
  *
- * All four are reads behind `requireAdmin()`. No `audit_log` row (ADR 0022), no
+ * `GET /api/admin/seo/url-inspections` (AECI-937): how much of the catalog Google's URL
+ * Inspection sweep has covered, its budget, and its newest runs.
+ *
+ * All five are reads behind `requireAdmin()`. No `audit_log` row (ADR 0022), no
  * `rateLimit()` (ADR 0026, reads are never limited), no `Cache-Tag`: `/admin/*`
  * is uncacheable. Every URL is absolute, built on `publicSiteBase(env)`, so it
  * pastes straight into URL Inspection.
@@ -24,6 +27,7 @@ import {
   SeoQueueResponseSchema,
   SeoTrendQuerySchema,
   SeoTrendResponseSchema,
+  UrlInspectionsResponseSchema,
   type AdminSnapshotMetricKey,
   type SearchConsoleGap,
   type SearchConsolePullsResponse,
@@ -35,6 +39,8 @@ import {
   type SeoTrendLanes,
   type SeoTrendResponse,
   type SeoTrendWeek,
+  type UrlInspectionCoverage,
+  type UrlInspectionsResponse,
 } from '@aeci/shared';
 import { and, gte, inArray, lte } from 'drizzle-orm';
 import type { Context } from 'hono';
@@ -54,9 +60,21 @@ import {
   readSearchConsoleLedger,
   readSearchConsoleRuns,
   searchConsoleGaps,
+  searchConsolePullEnabled,
   searchConsoleRepullCommand,
 } from '../lib/search-console-health';
 import { readSearchConsoleFreshness } from '../lib/search-console-pages';
+import {
+  readInspectionUsage,
+  USI_GOOGLE_DAILY_QUOTA,
+  USI_RUN_BUDGET,
+} from '../lib/search-console-urls';
+import {
+  readInspectionCoverage,
+  readInspectionRuns,
+  searchConsoleReinspectCommand,
+  type InspectionCoverage,
+} from '../lib/search-console-urls-health';
 import {
   EDGE_VERIFIED_SINCE,
   SEO_CRAWL_COHORT_DAYS,
@@ -429,6 +447,72 @@ export function createAdminSeoSearchConsolePullsHandler(
     };
     validateResponseInDev(c.env, () => {
       SearchConsolePullsResponseSchema.parse(body);
+    });
+    return json(body);
+  };
+}
+
+const toCoverage = (c: InspectionCoverage): UrlInspectionCoverage => ({
+  pages: c.pages,
+  inspected: c.inspected,
+  never_inspected: c.neverInspected,
+  oldest_checked_at: c.oldestCheckedAt,
+  newest_checked_at: c.newestCheckedAt,
+});
+
+/**
+ * `GET /api/admin/seo/url-inspections` (AECI-937): how many catalog pages Google has
+ * answered for, the oldest answer, the 24-hour budget and the newest ten messages. A
+ * read: the re-run itself is `ops:search-console-reinspect`. A message still running is
+ * charged a full chunk in `used_24h`, because its own count is not written yet.
+ */
+export function createAdminSeoUrlInspectionsHandler(
+  dbFor: DbFactory = getDb,
+  clock: () => Date = () => new Date(),
+): (c: AdminContext) => Promise<Response> {
+  return async (c) => {
+    const now = clock();
+    const { db } = dbFor(c.env);
+    const [coverage, used, runs] = await Promise.all([
+      readInspectionCoverage(db),
+      readInspectionUsage(db, now, 'charge'),
+      readInspectionRuns(db),
+    ]);
+    const body: UrlInspectionsResponse = {
+      generated_at: now.toISOString(),
+      enabled: searchConsolePullEnabled(c.env),
+      all: toCoverage(coverage.all),
+      licensed: toCoverage(coverage.licensed),
+      budget: {
+        google_daily_quota: USI_GOOGLE_DAILY_QUOTA,
+        limit: USI_RUN_BUDGET,
+        used_24h: used,
+        full_sweep_runs: Math.ceil(coverage.all.pages / USI_RUN_BUDGET),
+      },
+      sweep_command: searchConsoleReinspectCommand({ sweep: true }),
+      inspect_all_command: searchConsoleReinspectCommand({ all: true }),
+      runs: runs.map((r) => {
+        const d = (r.detail ?? {}) as Record<string, unknown>;
+        const str = (v: unknown) => (typeof v === 'string' ? v : null);
+        const num = (v: unknown) => (typeof v === 'number' ? v : null);
+        return {
+          started_at: r.startedAt,
+          finished_at: r.finishedAt,
+          outcome: r.outcome,
+          run_id: str(d.runId),
+          chunk: num(d.chunk),
+          trigger: str(d.trigger),
+          target: str((d.target as { kind?: unknown } | undefined)?.kind),
+          requests: num(d.requests),
+          written: num(d.written),
+          failed: num(d.failed),
+          left: num(d.left),
+          reason: str(d.reason),
+        };
+      }),
+    };
+    validateResponseInDev(c.env, () => {
+      UrlInspectionsResponseSchema.parse(body);
     });
     return json(body);
   };

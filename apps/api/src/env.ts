@@ -3,6 +3,7 @@ import type { Pipeline } from 'cloudflare:pipelines';
 
 import type { LegalNoticeQueueMessage } from './lib/legal-notice';
 import type { PromoteWorkflowParams } from './lib/promote-jobs';
+import type { UrlStatusRunState } from './lib/search-console-urls';
 
 /**
  * Which scheduled job a queue message asks the consumer to run. Each job's cron
@@ -46,6 +47,7 @@ export type ScheduledJob =
   | 'legal_retention'
   | 'search_ingest'
   | 'search_console_pages'
+  | 'search_console_urls'
   | 'd1_insights'
   | 'link_check';
 
@@ -107,6 +109,11 @@ export type ScheduledJobMessage = {
       windows: { from: string | null; through: string | null } | null;
     };
   };
+  /** Present on a CHAINED `search_console_urls` message (AECI-937), which carries the
+   *  URLs its run still has to ask about, and on an operator's first one
+   *  (`ops:search-console-reinspect`, `chunk: 0`). The cron's first message has none.
+   *  At most 300 URLs, well under the 128 KB message limit. */
+  searchConsoleUrls?: UrlStatusRunState;
 };
 
 /**

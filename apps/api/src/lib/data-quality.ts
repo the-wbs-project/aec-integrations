@@ -67,6 +67,10 @@ import {
   checkSearchConsoleStale,
 } from './search-console-health';
 import { SEARCH_CONSOLE_STALE_DAYS } from './search-console-pages';
+import {
+  checkSearchConsoleUrlsMissed,
+  checkSearchConsoleUrlsStalled,
+} from './search-console-urls-health';
 import type { AlgoliaIndexDrift } from './algolia-drift';
 import { AI_CRAWLER_LABELS } from './bot-classification';
 import type { AlgoliaLogoReader, LogoEntity } from './algolia-unclaimed-logo';
@@ -278,7 +282,8 @@ export interface DataQualityDeps {
    *  AECI-1715). Absent or false → `browser_evidence_coverage` is skipped. */
   browserEvidenceEnabled?: boolean;
   /** Whether the tier runs the Google per-page pull (`searchConsolePullEnabled`,
-   *  AECI-936). Absent or false → the three `search_console_*` checks are skipped. */
+   *  AECI-936), and so the URL Inspection sweep (AECI-937), which has the same
+   *  conditions. Absent or false → the five `search_console_*` checks are skipped. */
   searchConsolePullEnabled?: boolean;
   /** Whether the tier receives the outbound click export (`OUTBOUND_CLICKS_INGEST_TOKEN`
    *  set, AECI-940). Absent or false → the two `outbound_clicks_*` checks are skipped. */
@@ -2479,6 +2484,22 @@ export const CHECKS: CheckSpec[] = [
     severity: 'error',
     run: ({ db, now, searchConsolePullEnabled }) =>
       checkSearchConsoleGaps(db, now, searchConsolePullEnabled === true),
+  },
+  {
+    id: 'search_console_urls_missed',
+    label: 'Google index sweep did not run on its Sunday',
+    // `error` (AECI-937), as its AECI-936 siblings, and skipped where they are.
+    severity: 'error',
+    run: ({ db, now, searchConsolePullEnabled }) =>
+      checkSearchConsoleUrlsMissed(db, now, searchConsolePullEnabled === true),
+  },
+  {
+    id: 'search_console_urls_stalled',
+    label: `Google index sweep stored no answer for ${SEARCH_CONSOLE_STALE_DAYS} days`,
+    // `error` (AECI-937). The job can run every Sunday and still get nowhere.
+    severity: 'error',
+    run: ({ db, now, searchConsolePullEnabled }) =>
+      checkSearchConsoleUrlsStalled(db, now, searchConsolePullEnabled === true),
   },
   {
     id: 'outbound_clicks_stale',

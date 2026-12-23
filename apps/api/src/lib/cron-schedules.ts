@@ -1,7 +1,7 @@
 /**
  * The thirty-one cron expressions the API Worker is triggered on, in one place. Since
- * AECI-936 they drive thirty-four jobs: `RETENTION_CRON`, `PROTEST_REMINDER_CRON` and
- * `SEARCH_INGEST_CRON` each start two.
+ * AECI-937 they drive thirty-five jobs: `RETENTION_CRON` and `PROTEST_REMINDER_CRON`
+ * each start two, and `SEARCH_INGEST_CRON` starts three.
  *
  * They used to live as module-private constants in `scheduled.ts`, which was fine
  * while `scheduled.ts` was the only reader. `GET /api/admin/system` (AECI-580 /
@@ -491,9 +491,10 @@ export const ACCEPTANCE_CHAIN_CRON = '0 18 * * *';
  * figure. One run is six requests, more only on a retry or a full page
  * (`lib/search-ingest.ts`), far inside Google's 1,200 a minute.
  *
- * Since AECI-936 the same tick also enqueues `search_console_pages`, one `sendBatch`
- * of two messages. That job is the per-page pull and its history backfill
- * (`lib/search-console-pages.ts`). It has no trigger of its own.
+ * The same tick also enqueues `search_console_pages` (AECI-936, the per-page pull and
+ * its history backfill, `lib/search-console-pages.ts`) and `search_console_urls`
+ * (AECI-937, the URL Inspection sweep, `lib/search-console-urls.ts`), one `sendBatch`
+ * of three messages. Neither has a trigger of its own.
  */
 export const SEARCH_INGEST_CRON = '0 22 * * 1';
 
@@ -543,6 +544,8 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   // AECI-936: no trigger of its own. The Sunday `SEARCH_INGEST_CRON` case enqueues it
   // beside `search-ingest`, so it shares that expression (`scheduled.ts`).
   'search-console-pages': SEARCH_INGEST_CRON,
+  // AECI-937: the third job of the same Sunday case.
+  'search-console-urls': SEARCH_INGEST_CRON,
 };
 
 /**
@@ -589,6 +592,7 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   legal_retention: 'legal-retention-prune',
   search_ingest: 'search-ingest',
   search_console_pages: 'search-console-pages',
+  search_console_urls: 'search-console-urls',
   legal_first_effective_notice: 'legal-first-effective-notice',
 };
 
@@ -633,6 +637,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'acceptance-chain',
   'search-ingest',
   'search-console-pages',
+  'search-console-urls',
   'request-reconcile',
   'sitemap-rebuild',
   'plan-snapshot',

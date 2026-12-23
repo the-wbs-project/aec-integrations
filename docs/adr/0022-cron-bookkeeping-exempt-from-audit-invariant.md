@@ -888,6 +888,11 @@ narrowed leg (4) above. The conditions are what make it acceptable. AECI-936 bui
 The ruling changes no leg of the exemption. A re-pull deletes only what the engine still holds, as
 above. The re-run script and the gap read write nothing of their own.
 
+**As built (AECI-937, 2026-12-23).** The Google writer of `search_console_url_status` is
+`apps/api/src/lib/search-console-urls.ts`, and EX-002 lists it. The write class does not change. It
+upserts one row per page Google answered and never deletes, so it does not use the narrowed leg (4).
+Its readers are an admin endpoint and a function no route calls yet, so leg (2) holds.
+
 ## Amendment 2026-12-16: the outbound click totals (AECI-940)
 
 Nothing above is reversed, and no new class is added. Two tables join the consolidated list:

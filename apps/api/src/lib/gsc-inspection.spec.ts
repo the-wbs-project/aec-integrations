@@ -205,6 +205,39 @@ describe('inspectUrl', () => {
     expect(await inspectUrl(fetchImpl, 't', 'u', { sleep })).toMatchObject({ kind: 'auth' });
   });
 
+  it.each(['quotaExceeded', 'dailyLimitExceeded', 'rateLimitExceeded'])(
+    'reports quota, not auth, on a 403 whose reason is %s (AECI-937)',
+    async (reason) => {
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: { code: 403, errors: [{ reason }] } }), {
+            status: 403,
+          }),
+      );
+      expect(
+        await inspectUrl(fetchImpl as unknown as typeof fetch, 'tok', 'https://x/', {
+          sleep: async () => {},
+        }),
+      ).toEqual({ ok: false, kind: 'quota', message: 'http_403' });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('asks takeAttempt before every request, and stops when it says no (AECI-937)', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 503 }));
+    const run = (budget: number) => {
+      fetchImpl.mockClear();
+      return inspectUrl(fetchImpl as unknown as typeof fetch, 'tok', 'https://x/', {
+        sleep: async () => {},
+        takeAttempt: () => budget-- > 0,
+      });
+    };
+    expect(await run(0)).toEqual({ ok: false, kind: 'budget', message: 'not_attempted' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await run(2)).toEqual({ ok: false, kind: 'transient', message: 'http_503' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it('retries a 5xx and a dropped connection, then succeeds', async () => {
     const fetchImpl = vi
       .fn()

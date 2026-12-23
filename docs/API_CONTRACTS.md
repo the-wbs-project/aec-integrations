@@ -6488,7 +6488,7 @@ stale click cannot land on a different row.
 
 ---
 
-#### Search console: `GET /api/admin/seo/queue`, `GET /api/admin/seo/trend`, `GET /api/admin/seo/funnel`, `GET /api/admin/seo/search-console-pulls` (specified by AECI-817; queue and trend shipped by AECI-818, funnel by AECI-823, search-console-pulls by AECI-936)
+#### Search console: `GET /api/admin/seo/queue`, `GET /api/admin/seo/trend`, `GET /api/admin/seo/funnel`, `GET /api/admin/seo/search-console-pulls`, `GET /api/admin/seo/url-inspections` (specified by AECI-817; queue and trend shipped by AECI-818, funnel by AECI-823, search-console-pulls by AECI-936, url-inspections by AECI-937)
 
 The three reads behind `/admin/seo` (`ADMIN_PANEL_SPEC.md` §5.24). AECI-818 built the queue and
 the trend. AECI-823 built the funnel.
@@ -6801,6 +6801,35 @@ other fields are null. `windows` lists every 28-day window end since 2026-08-01 
 `source` is `weekly`, `backfill` or `repull`. `freshness.note` is `search_console_not_connected`,
 `search_console_stale` or null. `runs` are the newest ten `search-console-pages` `job_runs` rows,
 newest first. `reason` on a failed run names the days and windows and the re-pull command.
+
+##### `GET /api/admin/seo/url-inspections` (AECI-937, shipped)
+
+How much of the catalog the weekly Google URL Inspection sweep has covered, and what it may still
+spend. No panel yet (`ADMIN_PANEL_SPEC.md` §5.24). Derivation in
+`apps/api/src/lib/search-console-urls-health.ts`. `requireAdmin()`, read-only, no query parameters,
+no audit row, no limiter.
+
+```
+GET /api/admin/seo/url-inspections
+→ 200 {
+    generated_at: "2026-12-28T12:00:00.000Z",
+    enabled: true,
+    all: { pages: 1445, inspected: 300, never_inspected: 1145,
+           oldest_checked_at: "2026-12-27T22:01:00.000Z", newest_checked_at: "2026-12-27T22:14:00.000Z" },
+    licensed: { … the same five fields … },
+    budget: { google_daily_quota: 2000, limit: 300, used_24h: 300, full_sweep_runs: 5 },
+    sweep_command: "pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --sweep --apply --allow-production",
+    inspect_all_command: "… --all --apply --allow-production",
+    runs: [ { started_at: "…", finished_at: "…", outcome: "ok", run_id: "…", chunk: 0, trigger: "cron",
+              target: "sweep", requests: 100, written: 100, failed: 0, left: 0, reason: null } ]
+  }
+```
+
+`enabled` is false on a tier with no Google key. `all` counts the pages `sitemap.xml` lists. `licensed`
+counts the pages of vendors with a live license. It holds no verdict totals, because the answers have
+different dates (§5.24.10 rule 5). `used_24h` charges a message still running, or one that crashed, 100
+requests. `runs` are the newest ten messages. `target` is `sweep`, `urls`, `vendor` or `all`. `reason` on
+a failed run names the pages and the command that asks again.
 
 #### Admin panel reads (AECI-574 / Phase 8.3 P1.1, extended by AECI-577 / P1.3, AECI-579 / P1.5, AECI-580 / P1.6, and AECI-586 / P5.1)
 
@@ -7572,7 +7601,7 @@ process wrote it. Timestamps are normalized through `Date` (an unparseable one
 drops the row to `derived`/`unknown` rather than shipping a value that fails
 `z.string().datetime()`), and an unrecognized stored `outcome` reads as null.
 
-Every row is always present (thirty since AECI-820): omitting a job would read as "not configured", a
+Every row is always present (thirty-five since AECI-937): omitting a job would read as "not configured", a
 different and wrong claim. The schedule strings come from
 `apps/api/src/lib/cron-schedules.ts`, which `scheduled.ts` also `switch`es on, so
 the screen and the dispatcher cannot drift; `ADMIN_CRON_JOB` in the same file maps

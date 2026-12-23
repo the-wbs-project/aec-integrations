@@ -5033,7 +5033,7 @@ for a stock: an uncaptured day would report zero subscribers rather than unknown
 
 ### 9.4 `job_runs`
 
-One row per execution of one of the thirty-four `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane, and the thirty-fourth is `search-console-pages`, AECI-936, which the same Sunday 22:00 tick enqueues beside `search-ingest` and which writes one row per Queue message of its chain, whose `detail` is `{ job, runId, chunk, reason?, results, next, chainEnqueueFailed? }`: `runId` is shared by the weekly message and every chained backfill message, `chunk` counts the chained messages (0 for the weekly one), `results` holds one `SearchConsolePagesChunkResult` per chunk the invocation ran (days and windows asked, ledgered, empty, failed, truncated and deferred, rows per table and the first twenty failures), and `next` is the cursor passed on, null when the chain ended there). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
+One row per execution of one of the thirty-five `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane, and the thirty-fourth is `search-console-pages`, AECI-936, which the same Sunday 22:00 tick enqueues beside `search-ingest` and which writes one row per Queue message of its chain, whose `detail` is `{ job, runId, chunk, reason?, results, next, chainEnqueueFailed? }`: `runId` is shared by the weekly message and every chained backfill message, `chunk` counts the chained messages (0 for the weekly one), `results` holds one `SearchConsolePagesChunkResult` per chunk the invocation ran (days and windows asked, ledgered, empty, failed, truncated and deferred, rows per table and the first twenty failures), and `next` is the cursor passed on, null when the chain ended there, and the thirty-fifth is `search-console-urls`, AECI-937, which the same tick enqueues third and which also writes one row per Queue message, whose `detail` is `{ job, runId, chunk, trigger, target, reason?, plan?, budget, requests, written, failed, failures, left, next, chainEnqueueFailed? }`: `requests` is the count of Google calls and **is that job's 24-hour budget ledger**, so deleting or editing recent rows changes what it may spend, and `next` is the number of URLs passed on). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
 
 ```sql
 create table job_runs (
@@ -7403,9 +7403,15 @@ cleared on the destination, reloaded only on request.
 ### 9.21 `search_console_url_status` (AECI-936, migration 0161)
 
 The latest index state of one URL in one engine. One row per `(engine, url)`, overwritten by each
-check. No history is kept, an unruled default (AECI-936). Google's fields will come from URL
-Inspection (AECI-937), Bing's from its URL info call (AECI-938). A field an engine does not report
+check. No history is kept, an unruled default (AECI-936). Google's fields come from URL Inspection
+(AECI-937), Bing's will come from its URL info call (AECI-938). A field an engine does not report
 stays NULL.
+
+**Written by** `apps/api/src/lib/search-console-urls.ts` (AECI-937, the `search-console-urls` job):
+one upsert per page Google answered, twelve to a batch. A failed inspection writes nothing, so the
+old row keeps its values and its `checked_at`. Google never fills `discovered_at` or `http_status`.
+The job never deletes, so a renamed page's old URL keeps its row. Readers ask by current URL.
+**Read by** `lib/google-index-status.ts` and `GET /api/admin/seo/url-inspections`.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -7426,7 +7432,8 @@ because the read is the latest state of each URL, with no day range. Same audit,
 and copy rules as §9.20.
 
 The URL Inspection budget is not this table's to set. `ADMIN_PANEL_SPEC.md` §5.24.10 rule 5 and
-`GSC_INSPECT_RUN_BUDGET` govern it, and AECI-937 decides which URLs spend it.
+`GSC_INSPECT_RUN_BUDGET` govern it. `USI_RUN_BUDGET` is the sweep's share
+(`VENDOR_PERFORMANCE_SPEC.md` §6.2).
 
 ### 9.22 `search_console_query_windows` (AECI-936, migration 0161)
 

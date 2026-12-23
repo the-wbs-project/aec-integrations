@@ -91,6 +91,8 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 | A cron's heartbeat is missing or stale | The CI liveness sweep, every 3 h, fails red in GitHub Actions | [Cron runs missing or stuck in flight on `/admin/system`](#cron-runs-missing-or-stuck-in-flight-on-adminsystem) |
 | `[AECi] Scheduled job failed: search-console-pages` email | The Worker, the same day, on any run short of clean | [Search console pages partial or failed](#search-console-pages-partial-or-failed), then [Re-pull Search Console days or windows](#re-pull-search-console-days-or-windows) |
 | `search_console_pull_missed`, `search_console_stale` or `search_console_gaps` in the ERROR data-quality alert | The 04:00 UTC data-quality run | [Search console pull missed](#search-console-pull-missed), [Search console stale](#search-console-stale), [Search console gaps](#search-console-gaps) |
+| `[AECi] Scheduled job failed: search-console-urls` email | The Worker, the same day, on any run short of clean | [Search console urls partial or failed](#search-console-urls-partial-or-failed), then [Re-inspect pages in Google](#re-inspect-pages-in-google) |
+| `search_console_urls_missed` or `search_console_urls_stalled` in the ERROR data-quality alert | The 04:00 UTC data-quality run | [Google index sweep missed or stalled](#google-index-sweep-missed-or-stalled) |
 | The outbound click export is red, its heartbeat is missing, or `outbound_clicks_stale` or `outbound_clicks_gaps` is listed in the data-quality email (AECI-940) | GitHub Actions run, the CI liveness sweep, and the daily data-quality alert | [Outbound click export failed or stale](#outbound-click-export-failed-or-stale) |
 | "Logpush job disabled" email | Cloudflare | [Logpush job disabled](#logpush-job-disabled) |
 | Promote strand audit fails red | GitHub Actions, daily | `docs/runbooks/catalog.md` "Promote strand audit is red" |
@@ -1344,6 +1346,9 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > **`search_console_pull_missed`, `search_console_stale` and `search_console_gaps` watch the Google
 > per-page pull.** Each has its own entry below. Each line prints the re-pull command.
 
+> **`search_console_urls_missed` and `search_console_urls_stalled` watch the Google index sweep.**
+> They share one entry below: [Google index sweep missed or stalled](#google-index-sweep-missed-or-stalled).
+
 **First checks**
 
 1. **Which check?** The ERROR alert is split `by {check}`. WARN findings are on the dashboard tile
@@ -1528,6 +1533,20 @@ re-pull command.
 
 **Repair.** Run each printed command, or `--all`. Steps: "Re-pull Search Console days or windows"
 above.
+
+### Google index sweep missed or stalled
+
+**Checks:** `search_console_urls_missed` and `search_console_urls_stalled`, severity `error`
+(AECI-937). They page through the `data-quality-error` alert and are in the daily digest. Both are
+skipped on a tier that cannot run the sweep, so staging, demo and local never raise them.
+
+| Check | Fires when | Look at |
+|---|---|---|
+| `search_console_urls_missed` | No `search-console-urls` row in `job_runs` started since the newest Sunday 22:00 UTC tick at least two hours old. Any run counts | The `search-ingest` row on `/admin/system` for that Sunday. If it ran, the enqueue failed. If neither ran, follow "Cron runs missing or stuck in flight on `/admin/system`" below |
+| `search_console_urls_stalled` | The job has finished a run, but the newest stored answer is over 8 days old, or there is none | The `reason` of the newest `search-console-urls` rows. Every run since has failed |
+
+**Repair.** Fix the cause, then run the sweep the finding prints. Steps: "Re-inspect pages in Google"
+below.
 
 ## Cron runs missing or stuck in flight on `/admin/system`
 
@@ -2618,7 +2637,7 @@ rows in chunks of 100, chained through `aeci-gsc-inspect-{env}`. A row whose ins
 (`errors`) is left as it was. The chained message carries its id in `skipIds`, so later chunks of
 the same run skip it, and the next day's run tries it again.
 
-**`outcome:quota`: do nothing.** Google answered 429 and the run stopped on purpose. This is
+**`outcome:quota`: do nothing.** Google answered 429, or since AECI-937 a 403 whose reason is a quota one, and the run stopped on purpose. This is
 routine. Rows not reached keep their place, because the next run reads never-inspected rows first.
 Tomorrow's run continues. The worklist is as long as it was, so work it from the top as usual. Look
 again if `quota` appears on most days with a low `inspected` count. We do not know why that would
@@ -2830,6 +2849,98 @@ the same email with what is still missing. When it ends, read step 1 again. `gap
 the newest 14 days is asked with the final-days call first. A window that ends after Google's
 newest final day is skipped. An empty answer for a day that holds rows keeps the old rows and
 reports `emptied`.
+
+## Search console urls partial or failed
+
+**Signal:** the `cron-job-failed-alert` email for `search-console-urls`, the same day. Also
+`aeci.search_console_urls.run{outcome:partial}` or `{outcome:failed}` (AECI-937). The Sunday 22:00 UTC
+`search-ingest` tick enqueues the job. It has no trigger of its own.
+
+**What the job does.** It asks Google's URL Inspection API about up to 300 catalog pages and stores
+each answer in `search_console_url_status` (`DATABASE_SCHEMA.md` §9.21). Pages of vendors with a live
+license come first, then pages never inspected, then the oldest answers. It runs in messages of 100
+requests on the reconcile queue. Each message writes one `job_runs` row. A run's rows share
+`detail.runId`.
+
+**Nothing is lost when it fails.** A page Google did not answer for keeps its old answer and its old
+date. It is among the first pages asked next time. The email reads:
+
+```
+search-console-urls did not finish clean: <causes>. Not updated: /products/a, /vendors/b. Budget: 100 of 300 requests used in 24 hours. Ask again: pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --urls /products/a,/vendors/b --apply --allow-production See docs/runbooks/alerts.md "Re-inspect pages in Google".
+```
+
+It names up to eight pages. `detail.failures` on the row has up to 20.
+
+| Cause | What it means | What to do |
+|---|---|---|
+| `inspections_failed` | At least one page has no new answer. The run went on with the others | Read the causes beside it, then run the printed command |
+| `quota` | Google said its limit is spent. The run stopped | Wait 24 hours, then run the printed command. If it repeats, check whether `gsc-inspect` used its full 1,500 that day |
+| `transient` | A 5xx, a dropped connection or a timeout | Run the printed command |
+| `google_unavailable` | Every call in one slice failed that way. The run stopped to save its budget | Wait an hour, then run the printed command |
+| `rejected` | Another 4xx. The page or the request shape is wrong | Inspect the page by hand in Search Console. If that works, file an issue |
+| `no_verdict` | Google answered with no verdict | Run the printed command once. If it repeats, file an issue. Google may have changed the API |
+| `token_transient` | Google's token endpoint failed after the retries | Run the printed command |
+| `google_refused_credential`, `token_http_4xx` | Google refused the key | Steps 1 to 3 of "gsc-inspect halted on quota or failed" above, then run the sweep |
+| `budget_spent` | An operator run asked for more than the 300 requests allow, or the budget was already used | Nothing is wrong. Run the same command again the next day to carry on |
+| `vendor_has_no_public_page` | No public page belongs to that vendor slug | Check the slug |
+| `chain_enqueue_failed` | The next message could not be sent | Check the reconcile queue in the Cloudflare dashboard, then run the printed command |
+
+**The warning `aeci.search_console_urls.budget_reached` is normal.** More pages were due than one run
+may ask about. The next Sunday carries on. It sends no email.
+
+**`outcome:skipped` is the correct state outside production.**
+
+**First production run: what to check.** The live call was never tested before release.
+
+1. The Sunday rows on `/admin/system` read `ok`, and there are three or more for one `runId`.
+2. `all.inspected` in the read below is about 300.
+3. Inspect three of those pages by hand in Search Console. The verdict and last crawl date match the
+   stored ones.
+4. `gsc-inspect` on the Monday did not end on `quota`. If it did, the two jobs do not fit together.
+   File an issue with both `job_runs` rows.
+5. `full_sweep_runs` says how many weeks one pass takes. Tell Chris the number.
+
+## Re-inspect pages in Google
+
+Not an alert on its own. The index sweep's alerts point here (AECI-937).
+
+**How it works.** `ops:search-console-reinspect` sends one `search_console_urls` message onto
+`aeci-reconcile-{env}`. The Worker runs it through the cron's own code, in chained messages.
+
+**It is safe to run twice, and safe beside the Sunday jobs.** A page is one row, replaced by the newest
+answer. The queue runs one message at a time. Every run counts against the same 300 requests in 24
+hours, so repeating a command cannot use up Google's quota. A run on a Sunday leaves less for the sweep.
+
+**1. See where it stands.** Sign in to the site as an admin, then open this URL in the same browser.
+`all` and `licensed` count pages inspected and never inspected. `budget.used_24h` is what the last 24
+hours used. `runs` gives the newest ten messages.
+
+```
+https://www.aecintegrations.com/api/admin/seo/url-inspections
+```
+
+**2. Dry run.** Run it from the repo root. It prints the message and sends nothing. The forms are named
+pages, one vendor's pages, everything oldest first, and the Sunday sweep again.
+
+```bash
+pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --urls /products/revit,/vendors/autodesk
+pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --vendor autodesk
+pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --all
+pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --sweep
+```
+
+**3. Apply.** The shell needs `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Queues Edit.
+Add `--apply --allow-production` to the same command.
+
+```bash
+pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --vendor autodesk --apply --allow-production
+```
+
+**4. Watch it.** Read `runs` in step 1. A clean run reads `ok` on every message of the printed `runId`.
+
+**Limits.** `--urls` takes at most 300 pages, on `www.` only. `--all` asks about 300 pages a day, so it
+always ends `budget_spent` with an email until the catalog is covered. Run it again each day to carry on.
+`--sweep` skips pages answered in the last five days.
 
 ## Backfill traffic classifications
 

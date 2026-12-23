@@ -11,6 +11,7 @@ import {
   SeoFunnelResponseSchema,
   SeoQueueResponseSchema,
   SeoTrendResponseSchema,
+  UrlInspectionsResponseSchema,
 } from '@aeci/shared';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,7 @@ import {
   profiles,
   recrawlSubmissions,
   searchConsolePulls,
+  searchConsoleUrlStatus,
   searchConsoleWindowPulls,
 } from '../db/schema';
 import type { Env } from '../env';
@@ -38,6 +40,7 @@ import {
   createAdminSeoQueueHandler,
   createAdminSeoSearchConsolePullsHandler,
   createAdminSeoTrendHandler,
+  createAdminSeoUrlInspectionsHandler,
   isoWeekMonday,
 } from './admin-seo';
 
@@ -76,6 +79,7 @@ function app() {
     '/api/admin/seo/search-console-pulls',
     createAdminSeoSearchConsolePullsHandler(t.factory, clock),
   );
+  a.get('/api/admin/seo/url-inspections', createAdminSeoUrlInspectionsHandler(t.factory, clock));
   return a;
 }
 
@@ -550,6 +554,91 @@ describe('GET /api/admin/seo/search-console-pulls (AECI-936)', () => {
   });
 });
 
+describe('GET /api/admin/seo/url-inspections (AECI-937)', () => {
+  const read = async (env: Env = ENV) =>
+    UrlInspectionsResponseSchema.parse(
+      await (await get('/api/admin/seo/url-inspections', env)).json(),
+    );
+
+  it('reports a tier that never ran: everything never inspected, no budget used', async () => {
+    await seedProducts(3);
+    const body = await read();
+    expect(body.enabled).toBe(false);
+    expect(body.all).toEqual({
+      pages: 3,
+      inspected: 0,
+      never_inspected: 3,
+      oldest_checked_at: null,
+      newest_checked_at: null,
+    });
+    expect(body.licensed.pages).toBe(0);
+    expect(body.budget).toEqual({
+      google_daily_quota: 2000,
+      limit: 300,
+      used_24h: 0,
+      full_sweep_runs: 1,
+    });
+    expect(body.runs).toEqual([]);
+    expect(body.sweep_command).toContain('--sweep --apply --allow-production');
+  });
+
+  it('reports coverage, the budget used, and the newest runs with what went wrong', async () => {
+    await seedProducts(2);
+    await t.db.insert(searchConsoleUrlStatus).values({
+      engine: 'google',
+      url: `${BASE}/products/p00`,
+      host: 'www.aecintegrations.com',
+      verdict: 'PASS',
+      checkedAt: '2026-11-24T10:01:00.000Z',
+    });
+    await t.db.insert(jobRuns).values([
+      {
+        job: 'search-console-urls',
+        startedAt: '2026-11-24T10:00:00.000Z',
+        finishedAt: '2026-11-24T10:02:00.000Z',
+        outcome: 'failed',
+        detail: {
+          runId: 'r1',
+          chunk: 0,
+          trigger: 'manual',
+          target: { kind: 'vendor', slug: 'acme' },
+          requests: 7,
+          written: 1,
+          failed: 2,
+          left: 4,
+          reason: 'did not finish clean',
+        },
+      },
+      { job: 'search-console-urls', startedAt: '2026-11-24T11:59:00.000Z' },
+    ]);
+    const body = await read({
+      ...ENV,
+      GSC_SA_KEY_JSON: '{}',
+      INDEXNOW_KEY: 'k',
+    } as Env);
+    expect(body.enabled).toBe(true);
+    expect(body.all).toMatchObject({ pages: 2, inspected: 1, never_inspected: 1 });
+    // 7 made, and 100 held for the message still running.
+    expect(body.budget.used_24h).toBe(107);
+    expect(body.runs).toHaveLength(2);
+    expect(body.runs[0]).toMatchObject({ outcome: null, requests: null, target: null });
+    expect(body.runs[1]).toEqual({
+      started_at: '2026-11-24T10:00:00.000Z',
+      finished_at: '2026-11-24T10:02:00.000Z',
+      outcome: 'failed',
+      run_id: 'r1',
+      chunk: 0,
+      trigger: 'manual',
+      target: 'vendor',
+      requests: 7,
+      written: 1,
+      failed: 2,
+      left: 4,
+      reason: 'did not finish clean',
+    });
+  });
+});
+
 describe('/api/admin/seo/* — authorization', () => {
   const SUPABASE_URL = 'https://test-project.supabase.co';
   const AUTHZ_ENV = { ENV: 'staging', SUPABASE_URL, PUBLIC_SITE_URL: BASE } as Env;
@@ -571,6 +660,7 @@ describe('/api/admin/seo/* — authorization', () => {
       guard,
       createAdminSeoSearchConsolePullsHandler(t.factory),
     );
+    a.get('/api/admin/seo/url-inspections', guard, createAdminSeoUrlInspectionsHandler(t.factory));
     return a;
   }
 
@@ -587,6 +677,7 @@ describe('/api/admin/seo/* — authorization', () => {
     '/api/admin/seo/trend',
     '/api/admin/seo/funnel',
     '/api/admin/seo/search-console-pulls',
+    '/api/admin/seo/url-inspections',
   ])('401s, 403s and admits on %s', async (path) => {
     expect((await call(path)).status).toBe(401);
     await t.db.insert(profiles).values({ id: USER, role: 'reviewer' }).onConflictDoNothing();

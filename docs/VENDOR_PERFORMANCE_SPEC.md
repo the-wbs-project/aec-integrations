@@ -111,7 +111,7 @@ Three epics. Each sub-issue opens with `**Spec section:** §X.Y (docs/VENDOR_PER
 | **B — Search-console channel** | §6 | **AECI-931** | Per-URL search data for the vendor's pages |
 | B | §6.4 | AECI-949 | Operator: Google service account (shared with AECI-820) + Bing API key; blocks 936 and 938 |
 | B | §6.1 | AECI-936 | Per-URL storage + Google Search Analytics per-page pull (extends AECI-820) |
-| B | §6.2 | AECI-937 | Weekly URL Inspection for paying vendors' URLs |
+| B | §6.2 | AECI-937 | Weekly URL Inspection of every catalog page, paying vendors' pages first (ruling W, 2026-12-15) |
 | B | §6.3 | AECI-938 | Bing Webmaster Tools pull |
 | **C — The Performance page** | §4, §5, §7 | **AECI-932** | The vendor-facing surface. Blocked by A. |
 | C | §5.4 | AECI-939 | Wireframes via Mobbin (blocks the page build) |
@@ -292,7 +292,7 @@ Not re-parented. What this spec needs from it: a `bot_purpose` value beside `bot
 
 `search_console_daily` (`DATABASE_SCHEMA.md` §9, new subsection): `day`, `engine` (`google` | `bing`), `host`, `url`, `product_id` / `vendor_id` / pair columns resolved from the URL at write time (nullable, existence-checked), `impressions`, `clicks`, `ctr`, `position`, `fetched_at`. Primary key `(day, engine, host, url)`. Every row carries its host filter (the AECI-820 rule). Index-status reads (§6.2) land in `search_console_url_status`: `url`, `engine`, `verdict`, `last_crawled_at`, `canonical_url`, `checked_at`. Neither table joins `metrics_daily`, which stays platform-wide.
 
-**As built, the schema and resolver (AECI-936 PR 1, migration `0161`, 2026-12-15).** Four tables, not two (`DATABASE_SCHEMA.md` §9.20 to §9.23). AECI-936 PR 2 added a fifth, the window ledger `search_console_window_pulls` (§9.24, migration `0162`). The Google pull writes four of the five (§6.1). `search_console_url_status` waits for AECI-937 and AECI-938.
+**As built, the schema and resolver (AECI-936 PR 1, migration `0161`, 2026-12-15).** Four tables, not two (`DATABASE_SCHEMA.md` §9.20 to §9.23). AECI-936 PR 2 added a fifth, the window ledger `search_console_window_pulls` (§9.24, migration `0162`). The Google pull writes four of the five (§6.1). AECI-937 writes Google's rows of `search_console_url_status` (§6.2). Bing's wait for AECI-938.
 
 - `search_console_daily` is as above, plus `period_days`. Bing's per-page figure may cover a week, and its shape is not verified (§6.3). A Bing row can state the span it covers. NULL means one day.
 - `search_console_url_status` adds `host`, `coverage_state`, `discovered_at`, `http_status` and the four entity columns. It keeps the latest state only, an unruled default.
@@ -628,7 +628,22 @@ Extends AECI-820's weekly pull. Same service account, same host-filter rule. Sea
 
 ### 6.2 URL Inspection — AECI-937
 
-Weekly, **paying vendors' URLs only** (those with a live `licenses` row since AECI-1355; migration 0082 dropped `vendor_entitlements` on 2026-10-17, AECI-1358), writing `search_console_url_status`. Budget stated in code as a constant with the reasoning: the quota is roughly 2,000 inspections a day per property and AECI-824 needs it clean; never used to sample an indexed count (the AECI-820 rule). If the budget is exceeded the job stops and warns; it never fails the cron.
+Weekly, **every catalog page, paying vendors' pages first**, writing `search_console_url_status`. Chris ruled this on 2026-12-15 (ruling W). It replaces the earlier "paying vendors' URLs only". The budget is a constant in code with its reasoning. The sweep is never used to sample an indexed count (the AECI-820 rule). If the budget is reached the job stops and warns; that alone never fails the cron.
+
+**As built (AECI-937, 2026-12-23).** The `search-console-urls` job, `apps/api/src/lib/search-console-urls.ts`. The Sunday 22:00 UTC `search-ingest` tick enqueues it third, in the same `sendBatch`, on the reconcile queue. No new cron, no migration.
+
+- **Quota.** Google allows 2,000 inspections a day and 600 a minute per property ([usage limits](https://developers.google.com/webmaster-tools/limits), read 2026-12-23). The method needs the `webmasters.readonly` scope, which the AECI-1236 key already has.
+- **Budget: 300 requests in any 24 hours** (`USI_RUN_BUDGET`). That is 2,000, less the 1,500 the daily `gsc-inspect` may use, less 200 kept for a person in Search Console. Google does not say whether the Search Console screen shares the API quota, so the reserve assumes it does. Retries count. `job_runs` is the ledger, so re-runs share the budget. A message that crashed is charged a full 100. The pace is 120 a minute.
+- **Order.** Pages of vendors with a live license come first: their profile, products and pair pages. Complimentary licenses count. Then pages never inspected, then the oldest inspection. A third of each run is kept for other pages while any are due, so one large vendor cannot starve the rest. A page inspected in the last five days is not due.
+- **Resume.** The stored `checked_at` is the only state. The next run starts with the pages this one did not reach.
+- **How long a sweep takes.** Pages divided by 300, in weeks. `GET /api/admin/seo/url-inspections` gives the page count and `full_sweep_runs` for production. The catalog size in `MY_STACK_SPEC.md` gives an upper bound of about 8,500 pages, because each product pair has two pages. That is about 28 weeks. A daily run at the same budget would take about 28 days. The cadence is weekly because this section says so.
+- **Stored:** `verdict`, `coverage_state`, `last_crawled_at`, `canonical_url` (Google's choice), the entity columns and `checked_at`. Latest answer only, no history. A field Google omits is NULL. **Not stored:** the declared canonical, `robotsTxtState`, `indexingState`, `pageFetchState` and `crawledAs`. There is no column for them and nothing here asks for them.
+- **A failed inspection writes nothing.** The old row keeps its values and its `checked_at`. An answer with no verdict counts as a failure.
+- **Stops.** A spent quota (429, or a 403 with a quota reason), a refused key, or a slice of calls that all fail ends the run. Nothing is retried until the next run.
+- **Re-run and alerts.** `ops:search-console-reinspect` takes `--urls`, `--vendor`, `--all` or `--sweep`. Any message short of clean records `job_runs` `failed` and sends the `cron-job-failed-alert` email the same day, naming the pages and the command. Two `error` data-quality checks back it up: `search_console_urls_missed` and `search_console_urls_stalled`. Runbook: `docs/runbooks/alerts.md` "Re-inspect pages in Google".
+- **Read hook.** `readGoogleIndexStatus(db, paths)` in `apps/api/src/lib/google-index-status.ts` returns each page's stored answer with its `checked_at`, or `{ unavailable: 'not_inspected' }`. The report does not call it yet.
+- **Untested live.** No call to Google has been made with this code. The tests use the documented response shapes. The runbook lists what to check on the first production run.
+- **Before a vendor sees this (AECI-2499).** The [Google APIs terms](https://developers.google.com/terms) §5(e) forbid permanent copies of API content, and public display to third parties, unless the content owner or the law permits it. Whether that covers our own property's data is not settled here. It needs a ruling before the handoff.
 
 ### 6.3 Bing Webmaster Tools — AECI-938
 

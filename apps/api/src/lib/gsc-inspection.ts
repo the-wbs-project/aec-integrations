@@ -12,7 +12,8 @@
  * failure is a structured result, so one bad URL cannot end a run.
  *
  * Quota (Google's published limits, per property): 2,000 calls a day and 600 a
- * minute. A 429 is NOT retried here. Inside one run a 429 almost always means
+ * minute (https://developers.google.com/webmaster-tools/limits, read 2026-12-23). A
+ * 429 is NOT retried here. Inside one run a 429 almost always means
  * the daily quota is spent, and retrying would only burn the run's wall time,
  * so the caller halts on it instead.
  */
@@ -20,6 +21,7 @@
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
 import { SEARCH_CONSOLE_READONLY_SCOPE, SEARCH_CONSOLE_SITE } from './google-service-account';
+import { settleWithin } from './settle-within';
 
 // The service account and token exchange moved to `./google-service-account` when
 // the weekly search ingest became a second reader (AECI-820). Re-exported so the
@@ -50,17 +52,22 @@ export interface IndexStatus {
   pageFetchState?: string;
   indexingState?: string;
   lastCrawlTime?: string;
+  /** The canonical Google chose. Absent when the page is not indexed. */
+  googleCanonical?: string;
 }
 
 export type InspectErrorKind =
-  /** 429. Treated as "the daily quota is spent": the run halts. */
+  /** 429, or a 403 whose reason is a quota one. Treated as "the daily quota is
+   *  spent": the run halts. */
   | 'quota'
   /** 401 / 403. The key is wrong or lost access to the property: the run halts. */
   | 'auth'
   /** 5xx or a dropped connection, still failing after the retries. */
   | 'transient'
   /** Any other 4xx, e.g. a URL outside the property. */
-  | 'rejected';
+  | 'rejected'
+  /** `takeAttempt` refused the first attempt: no request was made. */
+  | 'budget';
 
 export type InspectResult =
   | { ok: true; status: IndexStatus }
@@ -68,52 +75,121 @@ export type InspectResult =
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** The `message` of an attempt that outlasted `timeoutMs`. */
+export const INSPECT_TIMEOUT_MESSAGE = 'timeout';
+
+/** 403 reasons that mean a limit, not a refused key
+ *  (https://developers.google.com/webmaster-tools/v1/errors). */
+const QUOTA_REASONS = new Set([
+  'dailyLimitExceeded',
+  'quotaExceeded',
+  'rateLimitExceeded',
+  'userRateLimitExceeded',
+  'concurrentLimitExceeded',
+  'servingLimitExceeded',
+  'limitExceeded',
+]);
+
+/** Reads a 403 body to tell a spent quota from a refused key. Consumes the body. */
+async function isQuotaRefusal(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.json()) as { error?: { errors?: { reason?: unknown }[] } };
+    const reasons = body.error?.errors;
+    return Array.isArray(reasons) && reasons.some((e) => QUOTA_REASONS.has(String(e?.reason)));
+  } catch {
+    return false;
+  }
+}
+
+/** One attempt: the request and its body read. Never throws. `retry` marks a failure
+ *  worth another attempt. Every body is read or discarded here, so an attempt the
+ *  timeout abandoned still frees its connection. */
+async function attemptInspect(
+  fetchImpl: typeof fetch,
+  endpoint: string,
+  init: RequestInit,
+): Promise<{ retry: boolean; result: InspectResult }> {
+  const failed = (retry: boolean, kind: InspectErrorKind, message: string) => ({
+    retry,
+    result: { ok: false as const, kind, message },
+  });
+  let res: Response;
+  try {
+    res = await fetchImpl(endpoint, init);
+  } catch (error) {
+    return failed(true, 'transient', error instanceof Error ? error.message : 'network_error');
+  }
+  if (res.ok) {
+    try {
+      const body = (await res.json()) as {
+        inspectionResult?: { indexStatusResult?: IndexStatus };
+      };
+      const status = body.inspectionResult?.indexStatusResult ?? {};
+      return { retry: false, result: { ok: true, status } };
+    } catch {
+      return failed(true, 'transient', 'unparseable_body');
+    }
+  }
+  const message = `http_${res.status}`;
+  if (res.status === 403) {
+    return failed(false, (await isQuotaRefusal(res)) ? 'quota' : 'auth', message);
+  }
+  discardResponseBody(res);
+  if (res.status === 429) return failed(false, 'quota', message);
+  if (res.status === 401) return failed(false, 'auth', message);
+  if (res.status < 500) return failed(false, 'rejected', message);
+  return failed(true, 'transient', message);
+}
+
+/**
+ * Inspect one URL. `takeAttempt` is asked before every request, the retries
+ * included, because Google counts requests and not URLs: false means "no budget
+ * left". `timeoutMs` ends an attempt that never settles, as `transient`, with no
+ * retry (AECI-2076). Without either option every attempt runs, unbounded.
+ */
 export async function inspectUrl(
   fetchImpl: typeof fetch,
   token: string,
   url: string,
-  opts: { site?: string; endpoint?: string; sleep?: (ms: number) => Promise<void> } = {},
+  opts: {
+    site?: string;
+    endpoint?: string;
+    sleep?: (ms: number) => Promise<void>;
+    takeAttempt?: () => boolean;
+    timeoutMs?: number;
+  } = {},
 ): Promise<InspectResult> {
   const {
     site = SEARCH_CONSOLE_SITE,
     endpoint = URL_INSPECTION_ENDPOINT,
     sleep = realSleep,
+    takeAttempt = () => true,
+    timeoutMs,
   } = opts;
-  let last: InspectResult = { ok: false, kind: 'transient', message: 'not_attempted' };
+  const init: RequestInit = {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ inspectionUrl: url, siteUrl: site }),
+  };
+  let last: InspectResult = { ok: false, kind: 'budget', message: 'not_attempted' };
   for (let attempt = 0; attempt <= INSPECT_RETRY_DELAYS_MS.length; attempt++) {
     if (attempt > 0) await sleep(INSPECT_RETRY_DELAYS_MS[attempt - 1]!);
-    let res: Response;
-    try {
-      res = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ inspectionUrl: url, siteUrl: site }),
-      });
-    } catch (error) {
-      last = {
-        ok: false,
-        kind: 'transient',
-        message: error instanceof Error ? error.message : 'network_error',
-      };
-      continue;
-    }
-    if (res.ok) {
-      try {
-        const body = (await res.json()) as {
-          inspectionResult?: { indexStatusResult?: IndexStatus };
-        };
-        return { ok: true, status: body.inspectionResult?.indexStatusResult ?? {} };
-      } catch {
-        last = { ok: false, kind: 'transient', message: 'unparseable_body' };
-        continue;
+    if (!takeAttempt()) return last;
+    let outcome: { retry: boolean; result: InspectResult };
+    if (timeoutMs === undefined) {
+      outcome = await attemptInspect(fetchImpl, endpoint, init);
+    } else {
+      const watched = await settleWithin(
+        (signal) => attemptInspect(fetchImpl, endpoint, { ...init, signal }),
+        timeoutMs,
+      );
+      if (watched.timedOut) {
+        return { ok: false, kind: 'transient', message: INSPECT_TIMEOUT_MESSAGE };
       }
+      outcome = watched.value;
     }
-    discardResponseBody(res);
-    const message = `http_${res.status}`;
-    if (res.status === 429) return { ok: false, kind: 'quota', message };
-    if (res.status === 401 || res.status === 403) return { ok: false, kind: 'auth', message };
-    if (res.status < 500) return { ok: false, kind: 'rejected', message };
-    last = { ok: false, kind: 'transient', message };
+    if (!outcome.retry) return outcome.result;
+    last = outcome.result;
   }
   return last;
 }
