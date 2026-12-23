@@ -68,7 +68,7 @@ const OPERATOR_ERASED_TOKEN = 'profile-operator-erased';
  * login starts a fresh account, as before.
  */
 export function operatorErasedFence(db: Db, userId: string): BatchStmt {
-  const erased = sql`EXISTS (SELECT 1 FROM ${auditLog} WHERE ${auditLog.entityType} = 'profile' AND ${auditLog.entityId} = ${userId} AND ${auditLog.action} = 'account.deleted' AND ${jsonExtract(auditLog.metadata, '$.operator_run')} = 1)`;
+  const erased = sql`EXISTS (SELECT 1 FROM ${auditLog} WHERE ${auditLog.entityType} = 'profile' AND ${auditLog.entityId} = ${userId} AND ${auditLog.action} = 'account.deleted' AND ${jsonExtract(auditLog.metadata, '$.operator_run')} = 'true')`;
   return abortIf(db, sql`${erased}`, OPERATOR_ERASED_TOKEN);
 }
 
@@ -86,7 +86,7 @@ export async function wasOperatorErased(db: Db, userId: string): Promise<boolean
         eq(auditLog.entityType, 'profile'),
         eq(auditLog.entityId, userId),
         eq(auditLog.action, 'account.deleted'),
-        sql`${jsonExtract(auditLog.metadata, '$.operator_run')} = 1`,
+        sql`${jsonExtract(auditLog.metadata, '$.operator_run')} = 'true'`,
       ),
     )
     .limit(1);
