@@ -102,7 +102,9 @@ export function compositionWalkQuery(
     .from(vendorEntityRows({ ...scope, fromDay, toDay }))
     .crossJoin(pageViews)
     .where(and(entityRowsJoin, HUMAN))
-    .groupBy(VIEW_DAY, internal, ownerVisit, cls, spa);
+    // By position: the bound parameters in these flags number differently in GROUP BY
+    // than in the select list, so Postgres would not see them as the same expressions.
+    .groupBy(sql.raw('1, 2, 3, 4, 5'));
 }
 
 /** The first §2.3 rule 1 test a row fails, or `counted`. */

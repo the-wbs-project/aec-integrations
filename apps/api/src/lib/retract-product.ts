@@ -1346,7 +1346,7 @@ function threadCloseAudit(args: ProductDeleteArgs, claimScope: SQL): SQL {
     metadataJson(args, 'claim_threads', 'claim deleted with its retracted product'),
     [
       ['$.claimId', raw('t."claim_id"')],
-      ['$.closedReason', raw(`'claim_removed'`)],
+      ['$.closedReason', raw(`'claim_removed'::text`)],
     ],
   );
   const cols = raw(

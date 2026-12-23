@@ -341,7 +341,7 @@ export function claimRemovedThreadDetachWhere(
   const inScope = sql`${claimThreads.claimId} IN (${args.claimIds})`;
   const metadata = jsonSet(JSON.stringify(args.metadata), [
     ['$.claimId', claimThreads.claimId],
-    ['$.closedReason', sql`'claim_removed'`],
+    ['$.closedReason', sql`'claim_removed'::text`],
   ]);
   const val = (v: string | null) => sql`${v}`;
   const audit = db.insert(auditLog).select(

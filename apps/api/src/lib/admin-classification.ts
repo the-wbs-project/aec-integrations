@@ -329,12 +329,14 @@ export async function readClassificationSummary(
         class: pageViewClassifications.class,
         views: sql<number>`count(*)`,
         // §9.8's visitor, the same expression `countDistinctVisitors` uses.
-        visitors: sql<number>`count(distinct coalesce(${pageViews.userAgentHash}, '') || '|' || coalesce(${pageViews.cfAsn}, ''))`,
+        visitors: sql<number>`count(distinct coalesce(${pageViews.userAgentHash}, '') || '|' || coalesce(${pageViews.cfAsn}::text, ''))`,
       })
       .from(pageViewClassifications)
       .innerJoin(pageViews, eq(pageViews.id, pageViewClassifications.pageViewId))
       .where(or(...pairs))
-      .groupBy(internal, pageViewClassifications.class);
+      // By position: the bound parameters in `internal` number differently in GROUP BY
+      // than in the select list, so Postgres would not see the two as one expression.
+      .groupBy(sql.raw('1'), pageViewClassifications.class);
 
     for (const r of rows) {
       const n = Number(r.views);
@@ -1040,7 +1042,7 @@ export async function readRowClassifications(
     })
     .from(pageViewClassifications)
     .where(
-      sql`${pageViewClassifications.pageViewId} IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))})`,
+      sql`${pageViewClassifications.pageViewId} IN (SELECT value::integer FROM ${jsonEach(JSON.stringify(ids))})`,
     );
 
   const latest = new Map<number, (typeof rows)[number]>();

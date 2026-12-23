@@ -337,7 +337,7 @@ export async function countViewsExcludingInternal(
  * a raw `count(distinct)` over a NULL-bearing tuple would silently under-report.
  */
 async function countDistinctVisitors(db: Db, where: SQL | undefined): Promise<number> {
-  const expr = sql<number>`count(distinct coalesce(${pageViews.userAgentHash}, '') || '|' || coalesce(${pageViews.cfAsn}, ''))`;
+  const expr = sql<number>`count(distinct coalesce(${pageViews.userAgentHash}, '') || '|' || coalesce(${pageViews.cfAsn}::text, ''))`;
   const [row] = await db.select({ value: expr }).from(pageViews).where(where);
   return Number(row?.value ?? 0);
 }
@@ -635,7 +635,7 @@ export async function metricSeries(
     // NOT the same as the window's distinct total (a visitor on three days counts
     // three times in the series, once in the total). Stated so the chart and the
     // headline number reading differently is understood rather than reported.
-    const expr = sql<number>`count(distinct coalesce(${pageViews.userAgentHash}, '') || '|' || coalesce(${pageViews.cfAsn}, ''))`;
+    const expr = sql<number>`count(distinct coalesce(${pageViews.userAgentHash}, '') || '|' || coalesce(${pageViews.cfAsn}::text, ''))`;
     const run = async (extra?: SQL): Promise<Map<string, number>> => {
       const rows = await db
         .select({ day: pageViewDay, value: expr })

@@ -318,7 +318,7 @@ export const BACKFILL_SERIES: readonly BackfillSeries[] = [
   pageViewsSeries(
     'traffic.unique_visitors',
     'human',
-    `count(distinct coalesce("user_agent_hash", '') || '|' || coalesce("cf_asn", ''))`,
+    `count(distinct coalesce("user_agent_hash", '') || '|' || coalesce("cf_asn"::text, ''))`,
     'the same page_views rows the live endpoint aggregates',
   ),
   // §4's exception (§13 D6): promote is D1's only INSERT path into `products`,
