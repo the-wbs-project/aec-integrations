@@ -23,7 +23,7 @@ Two folders hold tools that still run. They are not one-offs.
 
 ## The loose SQL files
 
-`backfill-page-view-bots.sql` and `backfill-products-promoted-at.sql` are D1 SQL too.
-`bot-classification.spec.ts` parses the first one as the classifier's reference. It sets
-`is_bot = 1`, which a Postgres boolean column refuses. Change it to `true` before any
-Postgres run.
+`backfill-page-view-bots.sql` and `backfill-products-promoted-at.sql` are D1 SQL in origin.
+`bot-classification.spec.ts` parses the first one as the classifier's reference, and runs it on
+the Postgres test database. It writes `is_bot = true` and `false` since AECI-2636.
+`backfill-products-promoted-at.sql` is still SQLite history.

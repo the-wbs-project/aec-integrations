@@ -8,6 +8,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { makeTestDb } from '../test/d1';
+
 import {
   AI_CRAWLER_LABELS,
   BOT_PURPOSES,
@@ -343,6 +345,35 @@ describe('backfill-page-view-bots.sql', () => {
 
   it('stays idempotent and leaves the rest human', () => {
     expect(sql).toContain('WHERE is_bot IS NULL');
-    expect(sql).toContain('UPDATE page_views SET is_bot = 0 WHERE is_bot IS NULL;');
+    expect(sql).toContain('UPDATE page_views SET is_bot = false WHERE is_bot IS NULL;');
+  });
+
+  it('runs on Postgres: labels a listed ASN, marks the rest human, and is idempotent', async () => {
+    const t = await makeTestDb();
+    try {
+      const at = '2026-08-01T00:00:00.000Z';
+      await t.exec(`INSERT INTO page_views (path, cf_asn, is_bot, created_at) VALUES
+        ('/aws', 16509, NULL, '${at}'), ('/google', 15169, NULL, '${at}'),
+        ('/home', 7922, NULL, '${at}'), ('/none', NULL, NULL, '${at}'),
+        ('/known', 16509, false, '${at}')`);
+      const read = async () =>
+        await t.all<{ path: string; is_bot: boolean; bot_name: string | null }>(
+          'SELECT path, is_bot, bot_name FROM page_views ORDER BY path',
+        );
+      await t.transaction(() => t.exec(sql));
+      const once = await read();
+      expect(once).toEqual([
+        { path: '/aws', is_bot: true, bot_name: 'Datacenter (AWS)' },
+        { path: '/google', is_bot: true, bot_name: 'Datacenter (Google)' },
+        { path: '/home', is_bot: false, bot_name: null },
+        // A row already classified is never touched.
+        { path: '/known', is_bot: false, bot_name: null },
+        { path: '/none', is_bot: false, bot_name: null },
+      ]);
+      await t.transaction(() => t.exec(sql));
+      expect(await read()).toEqual(once);
+    } finally {
+      t.dispose();
+    }
   });
 });

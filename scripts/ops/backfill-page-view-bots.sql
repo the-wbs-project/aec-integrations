@@ -15,9 +15,13 @@
 -- held 17,784 such rows (2026-06-23 → 2026-08-03), the majority of them datacenter
 -- crawls. Re-run it after every widening of DATACENTER_ASNS — but note it only reaches
 -- rows that are still null, so ASNs promoted to bot AFTER a run stay marked human
--- (fix those with a targeted UPDATE … SET is_bot = 1 … for the newly listed ASNs).
+-- (fix those with a targeted UPDATE … SET is_bot = true … for the newly listed ASNs).
 --
--- Run once per environment AFTER migration 0007 is applied. Prefer the AECI-582 runner,
+-- Postgres (AECI-2636): `is_bot` is a boolean column, so this file writes true and false.
+-- The AECI-582 runner below is D1 history. On Postgres, run the file in one transaction
+-- as the app role: `psql "$AECI_PG_URL_STAGING_APP" -1 -f scripts/ops/backfill-page-view-bots.sql`.
+--
+-- On D1 it ran once per environment AFTER migration 0007, through the AECI-582 runner,
 -- which dry-runs, backs up and verifies around both files:
 --   scripts/ops/2026-08-page-view-bot-backfill/run.sh --env production --apply --allow-production
 -- Idempotent: a second run matches no rows.
@@ -28,7 +32,7 @@
 --   fell 18,322 → 2,096. Recorded in docs/POST_LAUNCH_HEALTH_REPORT.md (2026-08-13).
 
 UPDATE page_views
-SET is_bot = 1,
+SET is_bot = true,
     bot_name = CASE cf_asn
       WHEN 16509 THEN 'Datacenter (AWS)'
       WHEN 14618 THEN 'Datacenter (AWS)'
@@ -154,4 +158,4 @@ WHERE is_bot IS NULL
   );
 
 -- Everything still unclassified (residential/unknown ASN, or null ASN) is human.
-UPDATE page_views SET is_bot = 0 WHERE is_bot IS NULL;
+UPDATE page_views SET is_bot = false WHERE is_bot IS NULL;
