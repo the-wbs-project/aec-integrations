@@ -5,7 +5,7 @@
  * auth-user delete.
  */
 
-import { ne } from 'drizzle-orm';
+import { and, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1597,13 +1597,21 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
       u(964),
       USER,
     );
+    // The same, on a row the erasure matches: its after_state holds the name, so the SET
+    // runs on the bare strings beside it. Postgres `jsonb_set` throws on a scalar.
+    await t.run(
+      `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, before_state, after_state, metadata, created_at)
+         VALUES (?, 'system', 'profile.updated', 'profile', ?, '"not json"', '{"display_name":"Ada"}', '"not json"', '2026-01-01T00:00:00.000Z')`,
+      u(965),
+      USER,
+    );
     const malformed = async () =>
       await t.get('SELECT before_state, metadata FROM audit_log WHERE id = ?', u(964));
     const malformedBefore = await malformed();
     const before = await t.db
       .select()
       .from(auditLog)
-      .where(ne(auditLog.id, u(964)));
+      .where(and(ne(auditLog.id, u(964)), ne(auditLog.id, u(965))));
 
     const res = await run(
       createDeleteAccountHandler(
@@ -1614,11 +1622,17 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
     );
     expect(res.status).toBe(200);
     expect(await malformed()).toEqual(malformedBefore);
+    expect(
+      await t.get(
+        'SELECT before_state::text AS b, after_state::text AS a, metadata::text AS m FROM audit_log WHERE id = ?',
+        u(965),
+      ),
+    ).toEqual({ b: '"not json"', a: '{"display_name": null}', m: '"not json"' });
 
     const rows = await t.db
       .select()
       .from(auditLog)
-      .where(ne(auditLog.id, u(964)));
+      .where(and(ne(auditLog.id, u(964)), ne(auditLog.id, u(965))));
     // Every row survives, plus the account.deleted row.
     expect(rows).toHaveLength(before.length + 1);
     const byId = new Map(rows.map((r) => [r.id, r]));

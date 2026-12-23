@@ -1514,11 +1514,12 @@ on a claim. Each changed row gets `metadata.names_cleared = 'erasure'`. No `work
 holds a name, so none changes. The audit forward to PostHog Logs never carried the states or the
 metadata (`forwardAuditBatch`, `lib/moderation-forward.ts`), so it holds no name. It does hold
 the account id, and it is outside our reach. Accounts deleted before this change are cleared by
-`scripts/ops/2026-12-audit-name-scrub/`. Its README tracks completion. A legal hold does not stop
+`apps/api/scripts/audit-name-scrub.ts`, the Postgres port of
+`scripts/ops/2026-12-audit-name-scrub/`. That folder's README tracks completion. A legal hold does not stop
 it: the hold pauses the deletion of rows, and ruling 45 says a hold never blocks a person's deletion.
 The export in `docs/runbooks/legal.md` step 2a is the record. Free text that operators type (claim
 notes, ban reasons, the erasure's request note) and the email addresses in invite and billing-email
-rows are not cleared. Every JSON function in the two statements sits behind `json_valid`, so a malformed value written by hand is skipped and cannot block an erasure. `account.spec.ts` asserts all three keys and the malformed case, and `admin-user-erasure.spec.ts` asserts that the operator erasure clears the same rows as self-deletion.
+rows are not cleared. Every JSON write in the two statements runs only on a JSON object, so a scalar or array written by hand is skipped and cannot block an erasure. (`jsonb` refuses malformed JSON, and Postgres `jsonb_set` throws on a scalar.) `account.spec.ts` asserts all three keys and the malformed case, and `admin-user-erasure.spec.ts` asserts that the operator erasure clears the same rows as self-deletion.
 
 **The one exception: `found_via` (AECI-2208, Chris's ruling 1 of 2026-11-26).** The audit row
 keeps the "How did you find us?" channel by value: `before_state.found_via` and

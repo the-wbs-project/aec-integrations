@@ -90,7 +90,7 @@ import type {
 } from '@aeci/shared';
 import { type AuditLogEntry } from '@aeci/shared/audit-log';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
-import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, or, sql, type SQLWrapper } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
@@ -626,8 +626,9 @@ export function foundViaDetailErasure(db: Db, email: string): BatchStmt[] {
 /**
  * AECI-2396 (Chris's ruling 3 of 2026-12-06): the audit keys that can hold the person's
  * name, cleared on erasure. Every row is kept; only these values become JSON `null`.
- * `scripts/ops/2026-12-audit-name-scrub/` clears the same keys on accounts deleted
- * before this change, so the two lists must stay equal.
+ * `scripts/audit-name-scrub.ts` (the Postgres port of `scripts/ops/2026-12-audit-name-scrub/`)
+ * clears the same keys on accounts deleted before this change, so the two lists must stay
+ * equal (`audit-name-scrub.spec.ts`).
  *
  * - Rows about the profile (`entity_type = 'profile'`): `display_name` in either state
  *   (`profile.updated`), and `metadata.seatName` (`notification.sent` for a seat AECi
@@ -657,25 +658,27 @@ export function auditNameErasure(db: Db, userId: string): BatchStmt[] {
     | typeof auditLog.beforeState
     | typeof auditLog.afterState
     | typeof auditLog.metadata;
-  // Every JSON function is behind `json_valid`. A malformed value written by hand
-  // would otherwise throw "malformed JSON", which `isSeatsChangedError` reads as a
-  // lost seat race, and the erasure would fail. Such a row is left as it is.
+  // A value written by hand that is not a JSON object is left as it is. Postgres
+  // `jsonb_set` throws "cannot set path in scalar" on a scalar or an array, which
+  // `isSeatsChangedError` would read as a lost seat race, and the erasure would fail.
+  // (`jsonb` holds no malformed JSON, so the D1 `json_valid` guard became this one.) A
+  // path read on a scalar is NULL, not an error, so the WHERE needs no guard.
+  const isObject = (column: SQLWrapper) => sql`${jsonType(column)} = 'object'`;
   const holdsText = (column: JsonColumn, path: string) =>
     sql`(CASE WHEN ${jsonValid(column)} THEN ${jsonType(column, sql`${path}`)} END) = 'text'`;
   const cleared = (column: JsonColumn, path: string) =>
-    sql`CASE WHEN ${jsonValid(column)} THEN ${jsonReplace(column, sql`${path}`, null)} ELSE ${column} END`;
+    sql`CASE WHEN ${isObject(column)} THEN ${jsonReplace(column, sql`${path}`, null)} ELSE ${column} END`;
   const meta = auditLog.metadata;
-  const marked = jsonSet(sql`coalesce(${meta}, '{}')`, [
-    ['$.names_cleared', NAMES_CLEARED_BY_ERASURE],
-  ]);
-  const markedValid = sql`CASE WHEN ${jsonValid(sql`coalesce(${meta}, '{}')`)} THEN ${marked} ELSE ${meta} END`;
+  const metaOrEmpty = sql`coalesce(${meta}, '{}')`;
+  const marked = jsonSet(metaOrEmpty, [['$.names_cleared', NAMES_CLEARED_BY_ERASURE]]);
+  const markedValid = sql`CASE WHEN ${isObject(metaOrEmpty)} THEN ${marked} ELSE ${meta} END`;
   return [
     db
       .update(auditLog)
       .set({
         beforeState: cleared(auditLog.beforeState, profileStates),
         afterState: cleared(auditLog.afterState, profileStates),
-        metadata: sql`CASE WHEN ${jsonValid(sql`coalesce(${meta}, '{}')`)} THEN ${jsonReplace(marked, sql`${profileMetadata}`, null)} ELSE ${meta} END`,
+        metadata: sql`CASE WHEN ${isObject(metaOrEmpty)} THEN ${jsonReplace(marked, sql`${profileMetadata}`, null)} ELSE ${meta} END`,
       })
       .where(
         and(
