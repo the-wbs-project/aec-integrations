@@ -274,7 +274,7 @@ The values below are quoted from `INDEX_SETTINGS` in `packages/shared/src/algoli
   > it on the way out, and they must keep agreeing. The drift check (`apps/api/src/lib/algolia-drift.ts`)
   > counts records only, so it cannot see two writers disagree about a field. The guard is
   > `apps/api/src/lib/algolia-builder-parity.spec.ts`, which builds every integrations record
-  > through both writers and requires them equal (AECI-1939). A facet is **context-free**: with no product to read the arrow
+  > through both writers and requires them equal (AECI-1939). On the Postgres flip draft the spec is skipped, because the datatool builders are still D1 SQL. AECI-2637 retires them (AECI-2624). A facet is **context-free**: with no product to read the arrow
   > against, `a_to_b` names nothing a searcher can act on, and carrying both arrows would show
   > "One-way" twice, split by an endpoint ordering the reader cannot see. `presentedDirection()`
   > in `packages/shared/src/integration-context.ts` is the single rule. (The integrations tab is
