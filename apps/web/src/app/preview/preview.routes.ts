@@ -179,7 +179,15 @@ export const previewRoutes: Routes = [
   // empty, no-site-address and failed states, for review without a session.
   {
     path: 'admin-seo',
+    providers: [provideAdminChipTones()],
     loadComponent: () => import('./admin-seo/admin-seo-preview').then((m) => m.AdminSeoPreview),
+  },
+  // AECI-936 — Panel 4 of `/admin/seo`, the Google pull's ledger, once per state.
+  {
+    path: 'admin-seo-pulls',
+    providers: [provideAdminChipTones()],
+    loadComponent: () =>
+      import('./admin-seo-pulls/admin-seo-pulls-preview').then((m) => m.AdminSeoPullsPreview),
   },
   // AECI-1223 — `/admin/email` over a fake API, so the summary, the sign-in panel and
   // the sends list render without an admin session.

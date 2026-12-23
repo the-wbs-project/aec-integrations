@@ -7,13 +7,14 @@
  * Worker's `requireAdmin()` decides who may read. Called only from
  * `afterNextRender` and user actions, never during SSR render.
  *
- * All three endpoints are reads. None writes an audit row or is rate limited.
+ * All four endpoints are reads. None writes an audit row or is rate limited.
  */
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  SearchConsolePullsResponse,
   SeoFunnelResponse,
   SeoQueueQuery,
   SeoQueueResponse,
@@ -38,6 +39,15 @@ export class AdminSeoApi {
    *  (Panel 3, AECI-823). Takes no parameters. */
   funnel(): Promise<SeoFunnelResponse> {
     return firstValueFrom(this.http.get<SeoFunnelResponse>('/api/admin/seo/funnel'));
+  }
+
+  /** `GET /api/admin/seo/search-console-pulls`: the Google per-page pull's ledger,
+   *  its holes with their re-pull commands, and its last ten runs (Panel 4,
+   *  AECI-936). Takes no parameters and starts nothing. */
+  searchConsolePulls(): Promise<SearchConsolePullsResponse> {
+    return firstValueFrom(
+      this.http.get<SearchConsolePullsResponse>('/api/admin/seo/search-console-pulls'),
+    );
   }
 
   /** `GET /api/admin/seo/trend?weeks=`: complete ISO weeks, newest first (Panel 2). */

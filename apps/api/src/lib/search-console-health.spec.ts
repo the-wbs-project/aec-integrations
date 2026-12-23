@@ -17,11 +17,14 @@ import {
   checkSearchConsoleStale,
   dayRanges,
   lastScheduledSearchConsoleRun,
+  nextScheduledSearchConsoleRun,
   readSearchConsoleLedger,
   searchConsoleGaps,
   searchConsolePagesAlertReason,
   searchConsolePullEnabled,
   searchConsoleRepullCommand,
+  searchConsoleRunCounts,
+  repullCommandInReason,
 } from './search-console-health';
 import type { SearchConsolePagesChunkResult } from './search-console-pages';
 import { SEARCH_CONSOLE_CANONICAL_HOST } from './search-console-url-entity';
@@ -322,6 +325,48 @@ describe('lastScheduledSearchConsoleRun', () => {
     expect(lastScheduledSearchConsoleRun(new Date('2026-12-14T00:00:00.000Z')).toISOString()).toBe(
       '2026-12-13T22:00:00.000Z',
     );
+  });
+});
+
+describe('nextScheduledSearchConsoleRun', () => {
+  it('is the first Sunday 22:00 UTC after now, never now itself', () => {
+    const next = (iso: string) => nextScheduledSearchConsoleRun(new Date(iso)).toISOString();
+    expect(next('2026-12-16T12:00:00.000Z')).toBe('2026-12-20T22:00:00.000Z');
+    expect(next('2026-12-20T21:59:59.000Z')).toBe('2026-12-20T22:00:00.000Z');
+    expect(next('2026-12-20T22:00:00.000Z')).toBe('2026-12-27T22:00:00.000Z');
+    expect(next('2026-12-20T23:00:00.000Z')).toBe('2026-12-27T22:00:00.000Z');
+  });
+});
+
+describe('repullCommandInReason', () => {
+  it('reads back the command the alert reason carries, and nothing else', () => {
+    const command = searchConsoleRepullCommand({
+      days: { from: '2026-12-08', through: '2026-12-09' },
+    });
+    expect(
+      repullCommandInReason(`did not finish clean: day=http. Re-pull: ${command} See docs/x.md.`),
+    ).toBe(command);
+    expect(repullCommandInReason('no_creds')).toBeNull();
+    expect(repullCommandInReason(null)).toBeNull();
+  });
+});
+
+describe('searchConsoleRunCounts', () => {
+  it('sums the chunks, counts an emptied day as failed, and is null with no results', () => {
+    const chunk = {
+      days: { ledgered: 10, failed: 1, emptied: 2 },
+      windows: { written: 3, failed: 1, emptied: 0 },
+      rows: { daily: 100, queryWindows: 20, pulls: 10, windowPulls: 3 },
+    };
+    expect(searchConsoleRunCounts({ results: [chunk, chunk] })).toEqual({
+      days_written: 20,
+      days_failed: 6,
+      windows_written: 6,
+      windows_failed: 2,
+      rows_written: 240,
+    });
+    expect(searchConsoleRunCounts({ reason: 'detail truncated' })).toBeNull();
+    expect(searchConsoleRunCounts(null)).toBeNull();
   });
 });
 

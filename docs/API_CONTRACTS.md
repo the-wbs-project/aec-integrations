@@ -6512,15 +6512,15 @@ stale click cannot land on a different row.
 
 #### Search console: `GET /api/admin/seo/queue`, `GET /api/admin/seo/trend`, `GET /api/admin/seo/funnel`, `GET /api/admin/seo/search-console-pulls` (specified by AECI-817; queue and trend shipped by AECI-818, funnel by AECI-823, search-console-pulls by AECI-936)
 
-The three reads behind `/admin/seo` (`ADMIN_PANEL_SPEC.md` §5.24). AECI-818 built the queue and
-the trend. AECI-823 built the funnel.
+The four reads behind `/admin/seo` (`ADMIN_PANEL_SPEC.md` §5.24). AECI-818 built the queue and
+the trend. AECI-823 built the funnel. AECI-936 built the pull ledger, which has no `notes`.
 Contract file `packages/shared/src/api/admin-seo.ts`, handlers `apps/api/src/routes/admin-seo.ts`.
-All three register on `authAdmin` behind `requireAdmin()`.
+All four register on `authAdmin` behind `requireAdmin()`.
 
-**Conventions for all three.** Read-only: no `audit_log` row (ADR 0022) and no `rateLimit()`
+**Conventions for all four.** Read-only: no `audit_log` row (ADR 0022) and no `rateLimit()`
 (ADR 0026, reads are never limited). `private, no-store`, no `Cache-Tag`. Responses are
 validated with `validateResponseInDev`. Every URL is absolute, built with `publicSiteBase(env)`.
-Every response carries `generated_at` and `notes`, the console envelope, because a crawl count
+Every response but the pull ledger carries `generated_at` and `notes`, the console envelope, because a crawl count
 can be wrong in the ways §5.24.4 lists. That is the opposite of `/api/admin/reindex`, whose
 queue depth cannot be qualified. Engines are `google` and `bing` in every shape, from the start.
 
@@ -6795,13 +6795,16 @@ Errors: none beyond the admin guard's 401 and 403.
 ##### `GET /api/admin/seo/search-console-pulls` (AECI-936, shipped)
 
 The Google per-page pull's ledger, so a hole is visible and can be pulled again with one command.
-No panel yet (`ADMIN_PANEL_SPEC.md` §5.24). Derivation in `apps/api/src/lib/search-console-health.ts`.
+Read by Panel 4 of `/admin/seo` (`ADMIN_PANEL_SPEC.md` §5.24.7a). Derivation in `apps/api/src/lib/search-console-health.ts`.
 `requireAdmin()`, read-only, no query parameters, no audit row, no limiter.
 
 ```
 GET /api/admin/seo/search-console-pulls
 → 200 {
     generated_at: "2026-12-16T12:00:00.000Z",
+    configured: true,
+    next_run_at: "2026-12-20T22:00:00.000Z",
+    today: "2026-12-16",
     floor: "2026-07-05",
     weekly: { start: "2026-11-30", end: "2026-12-13" },
     newest_pulled_day: "2026-12-13",
@@ -6811,9 +6814,11 @@ GET /api/admin/seo/search-console-pulls
         repull_command: "pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-10-10 --through 2026-10-10 --apply --allow-production" }
     ],
     repull_all_command: "pnpm --filter @aeci/api ops:search-console-repull -- --env production --all --apply --allow-production",
+    repull_weekly_command: "pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-11-30 --through 2026-12-13 --window-from 2026-11-30 --window-through 2026-12-13 --apply --allow-production",
     days: [ { day: "2026-07-05", pulled: true, rows: 3, truncated: false, fetched_at: "…", source: "backfill" }, … ],
     windows: [ { window_end: "2026-08-01", window_start: "2026-07-05", pulled: true, rows: 4, truncated: false, fetched_at: "…", source: "weekly" }, … ],
-    runs: [ { started_at: "…", finished_at: "…", outcome: "ok", run_id: "…", chunk: 1, trigger: "cron", reason: null } ]
+    runs: [ { started_at: "…", finished_at: "…", outcome: "ok", run_id: "…", chunk: 0, trigger: "cron", reason: null, repull_command: null,
+              counts: { days_written: 14, days_failed: 0, windows_written: 2, windows_failed: 0, rows_written: 4218 } } ]
   }
 ```
 
@@ -6823,6 +6828,14 @@ other fields are null. `windows` lists every 28-day window end since 2026-08-01 
 `source` is `weekly`, `backfill` or `repull`. `freshness.note` is `search_console_not_connected`,
 `search_console_stale` or null. `runs` are the newest ten `search-console-pages` `job_runs` rows,
 newest first. `reason` on a failed run names the days and windows and the re-pull command.
+
+Added with Panel 4. `configured` is false on a tier that cannot pull (no `GSC_SA_KEY_JSON`,
+`INDEXNOW_KEY` or `PUBLIC_SITE_URL`), and then `next_run_at` is null. `next_run_at` is the next
+Sunday 22:00 UTC. `today` is the Pacific date, so a client can tell the days after `weekly.end`, which
+Google has not finished reporting, from missing ones. `repull_weekly_command` re-pulls `weekly`.
+`runs[].repull_command` is the command inside `reason`, or null. `runs[].counts` sums the run's
+chunks, and is null when the row holds no report (in flight, crashed, or cut by the size cap).
+`*_failed` counts a failed call, or an empty answer for a day or window that holds rows.
 
 #### Admin panel reads (AECI-574 / Phase 8.3 P1.1, extended by AECI-577 / P1.3, AECI-579 / P1.5, AECI-580 / P1.6, and AECI-586 / P5.1)
 

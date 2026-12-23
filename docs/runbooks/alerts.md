@@ -2796,10 +2796,14 @@ second run leaves what the first did. The reconcile queue runs one message at a 
 (`max_concurrency: 1`), so a re-pull and the Sunday run never interleave. A day either holds one
 run's rows and its ledger row, or no ledger row.
 
-**1. Find what to pull.** Use the command the alert printed. Or read the gaps. Sign in to the site
-as an admin, then open this URL in the same browser. `gaps` lists each hole with its
-`repull_command`. `days` and `windows` give every day and window since the floor with its ledger
-state. `runs` gives the newest ten runs.
+**1. Find what to pull.** Use the command the alert printed. Or open `/admin/seo` and read the last
+panel, "Is the Google data complete?". "What to pull again" lists each hole with its command and a
+Copy button. "Days" and "Query windows" show every day and window since the floor. A recent day that
+reads "waiting for the next run" or "not reported yet" is normal. "Last ten runs" gives each run's
+result, counts and reason. The copied command already has `--apply`. Delete
+`--apply --allow-production` from it to dry-run it first.
+
+The panel shows no command on a tier with no Google key. The same data as JSON, signed in as an admin:
 
 ```
 https://www.aecintegrations.com/api/admin/seo/search-console-pulls
@@ -2822,9 +2826,9 @@ Edit. The script finds the queue id by name. Add `--apply --allow-production` to
 pnpm --filter @aeci/api ops:search-console-repull -- --env production --from 2026-12-01 --through 2026-12-07 --apply --allow-production
 ```
 
-**4. Watch it.** Open `/admin/system` and read the `search-console-pages` row, or the `runs` list
-from step 1. A clean run reads `outcome: ok` on every message of the `runId`. A run that fails sends
-the same email with what is still missing. When it ends, read step 1 again. `gaps` should be empty.
+**4. Watch it.** Reload `/admin/seo` and read "Last ten runs", or open `/admin/system` and read the
+`search-console-pages` row. A clean run reads "Succeeded" on every part. A run that fails sends the
+same email with what is still missing. When it ends, "What to pull again" should read "Nothing".
 
 **Limits.** A range is clamped to the floor and to the newest complete day. A day or window inside
 the newest 14 days is asked with the final-days call first. A window that ends after Google's
