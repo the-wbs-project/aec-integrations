@@ -172,11 +172,17 @@ export class AppPgClient {
       typeof config === 'string'
         ? { text: config, values: stripNulParams(values) }
         : ({ ...config, values: stripNulParams(config.values ?? values) } as pg.QueryConfig);
-    const run = () =>
-      this.serial(async () => {
+    // The batch check and the queue entry happen in one synchronous step. A write awaits
+    // the freeze check between `waitForBatch` above and here, and a batch may take the
+    // connection in that gap. Its BEGIN is queued only after it holds the connection, so a
+    // statement that finds no batch here and queues at once always runs before BEGIN.
+    const run = (): Promise<pg.QueryResult> => {
+      if (this.owner !== null && !this.ownsBatch()) return this.waitForBatch().then(run);
+      return this.serial(async () => {
         const client = await this.connection();
         return timedQuery('query', text, () => client.query(query));
       });
+    };
     // Inside a transaction a retry would run outside it, so only a lone read retries.
     if (write || this.ownsBatch()) return gated(write, this.check, run);
     try {
