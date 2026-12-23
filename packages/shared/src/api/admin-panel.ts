@@ -1271,8 +1271,8 @@ export type AdminSnapshotSource = (typeof ADMIN_SNAPSHOT_SOURCES)[number];
  *
  * 400 rather than 180 for `page_views` because storage was never the binding
  * constraint (280 MB vs 125 MB against D1's 10 GB limit); **irreversibility**
- * is. D1 Time Travel recovers only ~30 days, so a prune past that is permanent,
- * and 400 days is the first window that keeps year-over-year comparison
+ * is. The database restore reaches back only days (D1 Time Travel kept ~30, PlanetScale
+ * point-in-time restore keeps 2, ADR 0065 §4.2), so a prune is permanent, and 400 days is the first window that keeps year-over-year comparison
  * possible with ~5 weeks of overlap. `job_runs` is operational, not historical.
  *
  * `metrics_daily` deliberately has NO entry: its retention is indefinite, it is
@@ -1317,11 +1317,18 @@ export const OWNERSHIP_SYNC_DELIVERIES_RETENTION_DAYS = 400;
 /**
  * Floor for the `PAGE_VIEWS_RETENTION_DAYS` / `JOB_RUNS_RETENTION_DAYS` /
  * `NOTIFICATION_SENDS_RETENTION_DAYS` / `NOTIFICATION_DELIVERY_EVENTS_RETENTION_DAYS` /
- * `USER_ACTIVITY_RETENTION_DAYS` / `OWNERSHIP_SYNC_DELIVERIES_RETENTION_DAYS` env overrides (`apps/api/src/env.ts`). D1 Time Travel recovers roughly 30 days, so
- * a window shorter than that would delete rows past the point of any recovery
- * the moment it took effect. An override below this floor is ignored, not
- * clamped — a typo'd `4` should fall back to the reviewed default, not quietly
- * become the shortest legal window.
+ * `USER_ACTIVITY_RETENTION_DAYS` / `OWNERSHIP_SYNC_DELIVERIES_RETENTION_DAYS` env overrides (`apps/api/src/env.ts`).
+ * An override below this floor is ignored, not clamped — a typo'd `4` should fall back
+ * to the reviewed default, not quietly become the shortest legal window.
+ *
+ * Why 30 on Postgres (AECI-2635, ADR 0065 §4.2). The floor was set to D1 Time Travel's
+ * 30-day horizon. PlanetScale's point-in-time restore reaches back only 2 days, so the
+ * backup no longer explains the number. It stays at 30 anyway. Its job is the typo
+ * guard, and lowering it toward 2 would let a typo'd `4` delete a year of rows at the
+ * next 03:00 run with no restore that could bring them back. Every window a valid
+ * override can set is already past the 2-day horizon, so matching the backup would
+ * protect nothing and weaken the guard. ADR 0065 lists this floor among the
+ * references the flip re-points. It does not ask for a new value.
  */
 export const MIN_RETENTION_DAYS = 30;
 

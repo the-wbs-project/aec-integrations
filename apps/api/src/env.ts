@@ -743,7 +743,8 @@ export type Env = {
    * Same declare-the-seam posture as `PAGE_VIEWS_MIN_BOT_SCORE` above.
    *
    * Parsed by `resolveRetentionDays` (`lib/retention-prune.ts`): must be a
-   * finite integer `>= MIN_RETENTION_DAYS` (30 — D1 Time Travel's horizon).
+   * finite integer `>= MIN_RETENTION_DAYS` (30, a typo guard; why it stays 30 on
+   * Postgres is on the constant in `@aeci/shared`).
    * Anything else is IGNORED and logged, not clamped: a typo'd `4` must fall
    * back to the reviewed default rather than quietly becoming the shortest legal
    * window, because the mistake it would cause is unrecoverable.

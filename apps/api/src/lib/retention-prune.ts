@@ -16,10 +16,11 @@
  *
  * ─── The one hazard that matters ─────────────────────────────────────────────
  *
- * Pruning raw `page_views` is irreversible in D1 — D1 Time Travel recovers only
- * ~30 days — and `metrics_daily` (§7.1 / AECI-581) is the only D1 aggregate that
- * survives it. If this job outruns the 00:15 snapshot cron, that day's totals are
- * gone from D1: no snapshot, no raw rows to recompute from. So the gate below
+ * Pruning raw `page_views` is irreversible in the database — PlanetScale's
+ * point-in-time restore reaches back only 2 days (ADR 0065 §4.2), and every row this
+ * job deletes is far older — and `metrics_daily` (§7.1 / AECI-581) is the only
+ * aggregate that survives it. If this job outruns the 00:15 snapshot cron, that day's
+ * totals are gone from the database: no snapshot, no raw rows to recompute from. So the gate below
  * verifies a `metrics_daily` row exists for EVERY day inside the cut window
  * before deleting anything, rather than trusting that the schedule held. Since
  * AECI-1228 the rows themselves survive in the R2 archive, and rule 5 refuses a
@@ -354,7 +355,7 @@ export function resolveRetentionDays(
   }
   if (parsed < MIN_RETENTION_DAYS) {
     onInvalid?.(
-      `${parsed} is below the ${MIN_RETENTION_DAYS}-day floor (D1 Time Travel's recovery horizon)`,
+      `${parsed} is below the ${MIN_RETENTION_DAYS}-day floor (the typo guard; see MIN_RETENTION_DAYS)`,
     );
     return fallbackDays;
   }
