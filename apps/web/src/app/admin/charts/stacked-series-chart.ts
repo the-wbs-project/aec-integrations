@@ -3,7 +3,7 @@ import { Component, computed, input, signal } from '@angular/core';
 import { buildTimeAxis, categoryLabels, valueLabels } from './axis';
 import { ChartDataTable } from './chart-data-table';
 import { ChartLegend, slotNeedsRelief, type ChartLegendItem } from './chart-legend';
-import { areaPath, barPath, indexAtFraction, stackSeries } from './geometry';
+import { areaPath, barPath, indexAtFraction, stackSeries, stackTotals } from './geometry';
 import { formatThousands } from './format';
 import { slotClass, type ChartSeries } from './chart-types';
 
@@ -187,7 +187,14 @@ export class StackedSeriesChart {
       series: this.series().map((s) => s.values),
       stacked: true,
       gap: this.area() ? 0 : COLUMN_GAP,
+      targetTicks: this.targetTicks(),
     }),
+  );
+
+  /** Never more steps than the tallest column has units: values here are whole counts, and
+   *  a half step prints its rounded label twice ("0 0 1 1"). */
+  private readonly targetTicks = computed(() =>
+    Math.min(4, Math.max(1, ...stackTotals(this.series().map((s) => s.values)))),
   );
 
   /** The date row's labels, thinned per container width (AECI-2091). */

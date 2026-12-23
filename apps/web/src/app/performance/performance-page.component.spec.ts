@@ -163,6 +163,12 @@ describe('PerformancePage', () => {
       expect(vendor).not.toContain('third party');
     });
 
+    it('shows AI assistants as one source, and says the count is too low (AECI-2544)', async () => {
+      const { el } = await mount('default', 'operator');
+      expect(text(el.querySelector('[data-perf-breakdown="sources"]'))).toContain('AI assistants');
+      expect(text(el.querySelector('[data-perf-ai-note]'))).toContain('the real number is higher');
+    });
+
     it('shows hidden cells as "Hidden for privacy", last, with no count, flag or total', async () => {
       const { el } = await mount('default', 'vendor');
       const sources = el.querySelector('[data-perf-breakdown="sources"]')!;

@@ -65,6 +65,12 @@ describe('StackedSeriesChart', () => {
     expect(marks(el)).toHaveLength(5);
   });
 
+  it('steps the axis in whole counts when the counts are small (AECI-2544)', () => {
+    const el = render([{ key: 'a', label: 'A', slot: 1, values: [1, 0, 2] }]);
+    // One gridline per count: half steps would print "0 1 1 2 2" once rounded.
+    expect(el.querySelectorAll('svg line')).toHaveLength(3);
+  });
+
   it('scales to the stack TOTAL, so the top segment never escapes the axis', () => {
     const el = render([
       { key: 'a', label: 'A', slot: 1, values: [60] as number[] },

@@ -7,6 +7,7 @@ export * from './admin-connector-catalogs';
 export * from './admin-connectors';
 export * from './admin-email';
 export * from './admin-licenses';
+export * from './admin-ai-traffic';
 export * from './admin-panel';
 export * from './admin-reason';
 // AECI-2452: the AECi move and the move request queue.

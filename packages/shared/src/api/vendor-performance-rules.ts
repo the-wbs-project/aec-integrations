@@ -26,6 +26,17 @@
 export const SMALL_GROUP_FLOOR = 5;
 
 /**
+ * The one source cell that holds every arrival whose referring site was an AI assistant
+ * (AECI-2544). `lib/referrer-classification.ts` in the API lists the hosts. The report
+ * and the CSV carry this value; the page shows its own localized label.
+ *
+ * **PENDING RULING 2026-12-23:** one cell for all assistants, not one per assistant. The
+ * counts are single digits, so a cell each would sit under {@link SMALL_GROUP_FLOOR} and
+ * hide other sources beside it. The operator sees each assistant on `/admin/ai-traffic`.
+ */
+export const AI_ASSISTANT_SOURCE_KEY = 'AI assistants';
+
+/**
  * The small-sample threshold (§5.3 "Small sample"). Below this many counted views in
  * the window, the breakdowns are withheld and the counts stay.
  *

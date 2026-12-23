@@ -43,8 +43,9 @@
  * 2. **Crawls**, both windows: `is_bot = 1 AND NOT_INTERNAL` rows of the entity,
  *    grouped by window half, `bot_name` and entity columns. No class or owner filter:
  *    a crawl is a request, not a person.
- * 3. **Breakdowns**, current window: counted rows grouped by `referrer_source`,
- *    `cf_country` and whether the row is an SPA hop.
+ * 3. **Breakdowns**, current window: counted rows grouped by `referrer_source`
+ *    (AI assistants named from the host, AECI-2544), `cf_country` and whether the row is
+ *    an SPA hop.
  *
  * Small reads beside them: the vendor row, its owned products, the classification
  * ledger (one row per day and version), the degraded-day set from `metrics_daily`, the
@@ -174,6 +175,7 @@ import {
 } from './vendor-performance-search';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
+import { attributedReferrerSource } from './referrer-classification';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -720,7 +722,8 @@ export function breakdownWalkQuery(
   const spa = sql<number>`case when "page_views"."navigation" = 'spa' then 1 else 0 end`;
   return db
     .select({
-      source: pageViews.referrerSource,
+      // AECI-2544: AI assistant hosts fold into one source, read from the stored host.
+      source: attributedReferrerSource,
       country: pageViews.cfCountry,
       spa,
       views: sql<number>`count(*)`,
@@ -728,7 +731,7 @@ export function breakdownWalkQuery(
     .from(vendorEntityRows({ ...scope, fromDay: w.from, toDay: w.to }))
     .crossJoin(pageViews)
     .where(and(entityRowsJoin, HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT, classPredicate))
-    .groupBy(pageViews.referrerSource, pageViews.cfCountry, spa);
+    .groupBy(attributedReferrerSource, pageViews.cfCountry, spa);
 }
 
 /**

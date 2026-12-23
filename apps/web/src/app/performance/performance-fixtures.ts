@@ -22,6 +22,7 @@ import type {
   VendorPerformanceResponse,
 } from '@aeci/shared/api/vendor-performance';
 import {
+  AI_ASSISTANT_SOURCE_KEY,
   CRAWL_DISPLAY_GROUPS,
   type CrawlDisplayGroup,
   DEFAULT_SEARCH_PAGE_SORT,
@@ -251,7 +252,7 @@ const SOURCES: readonly (readonly [string, number])[] = [
   ['Direct', 18],
   ['Bing', 7],
   ['linkedin.com', 4],
-  ['chatgpt.com', 3],
+  [AI_ASSISTANT_SOURCE_KEY, 3],
   ['procore.com', 2],
 ];
 
@@ -432,10 +433,10 @@ function largeWorld(): FixtureWorld {
       ['Direct', 1210],
       ['Bing', 388],
       ['linkedin.com', 141],
-      ['chatgpt.com', 96],
+      [AI_ASSISTANT_SOURCE_KEY, 96],
       ['procore.com', 52],
       ['autodesk.com', 31],
-      ['perplexity.ai', 3],
+      ['Reddit', 3],
     ],
     countries: [
       ['US', 2369],

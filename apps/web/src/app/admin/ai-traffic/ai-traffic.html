@@ -1,0 +1,297 @@
+<!-- /admin/ai-traffic, §5.3a (AECI-2544). Crawlers first, then the people they may lead to. -->
+<section aria-labelledby="admin-ai-heading">
+  <h2 id="admin-ai-heading" class="text-(--text-primary)" i18n="@@admin.aiTraffic.heading">
+    AI traffic
+  </h2>
+  <p [class]="captionClass" class="mt-2" i18n="@@admin.aiTraffic.subheading">
+    What AI crawlers read on the site, and the visitors AI assistants sent. All days are UTC.
+  </p>
+
+  <div [class]="f.toolbar" class="border-b border-(--border-default) pb-6">
+    <div [class]="f.group">
+      <span id="admin-ai-range-label" [class]="f.label" i18n="@@admin.aiTraffic.filter.range"
+        >Date range</span
+      >
+      <div role="group" aria-labelledby="admin-ai-range-label" [class]="f.seg">
+        @for (days of rangeOptions; track days) {
+        <button
+          type="button"
+          (click)="setRange(days)"
+          [attr.aria-pressed]="rangeDays() === days"
+          [class]="f.option"
+        >
+          @if (rangeDays() === days) {
+          <aec-icon name="check" decorative [size]="4" />
+          }
+          <span i18n="@@admin.aiTraffic.filter.range.option">{{ days }} days</span>
+        </button>
+        }
+      </div>
+    </div>
+  </div>
+
+  @if (loadFailed()) {
+  <div [class]="panelClass" class="mt-6" role="alert">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.aiTraffic.error.body">
+      AI traffic data could not be loaded.
+    </p>
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="load()"
+      i18n="@@admin.aiTraffic.error.retry"
+    >
+      Try again
+    </button>
+  </div>
+  } @else if (loading()) {
+  <p class="mt-6 text-t-16 text-(--text-secondary)" i18n="@@admin.aiTraffic.loading">
+    Loading AI traffic data…
+  </p>
+  } @else {
+  <p class="mt-6 text-t-13 text-(--text-secondary)">
+    <span i18n="@@admin.aiTraffic.window">Window</span>
+    <span class="ms-1 font-semibold tabular-nums text-(--text-primary)">{{ windowLabel() }}</span>
+  </p>
+
+  <div class="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+    <aec-stat-tile
+      [label]="crawlTileLabel"
+      [value]="crawlTotal()"
+      [series]="crawlDaily()"
+      [categories]="dayLabels()"
+      [categoryHeader]="dayHeader"
+      [tableCaption]="crawlTileLabel"
+      [slot]="2"
+    />
+    <aec-stat-tile
+      [label]="fetchTileLabel"
+      [value]="fetchTotal()"
+      [caveat]="fetchCaveat"
+      [series]="fetchDaily()"
+      [categories]="dayLabels()"
+      [categoryHeader]="dayHeader"
+      [tableCaption]="fetchTileLabel"
+      [slot]="6"
+    />
+    <aec-stat-tile
+      [label]="visitTileLabel"
+      [value]="visitTotal()"
+      [caveat]="visitCaveat"
+      [series]="visitDaily()"
+      [categories]="dayLabels()"
+      [categoryHeader]="dayHeader"
+      [tableCaption]="visitTileLabel"
+      [slot]="1"
+    />
+  </div>
+
+  <section [class]="panelClass" class="mt-6" aria-labelledby="admin-ai-purpose-heading">
+    <h3
+      id="admin-ai-purpose-heading"
+      class="text-(--text-primary)"
+      i18n="@@admin.aiTraffic.purpose.heading"
+    >
+      AI crawler requests per day
+    </h3>
+    <p [class]="noteClass" class="mt-2" i18n="@@admin.aiTraffic.purpose.note">
+      A request is one page read by a crawler. It does not mean the page was indexed, used to train
+      a model or cited in an answer.
+    </p>
+    @if (crawlTotal() > 0) {
+    <aec-stacked-series-chart
+      class="mt-4 block"
+      [series]="purposeSeries()"
+      [categories]="dayLabels()"
+      [categoryHeader]="dayHeader"
+      [ariaLabel]="purposeChartLabel"
+      [emptyLabel]="noCrawls"
+      [area]="rangeDays() > 30"
+    />
+    } @else {
+    <p class="mt-4 text-t-14 text-(--text-secondary)">{{ noCrawls }}</p>
+    }
+  </section>
+
+  @if (crawler()) {
+  <section [class]="panelClass" class="mt-6" aria-labelledby="admin-ai-crawlers-heading">
+    <h3
+      id="admin-ai-crawlers-heading"
+      class="text-(--text-primary)"
+      i18n="@@admin.aiTraffic.crawlers.heading"
+    >
+      Requests by crawler
+    </h3>
+    <p [class]="noteClass" class="mt-2" i18n="@@admin.aiTraffic.crawlers.note">
+      Crawlers got finer labels on 2026-12-21. Before then, OpenAI's search crawler and its
+      assistant shared the label "OpenAI", and PerplexityBot included Perplexity's assistant.
+      ClaudeBot included some of Claude's assistant fetches until November 2026.
+    </p>
+    <div
+      [class]="t.region"
+      class="mt-4"
+      role="region"
+      tabindex="0"
+      aria-labelledby="admin-ai-crawlers-heading"
+    >
+      <table [class]="t.table" class="min-w-[28rem]">
+        <caption [class]="t.caption" i18n="@@admin.aiTraffic.crawlers.caption">
+          AI crawlers by requests in the window
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col" [class]="t.head">{{ crawlerLabel }}</th>
+            <th scope="col" [class]="t.head" i18n="@@admin.aiTraffic.header.purpose">Purpose</th>
+            <th scope="col" [class]="t.headNum">{{ requestsHeader }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of crawlerRows(); track row.name) {
+          <tr [class]="t.row">
+            <th scope="row" [class]="t.rowHead">{{ row.name }}</th>
+            <td [class]="t.cell">{{ row.purpose }}</td>
+            <td [class]="t.num">{{ row.total }}</td>
+          </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section [class]="panelClass" class="mt-6" aria-labelledby="admin-ai-crawler-heading">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <h3
+        id="admin-ai-crawler-heading"
+        class="text-(--text-primary)"
+        i18n="@@admin.aiTraffic.crawler.heading"
+      >
+        One crawler in detail
+      </h3>
+      <aec-select
+        [label]="crawlerLabel"
+        [options]="crawlerOptions()"
+        [value]="crawlerName()"
+        idPrefix="admin-ai-crawler"
+        (changed)="crawlerName.set($event)"
+      />
+    </div>
+    <div class="mt-6 grid gap-8 lg:grid-cols-2">
+      <div class="min-w-0">
+        <h4 class="text-(--text-primary)" i18n="@@admin.aiTraffic.crawler.days">
+          Requests per day
+        </h4>
+        <aec-stacked-series-chart
+          class="mt-4 block"
+          [series]="crawlerSeries()"
+          [categories]="dayLabels()"
+          [categoryHeader]="dayHeader"
+          [ariaLabel]="crawlerChartLabel()"
+          [emptyLabel]="noCrawls"
+          [area]="rangeDays() > 30"
+        />
+      </div>
+      <div class="min-w-0">
+        <h4 class="text-(--text-primary)" i18n="@@admin.aiTraffic.crawler.pages">
+          Most requested pages
+        </h4>
+        <aec-horizontal-bar-chart
+          class="mt-4"
+          [data]="crawlerPages()"
+          [categoryHeader]="pageHeader"
+          [valueHeader]="requestsHeader"
+          [ariaLabel]="crawlerPagesLabel()"
+          [emptyLabel]="noCrawls"
+          [total]="crawler()!.total"
+          [slot]="crawlerSeries()[0]!.slot"
+        />
+      </div>
+    </div>
+  </section>
+  }
+
+  <section [class]="panelClass" class="mt-6" aria-labelledby="admin-ai-visits-heading">
+    <h3
+      id="admin-ai-visits-heading"
+      class="text-(--text-primary)"
+      i18n="@@admin.aiTraffic.visits.heading"
+    >
+      Visits from AI assistants
+    </h3>
+    <p [class]="noteClass" class="mt-2" i18n="@@admin.aiTraffic.visits.note">
+      This counts arrivals by people where the browser named an AI assistant as the referring site.
+      It is an undercount. Many assistants and apps send no referring site, and those visits count
+      as Direct. In September 2026, 51 visits carried a ChatGPT link tag and only 2 of them named
+      ChatGPT as the referring site. We do not store that tag. A visit that asks not to be tracked
+      keeps no site, and Google's AI answers count as Google.
+    </p>
+    @if (visitTotal() > 0) {
+    <aec-stacked-series-chart
+      class="mt-4 block"
+      [series]="visitSeries()"
+      [categories]="dayLabels()"
+      [categoryHeader]="dayHeader"
+      [ariaLabel]="visitChartLabel"
+      [emptyLabel]="noVisits"
+      [area]="rangeDays() > 30"
+    />
+    } @else {
+    <p class="mt-4 text-t-14 text-(--text-secondary)">{{ noVisits }}</p>
+    } @if (visitTotal() > 0) {
+    <div class="mt-8 grid gap-8 lg:grid-cols-2">
+      <div class="min-w-0">
+        <h4
+          id="admin-ai-assistants-heading"
+          class="text-(--text-primary)"
+          i18n="@@admin.aiTraffic.visits.byAssistant"
+        >
+          By assistant
+        </h4>
+        <table
+          [class]="t.table"
+          class="mt-4"
+          aria-labelledby="admin-ai-assistants-heading"
+          data-ai-assistants
+        >
+          <thead>
+            <tr>
+              <th scope="col" [class]="t.head" i18n="@@admin.aiTraffic.header.assistant">
+                Assistant
+              </th>
+              <th scope="col" [class]="t.headNum">{{ visitsHeader }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of assistantRows(); track row.name) {
+            <tr [class]="t.row">
+              <th scope="row" [class]="t.rowHead">{{ row.name }}</th>
+              <td [class]="t.num">{{ row.total }}</td>
+            </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <div class="min-w-0">
+        <h4 class="text-(--text-primary)" i18n="@@admin.aiTraffic.visits.pages">Landing pages</h4>
+        <aec-horizontal-bar-chart
+          class="mt-4"
+          [data]="visitPages()"
+          [categoryHeader]="pageHeader"
+          [valueHeader]="visitsHeader"
+          [ariaLabel]="visitPagesLabel"
+          [emptyLabel]="noVisits"
+          [total]="visitTotal()"
+        />
+      </div>
+    </div>
+    }
+  </section>
+
+  <section class="mt-8" aria-labelledby="admin-ai-notes-heading">
+    <h3 id="admin-ai-notes-heading" class="text-(--text-primary)" i18n="@@admin.aiTraffic.notes">
+      About these numbers
+    </h3>
+    <aec-admin-notes class="mt-4 block" [notes]="data()?.notes ?? []" />
+  </section>
+  }
+</section>

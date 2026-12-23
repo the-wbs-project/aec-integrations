@@ -186,6 +186,7 @@ import {
   createBanReviewerHandler,
   createBannedReviewersListHandler,
 } from './routes/admin-reviewers';
+import { createAdminAiTrafficHandler } from './routes/admin-ai-traffic';
 import { createAdminAudienceHandler } from './routes/admin-audience';
 import { createAdminCatalogCoverageHandler } from './routes/admin-catalog';
 import { createAdminFeedbackHandler } from './routes/admin-feedback';
@@ -1788,6 +1789,7 @@ authAdmin.patch(
 authAdmin.get('/api/admin/overview', requireAdmin(), createAdminOverviewHandler());
 authAdmin.get('/api/admin/metrics/timeseries', requireAdmin(), createAdminTimeseriesHandler());
 authAdmin.get('/api/admin/traffic/breakdown', requireAdmin(), createAdminTrafficBreakdownHandler());
+authAdmin.get('/api/admin/traffic/ai', requireAdmin(), createAdminAiTrafficHandler());
 authAdmin.get('/api/admin/page-views', requireAdmin(), createAdminPageViewsHandler());
 authAdmin.get('/api/admin/catalog/coverage', requireAdmin(), createAdminCatalogCoverageHandler());
 authAdmin.get('/api/admin/system', requireAdmin(), createAdminSystemHandler());

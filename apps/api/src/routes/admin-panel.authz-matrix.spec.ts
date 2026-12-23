@@ -72,6 +72,7 @@ import {
   createAdminConnectorPairsHandler,
   createAdminConnectorStubsHandler,
 } from './admin-connectors';
+import { createAdminAiTrafficHandler } from './admin-ai-traffic';
 import { createAdminTrafficBreakdownHandler } from './admin-traffic';
 import {
   createAdminVendorAuditHandler,
@@ -139,6 +140,10 @@ const ROUTES = [
   {
     name: 'GET /api/admin/traffic/breakdown',
     url: '/api/admin/traffic/breakdown?dimension=source&from=2026-08-10&to=2026-08-10',
+  },
+  {
+    name: 'GET /api/admin/traffic/ai',
+    url: '/api/admin/traffic/ai?from=2026-08-10&to=2026-08-10',
   },
   {
     name: 'GET /api/admin/page-views',
@@ -334,6 +339,11 @@ function makeApp() {
     '/api/admin/traffic/breakdown',
     requireAdmin(guard),
     createAdminTrafficBreakdownHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/traffic/ai',
+    requireAdmin(guard),
+    createAdminAiTrafficHandler(t.factory, clock),
   );
   app.get(
     '/api/admin/page-views',

@@ -7455,6 +7455,48 @@ which is fine because the dimension already tells the reader which case applies.
 Errors: `VALIDATION_FAILED` (400) for an unknown `dimension`, a bad/reversed date
 range, an over-long window, or `perPage > 100`.
 
+#### `GET /api/admin/traffic/ai`
+
+AI crawler requests, and visits by people whom an AI assistant sent (AECI-2544,
+`ADMIN_PANEL_SPEC.md` §5.3a). Same posture as the reads above: `requireAdmin()`, no
+`audit_log`, no rate limit, `private, no-store`. Handler
+`apps/api/src/routes/admin-ai-traffic.ts`, schemas `packages/shared/src/api/admin-ai-traffic.ts`.
+
+```typescript
+export const AdminAiTrafficQuerySchema = z.object({ from: utcDate, to: utcDate }); // inclusive
+
+export const AdminAiTrafficResponseSchema = z.object({
+  window: AdminWindowSchema,
+  generated_at: z.string().datetime(),
+  notes: z.array(AdminNoteSchema),
+  days: z.array(utcDate),                    // every UTC day of the window, oldest first
+  crawlers: z.array(z.object({               // only crawlers with a request, busiest first
+    bot_name: z.string().min(1),             // the stored label
+    purpose: z.enum(['training', 'index', 'assistant_fetch', 'mixed']),
+    total: count,
+    daily: z.array(count),                   // one value per `days` entry
+    top_pages: z.array(z.object({ path: z.string(), count })),   // at most 10
+  })),
+  visits: z.object({
+    total: count,
+    assistants: z.array(z.object({           // always all five, zeros included
+      assistant: z.enum(['ChatGPT', 'Perplexity', 'Gemini', 'Claude', 'Copilot']),
+      total: count,
+      daily: z.array(count),
+    })),
+    top_pages: z.array(z.object({ path: z.string(), count })),   // at most 10
+  }),
+});
+```
+
+`mixed` is a retired label that held two purposes (`OpenAI`). A visit counts when its stored
+referring host is in `AI_REFERRER_HOSTS`, so a visit that sent no referring site is not here. Notes:
+`crawl_coverage_is_gateway_arrivals` and `referrer_source_is_unverified` always, `days_unclassified`
+when a day with counted visits has no traffic classes, and `partial_day` when the window holds today.
+
+Errors: `VALIDATION_FAILED` (400) for a missing or non-existent date, a reversed range, or a window
+longer than `ADMIN_METRICS_MAX_DAYS`.
+
 #### `GET /api/admin/system` (AECI-580 / Phase 8.3 P1.6)
 
 The §5.6 bundle — deploy identity, cron liveness, the data-quality checks,

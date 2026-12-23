@@ -2015,12 +2015,12 @@ hues may appear outside `/admin`.
 | Slot | Hue     | Light     | Reserved for     |
 | ---- | ------- | --------- | ---------------- |
 | 1    | blue    | `#2a78d6` | human page views; Google on `/admin/seo` |
-| 2    | orange  | `#eb6834` | bot page views; Bing on `/admin/seo` |
+| 2    | orange  | `#eb6834` | bot page views; Bing on `/admin/seo`; AI training on `/admin/ai-traffic` |
 | 3    | aqua    | `#1baf7a` | —                |
 | 4    | yellow  | `#eda100` | —                |
 | 5    | magenta | `#e87ba4` | —                |
-| 6    | green   | `#008300` | —                |
-| 7    | violet  | `#4a3aa7` | —                |
+| 6    | green   | `#008300` | assistant fetches on `/admin/ai-traffic` |
+| 7    | violet  | `#4a3aa7` | AI search indexing on `/admin/ai-traffic` |
 | 8    | red     | `#e34948` | —                |
 
 Adopted verbatim from the `dataviz` skill's validated reference palette rather

@@ -19,7 +19,8 @@ import { AecIcon } from '../../shared/icon/icon';
 import { CONSOLE_FILTER } from '../console/console-filter';
 import { CONSOLE_CAPTION_CLASS, CONSOLE_PANEL_CLASS } from '../console/console-table';
 import { AdminTrafficApi } from './admin-traffic-api';
-import { dayKeyParts, formatInstant, formatThousands, type DisplayZone } from '../charts/format';
+import { dayLabel } from '../charts/day-label';
+import { formatInstant, formatThousands, type DisplayZone } from '../charts/format';
 import type { ChartCategory, ChartSeries } from '../charts/chart-types';
 
 /** Window presets. 90 is the practical ceiling for a day-bucketed column chart;
@@ -297,12 +298,7 @@ export class AdminTraffic {
   );
 
   /** Localized short day labels — `5 Aug`. Bucket keys are never zone-shifted. */
-  protected readonly dayLabels = computed(() =>
-    this.dayKeys().map((key) => {
-      const parts = dayKeyParts(key);
-      return parts ? `${parts.day} ${MONTHS[parts.month - 1]}` : key;
-    }),
-  );
+  protected readonly dayLabels = computed(() => this.dayKeys().map(dayLabel));
 
   protected readonly humanValues = computed(() => this.seriesValues(this.humanSeries()));
   protected readonly botValues = computed(() => this.seriesValues(this.botSeries()));
@@ -561,21 +557,3 @@ export class AdminTraffic {
 
   protected readonly emptyLabel = $localize`:@@admin.traffic.empty:No views recorded in this window.`;
 }
-
-/** Short month names. Authored here rather than via `DatePipe` because the axis
- *  labels a `YYYY-MM-DD` bucket key, which is not an instant and must never be
- *  put through a timezone-aware formatter. */
-const MONTHS: readonly string[] = [
-  $localize`:@@admin.traffic.month.jan:Jan`,
-  $localize`:@@admin.traffic.month.feb:Feb`,
-  $localize`:@@admin.traffic.month.mar:Mar`,
-  $localize`:@@admin.traffic.month.apr:Apr`,
-  $localize`:@@admin.traffic.month.may:May`,
-  $localize`:@@admin.traffic.month.jun:Jun`,
-  $localize`:@@admin.traffic.month.jul:Jul`,
-  $localize`:@@admin.traffic.month.aug:Aug`,
-  $localize`:@@admin.traffic.month.sep:Sep`,
-  $localize`:@@admin.traffic.month.oct:Oct`,
-  $localize`:@@admin.traffic.month.nov:Nov`,
-  $localize`:@@admin.traffic.month.dec:Dec`,
-];
