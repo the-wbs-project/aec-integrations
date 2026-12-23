@@ -234,7 +234,7 @@ The audit itself has no `--apply` and never writes. Each bucket's repair:
 
 | Bucket | Repair |
 |---|---|
-| `integrationSourceGone` | Find the ruling first (First checks 2). **Adopt** if the edge is real: recreate the upstream record carrying the existing uuid, then re-promote. The push goes out with that `supabaseId`, so it must come back `updated`, not `created`. **Delete** if it is residue or a retraction: datatool `POST /api/prune-integrations` (`apps/datatool/README.md`) |
+| `integrationSourceGone` | Find the ruling first (First checks 2). **Adopt** if the edge is real: recreate the upstream record carrying the existing uuid, then re-promote. The push goes out with that `supabaseId`, so it must come back `updated`, not `created`. **Delete** if it is residue or a retraction: `pnpm --filter @aeci/api ops:prune-integrations` (`apps/api/scripts/README.md`) |
 | `evidencedPairSourceGone` | The retraction consumer, route A or B above. Never the datatool prune, which cannot touch `connector_evidenced_pairs` |
 | `integrationEndpointStranded` | Nothing of its own. Repair the stranded endpoint, connector or builder row, and the edge falls out with it |
 | `productDeletedUpstream` | Adopt as for an edge (recreate the upstream record with the existing uuid, re-promote, expect `updated`), or retract with `ops:retract-product` ("Retracting a product or vendor by hand" below) |
@@ -251,7 +251,8 @@ Two things apply to every delete:
   inherits that plus an exact `direction` match. AECI-794 is the worked case — both guards tripped
   on a row that really was redundant residue. Go to the claim data and the upstream ruling
   (`docs/REVIEW_APP_PROMOTE_API.md` §5.1). With a ruling, acknowledge exactly the guards the dry
-  run reported plus an `acknowledgeReason`; save `rollbackSql` first (`apps/datatool/README.md`).
+  run reported (`--acknowledge`) plus a `--reason`; `--apply` writes the rollback file first
+  (`--rollback-file`, `apps/api/scripts/README.md`).
 - **A prune does not recompute `stats_cache`.** After deleting integrations the home-page totals
   read high until the next promote of any product triggers the debounced home-stats refresh
   (about a minute later, AECI-1509) or the 07:00 UTC cron runs. Harmless and self-healing; only

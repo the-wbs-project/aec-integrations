@@ -2135,11 +2135,11 @@ collected promote leaves a stray if the record is later deleted.
 1. Delete the review app's integration record (and its `claims` rows) as usual, and
    record *why* in the product's `tool_integration_check_notes` — that note is what a
    future auditor uses to tell a deliberate retraction from an accident.
-2. Follow up with an explicit delete of the live D1 row through the datatool's
-   `POST /api/prune-integrations`. It will report `orphansWithoutATwin` (and usually
+2. Follow up with an explicit delete of the live row through
+   `pnpm --filter @aeci/api ops:prune-integrations`. It will report `orphansWithoutATwin` (and usually
    `claimsUniqueToOrphans`) as blocked — correctly, since the row is the only copy of
-   that mechanism — so pass `acknowledgeGuards` naming exactly those, plus an
-   `acknowledgeReason` citing the ruling. See `apps/datatool/README.md`. A private thread
+   that mechanism — so pass `--acknowledge` naming exactly those, plus a
+   `--reason` citing the ruling. See `apps/api/scripts/README.md`. A private thread
    on a deleted claim is detached and closed `claim_removed` in the same batch, as the
    retraction consumer does too (`STAGE_2_ATTESTATIONS_SPEC.md` §15.5, AECI-1542).
 
