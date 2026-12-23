@@ -1,8 +1,9 @@
 -- AECI-762: set page_views.bot_purpose on bot rows written before migration 0159.
 -- One chunk of at most 20,000 rows per run, lowest ids first. run.sh repeats it until
--- a run changes nothing. The CASE mirrors botPurposeOf in
+-- remaining.sql reads 0. The CASE mirrors botPurposeOf in
 -- apps/api/src/lib/bot-classification.ts, and the NOT IN list is LEGACY_MERGED_LABELS.
 -- bot-purpose-backfill.spec.ts fails CI if either drifts.
+-- Postgres (AECI-2636): `is_bot` is a boolean column, so the test is `is_bot = true`.
 -- A label in the NOT IN list mixed two purposes on stored rows, so those rows stay NULL.
 -- Every other label not named in the CASE is a datacenter or scanner label: 'other'.
 UPDATE page_views
@@ -41,7 +42,7 @@ UPDATE page_views
  WHERE id IN (
          SELECT id
            FROM page_views
-          WHERE is_bot = 1
+          WHERE is_bot = true
             AND bot_purpose IS NULL
             AND bot_name IS NOT NULL
             AND bot_name NOT IN ('OpenAI', 'Meta', 'PerplexityBot', 'ClaudeBot (Anthropic)', 'DuckDuckBot', 'Googlebot')

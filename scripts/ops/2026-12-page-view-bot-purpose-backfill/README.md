@@ -8,24 +8,34 @@ applies the same map to the rows that came before it.
 **Not run on any deployed tier in AECI-762.** Run it after the API Worker that writes the
 column is live on the tier.
 
+Since AECI-2636 the script runs on Postgres. `run.sh` connects with `psql` as the app role. It
+reads the connection string from `AECI_PG_URL_<TIER>_APP`, for example
+`AECI_PG_URL_STAGING_APP`, and never prints it. Tiers are `local`, `staging`, `demo` and
+`production`. Production needs `--allow-production`, for a dry run too.
+
 ```bash
 scripts/ops/2026-12-page-view-bot-purpose-backfill/run.sh --env local
+```
+
+```bash
+scripts/ops/2026-12-page-view-bot-purpose-backfill/run.sh --env staging --apply
 ```
 
 ```bash
 scripts/ops/2026-12-page-view-bot-purpose-backfill/run.sh --env production --apply --allow-production
 ```
 
-The first command is a dry run against the local D1. The second writes production.
+The first command is a dry run against the local Postgres database. The second writes staging,
+the third production.
 
 ## What it does
 
-- Reads bot rows (`is_bot = 1`) with a label and a NULL `bot_purpose`.
+- Reads bot rows (`is_bot = true`) with a label and a NULL `bot_purpose`.
 - Gives each the purpose `botPurposeOf` gives its label today. A label not in the map is a
   datacenter or scanner label, and reads `other`.
 - Writes 20,000 rows per statement, lowest ids first, and repeats while `remaining.sql`
-  finds a row left. It does not loop on the change count, because local wrangler does not
-  report one.
+  finds a row left. It prints the change count Postgres reports for each chunk, and stops if a
+  chunk changes nothing while `remaining.sql` still finds a row.
 
 ## Rows it leaves NULL
 
@@ -50,7 +60,7 @@ The `OpenAI` rows could be split later by hashing known ChatGPT-User and OAI-Sea
 agent strings and matching `user_agent_hash`, the AECI-582 and AECI-1626 method. That needs
 the exact strings from Cloudflare's logs, and is not part of this script.
 
-Rows that read as human (`is_bot = 0`) stay NULL. Claude-User forms without a "bot" token,
+Rows that read as human (`is_bot = false`) stay NULL. Claude-User forms without a "bot" token,
 before AECI-1626, and every MistralAI-User row before AECI-762, are among them.
 
 ## What it never does
@@ -72,4 +82,7 @@ before AECI-1626, and every MistralAI-User row before AECI-762, are among them.
 `apps/api/src/lib/bot-purpose-backfill.spec.ts` runs the three SQL files against the
 migrated test harness. It checks that the CASE and the exclusion list match the code, that
 a backfilled row gets the purpose ingest would give it, and that a re-run changes nothing.
-`run.sh` was run with `--apply` against a local D1 on 2026-12-10.
+`run.sh` was run with `--apply` against a local D1 on 2026-12-10. The Postgres port
+(AECI-2636) is tested through the spec only. The new `run.sh` has not run against a database.
+
+The projection sorts labels on `lower(bot_name)`, where the D1 file used `COLLATE NOCASE`.

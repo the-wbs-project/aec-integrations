@@ -11,7 +11,7 @@ set -euo pipefail
 # `ClaudeBot (Anthropic)`, `DuckDuckBot` and `Googlebot`. Their rows stay NULL. The raw UA
 # was never stored, so no backfill can split them.
 #
-# WHAT IT WRITES: `bot_purpose`, only where it is NULL, only on `is_bot = 1` rows with a
+# WHAT IT WRITES: `bot_purpose`, only where it is NULL, only on `is_bot = true` rows with a
 # label outside that list. Nothing else. It never touches `is_bot` or `bot_name`, and
 # never deletes. Idempotent: a second run changes nothing. It writes in chunks of 20,000
 # rows (`backfill.sql`) and repeats while `remaining.sql` says a row is left.
@@ -22,17 +22,19 @@ set -euo pipefail
 #   UPDATE page_views SET bot_purpose = NULL WHERE created_at < '<deploy time>';
 #
 # NOT RUN ON ANY DEPLOYED TIER in AECI-762. Dry-run by default; `--apply` writes;
-# production additionally needs `--allow-production`.
+# production needs `--allow-production`, for a dry run too (the house rule of
+# apps/api/scripts/lib/pg-script.ts: a production connection is always deliberate).
 #
-# USAGE (remote tiers need CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID):
+# POSTGRES (AECI-2636): the app database is Postgres. The script connects with psql as the
+# app role, from AECI_PG_URL_<TIER>_APP (AECI_PG_URL_STAGING_APP for --env staging). The
+# connection string is never printed. Each statement runs in its own transaction.
+#
+# USAGE (needs psql on PATH and the tier's AECI_PG_URL_<TIER>_APP exported):
 #   scripts/ops/2026-12-page-view-bot-purpose-backfill/run.sh --env local
 #   scripts/ops/2026-12-page-view-bot-purpose-backfill/run.sh --env staging --apply
 #   scripts/ops/2026-12-page-view-bot-purpose-backfill/run.sh --env production --apply --allow-production
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../../.." && pwd)"
-WRANGLER="$ROOT/apps/api/node_modules/.bin/wrangler"
-CONFIG="$ROOT/apps/api/wrangler.jsonc"
 BACKFILL_SQL="$HERE/backfill.sql"
 PROJECTION_SQL="$HERE/projection.sql"
 REMAINING_SQL="$HERE/remaining.sql"
@@ -42,7 +44,7 @@ REMAINING_SQL="$HERE/remaining.sql"
 MAX_CHUNKS=200
 
 usage() {
-  echo "usage: run.sh --env <local|preview|staging|demo|production> [--apply] [--allow-production]" >&2
+  echo "usage: run.sh --env <local|staging|demo|production> [--apply] [--allow-production]" >&2
   exit 2
 }
 
@@ -61,47 +63,43 @@ while [ "${1:-}" != "" ]; do
 done
 
 case "$ENV_NAME" in
-  local|preview|staging|demo|production) ;;
+  local|staging|demo|production) ;;
   *) usage ;;
 esac
 
-if [ "$ENV_NAME" = "production" ] && [ "$APPLY" = "1" ] && [ "$ALLOW_PROD" != "1" ]; then
-  echo "REFUSING: production writes need --allow-production." >&2
+if [ "$ENV_NAME" = "production" ] && [ "$ALLOW_PROD" != "1" ]; then
+  echo "REFUSING: production needs --allow-production, for a dry run too." >&2
   exit 1
 fi
 
-[ -x "$WRANGLER" ] || { echo "missing wrangler at $WRANGLER (run pnpm install)" >&2; exit 1; }
 [ -f "$BACKFILL_SQL" ] || { echo "missing $BACKFILL_SQL" >&2; exit 1; }
 [ -f "$PROJECTION_SQL" ] || { echo "missing $PROJECTION_SQL" >&2; exit 1; }
 [ -f "$REMAINING_SQL" ] || { echo "missing $REMAINING_SQL" >&2; exit 1; }
-command -v node >/dev/null || { echo "missing node (needed to read wrangler's JSON)" >&2; exit 1; }
+command -v psql >/dev/null || { echo "missing psql (install the Postgres client)" >&2; exit 1; }
 
-# `local` is the miniflare D1 that `pnpm db:migrate:local` writes (no --env, --local).
-# Every other tier goes through its wrangler env block, by binding.
-if [ "$ENV_NAME" = "local" ]; then
-  d1() { (cd "$ROOT/apps/api" && "$WRANGLER" d1 execute DB --local --json --command "$1"); }
-  TARGET="local D1 (aeci-app-preview, --local)"
-else
-  [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || echo "warn: CLOUDFLARE_API_TOKEN is unset; wrangler will fall back to an interactive login." >&2
-  d1() { "$WRANGLER" d1 execute DB --env "$ENV_NAME" --remote --json --config "$CONFIG" --command "$1"; }
-  TARGET="DB binding, env $ENV_NAME (remote)"
-fi
+URL_VAR="AECI_PG_URL_$(printf '%s' "$ENV_NAME" | tr '[:lower:]' '[:upper:]')_APP"
+PG_URL="${!URL_VAR:-}"
+[ -n "$PG_URL" ] || { echo "$URL_VAR is not set. It holds the app connection string for $ENV_NAME." >&2; exit 1; }
+case "$PG_URL" in
+  postgres://*|postgresql://*) ;;
+  *) echo "$URL_VAR is not a postgres:// or postgresql:// URL. Its value is not shown." >&2; exit 1 ;;
+esac
+TARGET="$ENV_NAME as role app (connection string from $URL_VAR)"
 
-# `--command` takes one string; drop the `--` comment lines so the statement is all
-# that is sent.
-sql_of() { grep -v '^--' "$1"; }
+# One psql call per statement: no .psqlrc, stop on the first error.
+pg() { psql "$PG_URL" -X -v ON_ERROR_STOP=1 "$@"; }
 
 # Preflight: migration 0159 must be applied to this tier first.
-if ! d1 "SELECT COUNT(bot_purpose) FROM page_views LIMIT 1;" >/dev/null 2>&1; then
+if ! pg -q -c "SELECT count(bot_purpose) FROM page_views LIMIT 1;" >/dev/null 2>&1; then
   cat >&2 <<MSG
-REFUSING: page_views.bot_purpose does not exist on $TARGET.
+REFUSING: page_views.bot_purpose is not readable on $TARGET.
 
-  Apply migration 0159 first. The deploy lane applies it before 'wrangler deploy';
-  locally run 'pnpm --filter @aeci/api db:migrate:local'.
+  Either the connection failed or the column is missing. Check $URL_VAR first.
+  The column comes from migration 0159, which the Postgres baseline carries.
 
   Run this backfill AFTER the API Worker that writes the column is live. Rows written
-  between the migration and the deploy are NULL either way, and the backfill only
-  writes over NULL, so running it after costs nothing.
+  before that are NULL either way, and the backfill only writes over NULL, so running
+  it after costs nothing.
 MSG
   exit 1
 fi
@@ -110,7 +108,7 @@ echo "== target: $TARGET"
 echo "   mode:   $([ "$APPLY" = 1 ] && echo APPLY || echo DRY-RUN)"
 
 counts() {
-  d1 "SELECT bot_purpose, COUNT(*) AS rows FROM page_views WHERE is_bot = 1 GROUP BY bot_purpose ORDER BY rows DESC;"
+  pg -q -c "SELECT bot_purpose, count(*) AS rows FROM page_views WHERE is_bot = true GROUP BY bot_purpose ORDER BY rows DESC;"
 }
 
 echo
@@ -119,7 +117,7 @@ counts
 
 echo
 echo "-- projection (bot rows with a NULL bot_purpose, by label) --"
-d1 "$(sql_of "$PROJECTION_SQL")"
+pg -q -f "$PROJECTION_SQL"
 
 if [ "$APPLY" != "1" ]; then
   echo
@@ -129,24 +127,13 @@ fi
 
 echo
 echo "-- backfill, in chunks --"
-STATEMENT="$(sql_of "$BACKFILL_SQL")"
-REMAINING="$(sql_of "$REMAINING_SQL")"
 
-# Reads one field of the first result row of wrangler's --json output.
-first_field() {
-  node -e '
-    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-      const out = JSON.parse(s); const r = Array.isArray(out) ? out[0] : out;
-      const v = process.argv[1] === "changes" ? r?.meta?.changes : r?.results?.[0]?.[process.argv[1]];
-      process.stdout.write(v === undefined || v === null ? "?" : String(v));
-    });' "$1"
-}
-
-# The loop stops on remaining.sql, not on the change count, because local wrangler
-# reports no `meta.changes`. The count is printed where the tier reports it.
+# The loop stops on remaining.sql, the predicate the spec pins to the write. Postgres
+# reports the real change count (the "UPDATE n" tag), which is printed per chunk.
 chunk=0
+total=0
 while :; do
-  more="$(d1 "$REMAINING" | first_field more)"
+  more="$(pg -q -At -f "$REMAINING_SQL")"
   case "$more" in
     0) break ;;
     1) ;;
@@ -157,17 +144,26 @@ while :; do
     echo "STOPPING: $MAX_CHUNKS chunks and still writing. Read the projection before going on." >&2
     exit 1
   fi
-  changed="$(d1 "$STATEMENT" | first_field changes)"
+  tag="$(pg -f "$BACKFILL_SQL")"
+  changed="${tag##* }"
+  case "$changed" in
+    ''|*[!0-9]*) echo "could not read the UPDATE tag ($tag). Stopping." >&2; exit 1 ;;
+  esac
+  if [ "$changed" = 0 ]; then
+    echo "STOPPING: remaining.sql found a row but the chunk changed none. The two predicates drifted." >&2
+    exit 1
+  fi
+  total=$((total + changed))
   echo "   chunk $chunk: $changed rows changed"
 done
-echo "   done after $chunk chunks"
+echo "   done after $chunk chunks, $total rows changed"
 
 echo
 echo "-- after --"
 counts
 echo
 echo "-- projection after (no 'backfilled' row may remain) --"
-d1 "$(sql_of "$PROJECTION_SQL")"
+pg -q -f "$PROJECTION_SQL"
 
 echo
 echo "NEXT STEP — record the tier, the date and the totals above on AECI-762 and in"

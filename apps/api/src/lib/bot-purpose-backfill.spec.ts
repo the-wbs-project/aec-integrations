@@ -1,6 +1,6 @@
 /**
- * `scripts/ops/2026-12-page-view-bot-purpose-backfill/` (AECI-762) against the in-memory
- * D1 harness, migrated through 0159.
+ * `scripts/ops/2026-12-page-view-bot-purpose-backfill/` (AECI-762) against the migrated
+ * Postgres test harness.
  *
  * The backfill gives old bot rows the purpose ingest gives new ones. It has to agree
  * with `botPurposeOf`, or an old row and a new row with the same label would read
@@ -83,11 +83,7 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
     expect(notInList(PROJECTION_SQL)).toEqual(notInList(BACKFILL_SQL));
   });
 
-  // AECI-2624: the four database tests are skipped on the Postgres flip draft. The script's
-  // SQL is D1 SQL (`is_bot = 1`, `COLLATE NOCASE`) and run.sh calls `wrangler d1`.
-  // AECI-2636 decides whether the D1 ops scripts are ported or marked historical.
-  // The two text tests above still guard the label map.
-  it.skip('stops run.sh on the same predicate the write uses', async () => {
+  it('stops run.sh on the same predicate the write uses', async () => {
     expect(candidateWhere(BACKFILL_SQL)).not.toBe('');
     expect(candidateWhere(REMAINING_SQL)).toBe(candidateWhere(BACKFILL_SQL));
     const more = async () => ((await t.get(REMAINING_SQL)) as { more: number }).more;
@@ -100,7 +96,7 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
     expect(await more()).toBe(0);
   });
 
-  it.skip('gives each old bot row the purpose ingest would, and leaves the rest alone', async () => {
+  it('gives each old bot row the purpose ingest would, and leaves the rest alone', async () => {
     await seed([
       { isBot: true, botName: 'GPTBot (OpenAI)' },
       { isBot: true, botName: 'Claude-User (Anthropic)' },
@@ -136,13 +132,13 @@ describe('2026-12-page-view-bot-purpose-backfill', () => {
     expect(await runBackfill()).toBe(0);
   });
 
-  it.skip('writes in chunks of 20,000 and converges', async () => {
+  it('writes in chunks of 20,000 and converges', async () => {
     expect(BACKFILL_SQL).toContain('LIMIT 20000');
     await seed(Array.from({ length: 30 }, () => ({ isBot: true, botName: 'Applebot' })));
     expect(await runBackfill()).toBe(30);
   });
 
-  it.skip('projects what it would write, by label', async () => {
+  it('projects what it would write, by label', async () => {
     await seed([
       { isBot: true, botName: 'Applebot' },
       { isBot: true, botName: 'Applebot' },
