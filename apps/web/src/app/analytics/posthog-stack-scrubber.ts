@@ -108,6 +108,19 @@ function scrubBag(bag: Record<string, unknown> | undefined, template: string | n
 }
 
 /**
+ * Each `$web_vitals` metric holds its own `$current_url`: the page it was measured on. The
+ * event leaves seconds later, so a metric of the product page rides on the stack page's
+ * event. The numbers stay and the address goes. The event still has its own.
+ */
+function scrubMetricPages(bag: Record<string, unknown> | undefined): void {
+  for (const value of Object.values(bag ?? {})) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      delete (value as Record<string, unknown>)['$current_url'];
+    }
+  }
+}
+
+/**
  * The `before_send` step. Passes every other event through, less the previous-page
  * properties when it was sent from the stack page. A `stack_*` event sent from
  * a page off the allowlist is dropped (`null`). The rest keep their own properties, with
@@ -126,6 +139,7 @@ export function scrubStackEvent(event: CaptureResult | null): CaptureResult | nu
   if (!isStackEvent(event.event)) {
     if (typeof pathname === 'string' && STACK_PAGE.test(withoutLocale(pathname))) {
       for (const bag of [event.properties, event.$set, event.$set_once]) scrubBag(bag, null);
+      if (event.event === '$web_vitals') scrubMetricPages(event.properties);
     }
     return event;
   }

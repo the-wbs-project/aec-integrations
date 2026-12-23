@@ -298,8 +298,7 @@ export class StackSaveButton {
   /**
    * Below the button, or above it when there is no room. Never over it. When neither side
    * holds the whole menu, it takes the side with more room, is cut to that room and
-   * scrolls (AECI-2681). The weight keeps it at the button's start edge then, wherever
-   * its width fits there.
+   * scrolls (AECI-2681).
    */
   protected readonly positions: ConnectedPosition[] = [
     {
@@ -308,7 +307,6 @@ export class StackSaveButton {
       overlayX: 'start',
       overlayY: 'top',
       offsetY: 4,
-      weight: 100,
     },
     { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },
     {
@@ -317,14 +315,16 @@ export class StackSaveButton {
       overlayX: 'start',
       overlayY: 'bottom',
       offsetY: -4,
-      weight: 100,
     },
     { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -4 },
   ];
   /** The least height a side must offer: one 44px item and the menu's padding. */
   protected readonly menuMinHeight = 60;
-  /** The gap kept between the menu and the edge of the screen. */
-  protected readonly menuMargin = 8;
+  /**
+   * Keeps the menu 8px off each edge of the screen. The CDK does not count the 4px
+   * `offsetY` when it cuts the height, so top and bottom add it.
+   */
+  protected readonly menuMargin = { top: 12, bottom: 12, start: 8, end: 8 };
 
   /** The open menu's entries. */
   protected readonly sections = computed<readonly StackMenuSection[]>(() =>

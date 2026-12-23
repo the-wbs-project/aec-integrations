@@ -432,6 +432,72 @@ test.describe('My stack browse — several groups, any or all, most matches (AEC
     await page.keyboard.press('Escape');
   });
 
+  test('ticking groups turns the filter on, and turning it off or "Clear filters" resets it all (AECI-2681)', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto('/products');
+    const decline = page.getByRole('button', { name: 'Decline' });
+    if (await decline.isVisible().catch(() => false)) await decline.click();
+    const toggle = page.getByTestId('stack-filter-toggle');
+    await expect(toggle).not.toBeChecked();
+    const scope = page.getByTestId('stack-filter-scope');
+    const nothingChosen = async () => {
+      await expect(toggle).not.toBeChecked();
+      for (const box of await page.getByTestId('stack-filter-group').all()) {
+        await expect(box).not.toBeChecked();
+      }
+      await expect(page.getByTestId('stack-filter-match')).toHaveCount(0);
+      // An empty live region stays in the page.
+      await expect(page.getByTestId('stack-result-count')).toHaveText('');
+    };
+    const tickBothForAll = async () => {
+      await scope.getByLabel(GROUP_LABEL).check();
+      await expect(toggle).toBeChecked();
+      await scope.getByLabel(GROUP_2_LABEL).check();
+      await page.getByTestId('stack-filter-match-all').check();
+      await expect.poll(() => countLine(page)).toBe(twoGroups.all);
+    };
+
+    // The filter's own checkbox stays untouched: the group turns it on.
+    await tickBothForAll();
+    await toggle.uncheck();
+    await nothingChosen();
+
+    await tickBothForAll();
+    const sort = page.getByRole('combobox', { name: /Sort/ });
+    await sort.click();
+    await page.getByRole('option', { name: 'Most matches with my stack' }).click();
+    await expect(sort).toContainText('Most matches with my stack');
+    await page.getByRole('button', { name: /clear filters/i }).click();
+    await nothingChosen();
+    await expect(sort).toContainText('Newest');
+    // On again: the whole stack, not the groups from before.
+    await toggle.check();
+    await expect(page.getByTestId('stack-result-count')).toContainText('with your stack');
+  });
+
+  test('a session that ended shows the sign-in step in place of the list (AECI-2681)', async ({
+    context,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto('/products');
+    const toggle = page.getByTestId('stack-filter-toggle');
+    await expect(toggle).toBeVisible();
+    await context.clearCookies();
+    await toggle.check();
+
+    const step = page.getByTestId('stack-session-ended');
+    await expect(step).toHaveText(/Your session has ended\.\s+Sign in again/);
+    await expect(page.getByTestId('stack-session-sign-in')).toHaveAttribute(
+      'href',
+      '/auth/login?return=%2Fproducts',
+    );
+    await expect(page.getByText("Couldn't load products")).toHaveCount(0);
+    expect(await axeBlocking(page)).toEqual([]);
+  });
+
   test('a page URL carrying the sort key is ignored', async ({ page }) => {
     const res = await page.goto('/products?sort=stack_matches');
     expect(res?.status()).toBe(200);

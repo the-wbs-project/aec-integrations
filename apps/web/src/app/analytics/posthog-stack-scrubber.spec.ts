@@ -65,6 +65,24 @@ describe('scrubStackEvent on every event from the stack page', () => {
     },
   );
 
+  // posthog-js stamps each metric with the page it was measured on, and sends it later.
+  it('a web-vitals metric measured on the product page loses its address and keeps its numbers', () => {
+    const vitals = (path: string): CaptureResult => {
+      const event = sdkEvent('$web_vitals', path);
+      event.properties['$web_vitals_LCP_event'] = {
+        name: 'LCP',
+        value: 600,
+        $current_url: `https://www.aecintegrations.com/products/${SLUG}`,
+      };
+      return event;
+    };
+    const out = scrubStackEvent(vitals('/account/stack'))!;
+    expect(out.properties['$web_vitals_LCP_event']).toEqual({ name: 'LCP', value: 600 });
+    expect(JSON.stringify(out)).not.toContain(SLUG);
+    // Any other page keeps it.
+    expect(scrubStackEvent(vitals('/about'))).toEqual(vitals('/about'));
+  });
+
   it('leaves the same event from any other page as it was', () => {
     for (const path of ['/account', '/products', `/products/${SLUG}`]) {
       const event = sdkEvent('$pageview', path);
