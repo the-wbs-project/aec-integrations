@@ -354,12 +354,12 @@ describe('sendEmail (digests) writes the send ledger', () => {
     text: 'body',
   };
   const silent = { warn: () => {}, error: () => {} };
-  const DB = {} as D1Database;
+  const HYPERDRIVE = {} as Hyperdrive;
 
   it('writes one row per recipient, sharing the one Resend id', async () => {
     const fetchImpl = vi.fn(async () => new Response('{"id":"re_digest"}'));
     const out = await sendEmail(
-      { ENV: 'production', RESEND_API_KEY: 'k', DB },
+      { ENV: 'production', RESEND_API_KEY: 'k', HYPERDRIVE },
       MSG,
       fetchImpl as unknown as typeof fetch,
       silent,
@@ -381,7 +381,7 @@ describe('sendEmail (digests) writes the send ledger', () => {
   it('writes a suppressed row per recipient for a tier-limited digest on staging (AECI-1220)', async () => {
     const fetchImpl = vi.fn(async () => new Response('{"id":"re_d"}'));
     await sendEmail(
-      { ENV: 'staging', RESEND_API_KEY: 'k', DB },
+      { ENV: 'staging', RESEND_API_KEY: 'k', HYPERDRIVE },
       MSG,
       fetchImpl as unknown as typeof fetch,
       silent,
@@ -396,12 +396,17 @@ describe('sendEmail (digests) writes the send ledger', () => {
   it('writes failed rows on a non-2xx, and skipped rows with no key', async () => {
     const fetchImpl = vi.fn(async () => new Response('bad', { status: 500 }));
     await sendEmail(
-      { ENV: 'production', RESEND_API_KEY: 'k', DB },
+      { ENV: 'production', RESEND_API_KEY: 'k', HYPERDRIVE },
       MSG,
       fetchImpl as unknown as typeof fetch,
       silent,
     );
-    await sendEmail({ ENV: 'production', DB }, MSG, fetchImpl as unknown as typeof fetch, silent);
+    await sendEmail(
+      { ENV: 'production', HYPERDRIVE },
+      MSG,
+      fetchImpl as unknown as typeof fetch,
+      silent,
+    );
     expect((await rows()).map((r) => r.outcome)).toEqual([
       'failed',
       'failed',

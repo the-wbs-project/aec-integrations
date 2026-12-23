@@ -226,14 +226,14 @@ describe('sendEmail (digests) and the sending switches', () => {
     text: 'body',
   };
   const silent = { warn: () => {}, error: () => {} };
-  const DB = {} as D1Database;
+  const HYPERDRIVE = {} as Hyperdrive;
 
   it('a paused digest makes no call and writes one paused row per recipient', async () => {
     const fetchImpl = vi.fn(async () => new Response('{"id":"re_d"}'));
     await pause('digest-data-quality');
 
     const out = await sendEmail(
-      { ENV: 'production', RESEND_API_KEY: 'k', DB },
+      { ENV: 'production', RESEND_API_KEY: 'k', HYPERDRIVE },
       MSG,
       fetchImpl as unknown as typeof fetch,
       silent,
@@ -251,7 +251,7 @@ describe('sendEmail (digests) and the sending switches', () => {
     const fetchImpl = vi.fn(async () => new Response('{"id":"re_d"}'));
     await pause('support-copy');
     await sendEmail(
-      { ENV: 'production', RESEND_API_KEY: 'k', DB, EMAIL_BCC: 'chris@thewbsproject.com' },
+      { ENV: 'production', RESEND_API_KEY: 'k', HYPERDRIVE, EMAIL_BCC: 'chris@thewbsproject.com' },
       MSG,
       fetchImpl as unknown as typeof fetch,
       silent,
@@ -278,7 +278,7 @@ describe('sendEmail (digests) and the sending switches', () => {
       }),
     );
     const out = await sendEmail(
-      { ENV: 'production', RESEND_API_KEY: 'k', DB },
+      { ENV: 'production', RESEND_API_KEY: 'k', HYPERDRIVE },
       MSG,
       fetchImpl as unknown as typeof fetch,
       silent,

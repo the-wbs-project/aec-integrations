@@ -888,7 +888,7 @@ describe('GET /api/admin/system — database footprint (Postgres, AECI-2635)', (
 
     it('marks both as estimated and reads the planner count after ANALYZE', async () => {
       await seedBigTables();
-      await t.exec('ANALYZE page_views; ANALYZE audit_log');
+      await analyze();
       const body = await system();
       expect(rowFor(body, 'page_views')).toEqual({ table: 'page_views', rows: 6, estimated: true });
       expect(rowFor(body, 'audit_log')).toEqual({ table: 'audit_log', rows: 4, estimated: true });
@@ -901,7 +901,7 @@ describe('GET /api/admin/system — database footprint (Postgres, AECI-2635)', (
 
     it('lags writes made since the last ANALYZE; ?recompute=1 counts exactly, unmarked', async () => {
       await seedBigTables();
-      await t.exec('ANALYZE page_views; ANALYZE audit_log');
+      await analyze();
       await t.exec("DELETE FROM page_views WHERE path = '/p/2'");
       expect(rowFor(await system(), 'page_views')?.rows).toBe(6);
       const exact = await system('?recompute=1');

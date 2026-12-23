@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { LICENSE_END_REASONS, licensePlanSnapshot } from '@aeci/shared/entitlements';
 import { describe, expect, it } from 'vitest';
 
-import { isAbortError } from '../db/batch';
 import { recomputeSql } from '../../scripts/reconcile-product-counts';
 import {
   PRODUCT_FRESHNESS_STAMP_SQL as CONSUMER_PRODUCT_STAMP,
@@ -13,19 +12,22 @@ import {
 } from '../../../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs';
 import { schemaForeignKeys } from '../db/schema-introspection';
 import { makeTestDb, type TestDb } from '../test/d1';
-import { catalogDdl, foreignKeyCheck, withoutForeignKeys } from '../test/pg-catalog';
 
 import {
   buildCacheTagsForProduct,
   buildDeleteStatements,
   buildEdgeScopeSql,
   buildFootprintSql,
+  AUDIT_LOG_DDL_SQL,
   ddlHasAuditVendorColumns,
   ddlHasVendorHeldColumns,
+  EVIDENCED_PAIRS_DDL_SQL,
   RETRACT_VENDOR_HELD_TOKEN,
   tableDdlOrThrow,
   isVendorHeldAbort,
   VENDOR_HELD_ABORT_MESSAGE,
+  INTEGRATIONS_DDL_SQL,
+  PAGE_VIEWS_DDL_SQL,
   ddlHasPageViewPairColumns,
   buildProductLookupSql,
   classifyRetraction,
@@ -360,11 +362,6 @@ const R = 'prod-third';
 const C = 'prod-connector';
 const TS = "'2026-09-01T00:00:00.000Z'";
 
-/** Stands in for a tier before migration 0044: the two vendor-held columns it added to
- *  `integrations` are gone. The harness clones a fresh database for the next test. */
-const DROP_0044 =
-  'ALTER TABLE integrations DROP COLUMN claimed_at CASCADE, DROP COLUMN origin CASCADE';
-
 async function seed(t: TestDb): Promise<void> {
   const run = async (sql: string) => await t.exec(sql);
   for (const [id, slug] of [
@@ -455,7 +452,8 @@ async function seed(t: TestDb): Promise<void> {
 /** AECI-929: does this harness carry migration 0067's `page_views` pair columns?
  *  The older-schema cases below seed a database without them. */
 async function hasPageViewPairColumns(t: TestDb): Promise<boolean> {
-  return ddlHasPageViewPairColumns(await catalogDdl(t, 'page_views'));
+  const ddl = ((await t.get(PAGE_VIEWS_DDL_SQL)) as { sql: string } | undefined)?.sql;
+  return ddlHasPageViewPairColumns(ddl);
 }
 
 /** Every row whose foreign key points at no row: Postgres's stand-in for SQLite's
@@ -1044,7 +1042,7 @@ describe('buildDeleteStatements against the migrated schema', () => {
 
 describe('vendor-held integrations are refused, --force or not (AECI-1005)', () => {
   const footprintWithProbe = async (t: TestDb, id: string): Promise<RetractFootprint> => {
-    const ddl = await catalogDdl(t, 'integrations');
+    const ddl = ((await t.get(INTEGRATIONS_DDL_SQL)) as { sql: string } | undefined)?.sql;
     return parseFootprint(
       (await t.get(
         buildFootprintSql(id, {
@@ -1115,13 +1113,12 @@ describe('vendor-held integrations are refused, --force or not (AECI-1005)', () 
 
 describe('vendor-held evidenced pairs are refused, whatever the flags (AECI-1088)', () => {
   const footprintWithProbes = async (t: TestDb, id: string): Promise<RetractFootprint> => {
+    const ddl = async (sql: string) => ((await t.get(sql)) as { sql: string } | undefined)?.sql;
     return parseFootprint(
       (await t.get(
         buildFootprintSql(id, {
-          vendorHeldColumns: ddlHasVendorHeldColumns(await catalogDdl(t, 'integrations')),
-          vendorHeldPairColumns: ddlHasVendorHeldColumns(
-            await catalogDdl(t, 'connector_evidenced_pairs'),
-          ),
+          vendorHeldColumns: ddlHasVendorHeldColumns(await ddl(INTEGRATIONS_DDL_SQL)),
+          vendorHeldPairColumns: ddlHasVendorHeldColumns(await ddl(EVIDENCED_PAIRS_DDL_SQL)),
           vendorLinksTable: Boolean(await t.get(VENDOR_LINKS_TABLE_SQL)),
           reviewResponsesTable: Boolean(await t.get(REVIEW_RESPONSES_TABLE_SQL)),
           pageViewPairColumns: await hasPageViewPairColumns(t),
@@ -1258,7 +1255,7 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
 
   it('reads 0063 off the audit_log DDL', async () => {
     const t = await makeTestDb();
-    const ddl = await catalogDdl(t, 'audit_log');
+    const ddl = ((await t.get(AUDIT_LOG_DDL_SQL)) as { sql: string }).sql;
     expect(ddlHasAuditVendorColumns(ddl)).toBe(true);
     t.dispose();
     // No database predates 0063 on Postgres. A column list without them reads false.
@@ -1487,8 +1484,8 @@ describe('tableDdlOrThrow: an empty DDL read is could-not-check (AECI-1088 revie
 
   it('returns the definition it was given, for both tables', async () => {
     const t = await makeTestDb();
-    for (const table of ['integrations', 'connector_evidenced_pairs']) {
-      const sql = await catalogDdl(t, table);
+    for (const probe of [INTEGRATIONS_DDL_SQL, EVIDENCED_PAIRS_DDL_SQL]) {
+      const sql = ((await t.get(probe)) as { sql: string }).sql;
       expect(ddlHasVendorHeldColumns(tableDdlOrThrow(sql, 'x'))).toBe(true);
     }
     t.dispose();

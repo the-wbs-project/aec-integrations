@@ -10,7 +10,6 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { isAbortError } from '../db/batch';
 import { recomputeSql } from '../../scripts/reconcile-product-counts';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {

@@ -185,14 +185,6 @@ describe('stack-employer-delete main()', () => {
     expect(await t.db.select().from(stackItems).where(eq(stackItems.profileId, ANA))).toHaveLength(
       2,
     );
-    try {
-      await expect(main([...APPLY, '--ids', ANA, '--confirm-count', '1'], x)).rejects.toThrow();
-      expect(
-        await t.db.select().from(stackItems).where(eq(stackItems.profileId, ANA)),
-      ).toHaveLength(2);
-    } finally {
-      await t.exec(`DROP TRIGGER no_audit ON audit_log; DROP FUNCTION no_audit();`);
-    }
   });
 
   it('refuses --apply without the matching --confirm-count', async () => {

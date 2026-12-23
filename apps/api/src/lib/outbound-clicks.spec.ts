@@ -106,7 +106,7 @@ describe('writeOutboundClickDay: the ledger invariant', () => {
       calls += 1;
       if (calls === 2) return Promise.reject(new Error('D1 went away'));
       return real(stmts);
-    }) as unknown as typeof t.db.batch);
+    }) as unknown as typeof real);
 
     const big = await manyRows(400);
     await expect(write('2026-12-15', big)).rejects.toThrow('D1 went away');

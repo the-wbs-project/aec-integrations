@@ -23,7 +23,6 @@ import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { FREE_EMAIL_DOMAINS } from '@aeci/shared/free-email-domains';
 import { and, asc, desc, gt, inArray, sql } from 'drizzle-orm';
 
-import { abortExprText, ChangeCountGuard } from '../db/batch';
 import type { Db } from '../db/client';
 import { auditLog, profiles, stackGroups, stackItems } from '../db/schema';
 import { auditInsert, type BatchStmt } from './audit';
@@ -399,109 +398,6 @@ export function chunkAccounts<T>(accounts: readonly T[], size = ACCOUNTS_PER_BAT
   const out: T[][] = [];
   for (let i = 0; i < accounts.length; i += size) out.push(accounts.slice(i, i + size));
   return out;
-}
-
-// ─── Rendering for wrangler ──────────────────────────────────────────────────
-
-/** Any Drizzle builder: a select, insert or delete. */
-interface SQLiteStatement {
-  toSQL(): { sql: string; params: unknown[] };
-}
-
-function literal(value: unknown): string {
-  if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('Cannot render a non-finite number');
-    return String(value);
-  }
-  if (typeof value === 'bigint') return value.toString();
-  // TRUE and FALSE read as booleans on Postgres and as 1 and 0 on SQLite.
-  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  if (typeof value === 'string') return `'${value.replace(/'/g, "''")}'`;
-  throw new Error(`Cannot render a ${typeof value} parameter`);
-}
-
-/**
- * One statement's SQL with its parameters written in as literals. A placeholder is a
- * SQLite `?`, taken in order, or a Postgres `$n`, taken by number. Placeholders inside a
- * quoted identifier or a string literal are left alone.
- */
-export function inlineParams(query: { sql: string; params: unknown[] }): string {
-  let out = '';
-  let p = 0;
-  const numbered = new Set<number>();
-  let quote: string | null = null;
-  const text = query.sql;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!;
-    if (quote) {
-      if (ch === quote) quote = null;
-      out += ch;
-    } else if (ch === '"' || ch === "'" || ch === '`') {
-      quote = ch;
-      out += ch;
-    } else if (ch === '?') {
-      if (p >= query.params.length) throw new Error('More placeholders than parameters');
-      out += literal(query.params[p++]);
-    } else if (ch === '$' && /\d/.test(text[i + 1] ?? '')) {
-      const digits = /^\d+/.exec(text.slice(i + 1))![0];
-      const n = Number(digits);
-      if (n < 1 || n > query.params.length) {
-        throw new Error('More placeholders than parameters');
-      }
-      numbered.add(n);
-      out += literal(query.params[n - 1]);
-      i += digits.length;
-    } else {
-      out += ch;
-    }
-  }
-  if (p + numbered.size !== query.params.length) {
-    throw new Error('More parameters than placeholders');
-  }
-  return out;
-}
-
-/**
- * The test a {@link ChangeCountGuard} makes, as SQL on `n`, the guarded statement's
- * changed-row count: true when the guard aborts. A guard holds only a predicate, so it
- * is read by probing: {@link abortIfNoChange} refuses 0 and accepts any other count, and
- * {@link abortIfChangeCountIsNot} accepts exactly one count.
- */
-function guardAbortsWhen(guard: ChangeCountGuard): string {
-  if (!guard.accepts(0) && guard.accepts(1) && guard.accepts(2)) return 'n = 0';
-  for (let expected = 0; expected <= 100_000; expected += 1) {
-    if (guard.accepts(expected)) {
-      if (guard.accepts(expected + 1)) break;
-      return `n <> ${expected}`;
-    }
-  }
-  throw new Error('Cannot render a change-count guard as SQL');
-}
-
-/**
- * Drizzle statements as one SQL text, one statement per line, for one execute. A
- * change-count guard (`runBatch` checks those in JS) is folded into the statement before
- * it: that write runs in a CTE with `RETURNING 1`, and a one-row select over its count
- * calls `aeci_abort` when the guard would refuse it.
- */
-export function renderStatementsSql(statements: readonly (BatchStmt | SQLiteStatement)[]): string {
-  const out: string[] = [];
-  for (const s of statements) {
-    if (s instanceof ChangeCountGuard) {
-      const guarded = out.pop();
-      if (guarded === undefined)
-        throw new Error('A change-count guard needs a statement before it');
-      out.push(
-        `WITH guarded AS (${guarded} RETURNING 1) SELECT CASE WHEN ${guardAbortsWhen(s)} THEN ${abortExprText(s.token)} END FROM (SELECT count(*) AS n FROM guarded) AS c`,
-      );
-      continue;
-    }
-    const toSQL = (s as Partial<SQLiteStatement>).toSQL;
-    if (typeof toSQL !== 'function') throw new Error('Cannot render a statement with no toSQL()');
-    out.push(inlineParams(toSQL.call(s)));
-  }
-  return out.map((line) => `${line};`).join('\n');
 }
 
 // ─── Output ──────────────────────────────────────────────────────────────────

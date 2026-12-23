@@ -202,8 +202,8 @@ describe('readProviderMessageId', () => {
 });
 
 describe('ledgerDb', () => {
-  it('is null without a DB binding', () => {
+  it('is null without a Hyperdrive binding', () => {
     expect(ledgerDb({})).toBeNull();
-    expect(ledgerDb({ DB: undefined })).toBeNull();
+    expect(ledgerDb({ HYPERDRIVE: undefined })).toBeNull();
   });
 });

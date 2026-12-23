@@ -5,7 +5,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AppPgClient, drizzleOver } from '../db/pg-client';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { createHealthHandler, HEALTH_DB_ERROR, HEALTH_DB_TIMEOUT_MS } from './health';

@@ -7,8 +7,7 @@
  *      `ON DELETE` action. The database side reads `pg_constraint` (ADR 0065).
  *   2. Every plan flag the schema now sets equals what the probes and DDL parses the
  *      CLIs ran up to fb0ccf358 report on the same database. Those probes survive in
- *      `retract-product.ts` as this spec's oracle. Postgres keeps no `CREATE TABLE`
- *      text, so the DDL parses read one built from `information_schema.columns`.
+ *      `retract-product.ts` as this spec's oracle.
  *   3. `PRODUCT_FK_HANDLING` and `VENDOR_FK_HANDLING` cover exactly the schema's
  *      foreign keys into `products` and `vendors`.
  *   4. The preflight reads pass on the migrated database and fail on one behind it.
@@ -26,11 +25,15 @@ import {
 import { makeTestDb, type TestDb } from '../test/d1';
 import { columnExistsQuery } from '../db/dialect';
 import {
+  AUDIT_LOG_DDL_SQL,
   buildSchemaPreflightStatements,
   ddlHasAuditVendorColumns,
   ddlHasPageViewPairColumns,
   ddlHasVendorHeldColumns,
+  EVIDENCED_PAIRS_DDL_SQL,
+  INTEGRATIONS_DDL_SQL,
   LICENSES_TABLE_SQL,
+  PAGE_VIEWS_DDL_SQL,
   PRODUCT_DATA_OBJECTS_TABLE_SQL,
   PRODUCT_FK_HANDLING,
   RETRACT_PRODUCT_SCHEMA,
@@ -140,8 +143,8 @@ describe('every plan flag equals what the fb0ccf358 probe or DDL parse reported'
   it('retract-product', async () => {
     const fromSchema = retractSchemaOptions();
     const fromProbes: typeof fromSchema = {
-      vendorHeldColumns: ddlHasVendorHeldColumns(await ddlOf(t, 'integrations')),
-      vendorHeldPairColumns: ddlHasVendorHeldColumns(await ddlOf(t, 'connector_evidenced_pairs')),
+      vendorHeldColumns: ddlHasVendorHeldColumns(await ddlOf(t, INTEGRATIONS_DDL_SQL)),
+      vendorHeldPairColumns: ddlHasVendorHeldColumns(await ddlOf(t, EVIDENCED_PAIRS_DDL_SQL)),
       vendorLinksTable: Boolean(await t.get(VENDOR_LINKS_TABLE_SQL)),
       reviewResponsesTable: Boolean(await t.get(REVIEW_RESPONSES_TABLE_SQL)),
       reviewUpdatesTable: await dbHasTable(t, 'review_updates'),
@@ -175,7 +178,7 @@ describe('every plan flag equals what the fb0ccf358 probe or DDL parse reported'
       claimThreadsTable: await dbHasTable(t, 'claim_threads'),
       vendorSuspensionsTable: await dbHasTable(t, 'vendor_suspensions'),
       claimOwnerAnswersTable: await dbHasTable(t, 'claim_owner_answers'),
-      auditVendorColumns: ddlHasAuditVendorColumns(await ddlOf(t, 'audit_log')),
+      auditVendorColumns: ddlHasAuditVendorColumns(await ddlOf(t, AUDIT_LOG_DDL_SQL)),
     };
     expect(fromSchema).toEqual(fromProbes);
     expect(Object.values(fromSchema).every(Boolean)).toBe(true);

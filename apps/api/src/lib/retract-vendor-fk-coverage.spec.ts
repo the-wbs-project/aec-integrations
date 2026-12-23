@@ -45,11 +45,7 @@ function latestSnapshot(): { file: string; snapshot: Snapshot } {
     .sort()
     .at(-1);
   if (!file) throw new Error(`no drizzle-kit snapshot under ${META_DIR}`);
-  const raw = JSON.parse(readFileSync(join(META_DIR, file), 'utf8')) as Snapshot;
-  const tables = Object.fromEntries(
-    Object.entries(raw.tables).map(([key, def]) => [key.replace(/^public\./, ''), def]),
-  );
-  return { file, snapshot: { ...raw, tables } };
+  return { file, snapshot: JSON.parse(readFileSync(join(META_DIR, file), 'utf8')) as Snapshot };
 }
 
 function fksIntoVendors(snapshot: Snapshot): string[] {

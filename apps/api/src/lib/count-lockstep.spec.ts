@@ -1,5 +1,4 @@
 import { eq } from 'drizzle-orm';
-import { runBatch } from '../db/batch';
 import { describe, expect, it } from 'vitest';
 
 import { INTEGRATION_IDS_SQL } from '../../scripts/reconcile-algolia-drift';

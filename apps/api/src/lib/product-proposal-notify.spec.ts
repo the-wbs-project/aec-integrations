@@ -64,7 +64,6 @@ const rc = (): PromoteRunCtx => ({
   env: { ENV: 'staging' } as Env,
   request: new Request('http://localhost/api/promote'),
   waitUntil: () => {},
-  bookmark: () => null,
 });
 
 async function ingest(ref: string, notify = vi.fn(async () => {})) {
