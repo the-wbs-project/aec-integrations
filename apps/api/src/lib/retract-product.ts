@@ -1321,7 +1321,7 @@ function licenseUnassignUpdates(args: ProductDeleteArgs, guard: SQL): SQL[] {
   const p = args.product.id;
   const now = args.now;
   return [
-    sql`UPDATE "licenses" SET "assigned_product_id" = NULL, "assigned_at" = NULL, "release_at_renewal" = 0, "updated_at" = ${now} WHERE "assigned_product_id" = ${p} AND "ended_at" IS NULL AND ${guard};`,
+    sql`UPDATE "licenses" SET "assigned_product_id" = NULL, "assigned_at" = NULL, "release_at_renewal" = false, "updated_at" = ${now} WHERE "assigned_product_id" = ${p} AND "ended_at" IS NULL AND ${guard};`,
     sql`UPDATE "licenses" SET "assigned_product_id" = NULL, "updated_at" = ${now} WHERE "assigned_product_id" = ${p} AND "ended_at" IS NOT NULL AND ${guard};`,
   ];
 }
