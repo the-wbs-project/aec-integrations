@@ -449,7 +449,7 @@ API Worker handlers are factories that take the Drizzle client through a `getDb`
 
 **The harness is not Hyperdrive.** It talks to Postgres directly, with no connection pooler in between, and the server is tuned for speed (no fsync). Pool limits, Hyperdrive's query timeout and its handling of session settings are not exercised here. AECI-2597 checks those against a real Hyperdrive.
 
-**A real local D1 in the unit lane (AECI-2651).** `apps/api/src/db/errors.d1.spec.ts` is the one spec that runs on a real D1 binding. It starts wrangler's `getPlatformProxy` from a temp config with one D1 binding, `persist: false` and `remoteBindings: false`, so nothing leaves the machine. It applies every committed migration and trips a primary key, a unique index, a foreign key, a CHECK and a NOT NULL through Drizzle and `runBatch`. Then it asserts that `db/errors.ts` classifies each one. It guards the D1 error text the classifier reads, which better-sqlite3 cannot show: D1 sends `D1_ERROR: <text>: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_PRIMARYKEY)` with the bare text one link down the `cause` chain. The file takes about 3.5 s alone, most of it importing wrangler. Use the same setup only when a test needs D1's own behaviour. Everything else stays on the better-sqlite3 harness.
+**The real-D1 classifier spec is retired here (AECI-2651).** It proved the SQLite error text on a real D1 binding. On Postgres, `db/errors.ts` reads SQLSTATE codes and constraint names, which the harness's real Postgres server raises directly, so no separate engine is needed.
 
 Two habits follow:
 
