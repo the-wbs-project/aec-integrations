@@ -400,6 +400,17 @@ to skip themselves in the lite lane.
 >   which is a no-op, and runs the seeds every time.
 > - `db:seed:local` applies the seed files in one wrangler call (`docs/migrations.md`).
 >
+> **Draft (AECI-2632, AECI-2594 Postgres move, pending the go ruling AECI-2600):**
+> `.github/actions/local-postgres` replaces `local-d1` in the same four places. It starts the
+> `postgres:18` image with `docker run` on 127.0.0.1 (a composite action cannot declare a service
+> container, and the runner's own PostgreSQL 16 has no built-in `C.UTF-8`). It exports
+> `AECI_PG_URL_LOCAL_*` and wrangler's `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`,
+> then creates the database under `AECI_PG_LOCALE` (unset means `C`, provisional pending
+> AECI-2596) and applies the baseline and the three reference seeds with
+> `apps/api/scripts/pg-migrate.ts`. There is no cache: the baseline is one migration. On a
+> commit older than the runner (the Lighthouse demo gate) it starts nothing. `launch-checks.yml`
+> names its health step "API health (database answers)".
+>
 > `scripts/ci/boot-dev-bound.sh` boots and waits. Its 90 s wait is wall-clock seconds. The old
 > loop counted passes of up to 3 s each.
 > `lighthouse.yml` checks out the measured commit, which the demo promote gate can date from

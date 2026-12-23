@@ -79,7 +79,7 @@ jobs:
           echo "::error::/api/version and /_version on $HOST do not report the same build, or one is unreachable. A stale SSR or API deploy. Compare them on /admin/system."
           exit 1
 
-      - name: API health (D1 answers)
+      - name: API health (database answers)
         if: ${{ !cancelled() }}
         run: |
           for attempt in 1 2 3; do

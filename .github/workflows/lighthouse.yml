@@ -334,14 +334,17 @@ jobs:
             printf 'ALGOLIA_SEARCH_KEY="%s"\n' "$ALGOLIA_SEARCH_KEY_VALUE"
             printf 'ALLOW_INDEXING="true"\n'
           } > apps/web/.dev.vars
-      # AECI-2409: migrate outside the health wait, from the cache when the
-      # migrations are unchanged. See .github/actions/local-d1/action.yml.
+      # AECI-2632 (DRAFT, AECI-2594 Postgres move): a local Postgres with the
+      # baseline and reference seeds applied, outside the health wait (AECI-2409).
+      # See .github/actions/local-postgres/action.yml.
       #
       # The workspace is the MEASURED commit, and the demo promote gate measures
       # commits older than these two helpers. So they come from this workflow's
       # own revision (`github.workflow_sha`; under workflow_call, the caller's),
-      # checked out beside the measured tree. The action still migrates and
-      # hashes the measured commit's migrations, from the workspace root.
+      # checked out beside the measured tree. The action still migrates the
+      # measured commit's migrations with the measured commit's runner, from the
+      # workspace root. On a commit older than the runner it starts nothing, and
+      # that commit's dev:bound migrates its own local D1.
       - name: Check out the boot helpers from the workflow revision
         if: steps.shard.outputs.run == 'true'
         uses: actions/checkout@v5
@@ -350,12 +353,12 @@ jobs:
           path: .ci-helpers
           persist-credentials: false
           sparse-checkout: |
-            .github/actions/local-d1
+            .github/actions/local-postgres
             scripts/ci/boot-dev-bound.sh
           sparse-checkout-cone-mode: false
-      - name: Migrated local D1
+      - name: Migrated local Postgres
         if: steps.shard.outputs.run == 'true'
-        uses: ./.ci-helpers/.github/actions/local-d1
+        uses: ./.ci-helpers/.github/actions/local-postgres
       - name: Boot dev:bound (API + SSR) and wait for /api/health
         if: steps.shard.outputs.run == 'true'
         run: bash .ci-helpers/scripts/ci/boot-dev-bound.sh 90

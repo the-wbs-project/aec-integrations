@@ -765,10 +765,11 @@ jobs:
           else
             echo "::warning::SUPABASE_ANON_KEY not set — /auth/whoami will 503 and its e2e spec will skip."
           fi
-      # AECI-2409: migrate outside the health wait, from the cache when the
-      # migrations are unchanged. See .github/actions/local-d1/action.yml.
-      - name: Migrated local D1
-        uses: ./.github/actions/local-d1
+      # AECI-2632 (DRAFT, AECI-2594 Postgres move): a local Postgres with the
+      # baseline and reference seeds applied, outside the health wait (AECI-2409).
+      # See .github/actions/local-postgres/action.yml.
+      - name: Migrated local Postgres
+        uses: ./.github/actions/local-postgres
       # Boot both Workers once and wait on /api/health (NOT the SSR root `/`).
       # The script says why, and why the wait is wall-clock (AECI-2409).
       - name: Boot dev:bound (API + SSR) and wait for /api/health

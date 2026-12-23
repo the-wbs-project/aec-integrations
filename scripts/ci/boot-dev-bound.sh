@@ -3,13 +3,14 @@
 # /api/health answers 200 through the SSR Worker on :8788 (AECI-2409).
 #
 # Wait on /api/health, not `/`: it proxies through the `env.API` service
-# binding and answers 200 only once the binding is up and D1 answers
-# `SELECT 1`. The SSR Worker answers 503 until then.
+# binding and answers 200 only once the binding is up and the database
+# answers `SELECT 1`. The SSR Worker answers 503 until then.
 #
 # The wait is wall-clock seconds. Before AECI-2409 each workflow counted loop
 # passes, and a pass is a curl of up to 2 s plus a 1 s sleep, so "within 90s"
-# was not seconds. Run `.github/actions/local-d1` first: with the migrations out
-# of the boot, the boot is seeds plus `wrangler dev` start, well inside 90 s.
+# was not seconds. Run `.github/actions/local-postgres` first (AECI-2632 draft;
+# was local-d1): with the migrations out of the boot, the boot is seeds plus
+# `wrangler dev` start, well inside 90 s.
 #
 # Usage: bash scripts/ci/boot-dev-bound.sh [timeout-seconds]   (default 90)
 # The server log is dev-bound.log in the working directory; its last 200 lines

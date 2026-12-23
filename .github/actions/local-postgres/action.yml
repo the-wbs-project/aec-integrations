@@ -1,0 +1,118 @@
+# AECI-2632 (DRAFT, AECI-2594 Postgres move, pending the go ruling AECI-2600): a migrated
+# local Postgres before `pnpm dev:bound` boots. Replaces `.github/actions/local-d1`.
+#
+# A composite action cannot declare a `services:` container, and the runner's own
+# PostgreSQL is version 16, which has no built-in `C.UTF-8` locale. So this starts the
+# official `postgres` image with `docker run`, bound to 127.0.0.1 only. Then it:
+#
+#   1. exports the local connection strings for later steps (`$GITHUB_ENV`):
+#      `AECI_PG_URL_LOCAL_{MIGRATOR,APP,READONLY}` for the scripts, and
+#      `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<binding>` for `wrangler dev`.
+#      They name a throwaway local server, so they are not secrets;
+#   2. creates the app database under `AECI_PG_LOCALE` and applies the baseline plus the
+#      three reference seeds with `apps/api/scripts/pg-migrate.ts --local --create-database
+#      --apply`, the runner every deployed tier uses.
+#
+# LOCALE IS OPEN. Chris ruled on 2026-12-21 to wait for PlanetScale's answer (AECI-2596)
+# before choosing libc `C` or built-in `C.UTF-8`. The `locale` input, else the job's
+# `AECI_PG_LOCALE`, picks one. Unset means `C`, a PROVISIONAL TEST-ONLY DEFAULT pending
+# AECI-2596.
+#
+# No cache, unlike local-d1: the baseline is one migration and applies in seconds.
+#
+# A workspace with no `apps/api/scripts/pg-migrate.ts` is a pre-Postgres commit (the
+# Lighthouse demo gate measures older commits). The action then starts nothing and says so:
+# that commit's `dev:bound` migrates its own local D1, which is all local-d1 ever saved time on.
+#
+# Run it after `pnpm install` and before the boot.
+name: Local Postgres
+description: Start a local Postgres, create the app database, apply the baseline and the reference seeds.
+inputs:
+  postgres-version:
+    description: Major version of the postgres image.
+    default: '18'
+  locale:
+    description: "Database locale, C or C.UTF-8. Empty: the job's AECI_PG_LOCALE, else C (provisional, AECI-2596)."
+    default: ''
+  database:
+    description: Name of the app database.
+    default: aeci_app
+  port:
+    description: Host port, bound to 127.0.0.1.
+    default: '5432'
+  migrations:
+    description: Drizzle migrations folder, relative to the workspace root.
+    default: apps/api/migrations-pg
+  hyperdrive-binding:
+    description: Name of the API Worker's Hyperdrive binding, for wrangler dev's local connection string.
+    default: HYPERDRIVE
+runs:
+  using: composite
+  steps:
+    - name: Detect a Postgres commit
+      id: detect
+      shell: bash
+      run: |
+        if [ -f apps/api/scripts/pg-migrate.ts ]; then
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::No apps/api/scripts/pg-migrate.ts in this commit. It predates the Postgres move, so no local Postgres starts; dev:bound migrates its local D1 itself."
+          echo "run=false" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Start Postgres
+      if: steps.detect.outputs.run == 'true'
+      shell: bash
+      env:
+        PG_VERSION: ${{ inputs.postgres-version }}
+        PG_PORT: ${{ inputs.port }}
+      run: |
+        docker run -d --name aeci-postgres \
+          -p "127.0.0.1:${PG_PORT}:5432" \
+          -e POSTGRES_PASSWORD=postgres \
+          "postgres:${PG_VERSION}" \
+          -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null
+        for _ in $(seq 1 60); do
+          if docker exec aeci-postgres pg_isready -U postgres -h 127.0.0.1 > /dev/null 2>&1; then
+            docker exec aeci-postgres psql -U postgres -tAc 'SELECT version()'
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "::error::Postgres did not accept connections within 60s."
+        docker logs aeci-postgres | tail -50
+        exit 1
+    - name: Export the local connection strings
+      if: steps.detect.outputs.run == 'true'
+      shell: bash
+      env:
+        PG_PORT: ${{ inputs.port }}
+        PG_DATABASE: ${{ inputs.database }}
+        PG_LOCALE_INPUT: ${{ inputs.locale }}
+        HD_BINDING: ${{ inputs.hyperdrive-binding }}
+      run: |
+        locale="${PG_LOCALE_INPUT:-${AECI_PG_LOCALE:-C}}"
+        case "$locale" in
+          C | C.UTF-8) ;;
+          *)
+            echo "::error::AECI_PG_LOCALE must be C or C.UTF-8, got '$locale'."
+            exit 1
+            ;;
+        esac
+        url="postgres://postgres:postgres@127.0.0.1:${PG_PORT}/${PG_DATABASE}"
+        {
+          echo "AECI_PG_LOCALE=${locale}"
+          echo "AECI_PG_URL_LOCAL_MIGRATOR=${url}"
+          echo "AECI_PG_URL_LOCAL_APP=${url}"
+          echo "AECI_PG_URL_LOCAL_READONLY=${url}"
+          echo "CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_${HD_BINDING}=${url}"
+        } >> "$GITHUB_ENV"
+        echo "Local Postgres: database ${PG_DATABASE} on 127.0.0.1:${PG_PORT}, locale ${locale}."
+    - name: Create the database, apply the baseline and seed
+      if: steps.detect.outputs.run == 'true'
+      shell: bash
+      env:
+        PG_MIGRATIONS: ${{ inputs.migrations }}
+      run: |
+        pnpm --filter @aeci/api exec tsx scripts/pg-migrate.ts \
+          --local --create-database --apply \
+          --migrations "$GITHUB_WORKSPACE/${PG_MIGRATIONS}"
