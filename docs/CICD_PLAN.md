@@ -842,7 +842,7 @@ Local secrets live in `.dev.vars` at the root of each Worker package. **Never co
 
 `pnpm dev` or `wrangler dev` reads `.dev.vars` automatically.
 
-The API Worker reaches the app DB through its native D1 `DB` binding — there is **no** `DATABASE_URL` / `DIRECT_URL` (Prisma was removed, AECI-278). The local D1 is a per-workspace SQLite that `pnpm dev` auto-migrates + seeds via `db:setup:local`; `.dev.vars` only needs the **Auth** values (`SUPABASE_URL` + the anon key) and the other runtime secrets (`DD_*`, Algolia, etc.). See `docs/environments.md` → "Local dev: running the API Worker (D1)".
+The API Worker reaches the app DB through its native D1 `DB` binding — there is **no** `DATABASE_URL` / `DIRECT_URL` (Prisma was removed, AECI-278). The local D1 is a per-workspace SQLite that `pnpm dev` auto-migrates + seeds via `db:setup:local`; `.dev.vars` only needs the **Auth** values (`SUPABASE_URL` + the anon key) and the other runtime secrets (`DD_*`, Algolia, etc.). See `docs/environments.md` → "Local dev: running the API Worker (Postgres)".
 
 > **Leave `POSTHOG_PROJECT_KEY` empty locally.** It is an *optional* override in
 > `apps/web/.dev.vars.example`, not a secret to go fetch: an absent project key is a total

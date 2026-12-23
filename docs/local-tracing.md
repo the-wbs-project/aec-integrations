@@ -2,8 +2,8 @@
 
 Since **wrangler 4.118.0**, `wrangler dev` captures OpenTelemetry traces for every local
 Worker invocation with no SDK, no config, and no code change. `workerd` auto-instruments
-handler lifecycle, outbound `fetch()`, and **binding calls (D1, KV, R2, Durable Objects,
-Queues)**; Miniflare assembles them into a SQLite-backed trace store and exposes a
+handler lifecycle, outbound `fetch()`, and **binding calls (KV, R2, Queues, Workflows, and a
+`hyperdrive_connect` span per database connection)**; Miniflare assembles them into a SQLite-backed trace store and exposes a
 **read-only SQL endpoint** over the Local Explorer API.
 
 This repo pins **wrangler ^4.170.0** (^4.123.0 since AECI-548), which additionally brings batched trace
@@ -11,9 +11,20 @@ writes (4.120.0 — lower per-request overhead) and the improved Local Explorer 
 views, including trace lookup by ID (4.119.0).
 
 **Why it matters here.** The debug loop for a 500 used to be: add a `console.log` → rebuild →
-re-curl → read text. With tracing you query the runtime directly and get the failing
-statement, its arguments' shape, its timing, and its error — including inside a `db.batch()`,
-where the §26.1 audit-row invariant is now *directly observable* instead of inferred.
+re-curl → read text. With tracing you query the runtime directly.
+
+**The database since the Postgres move (AECI-2631, DRAFT pending AECI-2600).** The API Worker
+reaches Postgres through its `HYPERDRIVE` binding over a TCP socket. The runtime traces only the
+connection, as a `hyperdrive_connect` span with no attributes. It does not trace statements, so
+the D1-era `d1_*` spans with `db.query.text` are gone. Two records replace them:
+
+- **The query log in the `logs` table.** `apps/api/src/db/query-log.ts` writes a
+  `Starting DB Query` and a `Finished DB Query` line for every statement, with its text cut to
+  160 characters, its `outcome` and its `duration_ms`. Bound values are never logged. Recipes 2,
+  4 and 5 read it.
+- **The Postgres server log.** A failing statement is logged there with its full text, by
+  Postgres's default `log_min_error_statement = error`. `pnpm --filter @aeci/api db:local-pg
+  status` prints the log path (`docs/local-dev.md` §1a).
 
 > **Dev-only.** These traces live in the dev process, are wiped when it exits, and are never
 > shipped anywhere. They are unrelated to the PostHog production pipes — see
@@ -66,7 +77,7 @@ instances, and therefore **two independent trace stores on two different ports**
 | Store | Endpoint base | Contains |
 |---|---|---|
 | SSR Worker | `http://localhost:<WEB_PORT>/cdn-cgi/local/explorer/api` | `service = aeci-web` — the browser-facing request, the WC-4 gateway→`Renderer` hop, and the **outbound** `env.API` fetch |
-| API Worker | `http://localhost:<API_PORT>/cdn-cgi/local/explorer/api` | `service = aeci-api` — the **inbound** API request and every D1 / KV span beneath it |
+| API Worker | `http://localhost:<API_PORT>/cdn-cgi/local/explorer/api` | `service = aeci-api` — the **inbound** API request, every `hyperdrive_connect` and KV span beneath it, and the query log |
 
 **A request crossing the `env.API` service binding produces two traces, not one.** Trace
 context does *not* propagate across the cross-process dev-registry hop. Verified by clearing
@@ -77,8 +88,8 @@ SSR store  trace_id = 00ac386e1a7901f930e00921497d3701
 API store  trace_id = d670913dcb6708877cfab6cd280c6aae
 ```
 
-So: **when you don't find what you expect, you are probably querying the wrong port.** D1
-spans are always on the API store. Recipe 6 below joins the two halves.
+So: **when you don't find what you expect, you are probably querying the wrong port.** Database
+spans and the query log are always on the API store. Recipe 6 below joins the two halves.
 
 ---
 
@@ -155,8 +166,12 @@ A trace is the root span (`parent_id IS NULL`) plus its subtree. Request-level f
 status, CPU/wall time, trigger — live on the **root span's `attributes`**.
 
 `kind` values seen in this repo: `http` (handler invocations), `fetch` (outbound requests,
-including the `env.API` binding call, the D1 transport, and the telemetry `ctx.waitUntil`
-forwards — PostHog), and `d1` (`d1_all` / `d1_run` / `d1_batch`).
+including the `env.API` binding call and the telemetry `ctx.waitUntil` forwards to PostHog),
+`span` (`hyperdrive_connect`), `kv` and `queue`.
+
+`hyperdrive_connect` carries no attributes. Its `duration_ms` is about one second even when
+`/api/health` reports a 38 ms database round trip, so it measures the socket's life, not the
+connect. Do not read it as query time.
 
 ### Reading `attributes`
 
@@ -165,9 +180,9 @@ JSON path segment must be quoted or SQLite reads it as a nested path:
 
 ```sql
 -- correct
-json_extract(json(attributes), '$."db.query.text"')
--- WRONG: parses as $.db → .query → .text, silently returns NULL
-json_extract(json(attributes), '$.db.query.text')
+json_extract(json(attributes), '$."http.response.status_code"')
+-- WRONG: parses as $.http → .response → .status_code, silently returns NULL
+json_extract(json(attributes), '$.http.response.status_code')
 ```
 
 Attributes worth knowing:
@@ -177,29 +192,22 @@ Attributes worth knowing:
 | `url.full`, `http.request.method` | `http`, `fetch` | Request line |
 | `http.response.status_code` | `http`, `fetch` | **The real status** |
 | `faas.invocation_id` | `http` | Distinguishes the WC-4 gateway span from the `Renderer` span |
-| `db.query.text` | `d1` | The exact SQL Drizzle generated (all statements, newline-joined, for a batch) |
-| `db.operation.name` | `d1` | `raw` / `run` / `batch` |
-| `db.operation.batch.size` | `d1_batch` | Statement count |
-| `cloudflare.d1.response.rows_read` / `rows_written` / `changes` | `d1` | Post-execution counters |
 | `error.type` | any | **The failure message** |
 
 ### ⚠️ Failures do not land in `spans.outcome` / `spans.error`
 
-This is the single biggest trap. A request that returned **HTTP 500 because a D1 batch threw**
-still records `outcome = 'ok'` and `error = NULL` on **every** span. The failure appears only
-in the attributes:
+This is the single biggest trap. A request that returned **HTTP 500 because a query threw**
+still records `outcome = 'ok'` and `error = NULL` on **every** span, and no span carries an
+`error.type`. Checked 2026-12-23 with the `products` table renamed away: the 500's spans were
+`GET`, two `fetch` and one `hyperdrive_connect`, all `ok`. The failure shows in three places:
 
-```jsonc
-// the d1_batch span of a 500 response
-{"db.operation.name": "batch", "db.operation.batch.size": 4,
- "error.type": "no such table: audit_log: SQLITE_ERROR"}
-// its root http span
-{"http.response.status_code": 500, "cloudflare.outcome": "ok"}
-```
+- the root span's `http.response.status_code` attribute, `500`;
+- the query log line, `"outcome":"error"`, and the `Unhandled error in /api/products` line in
+  `logs`;
+- the Postgres server log, `ERROR: relation "products" does not exist` plus the statement.
 
-So filter on `json_extract(json(attributes), '$."error.type"')` and
-`$."http.response.status_code"`. **A `WHERE outcome <> 'ok'` query returns zero rows and looks
-like "no failures".**
+So filter on `$."http.response.status_code"` and read `logs`. **A `WHERE outcome <> 'ok'` query
+returns zero rows and looks like "no failures".**
 
 ### Guardrails
 
@@ -215,8 +223,10 @@ like "no failures".**
 
 ## 5. Recipes
 
-Every query below was executed against a live `pnpm dev:agent` session. Substitute your own
-ports; `8790` = SSR, `8789` = API in these examples.
+Substitute your own ports; `8790` = SSR, `8789` = API in these examples. Recipes 1, 2 and 6 were
+re-run against a Postgres-backed `pnpm dev:agent` session on 2026-12-23, and so were the sample
+outputs of recipes 3 and 4. Recipe 5 ran in that session too, but no domain write was made, so
+it found only exempt page-view writes.
 
 ### 1. Last failed invocations
 
@@ -228,51 +238,52 @@ SELECT r.trace_id,
        json_extract(json(r.attributes), '$."url.full"')                  AS url,
        json_extract(json(r.attributes), '$."http.response.status_code"') AS status,
        r.duration_ms,
-       (SELECT json_extract(json(c.attributes), '$."error.type"')
-          FROM spans c
-         WHERE c.trace_id = r.trace_id
-           AND json_extract(json(c.attributes), '$."error.type"') IS NOT NULL
+       (SELECT substr(l.message, 1, 120)
+          FROM logs l
+         WHERE l.trace_id = r.trace_id AND l.level = 'error'
+         ORDER BY l.seq
          LIMIT 1)                                                        AS first_error
 FROM spans r
 WHERE r.parent_id IS NULL
   AND (json_extract(json(r.attributes), '$."http.response.status_code"') >= 400
        OR r.outcome <> 'ok'
-       OR EXISTS (SELECT 1 FROM spans c
-                   WHERE c.trace_id = r.trace_id
-                     AND json_extract(json(c.attributes), '$."error.type"') IS NOT NULL))
+       OR EXISTS (SELECT 1 FROM logs l
+                   WHERE l.trace_id = r.trace_id AND l.level = 'error'))
 ORDER BY r.start_ms DESC
 LIMIT 10
 ```
 
 ```
-trace_id                         | method | url                                           | status | duration_ms | first_error
-3570434cd536ab60a2a2fdfcc6c6c11a | POST   | http://localhost:8790/api/requests/correction  | 500    | 575         | no such table: audit_log: SQLITE_ERROR
-d400d6ddab9a1d8af59d95b951f1840a | GET    | https://api/api/products/does-not-exist-at-all | 404    | 530         |
+trace_id                         | method | url                                        | status | duration_ms | first_error
+a7640c653482b9d70d0be810b0673995 | GET    | http://localhost:8789/api/products?limit=1 | 500    | 1008        | ["Unhandled error in /api/products:","Error: Failed query: select \"products\"…
 ```
 
-### 2. Slowest D1 calls in one request
+### 2. Slowest database statements in one request
+
+The query log, not a span. `message` is a JSON array whose first element holds the fields.
 
 ```sql
-SELECT name,
-       duration_ms,
-       json_extract(json(attributes), '$."db.operation.name"')                AS op,
-       json_extract(json(attributes), '$."cloudflare.d1.response.rows_read"') AS rows_read,
-       substr(json_extract(json(attributes), '$."db.query.text"'), 1, 60)     AS query_head
-FROM spans
-WHERE kind = 'd1' AND trace_id = '<TRACE_ID>'
-ORDER BY duration_ms DESC
+SELECT json_extract(message, '$[0].query_id')              AS id,
+       json_extract(message, '$[0].op')                    AS op,
+       json_extract(message, '$[0].outcome')               AS outcome,
+       json_extract(message, '$[0].duration_ms')           AS ms,
+       substr(json_extract(message, '$[0].sql'), 1, 60)    AS sql_head
+FROM logs
+WHERE trace_id = '<TRACE_ID>' AND message LIKE '%Finished DB Query%'
+ORDER BY ms DESC
 LIMIT 10
 ```
 
 ```
-name     | duration_ms | op    | rows_read | query_head
-d1_all   | 4           | raw   | 17        | select "id", "slug", "name", "logo_url", "product_role", "in
-d1_all   | 1           | raw   | 1         | select "id" from "products" "products" where "products"."id"
-d1_run   | 1           | run   | 3         | insert into "page_views" ("id", "path", "product_id", "vendo
-d1_batch | 1           | batch | 6         | insert into "vendor_requests" ("id", "kind", "target_type",
+id | op      | outcome | ms | sql_head
+6  | connect | ok      | 5  |
+8  | query   | error   | 4  | select count(*) from "products" where "products"."hidden_at"
+7  | query   | error   | 1  | select "products"."id", "products"."slug", "products"."name"
 ```
 
-Drop the `trace_id` predicate to rank across the whole session.
+`op = 'connect'` is the lazy connect before the first statement. A `Starting DB Query` line
+with no matching `Finished` line is a statement still waiting. Drop the `trace_id` predicate to
+rank across the whole session.
 
 ### 3. Every span in one trace, as a tree
 
@@ -291,15 +302,14 @@ FROM tree ORDER BY depth, ord
 ```
 
 ```
-span       | kind  | duration_ms
-POST       | http  | 575
-  d1_all   | d1    | 1
-  d1_batch | d1    | 1
-  d1_all   | d1    | 0
-  fetch    | fetch | 570
-  fetch    | fetch | 521
-    fetch  | fetch | 1
+span                 | kind  | duration_ms
+GET                  | http  | 1008
+  hyperdrive_connect | span  | 1003
+  fetch              | fetch | 990
+  fetch              | fetch | 995
 ```
+
+Statements do not appear in the tree. Recipe 2 lists them.
 
 ### 4. Console output for a trace
 
@@ -316,32 +326,38 @@ ORDER BY l.seq
 
 ```
 seq | level | span | message
-0   | error | POST | ["Unhandled error in /api/requests/correction:","Error: D1_ERROR: no such table: audit_log: SQLITE_ERROR"]
-1   | info  | POST | "POST http://localhost:8790/api/requests/correction"
+0   | info  | GET  | [{"message":"Starting DB Query - …","query_id":6,"op":"connect","sql":""}]
+1   | info  | GET  | [{"message":"Finished DB Query …","query_id":6,"op":"connect","sql":"","outcome":"ok","duration_ms":5}]
+…
+5   | error | GET  | ["Unhandled error in /api/products:","Error: Failed query: select \"products\".\"id\", …"]
 ```
 
-### 5. The `db.batch()` audit-row invariant (§26.1)
+### 5. The audit-row invariant (§26.1)
 
-Every state-changing write must carry its `audit_log` insert in the **same** batch. The batch
-span makes that checkable per request.
+Every state-changing write must carry its `audit_log` insert in the **same** transaction as the
+mutation (`runBatch`). With no batch span, check it from the query log: a write request whose
+log has a mutation but no `insert into "audit_log"` breaks the rule.
 
 ```sql
 SELECT trace_id,
-       json_extract(json(attributes), '$."db.operation.batch.size"') AS stmts,
-       CASE WHEN json_extract(json(attributes), '$."db.query.text"') LIKE '%insert into "audit_log"%'
-            THEN 'yes' ELSE 'NO — §26.1 VIOLATION' END               AS audit_row_in_batch,
-       COALESCE(json_extract(json(attributes), '$."error.type"'), 'committed') AS result
-FROM spans
-WHERE kind = 'd1' AND name = 'd1_batch'
-ORDER BY start_ms DESC
+       SUM(json_extract(message, '$[0].sql') LIKE 'insert into "audit_log"%')     AS audit_rows,
+       SUM(json_extract(message, '$[0].sql') LIKE 'insert%'
+           OR json_extract(message, '$[0].sql') LIKE 'update%'
+           OR json_extract(message, '$[0].sql') LIKE 'delete%')                    AS writes,
+       SUM(json_extract(message, '$[0].outcome') = 'error')                        AS failed
+FROM logs
+WHERE message LIKE '%Finished DB Query%'
+GROUP BY trace_id
+HAVING writes > 0
+ORDER BY MAX(ts_ms) DESC
 LIMIT 10
 ```
 
-```
-trace_id                         | stmts | audit_row_in_batch | result
-3570434cd536ab60a2a2fdfcc6c6c11a | 4     | yes                | no such table: audit_log: SQLITE_ERROR
-0fe83b91679ed222ae01eaccccd0a0ed | 4     | yes                | committed
-```
+Log-class writes are exempt (ADR 0022's list), so a row for `page_views` alone is expected: on
+2026-12-23 the only hits were page-view inserts and browser-report updates. Read `sql_head` from
+recipe 2 before calling a row a violation. The log does not show transaction boundaries, so it
+proves the audit row was written in the same request, not in the same transaction. The unit
+specs over `runBatch` hold the transaction half.
 
 ### 6. Correlating the two Workers across `env.API`
 
@@ -406,8 +422,9 @@ With capture disabled the query endpoint answers HTTP 404:
   "message": "Local observability is not enabled for this dev session."}], "result": null}
 ```
 
-**Measured cost.** `pnpm dev:agent`, warm, 20× `GET /api/health` (crosses the `env.API`
-binding and runs a D1 `SELECT 1`):
+**Measured cost.** Measured on D1 before the Postgres move, not re-measured since.
+`pnpm dev:agent`, warm, 20× `GET /api/health` (crosses the `env.API` binding and runs a
+`SELECT 1`):
 
 | | median | min |
 |---|---|---|

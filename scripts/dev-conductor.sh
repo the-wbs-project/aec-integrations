@@ -43,5 +43,11 @@ if [ -z "${DEV_SKIP_BUILD:-}" ]; then
 fi
 rm -rf apps/web/.wrangler/state/v3/cache
 
+# Local Postgres (AECI-2631): start the shared server if needed, create this workspace's
+# database, and export its connection env, including the HYPERDRIVE binding's local
+# connection string. The server outlives this run (docs/local-dev.md §1a).
+pg_env=$(pnpm --filter @aeci/api exec tsx scripts/local-pg.ts env)
+eval "$pg_env"
+
 echo "▶ dev:conductor → http://localhost:8788  (API :8787)"
 exec pnpm dev:bound

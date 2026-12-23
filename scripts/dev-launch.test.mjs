@@ -7,7 +7,9 @@
  * on PATH. The fake `lsof` reports the ports in FAKE_BUSY as listening. The fake `pnpm dev:bound`
  * records the pair it was given, fails with wrangler's bind message for the first FAKE_FAIL_TIMES
  * calls, and then succeeds, fails another way, or hangs with a child process (FAKE_MODE). It also
- * records which port locks exist at each launch. Each run gets its own lock directory.
+ * records which port locks exist at each launch. Each run gets its own lock directory. The fake
+ * `pnpm --filter @aeci/api exec ... local-pg.ts env` prints one Hyperdrive export line
+ * (AECI-2631), and the fake `pnpm dev:bound` records the value it was given.
  */
 
 import assert from 'node:assert/strict';
@@ -49,10 +51,17 @@ exit 1
 
 const FAKE_PNPM = `#!/usr/bin/env bash
 state="$FAKE_STATE"
+if [ "$1" = "--filter" ] && [ "$2" = "@aeci/api" ]; then
+  echo "$*" >>"$state/pg"
+  [ -n "\${FAKE_PG_FAIL:-}" ] && exit 1
+  echo "export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE='postgres://fake/db'"
+  exit 0
+fi
 if [ "$1" = "--filter" ]; then
   echo build >>"$state/calls"
   exit 0
 fi
+echo "$CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE" >>"$state/hyperdrive"
 n=$(( $(cat "$state/count" 2>/dev/null || echo 0) + 1 ))
 echo "$n" >"$state/count"
 echo "bound $AECI_WEB_PORT $AECI_API_PORT" >>"$state/calls"
@@ -89,7 +98,13 @@ function envFor(root, extra) {
     AECI_DEV_LOCK_DIR: join(root, 'locks'),
     ...extra,
   };
-  for (const key of ['AECI_WEB_PORT', 'AECI_API_PORT', 'AECI_DEV_RETRIES', 'DEV_SKIP_BUILD']) {
+  for (const key of [
+    'AECI_WEB_PORT',
+    'AECI_API_PORT',
+    'AECI_DEV_RETRIES',
+    'DEV_SKIP_BUILD',
+    'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE',
+  ]) {
     if (!(key in extra)) delete env[key];
   }
   return env;
@@ -123,6 +138,8 @@ function run(extra = {}, seed = () => {}, { viaSymlink = false } = {}) {
     status: res.status,
     out: `${res.stdout}${res.stderr}`,
     calls: lines(join(root, 'state', 'calls')),
+    pg: lines(join(root, 'state', 'pg')),
+    hyperdrive: lines(join(root, 'state', 'hyperdrive')),
     locksAtLaunch: lines(join(root, 'state', 'locks')).map((l) => l.trim()),
     locksAfter: readdirSync(join(root, 'locks')),
   };
@@ -192,6 +209,20 @@ test('a failure that is not a bind error exits with its own code and no retry', 
   assert.equal(r.status, 7);
   assert.deepEqual(r.calls, ['build', 'bound 8790 8789']);
   assert.doesNotMatch(r.out, /↻/);
+});
+
+test('the launcher exports the local Postgres env before the stack boots (AECI-2631)', () => {
+  const r = run();
+  assert.equal(r.status, 0);
+  assert.deepEqual(r.pg, ['--filter @aeci/api exec tsx scripts/local-pg.ts env']);
+  assert.deepEqual(r.hyperdrive, ['postgres://fake/db']);
+});
+
+test('a local Postgres that will not start stops the launch before the build', () => {
+  const r = run({ FAKE_PG_FAIL: '1' });
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.calls, []);
+  assert.match(r.out, /could not start the local Postgres server/);
 });
 
 test('DEV_SKIP_BUILD skips the rebuild', () => {

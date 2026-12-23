@@ -674,29 +674,31 @@ sitemap-coverage figure in
 [`POST_LAUNCH_MONITORING.md`](./POST_LAUNCH_MONITORING.md) §3a-bis, which the weekly read (§2a of
 the same doc) names.
 
-## Local dev: running the API Worker (D1)
+## Local dev: running the API Worker (Postgres)
 
-The API Worker reaches the application database through its native **D1 `DB` binding** via Drizzle (ADR 0016) — no external proxy, no `DATABASE_URL`, no Prisma Accelerate. In local `wrangler dev` / `pnpm dev:bound`, that binding resolves to a **per-workspace local SQLite D1** in `.wrangler/state` (not a shared remote DB).
+> DRAFT for the Postgres move (AECI-2594, AECI-2631), pending the go ruling AECI-2600.
 
-### The local D1 is auto-migrated and seeded
+The API Worker reaches the application database through its **`HYPERDRIVE` binding** via Drizzle over `pg`. In local `wrangler dev` / `pnpm dev:bound`, wrangler connects that binding straight to this workspace's database on the one shared local Postgres server, from `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`. No remote database is involved. `docs/local-dev.md` §1a is the operator guide.
 
-You don't point a connection string at anything. `pnpm dev` / `dev:preview` (the script name stayed; it no longer passes `--env preview`) run `db:setup:local` before booting, which applies the Drizzle migrations (`wrangler d1 migrations apply … --local`) and seeds the local D1 (taxonomy reference data + a sample catalog). To do it by hand:
+### The local database is auto-created, migrated and seeded
+
+You don't point a connection string at anything. `pnpm dev:agent` and `pnpm dev:conductor` start the shared server if it is down, create this workspace's database if it is missing, and export the connection env. The API's `dev:preview` then runs `db:setup:local`, which applies `apps/api/migrations-pg/` and the seeds (taxonomy reference data and a sample catalog). To do it by hand:
 
 ```bash
-pnpm --filter @aeci/api db:setup:local     # migrate + seed the local SQLite D1
+pnpm --filter @aeci/api db:setup:local
 ```
 
-Each workspace has its **own** local D1 (`.wrangler/state` is gitignored and not shared), so local writes never touch staging, another developer, or prod.
+Each workspace has its **own** database (`aeci_<folder>_<hash>`), so local writes never touch staging, another workspace, or prod.
 
 ### What this means day to day
 
-Running the app locally renders real seeded data and you can freely exercise write paths (`POST /api/promote`, review/moderation flows, page-view inserts) against your isolated local D1. There is **no `supabase start` / local Postgres container** in the DB path — that was the retired Prisma/Supabase-CLI workflow. Supabase is only involved for **Auth** (set `SUPABASE_URL` + the anon key in `.dev.vars`; see "Local dev: Supabase auth" below).
+Running the app locally renders real seeded data and you can freely exercise write paths (`POST /api/promote`, review/moderation flows, page-view inserts) against your isolated local database. Read it with `pnpm --filter @aeci/api db:psql:local` or `db:local-pg query`. Supabase is only involved for **Auth** (set `SUPABASE_URL` + the anon key in `.dev.vars`; see "Local dev: Supabase auth" below). The `supabase start` stack is not in the app database path.
 
 ### Troubleshooting
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `/api/health` returns 500 `{ ok:false, db:"error" }` | The local D1 wasn't migrated/seeded, or the `DB` binding is missing | Run `pnpm --filter @aeci/api db:setup:local`, then restart `pnpm dev:agent`. (`pnpm dev` runs this for you.) |
+| `/api/health` returns 500 `{ ok:false, db:"error" }` | The local database wasn't migrated/seeded, the shared server is down, or `wrangler dev` started without the Hyperdrive variable | Run `pnpm --filter @aeci/api db:setup:local`, then restart `pnpm dev:agent`. `pnpm --filter @aeci/api db:local-pg status` shows the server. |
 | **Every page** returns "Page Not Found" — including `/` — even though both Workers booted and print no error | The SSR → API **service binding is unresolved**: `env.API (aeci-api) … [not connected]`. Every SSR route that resolves data over the binding fails, so the whole site 404s. Both Workers can be listening and the binding still be down — the dev **registry** is what's missing an entry, not the process | See "The service binding is `[not connected]`" below |
 
 ### The service binding is `[not connected]`
@@ -821,7 +823,7 @@ the **single shared auth project** (`ktuhnlypztujpsseujzx`, ADR 0017):
    **d. Find your Supabase user id** (the JWT `sub`, which is also the `profiles` PK):
 
    ```bash
-   pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-preview --local --command "SELECT id, display_name, role FROM profiles"
+   pnpm --filter @aeci/api db:local-pg query "SELECT id, display_name, role FROM profiles"
    ```
 
    Yours is the row that is not one of the two seeded `E2E Test …` fixtures.
@@ -835,10 +837,10 @@ the **single shared auth project** (`ktuhnlypztujpsseujzx`, ADR 0017):
    pnpm --filter @aeci/api db:grant-admin:local
    ```
 
-   `scripts/grant-local-admin.mjs` upserts a `role='admin'` row for that id and is
+   `scripts/grant-local-admin.ts` upserts a `role='admin'` row for that id and is
    the **last step of `db:seed:local`**, so from now on every `pnpm dev:agent` in
    every workspace re-grants it automatically. It **always exits 0** — unset,
-   malformed, or a wrangler failure each print a line and move on, because a
+   malformed, or a database failure each print a line and move on, because a
    non-zero exit there would take the dev server down over a local-convenience
    grant. Reload `/admin` and it renders.
 
@@ -859,8 +861,8 @@ the **single shared auth project** (`ktuhnlypztujpsseujzx`, ADR 0017):
    pnpm --filter @aeci/api db:grant-vendor:local
    ```
 
-   `scripts/grant-local-vendor.mjs` upserts `role='vendor_admin'`, that vendor's id
-   and `seat_owner = 1`. It runs right after the admin grant at the end of
+   `scripts/grant-local-vendor.ts` upserts `role='vendor_admin'`, that vendor's id
+   and `seat_owner = true`. It runs right after the admin grant at the end of
    `db:seed:local`, always exits 0, and refuses an id equal to
    `LOCAL_ADMIN_USER_ID`, which it would otherwise demote. Sign in as that account
    and `/vendor` opens the vendor's portal. The unauthenticated alternative is still

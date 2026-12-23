@@ -8,23 +8,27 @@
  * API stores it on the arrival row as `cf_ray`, which is exactly what Cloudflare
  * does with a real one.
  *
- * It then reads the row back from the local API Worker's D1 through wrangler's Local
- * Explorer API (`/cdn-cgi/local/explorer/api/d1/database/{id}/raw`), so it checks the
- * whole loop: the browser's gate, both posts, and the API's UPDATE.
+ * It then reads the row back from this workspace's local Postgres database (AECI-2631)
+ * with `apps/api/scripts/local-pg.ts query`, the same database the local API Worker
+ * reaches through its HYPERDRIVE binding. So it checks the whole loop: the browser's
+ * gate, both posts, and the API's UPDATE. The helper runs in apps/api, so apps/web needs
+ * no Postgres driver. With `AECI_PG_URL_LOCAL_READONLY` set (CI) it reads that server.
  *
- * Local only. A deployed tier has a real ray and no Local Explorer, so the file
+ * Local only. A deployed tier has a real ray and no local database, so the file
  * skips when `PLAYWRIGHT_BASE_URL` is set. It also skips when the gateway stamped
  * `geo;desc="eu"`, because `wrangler dev` fills `request.cf` from the machine's real
  * location and a held region rightly sends nothing.
  */
-import { request as playwrightRequest, type APIRequestContext } from '@playwright/test';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+
+import { request as playwrightRequest } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 import { E2E_BASE_URL, E2E_WEB_PORT } from './base-url';
 
-/** The local API Worker's port. `dev:agent` and `dev:bound` pair it one below the web port. */
-const API_PORT = process.env['AECI_API_PORT'] ?? String(Number(E2E_WEB_PORT) - 1);
-const EXPLORER = `http://localhost:${API_PORT}/cdn-cgi/local/explorer/api/d1/database`;
+/** apps/api, where the local Postgres helper lives. Playwright runs from apps/web. */
+const API_DIR = join(process.cwd(), '..', 'api');
 
 /** A fresh Ray ID in Cloudflare's shape, so the row this run writes is its own. */
 function freshRay(): string {
@@ -34,35 +38,25 @@ function freshRay(): string {
   return `${hex}-DEV`;
 }
 
-async function databaseId(api: APIRequestContext): Promise<string> {
-  const res = await api.get(EXPLORER);
-  expect(res.ok(), 'the local API exposes its D1 through the Local Explorer').toBe(true);
-  const body = (await res.json()) as { result: { name: string; uuid: string }[] };
-  const db = body.result.find((d) => d.name === 'DB');
-  expect(db, 'the API Worker binds D1 as DB').toBeTruthy();
-  return db!.uuid;
-}
-
-async function evidenceFor(
-  api: APIRequestContext,
-  dbId: string,
-  ray: string,
-): Promise<string | null | undefined> {
-  const res = await api.post(`${EXPLORER}/${dbId}/raw`, {
-    data: {
-      sql: "SELECT browser_evidence FROM page_views WHERE cf_ray = ? AND writer_provenance = 'ssr-arrival'",
-      params: [ray],
-    },
-  });
-  const body = (await res.json()) as {
-    result: { results: { rows: (string | null)[][] } }[];
-  };
-  const rows = body.result[0]?.results.rows ?? [];
-  return rows.length === 0 ? undefined : rows[0][0];
+/** The arrival row's `browser_evidence`: undefined when no row exists yet. */
+function evidenceFor(ray: string): string | null | undefined {
+  const res = spawnSync(
+    join(API_DIR, 'node_modules', '.bin', 'tsx'),
+    [
+      'scripts/local-pg.ts',
+      'query',
+      "SELECT browser_evidence FROM page_views WHERE cf_ray = $1 AND writer_provenance = 'ssr-arrival'",
+      ray,
+    ],
+    { cwd: API_DIR, encoding: 'utf8', env: process.env },
+  );
+  expect(res.status, `local-pg.ts query failed: ${res.stderr}`).toBe(0);
+  const rows = JSON.parse(res.stdout) as { browser_evidence: string | null }[];
+  return rows.length === 0 ? undefined : rows[0].browser_evidence;
 }
 
 test.describe('browser report (AECI-1714)', () => {
-  test.skip(!!process.env['PLAYWRIGHT_BASE_URL'], 'local tier only: needs the Local Explorer');
+  test.skip(!!process.env['PLAYWRIGHT_BASE_URL'], 'local tier only: reads the local database');
 
   test('a landing view posts ran, then interacted after a click, onto its arrival row', async ({
     browser,
@@ -82,7 +76,6 @@ test.describe('browser report (AECI-1714)', () => {
     const page = await context.newPage();
 
     const api = await playwrightRequest.newContext();
-    const dbId = await databaseId(api);
 
     // A product page when the fixture is seeded, else the index: both are cacheable,
     // so the gateway writes an arrival row for either. The probe is a HEAD, which
@@ -107,7 +100,7 @@ test.describe('browser report (AECI-1714)', () => {
     const ran = await ranPost;
     expect(ran.postDataJSON()).toEqual({ cf_ray: ray, evidence: 'ran' });
     expect((await ran.response())?.status()).toBe(204);
-    await expect.poll(() => evidenceFor(api, dbId, ray), { timeout: 15_000 }).toBe('ran');
+    await expect.poll(() => evidenceFor(ray), { timeout: 15_000 }).toBe('ran');
 
     const interactedPost = page.waitForRequest(
       (req) =>
@@ -117,7 +110,7 @@ test.describe('browser report (AECI-1714)', () => {
     await page.locator('h1').first().click();
     const interacted = await interactedPost;
     expect(interacted.postDataJSON()).toEqual({ cf_ray: ray, evidence: 'interacted' });
-    await expect.poll(() => evidenceFor(api, dbId, ray), { timeout: 15_000 }).toBe('interacted');
+    await expect.poll(() => evidenceFor(ray), { timeout: 15_000 }).toBe('interacted');
 
     // Once per page load: a second interaction posts nothing more.
     let extra = 0;

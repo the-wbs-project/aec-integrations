@@ -171,6 +171,22 @@ else
   pick_pair "$MIN_WEB"
 fi
 
+# Local Postgres (AECI-2631). One shared server per machine, one database per workspace:
+# `apps/api/scripts/local-pg.ts env` starts the server if it is down, creates this
+# workspace's database if it is missing, and prints the connection env, including
+# CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE, which `wrangler dev` reads for
+# the API's HYPERDRIVE binding. It runs here, before `set -m`, so the server is never in
+# the stack's process group: stopping the stack leaves the server up for the next boot and
+# for sibling workspaces. The API's `dev:preview` then migrates and seeds that database.
+# Stop the server with `pnpm --filter @aeci/api db:local-pg stop` (docs/local-dev.md §1a).
+# A caller that already set AECI_PG_URL_LOCAL_MIGRATOR (CI) keeps its own server.
+echo "▶ dev:agent — local Postgres…"
+if ! pg_env=$(pnpm --filter @aeci/api exec tsx scripts/local-pg.ts env); then
+  echo "✘ dev:agent — could not start the local Postgres server. See docs/local-dev.md §1a." >&2
+  exit 1
+fi
+eval "$pg_env"
+
 # Rebuild the web bundle + clear the local SSR cache before booting. `dev:preview`
 # (what `dev:bound` runs) serves a *prebuilt* `dist/`, and the content `.md` files
 # are inlined into that bundle at build time — so a stale `dist/` silently serves

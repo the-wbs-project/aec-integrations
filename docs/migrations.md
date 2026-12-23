@@ -39,8 +39,8 @@ flow is **generate → apply → seed**, all from `apps/api/`:
 # 1. Edit apps/api/src/db/schema.ts, then generate migration SQL into apps/api/migrations/
 pnpm --filter @aeci/api db:generate          # drizzle-kit generate
 
-# 2. Apply to the LOCAL D1 (per-workspace SQLite in .wrangler/state — no shared DB)
-pnpm --filter @aeci/api db:migrate:local     # wrangler d1 migrations apply aeci-app-preview --local
+# 2. Apply to this workspace's local Postgres database (docs/local-dev.md §1a)
+pnpm --filter @aeci/api db:migrate:local
 
 # 3. Seed local data (idempotent): taxonomy reference data + a sample catalog
 pnpm --filter @aeci/api db:seed:local
@@ -129,9 +129,9 @@ Rules:
   `migrate-preview` job. A PR's migration is checked by the unit tests and by the local apply
   (`db:migrate:local`, below). Staging is the first remote tier to receive it, on merge to
   `main`. Nothing applies a branch's migration to a remote database ahead of `main`. The name
-  `aeci-app-preview` survives only as the **local** SQLite binding in the top-level
-  `apps/api/wrangler.jsonc` block, so `db:*:local` still says `aeci-app-preview --local`.
-  A `--remote` call against that block fails once the operator deletes the remote database,
+  `aeci-app-preview` survives only as a name in the top-level `apps/api/wrangler.jsonc` block.
+  Since AECI-2631 (draft) the `db:*:local` scripts target the workspace's local Postgres
+  database, not that binding. A `--remote` call against that block fails once the operator deletes the remote database,
   which is intended. Delete steps: `docs/environments.md` "Operator steps after merge (AECI-1268)".
   *History worth keeping.* From AECI-828 (2026-09-09) CI migrated the remote preview D1 on every
   push to `main`. Before that the rule was "apply it by hand on any migration-bearing PR", and it
@@ -472,10 +472,10 @@ change and no `wrangler.jsonc` change.
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
 
 - The same four scripts run from the repo root without the filter as `pnpm db:generate`, `pnpm db:migrate:local`, `pnpm db:seed:local` and `pnpm db:setup:local`. `db:setup:local` runs the migrate and then the seed.
-- `apps/api`'s `dev` and `dev:preview` scripts run `pnpm db:setup:local` before booting `wrangler dev`, so `pnpm dev` and `dev:preview` always start against a migrated and seeded local D1.
-- `db:seed:local` applies every seed file in one `wrangler d1 execute` call (`apps/api/scripts/seed-local.mjs`, AECI-2409). The files and their order are in `apps/api/scripts/lib/local-seeds.mjs`. A new seed file goes in that list as well as getting its own `db:seed:<name>:local` script; `src/seed-local-ci.spec.ts` fails when it is missing. Each wrangler call costs a process and a Miniflare start, so one call saves about 40 s per boot.
+- `apps/api`'s `dev` and `dev:preview` scripts run `pnpm db:setup:local` before booting `wrangler dev`, so `pnpm dev` and `dev:preview` always start against a migrated and seeded local database. *(Draft, AECI-2631: `db:setup:local` runs `apps/api/scripts/local-pg.ts setup`, which creates the workspace database on the shared local Postgres server first. `docs/local-dev.md` §1a.)*
+- `db:seed:local` applies every seed file in one Postgres transaction (`apps/api/scripts/seed-local.ts`, AECI-2409, AECI-2630). The files and their order are in `apps/api/scripts/lib/local-seeds.mjs`. A new seed file goes in that list as well as getting its own `db:seed:<name>:local` script; `src/seed-local-ci.spec.ts` fails when it is missing, and also when the set does not apply twice without change.
 - `migrations apply --local` also starts a Miniflare per migration, so a fresh local D1 takes about a minute to migrate. CI restores a migrated database from the Actions cache when available, or migrates it before boot on a cache miss (`.github/actions/local-d1`, `docs/CICD_PLAN.md` §3.1). Boot still runs the no-op migration check. *(Draft, AECI-2632: CI now uses `.github/actions/local-postgres`, which applies the Postgres baseline and reference seeds with `apps/api/scripts/pg-migrate.ts` before boot. `local-d1` is deleted.)*
-- `db:migrate:local` sets `CI=1`. In a real terminal, such as the Conductor Run window, wrangler otherwise stops at an "About to apply N migration(s)… continue? (Y/n)" prompt. Under `pnpm --parallel` that prompt is buried in the output, so the boot looks hung and the API Worker never starts. The SSR Worker then logs `Worker "aeci-api" not found`. `CI=1` makes wrangler accept the prompt itself.
+- `db:migrate:local` runs `apps/api/scripts/pg-migrate.ts --local --apply` through `local-pg.ts migrate`. It never prompts, so a boot under `pnpm --parallel` cannot hang on a hidden confirmation (the reason the wrangler-era script set `CI=1`).
 - The retired Supabase-CLI, `prisma migrate` and `prisma db pull` workflow no longer applies to the app DB.
 
 ---
@@ -500,7 +500,7 @@ Write a migration when any of these change in Postgres:
 
 **Don't** write a migration for:
 
-- Local test fixtures or seed data — those are the D1 seed SQL under `apps/api/seed/` (applied locally via `pnpm db:seed:local`, whose final step is the non-SQL `grant-local-admin.mjs` — AECI-765). Cross-environment reference data (e.g. the taxonomy vocabulary) is `apps/api/seed/taxonomy.sql`, which *is* applied to every environment via `wrangler d1 execute` (ADR 0008).
+- Local test fixtures or seed data — those are the D1 seed SQL under `apps/api/seed/` (applied locally via `pnpm db:seed:local`, whose final step is the non-SQL `grant-local-admin.ts` — AECI-765). Cross-environment reference data (e.g. the taxonomy vocabulary) is `apps/api/seed/taxonomy.sql`, which *is* applied to every environment via `wrangler d1 execute` (ADR 0008).
 - One-off data backfills — use a script under `apps/api/scripts/` and run it explicitly per environment.
 - Anything the review app owns (curator-managed content; vendors, products, integrations, reviews — see `docs/DATABASE_SCHEMA.md` §13). *(Taxonomy is no longer in this set — it's code-managed reference data per ADR 0008.)*
 
@@ -760,7 +760,7 @@ PR review verifies these are all aligned. CI applies the migration to staging at
 
 ## 7. What does not belong in a migration
 
-- **Seed data**: for the app DB, the local D1 seed SQL under `apps/api/seed/` (applied via `pnpm db:seed:local`, which also runs the non-SQL `grant-local-admin.mjs` step — AECI-765). (`supabase/seed.sql` is now Supabase-Auth-project-local only.)
+- **Seed data**: for the app DB, the local D1 seed SQL under `apps/api/seed/` (applied via `pnpm db:seed:local`, which also runs the non-SQL `grant-local-admin.ts` step — AECI-765). (`supabase/seed.sql` is now Supabase-Auth-project-local only.)
 - **Reference data** (applied to *all* environments): the taxonomy vocabulary lives in `apps/api/seed/taxonomy.sql`, the Stage 1.5 `data_object` vocabulary in `apps/api/seed/data-objects.sql`, and the `trade` vocabulary in `apps/api/seed/trades.sql` (all idempotent upserts), applied to D1 via `wrangler d1 execute` — locally via `pnpm db:seed:taxonomy:local` / `pnpm db:seed:data-objects:local` / `pnpm db:seed:trades:local`, in deploy/promote via the matching `wrangler d1 execute … --file=seed/<name>.sql` steps in `scripts/d1-apply-migrations.sh` (draft, AECI-2633: by `apps/api/scripts/pg-migrate.ts --apply`, which runs each seed in its own transaction after the migrations). See ADR 0008.
 - **Curator-managed data**: vendors, products, integrations, reviews come in via `POST /api/promote` (`docs/DATABASE_SCHEMA.md` §13).
 - **One-off backfills**: write a script (`apps/api/scripts/<name>.ts`), run it explicitly per environment. Keep migrations declarative.

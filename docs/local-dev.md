@@ -24,7 +24,7 @@ pnpm build
 | Command | What it does |
 |---|---|
 | `pnpm install` | Install dependencies. |
-| `pnpm dev` | Boots the AECi app: SSR Worker on `:8788` and private API Worker on `:8787`, bound. Alias for `pnpm dev:bound`. Uses `.dev.vars` for secrets. |
+| `pnpm dev` | Boots the AECi app: SSR Worker on `:8788` and private API Worker on `:8787`, bound. Alias for `pnpm dev:bound`. Uses `.dev.vars` for secrets and the workspace's local Postgres database (§1a). |
 | `pnpm typecheck` | Type check across the monorepo. |
 | `pnpm lint` | The `AGENTS.md` size gate (`scripts/check-agents-md-size.mjs`), the `NOTIFICATIONS.md` drift check, the `alerts.json` runbook-pointer gate (`scripts/check-alert-runbook-pointers.mjs`), ESLint across all packages, the `apps/web` source-constraint guards, and Prettier `--check`. |
 | `pnpm lint:fix` | ESLint `--fix` across all packages plus Prettier `--write`. |
@@ -37,6 +37,103 @@ pnpm build
 
 Local secrets live in `.dev.vars`, one per Worker package. They are not committed.
 `.dev.vars.example` shows what is required.
+
+## 1a. The local database (Postgres, AECI-2631)
+
+> DRAFT for the Postgres move (AECI-2594), pending the go ruling AECI-2600.
+
+The app database is Postgres. Locally it is one shared Postgres server per machine with one
+database per workspace. The API Worker reaches it through its `HYPERDRIVE` binding, as it does
+on a deployed tier. There is no manual step: `pnpm dev:agent` and `pnpm dev:conductor` start the
+server, create the workspace database, migrate it and seed it.
+
+**The server.** It is the `embedded-postgres` binary from the workspace's `node_modules`,
+started on demand with `pg_ctl`. It keeps running after the stack stops, so the next boot and
+every other workspace reuse it.
+
+| Setting | Value |
+|---|---|
+| Data, log and state (macOS) | `~/Library/Caches/aeci/local-pg/<major>/` |
+| Data, log and state (other) | `$XDG_CACHE_HOME/aeci/local-pg/<major>/`, default `~/.cache/...` |
+| Override the location | `AECI_LOCAL_PG_HOME` |
+| Address | `127.0.0.1` only, no socket file |
+| Port | `54320`, or a free port when that one is taken. `AECI_LOCAL_PG_PORT` overrides it |
+| User and password | `postgres` / `aeci-local`. A fixed local password, not a secret |
+| Locale | `AECI_PG_LOCALE`, `C` by default. The collation ruling is open (AECI-2596) |
+
+The data never sits in a repo. `server.json` beside the data records the port, so every
+workspace finds the same server.
+
+**The database.** Each workspace gets its own database, named from the workspace's real path:
+`aeci_<folder>_<8 hex of the path's hash>`, for example `aeci_lahore_3f2a9c1d`. Two workspaces
+never share one, so they boot side by side. The database comment records the workspace path.
+
+**What a boot does.**
+
+1. The launcher (`scripts/dev-launch.sh` or `scripts/dev-conductor.sh`) runs
+   `apps/api/scripts/local-pg.ts env`. That starts the server if it is down, creates the
+   workspace database if it is missing, and exports four variables: the three
+   `AECI_PG_URL_LOCAL_{MIGRATOR,APP,READONLY}` strings and
+   `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`.
+2. The API's `dev:preview` runs `db:setup:local`. It applies `apps/api/migrations-pg/` with
+   `scripts/pg-migrate.ts`, then the seeds in one transaction, then the local admin and vendor
+   grants. Every step is idempotent, so a second boot changes nothing but fixture timestamps
+   that are relative to now.
+3. `wrangler dev` starts under `local-pg.ts exec`. It finds the Hyperdrive variable and connects
+   the `HYPERDRIVE` binding straight to the workspace database. Wrangler prints `Found a
+   non-empty CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE variable`.
+
+When `AECI_PG_URL_LOCAL_MIGRATOR` is already set, as CI's `.github/actions/local-postgres` sets
+it, every step uses that server instead and starts nothing.
+
+**Commands.** Run them from `apps/api`, or prefix them with `pnpm --filter @aeci/api`.
+
+| Command | What it does |
+|---|---|
+| `pnpm db:setup:local` | Start the server if needed, create, migrate and seed this workspace's database |
+| `pnpm db:migrate:local` | The same, migrations only |
+| `pnpm db:seed:local` | Apply every seed file in one transaction, then the grants |
+| `pnpm db:seed:<name>:local` | Apply one seed file, for example `db:seed:catalog:local` |
+| `pnpm db:reset:local` | Drop this workspace's database and set it up again |
+| `pnpm db:psql:local` | Open `psql` on this workspace's database. Needs the Postgres client |
+| `pnpm db:local-pg status` | Where the server lives, whether it runs, and this workspace's database |
+| `pnpm db:local-pg list` | Every workspace database, marked when its workspace folder is gone |
+| `pnpm db:local-pg url --role app` | Print one connection string |
+| `pnpm db:local-pg query "<sql>" [params]` | Run one statement and print its rows as JSON |
+| `pnpm db:local-pg drop` | Drop this workspace's database |
+| `pnpm db:local-pg prune` | Drop every database whose workspace folder no longer exists |
+| `pnpm db:local-pg stop` | Stop the shared server |
+| `pnpm db:seed-parity` | Compare the Postgres seeds against the archived SQLite seeds, table by table |
+
+**Stopping the server.** Stopping the stack leaves the server running. To stop it, run the
+command below. It stops the server for every workspace, and the next boot starts it again.
+
+```bash
+pnpm --filter @aeci/api db:local-pg stop
+```
+
+To remove it entirely, stop it and delete the data directory that `db:local-pg status` prints.
+
+**Archiving a workspace.** Archiving deletes the workspace folder but not its database.
+`scripts/conductor-archive.sh` drops it. Conductor runs it when the repository's
+`[scripts] archive` setting names it:
+
+```toml
+[scripts]
+archive = "bash scripts/conductor-archive.sh"
+```
+
+That setting lives in Conductor, not in this repo. A database left by a workspace archived
+without the hook is removed by `pnpm --filter @aeci/api db:local-pg prune`.
+
+**Troubleshooting.**
+
+- `could not start the local Postgres server`: read the log path that `db:local-pg status`
+  prints. A data directory from another major version lives beside it, under its own major.
+- `No @embedded-postgres/<platform> binaries`: run `pnpm install` in the workspace.
+- A port clash on `54320` is handled: the server takes a free port and records it.
+- To start clean, stop the server and delete its data directory. Every workspace database is
+  lost and is recreated on the next boot.
 
 ## 2. SSR to API service binding in local dev
 
@@ -93,7 +190,7 @@ Two scripts split the lanes.
   the reserved conductor pair. It prints the URL it chose.
 
 **`dev:agent` claims its pair before it binds (AECI-2007).** A port that nothing listens on is
-not yet free. The build and the API's migrations take a minute or more before wrangler binds, so
+not yet free. The build and the API's database setup take a minute or more before wrangler binds, so
 two launchers that scan in the same second used to both pick `8790`. The second stack then failed,
 or `/_version` briefly answered for the other workspace.
 
@@ -114,8 +211,8 @@ or `/_version` briefly answered for the other workspace.
 - Only `dev:agent` takes the lock. A stack started another way, or by a launcher older than this
   change, is still caught by the port check and the retry below.
 
-**`dev:agent` retries a lost port race (AECI-2014).** The API runs local migrations for about a
-minute before wrangler binds. A sibling workspace can take the chosen port in that gap. When
+**`dev:agent` retries a lost port race (AECI-2014).** The API sets up its local database before
+wrangler binds. A sibling workspace can take the chosen port in that gap. When
 wrangler then fails with `Address already in use`, the launcher prints a `↻ dev:agent` line,
 re-scans from the next pair up, and relaunches without rebuilding.
 
@@ -141,9 +238,9 @@ AECI_WEB_PORT=8790 pnpm test:e2e
 
 Playwright finds the running stack on that port and reuses it. The config and every spec take
 their origin from `apps/web/e2e/base-url.ts`, so none of them falls back to 8788 (AECI-1449).
-Most specs reach the API through the SSR Worker. The browser-evidence spec also contacts the API
-Worker's Local Explorer directly: it assumes the API port is one below the web port unless
-`AECI_API_PORT` is set. Set that variable when the stack uses a different API port.
+Most specs reach the API through the SSR Worker. The browser-evidence spec also reads the
+workspace's local database with `apps/api/scripts/local-pg.ts query` (§1a). Run it with the same
+`AECI_LOCAL_PG_*` settings the stack used, if you changed any.
 Set `PLAYWRIGHT_BASE_URL` to target a deployed tier or an already-running stack without
 Playwright managing its server; local-only specs such as browser evidence then skip.
 
@@ -194,7 +291,7 @@ silently serves old content on launch.
 
 - Both `dev:conductor` and `dev:agent` rebuild the web bundle and clear the local SSR cache
   before booting. The cache is `apps/web/.wrangler/state/v3/cache`, which is Cache API only,
-  with no D1 or KV.
+  with no database or KV.
 - The rebuild makes every launch reflect current source.
 - Set `DEV_SKIP_BUILD=1` for a fast restart when the bundle is already current.
 - Bare `pnpm dev` and `pnpm dev:bound` skip the rebuild. They still serve whatever is in `dist/`.
@@ -215,9 +312,9 @@ After a `kill -9`, a stale `.wrangler/registry` folder breaks the service bindin
 ## 4. Local tracing
 
 Wrangler (pinned `^4.170.0`) captures OpenTelemetry traces for every local Worker invocation.
-They cover the handler lifecycle, outbound `fetch()`, and binding calls (D1, KV, R2, DO,
-Queues). There is no SDK, no config and no code change. The traces are exposed over a read-only
-SQL endpoint, so the debug loop for a local failure is to query the runtime rather than add a
+They cover the handler lifecycle, outbound `fetch()`, and binding calls (KV, R2, Queues,
+Workflows). There is no SDK, no config and no code change. The traces are exposed over a
+read-only SQL endpoint, so the debug loop for a local failure is to query the runtime rather than add a
 log, rebuild and re-curl (AECI-548).
 
 [`local-tracing.md`](./local-tracing.md) is the source of truth for the endpoint, schema,
@@ -225,14 +322,14 @@ guardrails and recipes. The short version:
 
 - Derive the URL from the port your session actually bound. Never hardcode `8787`, which
   belongs to the human's `dev:conductor`.
-- Two Workers means two trace stores, one per port. All D1 spans live on the API store.
+- Two Workers means two trace stores, one per port. All database spans live on the API store.
 - Failures are not in `spans.outcome` or `spans.error`. Filter on the `error.type` and
   `http.response.status_code` attributes instead.
 - Opt out with `X_LOCAL_OBSERVABILITY=false`.
 
 ### 4.1 Which Cloudflare account remote commands hit (AECI-1161)
 
-Local dev reads a local D1 and touches no Cloudflare account. Any `wrangler` command with `--remote`, and any `wrangler deploy`, reaches the account named by `account_id` at the top of each `wrangler.jsonc`. From the 2026-10-04 cutover that is The WBS Project (`004dc1af737b22a8aa83b3550fa9b9d3`), and the D1 and KV ids in those files are the new ones. Sign wrangler in as a user with access to that account. Staging and agent URLs are `aeci-*.thewbsproject.workers.dev`, behind the Access app in [`access.md`](./access.md). Before the cutover they were `*.aec-integrations.workers.dev` on the old account. [ADR 0036](./adr/0036-move-to-the-wbs-project-cloudflare-account.md).
+Local dev reads the workspace's local Postgres database (§1a) and touches no Cloudflare account. Any `wrangler` command with `--remote`, and any `wrangler deploy`, reaches the account named by `account_id` at the top of each `wrangler.jsonc`. From the 2026-10-04 cutover that is The WBS Project (`004dc1af737b22a8aa83b3550fa9b9d3`), and the D1 and KV ids in those files are the new ones. Sign wrangler in as a user with access to that account. Staging and agent URLs are `aeci-*.thewbsproject.workers.dev`, behind the Access app in [`access.md`](./access.md). Before the cutover they were `*.aec-integrations.workers.dev` on the old account. [ADR 0036](./adr/0036-move-to-the-wbs-project-cloudflare-account.md).
 
 ### 4.1 The raw page-view store is not bound locally (AECI-1384)
 
@@ -261,7 +358,7 @@ consumer delivers it a moment later. With `REVIEW_APP_OWNERSHIP_URL` and `_TOKEN
 `apps/api/.dev.vars`, which is the default, each delivery writes an `unconfigured` row to the local
 `ownership_sync_deliveries` table and nothing leaves the machine. To exercise the HTTP path, point the
 URL at a mock receiver on localhost. Never point it at the real review app from a workspace.
-`ops:backfill-ownership-sync -- --local` dry-runs against the local D1. `--apply` is refused locally,
+`ops:backfill-ownership-sync -- --local` dry-runs against the local database. `--apply` is refused locally,
 because the local queue cannot be published to from outside `wrangler dev`.
 
 ### 4.3 Turnstile is off locally unless you add test keys (AECI-1457)
@@ -288,8 +385,7 @@ local page carries `window.__AECI_BROWSER_EVIDENCE__`. The tracker still posts n
 because it needs the `Server-Timing: cfray` ray and `wrangler dev` sends no inbound `cf-ray`. Send the
 header yourself to exercise it. The gateway stamps whatever valid ray the request carries, and the API
 stores it as `cf_ray`. `apps/web/e2e/browser-evidence.spec.ts` does this, and reads the row back from
-the API Worker's D1 through wrangler's Local Explorer
-(`http://localhost:<api port>/cdn-cgi/local/explorer/api/d1/database/<id>/raw`). The same `geo` hold
+the workspace's local Postgres database with `apps/api/scripts/local-pg.ts query` (§1a). The same `geo` hold
 as Turnstile applies, so a developer in a held region sees nothing posted. Per-tier values:
 `docs/environments.md` "Browser report per tier".
 
@@ -496,7 +592,7 @@ one of those specs **skips**. A skipped suite looks like a pass, so check for it
 lists four keys as `conductor-keychain`. Conductor sets them in every workspace's environment,
 cloud ones included.
 
-| Key | Account | D1 profile (`apps/api/seed/auth-fixtures.sql`) |
+| Key | Account | Local profile (`apps/api/seed/auth-fixtures.sql`) |
 | --- | --- | --- |
 | `SUPABASE_TEST_USER_EMAIL` / `SUPABASE_TEST_USER_PASSWORD` | `test@thewbsproject.com` | `role='admin'` |
 | `SUPABASE_VENDOR_TEST_USER_EMAIL` / `SUPABASE_VENDOR_TEST_USER_PASSWORD` | `vendor@thewbsproject.com` | `role='vendor_admin'`, fixture vendor `...061` |
