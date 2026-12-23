@@ -348,8 +348,10 @@ export async function checkProductsWithoutVendor(db: Db): Promise<CheckFinding> 
  * an ops script, after checking that no joined company is hidden.
  */
 export async function checkProductLiveUnderHiddenVendor(db: Db): Promise<CheckFinding> {
+  // GROUP BY, not DISTINCT: Postgres lets a DISTINCT query order only by selected
+  // expressions, and `textAsc` orders by an expression over `name`.
   const rows = await db
-    .selectDistinct({
+    .select({
       slug: products.slug,
       name: products.name,
       vendor: vendors.slug,
@@ -359,6 +361,7 @@ export async function checkProductLiveUnderHiddenVendor(db: Db): Promise<CheckFi
     .innerJoin(productVendors, eq(productVendors.productId, products.id))
     .innerJoin(vendors, eq(vendors.id, productVendors.vendorId))
     .where(and(isNull(products.hiddenAt), isNotNull(vendors.hiddenAt)))
+    .groupBy(products.slug, products.name, vendors.slug, vendors.id)
     .orderBy(textAsc(products.name), asc(products.slug));
   const orphanParent = alias(listingHides, 'dq_parent');
   const orphans = await db
@@ -615,7 +618,7 @@ export async function checkStaleStatsCache(db: Db, now: Date): Promise<CheckFind
 /** #7 — duplicate vendor candidates: same `company_name` ignoring case + whitespace. */
 export async function checkDuplicateVendors(db: Db): Promise<CheckFinding> {
   // Lower-case + strip spaces/tabs/newlines, so "Acme Co" == "acmeco".
-  const norm = sql<string>`lower(replace(replace(replace(${vendors.companyName}, ' ', ''), char(9), ''), char(10), ''))`;
+  const norm = sql<string>`lower(replace(replace(replace(${vendors.companyName}, ' ', ''), chr(9), ''), chr(10), ''))`;
   const rows = await db
     .select({
       n: count().as('n'),
@@ -639,7 +642,7 @@ export async function checkDuplicateProducts(db: Db): Promise<CheckFinding> {
     .from(products)
     .innerJoin(productVendors, eq(productVendors.productId, products.id))
     .innerJoin(vendors, eq(vendors.id, productVendors.vendorId))
-    .groupBy(productVendors.vendorId, norm)
+    .groupBy(productVendors.vendorId, vendors.companyName, norm)
     .having(sql`count(*) > 1`);
   return { lines: rows.map((r) => `${r.vendorName}: ${r.names} (${r.n}×)`) };
 }
@@ -728,14 +731,14 @@ export async function checkDuplicatePageTitles(db: Db): Promise<CheckFinding> {
  * `warn`: the page still renders and the string is still true.
  */
 export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding> {
-  // SQLite's one-argument `trim` strips spaces only. The web collapses every `\s`,
-  // so a newline-only blurb is blank there and must be blank here.
+  // A one-argument `trim` strips spaces only. The web collapses every `\s`, so a
+  // newline-only blurb is blank there and must be blank here.
   const blank = (
     col: typeof products.description | typeof products.summary | typeof vendors.description,
   ) =>
     or(
       isNull(col),
-      eq(sql`trim(${col}, ' ' || char(9) || char(10) || char(11) || char(12) || char(13))`, ''),
+      eq(sql`btrim(${col}, ' ' || chr(9) || chr(10) || chr(11) || chr(12) || chr(13))`, ''),
     );
   const powersLiveEdge = or(
     sql`exists (select 1 from ${integrations} where ${integrations.poweredByProductId} = ${products.id} and ${liveIntegrationOn(integrations)})`,
