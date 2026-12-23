@@ -4,30 +4,36 @@
  * `POST_LAUNCH_MONITORING.md` §3c step 2).
  *
  * The Node shell around the tested core (`src/lib/traffic-shadow.ts`). It:
- *   1. pulls `page_views` and `asn_registry` from a D1 with `wrangler d1 execute
- *      --json --command`, every statement passing a SELECT-only guard;
- *   2. loads them into an in-memory SQLite built from the real migrations;
+ *   1. pulls `page_views` and `asn_registry` from a tier's Postgres as the `readonly`
+ *      role (`scripts/lib/pg-script.ts`, AECI-2636), every statement passing a
+ *      SELECT-only guard, on a session set to read-only;
+ *   2. loads them into a throwaway local Postgres (the `embedded-postgres` binaries the
+ *      test harness uses), built from the real `migrations-pg/`, and deleted at the end;
  *   3. runs the existing detectors unchanged, classifies every row, and sets the
  *      new class beside today's digest verdict;
  *   4. writes a JSON and a Markdown report to `<repo>/.context/aeci-872/`, which
  *      is gitignored. Reports are never committed.
  *
- * SAFETY:
- *   - Read-only. Every statement is a single SELECT (`assertSelectOnly`). Nothing
- *     is written to the source D1, and nothing writes `is_bot`.
- *   - The remote target is the production database by its Cloudflare name,
- *     `aeci-app-production-us`, run from `/tmp` with `CLOUDFLARE_API_TOKEN`
- *     unset so wrangler uses the operator's OAuth login. Inside `apps/api` the
- *     same read returns 7403, and from `/tmp` the binding name
- *     `aeci-app-production` reaches the retired APAC copy.
+ * WHY A SCRATCH DATABASE: the detectors read every row of `page_views` they can see. On
+ * the scratch copy they see exactly the pulled windows, so the result is the digest's for
+ * those days. Running them on the source would read far more and could not be bounded.
  *
- * USAGE (from the repo root):
- *   pnpm --filter @aeci/api ops:traffic-shadow -- --from 2026-09-13 --to 2026-10-13
+ * SAFETY:
+ *   - Read-only. Every statement is a single SELECT (`assertSelectOnly`), the session runs
+ *     with `default_transaction_read_only`, and the role is `readonly`. Nothing is written
+ *     to the source database, and nothing writes `is_bot`.
+ *   - The default target is production, which needs `--allow-production`, as every
+ *     production connection does.
+ *
+ * USAGE (from the repo root; needs AECI_PG_URL_<TIER>_READONLY):
+ *   pnpm --filter @aeci/api ops:traffic-shadow -- --allow-production --from 2026-09-13 --to 2026-10-13
+ *   pnpm --filter @aeci/api ops:traffic-shadow -- --env staging --from 2026-10-01 --to 2026-10-14
  *   pnpm --filter @aeci/api ops:traffic-shadow -- --local --from 2026-10-01 --to 2026-10-14
  *
  * Flags:
  *   --from / --to YYYY-MM-DD   reported days, inclusive (required)
- *   --local                    read the local D1 (`aeci-app-preview`) instead of production
+ *   --env <tier> | --local     the source tier. Default production
+ *   --allow-production         required when the source is production
  *   --labels <path>            labels file; default `.context/aeci-872/labels.json` if present.
  *                              Shape: `scripts/traffic-shadow-labels.example.json`.
  *   --chunk <n>                rows per pull statement (default 5000)
@@ -43,6 +49,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+import pg from 'pg';
+
+import { AppPgClient } from '../src/db/pg-client';
 import { parseIdRanges } from '../src/lib/traffic-shadow-browser-evidence';
 import {
   assertSelectOnly,
@@ -63,21 +72,25 @@ import {
   classifierRuleInputs,
   TRAFFIC_CLASSIFIER_VERSION,
 } from '../src/lib/traffic-classifier';
-import { makeTestDb } from '../src/test/d1';
+import {
+  dbName,
+  ensureBaselineDatabase,
+  startEmbeddedPg,
+  withDatabase,
+} from '../src/test/pg-server';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
-
-/** The WBS Project account that holds production D1. */
-const PROD_ACCOUNT_ID = '004dc1af737b22a8aa83b3550fa9b9d3';
-/** Production D1 by its Cloudflare name, not its binding name. */
-const PROD_DB = 'aeci-app-production-us';
-const LOCAL_DB = 'aeci-app-preview';
+import {
+  describePgTarget,
+  PG_TIERS,
+  pgRows,
+  pgTargetFor,
+  productionRefusal,
+  type PgTarget,
+  type PgTier,
+} from './lib/pg-script';
+import { openScriptDb, scriptDbOver, type ScriptDb } from './lib/pg-script-db';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-interface Target {
-  label: string;
-  run: (sql: string) => unknown[];
-}
 
 function readValueFlag(argv: string[], name: string): string | undefined {
   const eq = argv.find((a) => a.startsWith(`${name}=`));
@@ -93,62 +106,64 @@ function requireDay(argv: string[], name: string): string {
   return v;
 }
 
-function parseWranglerRows(stdout: string): unknown[] {
-  const start = stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${stdout}`);
-  const parsed = JSON.parse(stdout.slice(start)) as { results?: unknown[]; success?: boolean }[];
-  const first = parsed[0];
-  if (!first || first.success === false)
-    throw new Error('wrangler reported an unsuccessful query.');
-  return first.results ?? [];
-}
-
-function resolveTarget(argv: string[], apiDir: string): Target {
-  const wrangler = join(apiDir, 'node_modules', '.bin', 'wrangler');
-  if (!existsSync(wrangler))
-    throw new Error(`wrangler not found at ${wrangler}. Run pnpm install.`);
+/**
+ * The source tier: `--local`, `--env <tier>`, or production by default. Production needs
+ * `--allow-production`. Returns the target, or the operator message for a refusal.
+ */
+export function resolveShadowSource(
+  argv: readonly string[],
+): { ok: true; target: PgTarget; tier: PgTier } | { ok: false; error: string } {
+  const env = readValueFlag([...argv], '--env');
   const local = argv.includes('--local');
-
-  return {
-    label: local ? `local (${LOCAL_DB})` : `remote (${PROD_DB}, OAuth, from /tmp)`,
-    run: (sql: string) => {
-      const statement = assertSelectOnly(sql);
-      const env = { ...process.env };
-      if (!local) {
-        delete env.CLOUDFLARE_API_TOKEN;
-        env.CLOUDFLARE_ACCOUNT_ID = PROD_ACCOUNT_ID;
-      }
-      const args = local
-        ? ['d1', 'execute', LOCAL_DB, '--local', '--json', '--command', statement]
-        : ['d1', 'execute', PROD_DB, '--remote', '--json', '--command', statement];
-      const res = spawnSync(wrangler, args, {
-        cwd: local ? apiDir : '/tmp',
-        env,
-        encoding: 'utf8',
-        maxBuffer: 256 * 1024 * 1024,
-      });
-      if (res.error) throw res.error;
-      if (res.status !== 0) {
-        const hint = local
-          ? 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local'
-          : 'Check `wrangler login` (OAuth) reaches The WBS Project account.';
-        throw new Error(`wrangler d1 execute failed (exit ${res.status}). ${hint}\n${res.stderr}`);
-      }
-      return parseWranglerRows(res.stdout);
-    },
-  };
+  if (local && env !== undefined && env !== 'local') {
+    return { ok: false, error: `Two tiers given: local and ${env}.` };
+  }
+  const tier = local ? 'local' : (env ?? 'production');
+  if (!(PG_TIERS as readonly string[]).includes(tier)) {
+    return { ok: false, error: `Unknown tier "${tier}". Use one of ${PG_TIERS.join(', ')}.` };
+  }
+  const refusal = productionRefusal(tier as PgTier, argv.includes('--allow-production'));
+  if (refusal) return { ok: false, error: refusal };
+  return { ok: true, target: pgTargetFor(tier as PgTier, 'readonly'), tier: tier as PgTier };
 }
 
-function pullChunked(
-  target: Target,
+/** Run one guarded SELECT on the source. */
+function selectOnly<T>(source: ScriptDb, statement: string): Promise<T[]> {
+  return pgRows<T>(source.client, assertSelectOnly(statement));
+}
+
+/** A throwaway local Postgres with the baseline schema. `stop()` deletes its data. */
+async function startScratch(): Promise<{ sdb: ScriptDb; stop: () => Promise<void> }> {
+  const server = await startEmbeddedPg();
+  try {
+    const name = dbName('aeci_traffic_shadow');
+    await ensureBaselineDatabase(server.url, name);
+    const url = withDatabase(server.url, name);
+    const sdb = scriptDbOver(new AppPgClient(() => new pg.Client({ connectionString: url })));
+    return {
+      sdb,
+      stop: async () => {
+        await sdb.end().catch(() => {});
+        await server.stop();
+      },
+    };
+  } catch (err) {
+    await server.stop().catch(() => {});
+    throw err;
+  }
+}
+
+async function pullChunked(
+  source: ScriptDb,
   window: { from: string; to: string },
   chunk: number,
   operatorOnly: boolean,
-): PulledPageView[] {
+): Promise<PulledPageView[]> {
   const out: PulledPageView[] = [];
   let afterId = 0;
   for (;;) {
-    const rows = target.run(
+    const rows = await selectOnly<PulledPageView>(
+      source,
       buildPageViewChunkSql({
         fromIso: window.from,
         toIso: window.to,
@@ -156,7 +171,7 @@ function pullChunked(
         limit: chunk,
         operatorOnly,
       }),
-    ) as PulledPageView[];
+    );
     out.push(...rows);
     const last = rows.at(-1);
     process.stdout.write(
@@ -201,7 +216,7 @@ function readLabels(argv: string[], outDir: string): { labels: LabelsFile; path:
 
 export async function main(argv: string[]): Promise<number> {
   const apiDir = process.cwd();
-  if (!existsSync(join(apiDir, 'migrations')) || !existsSync(join(apiDir, 'wrangler.jsonc'))) {
+  if (!existsSync(join(apiDir, 'migrations-pg'))) {
     throw new Error('Run from apps/api:  pnpm --filter @aeci/api ops:traffic-shadow -- …');
   }
   const fromDay = requireDay(argv, '--from');
@@ -209,32 +224,49 @@ export async function main(argv: string[]): Promise<number> {
   const chunk = Number(readValueFlag(argv, '--chunk') ?? 5000);
   if (!Number.isSafeInteger(chunk) || chunk < 1)
     throw new Error('--chunk must be a positive integer.');
+  const resolved = resolveShadowSource(argv);
+  if (!resolved.ok) throw new Error(resolved.error);
+  const { target, tier } = resolved;
 
   const outDir = resolve(apiDir, '..', '..', '.context', 'aeci-872');
   mkdirSync(outDir, { recursive: true });
   const { labels, path: labelsPath } = readLabels(argv, outDir);
-  const target = resolveTarget(argv, apiDir);
   const windows = evidenceWindows(fromDay, toDay);
   const captureFrom = readCaptureFrom(argv);
   const excludeSpec = readValueFlag(argv, '--exclude-ids');
   const excludeIds = excludeSpec === undefined ? [] : parseIdRanges(excludeSpec);
-  // Before the first pull, so a row counts as settled only if it was settled when read.
-  const readAt = new Date().toISOString();
+  const label = describePgTarget(target);
 
-  console.log(`Shadow run ${fromDay} to ${toDay} against ${target.label}`);
-  const views = pullChunked(target, windows.rows, chunk, false);
-  const anchors = pullChunked(target, windows.operatorAnchors, chunk, true);
-  const asns = target.run(
-    buildAsnRegistrySql(windows.rows.from, windows.rows.to),
-  ) as PulledAsnRow[];
-
-  const local = await makeTestDb();
+  console.log(`Shadow run ${fromDay} to ${toDay} against ${label}`);
+  const source = await openScriptDb(target, { applicationName: 'traffic-classification-shadow' });
+  let readAt: string;
+  let views: PulledPageView[];
+  let anchors: PulledPageView[];
+  let asns: PulledAsnRow[];
   try {
-    const pulled = await loadPulledRows(local.db, [...views, ...anchors], asns);
+    // A second guard under the SELECT check: the session refuses any write.
+    await source.client.query('SET default_transaction_read_only = on');
+    // Before the first pull, so a row counts as settled only if it was settled when read.
+    readAt = new Date().toISOString();
+    views = await pullChunked(source, windows.rows, chunk, false);
+    anchors = await pullChunked(source, windows.operatorAnchors, chunk, true);
+    asns = await selectOnly<PulledAsnRow>(
+      source,
+      buildAsnRegistrySql(windows.rows.from, windows.rows.to),
+    );
+  } finally {
+    await source.end();
+  }
+
+  console.log('  starting a throwaway local Postgres for the classifier');
+  const scratch = await startScratch();
+  try {
+    const db = scratch.sdb.db;
+    const pulled = await loadPulledRows(db, [...views, ...anchors], asns);
     console.log(
       `  loaded ${pulled.pageViews} page views and ${pulled.asnRegistry} ASNs; classifying`,
     );
-    const result = await runShadow(local.db, {
+    const result = await runShadow(db, {
       fromDay,
       toDay,
       labels,
@@ -247,7 +279,7 @@ export async function main(argv: string[]): Promise<number> {
       fingerprint: await classifierFingerprint(),
       gitSha: gitSha(),
       generatedAt,
-      target: target.label,
+      target: label,
       window: { fromDay, toDay },
       evidenceWindows: windows,
       pulled,
@@ -256,7 +288,7 @@ export async function main(argv: string[]): Promise<number> {
       ruleInputs: classifierRuleInputs(),
     };
 
-    const tag = argv.includes('--local') ? 'local' : 'prod';
+    const tag = tier === 'production' ? 'prod' : tier;
     const base = join(
       outDir,
       `traffic-shadow-${tag}-${fromDay}_${toDay}-${generatedAt.replace(/[:.]/g, '')}`,
@@ -273,7 +305,7 @@ export async function main(argv: string[]): Promise<number> {
       );
     }
   } finally {
-    local.dispose();
+    await scratch.stop();
   }
   return 0;
 }

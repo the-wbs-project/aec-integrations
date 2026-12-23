@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { resolveShadowSource } from '../../scripts/traffic-classification-shadow';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { classifyPageView, TRAFFIC_CLASSIFIER_VERSION } from './traffic-classifier';
 import {
@@ -52,6 +53,25 @@ describe('assertSelectOnly', () => {
   });
 });
 
+describe('resolveShadowSource (AECI-2636)', () => {
+  it('defaults to production and refuses it without --allow-production', () => {
+    const refused = resolveShadowSource(['--from', '2026-10-01', '--to', '2026-10-02']);
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? '' : refused.error).toContain('--allow-production');
+    const allowed = resolveShadowSource(['--allow-production']);
+    expect(allowed.ok && allowed.target).toMatchObject({ tier: 'production', role: 'readonly' });
+  });
+
+  it('reads --local and --env as the readonly role, and refuses two tiers', () => {
+    const local = resolveShadowSource(['--local']);
+    expect(local.ok && local.target).toMatchObject({ tier: 'local', role: 'readonly' });
+    const staging = resolveShadowSource(['--env', 'staging']);
+    expect(staging.ok && staging.target.envVar).toMatch(/_STAGING_READONLY$/);
+    expect(resolveShadowSource(['--local', '--env', 'staging']).ok).toBe(false);
+    expect(resolveShadowSource(['--env', 'prod']).ok).toBe(false);
+  });
+});
+
 describe('pull SQL', () => {
   it('builds an id-keyed chunk that passes the guard', () => {
     const sql = buildPageViewChunkSql({
@@ -62,7 +82,7 @@ describe('pull SQL', () => {
     });
     expect(sql).toContain(`SELECT ${PULL_COLUMNS.join(', ')} FROM page_views`);
     expect(sql).toContain('id > 42 ORDER BY id LIMIT 500');
-    expect(sql).not.toContain('is_operator = true');
+    expect(sql).not.toContain('is_operator =');
   });
 
   it('narrows to operator anchors on request', () => {
@@ -371,7 +391,32 @@ describe('runShadow over the real migrations', () => {
   });
   afterEach(() => t.dispose());
 
-  /** A pulled row exactly as `wrangler d1 execute --json` returns it: 0/1 booleans. */
+  it('loads a Postgres pull, whose booleans are true and false (AECI-2636)', async () => {
+    const base = Object.fromEntries(PULL_COLUMNS.map((c) => [c, null])) as PulledPageView;
+    await loadPulledRows(
+      t.db,
+      [
+        {
+          ...base,
+          id: 7,
+          path: '/',
+          created_at: '2026-10-01T10:00:00.000Z',
+          is_bot: true,
+          is_operator: false,
+          cf_verified_bot: true,
+          has_sec_ch_ua: false,
+        },
+      ],
+      [],
+    );
+    expect(
+      await t.get(
+        'SELECT is_bot, is_operator, cf_verified_bot, has_sec_ch_ua FROM page_views WHERE id = 7',
+      ),
+    ).toEqual({ is_bot: true, is_operator: false, cf_verified_bot: true, has_sec_ch_ua: false });
+  });
+
+  /** A pulled row in the D1-era shape, with 0/1 booleans. `loadPulledRows` still reads it. */
   function pulled(
     overrides: Partial<PulledPageView> & { id: number; created_at: string },
   ): PulledPageView {

@@ -2,12 +2,12 @@
  * The tested core of the AECI-872 shadow runner
  * (`scripts/traffic-classification-shadow.ts`, `POST_LAUNCH_MONITORING.md` §3c).
  *
- * The runner pulls `page_views` read-only from a D1, loads the rows into a local
- * SQLite database built from the real migrations, and then calls this module. Here
+ * The runner pulls `page_views` read-only from a tier's Postgres, loads the rows into a
+ * throwaway local Postgres built from the real migrations, and then calls this module. Here
  * the existing detectors run unchanged (`detectSwarms`, `NOT_INTERNAL`,
  * `readArrivalCfCoverage`, `loadAsnAnnotations`), every row is classified by
  * `classifyPageView`, and the result is set beside the verdict the digest gives
- * today. Nothing here writes to the source D1, and nothing writes `is_bot`.
+ * today. Nothing here writes to the source database, and nothing writes `is_bot`.
  *
  * Lives under `src/lib` rather than `scripts/lib` for the same reason
  * `metrics-backfill.ts` does: the unit lane and `tsc` cover `src/**` only.
@@ -76,13 +76,13 @@ import {
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** Statements that can change a database. None may reach the source D1. */
+/** Statements that can change a database. None may reach the source database. */
 const WRITE_KEYWORDS =
   /\b(insert|update|delete|drop|alter|create|replace|pragma|attach|detach|vacuum|reindex|upsert)\b/i;
 
 /**
  * Refuse anything that is not one `SELECT`. Every statement the runner sends to a
- * D1 passes through here first. A trailing `;` is allowed; any other `;` is not,
+ * source database passes through here first. A trailing `;` is allowed; any other `;` is not,
  * because it could start a second statement.
  */
 export function assertSelectOnly(statement: string): string {
@@ -129,8 +129,12 @@ export const PULL_COLUMNS = [
   'created_at',
 ] as const;
 
-/** One pulled `page_views` row, as `wrangler d1 execute --json` returns it. */
-export type PulledPageView = Record<(typeof PULL_COLUMNS)[number], string | number | null>;
+/** One pulled `page_views` row, keyed by column name. Postgres returns booleans as
+ *  `true`/`false`. A D1-era pull held `1`/`0`, which {@link loadPulledRows} still reads. */
+export type PulledPageView = Record<
+  (typeof PULL_COLUMNS)[number],
+  string | number | boolean | null
+>;
 
 /** One pulled `asn_registry` row. */
 export interface PulledAsnRow {
@@ -204,9 +208,9 @@ export function daysBetween(fromDay: string, toDay: string): string[] {
  *   prior `detectSwarms` reads and the {@link CRAWL_SHAPE_LOOKBACK_DAYS} crawl-shape
  *   window before them, plus the SPA follow-up margin after. This is what a stored
  *   row's `evidence_from` and `evidence_to` state, so a longer read must widen it.
- * - `operatorAnchors`: `is_operator = 1` rows only, widened by
+ * - `operatorAnchors`: `is_operator = true` rows only, widened by
  *   {@link OPERATOR_PAIR_LOOKBACK_DAYS} each side so `NOT_INTERNAL`'s retro-join
- *   sees every anchor it would see on the source D1.
+ *   sees every anchor it would see on the source database.
  */
 export function evidenceWindows(fromDay: string, toDay: string) {
   daysBetween(fromDay, toDay);
@@ -227,22 +231,22 @@ export function evidenceWindows(fromDay: string, toDay: string) {
 
 // ─── Load ───────────────────────────────────────────────────────────────────
 
-function str(v: string | number | null): string | null {
+function str(v: string | number | boolean | null): string | null {
   return v === null || v === undefined ? null : String(v);
 }
 
-function num(v: string | number | null): number | null {
+function num(v: string | number | boolean | null): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
 
-function bool(v: string | number | null): boolean | null {
+function bool(v: string | number | boolean | null): boolean | null {
   if (v === null || v === undefined) return null;
-  return v === 1 || v === '1' || v === 'true';
+  return v === true || v === 1 || v === '1' || v === 'true';
 }
 
-/** 26 bound values per row; 100 rows stays far under SQLite's parameter limit. */
+/** 26 bound values per row; 100 rows stays far under the driver's parameter limit. */
 const LOAD_CHUNK = 100;
 
 /**
@@ -1357,7 +1361,7 @@ export function renderShadowMarkdown(meta: ShadowMeta, result: ShadowResult): st
   const out: string[] = [];
   out.push(`# Traffic classification shadow run (AECI-872)`);
   out.push('');
-  out.push('Report-only. Nothing in this run wrote to any D1 or changed a reported number.');
+  out.push('Report-only. Nothing in this run wrote to any database or changed a reported number.');
   out.push('');
   out.push(
     table(

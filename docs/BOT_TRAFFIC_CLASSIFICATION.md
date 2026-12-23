@@ -391,7 +391,7 @@ PostHog is the only delivery.
 The full procedure is `docs/POST_LAUNCH_MONITORING.md` §3c. A rule input is any `DATACENTER_ASNS` entry, `NAMED_BOTS` pattern, rule-input constant in §2.15, `NON_BROWSER_VERDICTS` value or new rule.
 
 1. **Propose.** Open an issue that names the rule, the old and new values, and the specific rows it should reach.
-2. **Shadow run.** Run `pnpm --filter @aeci/api ops:traffic-shadow -- --from YYYY-MM-DD --to YYYY-MM-DD`. It reads production D1 read-only. The sample needs operator sessions, known bots, privacy-hardened browsers, shared-proxy cases, unknown traffic and held-out days.
+2. **Shadow run.** Run `pnpm --filter @aeci/api ops:traffic-shadow -- --allow-production --from YYYY-MM-DD --to YYYY-MM-DD`. It reads production Postgres as the read-only role and classifies on a throwaway local copy. The sample needs operator sessions, known bots, privacy-hardened browsers, shared-proxy cases, unknown traffic and held-out days.
 3. **Measure.** Report false exclusions, missed automation and unresolved share together.
 4. **Record.** Bump the version, update this file, including §2.15, in the same PR, and add a `POST_LAUNCH_HEALTH_REPORT.md` entry.
 5. **Show the seam.** Do not recompute stored days unless the re-evaluation is listed as approved in §3c.

@@ -1411,17 +1411,20 @@ memory — §3b's census and sweep queries are the starting point.
 The runner is `apps/api/scripts/traffic-classification-shadow.ts`:
 
 ```bash
-pnpm --filter @aeci/api ops:traffic-shadow -- --from 2026-09-13 --to 2026-10-13
+pnpm --filter @aeci/api ops:traffic-shadow -- --allow-production --from 2026-09-13 --to 2026-10-13
 ```
 
-It reads production D1 read-only, from `/tmp`, with the operator's wrangler OAuth login. Every
-statement passes a SELECT-only guard. It loads the rows into a local SQLite built from the real
-migrations, runs `detectSwarms` and `NOT_INTERNAL` unchanged, and classifies every row with
-`lib/traffic-classifier.ts`. Its JSON and Markdown reports go to `.context/aeci-872/`, which is
-gitignored. Each report header carries the classifier version, the rule fingerprint, the git SHA and
-the evidence window. Add `--local` for a dry run against the local D1. Before trusting a production
-run, confirm the target with `wrangler d1 info aeci-app-production-us` from `/tmp`. Then check one
-day's row count against that day's digest `page_views` total. The report's "Reproduces digest"
+It reads production Postgres as the read-only role, from `AECI_PG_URL_PRODUCTION_READONLY` in your
+shell (AECI-2636). Production needs `--allow-production`. Every statement passes a SELECT-only
+guard, and the session refuses writes. It loads the rows into a throwaway local Postgres built from
+the real migrations, using the `embedded-postgres` binaries the tests use. It runs `detectSwarms`
+and `NOT_INTERNAL` unchanged, and classifies every row with `lib/traffic-classifier.ts`. The local
+server and its data are deleted at the end. Its JSON and Markdown reports go to
+`.context/aeci-872/`, which is gitignored. Each report header carries the classifier version, the
+rule fingerprint, the git SHA, the evidence window and the target tier and role. Add `--local` for a
+dry run against the local database, or `--env staging` for staging. Before trusting a production
+run, check the report's target line names production. Then check one day's row count against that
+day's digest `page_views` total. The report's "Reproduces digest"
 column must read `yes` on every day, or the runner is not seeing the digest's population.
 
 Three constants are new with the classifier and are shadow-only until cut-over:
@@ -1559,7 +1562,7 @@ a 200 HTML response, so an errored page has no row. A privacy-signal or held-reg
 collected" on its own line, and its NULL is never evidence.
 
 ```bash
-pnpm --filter @aeci/api ops:traffic-shadow -- --from 2026-12-01 --to 2026-12-14 --capture-from 2026-12-01
+pnpm --filter @aeci/api ops:traffic-shadow -- --allow-production --from 2026-12-01 --to 2026-12-14 --capture-from 2026-12-01
 ```
 
 Two inputs are new. `--capture-from` takes the day or UTC instant the tier began capturing
