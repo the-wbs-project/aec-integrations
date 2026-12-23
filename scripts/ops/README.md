@@ -1,0 +1,29 @@
+# scripts/ops: one-off operations, kept as history
+
+Each dated folder here (`YYYY-MM-<topic>/`) is the record of one operation run against a
+deployed database: the script, its README, and what it found. They were written for
+Cloudflare D1. They shell out to `wrangler d1 execute` and emit SQLite SQL.
+
+**Since the Postgres move (AECI-2594, ADR 0065) these folders are historical.** Do not
+re-run one against a Postgres tier. Its SQL is SQLite (`INSERT OR IGNORE`, `json_extract`,
+`strftime`, booleans as `1`/`0`), and it targets a D1 database, not Postgres. Read a
+folder to learn what was done and why. To do the same thing again, use or write a script
+in `apps/api/scripts/` on the shared helper `apps/api/scripts/lib/pg-script.ts`
+(AECI-2636). It connects as a named role per tier, defaults to a dry run, and refuses
+production without `--allow-production`.
+
+## The exceptions
+
+Two folders hold tools that still run. They are not one-offs.
+
+| Folder | State |
+|---|---|
+| `2026-09-stranded-row-audit/` | **Live, ported.** `promote-strand-audit.yml` runs `audit.mjs` daily. It reads Postgres as the read-only role through `pg-reader.mjs` (AECI-2636). |
+| `2026-09-retraction-consumer/` | **Live, NOT ported.** The runbooks and the strand audit's failure text still name `consume.mjs`. It still runs `wrangler d1 execute`. It must be ported before it is used on Postgres. Its vendor-held projection also has an unquoted `claimedAt` alias, which Postgres folds to `claimedat`, so a vendor-held row would read as AECi's. |
+
+## The loose SQL files
+
+`backfill-page-view-bots.sql` and `backfill-products-promoted-at.sql` are D1 SQL too.
+`bot-classification.spec.ts` parses the first one as the classifier's reference. It sets
+`is_bot = 1`, which a Postgres boolean column refuses. Change it to `true` before any
+Postgres run.
