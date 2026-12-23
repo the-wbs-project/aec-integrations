@@ -3,7 +3,7 @@ title: Extensions, modules and shared integrations
 description: When a product is built within or part of another product, what its page shows, and why some of its integrations are listed under "Through" another product.
 section: getting-started
 order: 5
-last_updated: December 7, 2026
+last_updated: December 23, 2026
 ---
 
 A product's page can carry one of three labels that tie it to another product:
@@ -89,6 +89,7 @@ We set these links ourselves. If a product is linked to the wrong product, or sh
 ## Related
 
 - Previous: [How listings are classified](/docs/getting-started/taxonomy).
+- Next: [AI terms in plain language](/docs/getting-started/ai-terms).
 - [Reading an integration page](/docs/getting-started/reading-an-integration-page).
 - [How ranking works](/docs/trust/how-ranking-works#a-product-page), including the order of the "Through" group.
 - [How we research listings](/methodology).

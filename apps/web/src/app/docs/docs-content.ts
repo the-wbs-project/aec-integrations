@@ -50,10 +50,13 @@
 import signingInMd from '../../content/docs/account/signing-in.md';
 import yourDataMd from '../../content/docs/account/your-data.md';
 import aboutMd from '../../content/docs/getting-started/about-aec-integrations.md';
+import aiTermsMd from '../../content/docs/getting-started/ai-terms.md';
+import checkingAiMd from '../../content/docs/getting-started/checking-ai-before-you-buy.md';
 import checkingMd from '../../content/docs/getting-started/checking-before-you-buy.md';
 import extensionsModulesMd from '../../content/docs/getting-started/extensions-and-modules.md';
 import readingMd from '../../content/docs/getting-started/reading-an-integration-page.md';
 import taxonomyMd from '../../content/docs/getting-started/taxonomy.md';
+import usingAssistantMd from '../../content/docs/getting-started/using-an-ai-assistant.md';
 import requestsMd from '../../content/docs/reviewers/requests-and-corrections.md';
 import writingReviewMd from '../../content/docs/reviewers/writing-a-review.md';
 import agreementStatesMd from '../../content/docs/trust/agreement-states.md';
@@ -268,6 +271,9 @@ const SECTION_PAGES: Readonly<Partial<Record<DocsSectionId, readonly RawDocsPage
     { slug: 'checking-before-you-buy', source: checkingMd },
     { slug: 'taxonomy', source: taxonomyMd },
     { slug: 'extensions-and-modules', source: extensionsModulesMd },
+    { slug: 'ai-terms', source: aiTermsMd },
+    { slug: 'checking-ai-before-you-buy', source: checkingAiMd },
+    { slug: 'using-an-ai-assistant', source: usingAssistantMd },
   ],
   trust: [
     { slug: 'how-ranking-works', source: rankingMd },
