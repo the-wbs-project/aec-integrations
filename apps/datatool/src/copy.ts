@@ -78,8 +78,11 @@ const MAX_BATCH_STATEMENTS = 1000;
  * pulled when its rows were skipped.
  * The two `outbound_click_*` tables (AECI-940) are the same kind: daily click totals
  * posted from PostHog on production only, with their day ledger travelling beside them
- * for the same reason. */
+ * for the same reason.
+ * `google_inspection_usage` (AECI-937) counts one tier's own requests to Google, so on
+ * another tier it would be wrong. */
 export const LOG_TABLES: readonly string[] = [
+  'google_inspection_usage',
   'page_view_classification_days',
   'page_view_classifications',
   'page_views',

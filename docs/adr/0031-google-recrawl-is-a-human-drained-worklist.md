@@ -288,7 +288,9 @@ derived, log-class writes under ADR 0022 and write no audit row.
 - The consequence "the last step is still manual and still undelegated" stands for the request only.
 - A run takes about an hour. It inspects up to 1,500 rows in chunks of 100, about 25 a minute.
   Rows inspected in the last three days are skipped. A Google `429` halts the run, and the next
-  day continues. A row whose inspection failed is left untouched and skipped by the rest of that
+  day continues. (Since AECI-937, 2026-12-23: so does a `403` with a quota reason. The 1,500 counts
+  requests, not rows. A quota halt fails the run and emails when no page was answered for, or when two
+  runs in a row end so, because Google words a blocked project the same way.) A row whose inspection failed is left untouched and skipped by the rest of that
   run, so a set of failing URLs cannot fill every chunk. The next day's run tries it again.
 - The run is chained through a Queue, `aeci-gsc-inspect-{env}`, because one consumer invocation is
   capped at 15 minutes. Without the binding (local, preview) it loops inline.

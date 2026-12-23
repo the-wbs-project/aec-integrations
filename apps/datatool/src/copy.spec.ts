@@ -262,6 +262,9 @@ describe('copy — full clone, replace/mirror', () => {
       raw
         .prepare('INSERT INTO job_runs (job, started_at) VALUES (?, ?)')
         .run(tag, '2026-10-01T00:00:00.000Z');
+      raw
+        .prepare('INSERT INTO google_inspection_usage (hour, lane, requests) VALUES (?, ?, 1)')
+        .run('2026-10-01T00', tag);
       // AECI-936: the search-console tables, with no entity, so no parent is needed.
       const url = `https://www.aecintegrations.com/${tag}`;
       raw

@@ -5077,7 +5077,11 @@ export const searchConsoleUrlStatus = sqliteTable(
     pairProductBId: text('pair_product_b_id').references(() => products.id, {
       onDelete: 'set null',
     }),
+    /** When the answer was stored. On a row with no `verdict`, the engine never answered,
+     *  and this is when it was first asked. */
     checkedAt: text('checked_at').notNull(),
+    /** When a check last failed for this URL (AECI-937). NULL once one succeeds. */
+    lastFailedAt: text('last_failed_at'),
   },
   (t) => [
     primaryKey({ columns: [t.engine, t.url] }),
@@ -5199,6 +5203,26 @@ export const searchConsoleWindowPulls = sqliteTable(
     source: text('source').notNull().$type<SearchConsolePullSource>(),
   },
   (t) => [primaryKey({ columns: [t.engine, t.host, t.windowEnd] })],
+);
+
+/** Who spent a URL Inspection request. No CHECK, so a new lane needs no migration. */
+export type GoogleInspectionLane = 'gsc-inspect' | 'sweep' | 'repair';
+
+/**
+ * Google URL Inspection requests per UTC hour and lane (AECI-937, `DATABASE_SCHEMA.md`
+ * §9.27). The budget ledger both inspection jobs reserve from before each request
+ * (`lib/google-inspection-budget.ts`). Run bookkeeping, no audit row (ADR 0022). A few
+ * rows a day, never pruned.
+ */
+export const googleInspectionUsage = sqliteTable(
+  'google_inspection_usage',
+  {
+    /** `YYYY-MM-DDTHH`, UTC. */
+    hour: text('hour').notNull(),
+    lane: text('lane').notNull().$type<GoogleInspectionLane>(),
+    requests: integer('requests').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.hour, t.lane] })],
 );
 
 // ===========================================================================

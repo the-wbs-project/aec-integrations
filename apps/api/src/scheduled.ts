@@ -162,6 +162,7 @@ import {
   runGscInspectChunk,
   type GscInspectChunkResult,
 } from './lib/gsc-inspect-job';
+import { quotaHaltAlert } from './lib/inspection-quota-halt';
 import { runEntitlementExpirySweep } from './lib/entitlement-expiry';
 import {
   runGoogleSearchIngest,
@@ -183,6 +184,14 @@ import {
   searchConsolePagesAlertReason,
   searchConsolePullEnabled,
 } from './lib/search-console-health';
+import {
+  runSearchConsoleUrlsChunk,
+  SEARCH_CONSOLE_URLS_ROWS_METRIC,
+  SEARCH_CONSOLE_URLS_RUN_METRIC,
+  type UrlStatusChunkResult,
+  type UrlStatusRunState,
+} from './lib/search-console-urls';
+import { searchConsoleUrlsAlertReason } from './lib/search-console-urls-health';
 import {
   runLicenseUnassignedReminderSweep,
   type UnassignedReminderResult,
@@ -3345,6 +3354,14 @@ async function runIndexNowDrainJob(env: Env, ctx: ExecutionContext): Promise<Job
   };
 }
 
+/** What the cron-failure email says for a quota stop that is not ordinary. */
+const QUOTA_ALERT_REASON = {
+  quota_no_answer:
+    'Google answered "quota reached" and inspected no page in this run. Either the day was already spent, or Google blocked the project. See docs/runbooks/alerts.md, the gsc-inspect section.',
+  quota_repeated:
+    'Google answered "quota reached" on two runs in a row. Google may have limited or blocked the project. See docs/runbooks/alerts.md, the gsc-inspect section.',
+} as const;
+
 /**
  * The daily Google URL Inspection run (AECI-1236 / §20.2). One CHUNK per call.
  *
@@ -3355,10 +3372,12 @@ async function runIndexNowDrainJob(env: Env, ctx: ExecutionContext): Promise<Job
  * re-sends the next one and returns, so no invocation outlives the 15-minute
  * consumer cap. Without it (local) the chunks run inline in a loop.
  *
- * Metric outcomes: `ok`, `skipped` (no key / not a public env), `quota` (Google
- * said 429: the day is spent, routine, NOT a failure) and `failed` (the key was
- * refused, or the next chunk could not be enqueued). Only `failed` sends the
- * cron-failure email.
+ * Metric outcomes: `ok` (also when our own budget ended the run), `skipped` (no key / not
+ * a public env), `quota` (Google said its limit is reached: routine) and `failed` (the
+ * key was refused, the next chunk could not be enqueued, or a quota stop that is not
+ * ordinary: a run with no answer at all, or a second run in a row). Google words a
+ * blocked project the same way as a spent day (`lib/inspection-quota-halt.ts`). Only
+ * `failed` sends the cron-failure email.
  */
 async function runGscInspectJob(
   env: Env,
@@ -3386,7 +3405,8 @@ async function runGscInspectJob(
     });
   };
 
-  const totals = { inspected: 0, closed: 0, tagged: 0, errors: 0 };
+  const totals = { inspected: 0, answered: 0, requests: 0, closed: 0, tagged: 0, errors: 0 };
+  const answeredBefore = message?.gscInspect?.answered ?? 0;
   let remaining = startRemaining;
   // Ids that failed earlier in this run; later chunks skip them (`lib/gsc-inspect-job.ts`).
   let skipIds: readonly number[] = message?.gscInspect?.skipIds ?? [];
@@ -3395,6 +3415,8 @@ async function runGscInspectJob(
     result = await runGscInspectChunk(deps, remaining, skipIds);
     skipIds = [...skipIds, ...result.failedIds];
     totals.inspected += result.inspected;
+    totals.answered += result.answered;
+    totals.requests += result.requests;
     totals.closed += result.closed;
     totals.tagged += result.tagged;
     totals.errors += result.errors;
@@ -3410,7 +3432,12 @@ async function runGscInspectJob(
         job: 'gsc_inspect',
         trigger,
         enqueuedAt: new Date().toISOString(),
-        gscInspect: { runId, remaining: result.next, skipIds: [...skipIds] },
+        gscInspect: {
+          runId,
+          remaining: result.next,
+          skipIds: [...skipIds],
+          answered: answeredBefore + totals.answered,
+        },
       });
     } catch (error) {
       enqueueFailed = true;
@@ -3423,8 +3450,16 @@ async function runGscInspectJob(
     }
   }
 
+  const quotaAlert =
+    result.outcome === 'halted_quota'
+      ? await quotaHaltAlert(deps.db, {
+          job: 'gsc-inspect',
+          runId,
+          answered: answeredBefore + totals.answered,
+        })
+      : null;
   const metricOutcome =
-    result.outcome === 'halted_auth' || enqueueFailed
+    result.outcome === 'halted_auth' || enqueueFailed || quotaAlert !== null
       ? 'failed'
       : result.outcome === 'halted_quota'
         ? 'quota'
@@ -3449,10 +3484,18 @@ async function runGscInspectJob(
   }
   if (result.outcome !== 'ok') {
     logToPosthog(ctx, env, req, {
-      level: result.outcome === 'halted_auth' ? 'error' : 'warn',
+      level: metricOutcome === 'failed' ? 'error' : 'warn',
       message: `aeci.gsc_inspect.${result.outcome}`,
       source: 'gsc-inspect-cron',
-      reason: result.reason,
+      reason: quotaAlert ?? result.reason,
+    });
+  }
+  if (result.budgetSpent) {
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: 'aeci.gsc_inspect.budget_reached',
+      source: 'gsc-inspect-cron',
+      reason: 'the rows left wait for the next run',
     });
   }
   return {
@@ -3468,6 +3511,8 @@ async function runGscInspectJob(
         : result.outcome === 'halted_auth'
           ? { halted: 'auth' as const }
           : {}),
+      ...(result.budgetSpent ? { budgetSpent: true } : {}),
+      ...(quotaAlert !== null ? { reason: QUOTA_ALERT_REASON[quotaAlert] } : {}),
     },
   };
 }
@@ -3973,6 +4018,10 @@ function queueForJob(
       // backfill chunks on it the way `gsc_inspect` chains on its own queue. A retry
       // re-pulls and re-upserts, and a day's ledger row commits last, so it is safe.
       return env.RECONCILE_QUEUE;
+    case 'search_console_urls':
+      // AECI-937: rides the reconcile queue beside `search_console_pages` and chains on
+      // it. A retry skips every URL the failed attempt already stored.
+      return env.RECONCILE_QUEUE;
     case 'd1_insights':
       // AECI-2402: rides the reconcile queue, the `sitemap_rebuild` precedent, so an
       // operator can run the report by hand. Pushing `{"job":"d1_insights"}` onto
@@ -4133,15 +4182,17 @@ async function runSearchIngestJob(
 const SEARCH_CONSOLE_PAGES_SOURCE = 'search-console-pages-cron';
 
 /**
- * The Sunday 22:00 tick (AECI-820, AECI-936). It starts two jobs on the reconcile
- * queue with ONE `sendBatch`: the site-level `search_ingest` and the per-page
- * `search_console_pages`. If the send fails, both log their enqueue failure and run
- * inline, in order. With no binding, each takes `enqueueOrRun`'s inline path. Each
- * inline run sits in its own `try`, so one job's fault never drops the other's run.
+ * The Sunday 22:00 tick (AECI-820, AECI-936, AECI-937). It starts three jobs on the
+ * reconcile queue with ONE `sendBatch`: the site-level `search_ingest`, the per-page
+ * `search_console_pages` and the URL Inspection sweep `search_console_urls`. If the
+ * send fails, each logs its enqueue failure and runs inline, in order. With no binding,
+ * each takes `enqueueOrRun`'s inline path. Each inline run sits in its own `try`, so one
+ * job's fault never drops another's run. The first fault is rethrown at the end.
  */
 async function enqueueSearchIngestTick(env: Env, ctx: ExecutionContext): Promise<void> {
-  const jobs = ['search_ingest', 'search_console_pages'] as const;
+  const jobs = ['search_ingest', 'search_console_pages', 'search_console_urls'] as const;
   const queue = env.RECONCILE_QUEUE;
+  let run = (job: ScheduledJob) => enqueueOrRun(env, ctx, job);
   if (queue) {
     const enqueuedAt = new Date().toISOString();
     try {
@@ -4156,22 +4207,21 @@ async function enqueueSearchIngestTick(env: Env, ctx: ExecutionContext): Promise
           level: 'error',
           message: log.message,
           source: log.source,
-          reason: error instanceof Error ? error.message : String(error),
+          reason: errorReason(error),
         });
       }
-      try {
-        await runScheduledJob(env, ctx, 'search_ingest');
-      } finally {
-        await runScheduledJob(env, ctx, 'search_console_pages');
-      }
-      return;
+      run = (job) => runScheduledJob(env, ctx, job);
     }
   }
-  try {
-    await enqueueOrRun(env, ctx, 'search_ingest');
-  } finally {
-    await enqueueOrRun(env, ctx, 'search_console_pages');
+  const errors: unknown[] = [];
+  for (const job of jobs) {
+    try {
+      await run(job);
+    } catch (error) {
+      errors.push(error);
+    }
   }
+  if (errors.length > 0) throw errors[0];
 }
 
 /**
@@ -4352,6 +4402,160 @@ async function runSearchConsolePagesJob(
       next,
       ...(enqueueFailed ? { chainEnqueueFailed: true } : {}),
       ...(chainCapped ? { chainCapped: true } : {}),
+    },
+  };
+}
+
+const SEARCH_CONSOLE_URLS_SOURCE = 'search-console-urls-cron';
+
+/**
+ * The URL Inspection sweep (AECI-937, `VENDOR_PERFORMANCE_SPEC.md` §6.2).
+ * `lib/search-console-urls.ts` does the work; this wrapper owns the chain and the
+ * metrics, the `runSearchConsolePagesJob` pattern.
+ *
+ * A message with no `searchConsoleUrls` (the cron's, or an operator's bare force-run)
+ * plans a sweep. The run began when that message was enqueued, not when it is handled,
+ * so a queue retry knows what the first attempt already answered. Each message sends
+ * the next with the URLs left. One message is one invocation, with no inline loop: only
+ * a tier with no queue lacks the chain, and that tier has no key either.
+ *
+ * Heartbeat `aeci.search_console_urls.run`, one point per message, tagged `trigger`,
+ * `target` and `outcome`: `ok`, `partial`, `skipped` or `failed`. The run sends at most
+ * one `cron-job-failed-alert`: totals travel down the chain, and only the last message
+ * can record `failed` in `job_runs` (`UrlStatusChunkResult.alert`). A message that
+ * crashes ends the chain, so its error names what failed before it.
+ */
+async function runSearchConsoleUrlsJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/search-console-urls');
+  const trigger = message?.trigger ?? 'cron';
+  const enqueuedMs = Date.parse(message?.enqueuedAt ?? '');
+  const state: UrlStatusRunState = message?.searchConsoleUrls ?? {
+    runId: crypto.randomUUID(),
+    chunk: 0,
+    startedAt: new Date(Number.isNaN(enqueuedMs) ? Date.now() : enqueuedMs).toISOString(),
+    target: { kind: 'sweep' },
+  };
+  const { sink, flush } = batchedMetricSink(ctx, env, req);
+  const heartbeat = (outcome: string) =>
+    sink.count(SEARCH_CONSOLE_URLS_RUN_METRIC, 1, [
+      `trigger:${trigger}`,
+      `target:${state.target.kind}`,
+      `outcome:${outcome}`,
+    ]);
+
+  let result: UrlStatusChunkResult;
+  try {
+    result = await runSearchConsoleUrlsChunk(
+      {
+        db: cronDb(env).db,
+        serviceAccountJson: env.GSC_SA_KEY_JSON,
+        indexNowKey: env.INDEXNOW_KEY,
+        publicSiteUrl: env.PUBLIC_SITE_URL,
+      },
+      state,
+    );
+  } catch (error) {
+    // A D1 failure. The heartbeat still fires, so the liveness sweep sees the run.
+    heartbeat('failed');
+    flush();
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.search_console_urls.crashed',
+      source: SEARCH_CONSOLE_URLS_SOURCE,
+      reason: errorReason(error),
+    });
+    const earlier = state.soFar?.failures ?? [];
+    if (earlier.length === 0) throw error;
+    throw new Error(
+      `${errorReason(error)}. Not updated earlier in this run: ${earlier.map((f) => f.url).join(', ')}`,
+      { cause: error },
+    );
+  }
+
+  let chainEnqueueFailed = false;
+  if (result.next !== null) {
+    try {
+      if (!env.RECONCILE_QUEUE) throw new Error('no RECONCILE_QUEUE binding');
+      await env.RECONCILE_QUEUE.send({
+        job: 'search_console_urls',
+        trigger,
+        enqueuedAt: new Date().toISOString(),
+        searchConsoleUrls: {
+          ...state,
+          chunk: state.chunk + 1,
+          urls: result.next,
+          soFar: result.run,
+        },
+      });
+    } catch (error) {
+      chainEnqueueFailed = true;
+      result = {
+        ...result,
+        alert: true,
+        left: result.run.owed + result.next.length,
+        ...(state.target.kind === 'urls' ? { leftUrls: result.next } : {}),
+        next: null,
+      };
+      logToPosthog(ctx, env, req, {
+        level: 'error',
+        message: 'aeci.search_console_urls.chain_enqueue_failed',
+        source: SEARCH_CONSOLE_URLS_SOURCE,
+        reason: errorReason(error),
+      });
+    }
+  }
+
+  heartbeat(chainEnqueueFailed ? 'failed' : result.outcome);
+  for (const [key, value] of [
+    ['written', result.written],
+    ['failed', result.failed],
+  ] as const) {
+    if (value > 0) sink.count(SEARCH_CONSOLE_URLS_ROWS_METRIC, value, [`result:${key}`]);
+  }
+  flush();
+  if (result.outcome !== 'ok') {
+    logToPosthog(ctx, env, req, {
+      level: result.outcome === 'failed' ? 'error' : 'warn',
+      message: `aeci.search_console_urls.${result.outcome}`,
+      source: SEARCH_CONSOLE_URLS_SOURCE,
+      reason: [result.reason, ...result.run.failures.map((f) => `${f.url}=${f.outcome}`)]
+        .filter(Boolean)
+        .join(' '),
+    });
+  }
+  // The issue's stop-and-warn: more pages were due than the budget allows, or retries used
+  // it up. That is how a rolling sweep works, so it warns and is not a failure.
+  const planShort = result.plan !== undefined && result.plan.due > result.plan.chosen;
+  if (planShort || result.reason === 'budget_spent') {
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: 'aeci.search_console_urls.budget_reached',
+      source: SEARCH_CONSOLE_URLS_SOURCE,
+      reason: planShort
+        ? `${result.plan!.chosen} of ${result.plan!.due} due pages fit the budget`
+        : `${result.left} page(s) wait for the next run`,
+    });
+  }
+
+  const alertReason = searchConsoleUrlsAlertReason(result, state, { chainEnqueueFailed });
+  const { outcome, next, reason, alert: _alert, leftUrls: _leftUrls, ...detail } = result;
+  const shownReason = alertReason ?? reason;
+  return {
+    outcome: alertReason !== null ? 'failed' : outcome === 'skipped' ? 'skipped' : 'ok',
+    detail: {
+      job: 'search-console-urls',
+      runId: state.runId,
+      chunk: state.chunk,
+      trigger,
+      target: state.target,
+      ...detail,
+      ...(shownReason !== undefined ? { reason: shownReason } : {}),
+      next: next === null ? null : next.length,
+      ...(chainEnqueueFailed ? { chainEnqueueFailed: true } : {}),
     },
   };
 }
@@ -4540,6 +4744,13 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
       path: '/cron/search-console-pages',
       message: 'aeci.search_console_pages.enqueue_failed',
       source: SEARCH_CONSOLE_PAGES_SOURCE,
+    };
+  }
+  if (job === 'search_console_urls') {
+    return {
+      path: '/cron/search-console-urls',
+      message: 'aeci.search_console_urls.enqueue_failed',
+      source: SEARCH_CONSOLE_URLS_SOURCE,
     };
   }
   if (job === 'sitemap_rebuild') {
@@ -4742,6 +4953,8 @@ async function dispatchScheduledJob(
       return runSearchIngestJob(env, ctx, message);
     case 'search_console_pages':
       return runSearchConsolePagesJob(env, ctx, message);
+    case 'search_console_urls':
+      return runSearchConsoleUrlsJob(env, ctx, message);
     case 'sitemap_rebuild':
       return runSitemapRebuildJob(env, ctx);
     case 'plan_snapshot':
@@ -4903,7 +5116,8 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       await enqueueOrRun(env, ctx, 'gsc_inspect');
       return;
     case SEARCH_INGEST_CRON:
-      // AECI-936: the same tick starts the per-page pull (`lib/cron-schedules.ts`).
+      // AECI-936, AECI-937: the same tick starts the per-page pull and the URL
+      // Inspection sweep (`lib/cron-schedules.ts`).
       await enqueueSearchIngestTick(env, ctx);
       return;
     case CLAIM_OWNER_FALLBACK_CRON:
@@ -4961,6 +5175,9 @@ export function normalizeJobMessage(
     // Only a chained search_console_pages backfill message carries it (AECI-936);
     // dropping it here would turn each backfill chunk into a weekly re-run.
     ...(body.searchConsolePages ? { searchConsolePages: body.searchConsolePages } : {}),
+    // A chained or operator search_console_urls message carries it (AECI-937); dropping
+    // it here would turn each chunk into a new sweep.
+    ...(body.searchConsoleUrls ? { searchConsoleUrls: body.searchConsoleUrls } : {}),
   };
 }
 

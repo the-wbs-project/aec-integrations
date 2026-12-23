@@ -9,7 +9,10 @@
  * ledger, every day and window with its state, the gaps and their re-pull commands
  * (Panel 4).
  *
- * All four are reads behind `requireAdmin()`. No `audit_log` row (ADR 0022), no
+ * `GET /api/admin/seo/url-inspections` (AECI-937): how much of the catalog Google's URL
+ * Inspection sweep has covered, its budget, and its newest runs.
+ *
+ * All five are reads behind `requireAdmin()`. No `audit_log` row (ADR 0022), no
  * `rateLimit()` (ADR 0026, reads are never limited), no `Cache-Tag`: `/admin/*`
  * is uncacheable. Every URL is absolute, built on `publicSiteBase(env)`, so it
  * pastes straight into URL Inspection.
@@ -25,6 +28,7 @@ import {
   SeoQueueResponseSchema,
   SeoTrendQuerySchema,
   SeoTrendResponseSchema,
+  UrlInspectionsResponseSchema,
   type AdminSnapshotMetricKey,
   type SearchConsoleGap,
   type SearchConsolePullsResponse,
@@ -36,6 +40,8 @@ import {
   type SeoTrendLanes,
   type SeoTrendResponse,
   type SeoTrendWeek,
+  type UrlInspectionCoverage,
+  type UrlInspectionsResponse,
 } from '@aeci/shared';
 import { and, gte, inArray, lte } from 'drizzle-orm';
 import type { Context } from 'hono';
@@ -47,6 +53,17 @@ import { json } from '../http';
 import { note, shiftDay } from '../lib/admin-analytics';
 import type { AuthzVariables } from '../lib/authz';
 import { listCatalogUrls } from '../lib/catalog-urls';
+import {
+  INSPECTION_GOOGLE_DAILY_QUOTA,
+  INSPECTION_PAGES_LIMIT,
+  INSPECTION_REPAIR_RESERVE,
+  INSPECTION_SHARED_LIMIT,
+  INSPECTION_WINDOW_HOURS,
+  inspectionFreesAt,
+  inspectionRoom,
+  pagesUsed,
+  readInspectionUsage,
+} from '../lib/google-inspection-budget';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { publicSiteBase } from '../lib/public-urls';
 import { reindexAgeOnDay, type StampedReading } from '../lib/metrics-snapshot';
@@ -62,6 +79,13 @@ import {
   searchConsoleRunCounts,
 } from '../lib/search-console-health';
 import { readSearchConsoleFreshness } from '../lib/search-console-pages';
+import { fullSweepRuns, USI_CADENCE_DAYS } from '../lib/search-console-urls';
+import {
+  readInspectionCoverage,
+  readInspectionRuns,
+  searchConsoleReinspectCommand,
+  type InspectionCoverage,
+} from '../lib/search-console-urls-health';
 import { pacificDay } from '../lib/search-ingest';
 import {
   EDGE_VERIFIED_SINCE,
@@ -446,6 +470,83 @@ export function createAdminSeoSearchConsolePullsHandler(
     };
     validateResponseInDev(c.env, () => {
       SearchConsolePullsResponseSchema.parse(body);
+    });
+    return json(body);
+  };
+}
+
+const toCoverage = (c: InspectionCoverage): UrlInspectionCoverage => ({
+  pages: c.pages,
+  inspected: c.inspected,
+  never_inspected: c.neverInspected,
+  oldest_checked_at: c.oldestCheckedAt,
+  newest_checked_at: c.newestCheckedAt,
+});
+
+/**
+ * `GET /api/admin/seo/url-inspections` (AECI-937): how many catalog pages Google has
+ * answered for, the oldest answer, the request budget and the newest ten messages. A
+ * read: the re-run itself is `ops:search-console-reinspect`.
+ */
+export function createAdminSeoUrlInspectionsHandler(
+  dbFor: DbFactory = getDb,
+  clock: () => Date = () => new Date(),
+): (c: AdminContext) => Promise<Response> {
+  return async (c) => {
+    const now = clock();
+    const { db } = dbFor(c.env);
+    const [coverage, usage, runs] = await Promise.all([
+      readInspectionCoverage(db),
+      readInspectionUsage(db, now),
+      readInspectionRuns(db),
+    ]);
+    const body: UrlInspectionsResponse = {
+      generated_at: now.toISOString(),
+      enabled: searchConsolePullEnabled(c.env),
+      all: toCoverage(coverage.all),
+      licensed: toCoverage(coverage.licensed),
+      budget: {
+        google_daily_quota: INSPECTION_GOOGLE_DAILY_QUOTA,
+        window_hours: INSPECTION_WINDOW_HOURS,
+        shared_limit: INSPECTION_SHARED_LIMIT,
+        shared_used: usage.reduce((n, r) => n + r.requests, 0),
+        limit: INSPECTION_PAGES_LIMIT,
+        used: pagesUsed(usage),
+        repair_reserve: INSPECTION_REPAIR_RESERVE,
+        sweep_room: inspectionRoom(usage, 'sweep'),
+        sweep_frees_at: inspectionFreesAt(usage, 'sweep'),
+        repair_room: inspectionRoom(usage, 'repair'),
+        repair_frees_at: inspectionFreesAt(usage, 'repair'),
+        cadence_days: USI_CADENCE_DAYS,
+        full_sweep_runs: fullSweepRuns({
+          all: coverage.all.pages,
+          licensed: coverage.licensed.pages,
+        }),
+      },
+      sweep_command: searchConsoleReinspectCommand({ sweep: true }),
+      inspect_all_command: searchConsoleReinspectCommand({ all: true }),
+      runs: runs.map((r) => {
+        const d = (r.detail ?? {}) as Record<string, unknown>;
+        const str = (v: unknown) => (typeof v === 'string' ? v : null);
+        const num = (v: unknown) => (typeof v === 'number' ? v : null);
+        return {
+          started_at: r.startedAt,
+          finished_at: r.finishedAt,
+          outcome: r.outcome,
+          run_id: str(d.runId),
+          chunk: num(d.chunk),
+          trigger: str(d.trigger),
+          target: str((d.target as { kind?: unknown } | undefined)?.kind),
+          requests: num(d.requests),
+          written: num(d.written),
+          failed: num(d.failed),
+          left: num(d.left),
+          reason: str(d.reason),
+        };
+      }),
+    };
+    validateResponseInDev(c.env, () => {
+      UrlInspectionsResponseSchema.parse(body);
     });
     return json(body);
   };

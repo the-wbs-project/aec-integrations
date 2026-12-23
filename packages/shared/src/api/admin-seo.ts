@@ -395,3 +395,73 @@ export const SearchConsolePullsResponseSchema = z.object({
   runs: z.array(SearchConsolePullRunSchema),
 });
 export type SearchConsolePullsResponse = z.infer<typeof SearchConsolePullsResponseSchema>;
+
+/** How many pages of a set Google has answered for (AECI-937). */
+export const UrlInspectionCoverageSchema = z.object({
+  pages: z.number().int().nonnegative(),
+  inspected: z.number().int().nonnegative(),
+  never_inspected: z.number().int().nonnegative(),
+  /** The oldest and newest answer among the inspected pages. */
+  oldest_checked_at: z.string().nullable(),
+  newest_checked_at: z.string().nullable(),
+});
+export type UrlInspectionCoverage = z.infer<typeof UrlInspectionCoverageSchema>;
+
+/** One `job_runs` row of the sweep: one queue message. The counts are null on a row
+ *  that crashed, was skipped, or is still running. */
+export const UrlInspectionRunSchema = z.object({
+  started_at: z.string(),
+  finished_at: z.string().nullable(),
+  outcome: z.string().nullable(),
+  run_id: z.string().nullable(),
+  chunk: z.number().nullable(),
+  trigger: z.string().nullable(),
+  /** `sweep`, `urls`, `vendor` or `all`. */
+  target: z.string().nullable(),
+  requests: z.number().nullable(),
+  written: z.number().nullable(),
+  failed: z.number().nullable(),
+  left: z.number().nullable(),
+  reason: z.string().nullable(),
+});
+export type UrlInspectionRun = z.infer<typeof UrlInspectionRunSchema>;
+
+/** `GET /api/admin/seo/url-inspections`. */
+export const UrlInspectionsResponseSchema = z.object({
+  generated_at: z.string().datetime(),
+  /** False on a tier with no Google key: the job skips there. */
+  enabled: z.boolean(),
+  /** Every catalog page the sitemap lists. */
+  all: UrlInspectionCoverageSchema,
+  /** The pages of vendors with a live license, which each run asks about first. */
+  licensed: UrlInspectionCoverageSchema,
+  budget: z.object({
+    /** Google's limit per property and day, shared with `gsc-inspect`. */
+    google_daily_quota: z.number().int(),
+    /** Every request of the last `window_hours` counts against each limit below. */
+    window_hours: z.number().int(),
+    /** The most both jobs together may send, and what they sent. */
+    shared_limit: z.number().int(),
+    shared_used: z.number().int().nonnegative(),
+    /** The sweep's and repairs' part of it, and what they sent. */
+    limit: z.number().int(),
+    used: z.number().int().nonnegative(),
+    /** The part of `limit` only `--urls` and `--vendor` runs may use. */
+    repair_reserve: z.number().int(),
+    /** Requests each may still send now, and when one with none has some again. */
+    sweep_room: z.number().int().nonnegative(),
+    sweep_frees_at: z.string().datetime().nullable(),
+    repair_room: z.number().int().nonnegative(),
+    repair_frees_at: z.string().datetime().nullable(),
+    /** Days between scheduled runs, and the runs until every page has had one answer.
+     *  Licensed pages come round every time, so more of them make it longer. */
+    cadence_days: z.number().int().positive(),
+    full_sweep_runs: z.number().int().nonnegative(),
+  }),
+  /** Paste-ready commands for production. */
+  sweep_command: z.string(),
+  inspect_all_command: z.string(),
+  /** The newest ten messages, newest first. `runs[0]` is the last run's result. */
+  runs: z.array(UrlInspectionRunSchema),
+});
+export type UrlInspectionsResponse = z.infer<typeof UrlInspectionsResponseSchema>;

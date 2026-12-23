@@ -164,12 +164,17 @@ export function searchConsoleRepullMessage(
 /**
  * The queue id for a queue name, from the Cloudflare Queues list. Lets the alert
  * print a command with no placeholder. Reads every body. Never throws.
+ *
+ * `given` is the operator's `--queue-id`. It must be that same queue: the name comes from
+ * `--env`, which is what the production guard checked, so another tier's id would walk
+ * around the guard.
  */
 export async function resolveQueueId(args: {
   fetch: typeof fetch;
   accountId: string;
   apiToken: string;
   name: string;
+  given?: string;
 }): Promise<{ ok: true; queueId: string } | { ok: false; error: string }> {
   try {
     const res = await args.fetch(
@@ -181,6 +186,9 @@ export async function resolveQueueId(args: {
     const body = JSON.parse(text) as { result?: { queue_id?: string; queue_name?: string }[] };
     const hit = body.result?.find((q) => q.queue_name === args.name);
     if (!hit?.queue_id) return { ok: false, error: `No queue named ${args.name} on the account.` };
+    if (args.given !== undefined && args.given !== hit.queue_id) {
+      return { ok: false, error: `--queue-id ${args.given} is not ${args.name}. Nothing sent.` };
+    }
     return { ok: true, queueId: hit.queue_id };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

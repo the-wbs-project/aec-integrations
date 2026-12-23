@@ -45,6 +45,7 @@ import type { HomeStatKeyOutcome } from './home-stats';
 import type { MetricsRecheckSummary, MetricsSnapshotResult } from './metrics-snapshot';
 import type { ContestReconcileResult, ReconcileResult } from './reconciliation-sweep';
 import type { SearchConsolePagesChunkResult, SearchConsoleRepull } from './search-console-pages';
+import type { UrlStatusChunkResult, UrlStatusTarget } from './search-console-urls';
 import type { GoogleSearchIngestResult } from './search-ingest';
 import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
@@ -500,10 +501,16 @@ export type JobRunDetail =
       remaining: number;
       next: number | null;
       inspected: number;
+      answered: number;
+      requests: number;
       closed: number;
       tagged: number;
       errors: number;
+      /** `lib/inspection-quota-halt.ts` reads this on the run before. */
       halted?: 'quota' | 'auth';
+      /** Our own request budget ended the run (`lib/google-inspection-budget.ts`). */
+      budgetSpent?: boolean;
+      reason?: string;
     }
   /** The weekly AECI-820 search ingest. `google` is the Google lane's result: the
    *  Pacific-day windows asked for, each call's outcome, each key's outcome, and the
@@ -541,6 +548,20 @@ export type JobRunDetail =
       chainEnqueueFailed?: boolean;
       chainCapped?: boolean;
     }
+  /** The AECI-937 URL Inspection sweep. One row per MESSAGE, all of a run sharing
+   *  `runId`. `requests`, `written` and `failed` are this message's, `run` the whole
+   *  run's so far. `next` is how many URLs were passed on, null when the run ended here.
+   *  Only that last row can be `failed`, and its `reason` names the pages and the
+   *  `ops:search-console-reinspect` command. */
+  | ({
+      job: 'search-console-urls';
+      runId: string;
+      chunk: number;
+      trigger: string;
+      target: UrlStatusTarget;
+      next: number | null;
+      chainEnqueueFailed?: boolean;
+    } & Omit<UrlStatusChunkResult, 'outcome' | 'next' | 'alert' | 'leftUrls'>)
   | {
       job: 'claim-stale-check';
       checked: number;

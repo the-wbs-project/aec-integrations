@@ -185,6 +185,12 @@ vi.mock('./lib/search-console-pages', async (importActual) => {
   return { ...actual, runSearchConsolePagesChunk: vi.fn(actual.runSearchConsolePagesChunk) };
 });
 
+// AECI-937. The same posture for the URL Inspection sweep.
+vi.mock('./lib/search-console-urls', async (importActual) => {
+  const actual = await importActual<typeof import('./lib/search-console-urls')>();
+  return { ...actual, runSearchConsoleUrlsChunk: vi.fn(actual.runSearchConsoleUrlsChunk) };
+});
+
 import { fetchWafFirewallEvents } from '@aeci/shared/cloudflare-analytics';
 import { fetchD1Insights } from './lib/d1-insights';
 
@@ -227,6 +233,7 @@ import {
   SCP_MAX_CHAIN,
   type SearchConsolePagesChunkResult,
 } from './lib/search-console-pages';
+import { runSearchConsoleUrlsChunk, type UrlStatusChunkResult } from './lib/search-console-urls';
 import { runReconciliationSweep } from './lib/reconciliation-sweep';
 import { ENQUEUE_RETRY_BACKOFF_MS, normalizeJobMessage, queue, scheduled } from './scheduled';
 
@@ -3084,14 +3091,15 @@ describe('job_runs bookkeeping (§7.2)', () => {
     // AECI-1638: the 03:00 tick also starts the legal prune. With no RECONCILE_QUEUE
     // binding here it runs inline, so it writes its own row after the 400-day prune's.
     // AECI-1870: the 12:00 tick runs the day-of legal notice inline after the reminder.
-    // AECI-936: the Sunday tick runs the per-page pull inline after the search ingest.
+    // AECI-936, AECI-937: the Sunday tick runs the per-page pull, then the URL
+    // Inspection sweep, inline after the search ingest.
     const expected =
       cron === RETENTION_CRON
         ? [job, 'legal-retention-prune']
         : cron === PROTEST_REMINDER_CRON
           ? [job, 'legal-first-effective-notice']
           : cron === SEARCH_INGEST_CRON
-            ? [job, 'search-console-pages']
+            ? [job, 'search-console-pages', 'search-console-urls']
             : [job];
     const rows = await jobRunRows();
     expect(rows.map((r) => r.job)).toEqual(expected);
@@ -3803,6 +3811,8 @@ describe('gsc_inspect: cron → queue → chained consumer (AECI-1236)', () => {
   const chunk = (over: Partial<Awaited<ReturnType<typeof runGscInspectChunk>>> = {}) => ({
     outcome: 'ok' as const,
     inspected: 100,
+    answered: 100,
+    requests: 100,
     closed: 10,
     tagged: 90,
     errors: 0,
@@ -3836,7 +3846,12 @@ describe('gsc_inspect: cron → queue → chained consumer (AECI-1236)', () => {
       expect.objectContaining({
         job: 'gsc_inspect',
         trigger: 'cron',
-        gscInspect: { runId: expect.any(String), remaining: 1_400, skipIds: [] },
+        gscInspect: {
+          runId: expect.any(String),
+          remaining: 1_400,
+          skipIds: [],
+          answered: 100,
+        },
       }),
     );
     expect(ack).toHaveBeenCalledTimes(1);
@@ -3892,7 +3907,7 @@ describe('gsc_inspect: cron → queue → chained consumer (AECI-1236)', () => {
     expect(vi.mocked(runGscInspectChunk).mock.calls[0]![2]).toEqual([3]);
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
-        gscInspect: { runId: 'run-1', remaining: 1_300, skipIds: [3, 7, 9] },
+        gscInspect: { runId: 'run-1', remaining: 1_300, skipIds: [3, 7, 9], answered: 100 },
       }),
     );
   });
@@ -3916,7 +3931,7 @@ describe('gsc_inspect: cron → queue → chained consumer (AECI-1236)', () => {
 
   it('reports a spent quota as outcome:quota, not failed, and stops the chain', async () => {
     vi.mocked(runGscInspectChunk).mockResolvedValueOnce(
-      chunk({ outcome: 'halted_quota', next: null, errors: 40 }),
+      chunk({ outcome: 'halted_quota', next: null, errors: 40, answered: 60 }),
     );
     const send = vi.fn().mockResolvedValue(undefined);
     const { batch } = makeBatch('gsc_inspect', 'aeci-gsc-inspect-staging');
@@ -3930,6 +3945,71 @@ describe('gsc_inspect: cron → queue → chained consumer (AECI-1236)', () => {
     );
     const [row] = await jobRunRows();
     expect(row).toMatchObject({ outcome: 'ok' });
+  });
+
+  const halted = (answered: number) =>
+    chunk({ outcome: 'halted_quota', next: null, answered, errors: 100 - answered });
+  const runMessage = async (gscInspect: {
+    runId: string;
+    remaining: number;
+    answered?: number;
+  }) => {
+    const { batch } = makeBatchFromBody(
+      { job: 'gsc_inspect', trigger: 'cron', enqueuedAt: 'x', gscInspect },
+      'aeci-gsc-inspect-staging',
+    );
+    await queue(batch, makeEnv({ GSC_INSPECT_QUEUE: { send: vi.fn() } as never }), ctx);
+    return (await jobRunRows()).at(-1)!;
+  };
+  const inspectEmails = async () => {
+    await Promise.all(vi.mocked(ctx.waitUntil).mock.calls.map(([p]) => p));
+    return vi
+      .mocked(submitCount)
+      .mock.calls.filter(
+        ([, , , metric, , tags]) =>
+          metric === CRON_FAILURE_EMAIL_METRIC && (tags as string[]).includes('job:gsc-inspect'),
+      );
+  };
+
+  it('fails and emails on a quota stop with no page inspected: maybe a blocked project', async () => {
+    vi.mocked(runGscInspectChunk).mockResolvedValueOnce(halted(0));
+    const row = await runMessage({ runId: 'r1', remaining: 1_500 });
+    expect(row).toMatchObject({ outcome: 'failed', detail: { halted: 'quota' } });
+    expect((row.detail as { reason: string }).reason).toContain('blocked the project');
+    expect(await inspectEmails()).toHaveLength(1);
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({ tags: ['trigger:cron', 'outcome:failed'] }),
+    );
+  });
+
+  it('stays quiet when an earlier chunk of the run had answers', async () => {
+    vi.mocked(runGscInspectChunk).mockResolvedValueOnce(halted(0));
+    const row = await runMessage({ runId: 'r1', remaining: 100, answered: 1_400 });
+    expect(row).toMatchObject({ outcome: 'ok', detail: { halted: 'quota' } });
+    expect(await inspectEmails()).toHaveLength(0);
+  });
+
+  it('fails when two runs in a row stop on the quota, and not on two chunks of one run', async () => {
+    vi.mocked(runGscInspectChunk)
+      .mockResolvedValueOnce(halted(60))
+      .mockResolvedValueOnce(halted(60))
+      .mockResolvedValueOnce(halted(60));
+    expect(await runMessage({ runId: 'r1', remaining: 1_500 })).toMatchObject({ outcome: 'ok' });
+    expect(await runMessage({ runId: 'r1', remaining: 1_400 })).toMatchObject({ outcome: 'ok' });
+    const second = await runMessage({ runId: 'r2', remaining: 1_500 });
+    expect(second).toMatchObject({ outcome: 'failed' });
+    expect((second.detail as { reason: string }).reason).toContain('two runs in a row');
+    expect(await inspectEmails()).toHaveLength(1);
+  });
+
+  it('ends quietly when our own budget is spent', async () => {
+    vi.mocked(runGscInspectChunk).mockResolvedValueOnce(chunk({ budgetSpent: true }));
+    const row = await runMessage({ runId: 'r1', remaining: 1_500 });
+    expect(row).toMatchObject({ outcome: 'ok', detail: { budgetSpent: true } });
+    expect(await inspectEmails()).toHaveLength(0);
+    expect(vi.mocked(logToPosthog).mock.calls.map((c) => c[3].message)).toContain(
+      'aeci.gsc_inspect.budget_reached',
+    );
   });
 
   it('reports a refused key as outcome:failed', async () => {
@@ -4290,6 +4370,266 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
   });
 });
 
+describe('search_console_urls: planned message → chain (AECI-937)', () => {
+  const WWW = 'https://www.aecintegrations.com';
+  const run = { requests: 100, written: 100, failed: 0, owed: 0, failures: [] };
+  const chunk = (over: Partial<UrlStatusChunkResult> = {}): UrlStatusChunkResult => ({
+    outcome: 'ok',
+    alert: false,
+    budget: {
+      limit: 300,
+      used: 100,
+      room: { sweep: 170, repair: 200 },
+      freesAt: { sweep: null, repair: null },
+    },
+    requests: 100,
+    written: 100,
+    failed: 0,
+    run,
+    left: 0,
+    next: null,
+    ...over,
+  });
+  const failedA = {
+    url: `${WWW}/products/a`,
+    outcome: 'transient' as const,
+    message: 'http_503',
+  };
+  const reconcile = (send = vi.fn().mockResolvedValue(undefined)) =>
+    makeEnv({ RECONCILE_QUEUE: { send } as never });
+
+  async function failureEmails(): Promise<unknown[]> {
+    await Promise.all(vi.mocked(ctx.waitUntil).mock.calls.map(([p]) => p));
+    return vi
+      .mocked(submitCount)
+      .mock.calls.filter(
+        ([, , , metric, , tags]) =>
+          metric === CRON_FAILURE_EMAIL_METRIC &&
+          (tags as string[]).includes('job:search-console-urls'),
+      );
+  }
+
+  it('plans a sweep from the bare cron message, dated from its enqueue, and chains the URLs left', async () => {
+    vi.mocked(runSearchConsoleUrlsChunk).mockResolvedValueOnce(
+      chunk({ next: [`${WWW}/products/a`, `${WWW}/products/b`] }),
+    );
+    const send = vi.fn().mockResolvedValue(undefined);
+    const { batch, ack } = makeBatchFromBody(
+      { job: 'search_console_urls', trigger: 'cron', enqueuedAt: '2026-12-20T22:00:00.000Z' },
+      'aeci-reconcile-staging',
+    );
+    await queue(batch, reconcile(send), ctx);
+
+    expect(ack).toHaveBeenCalledTimes(1);
+    const planned = vi.mocked(runSearchConsoleUrlsChunk).mock.calls[0]![1];
+    expect(planned).toEqual({
+      runId: expect.any(String),
+      chunk: 0,
+      startedAt: '2026-12-20T22:00:00.000Z',
+      target: { kind: 'sweep' },
+    });
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job: 'search_console_urls',
+        trigger: 'cron',
+        searchConsoleUrls: {
+          ...planned,
+          chunk: 1,
+          urls: [`${WWW}/products/a`, `${WWW}/products/b`],
+          soFar: run,
+        },
+      }),
+    );
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-console-urls', outcome: 'ok' });
+    // The URL list is a count here.
+    expect(row?.detail).toMatchObject({ requests: 100, written: 100, chunk: 0, next: 2 });
+    expect(await failureEmails()).toHaveLength(0);
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({
+        metric: 'aeci.search_console_urls.run',
+        tags: ['trigger:cron', 'target:sweep', 'outcome:ok'],
+      }),
+    );
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({
+        metric: 'aeci.search_console_urls.rows',
+        value: 100,
+        tags: ['result:written'],
+      }),
+    );
+  });
+
+  it('runs an operator message as given and keeps its trigger down the chain', async () => {
+    vi.mocked(runSearchConsoleUrlsChunk).mockResolvedValueOnce(
+      chunk({ next: [`${WWW}/vendors/acme`] }),
+    );
+    const searchConsoleUrls = {
+      runId: 'reinspect-1',
+      chunk: 0,
+      startedAt: '2026-12-23T10:00:00.000Z',
+      target: { kind: 'vendor' as const, slug: 'acme' },
+    };
+    const send = vi.fn().mockResolvedValue(undefined);
+    const { batch } = makeBatchFromBody(
+      { job: 'search_console_urls', trigger: 'manual', enqueuedAt: 'x', searchConsoleUrls },
+      'aeci-reconcile-staging',
+    );
+    await queue(batch, reconcile(send), ctx);
+    expect(runSearchConsoleUrlsChunk).toHaveBeenCalledWith(expect.anything(), searchConsoleUrls);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'manual',
+        searchConsoleUrls: {
+          ...searchConsoleUrls,
+          chunk: 1,
+          urls: [`${WWW}/vendors/acme`],
+          soFar: run,
+        },
+      }),
+    );
+  });
+
+  it.each(['partial', 'failed'] as const)(
+    'records a %s run as failed and emails the pages and the command',
+    async (outcome) => {
+      vi.mocked(runSearchConsoleUrlsChunk).mockResolvedValueOnce(
+        chunk({
+          outcome,
+          alert: true,
+          reason: 'inspections_failed',
+          failed: 1,
+          run: { ...run, failed: 1, failures: [failedA] },
+        }),
+      );
+      const { batch } = makeBatch('search_console_urls', 'aeci-reconcile-staging');
+      await queue(batch, reconcile(), ctx);
+      const [row] = await jobRunRows();
+      expect(row).toMatchObject({ outcome: 'failed' });
+      const { reason } = row?.detail as { reason: string };
+      expect(reason).toContain('Not updated: /products/a.');
+      expect(reason).toContain('--urls /products/a --apply --allow-production');
+      expect(await failureEmails()).toHaveLength(1);
+      expect(logToPosthog).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          level: outcome === 'failed' ? 'error' : 'warn',
+          message: `aeci.search_console_urls.${outcome}`,
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ['the send is refused', { send: vi.fn().mockRejectedValue(new Error('queue down')) }],
+    ['no queue is bound', undefined],
+  ])('fails the run and alerts when %s', async (_name, binding) => {
+    vi.mocked(runSearchConsoleUrlsChunk).mockResolvedValueOnce(
+      chunk({ next: [`${WWW}/products/a`, `${WWW}/products/b`] }),
+    );
+    const { batch, ack } = makeBatch('search_console_urls', 'aeci-reconcile-staging');
+    await queue(batch, makeEnv(binding ? { RECONCILE_QUEUE: binding as never } : {}), ctx);
+    expect(ack).toHaveBeenCalledTimes(1);
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ outcome: 'failed' });
+    expect(row?.detail).toMatchObject({ chainEnqueueFailed: true, next: null, left: 2 });
+    expect((row?.detail as { reason: string }).reason).toContain('chain_enqueue_failed');
+    expect(await failureEmails()).toHaveLength(1);
+  });
+
+  it('sends one email for a run: a message that passes the run on records its failures and stays ok', async () => {
+    const soFar = { ...run, failed: 1, failures: [failedA] };
+    vi.mocked(runSearchConsoleUrlsChunk).mockResolvedValueOnce(
+      chunk({
+        outcome: 'partial',
+        reason: 'inspections_failed',
+        failed: 1,
+        run: soFar,
+        next: [`${WWW}/products/b`],
+      }),
+    );
+    const send = vi.fn().mockResolvedValue(undefined);
+    const { batch } = makeBatch('search_console_urls', 'aeci-reconcile-staging');
+    await queue(batch, reconcile(send), ctx);
+    expect((await jobRunRows())[0]).toMatchObject({ outcome: 'ok', detail: { failed: 1 } });
+    expect(await failureEmails()).toHaveLength(0);
+    expect(send.mock.calls[0]![0].searchConsoleUrls.soFar).toEqual(soFar);
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({ tags: ['trigger:cron', 'target:sweep', 'outcome:partial'] }),
+    );
+  });
+
+  it('names the pages that failed earlier when a later message crashes', async () => {
+    vi.mocked(runSearchConsoleUrlsChunk).mockRejectedValueOnce(new Error('D1_ERROR'));
+    const { batch } = makeBatchFromBody(
+      {
+        job: 'search_console_urls',
+        trigger: 'cron',
+        enqueuedAt: 'x',
+        searchConsoleUrls: {
+          runId: 'r',
+          chunk: 1,
+          startedAt: '2026-12-20T22:00:00.000Z',
+          target: { kind: 'sweep' },
+          urls: [`${WWW}/products/b`],
+          soFar: { ...run, failed: 1, failures: [failedA] },
+        },
+      },
+      'aeci-reconcile-staging',
+    );
+    await queue(batch, reconcile(), ctx);
+    const { reason } = (await jobRunRows())[0]!.detail as { reason: string };
+    expect(reason).toContain('D1_ERROR');
+    expect(reason).toContain('/products/a');
+  });
+
+  it('warns, and does not fail, when more pages are due than the budget allows', async () => {
+    vi.mocked(runSearchConsoleUrlsChunk).mockResolvedValueOnce(
+      chunk({
+        plan: { pages: 900, due: 800, licensedDue: 0, neverInspected: 800, chosen: 300 },
+      }),
+    );
+    const { batch } = makeBatch('search_console_urls', 'aeci-reconcile-staging');
+    await queue(batch, reconcile(), ctx);
+    expect((await jobRunRows())[0]).toMatchObject({ outcome: 'ok' });
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        level: 'warn',
+        message: 'aeci.search_console_urls.budget_reached',
+        reason: '300 of 800 due pages fit the budget',
+      }),
+    );
+    expect(await failureEmails()).toHaveLength(0);
+  });
+
+  it('skips quietly with no key: no email', async () => {
+    const { batch } = makeBatch('search_console_urls', 'aeci-reconcile-staging');
+    await queue(batch, reconcile(), ctx);
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-console-urls', outcome: 'skipped' });
+    expect(row?.detail).toMatchObject({ reason: 'no_creds' });
+    expect(await failureEmails()).toHaveLength(0);
+  });
+
+  it('heartbeats failed and rethrows a D1 error so the queue retries', async () => {
+    vi.mocked(runSearchConsoleUrlsChunk).mockRejectedValueOnce(new Error('D1_ERROR'));
+    const { batch, retry } = makeBatch('search_console_urls', 'aeci-reconcile-staging');
+    await queue(batch, reconcile(), ctx);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({
+        metric: 'aeci.search_console_urls.run',
+        tags: ['trigger:cron', 'target:sweep', 'outcome:failed'],
+      }),
+    );
+  });
+});
+
 describe('search_ingest: cron → reconcile queue → consumer (AECI-820)', () => {
   const googleResult = (
     over: Partial<GoogleSearchIngestResult> = {},
@@ -4309,7 +4649,7 @@ describe('search_ingest: cron → reconcile queue → consumer (AECI-820)', () =
     ...over,
   });
 
-  it('enqueues onto RECONCILE_QUEUE beside the per-page pull, in one sendBatch, and does not run inline', async () => {
+  it('enqueues onto RECONCILE_QUEUE beside the per-page pull and the index sweep, in one sendBatch, and does not run inline', async () => {
     const send = vi.fn().mockResolvedValue(undefined);
     const sendBatch = vi.fn().mockResolvedValue(undefined);
     await scheduled(
@@ -4321,13 +4661,14 @@ describe('search_ingest: cron → reconcile queue → consumer (AECI-820)', () =
     expect(sendBatch.mock.calls[0]![0]).toEqual([
       { body: expect.objectContaining({ job: 'search_ingest', trigger: 'cron' }) },
       { body: expect.objectContaining({ job: 'search_console_pages', trigger: 'cron' }) },
+      { body: expect.objectContaining({ job: 'search_console_urls', trigger: 'cron' }) },
     ]);
     expect(send).not.toHaveBeenCalled();
     expect(runGoogleSearchIngest).not.toHaveBeenCalled();
     expect(runSearchConsolePagesChunk).not.toHaveBeenCalled();
   });
 
-  it('logs both enqueue failures and runs both jobs inline when the sendBatch fails', async () => {
+  it('logs every enqueue failure and runs all three jobs inline when the sendBatch fails', async () => {
     const sendBatch = vi.fn().mockRejectedValue(new Error('queue down'));
     await scheduled(
       cronController(SEARCH_INGEST_CRON),
@@ -4337,10 +4678,20 @@ describe('search_ingest: cron → reconcile queue → consumer (AECI-820)', () =
     const messages = vi.mocked(logToPosthog).mock.calls.map((c) => c[3].message);
     expect(messages).toContain('aeci.search_ingest.enqueue_failed');
     expect(messages).toContain('aeci.search_console_pages.enqueue_failed');
+    expect(messages).toContain('aeci.search_console_urls.enqueue_failed');
     expect((await jobRunRows()).map((r) => r.job)).toEqual([
       'search-ingest',
       'search-console-pages',
+      'search-console-urls',
     ]);
+  });
+
+  it('runs the index sweep even when the per-page pull throws inline', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockRejectedValueOnce(new Error('D1_ERROR'));
+    await expect(
+      Promise.resolve(scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx)),
+    ).rejects.toThrow('D1_ERROR');
+    expect((await jobRunRows()).map((r) => r.job)).toContain('search-console-urls');
   });
 
   it('records the Google lane in one job_runs row and emits the heartbeat', async () => {

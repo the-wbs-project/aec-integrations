@@ -6510,17 +6510,18 @@ stale click cannot land on a different row.
 
 ---
 
-#### Search console: `GET /api/admin/seo/queue`, `GET /api/admin/seo/trend`, `GET /api/admin/seo/funnel`, `GET /api/admin/seo/search-console-pulls` (specified by AECI-817; queue and trend shipped by AECI-818, funnel by AECI-823, search-console-pulls by AECI-936)
+#### Search console: `GET /api/admin/seo/queue`, `GET /api/admin/seo/trend`, `GET /api/admin/seo/funnel`, `GET /api/admin/seo/search-console-pulls`, `GET /api/admin/seo/url-inspections` (specified by AECI-817; queue and trend shipped by AECI-818, funnel by AECI-823, search-console-pulls by AECI-936, url-inspections by AECI-937)
 
-The four reads behind `/admin/seo` (`ADMIN_PANEL_SPEC.md` §5.24). AECI-818 built the queue and
-the trend. AECI-823 built the funnel. AECI-936 built the pull ledger, which has no `notes`.
+The five search console reads (`ADMIN_PANEL_SPEC.md` §5.24). Four sit behind `/admin/seo`. AECI-818 built the queue and
+the trend. AECI-823 built the funnel. AECI-936 built the pull ledger. AECI-937
+built the index sweep's read, which has no panel. Those two have no `notes`.
 Contract file `packages/shared/src/api/admin-seo.ts`, handlers `apps/api/src/routes/admin-seo.ts`.
-All four register on `authAdmin` behind `requireAdmin()`.
+All five register on `authAdmin` behind `requireAdmin()`.
 
-**Conventions for all four.** Read-only: no `audit_log` row (ADR 0022) and no `rateLimit()`
+**Conventions for all five.** Read-only: no `audit_log` row (ADR 0022) and no `rateLimit()`
 (ADR 0026, reads are never limited). `private, no-store`, no `Cache-Tag`. Responses are
 validated with `validateResponseInDev`. Every URL is absolute, built with `publicSiteBase(env)`.
-Every response but the pull ledger carries `generated_at` and `notes`, the console envelope, because a crawl count
+Every response but those two carries `generated_at` and `notes`, the console envelope, because a crawl count
 can be wrong in the ways §5.24.4 lists. That is the opposite of `/api/admin/reindex`, whose
 queue depth cannot be qualified. Engines are `google` and `bing` in every shape, from the start.
 
@@ -6836,6 +6837,49 @@ Google has not finished reporting, from missing ones. `repull_weekly_command` re
 `runs[].repull_command` is the command inside `reason`, or null. `runs[].counts` sums the run's
 chunks, and is null when the row holds no report (in flight, crashed, or cut by the size cap).
 `*_failed` counts a failed call, or an empty answer for a day or window that holds rows.
+
+##### `GET /api/admin/seo/url-inspections` (AECI-937, shipped)
+
+How much of the catalog the weekly Google URL Inspection sweep has covered, and what it may still
+spend. No panel yet (`ADMIN_PANEL_SPEC.md` §5.24). Derivation in
+`apps/api/src/lib/search-console-urls-health.ts`. `requireAdmin()`, read-only, no query parameters,
+no audit row, no limiter.
+
+```
+GET /api/admin/seo/url-inspections
+→ 200 {
+    generated_at: "2026-12-28T12:00:00.000Z",
+    enabled: true,
+    all: { pages: 1445, inspected: 270, never_inspected: 1175,
+           oldest_checked_at: "2026-12-27T22:01:00.000Z", newest_checked_at: "2026-12-27T22:14:00.000Z" },
+    licensed: { … the same five fields … },
+    budget: { google_daily_quota: 2000, window_hours: 20,
+              shared_limit: 1800, shared_used: 1690,
+              limit: 300, used: 270, repair_reserve: 30,
+              sweep_room: 0, sweep_frees_at: "2026-12-28T19:00:00.000Z",
+              repair_room: 30, repair_frees_at: null,
+              cadence_days: 7, full_sweep_runs: 8 },
+    sweep_command: "pnpm --filter @aeci/api ops:search-console-reinspect -- --env production --sweep --apply --allow-production",
+    inspect_all_command: "… --all --apply --allow-production",
+    runs: [ { started_at: "…", finished_at: "…", outcome: "ok", run_id: "…", chunk: 0, trigger: "cron",
+              target: "sweep", requests: 100, written: 100, failed: 0, left: 0, reason: null } ]
+  }
+```
+
+`enabled` is false on a tier with no Google key. `all` counts the pages `sitemap.xml` lists. `licensed`
+counts the pages of vendors with a live license. It holds no verdict totals, because the answers have
+different dates (§5.24.10 rule 5). A page whose every check failed counts as never inspected.
+
+`budget` counts requests to Google, retries included, over the last `window_hours`
+(`google_inspection_usage`, `DATABASE_SCHEMA.md` §9.27). `shared_*` is both inspection jobs together.
+`limit` and `used` are the sweep and its repairs. The sweep may not use the last `repair_reserve`.
+`sweep_room` and `repair_room` are what each may still send, and `*_frees_at` is null unless its room is
+0. `full_sweep_runs` is the number of scheduled runs, `cadence_days` apart, until every page has had one
+answer. It is not `pages / limit`: licensed pages come due again every run and take slots each time, so
+more licensed pages make it longer. The example has 100 licensed pages among the 1,445 and gives 8.
+
+`runs` are the newest ten messages. `target` is `sweep`, `urls`, `vendor` or `all`. `reason` on
+a failed run names the pages and the command that asks again.
 
 #### Admin panel reads (AECI-574 / Phase 8.3 P1.1, extended by AECI-577 / P1.3, AECI-579 / P1.5, AECI-580 / P1.6, and AECI-586 / P5.1)
 
@@ -7607,7 +7651,7 @@ process wrote it. Timestamps are normalized through `Date` (an unparseable one
 drops the row to `derived`/`unknown` rather than shipping a value that fails
 `z.string().datetime()`), and an unrecognized stored `outcome` reads as null.
 
-Every row is always present (thirty since AECI-820): omitting a job would read as "not configured", a
+Every row is always present (thirty-five since AECI-937): omitting a job would read as "not configured", a
 different and wrong claim. The schedule strings come from
 `apps/api/src/lib/cron-schedules.ts`, which `scheduled.ts` also `switch`es on, so
 the screen and the dispatcher cannot drift; `ADMIN_CRON_JOB` in the same file maps

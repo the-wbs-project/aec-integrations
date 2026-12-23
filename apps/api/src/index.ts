@@ -226,6 +226,7 @@ import {
 import {
   createAdminSeoFunnelHandler,
   createAdminSeoSearchConsolePullsHandler,
+  createAdminSeoUrlInspectionsHandler,
   createAdminSeoQueueHandler,
   createAdminSeoTrendHandler,
 } from './routes/admin-seo';
@@ -1822,6 +1823,11 @@ authAdmin.get(
   '/api/admin/seo/search-console-pulls',
   requireAdmin(),
   createAdminSeoSearchConsolePullsHandler(),
+);
+authAdmin.get(
+  '/api/admin/seo/url-inspections',
+  requireAdmin(),
+  createAdminSeoUrlInspectionsHandler(),
 );
 // §5.14 / AECI-1223 — the email screen. Three READS over `notification_sends` and
 // `notification_delivery_events`; no audit row, no `rateLimit()` (reads are never

@@ -32,6 +32,7 @@ import {
   productVendors,
   profiles,
   reviews,
+  jobRuns,
   searchConsolePulls,
   statsCache,
   taxonomyAudiences,
@@ -1767,13 +1768,16 @@ describe('checkAiCrawlerRowsAbsent', () => {
 // The checks themselves are tested in `search-console-health.spec.ts`. Here: each is
 // registered at `error`, the highest severity, and reaches the run's results.
 
-describe('search console checks (AECI-936)', () => {
-  it.each(['search_console_pull_missed', 'search_console_stale', 'search_console_gaps'])(
-    '%s is registered at error',
-    (id) => {
-      expect(CHECKS.find((c) => c.id === id)?.severity).toBe('error');
-    },
-  );
+describe('search console checks (AECI-936, AECI-937)', () => {
+  it.each([
+    'search_console_pull_missed',
+    'search_console_stale',
+    'search_console_gaps',
+    'search_console_urls_missed',
+    'search_console_urls_stalled',
+  ])('%s is registered at error', (id) => {
+    expect(CHECKS.find((c) => c.id === id)?.severity).toBe('error');
+  });
 
   it('fires search_console_gaps through the daily run when a day inside the range has no pull', async () => {
     const pull = (day: string) => ({
@@ -1800,6 +1804,23 @@ describe('search console checks (AECI-936)', () => {
     const gaps = results.find((r) => r.id === 'search_console_gaps');
     expect(gaps?.count).toBe(1);
     expect(gaps?.sample[0]).toContain('Day 2026-07-06 has no completed Google pull');
+  });
+});
+
+describe('the index sweep checks through the daily run (AECI-937)', () => {
+  it('fires both on a tier with the key and skips both without it', async () => {
+    await t.db.insert(jobRuns).values({
+      job: 'search-console-urls',
+      startedAt: '2026-06-01T22:00:00.000Z',
+      outcome: 'failed',
+    });
+    const now = new Date('2026-07-12T04:00:00Z');
+    const on = await runDataQualityChecks({ db: t.db, now, searchConsolePullEnabled: true });
+    const off = await runDataQualityChecks({ db: t.db, now });
+    for (const id of ['search_console_urls_missed', 'search_console_urls_stalled']) {
+      expect(on.find((r) => r.id === id)?.count).toBe(1);
+      expect(off.find((r) => r.id === id)).toMatchObject({ skipped: true, count: 0 });
+    }
   });
 });
 
