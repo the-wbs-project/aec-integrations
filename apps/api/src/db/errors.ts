@@ -17,7 +17,8 @@
  *   `UNIQUE constraint failed: index '<name>'` (an expression index),
  *   `FOREIGN KEY constraint failed`, `CHECK constraint failed: <name>` and
  *   `NOT NULL constraint failed: <table>.<column>`. D1 wraps the same text as
- *   `D1_ERROR: <text>: SQLITE_CONSTRAINT`.
+ *   `D1_ERROR: <text>: SQLITE_CONSTRAINT (extended: …)`, with the bare text one link down.
+ *   `errors.d1.spec.ts` checks every kind against a real local D1 binding (AECI-2651).
  * - **Postgres (AECI-2621):** the SQLSTATE seam in {@link readLink}. Not built yet.
  *
  * The SQLite text must START the message, after any `WORD:` prefixes such as `D1_ERROR:`

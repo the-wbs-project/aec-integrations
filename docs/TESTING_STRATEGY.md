@@ -457,6 +457,8 @@ The second case is in the driver, not SQLite (AECI-1507). **drizzle 0.45's D1 ba
 
 The harness's synchronous work also starves the vitest worker's event loop (AECI-1916). `promote.spec.ts` ran 83 s without one macrotask, past birpc's 60 s `onTaskUpdate` timeout, and the lane exited 1 with every test green. `makeTestDb()` now yields one macrotask and clones a migrated image built once per file. The rule and its edge cases are in `UNIT_TESTING_GUIDE.md` under "Drizzle/D1 queries".
 
+**A real local D1 in the unit lane (AECI-2651).** `apps/api/src/db/errors.d1.spec.ts` is the one spec that runs on a real D1 binding. It starts wrangler's `getPlatformProxy` from a temp config with one D1 binding, `persist: false` and `remoteBindings: false`, so nothing leaves the machine. It applies every committed migration and trips a primary key, a unique index, a foreign key, a CHECK and a NOT NULL through Drizzle and `runBatch`. Then it asserts that `db/errors.ts` classifies each one. It guards the D1 error text the classifier reads, which better-sqlite3 cannot show: D1 sends `D1_ERROR: <text>: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_PRIMARYKEY)` with the bare text one link down the `cause` chain. The file takes about 3.5 s alone, most of it importing wrangler. Use the same setup only when a test needs D1's own behaviour. Everything else stays on the better-sqlite3 harness.
+
 Two habits follow:
 
 1. **Hand-built SQL is where this bites.** ORM-generated queries stay inside ordinary shapes; a hand-rolled `sql.raw(...)` that scales with table count, column count, or row count can cross a limit the harness will never enforce. `SQLITE_MAX_VARIABLE_NUMBER` and the 100 KB statement-length cap are the same class of hazard.
