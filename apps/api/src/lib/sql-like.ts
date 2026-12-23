@@ -13,15 +13,15 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
  */
 
 /**
- * The one case-insensitive `LIKE` (ADR 0065 §2.4, AECI-2609): `column like pattern`,
- * with `pattern` bound. Every search that must ignore case goes through here. SQLite's
- * `LIKE` folds ASCII case itself. Postgres `LIKE` does not, so the flip turns this one
- * builder into `ILIKE`. A `LIKE` that must keep case, such as a key prefix, uses
+ * The one case-insensitive `LIKE` (ADR 0065 §2.4, AECI-2609, AECI-2621):
+ * `column ilike pattern`, with `pattern` bound. Every search that must ignore case goes
+ * through here. SQLite's `LIKE` folded ASCII case itself. Postgres `LIKE` does not, so
+ * this builder emits `ILIKE`. ASCII folds the same under either database locale. A `LIKE` that must keep case, such as a key prefix, uses
  * Drizzle's `like()` instead. `lib/collation.ts` stays the only case-insensitive
  * ordering.
  */
 export function likeInsensitive(column: SQLWrapper, pattern: string): SQL {
-  return sql`${column} like ${pattern}`;
+  return sql`${column} ilike ${pattern}`;
 }
 
 /**
@@ -51,7 +51,7 @@ export function likeContains(column: SQLWrapper, value: string): SQL {
 
 /**
  * `column LIKE '<escaped value>%' ESCAPE '\'`: the column starts with the text,
- * literally. Like {@link likeContains}, SQLite folds ASCII case for `LIKE`.
+ * literally, ignoring case like {@link likeContains}.
  */
 export function likeStartsWith(column: SQLWrapper, value: string): SQL {
   return sql`${likeInsensitive(column, `${escapeLike(value)}%`)} escape '\\'`;

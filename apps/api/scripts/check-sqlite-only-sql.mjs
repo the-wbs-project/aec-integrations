@@ -104,6 +104,7 @@ export const SQLITE_ONLY_TOKENS = [
   { id: 'randomblob(', pattern: /\brandomblob\s*\(/i },
   { id: 'hex(', pattern: /\bhex\s*\(/i },
   { id: 'instr(', pattern: /\binstr\s*\(/i },
+  { id: 'indexed by', pattern: /\bindexed\s+by\b/i },
   // Not SQL: the text D1 gave a guard's abort. Postgres aborts raise SQLSTATE AE001,
   // which only `isAbortError` in db/batch.ts reads (AECI-2606).
   { id: 'malformed JSON', pattern: /\bmalformed\s+JSON\b/i },

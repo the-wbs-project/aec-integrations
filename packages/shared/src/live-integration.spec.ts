@@ -119,7 +119,7 @@ describe('listing visibility, raw-SQL form (AECI-1238)', () => {
 
   it('reads the endpoint subquery under its own alias, through the hidden index (AECI-2395)', () => {
     expect(endpointsVisibleSql(['i.a', 'i.b'])).toBe(
-      'NOT EXISTS (SELECT 1 FROM products lh_hp INDEXED BY products_hidden_idx WHERE lh_hp."id" IN (i.a, i.b) AND lh_hp."hidden_at" IS NOT NULL)',
+      'NOT EXISTS (SELECT 1 FROM products lh_hp WHERE lh_hp."id" IN (i.a, i.b) AND lh_hp."hidden_at" IS NOT NULL)',
     );
   });
 

@@ -50,7 +50,6 @@ import { connectorEvidencedPairs, fieldHides, integrations, products, vendors } 
 import { auditInsertWhere, type BatchStmt } from './audit';
 import { NO_VENDOR_STAMP, type VendorAuditStamp } from './audit-vendor';
 import { chunked } from './promote-claims';
-import { jsonQuote } from '../db/dialect';
 
 /** The audit action prefix: `integration.*` covers both anchor tables. */
 export function fieldHideActionPrefix(
@@ -136,13 +135,17 @@ function liveJsonIn(entityType: FieldHideEntityType, field: SQLWrapper, id: SQLW
   // that masks, past D1's 100-parameter cap on a chunked id list (AECI-2315 review).
   const arms = Object.entries(HIDE_COLUMNS[entityType] as Record<string, PgColumn>).map(
     ([name, column]) =>
-      sql.raw(`WHEN '${name}' THEN "${HIDE_TABLE_NAMES[entityType]}"."${column.name}"`),
+      // Each arm is JSON, so arms over text, integer and boolean columns share one type.
+      // A NULL column reads as JSON `null`, as SQLite's `json_quote(NULL)` did.
+      sql.raw(
+        `WHEN '${name}' THEN coalesce(to_jsonb("${HIDE_TABLE_NAMES[entityType]}"."${column.name}"), 'null'::jsonb)`,
+      ),
   );
-  return sql`(SELECT ${jsonQuote(sql`CASE ${field} ${sql.join(arms, sql` `)} END`)} FROM ${t} WHERE ${t}."id" = ${id})`;
+  return sql`(SELECT (CASE ${field} ${sql.join(arms, sql` `)} END)::text FROM ${t} WHERE ${t}."id" = ${id})`;
 }
 
 /**
- * The live value of `field` on the record, as `json_quote()` text. An integration-like
+ * The live value of `field` on the record, as JSON text. An integration-like
  * record is read from whichever table holds its id now. One expression writes the
  * snapshot and every reader compares against it, so the two agree byte for byte.
  */

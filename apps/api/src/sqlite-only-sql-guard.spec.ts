@@ -134,6 +134,7 @@ describe('SQLite-only SQL ban', () => {
         'randomblob(',
         'hex(',
         'instr(',
+        'indexed by',
         'malformed JSON',
       ].sort(),
     );

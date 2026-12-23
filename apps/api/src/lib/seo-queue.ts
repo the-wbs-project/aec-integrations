@@ -21,7 +21,7 @@
  * ─── The crawl predicate (§5.24.4) ────────────────────────────────────────────
  *
  * A catalog URL counts as fetched by an engine when a `page_views` row has
- * `is_bot = 1`, `bot_name` equal to that engine's label, a non-NULL
+ * `is_bot` true, `bot_name` equal to that engine's label, a non-NULL
  * `cf_verified_bot_category` (Cloudflare verified the bot), a `concrete_path`
  * equal to the URL's path (each pair orientation is its own URL since AECI-340), and a
  * `created_at` inside the window. A NULL `concrete_path` never matches.
@@ -190,7 +190,7 @@ const VERIFIED_OR_PRE_EDGE: SQL = or(
 )!;
 
 /**
- * The crawler predicate. `is_bot = 1` is a LITERAL, never a bound parameter: the
+ * The crawler predicate. `is_bot = true` is a LITERAL, never a bound parameter: the
  * crawled-path read relies on the partial `page_views_crawl_path_idx`, and SQLite
  * uses a partial index only when the query's WHERE provably implies the index's
  * WHERE. A bound `is_bot = ?` does not.
@@ -257,26 +257,19 @@ export async function readLastFetchByPath(db: Db, toIso: string): Promise<LastFe
  * `0134`), a covering scan of Googlebot and Bingbot rows with a concrete path
  * rather than a range scan of every bot row.
  *
- * `INDEXED BY` pins the index. Left to itself, SQLite picks `page_views_bot_idx`,
- * because `(is_bot, created_at)` matches an equality and a range while the
- * partial index matches only `bot_name IN (…)`. It cannot know that `is_bot = 1`
- * is most of the table. The pin is also the tripwire: SQLite refuses the
- * statement ("no query solution") if the index is missing or if the WHERE stops
- * implying its WHERE, so a regression fails loudly instead of scanning. The WHERE
- * therefore carries the index's own two terms, `is_bot = 1` and
- * `concrete_path IS NOT NULL`, verbatim.
+ * On D1 an `INDEXED BY` pinned that index. Postgres has no index hints, so the
+ * planner chooses (AECI-2621). The WHERE still carries the index's own two terms, so
+ * the partial index stays usable.
  */
 export function crawledPathsQuery(db: Db, toIso: string) {
   return (
     db
-      // `sql` fields, not column refs: Drizzle refuses a column of a table it does
-      // not see in FROM, and `INDEXED BY` makes FROM a raw fragment.
       .select({
-        path: sql<string | null>`${pageViews.concretePath}`,
-        bot: sql<string | null>`${pageViews.botName}`,
+        path: pageViews.concretePath,
+        bot: pageViews.botName,
         last: sql<string>`max(${pageViews.createdAt})`,
       })
-      .from(sql`${pageViews} INDEXED BY page_views_crawl_path_idx`)
+      .from(pageViews)
       .where(and(searchCrawlerWhere(CONCRETE_PATH_SINCE, toIso), isNotNull(pageViews.concretePath)))
       .groupBy(pageViews.botName, pageViews.concretePath)
   );
