@@ -14,6 +14,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/integration/**/*.spec.ts'],
+    // The Postgres lane has its own config and server (vitest.integration-pg.config.ts).
+    exclude: ['src/integration/pg/**', 'node_modules/**'],
     // Kept serial (harmless with one spec) so that any DB-touching integration
     // spec re-added here is bracketed against a single shared Supabase, not run
     // concurrently — the failure mode the old Postgres suites hit under AECI-90.

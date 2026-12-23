@@ -1,0 +1,133 @@
+# AEC Integrations — apps/api Postgres integration lane (AECI-2634, DRAFT for the
+# AECI-2594 Postgres move, pending the go ruling AECI-2600).
+#
+# Proves the audit and promote invariants on a real Postgres through the PRODUCTION
+# client (`getDb` over a Hyperdrive-shaped env): a failed statement rolls back the write
+# and its audit row together, a promote replay trips the `promote_jobs` primary key and
+# returns the recorded result, no promote path puts ON CONFLICT on the ledger, a sibling
+# query never lands inside a batch, the contest and protest guards abort, and every guard
+# family holds when raced on two real connections. Specs: apps/api/src/integration/pg/.
+# Docs: docs/TESTING_STRATEGY.md "Postgres integration lane".
+#
+# WHEN THIS RUNS.
+#   - every push to `batch/postgres` (the Postgres move's batch branch) and to
+#     `chris-walton-wbs/pg-flip-draft` (the flip draft). `integration-db-tests.yml`
+#     skips every PR into `batch/**`, so without this push trigger a sub-PR merged into
+#     the batch would never run the lane before the batch → main PR;
+#   - every PR, whatever its base, except a PR into `batch/**`, which takes the lite lane
+#     (docs/CICD_PLAN.md §10a) and is covered by the push above once it merges;
+#   - by hand (`workflow_dispatch`).
+#
+# NO `paths:` FILTER, on purpose. Chris may make this a required check on main (AECI-2634).
+# A required check that a path filter skips never reports, and the PR waits forever.
+# Instead the job decides at step level: a PR that touches only docs or apps/web runs no
+# database and goes green in seconds.
+#
+# The server is the `local-postgres` action's container (Postgres 18, bound to
+# 127.0.0.1). The lane builds its own fresh database on it from apps/api/migrations-pg/.
+# The only event value a step reads is the PR's base SHA, passed through `env:`.
+
+name: integration-pg
+
+on:
+  push:
+    branches:
+      - 'batch/postgres'
+      - 'chris-walton-wbs/pg-flip-draft'
+  pull_request:
+    branches-ignore:
+      - 'batch/**'
+  workflow_dispatch: {}
+
+concurrency:
+  group: integration-pg-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+  PNPM_VERSION: '10.33.0'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  integration-pg:
+    name: Postgres integration lane (audit and promote invariants)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # Step-level skip, so the check always reports (see the header).
+      - name: Decide whether the lane has work
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Fails open: if the diff cannot be read, run the lane.
+          if ! changed=$(git diff --name-only "$BASE_SHA" HEAD); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          relevant=$(printf '%s\n' "$changed" | grep -Ev '^(docs/|apps/web/|.*\.md$)' || true)
+          if [ -z "$relevant" ]; then
+            echo "::notice::Only docs or apps/web changed. The Postgres lane has nothing to prove."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install pnpm
+        if: steps.scope.outputs.run == 'true'
+        run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v5
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - if: steps.scope.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Start a local Postgres
+        if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/local-postgres
+      # The lane takes the server, not the action's database: it builds its own from the
+      # migrations, under a name unique to the run. The URL names a throwaway local
+      # container, so it is not a secret.
+      - name: Run the Postgres integration lane
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          export AECI_TEST_PG_URL="${AECI_PG_URL_LOCAL_MIGRATOR}"
+          pnpm --filter @aeci/api run test:integration:pg:ci
+      # A green check must mean the suite ran: fail on 0 collected or any skipped test.
+      - name: Guard — fail on 0-collected or skipped tests
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          results="apps/api/integration-pg-results.json"
+          if [ ! -f "${results}" ]; then
+            echo "::error::${results} not found. The vitest JSON reporter did not run."
+            exit 1
+          fi
+          total=$(jq '.numTotalTests' "${results}")
+          passed=$(jq '.numPassedTests' "${results}")
+          pending=$(jq '.numPendingTests' "${results}")
+          failed=$(jq '.numFailedTests' "${results}")
+          echo "integration-pg totals: total=${total} passed=${passed} pending=${pending} failed=${failed}"
+          if [ "${total}" -eq 0 ]; then
+            echo "::error::0 tests collected. The lane matched no specs."
+            exit 1
+          fi
+          if [ "${pending}" -gt 0 ]; then
+            echo "::error::${pending} test(s) skipped. The lane must run in full."
+            exit 1
+          fi
+      - name: Stop the local Postgres
+        if: always() && steps.scope.outputs.run == 'true'
+        run: docker rm -f aeci-postgres > /dev/null 2>&1 || true

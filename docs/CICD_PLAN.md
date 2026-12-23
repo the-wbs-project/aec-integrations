@@ -191,6 +191,8 @@ Runs in parallel where possible to minimize wall time. Goal: under 10 minutes to
 > is in scope. `integration-db-tests.yml` skips these PRs through
 > `branches-ignore: ['batch/**']`. `drift-check.yml` still runs, because it is cheap and
 > migration-relevant. The batch → `main` PR runs the full lane once for the whole batch.
+> `integration-pg.yml` (AECI-2634) skips these PRs too, but also runs on every push to
+> `batch/postgres`, so each merged sub-PR runs the Postgres lane before the batch → `main` PR.
 >
 > `scripts/ci/lane-plan.mjs` makes the call. It picks the lite lane only when the base starts with
 > `batch/` and every changed file sits under `apps/<x>/` or `packages/<x>/` or is Markdown. Any
@@ -308,6 +310,14 @@ PRs skip coverage entirely (AECI-917). There is no Codecov integration today.
 > shard, the next step is a `maxWorkers` cap in `apps/api/vitest.config.ts` when `CI` is set, so the
 > main process keeps a core. Do not set `dangerouslyIgnoreUnhandledErrors`: it would hide real
 > unhandled errors.
+
+**Job: `integration-pg`** (AECI-2634, draft for the Postgres move; its own workflow `integration-pg.yml`) — *non-blocking until Chris adds it to branch protection*
+1. Checkout. A PR that changes only `docs/`, `apps/web/` or Markdown skips the rest at step level, so the check always reports
+2. Install, then start Postgres with `.github/actions/local-postgres`
+3. Run `test:integration:pg:ci` with `AECI_TEST_PG_URL` pointing at that server. The lane builds its own database from `migrations-pg/`
+4. Fail on a 0-collected or skipped result
+
+Triggers: every PR except one into `batch/**`, every push to `batch/postgres` and `chris-walton-wbs/pg-flip-draft`, and `workflow_dispatch`. What it proves: `TESTING_STRATEGY.md` §6.6.
 
 **Job: `integration-db-tests`** (~3 min, AECI-90; its own workflow `integration-db-tests.yml`, extracted from `deploy.yml`) — *non-blocking*
 1. Checkout, install

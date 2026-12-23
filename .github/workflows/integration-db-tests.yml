@@ -63,6 +63,10 @@ on:
     # The ONE base exclusion is `batch/**` (docs/CICD_PLAN.md §10a). A sub-agent
     # PR into a batch branch takes the lite lane. The batch → main PR runs this
     # gate once for the whole batch, and the nightly run is the backstop.
+    #
+    # This lane is the Supabase JWKS check only. The Postgres integration lane
+    # (AECI-2634) is `integration-pg.yml`. It runs on every push to `batch/postgres`,
+    # which closes the gap this exclusion leaves for the Postgres move's batch.
     branches-ignore:
       - 'batch/**'
     paths:

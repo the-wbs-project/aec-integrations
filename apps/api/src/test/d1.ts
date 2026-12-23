@@ -98,8 +98,9 @@ function deleteOrder(): string[] {
   return order;
 }
 
-/** The reset: one multi-statement round trip. */
-function resetScript(): string {
+/** The reset: one multi-statement round trip. The Postgres integration lane
+ *  (`src/integration/pg/`) runs the same script over its own database. */
+export function resetScript(): string {
   const deletes = deleteOrder().map((t) => `DELETE FROM "${t}";`);
   const sequences: string[] = [];
   for (const [name, table] of schemaTables()) {

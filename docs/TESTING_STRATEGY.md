@@ -490,6 +490,37 @@ The job is **non-blocking** today (intentionally not in `deploy-staging`'s `need
 
 > **ADR-0016 note (AECI-234).** The reviews/profiles authorization deny-matrix is **not** in this lane. ADR 0016 moved the application DB off Supabase (no RLS, no PostgREST), and ADR 0065 keeps that model on Postgres, so the reviews/profiles **no-leakage matrix is an app-layer test in the normal unit lane** — `apps/api/src/routes/reviews.authz-matrix.spec.ts` + `profiles.authz-matrix.spec.ts` — composing the real `requireAuth`/`requireAdmin` guard with the real read and write handlers over the Postgres harness (read-leakage cells plus write paths rejecting anon/banned/non-admin before the handler). It runs on every PR (no Supabase boot, not path-gated).
 
+
+### 6.6 Postgres integration lane (AECI-2634, draft for the Postgres move)
+
+The unit harness (§6.3) runs every spec on one shared connection per worker. It cannot show what happens when two requests race on two connections, and it hands specs a handle the Worker never uses. This lane proves the two invariants the move must not lose (ADR 0065 §2.3, ADR 0021, ADR 0022) on a real Postgres through the **production client**: `getDb(env)` inside `withDbInvocation`, with a Hyperdrive-shaped `env.HYPERDRIVE.connectionString` that points at a local server.
+
+| What | Where |
+|---|---|
+| Specs | `apps/api/src/integration/pg/*.spec.ts` |
+| Harness: env, reset, statement observer, barrier, `race()` | `apps/api/src/integration/pg/harness.ts` |
+| Config | `apps/api/vitest.integration-pg.config.ts` |
+| Run locally | `pnpm --filter @aeci/api test:integration:pg` |
+| CI | `.github/workflows/integration-pg.yml` |
+
+**The server.** Locally the globalSetup starts an embedded Postgres (no Docker), as the unit lane does. With `AECI_TEST_PG_URL` set it uses that server instead. In CI that is the `local-postgres` action's container. Either way the lane builds its own fresh database from `apps/api/migrations-pg/` and drops it at the end. The files share it, run one at a time, and each resets it per test with the unit harness's reset script.
+
+**How a race works.** Each connection string carries an `application_name`. One observer on `pg.Client.prototype.query` reads it, so a spec can log, time, pause or rewrite one connection's statements without touching the client under test. `race(a, b, opts)` runs two invocations at once. Each pauses at its first statement that matches `pauseBefore` or `pauseAfter` until the other arrives, so both read before either writes. `isolation: 'READ COMMITTED'` rewrites `runBatch`'s `BEGIN ISOLATION LEVEL SERIALIZABLE` for a **control** run. A family whose control does not break the invariant would mean the barrier forced nothing.
+
+**What it covers.**
+
+| Spec | Proves |
+|---|---|
+| `atomicity.spec.ts` | A failed statement (foreign key, a failed audit insert, a guard abort) rolls back the write and its audit row together. A 40001 or 40P01 retry lands the write and its audit row once. Retries stop after `MAX_BATCH_RETRIES`. A real deadlock on two connections is retried. A sibling query and a sibling write on the same client wait for the batch and run outside it |
+| `promote-ledger.spec.ts` | Through `runPromoteWorkflow`, for both the product and the connector arm: a replay returns the recorded result from the pre-read; a replay whose pre-read missed trips the `promote_jobs` key in the batch and returns the recorded result; two kick-offs of one job at the same moment commit once. The ledger insert is always the first statement after `BEGIN` and never has `ON CONFLICT`, checked on the wire and by a TypeScript AST scan of `src/` and `scripts/` |
+| `contest-guards.spec.ts` | The real contest and protest handlers abort when a write lands on another connection between their read and their batch. Two decisions on one contest or one protest, raced: one wins, the other writes nothing |
+| `guard-races.spec.ts` | Every guard family raced (the table in the file header): transition guards, guards on another row (the licence-end mirror guard), caps (My stack, and the AECI-2598 licence count-then-insert), and raw SQL text guards. Write-skew families carry a READ COMMITTED control that breaks |
+| `promote-size.spec.ts` | The largest realistic synthetic promote (750 integrations, about twice the largest product in the review app on 2026-12-23) finishes inside Hyperdrive's 60-second query limit locally. **The check with a real payload through Hyperdrive stays open.** The spec prints the batch's statement count, because each statement is one round trip and the batch's wall time through Hyperdrive grows with that latency |
+
+**Guard families.** A new guard joins one of the four families by what it reads. A guard that fits none needs a new race here.
+
+**Required check.** The workflow has no `paths:` filter, so it always reports. A PR that changes only docs or `apps/web` skips at step level and goes green. Whether it becomes a required check on `main` is Chris's call (AECI-2634).
+
 ---
 
 ## 7. E2E testing — Playwright
