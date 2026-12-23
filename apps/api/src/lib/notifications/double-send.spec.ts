@@ -95,8 +95,14 @@ function resendCalls(): Array<[string, string]> {
     });
 }
 
+// Ordered by the identity id, which is insertion order. Postgres returns an unordered read
+// in heap order, and the harness DELETE reset lets a new row take an earlier slot.
 const ledger = (notificationId: string) =>
-  t.db.select().from(notificationSends).where(eq(notificationSends.notificationId, notificationId));
+  t.db
+    .select()
+    .from(notificationSends)
+    .where(eq(notificationSends.notificationId, notificationId))
+    .orderBy(notificationSends.id);
 
 /** Await every `waitUntil` promise the handler scheduled. */
 const drain = (ctx: ExecutionContext) =>

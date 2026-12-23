@@ -96,8 +96,12 @@ async function call(method: string, path: string, body?: unknown) {
 }
 
 const place = (body: unknown) => call('POST', '/api/admin/litigation-holds', body);
+// Ordered: Postgres returns an unordered read in heap order, and the harness DELETE reset
+// lets a new row take an earlier slot. Each hold write is its own request.
 const holdAudit = async () =>
-  (await t.db.select().from(auditLog)).filter((r) => r.action.startsWith('litigation_hold.'));
+  (await t.db.select().from(auditLog).orderBy(auditLog.createdAt)).filter((r) =>
+    r.action.startsWith('litigation_hold.'),
+  );
 
 describe('POST /api/admin/litigation-holds', () => {
   it('places a vendor hold with its audit row in the same batch', async () => {
