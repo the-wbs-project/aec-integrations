@@ -69,7 +69,6 @@ describe('the pages around it', () => {
     const off = await renderAt(url, false);
     expect(off.routed).not.toBeInstanceOf(NotFound);
     expect(off.host.innerHTML).not.toMatch(/my.stack/i);
-    if (url === '/docs') return; // The home lists sections, not pages.
     const on = await renderAt(url, true);
     expect(on.host.innerHTML).toContain(`href="${PAGE}"`);
   });

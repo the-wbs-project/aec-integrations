@@ -9,12 +9,16 @@ import { Meta, Title } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import { DOCS_PAGES, docsSectionsInGuide } from './docs-content';
 import { DocsHomeComponent } from './docs-home';
 
 function render(): { host: HTMLElement; title: Title; meta: Meta } {
   TestBed.resetTestingModule();
-  TestBed.configureTestingModule({ providers: [provideRouter([])] });
+  // Every feature on, to match the full manifest below (AECI-2661).
+  TestBed.configureTestingModule({
+    providers: [provideRouter([]), { provide: MY_STACK_ON, useValue: true }],
+  });
   const fixture = TestBed.createComponent(DocsHomeComponent);
   fixture.detectChanges();
   return {
