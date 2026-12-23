@@ -29,7 +29,7 @@ import {
   notLiveIntegrationSql,
 } from '@aeci/shared/live-integration';
 import { TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
-import { getTableConfig, SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { connectorEvidencedPairs, integrations, products, vendors } from '../db/schema';
@@ -86,7 +86,7 @@ beforeAll(async () => {
 });
 afterAll(() => t.dispose());
 
-const dialect = new SQLiteSyncDialect();
+const dialect = new PgDialect();
 
 /** A Drizzle `SELECT id FROM <table> WHERE <predicate>`, as text and params. */
 function drizzleIds(table: typeof integrations | typeof connectorEvidencedPairs, where: never) {

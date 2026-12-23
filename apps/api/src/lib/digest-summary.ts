@@ -13,7 +13,7 @@
 
 import type { AuditVendorActionName } from '@aeci/shared/audit-vendor-actions';
 import { and, eq, gte, inArray, isNotNull, lt, sql, type SQL } from 'drizzle-orm';
-import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {
@@ -30,6 +30,7 @@ import {
 import { readClassificationSeries } from './admin-classification';
 import { readAdminQueueCounts, type AdminQueueCounts } from './admin-queue-counts';
 import { BOT, NOT_INTERNAL_BEFORE_RETRO_JOIN } from './page-view-predicates';
+import { dbAll } from '../db/raw';
 
 /** A window: a number of whole days ending with the last full UTC day, or all time. */
 export type SummaryWindow = 1 | 7 | 30 | 'all';
@@ -196,8 +197,8 @@ function readRow(row: Record<string, unknown> | undefined, windows: readonly Sum
  */
 async function windowCounts(
   db: Db,
-  table: SQLiteTable,
-  column: AnySQLiteColumn,
+  table: PgTable,
+  column: AnyPgColumn,
   dayLabel: string,
   windows: readonly SummaryWindow[],
   extra?: SQL,
@@ -222,9 +223,9 @@ async function windowCounts(
  */
 async function windowDistinctCounts(
   db: Db,
-  table: SQLiteTable,
-  column: AnySQLiteColumn,
-  key: AnySQLiteColumn,
+  table: PgTable,
+  column: AnyPgColumn,
+  key: AnyPgColumn,
   dayLabel: string,
   windows: readonly SummaryWindow[],
   extra?: SQL,
@@ -285,8 +286,8 @@ async function readPlanNetChanges(
     );
   type Row = Record<string, number>;
   const [[f], [m]] = await Promise.all([
-    db.all<Row>(sql`select ${columns(free)} from vendors v where v.owned_at is not null`),
-    db.all<Row>(sql`select ${columns(managed)} from licenses l`),
+    dbAll<Row>(db, sql`select ${columns(free)} from vendors v where v.owned_at is not null`),
+    dbAll<Row>(db, sql`select ${columns(managed)} from licenses l`),
   ]);
   const net = (r: Row | undefined): WindowCounts => {
     const e = Number(r?.e ?? 0);

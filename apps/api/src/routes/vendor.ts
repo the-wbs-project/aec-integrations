@@ -106,7 +106,7 @@ import {
   type VendorEditableField,
 } from '@aeci/shared/entitlements';
 import { and, asc, count, desc, eq, inArray } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { getDb, type Db } from '../db/client';
 import {

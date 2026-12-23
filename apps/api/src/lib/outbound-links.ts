@@ -40,7 +40,7 @@
 import { WORKER_CONNECTION_LIMIT, mapWithConcurrency } from '@aeci/shared/concurrency';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {

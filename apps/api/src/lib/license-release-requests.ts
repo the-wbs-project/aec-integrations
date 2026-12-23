@@ -12,7 +12,7 @@
 
 import type { AdminLicenseReleaseRequest, LicenseReleaseRequestStatus } from '@aeci/shared';
 import { eq, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { isUniqueViolation } from '../db/errors';

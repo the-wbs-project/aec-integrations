@@ -51,7 +51,7 @@
  */
 
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {

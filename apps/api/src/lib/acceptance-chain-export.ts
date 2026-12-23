@@ -56,6 +56,7 @@ import type { BatchStmt, BatchTuple } from './audit';
 import { sha256HexBytes } from './hash';
 import { requestTimestamp, type TimeStampVerifier } from './rfc3161';
 import { runBatch } from '../db/batch';
+import { dbAll } from '../db/raw';
 
 /** The run heartbeat, `outcome:ok|failed|skipped`, on every run. */
 export const ACCEPTANCE_CHAIN_RUN_METRIC = 'aeci.acceptance_chain.run';
@@ -128,7 +129,7 @@ async function readLive(db: Db): Promise<LiveRow[]> {
   for (const table of CHAIN_TABLES) {
     // `SELECT *` by SQL name, so the Worker and the verify CLI fingerprint the same
     // shape. Both tables are small: a pilot has hundreds of rows, not millions.
-    const rows = await db.all<RawRow>(sql.raw(`SELECT * FROM "${table}"`));
+    const rows = await dbAll<RawRow>(db, sql.raw(`SELECT * FROM "${table}"`));
     live.push(...(await fingerprintRows(table, rows)));
   }
   return live;

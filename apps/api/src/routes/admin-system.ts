@@ -91,6 +91,7 @@ import { CRON_JOBS, CRON_SCHEDULES } from '../lib/cron-schedules';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { HOME_STATS_KEY_PATTERN } from '../lib/home-stats';
 import { latestJobRuns, orphanSweepDetail, type JobRunRow } from '../lib/job-runs';
+import { dbAll, dbRun } from '../db/raw';
 
 // The `requireAdmin()` gate (index.ts) enforces access and sets `c.get('auth')`,
 // but this handler reads no auth context — so it is typed on Bindings alone,
@@ -250,7 +251,7 @@ async function tableCounts(db: Db, exact: boolean): Promise<AdminTableCount[]> {
         }),
         sql` UNION ALL `,
       );
-      return db.all<{ t: string; n: number; e: number }>(union);
+      return dbAll<{ t: string; n: number; e: number }>(db, union);
     }),
   );
 
@@ -274,7 +275,7 @@ async function tableCounts(db: Db, exact: boolean): Promise<AdminTableCount[]> {
 /**
  * D1 reports the post-query database size on every response's `meta.size_after`
  * — there is no supported `PRAGMA page_count` on D1, so this is the size read.
- * `db.run(sql\`SELECT 1\`)` is the cheapest carrier (the same probe
+ * `dbRun(db, sql\`SELECT 1\`)` is the cheapest carrier (the same probe
  * `routes/health.ts` already uses).
  *
  * Returns null wherever the field is absent — notably the better-sqlite3 test
@@ -283,7 +284,7 @@ async function tableCounts(db: Db, exact: boolean): Promise<AdminTableCount[]> {
  */
 async function probeDbSize(db: Db): Promise<number | null> {
   try {
-    const result = (await db.run(sql`SELECT 1`)) as unknown as {
+    const result = (await dbRun(db, sql`SELECT 1`)) as unknown as {
       meta?: { size_after?: number };
     };
     const size = result?.meta?.size_after;

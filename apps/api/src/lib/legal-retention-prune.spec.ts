@@ -13,7 +13,7 @@
 import { AUDIT_LOG_PRUNE_EXEMPT_ACTIONS } from '@aeci/shared';
 import { AUDIT_ENTITY_TYPES } from '@aeci/shared/audit-entity-types';
 import { eq, sql } from 'drizzle-orm';
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -2301,7 +2301,7 @@ describe('a vendor hold keeps Sync Service records for every party (AECI-2191, r
 
 describe('every audited entity type is classified for a hold (AECI-2191)', () => {
   const branchTypes = () => {
-    const text = new SQLiteSyncDialect().sqlToQuery(auditRowOfVendor(sql`'v'`)).sql;
+    const text = new PgDialect().sqlToQuery(auditRowOfVendor(sql`'v'`)).sql;
     return new Set([...text.matchAll(/WHEN '([a-z_]+)' THEN/g)].map((m) => m[1]!));
   };
 
@@ -2313,7 +2313,7 @@ describe('every audited entity type is classified for a hold (AECI-2191)', () =>
   it('keeps the audit predicate well under D1’s 100 KB statement limit', () => {
     // Each guarded DELETE and each sentinel carries the predicate once. It was 36 KB after
     // AECI-2191. A tie that pushes it past 64 KB needs a cheaper shape first.
-    const text = new SQLiteSyncDialect().sqlToQuery(auditPrunePredicate(CUT.audit)).sql;
+    const text = new PgDialect().sqlToQuery(auditPrunePredicate(CUT.audit)).sql;
     expect(text.length).toBeLessThan(64_000);
   });
 

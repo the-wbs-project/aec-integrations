@@ -24,7 +24,7 @@
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
 import { inArray, sql, type SQL } from 'drizzle-orm';
-import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { PgTable } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { auditLog, workflowTransitions } from '../db/schema';
@@ -87,7 +87,7 @@ export function auditInsert(db: Db, entry: AuditLogEntry): BatchStmt {
 export function auditInsertWhere(
   db: Db,
   entry: AuditLogEntry,
-  guard: { from: SQLiteTable; where: SQL | undefined },
+  guard: { from: PgTable; where: SQL | undefined },
 ): BatchStmt {
   entry.id ??= crypto.randomUUID();
   const json = (v: unknown) => (v === undefined || v === null ? null : JSON.stringify(v));

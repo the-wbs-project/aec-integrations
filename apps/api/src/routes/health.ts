@@ -6,6 +6,7 @@ import { logToPosthog } from '../posthog';
 import type { Env } from '../env';
 import { json } from '../http';
 import type { DbFactory } from '../lib/handler-utils';
+import { dbRun } from '../db/raw';
 
 export type HealthResponse =
   | { ok: true; db: 'ok'; latencyMs: number }
@@ -34,7 +35,7 @@ export function createHealthHandler(
     const started = performance.now();
 
     try {
-      await db.run(sql`SELECT 1`);
+      await dbRun(db, sql`SELECT 1`);
       const latencyMs = Math.round(performance.now() - started);
       const body: HealthResponse = { ok: true, db: 'ok', latencyMs };
       return json(body);

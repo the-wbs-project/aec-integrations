@@ -1075,7 +1075,6 @@ export const claims = pgTable(
      */
     anchorId: text('anchor_id').generatedAlwaysAs(
       sql`coalesce("integration_id", "connector_evidenced_pair_id", "connector_pair_id")`,
-      { mode: 'stored' },
     ),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -4324,7 +4323,7 @@ export const promoteJobs = pgTable(
      *  (`PromoteJobIdSchema` — 8-100 chars of `[A-Za-z0-9_-]`). */
     jobId: text('job_id').primaryKey(),
     /** The committed `PromoteJobLedger` envelope (`routes/promote.ts`) — the ID map plus
-     *  everything the post-commit hooks read, minus the per-session D1 bookmark. Typed
+     *  everything the post-commit hooks read. Typed
      *  `unknown` here, like `stats_cache.value`, so this module stays a leaf: narrowing
      *  belongs to the ingest that owns the envelope. */
     result: json('result').$type<unknown>().notNull(),
@@ -7790,7 +7789,7 @@ export const connectorPairsRelations = relations(connectorPairs, ({ one, many })
 }));
 
 // ---------------------------------------------------------------------------
-// Aggregate export — passed to `drizzle(env.DB, { schema })` so the relational
+// Aggregate export — passed to `drizzle(client, { schema })` so the relational
 // query builder + types are available app-wide.
 // ---------------------------------------------------------------------------
 

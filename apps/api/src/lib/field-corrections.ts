@@ -12,7 +12,7 @@
 
 import type { FieldOverrideEntityType } from '@aeci/shared';
 import { and, eq, sql, type SQL } from 'drizzle-orm';
-import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {
@@ -43,8 +43,8 @@ export const CAPTION_COLUMNS = {
 
 /** `CASE field WHEN 'website' THEN "website" ... END`. A field with no column (a facet)
  *  reads NULL, and the mapper compares it against the product's slugs instead. */
-function liveValue(table: SQLiteTable, columns: Readonly<Record<string, string>>): SQL {
-  const byKey = table as unknown as Record<string, SQLiteColumn>;
+function liveValue(table: PgTable, columns: Readonly<Record<string, string>>): SQL {
+  const byKey = table as unknown as Record<string, PgColumn>;
   const arms = Object.entries(columns).map(([field, key]) => sql`WHEN ${field} THEN ${byKey[key]}`);
   return sql`CASE ${fieldOverrides.field} ${sql.join(arms, sql` `)} END`;
 }
@@ -52,8 +52,8 @@ function liveValue(table: SQLiteTable, columns: Readonly<Record<string, string>>
 function correctionsQuery(
   db: Db,
   entityType: FieldOverrideEntityType,
-  table: SQLiteTable,
-  id: SQLiteColumn,
+  table: PgTable,
+  id: PgColumn,
   columns: Readonly<Record<string, string>>,
   scope: SQL | undefined,
 ) {

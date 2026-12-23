@@ -107,7 +107,7 @@ import {
   inArray,
   type SQL,
 } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import type { Env } from '../env';
@@ -136,6 +136,7 @@ import {
   syncServicePairVetoes,
 } from '../db/schema';
 import { groupConcat, isTrue, jsonExtract, scalarMax, scalarMin } from '../db/dialect';
+import { dbAll } from '../db/raw';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -2132,7 +2133,9 @@ export async function checkAcceptanceWithoutRetentionDate(db: Db): Promise<Check
         AND "rd_a"."entity_id" = ${vendorId}
         AND "rd_a"."action" = ${VENDOR_DELETED_ACTION}
     )`;
-  const [row] = await db.all<{ acceptances: number; grants: number; terms: number }>(sql`
+  const [row] = await dbAll<{ acceptances: number; grants: number; terms: number }>(
+    db,
+    sql`
     SELECT
       (SELECT count(*) FROM "agreement_acceptances" "rd_x"
        WHERE "rd_x"."vendor_id" IS NOT NULL AND ${undated(sql`"rd_x"."vendor_id"`)}) AS "acceptances",
@@ -2146,19 +2149,23 @@ export async function checkAcceptanceWithoutRetentionDate(db: Db): Promise<Check
              AND "rd_ta"."entity_id" = "rd_t"."profile_id"
              AND "rd_ta"."action" = ${ACCOUNT_DELETED_ACTION}
          )) AS "terms"
-  `);
+  `,
+  );
   const acceptances = Number(row?.acceptances ?? 0);
   const grants = Number(row?.grants ?? 0);
   const terms = Number(row?.terms ?? 0);
   const count = acceptances + grants + terms;
-  const [unlinked] = await db.all<{ n: number }>(sql`
+  const [unlinked] = await dbAll<{ n: number }>(
+    db,
+    sql`
     SELECT count(*) AS "n" FROM "agreement_acceptances" "ul_a"
     JOIN "vendor_requests" "ul_r" ON "ul_r"."id" = "ul_a"."vendor_request_id"
     WHERE "ul_a"."vendor_id" IS NULL
       AND "ul_a"."billing_account_id" IS NULL
       AND "ul_r"."kind" = 'claim'
       AND "ul_r"."status" = 'resolved'
-  `);
+  `,
+  );
   return {
     lines: [
       ...(acceptances + grants > 0

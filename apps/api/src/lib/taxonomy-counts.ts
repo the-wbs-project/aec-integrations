@@ -37,6 +37,7 @@ import {
 } from '../db/schema';
 import type { BatchStmt } from './audit';
 import { runBatch } from '../db/batch';
+import { dbAll, dbRun } from '../db/raw';
 
 const TERM_TABLES = {
   category: taxonomyCategories,
@@ -47,7 +48,7 @@ const TERM_TABLES = {
 
 /**
  * One facet's whole-table recompute, as a Drizzle UPDATE builder so it is lazy on every
- * driver and joins a caller's `db.batch` (a `db.run(sql)` executes at once on the test
+ * driver and joins a caller's `db.batch` (a `dbRun(db, sql)` executes at once on the test
  * driver). The SET expressions are the shared ones, so the text matches
  * `TAXONOMY_COUNT_RECOMPUTE_SQL` up to Drizzle's quoting. `updated_at` is pinned to
  * itself: a count is not an edit, and the column's `$onUpdate` would otherwise restamp
@@ -95,7 +96,7 @@ interface DriftRow {
 export async function findTaxonomyCountDrift(db: Db): Promise<TaxonomyCountDrift[]> {
   const out: TaxonomyCountDrift[] = [];
   for (const f of TAXONOMY_COUNT_FACETS) {
-    const rows = await db.all<DriftRow>(sql.raw(taxonomyCountDriftSql(f)));
+    const rows = await dbAll<DriftRow>(db, sql.raw(taxonomyCountDriftSql(f)));
     for (const r of rows) {
       out.push({
         facet: f.facet,

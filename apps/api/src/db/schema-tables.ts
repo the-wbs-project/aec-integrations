@@ -12,7 +12,7 @@
  */
 
 import { is } from 'drizzle-orm';
-import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 
 import * as schema from './schema';
 
@@ -20,9 +20,9 @@ import * as schema from './schema';
  * Every schema table, by its SQL name (AECI-2612). The one walk over `./schema`:
  * {@link SCHEMA_TABLE_NAMES} and `./schema-introspection` both read this map.
  */
-export const SCHEMA_TABLES: ReadonlyMap<string, SQLiteTable> = new Map(
+export const SCHEMA_TABLES: ReadonlyMap<string, PgTable> = new Map(
   (Object.values(schema) as unknown[])
-    .filter((value): value is SQLiteTable => is(value, SQLiteTable))
+    .filter((value): value is PgTable => is(value, PgTable))
     .map((table) => [getTableConfig(table).name, table] as const),
 );
 

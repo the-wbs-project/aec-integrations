@@ -379,7 +379,8 @@ export async function readScope(
     })
     .from(vendors)
     .where(eq(vendors.id, vendorId))
-    .get();
+    .limit(1)
+    .then((r) => r[0]);
   if (!vendor) throw notFoundError('vendor', { id: vendorId });
   const { all: owned, listed } = await ownedProductsOf(db, vendorId);
   const ownedIds = new Set(owned.map((p) => p.id));
@@ -1496,8 +1497,8 @@ export async function readMeasurement(db: Db, now: Date): Promise<Measurement> {
       first: sql<string | null>`(select min("created_at") from "page_views")`,
       last: sql<string | null>`(select max("created_at") from "page_views")`,
     })
-    .from(sql`(select 1)`)
-    .get();
+    .from(sql`(select 1) as "one"`)
+    .then((r) => r[0]);
   return {
     // An empty table measures nothing before today.
     startedAt: row?.first ? row.first.slice(0, 10) : dayOf(now),

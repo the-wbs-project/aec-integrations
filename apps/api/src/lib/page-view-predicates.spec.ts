@@ -9,7 +9,7 @@
  */
 
 import { and, gte, lt, type SQL } from 'drizzle-orm';
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { pageViews } from '../db/schema';
@@ -37,7 +37,7 @@ const window = and(
 
 /** The compiled SQL + bound parameters for a predicate, so the shape assertions
  *  below check what D1 would actually receive rather than an object graph. */
-const compile = (predicate: SQL) => new SQLiteSyncDialect().sqlToQuery(predicate);
+const compile = (predicate: SQL) => new PgDialect().sqlToQuery(predicate);
 
 const countWhere = async (where: ReturnType<typeof and>): Promise<number> => {
   const rows = await t.db.select({ id: pageViews.id }).from(pageViews).where(where);

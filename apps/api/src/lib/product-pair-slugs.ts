@@ -42,7 +42,7 @@
  */
 
 import { and, eq } from 'drizzle-orm';
-import { unionAll } from 'drizzle-orm/sqlite-core';
+import { unionAll } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { connectorEvidencedPairs, integrations, products } from '../db/schema';

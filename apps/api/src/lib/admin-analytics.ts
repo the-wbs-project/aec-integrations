@@ -48,7 +48,7 @@ import {
   type AdminWindow,
 } from '@aeci/shared';
 import { and, asc, count, desc, eq, gte, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
-import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {
@@ -532,7 +532,7 @@ const CATALOG_ACTION: Partial<Record<AdminMetricKey, string>> = {
 interface CatalogNetArm {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same shape as `countAll` above: one bucketer over unrelated tables, each arm fixed by CATALOG_NET_SOURCE.
   table: any;
-  createdAt: AnySQLiteColumn;
+  createdAt: AnyPgColumn;
   live?: SQL;
 }
 

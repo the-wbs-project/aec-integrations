@@ -14,7 +14,7 @@
  * tables, and `retract-schema-facts.spec.ts` its columns and foreign keys.
  */
 
-import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 
 import { SCHEMA_TABLES } from './schema-tables';
 
@@ -28,7 +28,7 @@ export interface SchemaForeignKey {
 }
 
 /** Every table `schema.ts` exports, by SQL name. The map lives in `./schema-tables`. */
-export function schemaTables(): ReadonlyMap<string, SQLiteTable> {
+export function schemaTables(): ReadonlyMap<string, PgTable> {
   return SCHEMA_TABLES;
 }
 

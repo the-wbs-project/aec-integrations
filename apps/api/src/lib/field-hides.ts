@@ -42,7 +42,7 @@
 import type { FieldHideEntityType, HiddenField } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, desc, eq, inArray, isNull, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
-import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { connectorEvidencedPairs, fieldHides, integrations, products, vendors } from '../db/schema';
@@ -119,7 +119,7 @@ export const HIDE_COLUMNS = {
     maturity: connectorEvidencedPairs.maturity,
     pricing_url: connectorEvidencedPairs.pricingUrl,
   },
-} as const satisfies Record<FieldHideEntityType, Record<string, SQLiteColumn>>;
+} as const satisfies Record<FieldHideEntityType, Record<string, PgColumn>>;
 
 const HIDE_TABLE_NAMES: Record<FieldHideEntityType, string> = {
   vendor: 'vendors',
@@ -134,7 +134,7 @@ function liveJsonIn(entityType: FieldHideEntityType, field: SQLWrapper, id: SQLW
   // The field names are SQL literals, not parameters: they are `HIDE_COLUMNS`' own
   // constant keys (`[a-z_]` only), and binding them would add 37 parameters to every read
   // that masks, past D1's 100-parameter cap on a chunked id list (AECI-2315 review).
-  const arms = Object.entries(HIDE_COLUMNS[entityType] as Record<string, SQLiteColumn>).map(
+  const arms = Object.entries(HIDE_COLUMNS[entityType] as Record<string, PgColumn>).map(
     ([name, column]) =>
       sql.raw(`WHEN '${name}' THEN "${HIDE_TABLE_NAMES[entityType]}"."${column.name}"`),
   );
@@ -446,8 +446,8 @@ export interface PublicHideRow {
 function hidesQuery(
   db: Db,
   entityType: FieldHideEntityType,
-  table: SQLiteTable,
-  id: SQLiteColumn,
+  table: PgTable,
+  id: PgColumn,
   scope: SQL | undefined,
 ) {
   return db
@@ -536,7 +536,7 @@ export function maskHiddenFields<T extends object>(
  *  (search transforms that select a column directly). */
 export function noActiveHideSql(
   entityType: FieldHideEntityType,
-  entityId: SQLiteColumn | SQL,
+  entityId: PgColumn | SQL,
   field: string,
 ): SQL {
   const types = sql.join(

@@ -61,7 +61,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { alias, type AnySQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { alias, type AnyPgColumn, type PgTable } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {
@@ -111,18 +111,18 @@ import {
  * the template string; this derives it from the schema instead, so a renamed
  * column moves with it.
  */
-function col(c: AnySQLiteColumn): SQL {
+function col(c: AnyPgColumn): SQL {
   return sql.raw(`"${getTableName(c.table)}"."${c.name}"`);
 }
 
 /** `"table"` — the quoted table name, for a subquery's `FROM`. */
-function tbl(t: SQLiteTable): SQL {
+function tbl(t: PgTable): SQL {
   return sql.raw(`"${getTableName(t)}"`);
 }
 
 /** `(SELECT count(*) FROM <fk table> WHERE <fk> = <outer>)`, fully qualified. */
-function correlatedCount(fk: AnySQLiteColumn, outer: AnySQLiteColumn): SQL<number> {
-  return sql<number>`(select count(*) from ${tbl(fk.table as SQLiteTable)} where ${col(fk)} = ${col(outer)})`;
+function correlatedCount(fk: AnyPgColumn, outer: AnyPgColumn): SQL<number> {
+  return sql<number>`(select count(*) from ${tbl(fk.table as PgTable)} where ${col(fk)} = ${col(outer)})`;
 }
 
 // ─── Gap predicates ──────────────────────────────────────────────────────────
@@ -147,8 +147,8 @@ function correlatedCount(fk: AnySQLiteColumn, outer: AnySQLiteColumn): SQL<numbe
  *  Hand-rolled rather than Drizzle's `notExists()` because that helper emits
  *  `not exists ${arg}` with no parentheses of its own — correct for a `Subquery`
  *  object (which brings its own) and a syntax error for a raw `sql` fragment. */
-function noJoinRow(fk: AnySQLiteColumn): SQL {
-  return sql`not exists (select 1 from ${tbl(fk.table as SQLiteTable)} where ${col(fk)} = ${col(products.id)})`;
+function noJoinRow(fk: AnyPgColumn): SQL {
+  return sql`not exists (select 1 from ${tbl(fk.table as PgTable)} where ${col(fk)} = ${col(products.id)})`;
 }
 
 export const GAP_PREDICATE: Record<AdminCoverageGapKey, SQL> = {

@@ -37,7 +37,7 @@ import {
   type IndexEntity,
 } from '@aeci/shared/algolia';
 import { and, eq, gt, inArray, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
-import { type SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { type PgColumn } from 'drizzle-orm/pg-core';
 import type { FieldCorrection } from '@aeci/shared';
 
 import type { Db } from '../db/client';
@@ -110,7 +110,7 @@ type HideEntityType = 'vendor' | 'product' | 'integration' | 'connector_evidence
  * its only parameters, so it holds under D1's 100-parameter cap at any scale.
  */
 function hideChangedInWindow(
-  idCol: SQLiteColumn,
+  idCol: PgColumn,
   entityType: HideEntityType,
   gtIso: string,
   lteIso: string,
@@ -143,14 +143,14 @@ export const CONNECTOR_MOVED_AUDIT_ACTION = 'integration.connector_moved';
  * Constant SQL with the window's bounds and the action as its only parameters, so it
  * holds under D1's 100-parameter cap at any scale.
  */
-function connectedSetChangedInWindow(idCol: SQLiteColumn, gtIso: string, lteIso: string): SQL {
+function connectedSetChangedInWindow(idCol: PgColumn, gtIso: string, lteIso: string): SQL {
   return sql`(EXISTS (SELECT 1 FROM audit_log al_c WHERE al_c.product_id = ${idCol} AND al_c.action = ${CONNECTOR_MOVED_AUDIT_ACTION} AND al_c.created_at > ${gtIso} AND al_c.created_at <= ${lteIso}) OR EXISTS (SELECT 1 FROM integrations ci_w JOIN products ce_w ON ce_w.id IN (ci_w.source_product_id, ci_w.target_product_id) WHERE ci_w.powered_by_product_id = ${idCol} AND ((ci_w.updated_at > ${gtIso} AND ci_w.updated_at <= ${lteIso}) OR (ce_w.updated_at > ${gtIso} AND ce_w.updated_at <= ${lteIso}))) OR EXISTS (SELECT 1 FROM connector_evidenced_pairs cp_w JOIN products pe_w ON pe_w.id IN (cp_w.product_a_id, cp_w.product_b_id) WHERE cp_w.connector_product_id = ${idCol} AND ((cp_w.updated_at > ${gtIso} AND cp_w.updated_at <= ${lteIso}) OR (pe_w.updated_at > ${gtIso} AND pe_w.updated_at <= ${lteIso}))))`;
 }
 
 function whereFor(
   filter: AlgoliaSyncFilter,
-  idCol: SQLiteColumn,
-  updatedAtCol: SQLiteColumn,
+  idCol: PgColumn,
+  updatedAtCol: PgColumn,
   hideEntityType: HideEntityType,
 ): SQL | undefined {
   return filter.type === 'ids'

@@ -34,6 +34,7 @@ import { USER_ACTIVITY_SURFACE_BITS } from '@aeci/shared';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
+import { dbRun } from '../db/raw';
 
 /** The values one write carries. */
 export interface UserActivityWrite {
@@ -68,7 +69,9 @@ export async function upsertUserActivity(db: Db, w: UserActivityWrite): Promise<
     (arrival.utmSource !== null || arrival.utmCampaign !== null || arrival.notificationId !== null);
   const arrivalAt = hasArrival ? iso : null;
 
-  await db.run(sql`
+  await dbRun(
+    db,
+    sql`
     INSERT INTO user_activity_daily (
       user_id, day, role, vendor_id, first_seen_at, last_seen_at, surfaces,
       arrival_utm_source, arrival_utm_campaign, arrival_notification_id, arrival_at
@@ -90,7 +93,8 @@ export async function upsertUserActivity(db: Db, w: UserActivityWrite): Promise<
       arrival_notification_id = CASE WHEN user_activity_daily.arrival_at IS NULL
         THEN excluded.arrival_notification_id ELSE user_activity_daily.arrival_notification_id END,
       arrival_at = COALESCE(user_activity_daily.arrival_at, excluded.arrival_at)
-  `);
+  `,
+  );
 }
 
 // ---------------------------------------------------------------------------

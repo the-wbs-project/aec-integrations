@@ -60,7 +60,7 @@ import type { DbFactory } from './handler-utils';
 import { visitorSessionForUser, type VisitorSession } from './operator-session';
 import { resolveOwnerVisit } from './owner-visit';
 import { writeRawEnvelope, type IpHashState } from './page-view-raw';
-import { runBatch } from '../db/batch';
+import { runBatch, type BatchTuple } from '../db/batch';
 
 // ─── Constants the request path and the consumer share ───────────────────────
 
@@ -700,15 +700,13 @@ async function ingestViews(
           .insert(pageViews)
           .values(insertValues(view, resolved[i]!))
           // AECI-2261: untargeted, so it backs onto the full or the partial unique
-          // index on `dedupe_key`. The only other unique key is the autoincrement id.
-          // Drizzle cannot name a partial index here: it renders the WHERE after
-          // DO NOTHING, which SQLite rejects.
+          // index on `dedupe_key`. The only other unique key is the identity id.
           .onConflictDoNothing()
           .returning({ id: pageViews.id }),
       );
     }
     const results = (
-      stmts.length > 0 ? await runBatch(db, stmts as unknown as Parameters<Db['batch']>[0]) : []
+      stmts.length > 0 ? await runBatch(db, stmts as unknown as BatchTuple) : []
     ) as Array<Array<{ id: number }>>;
     committed = { plan, results, resolved };
   } catch (error) {

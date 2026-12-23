@@ -6,7 +6,7 @@
 
 import { FIELD_HIDE_ENTITY_TYPES, fieldHideFieldsFor } from '@aeci/shared';
 import { and, inArray } from 'drizzle-orm';
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
 import { fieldHides } from '../db/schema';
@@ -40,7 +40,7 @@ describe('hideEntityTypesFor', () => {
 });
 
 describe('the masking predicate binds no parameters (D1 caps a statement at 100)', () => {
-  const dialect = new SQLiteSyncDialect();
+  const dialect = new PgDialect();
   it('binds nothing itself, with or without an alias', () => {
     expect(dialect.sqlToQuery(hideMasksSql()).params).toEqual([]);
     expect(dialect.sqlToQuery(hideMasksSql('fh')).params).toEqual([]);

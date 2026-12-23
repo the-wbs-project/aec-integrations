@@ -31,7 +31,7 @@
 import type { ThreadCloseCause, ThreadClosedReason } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, asc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { auditLog, claimThreads, claims, taxonomyDataObjects, vendors } from '../db/schema';

@@ -42,7 +42,7 @@ import {
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 import { and, asc, count, desc, eq, ne, or, sql, type Column, type SQL } from 'drizzle-orm';
-import { alias, unionAll } from 'drizzle-orm/sqlite-core';
+import { alias, unionAll } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {

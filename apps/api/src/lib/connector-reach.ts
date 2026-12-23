@@ -43,7 +43,7 @@
  */
 
 import { and, eq, isNotNull, isNull, ne, sql, type SQL } from 'drizzle-orm';
-import { alias, union } from 'drizzle-orm/sqlite-core';
+import { alias, union } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { connectorCatalogs, connectorPairs, connectorStubMappings } from '../db/schema';

@@ -102,7 +102,7 @@ import {
 } from '@aeci/shared';
 import { nextRenewalDay } from '@aeci/shared/entitlements';
 import { and, asc, eq, isNotNull, isNull, notExists, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { getDb } from '../db/client';

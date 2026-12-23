@@ -11,7 +11,7 @@
  * exercises against real `page_view_classifications` rows.
  */
 
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { pageViews, products, profiles, reviews } from '../db/schema';
@@ -706,7 +706,7 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
     await classify(await view(), 'unresolved', 'tc-2026.10.2');
     const f = await automationClassFilterForDay(t.db, DAY);
     expect(f).toMatchObject({ version: 'tc-2026.10.2', unclassified: false });
-    const q = new SQLiteSyncDialect().sqlToQuery(f.predicate!);
+    const q = new PgDialect().sqlToQuery(f.predicate!);
     expect(q.sql).toMatch(/^not exists \(/);
     expect(q.sql).not.toMatch(/union/i);
     // AECI-940: the day's version travels in a one-day `{ day: version }` map, the

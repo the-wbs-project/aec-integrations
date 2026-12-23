@@ -148,7 +148,7 @@ import {
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, asc, count, gt, gte, inArray, lt, lte, min, sql, type SQL } from 'drizzle-orm';
 
-import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {
@@ -272,13 +272,13 @@ export type WindowedTable = Exclude<
  * Drizzle types so one code path serves every table.
  */
 type PruneSource =
-  | { kind: 'id'; table: SQLiteTable; id: SQLiteColumn; age: SQLiteColumn }
+  | { kind: 'id'; table: PgTable; id: PgColumn; age: PgColumn }
   | {
       kind: 'day';
-      table: SQLiteTable;
-      age: SQLiteColumn;
+      table: PgTable;
+      age: PgColumn;
       /** Unique, and `key[0]` is `age`, so key order is day order. */
-      key: readonly [SQLiteColumn, ...SQLiteColumn[]];
+      key: readonly [PgColumn, ...PgColumn[]];
     };
 
 const SOURCES: Record<WindowedTable, PruneSource> = {
@@ -780,7 +780,7 @@ async function planDayChunks(
 
 /** `(k1, k2, …) <op> (?, ?, …)`: a row-value comparison of a key against bound values.
  *  SQLite and Postgres both compare row values left to right, as key order does. */
-function keyCompare(key: readonly SQLiteColumn[], op: '>' | '<=', values: readonly unknown[]): SQL {
+function keyCompare(key: readonly PgColumn[], op: '>' | '<=', values: readonly unknown[]): SQL {
   const columns = sql.join(
     key.map((column) => sql`${column}`),
     sql`, `,

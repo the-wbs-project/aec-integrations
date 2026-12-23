@@ -76,7 +76,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {
@@ -108,7 +108,7 @@ const unsubscribeDay = sql<string>`substr(${mailingList.unsubscribedAt}, 1, 10)`
 
 /** `column` inside `[start, end)`. ISO 8601 text sorts lexicographically the same
  *  as chronologically, so the string range is exact. */
-function inWindow(column: AnySQLiteColumn, w: UtcWindow): SQL {
+function inWindow(column: AnyPgColumn, w: UtcWindow): SQL {
   return and(gte(column, w.startIso), lt(column, w.endIso)) as SQL;
 }
 
@@ -535,11 +535,11 @@ export async function listSubscribers(
 interface FoundViaSource {
   form: AdminFoundViaForm;
   key: 'claims' | 'listings' | 'subscribers' | 'feedback' | 'accounts';
-  table: SQLiteTable;
-  id: AnySQLiteColumn;
-  foundVia: AnySQLiteColumn;
-  detail: AnySQLiteColumn;
-  createdAt: AnySQLiteColumn;
+  table: PgTable;
+  id: AnyPgColumn;
+  foundVia: AnyPgColumn;
+  detail: AnyPgColumn;
+  createdAt: AnyPgColumn;
   scope?: SQL;
 }
 

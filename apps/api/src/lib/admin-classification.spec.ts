@@ -6,7 +6,7 @@
 
 import { AdminTrafficClassSchema } from '@aeci/shared';
 import { and, eq, or, sql, type SQL } from 'drizzle-orm';
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { pageViewClassifications, pageViews } from '../db/schema';
@@ -871,7 +871,7 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
     }
     const short = await automationClassFilterForWindow(t.db, D1, D1);
     const long = await automationClassFilterForWindow(t.db, '2026-10-01', '2026-10-28');
-    const dialect = new SQLiteSyncDialect();
+    const dialect = new PgDialect();
     expect(dialect.sqlToQuery(short.predicate!).params).toHaveLength(3);
     expect(dialect.sqlToQuery(long.predicate!).params).toHaveLength(3);
     expect(dialect.sqlToQuery(long.predicate!).sql).not.toMatch(/union/i);

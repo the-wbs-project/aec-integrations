@@ -11,7 +11,7 @@
 import { compareText } from '@aeci/shared/text-sort';
 import { CASE_TIE_EXPECTED_IDS, CASE_TIE_ROWS } from '@aeci/shared/text-sort-fixture';
 import { asc, desc, sql, type SQL } from 'drizzle-orm';
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { pgTable, text } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { integrations, products, vendors } from '../db/schema';
@@ -243,7 +243,7 @@ describe('resolveIntegrationOrderBy(name)', () => {
 // ---------------------------------------------------------------------------
 
 /** A probe table with one nullable text column. Created per test in `withProbe`. */
-const probe = sqliteTable('null_order_probe', { id: text('id').primaryKey(), v: text('v') });
+const probe = pgTable('null_order_probe', { id: text('id').primaryKey(), v: text('v') });
 
 /** `v` per id: a NULL, an empty string, and two names whose case differs. */
 const PROBE_ROWS = [

@@ -12,7 +12,7 @@
  */
 
 import { ListVendorRecrawlSubmissionsResponseSchema } from '@aeci/shared';
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -139,7 +139,7 @@ async function cause(
 }
 
 describe('vendorRecrawlSubmissionsWhere (the scoping predicate)', () => {
-  const dialect = new SQLiteSyncDialect();
+  const dialect = new PgDialect();
 
   it('filters on the cause row’s vendor, bound as a parameter', () => {
     const q = dialect.sqlToQuery(vendorRecrawlSubmissionsWhere(VENDOR));

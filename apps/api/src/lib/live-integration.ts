@@ -47,6 +47,7 @@ import { connectorEvidencedPairs, integrations, products } from '../db/schema';
 import { ApiError } from '../errors';
 import { noHiddenEndpointOn } from './listing-visibility';
 import { abortCase, isAbortError } from '../db/batch';
+import { dbAll } from '../db/raw';
 
 /**
  * **Liveness includes endpoint visibility (AECI-1238, ADR 0052).** A row touching a
@@ -196,7 +197,8 @@ function hiddenProductIds(db: Db) {
 /** `all − touchingHidden` in ONE statement, so a write between two reads cannot
  *  skew the difference. */
 async function subtractCounts(db: Db, all: SQLWrapper, touchingHidden: SQLWrapper) {
-  const [row] = await db.all<{ value: number }>(
+  const [row] = await dbAll<{ value: number }>(
+    db,
     sql`SELECT (${all}) - (${touchingHidden}) AS "value"`,
   );
   return Number(row?.value ?? 0);

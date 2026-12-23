@@ -57,7 +57,7 @@ import {
   type OutboundClickDayResponse,
 } from '@aeci/shared';
 import { and, asc, desc, eq, gte, lt, lte, sql } from 'drizzle-orm';
-import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import { outboundClickDaily, outboundClickPulls, products, vendors } from '../db/schema';
@@ -131,7 +131,8 @@ export async function writeOutboundClickDay(
       .select({ day: outboundClickPulls.day })
       .from(outboundClickPulls)
       .where(eq(outboundClickPulls.day, day))
-      .get(),
+      .limit(1)
+      .then((r) => r[0]),
   ]);
   const p = (id: string | null) => (id !== null && liveProducts.has(id) ? id : null);
   const v = (id: string) => (id !== '' && liveVendors.has(id) ? id : null);
@@ -254,7 +255,7 @@ export async function readOutboundClicks(
   toDay: string,
 ): Promise<{ rows: OutboundClickGroup[]; coverage: OutboundClickCoverage }> {
   const ids = JSON.stringify(scope.productIds);
-  const inIds = (col: SQLiteColumn) => sql`${col} in (select value from ${jsonEach(ids)})`;
+  const inIds = (col: PgColumn) => sql`${col} in (select value from ${jsonEach(ids)})`;
   const arms = [
     inIds(outboundClickDaily.productId),
     inIds(outboundClickDaily.pairProductAId),
@@ -291,7 +292,7 @@ export async function readOutboundClicks(
       .from(outboundClickPulls)
       .orderBy(asc(outboundClickPulls.day))
       .limit(1)
-      .get(),
+      .then((r) => r[0]),
   ]);
   return {
     rows: rows.map((r) => ({ ...r, clicks: Number(r.clicks) })),

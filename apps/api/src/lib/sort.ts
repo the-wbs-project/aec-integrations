@@ -57,7 +57,7 @@ import type {
   VendorSort,
 } from '@aeci/shared';
 import { asc, desc, sql, type SQL } from 'drizzle-orm';
-import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 
 import { integrations, products, profiles, vendors } from '../db/schema';
 import { blankLast, descNullsLast, textAsc, textDir } from './collation';
@@ -187,7 +187,7 @@ export function resolveAdminVendorOrderBy(sort: AdminVendorSort, order?: SortOrd
   // intermediate `company_name` term never move: they are what make the order
   // total and the page stable (AECI-99), not direction.
   const ascending = (order ?? ADMIN_VENDOR_SORT_DEFAULT_ORDER[sort]) === 'asc';
-  const dir = (column: SQL | SQLiteColumn): SQL => (ascending ? asc(column) : desc(column));
+  const dir = (column: SQL | PgColumn): SQL => (ascending ? asc(column) : desc(column));
 
   switch (sort) {
     case 'name':
@@ -233,7 +233,7 @@ export function resolveAdminVendorOrderBy(sort: AdminVendorSort, order?: SortOrd
 export function resolveAdminUserOrderBy(sort: AdminUsersSort, order?: SortOrder): SQL[] {
   // Only the primary term flips; `id ASC` stays the stable tiebreaker (AECI-99).
   const ascending = (order ?? ADMIN_USER_SORT_DEFAULT_ORDER[sort]) === 'asc';
-  const dir = (column: SQLiteColumn): SQL => (ascending ? asc(column) : desc(column));
+  const dir = (column: PgColumn): SQL => (ascending ? asc(column) : desc(column));
 
   switch (sort) {
     case 'created':

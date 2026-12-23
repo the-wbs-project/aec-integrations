@@ -17,7 +17,7 @@
  */
 
 import { ListReindexSubmissionsQuerySchema } from '@aeci/shared';
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -200,7 +200,7 @@ describe('ListReindexSubmissionsQuerySchema', () => {
 });
 
 describe('adminReindexSubmissionsWhere (the page predicate)', () => {
-  const dialect = new SQLiteSyncDialect();
+  const dialect = new PgDialect();
 
   it('is undefined with no filter', () => {
     expect(adminReindexSubmissionsWhere({}, t.db)).toBeUndefined();

@@ -47,6 +47,7 @@ import { pageViewClassifications, pageViews, pageViewsArchiveDays } from '../db/
 import { shiftDay } from './admin-analytics';
 import { sha256HexBytes } from './hash';
 import { daysBetween } from './retention-prune';
+import { dbAll } from '../db/raw';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -172,7 +173,8 @@ async function readDayViews(db: Db, day: string): Promise<Record<string, unknown
   const out: Record<string, unknown>[] = [];
   let cursor = 0;
   for (;;) {
-    const page = await db.all<Record<string, unknown>>(
+    const page = await dbAll<Record<string, unknown>>(
+      db,
       sql`SELECT * FROM ${pageViews} WHERE ${pageViews.createdAt} >= ${from} AND ${pageViews.createdAt} < ${to} AND ${pageViews.id} > ${cursor} ORDER BY ${pageViews.id} LIMIT ${ARCHIVE_PAGE_ROWS}`,
     );
     out.push(...page);
@@ -188,7 +190,8 @@ async function readDayClassifications(db: Db, day: string): Promise<Record<strin
   const out: Record<string, unknown>[] = [];
   let cursor = 0;
   for (;;) {
-    const page = await db.all<Record<string, unknown>>(
+    const page = await dbAll<Record<string, unknown>>(
+      db,
       sql`SELECT * FROM ${pageViewClassifications} WHERE ${pageViewClassifications.pageViewId} IN (SELECT ${pageViews.id} FROM ${pageViews} WHERE ${pageViews.createdAt} >= ${from} AND ${pageViews.createdAt} < ${to}) AND ${pageViewClassifications.id} > ${cursor} ORDER BY ${pageViewClassifications.id} LIMIT ${ARCHIVE_PAGE_ROWS}`,
     );
     out.push(...page);

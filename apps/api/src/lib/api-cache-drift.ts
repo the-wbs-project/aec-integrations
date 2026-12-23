@@ -23,6 +23,7 @@ import { sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { API_CACHE_ROUTE_TAG, apiCacheTags } from './api-cache';
+import { dbAll } from '../db/raw';
 
 /** URLs sampled per run: Chris's ruling of 2026-11-29. */
 export const API_CACHE_DRIFT_SAMPLE = 50;
@@ -57,12 +58,14 @@ export function apiCacheDriftDepsFrom(cachedReads: {
 /** A random sample of cached URLs: visible products and live pairs, half each. */
 async function samplePaths(db: Db, size: number): Promise<string[]> {
   const half = Math.ceil(size / 2);
-  const productRows = await db.all<{ slug: string }>(
+  const productRows = await dbAll<{ slug: string }>(
+    db,
     sql.raw(
       `SELECT p.slug FROM products p WHERE ${visibleProductSql('p')} ORDER BY random() LIMIT ${half}`,
     ),
   );
-  const pairRows = await db.all<{ a: string; b: string }>(
+  const pairRows = await dbAll<{ a: string; b: string }>(
+    db,
     sql.raw(
       `SELECT s.slug AS a, t.slug AS b FROM integrations i JOIN products s ON s.id = i.source_product_id JOIN products t ON t.id = i.target_product_id WHERE ${liveIntegrationSql('i')} ORDER BY random() LIMIT ${size - half}`,
     ),

@@ -50,7 +50,7 @@
 
 import type { AuditLogEntry } from '@aeci/shared';
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
-import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../db/client';
 import {
@@ -261,7 +261,7 @@ async function loadBlockedAddresses(
   const blocked = new Map<string, NudgeSkipReason>();
   if (emails.length === 0) return blocked;
   const nowIso = now.toISOString();
-  const lower = (col: SQLiteColumn) => sql<string>`lower(${col})`;
+  const lower = (col: PgColumn) => sql<string>`lower(${col})`;
   const mark = (rows: Array<{ email: string }>, reason: NudgeSkipReason) => {
     for (const { email } of rows) {
       const key = email.toLowerCase();
