@@ -157,6 +157,10 @@ export class ReindexList {
 
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
+  /** True once the first queue load has finished, either way. The history below
+   *  stays hidden until then (AECI-2665): the queue grows from one "Loading…" line
+   *  to its table, and a history already on screen was pushed down by it. */
+  protected readonly firstLoadDone = signal(false);
 
   /** Id of the row whose Done is in flight. One action at a time, so a double
    *  click cannot delete two rows and decrement the badge twice. */
@@ -209,6 +213,7 @@ export class ReindexList {
       this.total.set(0);
     } finally {
       this.loading.set(false);
+      this.firstLoadDone.set(true);
     }
   }
 

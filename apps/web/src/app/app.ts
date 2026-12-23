@@ -42,7 +42,13 @@ import { WaitlistWelcome } from './waitlist/waitlist-welcome';
       <aec-site-header />
       <aec-legal-notice-band />
       <aec-waitlist-welcome />
-      <main id="main" tabindex="-1" class="flex-1 outline-none">
+      <!--
+        AECI-2666: main is at least one viewport tall, so the footer always starts
+        below the fold. On a short page it used to sit in the first screen, and
+        content that rendered late (the account page, /welcome when signed in)
+        pushed it down: one shift of 0.34 to 0.55.
+      -->
+      <main id="main" tabindex="-1" class="min-h-screen flex-1 outline-none">
         <router-outlet />
       </main>
       <!--

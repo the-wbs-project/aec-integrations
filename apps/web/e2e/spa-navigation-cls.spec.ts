@@ -216,3 +216,41 @@ test.describe('an admin screen loads without shifting the page (AECI-2505)', () 
     });
   }
 });
+
+/**
+ * AECI-2666: a short page keeps the footer below the fold.
+ *
+ * The account page and /welcome render a short shell, then fill in once the
+ * signed-in reader's data arrives. The footer used to start inside the first
+ * screen on them and was pushed out of view (0.55 and 0.34 locally). `main` is
+ * now at least one viewport tall, so the footer starts below the fold.
+ */
+test.describe('a short page keeps the footer below the fold when signed in (AECI-2666)', () => {
+  test.use({ viewport: VIEWPORT });
+
+  const NO_SESSION = 'admin session could not be minted (SUPABASE_TEST_USER_* unset)';
+  let cookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
+
+  test.beforeAll(async () => {
+    const baseURL = test.info().project.use.baseURL;
+    if (baseURL) cookies = await mintSessionCookies(baseURL);
+  });
+
+  test.beforeEach(() => test.skip(!cookies, NO_SESSION));
+
+  for (const path of ['/account', '/welcome']) {
+    test(`${path} as a direct load`, async ({ page, context }) => {
+      await context.addCookies(cookies!);
+      await observeShifts(page);
+      await page.goto(path, { waitUntil: 'networkidle' });
+      await untilAppStable(page);
+      // A fixed wait on purpose: the observer needs a window to watch.
+      await page.waitForTimeout(1500);
+
+      const shifts = (
+        await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts)
+      ).filter((s) => !s.input);
+      expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
+    });
+  }
+});
