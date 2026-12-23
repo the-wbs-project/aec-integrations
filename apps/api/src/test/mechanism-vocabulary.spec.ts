@@ -21,6 +21,7 @@ import { describe, expect, it } from 'vitest';
 import { IntegrationMechanismKindSchema } from '@aeci/shared';
 
 import { toMechanismKind } from '../lib/drizzle-helpers';
+import { constraintViolation } from '../db/errors';
 import { integrations, products } from '../db/schema';
 import { makeTestDb } from './d1';
 
@@ -77,9 +78,9 @@ describe('mechanism vocabulary — app-side lockstep (AECI-735)', () => {
         targetProductId: 'p2',
         mechanismKind: 'rpa',
       }),
-    ).rejects.toThrow(/CHECK constraint failed/);
+    ).rejects.toSatisfy((e) => constraintViolation(e)?.kind === 'check');
 
-    // NULL passes: a NULL expression is not FALSE, so SQLite allows it. `unset is
+    // NULL passes: a NULL expression is not FALSE, so the CHECK allows it. `unset is
     // not a kind` (AECI-698) is enforced upstream, not here.
     await t.db.insert(integrations).values({
       id: 'null-kind',

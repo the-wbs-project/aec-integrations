@@ -89,3 +89,44 @@ export async function foreignKeyCheck(t: TestDb): Promise<ForeignKeyViolation[]>
   }
   return out;
 }
+
+/**
+ * A subquery with one row per foreign-key column, in the columns of SQLite's
+ * `pragma_foreign_key_list` joined to `sqlite_master`: `name` (the child table), `from`,
+ * `table` (the parent), `to`, and `on_delete` / `on_update` in SQLite's spelling
+ * (`CASCADE`, `SET NULL`, `RESTRICT`, `SET DEFAULT`, `NO ACTION`). Use it as
+ * `FROM ${FOREIGN_KEYS_SQL} f`.
+ */
+export const FOREIGN_KEYS_SQL = `(SELECT src.relname::text AS name, sa.attname::text AS "from",
+    dst.relname::text AS "table", da.attname::text AS "to",
+    ${fkAction('confdeltype')} AS on_delete, ${fkAction('confupdtype')} AS on_update
+   FROM pg_constraint c
+   JOIN pg_class src ON src.oid = c.conrelid
+   JOIN pg_class dst ON dst.oid = c.confrelid
+   JOIN pg_namespace n ON n.oid = src.relnamespace
+   CROSS JOIN LATERAL unnest(c.conkey, c.confkey) AS k(src_att, dst_att)
+   JOIN pg_attribute sa ON sa.attrelid = c.conrelid AND sa.attnum = k.src_att
+   JOIN pg_attribute da ON da.attrelid = c.confrelid AND da.attnum = k.dst_att
+  WHERE c.contype = 'f' AND n.nspname = current_schema())`;
+
+function fkAction(column: string): string {
+  return `(CASE c.${column} WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'r' THEN 'RESTRICT'
+    WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END)`;
+}
+
+/**
+ * The CHECK constraints on `table`, as Postgres prints them (`pg_get_constraintdef`),
+ * ordered by name. Stands in for reading CHECKs out of `sqlite_master.sql`.
+ */
+export async function checkConstraints(t: TestDb, table: string): Promise<string[]> {
+  const rows = await t.all<{ def: string }>(
+    `SELECT pg_get_constraintdef(c.oid) AS def
+       FROM pg_constraint c
+       JOIN pg_class r ON r.oid = c.conrelid
+       JOIN pg_namespace n ON n.oid = r.relnamespace
+      WHERE c.contype = 'c' AND n.nspname = current_schema() AND r.relname = ?
+      ORDER BY c.conname`,
+    table,
+  );
+  return rows.map((r) => r.def);
+}
