@@ -1,56 +1,37 @@
 /**
- * AECI-2618: the write freeze in the database client. A write statement, alone or in a
- * `runBatch`, asks the freeze check first and never reaches D1 on a frozen tier. Reads
- * never ask. Drives real Drizzle (`drizzle-orm/d1`) over a stub D1 binding, because the
- * in-memory harness does not go through `getDb`.
+ * AECI-2618, AECI-2621: the write freeze in the database client. A write statement, alone
+ * or in a `runBatch`, asks the freeze check first and never reaches Postgres on a frozen
+ * tier. Reads never ask. Drives real Drizzle over an `AppPgClient` whose `pg.Client` is a
+ * stub that records each statement.
  */
 
 import { ApiErrorCode } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
+import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import { WriteFrozenError } from '../lib/write-freeze';
 import { runBatch } from './batch';
-import { jobRuns, schema } from './schema';
-import { guardWrites, isWriteSql, type WriteCheck } from './write-freeze-guard';
+import { AppPgClient, drizzleOver } from './client';
+import { jobRuns } from './schema';
+import { isWriteSql, type WriteCheck } from './write-freeze-guard';
 
-function stubBinding() {
+/** A stub `pg.Client`: connects at once and answers every statement with no rows. */
+function stubPgClient() {
   const executed: string[] = [];
-  const statement = (sql: string): D1PreparedStatement => {
-    const stmt = {
-      bind: () => stmt,
-      run: vi.fn(async () => {
-        executed.push(sql);
-        return { results: [], success: true, meta: {} };
-      }),
-      all: vi.fn(async () => {
-        executed.push(sql);
-        return { results: [], success: true, meta: {} };
-      }),
-      raw: vi.fn(async () => {
-        executed.push(sql);
-        return [];
-      }),
-      first: vi.fn(async () => {
-        executed.push(sql);
-        return null;
-      }),
-    };
-    return stmt as unknown as D1PreparedStatement;
-  };
-  const batchCalls: D1PreparedStatement[][] = [];
-  const binding = {
-    prepare: vi.fn((sql: string) => statement(sql)),
-    batch: vi.fn(async (stmts: D1PreparedStatement[]) => {
-      batchCalls.push(stmts);
-      return stmts.map(() => ({ results: [], success: true, meta: {} }));
+  const client = {
+    connect: vi.fn(async () => {}),
+    end: vi.fn(async () => {}),
+    on: vi.fn(),
+    query: vi.fn(async (config: { text: string }) => {
+      executed.push(config.text);
+      return { rows: [], rowCount: 0, command: '', fields: [], oid: 0 };
     }),
   };
-  return { binding, executed, batchCalls };
+  return { client: client as unknown as pg.Client, executed };
 }
 
 const frozen: WriteCheck = () => {
@@ -58,10 +39,8 @@ const frozen: WriteCheck = () => {
 };
 
 function dbOver(check: WriteCheck) {
-  const stub = stubBinding();
-  const db = drizzle(guardWrites(stub.binding as never, check) as unknown as D1Database, {
-    schema,
-  });
+  const stub = stubPgClient();
+  const db = drizzleOver(new AppPgClient(() => stub.client, check));
   return { db, ...stub };
 }
 
@@ -75,23 +54,26 @@ describe('isWriteSql', () => {
   it.each([
     ['select * from products', false],
     ['  SELECT 1', false],
-    ['pragma table_info(products)', false],
-    ['explain query plan select 1', false],
+    ['explain select 1', false],
+    ['show statement_timeout', false],
+    ['begin isolation level serializable', false],
+    ['commit', false],
+    ['rollback', false],
     ['with x as (select 1) select * from x', false],
     ['insert into job_runs values (1)', true],
-    ['update products set name = ?', true],
+    ['update products set name = $1', true],
     ['delete from page_views', true],
-    ['replace into t values (1)', true],
     ['with x as (select 1) insert into t select * from x', true],
     ['with x as (select 1) delete from t where id in (select * from x)', true],
-    ['create table t (id)', true],
+    ['with x as (delete from t returning id) select * from x', true],
+    ['create table t (id int)', true],
     ['', true],
   ])('%s → %s', (sql, write) => {
     expect(isWriteSql(sql)).toBe(write);
   });
 });
 
-describe('guardWrites', () => {
+describe('the client write freeze', () => {
   it('lets a read run without asking the check', async () => {
     const check = vi.fn(frozen);
     const { db, executed } = dbOver(check);
@@ -113,20 +95,20 @@ describe('guardWrites', () => {
     expect(executed).toEqual([]);
   });
 
-  it('refuses a runBatch holding a write, before D1 sees any statement', async () => {
-    const { db, batchCalls } = dbOver(frozen);
+  it('refuses a runBatch holding a write and rolls the transaction back', async () => {
+    const { db, executed } = dbOver(frozen);
     await expect(
       runBatch(db, [db.select().from(jobRuns), db.insert(jobRuns).values(jobRunRow)]),
-    ).rejects.toBeInstanceOf(WriteFrozenError);
-    expect(batchCalls).toEqual([]);
+    ).rejects.toMatchObject({ cause: expect.any(WriteFrozenError) });
+    expect(executed.some((s) => /^insert/i.test(s))).toBe(false);
+    expect(executed.at(-1)).toMatch(/^rollback/i);
   });
 
-  it('lets a read-only runBatch through, passing D1 the native statements', async () => {
-    const { db, binding, batchCalls } = dbOver(frozen);
+  it('lets a read-only runBatch through during a freeze', async () => {
+    const { db, executed } = dbOver(frozen);
     await runBatch(db, [db.select().from(jobRuns), db.select().from(jobRuns)]);
-    expect(batchCalls).toHaveLength(1);
-    const prepared = await Promise.all(binding.prepare.mock.results.map((r) => r.value));
-    for (const stmt of batchCalls[0]!) expect(prepared).toContain(stmt);
+    expect(executed[0]).toMatch(/^begin/i);
+    expect(executed.at(-1)).toMatch(/^commit/i);
   });
 
   it('waits for an async check, then runs the write when not frozen', async () => {
@@ -135,12 +117,6 @@ describe('guardWrites', () => {
     await db.insert(jobRuns).values(jobRunRow);
     expect(check).toHaveBeenCalledTimes(1);
     expect(executed).toHaveLength(1);
-  });
-
-  it('runs a write at once when the check answers synchronously', async () => {
-    const { db, batchCalls } = dbOver(() => undefined);
-    await runBatch(db, [db.insert(jobRuns).values(jobRunRow)]);
-    expect(batchCalls).toHaveLength(1);
   });
 });
 

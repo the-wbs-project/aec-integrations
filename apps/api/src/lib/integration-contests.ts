@@ -983,7 +983,7 @@ export function contestIntegrationStateSentinel(
     .select({
       guard: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${table} WHERE "id" = ${anchor.id})
         OR EXISTS (SELECT 1 FROM ${table} WHERE "id" = ${anchor.id}
-          AND (("claimed_at" IS NOT NULL) <> ${expected.claimed ? 1 : 0}
+          AND (("claimed_at" IS NOT NULL) <> ${expected.claimed}::boolean
             OR coalesce("built_by_vendor_id", '') <> ${expected.ownerVendorId ?? ''}))
         THEN ${abortExpr('contest-integration-changed', { inline: true })} END`,
     })

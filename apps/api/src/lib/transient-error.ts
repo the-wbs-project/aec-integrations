@@ -1,33 +1,47 @@
-// Transient platform errors (AECI-2472). A Workers binding can fail a call for a
-// reason that has nothing to do with the request: a lost connection, a reset storage
-// object, an internal error, or an overloaded D1 database queueing requests too long.
-// The same call usually works a moment later. Two such errors reached visitors as
-// 500s on the pair page, on 2026-12-09 ("internal error") and 2026-12-18 ("D1 DB is
-// overloaded").
+// Transient platform errors (AECI-2472, AECI-2621). A Workers binding or the database
+// connection can fail a call for a reason that has nothing to do with the request: a
+// lost connection, a reset storage object, a database that is restarting or out of
+// connections. The same call usually works a moment later.
 //
-// Most patterns are D1's, but "Network connection lost" and "reset because its code
-// was updated" also come from KV, Workflow and service bindings, and `fetch`. So the
-// match says "transient", never "D1". `withD1QueryLog` uses it to retry a read-only
-// D1 call once. `errorHandler` uses it to answer 503 `DEPENDENCY_FAILURE` for any
-// binding. The patterns follow Cloudflare's D1 guidance on retryable errors. A SQL
-// fault (`SQLITE_CONSTRAINT`, `no such table`, `too many terms`) is never transient.
+// "Network connection lost" and "reset because its code was updated" come from KV,
+// Workflow and service bindings, and `fetch`. The rest are the Postgres connection's,
+// through Hyperdrive and `pg`: a SQLSTATE in class 08 (connection exception), 57P01-03
+// (the server is shutting down or starting) or 53300 (too many connections), or a
+// socket error before any SQLSTATE exists. So the match says "transient", never
+// "database". `AppPgClient` (`db/client.ts`) uses it to retry a read-only statement once.
+// `errorHandler` uses it to answer 503 `DEPENDENCY_FAILURE` for any binding. A SQL fault
+// (a constraint, a syntax error, a serialization failure) is never transient here:
+// `runBatch` retries serialization failures itself.
 
 const TRANSIENT_PATTERNS: readonly RegExp[] = [
   /Network connection lost/i,
   /storage caused object to be reset/i,
   /reset because its code was updated/i,
-  /D1_ERROR: internal error/i,
-  /D1 DB is overloaded/i,
-  /Requests queued for too long/i,
+  /Connection terminated unexpectedly/i,
+  /Connection terminated due to connection timeout/i,
+  /timeout exceeded when trying to connect/i,
+  /Client has encountered a connection error and is not queryable/i,
 ];
+
+/** Postgres SQLSTATEs that mean the connection or the server, not the statement, failed. */
+const TRANSIENT_SQLSTATES = new Set(['57P01', '57P02', '57P03', '53300']);
+
+/** Node socket error codes from a dropped or refused connection. */
+const TRANSIENT_ERRNOS = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT']);
 
 /** How many `cause` links to walk, as `causeChain` in `errors.ts` does. */
 const MAX_CAUSE_DEPTH = 4;
+
+function isTransientCode(code: unknown): boolean {
+  if (typeof code !== 'string') return false;
+  return code.startsWith('08') || TRANSIENT_SQLSTATES.has(code) || TRANSIENT_ERRNOS.has(code);
+}
 
 /** True when the error, or one of its first few `cause` links, is a transient platform failure. */
 export function isTransientPlatformError(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; current != null && depth <= MAX_CAUSE_DEPTH; depth += 1) {
+    if (isTransientCode((current as { code?: unknown }).code)) return true;
     const message = current instanceof Error ? current.message : String(current);
     if (TRANSIENT_PATTERNS.some((pattern) => pattern.test(message))) return true;
     current = (current as { cause?: unknown }).cause;

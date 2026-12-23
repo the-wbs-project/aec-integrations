@@ -1,18 +1,27 @@
 /**
- * The one place the API runs an atomic batch (AECI-2602, ADR 0065 §2.3).
+ * The one place the API runs an atomic batch (AECI-2602, AECI-2621, ADR 0065 §2.3).
  *
- * D1 has no interactive transactions, only atomic `db.batch([...])`, and stable Drizzle
- * has no batch call for Postgres. Every write path calls `runBatch` instead of
- * `db.batch`, so the move to Postgres changes this file and not about 150 call sites.
+ * `runBatch(db, stmts)` runs its statements in order inside ONE SERIALIZABLE
+ * transaction on the invocation's connection, and returns each statement's result by
+ * index. All commit or none do. Every write path calls it, so about 150 call sites did
+ * not change when the store moved from D1 (where it passed through to `db.batch`) to
+ * Postgres.
  *
- * On D1 `runBatch` passes straight through to `db.batch`: the same statements, in the
- * same order, with the same results by index. On Postgres (AECI-2621) it becomes one
- * SERIALIZABLE transaction that retries on a serialization failure.
+ * SERIALIZABLE, with retry. D1 ran one write at a time, so check-then-write guards such
+ * as the live-license check and the ADR 0035 twin guard were safe for free. On Postgres
+ * they are safe only under SERIALIZABLE. A serialization failure (SQLSTATE 40001) or a
+ * deadlock (40P01) rolls the transaction back, and `runBatch` runs the whole batch again,
+ * up to {@link MAX_BATCH_RETRIES} more times. Statements are Drizzle query builders, which
+ * build their SQL again each time they are awaited, so a retry re-reads.
  *
- * Write freeze (AECI-2618): on a frozen tier a batch holding a write rejects with
- * `WriteFrozenError` (503 `WRITE_FROZEN`) before any statement runs. On D1 the refusal
- * comes from the binding wrapper `getDb` installs (`db/write-freeze-guard.ts`), so this
- * function needs no check of its own. On Postgres the `pg` client makes the same check.
+ * Isolation from the rest of the invocation. The batch holds the connection alone
+ * (`AppPgClient.exclusive`): a statement issued elsewhere on the same client while the
+ * transaction is open, from a `Promise.all` sibling or a `waitUntil`, waits until it
+ * ends. After any error the transaction is rolled back and the client still works.
+ *
+ * Write freeze (AECI-2618): every write statement in the batch asks the freeze check
+ * first (`db/write-freeze-guard.ts`), so on a frozen tier a batch holding a write rejects
+ * with `WriteFrozenError` (503 `WRITE_FROZEN`) and rolls back. A batch of reads runs.
  *
  * Invariants every caller keeps (ADR 0021, ADR 0022):
  * - A domain write and its `audit_log` row go in the same `runBatch` call.
@@ -20,58 +29,140 @@
  */
 
 import { SQL, sql, StringChunk } from 'drizzle-orm';
-import type { BatchItem, BatchResponse } from 'drizzle-orm/batch';
 
 import type { Db } from './client';
 
-/** A single statement in a `runBatch([...])`. */
-export type BatchStmt = BatchItem<'sqlite'>;
+/** Retries after the first attempt, on 40001 or 40P01 (ADR 0065 §2.3 item 2). */
+export const MAX_BATCH_RETRIES = 3;
+
+const RETRYABLE_SQLSTATES = new Set(['40001', '40P01']);
+
+/**
+ * A statement placed after a write that aborts the batch unless that write changed a
+ * given number of rows. Built by {@link abortIfNoChange} and
+ * {@link abortIfChangeCountIsNot}. `runBatch` checks it against the previous result.
+ */
+export class ChangeCountGuard {
+  constructor(
+    readonly token: string,
+    readonly accepts: (changed: number) => boolean,
+  ) {}
+}
+
+/** A single statement in a `runBatch([...])`: a Drizzle query builder, or a guard. */
+export type BatchStmt = PromiseLike<unknown> | ChangeCountGuard;
 
 /** Non-empty tuple shape `runBatch` expects; cast a `BatchStmt[]` to this. */
 export type BatchTuple = [BatchStmt, ...BatchStmt[]];
 
-/** The part of a Drizzle database `runBatch` needs. The test harness shims the same call. */
-export interface BatchRunner {
-  batch<U extends BatchItem<'sqlite'>, T extends Readonly<[U, ...U[]]>>(
-    batch: T,
-  ): Promise<BatchResponse<T>>;
+/** The result of one statement. A guard yields `[]`, like a guard SELECT that passed. */
+export type BatchStmtResult<S> = S extends ChangeCountGuard ? never[] : Awaited<S>;
+
+/** The results of a batch, by index. */
+export type BatchResponse<T extends readonly unknown[]> = {
+  -readonly [K in keyof T]: BatchStmtResult<T[K]>;
+};
+
+/** The part of a Drizzle database `runBatch` needs: its `AppPgClient`. */
+export type BatchRunner = Pick<Db, '$client'>;
+
+/** True when the error is a serialization failure or a deadlock, anywhere on its chain. */
+export function isSerializationFailure(error: unknown): boolean {
+  return sqlstates(error).some((code) => RETRYABLE_SQLSTATES.has(code));
+}
+
+/** Every SQLSTATE on the error's `cause` chain, outermost first. */
+function sqlstates(error: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string') out.push(code);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return out;
+}
+
+/** How many rows a statement result says it changed. */
+function changedRows(result: unknown): number {
+  if (Array.isArray(result)) return result.length;
+  const rowCount = (result as { rowCount?: unknown } | null | undefined)?.rowCount;
+  return typeof rowCount === 'number' ? rowCount : 0;
 }
 
 /**
  * Run `stmts` as one atomic unit and return each statement's result by index.
  * All commit or none do.
  */
-export function runBatch<U extends BatchItem<'sqlite'>, T extends Readonly<[U, ...U[]]>>(
+export async function runBatch<T extends Readonly<[BatchStmt, ...BatchStmt[]]>>(
   db: BatchRunner,
   stmts: T,
 ): Promise<BatchResponse<T>> {
-  return db.batch(stmts);
+  const client = db.$client;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await client.exclusive(async () => {
+        await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+        try {
+          const results: unknown[] = [];
+          for (const stmt of stmts) {
+            if (stmt instanceof ChangeCountGuard) {
+              if (!stmt.accepts(changedRows(results[results.length - 1]))) {
+                throw new BatchAbortError(stmt.token);
+              }
+              results.push([]);
+            } else {
+              results.push(await stmt);
+            }
+          }
+          await client.query('COMMIT');
+          return results as BatchResponse<T>;
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        }
+      });
+    } catch (error) {
+      if (attempt < MAX_BATCH_RETRIES && isSerializationFailure(error)) continue;
+      throw error;
+    }
+  }
 }
 
-// ─── Abort helpers (AECI-2604, ADR 0065 §2.3 item 3) ─────────────────────────
+// ─── Abort helpers (AECI-2604, AECI-2621, ADR 0065 §2.3 item 3) ──────────────
 //
-// A batch guard is a statement that aborts the whole batch when a condition holds:
-// a row changed under the write, a row is gone, a cap is reached. D1 has no `RAISE()`
-// outside triggers, so on D1 the abort is `json()` over a token that is not JSON. SQLite
-// raises "malformed JSON", the statement fails, and D1 rolls the batch back. Every guard
-// in the API is built here and every abort is detected here, so the move to Postgres
-// changes this section and not about 115 guard sites (AECI-2621).
-//
-// On D1 every helper emits the same SQL, byte for byte, as the hand-written guard it
-// replaced. `batch.spec.ts` pins each shape with `toSQL()`.
+// A batch guard is a statement that aborts the whole batch when a condition holds: a row
+// changed under the write, a row is gone, a cap is reached. On Postgres the abort is a
+// call to `aeci_abort(token)`, a VOLATILE plpgsql function the baseline migration
+// creates. It raises SQLSTATE `AE001` with the token as its message, the statement fails,
+// and `runBatch` rolls the transaction back. Every guard in the API is built here and
+// every abort is detected here.
+
+/** The SQLSTATE `aeci_abort` raises. */
+export const ABORT_SQLSTATE = 'AE001';
+
+/** What a failed {@link ChangeCountGuard} throws: the same shape as `aeci_abort`'s error. */
+export class BatchAbortError extends Error {
+  readonly code = ABORT_SQLSTATE;
+  constructor(token: string) {
+    super(token);
+    this.name = 'BatchAbortError';
+  }
+}
 
 /**
  * A one-row FROM source for a guard. A guard must evaluate its CASE exactly once
  * whatever state the guarded row is in, including when that row is gone, which a
- * `FROM <table> WHERE id = ?` source cannot promise (AECI-1005 review).
+ * `FROM <table> WHERE id = ?` source cannot promise (AECI-1005 review). Postgres 16 and
+ * later accept a FROM subquery without an alias.
  */
 export const ONE_ROW = sql`(SELECT 1)`;
 
 /**
  * How a guard writes its token. By default the token is a bound parameter:
- * `json(?)`. With `inline` it sits in the SQL text: `json('token')`. Both forms exist
- * because the guards were written both ways, and the helpers keep each guard's SQL
- * unchanged on D1. The engine treats them alike.
+ * `aeci_abort($1)`. With `inline` it sits in the SQL text: `aeci_abort('token')`.
  */
 export interface AbortOptions {
   readonly inline?: boolean;
@@ -91,16 +182,18 @@ function inlineToken(token: string): string {
  * The SQL expression that aborts the batch when it is evaluated. Put it in the THEN arm
  * of a CASE so it runs only when the guard's condition holds. Use it directly when the
  * guard's SQL has a shape {@link abortIf} does not cover, such as a CASE laid out over
- * several lines or a guard read FROM a table.
+ * several lines or a guard read FROM a table. Its type is `text`.
  */
 export function abortExpr(token: string, opts: AbortOptions = {}): SQL {
-  return opts.inline ? sql.raw(`json('${inlineToken(token)}')`) : sql`json(${token})`;
+  return opts.inline
+    ? sql.raw(`aeci_abort('${inlineToken(token)}')`)
+    : sql`aeci_abort(${token}::text)`;
 }
 
-/** {@link abortExpr} as plain SQL text, for the scripts that build SQL as strings and
- *  run it through `wrangler d1 execute`. The token is always inline. */
+/** {@link abortExpr} as plain SQL text, for the scripts that build SQL as strings. The
+ *  token is always inline. */
 export function abortExprText(token: string): string {
-  return `json('${inlineToken(token)}')`;
+  return `aeci_abort('${inlineToken(token)}')`;
 }
 
 /**
@@ -108,11 +201,11 @@ export function abortExprText(token: string): string {
  * holds and is NULL otherwise.
  *
  * Write `condition` as the exact text that sat between `CASE WHEN` and `THEN`. Its
- * top-level chunks become the CASE's own, which keeps the SQL byte-identical: in a
- * single-table select Drizzle writes a column that is a top-level chunk of a select
- * field without its table name, and one inside a nested `SQL` with it. So
- * `sql\`NOT ${current}\`` stays `sql\`NOT ${current}\``, and a condition built elsewhere
- * goes in as `sql\`${condition}\``, never as bare `condition`.
+ * top-level chunks become the CASE's own: in a single-table select Drizzle writes a
+ * column that is a top-level chunk of a select field without its table name, and one
+ * inside a nested `SQL` with it. So `sql\`NOT ${current}\`` stays `sql\`NOT ${current}\``,
+ * and a condition built elsewhere goes in as `sql\`${condition}\``, never as bare
+ * `condition`.
  */
 export function abortCase(condition: SQL, token: string, opts: AbortOptions = {}): SQL {
   return new SQL([
@@ -135,11 +228,12 @@ export function abortIf(db: Db, condition: SQL, token: string, opts: AbortOption
 
 /**
  * A batch statement that aborts the whole batch when the statement just before it
- * changed no row. Place it IMMEDIATELY after the guarded `UPDATE` or `DELETE`: on D1 it
- * reads `changes()`, the row count of the last write on the connection.
+ * changed no row. Place it IMMEDIATELY after the guarded `UPDATE` or `DELETE`.
+ * `runBatch` reads that statement's row count, so no SQL runs for it. `opts` is kept
+ * for the call sites' sake and changes nothing.
  */
-export function abortIfNoChange(db: Db, token: string, opts: AbortOptions = {}) {
-  return abortIf(db, sql`changes() = 0`, token, opts);
+export function abortIfNoChange(_db: Db, token: string, _opts: AbortOptions = {}) {
+  return new ChangeCountGuard(token, (changed) => changed !== 0);
 }
 
 /**
@@ -148,28 +242,22 @@ export function abortIfNoChange(db: Db, token: string, opts: AbortOptions = {}) 
  * {@link abortIfNoChange}.
  */
 export function abortIfChangeCountIsNot(
-  db: Db,
+  _db: Db,
   expected: number,
   token: string,
-  opts: AbortOptions = {},
+  _opts: AbortOptions = {},
 ) {
-  return abortIf(db, sql`changes() <> ${expected}`, token, opts);
+  return new ChangeCountGuard(token, (changed) => changed === expected);
 }
-
-/** What D1 and SQLite say when a guard's `json()` abort fires. */
-const D1_ABORT_MESSAGE = /malformed JSON/i;
 
 /**
  * True when a batch failed because a guard aborted it.
  *
- * Walks the `cause` chain, because D1 wraps the SQLite error. A level matches when its
- * message reads as a guard abort, or contains one of `token`. Without `token`, any
- * guard's abort matches.
- *
- * On D1 the token cannot tell two guards apart: SQLite reports every `json()` abort as
- * "malformed JSON" and never echoes the token. A batch that holds more than one guard
- * must re-read state to say which one fired. `error` may be a string, such as the
- * output of a failed `wrangler d1 execute`.
+ * Walks the `cause` chain, because Drizzle wraps the `pg` error. A level matches when its
+ * SQLSTATE is `AE001` and, given `token`, its message is one of the tokens. Without
+ * `token`, any guard's abort matches. Postgres echoes the token, so one batch may hold
+ * several guards and tell them apart. `error` may also be a string, such as the output of
+ * an ops script: it matches when it names `AE001` and the token.
  */
 export function isAbortError(error: unknown, token?: string | readonly string[]): boolean {
   const tokens = token === undefined ? [] : typeof token === 'string' ? [token] : token;
@@ -177,8 +265,18 @@ export function isAbortError(error: unknown, token?: string | readonly string[])
   let current: unknown = error;
   while (current && !seen.has(current)) {
     seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (D1_ABORT_MESSAGE.test(text) || tokens.some((t) => text.includes(t))) return true;
+    if (typeof current === 'string') {
+      return (
+        current.includes(ABORT_SQLSTATE) &&
+        (tokens.length === 0 ||
+          tokens.some((t) => current === t || (current as string).includes(t)))
+      );
+    }
+    const { code, message } = current as { code?: unknown; message?: unknown };
+    if (code === ABORT_SQLSTATE) {
+      const text = String(message ?? '');
+      if (tokens.length === 0 || tokens.some((t) => text === t || text.includes(t))) return true;
+    }
     current = (current as { cause?: unknown }).cause;
   }
   return false;

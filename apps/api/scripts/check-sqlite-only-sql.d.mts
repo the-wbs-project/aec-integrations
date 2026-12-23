@@ -9,11 +9,10 @@ export interface SqliteOnlyToken {
   readonly pattern: RegExp;
 }
 
-export const DIALECT_FILE: string;
 export const BATCH_FILE: string;
+/** Files whose literals are not app-database SQL, with the reason (AECI-2621). */
+export const NOT_APP_SQL: Readonly<Record<string, string>>;
 export const BAN_DB_BATCH: boolean;
-/** AECI-2607: the one file that may read SQLite constraint error text. */
-export const ERRORS_FILE: string;
 export const CONSTRAINT_TEXT: RegExp;
 export const HARNESS_FILE: string;
 export const BAN_SYNC_TEST_HANDLE: boolean;
@@ -39,9 +38,5 @@ export function syncHandleLines(rel: string, contents: string): number[];
 /** One message when a file's synchronous-handle uses differ from its allowance. */
 export function compareSyncHandle(rel: string, lines: number[], allowed?: number): string[];
 
-/** One message per token whose count differs from the allowlist entry. */
-export function compareToAllowlist(
-  rel: string,
-  found: Record<string, number>,
-  allowed?: Record<string, number>,
-): string[];
+/** One message per SQLite-only token found. Every use fails (AECI-2621). */
+export function tokenProblems(rel: string, found: Record<string, number>): string[];

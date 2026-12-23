@@ -282,8 +282,8 @@ export function isStackLimitAbort(error: unknown): boolean {
  * A batch statement that aborts a group create or rename when the account then holds
  * two groups whose labels match ignoring case. Placed after the write, like
  * {@link stackLimitSentinel}, so two racing creates of "Field tools" cannot both land:
- * the second batch sees both rows and rolls back. `COLLATE NOCASE` folds ASCII case,
- * the repo's SQL rule. The route's read before the batch applies the full rule
+ * the second batch sees both rows and rolls back. `lower()` folds case, as
+ * `textAsc` does (`lib/collation.ts`). The route's read before the batch applies the full rule
  * (`sameStackGroupLabel`). It raises the same "malformed JSON" as the cap sentinel, so
  * `isStackLimitAbort` matches both, and a create re-reads after an abort to tell the
  * two apart.
@@ -291,7 +291,7 @@ export function isStackLimitAbort(error: unknown): boolean {
 export function stackGroupDuplicateSentinel(db: Db, profileId: string, label: string): BatchStmt {
   return abortIf(
     db,
-    sql`(SELECT count(*) FROM ${stackGroups} WHERE ${stackGroups.profileId} = ${profileId} AND ${stackGroups.label} = ${label} COLLATE NOCASE) > 1`,
+    sql`(SELECT count(*) FROM ${stackGroups} WHERE ${stackGroups.profileId} = ${profileId} AND lower(${stackGroups.label}) = lower(${label})) > 1`,
     STACK_GROUP_DUPLICATE_TOKEN,
   );
 }

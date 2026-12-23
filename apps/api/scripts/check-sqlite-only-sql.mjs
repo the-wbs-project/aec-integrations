@@ -1,48 +1,36 @@
 #!/usr/bin/env node
 /**
- * SQLite-only SQL ratchet (AECI-2601, epic AECI-2594, ADR 0065).
+ * SQLite-only SQL ban (AECI-2601, AECI-2621, epic AECI-2594, ADR 0065).
  *
- * The app database is moving from D1 (SQLite) to Postgres. Every SQLite-only construct in
- * shipped API code must be ported or moved behind `apps/api/src/db/dialect.ts` before the
- * flip. This gate stops the count from growing while that work runs.
+ * The app database is Postgres. This gate began as a ratchet that stopped SQLite-only SQL
+ * from growing while the port ran. Since AECI-2621 it bans every SQLite-only token outright:
+ * there is no allowlist and no per-file count.
  *
  * What it reads: the text of every string literal, template literal and regular-expression
  * literal in `apps/api/src/**\/*.ts`, parsed with the TypeScript compiler, so code and
- * comments never match. Regular expressions count since AECI-2606, because the abort
- * detectors matched D1's error text with `/malformed JSON/i`. Specs (`*.spec.ts`) and the test harness (`src/test/**`) are skipped. They run on
- * the SQLite harness until the flip rewrites them (AECI-2623 to AECI-2628).
+ * comments never match. Specs (`*.spec.ts`) and the test harness (`src/test/**`) are skipped.
  *
  * What it bans: the tokens in `SQLITE_ONLY_TOKENS`, matched case-insensitively.
  *
- * Two files are exempt: `db/dialect.ts`, the home of SQLite-only SQL, and `db/batch.ts`,
- * whose abort helpers emit D1's `json()` abort and read `changes()` (AECI-2604).
- *
- * The allowlist (`sqlite-only-sql-allowlist.json`) records, per file and per token, how many
- * uses existed when the gate landed. A file fails when it holds more uses than its entry.
- * A file also fails when it holds FEWER uses than its entry, so the entry must shrink in the
- * same change that ports the code. The list can shrink and never needs to grow: a new use
- * goes in `db/dialect.ts`, which is exempt.
+ * `NOT_APP_SQL` names the files whose literals are not app-database SQL, each with the
+ * reason. A file joins it only when its strings are another system's text.
  *
  * A second rule bans a `db.batch(` call (any receiver whose name ends in `db`) outside
- * `db/batch.ts`. AECI-2603 turned it on once every site called `runBatch`.
+ * `db/batch.ts`. Atomic writes go through `runBatch`.
  *
  * A third rule (AECI-2607) bans SQLite constraint error text (`constraint failed`) in a
- * string, template or regex literal outside `db/errors.ts`. Postgres reports a SQLSTATE,
- * not that text, so every unique, foreign-key, check or not-null test asks the classifier.
+ * string, template or regex literal. Postgres reports a SQLSTATE, which `db/errors.ts` reads.
+ *
  * A fourth rule (AECI-2617) reads specs and test helpers instead: `*.spec.ts` and
  * `src/test/**`. It bans the synchronous better-sqlite3 handle there, because no Postgres
  * test engine has one. A use is any `t.raw`, and `.raw.prepare`, `.raw.exec`,
- * `.raw.pragma` or `.raw.transaction` on any receiver. Specs seed and read through the
- * async harness API instead (`await t.run(…)`, `docs/UNIT_TESTING_GUIDE.md`). The
- * `migration-NNNN.spec.ts` files keep the handle until AECI-2629 retires them, and the
- * harness itself (`src/test/d1.ts`) owns it. `SYNC_HANDLE_ALLOWLIST` would name any other
- * file that still needs it, with its count. It is empty since AECI-2652 and stays empty.
+ * `.raw.pragma` or `.raw.transaction` on any receiver. The `migration-NNNN.spec.ts` files
+ * are skipped until AECI-2629 retires them. `SYNC_HANDLE_ALLOWLIST` is empty and stays empty.
  *
  * Run: `node scripts/check-sqlite-only-sql.mjs` from `apps/api` (part of its `lint`).
- * `--write-allowlist` regenerates the allowlist from the tree. Use it only to shrink.
  */
 
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,16 +41,22 @@ const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
 /** Paths are relative to `apps/api`, with forward slashes. */
-export const DIALECT_FILE = 'src/db/dialect.ts';
 export const BATCH_FILE = 'src/db/batch.ts';
+
+/**
+ * Files whose string literals are not app-database SQL, with the reason. Not an allowlist
+ * of SQL: nothing here runs against Postgres.
+ */
+export const NOT_APP_SQL = {
+  'src/lib/d1-insights.ts':
+    "Matches the text of D1's own query statistics from the Cloudflare GraphQL API. " +
+    'AECI-2635 deletes the file with the rest of the D1 query-cost report.',
+};
 
 /** On since AECI-2603 moved every site to `runBatch`. */
 export const BAN_DB_BATCH = true;
 
-// ─── AECI-2607: SQLite constraint error text lives in the classifier only ───────────
-
-/** The one file that may read SQLite constraint error text. */
-export const ERRORS_FILE = 'src/db/errors.ts';
+// ─── AECI-2607: no SQLite constraint error text ─────────────────────────────────────
 
 /** SQLite's constraint failure text: `UNIQUE constraint failed`, `FOREIGN KEY …` and the rest. */
 export const CONSTRAINT_TEXT = /constraint failed/i;
@@ -110,9 +104,8 @@ export const SQLITE_ONLY_TOKENS = [
   { id: 'randomblob(', pattern: /\brandomblob\s*\(/i },
   { id: 'hex(', pattern: /\bhex\s*\(/i },
   { id: 'instr(', pattern: /\binstr\s*\(/i },
-  { id: 'random()', pattern: /\brandom\s*\(\s*\)/i },
-  // Not SQL: the text D1 gives a guard's abort. Only `isAbortError` in db/batch.ts may
-  // read it, so every abort detector goes through the one helper (AECI-2606).
+  // Not SQL: the text D1 gave a guard's abort. Postgres aborts raise SQLSTATE AE001,
+  // which only `isAbortError` in db/batch.ts reads (AECI-2606).
   { id: 'malformed JSON', pattern: /\bmalformed\s+JSON\b/i },
 ];
 
@@ -124,8 +117,7 @@ export function isScanned(rel) {
     !rel.endsWith('.d.ts') &&
     !rel.endsWith('.spec.ts') &&
     !rel.startsWith('src/test/') &&
-    rel !== DIALECT_FILE &&
-    rel !== BATCH_FILE
+    !Object.hasOwn(NOT_APP_SQL, rel)
   );
 }
 
@@ -246,29 +238,18 @@ export function scanSource(rel, contents) {
 }
 
 /**
- * Compare one file's counts with its allowlist entry.
+ * One message per SQLite-only token found in a file. Every use fails.
  *
  * @param {Record<string, number>} found
- * @param {Record<string, number> | undefined} allowed
- * @returns {string[]} one message per problem
+ * @returns {string[]}
  */
-export function compareToAllowlist(rel, found, allowed = {}) {
-  const problems = [];
-  const ids = new Set([...Object.keys(found), ...Object.keys(allowed)]);
-  for (const id of [...ids].sort()) {
-    const have = found[id] ?? 0;
-    const may = allowed[id] ?? 0;
-    if (have > may) {
-      problems.push(
-        `${rel}: ${have} use(s) of \`${id}\`, allowlist has ${may}. Put new SQLite-only SQL in ${DIALECT_FILE}.`,
-      );
-    } else if (have < may) {
-      problems.push(
-        `${rel}: ${have} use(s) of \`${id}\`, allowlist has ${may}. Shrink the allowlist entry to ${have}.`,
-      );
-    }
-  }
-  return problems;
+export function tokenProblems(rel, found) {
+  return Object.keys(found)
+    .sort()
+    .map(
+      (id) =>
+        `${rel}: ${found[id]} use(s) of \`${id}\`, a SQLite-only token. Write Postgres SQL, or use a builder from src/db/dialect.ts.`,
+    );
 }
 
 function walk(dir, out) {
@@ -282,43 +263,28 @@ function walk(dir, out) {
 
 function main() {
   const apiRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const allowlistPath = join(apiRoot, 'scripts', 'sqlite-only-sql-allowlist.json');
   const all = walk(join(apiRoot, 'src'), [])
     .map((f) => relative(apiRoot, f).split(sep).join('/'))
     .sort();
   const files = all.filter(isScanned);
 
-  const counts = {};
   const problems = [];
   for (const rel of files) {
     const { tokens, batchLines, constraintTextLines } = scanSource(
       rel,
       readFileSync(join(apiRoot, rel), 'utf8'),
     );
-    if (Object.keys(tokens).length > 0) counts[rel] = tokens;
+    problems.push(...tokenProblems(rel, tokens));
     if (BAN_DB_BATCH && rel !== BATCH_FILE) {
       for (const line of batchLines) {
         problems.push(`${rel}:${line}: call runBatch from ${BATCH_FILE}, not db.batch.`);
       }
     }
-    if (rel !== ERRORS_FILE) {
-      for (const line of constraintTextLines) {
-        problems.push(
-          `${rel}:${line}: SQLite constraint error text. Ask ${ERRORS_FILE} (isUniqueViolation, isForeignKeyViolation) instead.`,
-        );
-      }
+    for (const line of constraintTextLines) {
+      problems.push(
+        `${rel}:${line}: SQLite constraint error text. Ask src/db/errors.ts (isUniqueViolation, isForeignKeyViolation) instead.`,
+      );
     }
-  }
-
-  if (process.argv.includes('--write-allowlist')) {
-    writeFileSync(allowlistPath, `${JSON.stringify(counts, null, 2)}\n`);
-    console.log(`Wrote ${Object.keys(counts).length} allowlist entries.`);
-    return;
-  }
-
-  const allowlist = JSON.parse(readFileSync(allowlistPath, 'utf8'));
-  for (const rel of new Set([...Object.keys(counts), ...Object.keys(allowlist)])) {
-    problems.push(...compareToAllowlist(rel, counts[rel] ?? {}, allowlist[rel]));
   }
 
   if (BAN_SYNC_TEST_HANDLE) {
@@ -332,23 +298,11 @@ function main() {
   }
 
   if (problems.length > 0) {
-    console.error(`SQLite-only SQL ratchet (AECI-2601): ${problems.length} problem(s).`);
+    console.error(`SQLite-only SQL ban (AECI-2621): ${problems.length} problem(s).`);
     for (const p of problems) console.error(`  ${p}`);
     process.exit(1);
   }
-  const total = Object.values(counts).reduce(
-    (sum, t) => sum + Object.values(t).reduce((a, b) => a + b, 0),
-    0,
-  );
-  console.log(
-    `SQLite-only SQL ratchet: ${total} allowlisted use(s) in ${Object.keys(counts).length} file(s), none new.`,
-  );
-  if (BAN_SYNC_TEST_HANDLE) {
-    const held = Object.values(SYNC_HANDLE_ALLOWLIST).reduce((a, b) => a + b, 0);
-    console.log(
-      `Synchronous test handle: ${held} allowlisted use(s) in ${Object.keys(SYNC_HANDLE_ALLOWLIST).length} spec(s) outside the migration specs, none new.`,
-    );
-  }
+  console.log(`SQLite-only SQL ban: ${files.length} file(s) read, no SQLite-only SQL.`);
 }
 
 if (isEntryPoint(import.meta.url)) {

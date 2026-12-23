@@ -4,27 +4,31 @@ import { isTransientPlatformError } from './transient-error';
 
 describe('isTransientPlatformError', () => {
   it.each([
-    'D1_ERROR: internal error; reference = e_fPYqxG_d55ffcfb596542fdb4412a263b57dd01',
-    'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
     'Network connection lost.',
-    'D1_ERROR: Durable Object storage caused object to be reset.',
-    'D1_ERROR: Durable Object reset because its code was updated.',
+    'Durable Object reset because its code was updated.',
+    'Connection terminated unexpectedly',
+    'Connection terminated due to connection timeout',
+    'timeout exceeded when trying to connect',
   ])('matches %s', (message) => {
     expect(isTransientPlatformError(new Error(message))).toBe(true);
   });
 
+  it.each(['08006', '08001', '57P01', '57P03', '53300', 'ECONNRESET', 'ECONNREFUSED'])(
+    'matches the code %s',
+    (code) => {
+      expect(isTransientPlatformError(Object.assign(new Error('x'), { code }))).toBe(true);
+    },
+  );
+
   it('matches one link down the cause chain', () => {
-    const error = new Error('D1_ERROR', { cause: new Error('Network connection lost.') });
+    const error = new Error('Failed query', {
+      cause: Object.assign(new Error('terminating connection'), { code: '57P01' }),
+    });
     expect(isTransientPlatformError(error)).toBe(true);
   });
 
-  it.each([
-    'D1_ERROR: UNIQUE constraint failed: products.slug: SQLITE_CONSTRAINT',
-    'D1_ERROR: no such table: audit_log: SQLITE_ERROR',
-    'D1_ERROR: too many terms in compound SELECT',
-    'D1_ERROR',
-  ])('does not match %s', (message) => {
-    expect(isTransientPlatformError(new Error(message))).toBe(false);
+  it.each(['23505', '42601', '40001', 'AE001'])('does not match the SQLSTATE %s', (code) => {
+    expect(isTransientPlatformError(Object.assign(new Error('x'), { code }))).toBe(false);
   });
 
   it('handles null, strings and a cyclic cause', () => {

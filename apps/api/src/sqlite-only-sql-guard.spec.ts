@@ -1,27 +1,24 @@
 /**
- * AECI-2601: the SQLite-only SQL ratchet in `scripts/check-sqlite-only-sql.mjs`.
+ * AECI-2601, AECI-2621: the SQLite-only SQL ban in `scripts/check-sqlite-only-sql.mjs`.
  * Exercises the real scanner, so a broken pattern fails here, not silently in lint.
  */
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
 import { describe, expect, it } from 'vitest';
 
 import {
   BAN_DB_BATCH,
   BAN_SYNC_TEST_HANDLE,
   compareSyncHandle,
-  compareToAllowlist,
-  ERRORS_FILE,
   isScanned,
+  NOT_APP_SQL,
   isSyncHandleScanned,
   scanSource,
   SQLITE_ONLY_TOKENS,
   SYNC_HANDLE_ALLOWLIST,
   syncHandleLines,
+  tokenProblems,
 } from '../scripts/check-sqlite-only-sql.mjs';
 
-describe('SQLite-only SQL ratchet', () => {
+describe('SQLite-only SQL ban', () => {
   it('counts a banned token inside a sql template and a string', () => {
     const src = [
       "import { sql } from 'drizzle-orm';",
@@ -64,31 +61,21 @@ describe('SQLite-only SQL ratchet', () => {
     });
   });
 
-  it('fails a new use in a file with no allowlist entry', () => {
-    expect(compareToAllowlist('src/lib/new.ts', { strftime: 1 }, undefined)).toHaveLength(1);
+  it('fails every use: there is no allowlist (AECI-2621)', () => {
+    expect(tokenProblems('src/lib/new.ts', { strftime: 1, json_each: 2 })).toHaveLength(2);
+    expect(tokenProblems('src/lib/new.ts', {})).toEqual([]);
   });
 
-  it('fails a file that grows past its entry, and one that shrank without the entry', () => {
-    expect(compareToAllowlist('src/lib/a.ts', { json_each: 3 }, { json_each: 2 })[0]).toMatch(
-      /dialect\.ts/,
-    );
-    expect(compareToAllowlist('src/lib/a.ts', { json_each: 1 }, { json_each: 2 })[0]).toMatch(
-      /Shrink/,
-    );
-  });
-
-  it('passes an allowlisted file that matches its entry', () => {
-    expect(compareToAllowlist('src/lib/a.ts', { json_each: 2 }, { json_each: 2 })).toEqual([]);
-  });
-
-  it('skips specs, the test harness, declarations, the dialect module and db/batch.ts', () => {
+  it('skips specs, the test harness, declarations and files that hold no app SQL', () => {
     expect(isScanned('src/lib/a.ts')).toBe(true);
     expect(isScanned('src/lib/a.spec.ts')).toBe(false);
     expect(isScanned('src/test/harness.ts')).toBe(false);
-    expect(isScanned('src/db/dialect.ts')).toBe(false);
-    // AECI-2604: the abort helpers emit D1's `json()` abort and read `changes()`.
-    expect(isScanned('src/db/batch.ts')).toBe(false);
     expect(isScanned('src/env.d.ts')).toBe(false);
+    // Postgres since AECI-2621, so the dialect module and the batch module are read too.
+    expect(isScanned('src/db/dialect.ts')).toBe(true);
+    expect(isScanned('src/db/batch.ts')).toBe(true);
+    expect(Object.keys(NOT_APP_SQL)).toEqual(['src/lib/d1-insights.ts']);
+    expect(isScanned('src/lib/d1-insights.ts')).toBe(false);
   });
 
   it('finds db.batch calls, which AECI-2603 bans outside db/batch.ts', () => {
@@ -106,7 +93,6 @@ describe('SQLite-only SQL ratchet', () => {
       "const ok = 'constraint holds';",
     ].join('\n');
     expect(scanSource('src/lib/x.ts', src).constraintTextLines).toEqual([1, 2, 3]);
-    expect(ERRORS_FILE).toBe('src/db/errors.ts');
   });
 
   it('counts the JSON functions AECI-2608 added, and json_group_array apart from json_array', () => {
@@ -148,20 +134,9 @@ describe('SQLite-only SQL ratchet', () => {
         'randomblob(',
         'hex(',
         'instr(',
-        'random()',
         'malformed JSON',
       ].sort(),
     );
-  });
-
-  it('keeps the allowlist sorted JSON with positive counts', () => {
-    const path = fileURLToPath(
-      new URL('../scripts/sqlite-only-sql-allowlist.json', import.meta.url),
-    );
-    const list = JSON.parse(readFileSync(path, 'utf8')) as Record<string, Record<string, number>>;
-    for (const counts of Object.values(list)) {
-      for (const n of Object.values(counts)) expect(n).toBeGreaterThan(0);
-    }
   });
 });
 

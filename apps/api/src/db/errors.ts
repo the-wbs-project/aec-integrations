@@ -4,30 +4,22 @@
  * Write paths catch a failed `runBatch` and ask one question: did a unique key, a
  * foreign key, a CHECK or a NOT NULL refuse it? Before this module about 40 matchers
  * in 28 files answered that by reading SQLite's error text. Postgres reports a SQLSTATE
- * code and a constraint name instead, so every caller now asks here, and only this file
- * reads engine text. `scripts/check-sqlite-only-sql.mjs` fails a `constraint failed`
- * literal anywhere else.
+ * code and a constraint name instead, so every caller now asks here. Since AECI-2621 it
+ * reads the SQLSTATE only. `scripts/check-sqlite-only-sql.mjs` fails any `constraint
+ * failed` literal.
  *
- * How it reads an error. It walks the `cause` chain, the way the old matchers did,
- * because D1, Drizzle and the test harness wrap the engine error at different depths.
- * Each link is read on its own:
+ * How it reads an error (AECI-2621). It walks the `cause` chain, because Drizzle wraps
+ * the `pg` error (`DrizzleQueryError` with the driver error as its `cause`). Each link is
+ * read on its own, by its SQLSTATE, never by its message text: 23505 is a unique key
+ * (with `constraint`, `table`, and the key columns from `detail`), 23503 a foreign key,
+ * 23514 a CHECK and 23502 a NOT NULL (with `table` and `column`). A request value that
+ * happens to read like a constraint message can therefore never pass for a conflict.
  *
- * - **D1 and the SQLite test harness:** the message text. SQLite writes
- *   `UNIQUE constraint failed: <table>.<column>[, <table>.<column>…]`,
- *   `UNIQUE constraint failed: index '<name>'` (an expression index),
- *   `FOREIGN KEY constraint failed`, `CHECK constraint failed: <name>` and
- *   `NOT NULL constraint failed: <table>.<column>`. D1 wraps the same text as
- *   `D1_ERROR: <text>: SQLITE_CONSTRAINT (extended: …)`, with the bare text one link down.
- *   `errors.d1.spec.ts` checks every kind against a real local D1 binding (AECI-2651).
- * - **Postgres (AECI-2621):** the SQLSTATE seam in {@link readLink}. Not built yet.
+ * Constraint names are the ones in the baseline migration. Postgres cuts a name longer
+ * than 63 bytes, so the schema names every long one explicitly (AECI-2619).
  *
- * The SQLite text must START the message, after any `WORD:` prefixes such as `D1_ERROR:`
- * or `Error:`. A Drizzle `Failed query: … params: …` wrapper therefore never matches on
- * its own, so a request value that happens to read "UNIQUE constraint failed" cannot pass
- * for a conflict. The real error sits one link down the chain and is read there.
- *
- * The abort sentinels (`json()` over a bad token, "malformed JSON") are not constraint
- * failures and are not read here (AECI-2606).
+ * The batch abort (`aeci_abort`, SQLSTATE AE001) is not a constraint failure and is read
+ * by `isAbortError` in `db/batch.ts`, not here.
  */
 
 /** Which constraint refused the write. */
@@ -36,11 +28,11 @@ export type ConstraintKind = 'unique' | 'foreign_key' | 'check' | 'not_null';
 /** One constraint failure, in the same shape from either engine. */
 export interface ConstraintViolation {
   readonly kind: ConstraintKind;
-  /** `table.column` entries the engine named. Empty when it named none (a SQLite FK). */
+  /** `table.column` entries the engine named. Empty when it named none (a foreign key). */
   readonly columns: readonly string[];
   /** The index or constraint name, when the engine named one. */
   readonly constraint: string | null;
-  /** The table, when the engine named one apart from `columns` (Postgres does). */
+  /** The table, when the engine named one. */
   readonly table: string | null;
 }
 
@@ -79,7 +71,7 @@ export function isUniqueViolation(error: unknown, target?: ConstraintTarget): bo
   );
 }
 
-/** True when a foreign key refused the write. SQLite names no column for these. */
+/** True when a foreign key refused the write. */
 export function isForeignKeyViolation(error: unknown): boolean {
   return constraintViolations(error).some((v) => v.kind === 'foreign_key');
 }
@@ -101,46 +93,49 @@ function matchesTarget(v: ConstraintViolation, target: ConstraintTarget): boolea
   );
 }
 
-/** One link of the chain. Reads the message, or the value itself when it has none. */
+/** One link of the chain: a `pg` error, read by its SQLSTATE. */
 function readLink(link: unknown): ConstraintViolation | null {
-  // AECI-2621, the Postgres seam. Read the SQLSTATE here, before the text: `link.code`
-  // 23505 (unique, with `link.constraint` and `link.table`), 23503 (foreign key), 23514
-  // (check) or 23502 (not null, with `link.table` and `link.column`), returned in the
-  // same shape. Duck-type the `pg` error: lint bans importing `pg` until ADR 0065 is
-  // Accepted.
-  const text = String((link as { message?: unknown }).message ?? link);
-  return fromSqliteText(text);
+  if (!link || typeof link !== 'object') return null;
+  const e = link as PgErrorFields;
+  const kind = typeof e.code === 'string' ? KIND_BY_SQLSTATE[e.code] : undefined;
+  if (!kind) return null;
+  const table = typeof e.table === 'string' ? e.table : null;
+  const constraint = typeof e.constraint === 'string' ? e.constraint : null;
+  let columns: string[] = [];
+  if (kind === 'not_null' && typeof e.column === 'string') {
+    columns = table ? [`${table}.${e.column}`] : [e.column];
+  } else if (kind === 'unique' && typeof e.detail === 'string') {
+    columns = keyColumns(e.detail).map((c) => (table ? `${table}.${c}` : c));
+  }
+  return { kind, columns, constraint, table };
 }
 
-/**
- * The SQLite text, at the start of the message after any `WORD:` prefixes. The detail
- * runs to the end of the first line, less D1's `: SQLITE_…` suffix.
- */
-const SQLITE_CONSTRAINT_TEXT =
-  /^(?:[A-Za-z_]\w*:\s*)*(UNIQUE|FOREIGN KEY|CHECK|NOT NULL) constraint failed(?::[ \t]*([^\n]*))?/i;
+/** The `pg` error fields this module reads. Duck-typed, so no `pg` import is needed. */
+interface PgErrorFields {
+  code?: unknown;
+  constraint?: unknown;
+  table?: unknown;
+  column?: unknown;
+  detail?: unknown;
+}
 
-const KIND_BY_WORDS: Readonly<Record<string, ConstraintKind>> = {
-  unique: 'unique',
-  'foreign key': 'foreign_key',
-  check: 'check',
-  'not null': 'not_null',
+const KIND_BY_SQLSTATE: Readonly<Record<string, ConstraintKind>> = {
+  '23505': 'unique',
+  '23503': 'foreign_key',
+  '23514': 'check',
+  '23502': 'not_null',
 };
 
-function fromSqliteText(text: string): ConstraintViolation | null {
-  const m = text.match(SQLITE_CONSTRAINT_TEXT);
-  if (!m) return null;
-  const kind = KIND_BY_WORDS[m[1]!.toLowerCase()]!;
-  // D1 appends `: SQLITE_CONSTRAINT…`, and a nameless failure reads as that suffix alone.
-  const detail = (m[2] ?? '').replace(/(?:^|:\s*)SQLITE_\w+.*$/, '').trim();
-  if (kind === 'foreign_key' || detail === '') {
-    return { kind, columns: [], constraint: null, table: null };
-  }
-  if (kind === 'check') return { kind, columns: [], constraint: detail, table: null };
-  const index = detail.match(/^index '([^']+)'$/i);
-  if (index) return { kind, columns: [], constraint: index[1]!, table: null };
-  const columns = detail
+/**
+ * The column list of a unique violation's DETAIL, `Key (a, b)=(1, 2) already exists.`
+ * An expression key such as `lower(slug)` names no column, so it yields `[]` and the
+ * failure is matched by its index name.
+ */
+function keyColumns(detail: string): string[] {
+  const m = detail.match(/^Key \((.*?)\)=\(/s);
+  if (!m || m[1]!.includes('(')) return [];
+  return m[1]!
     .split(',')
-    .map((c) => c.trim())
+    .map((c) => c.trim().replace(/^"(.*)"$/, '$1'))
     .filter(Boolean);
-  return { kind, columns, constraint: null, table: null };
 }

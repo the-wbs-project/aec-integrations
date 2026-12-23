@@ -1,9 +1,9 @@
 /**
- * Case-insensitive text ordering for D1 (AECI-825).
+ * Case-insensitive text ordering (AECI-825).
  *
  * ── WHY THIS EXISTS ─────────────────────────────────────────────────────────────
- * **SQLite's default collation is `BINARY`, so a bare `ORDER BY name` sorts by
- * byte value and case decides the order.** Every capital letter (0x41–0x5A) beats
+ * **A `C` locale sorts by byte value, so a bare `ORDER BY name` lets case decide
+ * the order.** (D1's `BINARY` collation did the same.) Every capital letter (0x41–0x5A) beats
  * every lowercase one (0x61–0x7A), which on this catalog produced:
  *
  *   ADP Workforce Now · AEC Integrations · AEC Stack · Access Coins Evo · AccuLynx
@@ -13,33 +13,35 @@
  * initials constantly, so this is most of the alphabet, not an edge case.
  *
  * ── THE FIX, AND ITS ONE OBLIGATION ─────────────────────────────────────────────
- * `COLLATE NOCASE` folds ASCII `A–Z` onto `a–z` for the comparison only; the
+ * Each ordering sorts on `lower(<operand>)`, so the comparison folds case and the
  * stored value is untouched. It is applied per-`ORDER BY` rather than per-column,
- * so no migration and no schema change is involved and nothing about equality,
- * uniqueness, or `WHERE` matching moves.
+ * so no schema change is involved and nothing about equality, uniqueness, or
+ * `WHERE` matching moves. On D1 this was `COLLATE NOCASE`. Postgres has no such
+ * collation, and ADR 0065 keeps the database locale open (`AECI_PG_LOCALE`, `C` or
+ * `C.UTF-8`) with no column-level `COLLATE`. `lower()` folds ASCII the same way
+ * under both locales. Non-ASCII folding depends on the locale chosen in AECI-2596.
  *
- * **The obligation: `NOCASE` makes ties possible where `BINARY` had none.**
- * `BINARY` distinguishes `ADP` from `adp`; `NOCASE` calls them equal. Any list
- * paginated with `LIMIT`/`OFFSET` needs a total order or a row on a page boundary
- * can be dropped or duplicated (AECI-99) — so every `textAsc`/`textDesc` MUST be
- * followed by something unique, normally `asc(table.id)`. Where the ordering is a
- * `GROUP BY` readout with no id to fall back on, follow it with the raw column
- * (`asc(column)`), whose `BINARY` comparison settles the case-only tie.
+ * **The obligation: folding makes ties possible where byte order had none.**
+ * Byte order distinguishes `ADP` from `adp`; the folded key calls them equal. Any
+ * list paginated with `LIMIT`/`OFFSET` needs a total order or a row on a page
+ * boundary can be dropped or duplicated (AECI-99), so every `textAsc`/`textDesc`
+ * MUST be followed by something unique, normally `asc(table.id)`. Where the
+ * ordering is a `GROUP BY` readout with no id to fall back on, follow it with the
+ * raw column (`asc(column)`), whose byte comparison settles the case-only tie.
  *
  * ── SCOPE ───────────────────────────────────────────────────────────────────────
  * For text a HUMAN READS: names, titles, company names, labels. Not for slugs
- * (lowercase by construction — `@aeci/shared/slug`), ids, enum tokens, ISO
- * timestamps or `sqlite_master` bookkeeping, where `BINARY` is already correct and
- * cheaper. The in-memory twin of this module is `compareText` from
- * `@aeci/shared/text-sort`; the two agree across the ASCII catalog.
+ * (lowercase by construction, `@aeci/shared/slug`), ids, enum tokens or ISO
+ * timestamps, where byte order is already correct and cheaper. The in-memory twin
+ * of this module is `compareText` from `@aeci/shared/text-sort`. The two agree
+ * across the ASCII catalog.
  *
  * ── COST ────────────────────────────────────────────────────────────────────────
- * `products_name_idx` / `vendors_company_name_idx` are `BINARY` indexes, so a
- * `NOCASE` order can no longer read the order straight off them and SQLite builds
- * a transient b-tree instead. On a catalog of this size (low thousands) that is
- * microseconds, and the list queries already carry filter predicates that mostly
- * defeated the index anyway. If the catalog grows an order of magnitude, add a
- * `name COLLATE NOCASE` index rather than reverting this.
+ * `products_name_idx` / `vendors_company_name_idx` index the raw column, so a
+ * folded order cannot read the order straight off them and the planner sorts.
+ * On a catalog of this size (low thousands) that is cheap, and the list queries
+ * already carry filter predicates that mostly defeated the index anyway. If the
+ * catalog grows an order of magnitude, add an expression index on `lower(name)`.
  *
  * ── NULL ORDER (AECI-2610, ADR 0065 §2.2) ───────────────────────────────────────
  * SQLite sorts NULL first under `ASC` and last under `DESC`. Postgres does the
@@ -66,12 +68,11 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 
 /**
- * `<operand> COLLATE NOCASE` — the bare expression. Private: every call site wants
- * one of the three direction wrappers below, and a bare `COLLATE` dropped into an
- * arbitrary position is easy to get wrong.
+ * `lower(<operand>)`, the folded sort key. Private: every call site wants one of the
+ * three direction wrappers below.
  */
-function nocase(column: SQLWrapper): SQL {
-  return sql`${column} collate nocase`;
+function foldCase(column: SQLWrapper): SQL {
+  return sql`lower(${column})`;
 }
 
 /**
@@ -80,7 +81,7 @@ function nocase(column: SQLWrapper): SQL {
  * same way a column does. Follow it with a unique tiebreaker — see the module docblock.
  */
 export function textAsc(column: SQLWrapper): SQL {
-  return ascNullsFirst(nocase(column));
+  return ascNullsFirst(foldCase(column));
 }
 
 /**
@@ -88,7 +89,7 @@ export function textAsc(column: SQLWrapper): SQL {
  * obligation as {@link textAsc}.
  */
 export function textDesc(column: SQLWrapper): SQL {
-  return descNullsLast(nocase(column));
+  return descNullsLast(foldCase(column));
 }
 
 /** `textAsc` or `textDesc`, chosen by an already-resolved direction flag. */

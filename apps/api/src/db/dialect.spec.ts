@@ -7,7 +7,7 @@
 
 import Database from 'better-sqlite3';
 import { sql, type SQL } from 'drizzle-orm';
-import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -42,7 +42,7 @@ import {
 import { auditLog, pageViews } from './schema';
 
 const toSQL = (q: SQL) => {
-  const { sql: text, params } = new SQLiteSyncDialect().sqlToQuery(q);
+  const { sql: text, params } = new PgDialect().sqlToQuery(q);
   return { sql: text, params };
 };
 

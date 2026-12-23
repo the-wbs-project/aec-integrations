@@ -771,7 +771,7 @@ export function auditRowOfVendor(vendorId: SQL): SQL {
     OR (CASE WHEN ${jsonValid(AUDIT_METADATA)} THEN
           ${jsonExtract(AUDIT_METADATA, '$.vendor_id')} = ${vendorId}
           OR ${jsonExtract(AUDIT_METADATA, '$.vendorId')} = ${vendorId}
-        ELSE 0 END)
+        ELSE false END)
     OR "audit_log"."product_id" IN (${productsOf(vendorId)})
     OR "audit_log"."actor_id" IN (${seatsOf(vendorId)})
     OR (CASE "audit_log"."entity_type"
@@ -810,7 +810,7 @@ export function auditRowOfVendor(vendorId: SQL): SQL {
       WHEN 'vendor_suspension' THEN ${rowNamesVendor('vendor_suspensions', 'ov_vs', ['vendor_id'], vendorId, id)}
       WHEN 'vendor_seat_invite' THEN ${rowNamesVendor('vendor_seat_invites', 'ov_si', ['vendor_id'], vendorId, id)}
       WHEN 'dmca_notice' THEN ${rowNamesVendor('dmca_notices', 'ov_dm', ['vendor_id'], vendorId, id)}
-      ELSE 0 END)
+      ELSE false END)
   )`;
 }
 
@@ -1358,7 +1358,7 @@ function acceptanceIdsAllGone(
   const stillKept =
     planned.length > 0
       ? sql`"aa_keep"."id" NOT IN (SELECT value FROM ${jsonEach(JSON.stringify(planned))})`
-      : sql`1`;
+      : sql`true`;
   // The path is a bound value, as it always was, so the statement text does not change.
   const at = sql`${path}`;
   return sql`(CASE WHEN ${jsonValid(column)} THEN
@@ -1367,8 +1367,8 @@ function acceptanceIdsAllGone(
         SELECT 1 FROM ${jsonEachAt(column, at)} "aa_j"
         WHERE "aa_j"."value" IN (SELECT "aa_keep"."id" FROM ${source} "aa_keep" WHERE ${stillKept})
       )
-      ELSE 0 END
-    ELSE 0 END)`;
+      ELSE false END
+    ELSE false END)`;
 }
 
 /**
@@ -1387,8 +1387,8 @@ function namesAnyOf(column: SQL, path: string, ids: readonly string[]): SQL {
         SELECT 1 FROM ${jsonEachAt(column, at)} "an_j"
         WHERE "an_j"."value" IN (SELECT value FROM ${jsonEach(JSON.stringify(ids))})
       )
-      ELSE 0 END
-    ELSE 0 END)`;
+      ELSE false END
+    ELSE false END)`;
 }
 
 /**
@@ -1511,8 +1511,8 @@ function namesLiveAcceptance(column: SQL, table: AcceptanceTable): SQL {
         SELECT 1 FROM ${jsonEachAt(column, '$.acceptance_ids')} "ol_j"
         WHERE "ol_j"."value" IN (SELECT "ol_keep"."id" FROM ${source} "ol_keep")
       )
-      ELSE 0 END
-    ELSE 0 END)`;
+      ELSE false END
+    ELSE false END)`;
 }
 
 /**
@@ -1536,7 +1536,7 @@ const ACCEPTED_ROW_UNDER_VENDOR_HOLD = sql`(
           WHERE "oa_b"."id" = ${jsonExtract(AUDIT_AFTER_STATE, '$.billing_account_id')}
             AND "oa_b"."vendor_id" = "lh_oa"."vendor_id")
         OR ${vendorRequestOfVendor(sql`"lh_oa"."vendor_id"`, jsonExtract(AUDIT_AFTER_STATE, '$.vendor_request_id'))})
-  ) ELSE 0 END)
+  ) ELSE false END)
 )`;
 
 /**

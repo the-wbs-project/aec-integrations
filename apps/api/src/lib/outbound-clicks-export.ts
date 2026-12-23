@@ -101,7 +101,7 @@ const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
  */
 const SRC_TYPE = 'toString(properties.source_entity_type)';
 const SRC_ID = 'lower(toString(properties.source_entity_id))';
-const OWNER = "lower(ifNull(toString(properties.owner_vendor_id), ''))";
+const OWNER = "lower(coalesce(toString(properties.owner_vendor_id), ''))";
 const ORIGIN = 'toString(properties.link_origin)';
 const PURPOSE = 'toString(properties.link_purpose)';
 const WELL_FORMED = [

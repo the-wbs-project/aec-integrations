@@ -410,7 +410,9 @@ export function createAddStackItemHandler(dbFor: DbFactory = getDb): Handler {
         and(
           eq(stackItems.profileId, userId),
           eq(stackItems.productId, product.id),
-          sql`${stackItems.groupId} IS NOT DISTINCT FROM ${groupId}`,
+          // A known value or a known NULL, so `=` / `IS NULL` and never
+          // `IS NOT DISTINCT FROM`: Postgres cannot use an index for the latter.
+          groupId === null ? isNull(stackItems.groupId) : eq(stackItems.groupId, groupId),
         ),
       )
       .limit(1);
@@ -490,7 +492,7 @@ export function createMoveStackItemHandler(dbFor: DbFactory = getDb): Handler {
         .where(
           and(
             owned,
-            sql`NOT EXISTS (SELECT 1 FROM stack_items AS dup WHERE dup.profile_id = ${userId} AND dup.product_id = ${item.productId} AND dup.group_id IS NOT DISTINCT FROM ${target})`,
+            sql`NOT EXISTS (SELECT 1 FROM stack_items AS dup WHERE dup.profile_id = ${userId} AND dup.product_id = ${item.productId} AND ${target === null ? sql`dup.group_id IS NULL` : sql`dup.group_id = ${target}`})`,
           ),
         ),
       // It did: drop the row that stayed behind.

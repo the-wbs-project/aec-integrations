@@ -105,8 +105,8 @@ export function pairKeyUnchangedSentinel(
       id: r.id,
       t: r.anchor === 'evidenced_pair' ? 'p' : 'i',
       o: r.builtByVendorId ?? '',
-      h: isVendorHeld(r) ? 1 : 0,
-      l: r.retiredAt === null ? 1 : 0,
+      h: isVendorHeld(r),
+      l: r.retiredAt === null,
     })),
   );
   const p = connectorEvidencedPairs;
@@ -117,7 +117,7 @@ export function pairKeyUnchangedSentinel(
     cols: { id: SQL; owner: SQL; claimed: SQL; origin: SQL; retired: SQL },
     onKey: SQL,
   ) =>
-    sql`EXISTS (SELECT 1 FROM ${table} WHERE ${cols.id} = ${field('id')} AND ${onKey} AND coalesce(${cols.owner}, '') = ${field('o')} AND (${cols.claimed} IS NOT NULL OR ${cols.origin} = 'vendor') = ${field('h')} AND (${cols.retired} IS NULL) = ${field('l')})`;
+    sql`EXISTS (SELECT 1 FROM ${table} WHERE ${cols.id} = ${field('id')} AND ${onKey} AND coalesce(${cols.owner}, '') = ${field('o')} AND (${cols.claimed} IS NOT NULL OR ${cols.origin} = 'vendor') = (${field('h')})::boolean AND (${cols.retired} IS NULL) = (${field('l')})::boolean)`;
   const pairMatch = matches(
     sql`${p}`,
     {

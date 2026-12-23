@@ -206,8 +206,8 @@ render a builder with `sqlText`, passing every operand as a quoted literal throu
 (AECI-2613). The boolean builders keep `= 1` on SQLite because a partial index (`page_views`
 `WHERE "is_bot" = 1`) is used only when the query repeats its term. Case-insensitive `LIKE` is
 `likeInsensitive` in `apps/api/src/lib/sql-like.ts`. Portable spellings are written inline:
-`coalesce`, not `ifnull`, and `IS [NOT] DISTINCT FROM`, not `IS` with an operand. The ratchet
-`apps/api/scripts/check-sqlite-only-sql.mjs` keeps the inline count from growing.
+`coalesce`, not `ifnull`, and `IS [NOT] DISTINCT FROM`, not `IS` with an operand. Since AECI-2621
+`apps/api/scripts/check-sqlite-only-sql.mjs` bans every SQLite-only token outright, with no allowlist.
 
 `products_name_idx` and `vendors_company_name_idx` are `BINARY` indexes and therefore no longer
 serve the A–Z order — SQLite builds a transient b-tree instead. At a catalog of low thousands that
