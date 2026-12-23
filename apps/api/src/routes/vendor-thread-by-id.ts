@@ -207,9 +207,9 @@ export function createListVendorThreadsHandler(
     const unread = threadUnreadWhere(vendorId, profileId);
     const where = and(threadParticipantWhere(vendorId), statusWhere(query.status, unread));
 
-    // Rule 5. SQLite's many-argument `max()` is NULL when any argument is, so each
-    // optional time is coalesced to '' (every real timestamp sorts above it).
-    const lastActivity = sql<string>`max(coalesce(max(${claimThreadMessages.createdAt}), ''), ${claimThreads.createdAt}, coalesce(${claimThreads.helpRequestedAt}, ''), coalesce(${claimThreads.closedAt}, ''))`;
+    // Rule 5. Each optional time is coalesced to '' (every real timestamp sorts above
+    // it), so `greatest()` never sees a NULL and the result never depends on its NULL rule.
+    const lastActivity = sql<string>`greatest(coalesce(max(${claimThreadMessages.createdAt}), ''), ${claimThreads.createdAt}, coalesce(${claimThreads.helpRequestedAt}, ''), coalesce(${claimThreads.closedAt}, ''))`;
 
     const [rows, [tally]] = await Promise.all([
       db
@@ -233,7 +233,8 @@ export function createListVendorThreadsHandler(
         .leftJoin(taxonomyDataObjects, eq(taxonomyDataObjects.id, dataObjectKey))
         .leftJoin(claimThreadMessages, eq(claimThreadMessages.threadId, claimThreads.id))
         .where(where)
-        .groupBy(claimThreads.id)
+        // The data object's key too: Postgres accepts its columns ungrouped only then.
+        .groupBy(claimThreads.id, taxonomyDataObjects.id)
         // Timestamps and ids order BINARY (`API_CONTRACTS.md` §3.2).
         .orderBy(desc(lastActivity), asc(claimThreads.id))
         .limit(query.perPage)

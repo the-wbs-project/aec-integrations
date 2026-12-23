@@ -45,7 +45,7 @@ import {
   products,
   vendors,
 } from '../db/schema';
-import { jsonEach, jsonExtract, jsonGroupArray, jsonType, jsonValid } from '../db/dialect';
+import { jsonExtract, jsonGroupArray, jsonType, jsonValid } from '../db/dialect';
 
 /** The receipt actions. The outer filter, whatever `kind` asks for. */
 export function historyActions(): string[] {
@@ -273,25 +273,22 @@ export async function resolveEntityNames(
 
 /**
  * `after_state` as a JSON object, or NULL. Historical rows vary: some hold an
- * object, some an array, a scalar, nothing or malformed text, and a writer may
- * have stored the object JSON-encoded as a string. Nested CASEs, not AND, so
- * `json_type` never sees text `json_valid` rejected (it would throw).
+ * object, some an array, a scalar or nothing, and a writer may have stored the
+ * object JSON-encoded as a string. The column is `jsonb`, so it is always valid
+ * JSON. A string is unwrapped only when its text is itself a JSON object, so the
+ * `::jsonb` cast never sees text it would reject.
  */
-const AFTER_STATE_OBJECT = sql`CASE WHEN ${jsonValid(auditLog.afterState)} THEN
-  CASE ${jsonType(auditLog.afterState)}
-    WHEN 'object' THEN ${auditLog.afterState}
-    WHEN 'text' THEN
-      CASE WHEN ${jsonValid(jsonExtract(auditLog.afterState, '$'))} THEN
-        CASE WHEN ${jsonType(jsonExtract(auditLog.afterState, '$'))} = 'object'
-          THEN ${jsonExtract(auditLog.afterState, '$')} END
-      END
-  END
+const AFTER_STATE_OBJECT = sql`CASE jsonb_typeof(${auditLog.afterState})
+  WHEN 'object' THEN ${auditLog.afterState}
+  WHEN 'string' THEN
+    CASE WHEN (${auditLog.afterState} #>> '{}') IS JSON OBJECT
+      THEN (${auditLog.afterState} #>> '{}')::jsonb END
 END`;
 
-/** The top-level key names of `after_state`, as a JSON array (`[]` when none). */
+/** The top-level key names of `after_state`, as JSON array text (`[]` when none). */
 const AFTER_STATE_KEYS = sql<
   string | null
->`(SELECT ${jsonGroupArray(sql`je.key`)} FROM ${jsonEach(AFTER_STATE_OBJECT)} AS je)`;
+>`(SELECT (${jsonGroupArray(sql`je.key`)})::text FROM jsonb_object_keys(${AFTER_STATE_OBJECT}) AS je(key))`;
 
 /** `metadata` when it is a JSON object, guarded the same way. */
 const metadataPath = (path: string, type?: string) =>

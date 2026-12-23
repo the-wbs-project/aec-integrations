@@ -198,10 +198,11 @@ export function liveStripeSubscriptionsSelect(db: Db, vendorId: string) {
     .select({
       subscriptionId: licenses.stripeSubscriptionId,
       liveCount: sql<number>`count(*)`.mapWith(Number),
-      // NULL when every row is monthly: SQLite's max() skips NULLs.
+      // NULL when every row is monthly: max() skips NULLs.
       latestEndsAt: sql<string | null>`max(${licenses.endsAt})`,
-      anyNullEndsAt: sql<number>`max(${licenses.endsAt} IS NULL)`.mapWith(Number),
-      anyCancel: sql<number>`max(${licenses.cancelAtTermEnd})`.mapWith(Number),
+      // Postgres has no max(boolean). bool_or is its "any row", as 1 or 0.
+      anyNullEndsAt: sql<number>`(bool_or(${licenses.endsAt} IS NULL))::int`.mapWith(Number),
+      anyCancel: sql<number>`(bool_or(${licenses.cancelAtTermEnd}))::int`.mapWith(Number),
     })
     .from(licenses)
     .innerJoin(billingAccounts, eq(billingAccounts.id, licenses.billingAccountId))
@@ -322,7 +323,7 @@ export async function loadPurchaseCounts(
           eq(billingAccounts.vendorId, vendorId),
           isNull(licenses.endedAt),
           // No plan: match nothing, so the gap is zero.
-          stripePlan ? eq(licenses.stripeSubscriptionId, stripePlan.subscriptionId) : sql`0`,
+          stripePlan ? eq(licenses.stripeSubscriptionId, stripePlan.subscriptionId) : sql`false`,
         ),
       ),
   ]);
