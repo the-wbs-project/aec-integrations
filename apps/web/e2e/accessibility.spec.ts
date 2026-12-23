@@ -140,7 +140,7 @@ test.describe('redesign accessibility gate (AECI-1818)', () => {
       const cs = getComputedStyle(el);
       const probe = document.createElement('i');
       probe.style.color = 'var(--accent-primary)';
-      document.body.append(probe);
+      document.body.appendChild(probe);
       const forest = getComputedStyle(probe).color;
       probe.remove();
       return {
