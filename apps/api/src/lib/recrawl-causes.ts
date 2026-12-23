@@ -148,7 +148,10 @@ export function copyCausesToSubmissions(
   return db.insert(recrawlSubmissionCauses).select(
     db
       .select({
-        id: sql<number>`NULL`.as('id'),
+        // The identity's next value: Postgres does not fill a NULL id, as SQLite did.
+        id: sql<number>`nextval(pg_get_serial_sequence('recrawl_submission_causes', 'id'))`.as(
+          'id',
+        ),
         submissionId: recrawlSubmissions.id,
         source: recrawlQueueCauses.source,
         auditLogId: recrawlQueueCauses.auditLogId,

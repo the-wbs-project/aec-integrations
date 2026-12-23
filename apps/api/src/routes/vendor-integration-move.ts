@@ -187,17 +187,11 @@ export function laneRefusal(check: IntegrationMoveCheck, expectedLane: 1 | 2): A
   return null;
 }
 
-/** True for a sentinel abort (every one raises "malformed JSON") or a unique-key loss. */
+/** True for a sentinel abort (any guard's) or a unique-key loss. */
 function isMoveRaceError(error: unknown): boolean {
   if (isUniqueViolation(error)) return true;
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (isAbortError(text)) return true;
-    current = (current as { cause?: unknown }).cause;
-  }
+  // The SQLSTATE, read down the cause chain: any guard's abort counts, as on D1.
+  if (isAbortError(error)) return true;
   return false;
 }
 

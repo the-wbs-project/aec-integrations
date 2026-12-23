@@ -598,17 +598,11 @@ export function vetoRowChangedSentinel(db: Db): BatchStmt {
   return abortIfNoChange(db, VETO_CHANGED_TOKEN);
 }
 
-/** True for a sentinel abort ("malformed JSON") or the open-veto unique index. */
+/** True for a sentinel abort or the open-veto unique index. */
 export function isVetoRaceError(error: unknown): 'changed' | 'duplicate' | null {
   if (isUniqueViolation(error, 'sync_service_pair_vetoes')) return 'duplicate';
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (isAbortError(text, VETO_CHANGED_TOKEN)) return 'changed';
-    current = (current as { cause?: unknown }).cause;
-  }
+  // The SQLSTATE, read down the cause chain: any guard's abort counts, as on D1.
+  if (isAbortError(error, VETO_CHANGED_TOKEN)) return 'changed';
   return null;
 }
 

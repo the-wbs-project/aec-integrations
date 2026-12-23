@@ -124,9 +124,7 @@ export async function ensureProfileRow(
     ] as unknown as BatchTuple);
     inserted = (results as unknown[])[1] as { id: string }[];
   } catch (error) {
-    // The top-level message only, as before AECI-2606.
-    const text = String((error as { message?: unknown }).message ?? error);
-    if (isAbortError(text, OPERATOR_ERASED_TOKEN)) {
+    if (isAbortError(error, OPERATOR_ERASED_TOKEN)) {
       throw new ApiError(
         403,
         ApiErrorCode.FORBIDDEN,

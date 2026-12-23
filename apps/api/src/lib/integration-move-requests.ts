@@ -206,14 +206,8 @@ export function moveRequestRowLiveSentinel(
 /** True for a request sentinel abort, or the open-request unique key. */
 export function isMoveRequestRaceError(error: unknown): 'race' | 'duplicate' | null {
   if (isUniqueViolation(error, 'integration_move_requests')) return 'duplicate';
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const text = String((current as { message?: unknown }).message ?? current);
-    if (isAbortError(text, MOVE_REQUEST_RACE_TOKEN)) return 'race';
-    current = (current as { cause?: unknown }).cause;
-  }
+  // The SQLSTATE, read down the cause chain: any guard's abort counts, as on D1.
+  if (isAbortError(error, MOVE_REQUEST_RACE_TOKEN)) return 'race';
   return null;
 }
 

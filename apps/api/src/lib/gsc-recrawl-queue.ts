@@ -295,7 +295,8 @@ export function insertGscManualSubmission(
   return db.insert(recrawlSubmissions).select(
     db
       .select({
-        id: sql<number>`NULL`.as('id'),
+        // The identity's next value: Postgres does not fill a NULL id, as SQLite did.
+        id: sql<number>`nextval(pg_get_serial_sequence('recrawl_submissions', 'id'))`.as('id'),
         url: gscRecrawlQueue.url,
         channel: sql<string>`'gsc_manual'`.as('channel'),
         outcome: sql<string>`'requested'`.as('outcome'),
