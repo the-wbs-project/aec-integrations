@@ -8,7 +8,10 @@
  * Each vitest worker clones the template once (`d1.ts`).
  *
  * Teardown drops this run's worker databases and stops the embedded server, which also
- * deletes its data directory.
+ * deletes its data directory. If setup fails after the server started, setup stops it
+ * itself. If this process dies before teardown runs, the watchdog `startEmbeddedPg`
+ * spawned stops the server, and the next run's start sweeps any data directory left
+ * behind (`pg-server.ts`).
  */
 
 import { randomUUID } from 'node:crypto';
@@ -49,13 +52,19 @@ export default async function setup(project: TestProject): Promise<() => Promise
     server = await startEmbeddedPg();
     url = server.url;
   }
-  const template = dbName(`aeci_tpl_${migrationsFingerprint(pgLocale())}`);
-  await ensureBaselineDatabase(url, template, { isTemplate: true });
   const runPrefix = dbName(`aeci_t_${randomUUID().slice(0, 6)}`);
-  project.provide('pgUrl', url);
-  project.provide('pgTemplate', template);
-  project.provide('pgRunPrefix', runPrefix);
-  project.provide('pgSignature', await schemaSignature(url, template));
+  try {
+    const template = dbName(`aeci_tpl_${migrationsFingerprint(pgLocale())}`);
+    await ensureBaselineDatabase(url, template, { isTemplate: true });
+    project.provide('pgUrl', url);
+    project.provide('pgTemplate', template);
+    project.provide('pgRunPrefix', runPrefix);
+    project.provide('pgSignature', await schemaSignature(url, template));
+  } catch (error) {
+    // Vitest runs no teardown when setup throws, so stop the server here.
+    await server?.stop();
+    throw error;
+  }
 
   return async () => {
     if (server) {

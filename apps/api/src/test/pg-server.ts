@@ -10,6 +10,7 @@
  * Node only. Never imported by Worker code.
  */
 
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -165,14 +166,118 @@ export interface RunningPg {
   stop(): Promise<void>;
 }
 
+const DATA_DIR_PREFIX = 'aeci-pg-test-';
+
+/** True when a process with `pid` is alive (or alive under another user). */
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** The postmaster's pid from a data directory's `postmaster.pid`, or null. */
+function postmasterPid(dataDir: string): number | null {
+  try {
+    const pid = Number.parseInt(readFileSync(join(dataDir, 'postmaster.pid'), 'utf8'), 10);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stop the postmaster that owns `dataDir`, if one is running: SIGINT (fast shutdown),
+ * then SIGKILL if it is still up after `graceMs`. Its backends exit on their own once
+ * the postmaster is gone.
+ */
+async function killPostmaster(dataDir: string, graceMs = 5000): Promise<void> {
+  const pid = postmasterPid(dataDir);
+  if (pid === null || !isAlive(pid)) return;
+  try {
+    process.kill(pid, 'SIGINT');
+  } catch {
+    return;
+  }
+  const deadline = Date.now() + graceMs;
+  while (isAlive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  if (isAlive(pid)) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Gone between the check and the kill.
+    }
+  }
+}
+
+/**
+ * Clear what an earlier run left behind under `root`: a data directory whose owning
+ * process (the pid in its name) is dead. Its postmaster, if still up, is stopped first.
+ * A directory whose owner is alive belongs to a run in progress and is left alone.
+ */
+export async function sweepOrphanedServers(root = defaultDataRoot()): Promise<void> {
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const match = new RegExp(`^${DATA_DIR_PREFIX}(\\d+)-\\d+$`).exec(entry);
+    if (!match) continue;
+    const owner = Number(match[1]);
+    if (owner === process.pid || isAlive(owner)) continue;
+    const dir = join(root, entry);
+    await killPostmaster(dir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A detached shell that outlives this process. When this process dies without running
+ * its teardown (SIGKILL, a crash, a `process.exit` that skips async hooks), the shell
+ * stops the postmaster and deletes its data directory. `stop()` kills the shell first.
+ * Not on Windows, which has no `/bin/sh`.
+ */
+function spawnWatchdog(dataDir: string): ChildProcess | null {
+  if (process.platform === 'win32') return null;
+  const script = [
+    'owner="$1"; dir="$2"',
+    'while kill -0 "$owner" 2>/dev/null; do sleep 1; done',
+    'pid=$(head -n 1 "$dir/postmaster.pid" 2>/dev/null)',
+    'if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then',
+    '  kill -INT "$pid" 2>/dev/null',
+    '  i=0; while [ $i -lt 50 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i+1)); done',
+    '  kill -KILL "$pid" 2>/dev/null',
+    'fi',
+    'rm -rf "$dir"',
+  ].join('\n');
+  const child = spawn('/bin/sh', ['-c', script, 'aeci-pg-watchdog', String(process.pid), dataDir], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.on('error', () => {});
+  child.unref();
+  return child;
+}
+
 /**
  * Start a throwaway embedded Postgres on a free port, tuned for tests: no fsync, no
  * synchronous commit, no full-page writes. Its data directory is deleted on stop.
+ *
+ * Teardown is made reliable three ways (AECI-2624): `stop()` never hangs (SIGKILL after
+ * a grace period) and runs at most once; a detached watchdog stops the server if this
+ * process dies without calling `stop()`; and each start first sweeps data directories
+ * whose owner process is dead.
  */
 export async function startEmbeddedPg(opts: { dataDir?: string } = {}): Promise<RunningPg> {
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
+  if (!opts.dataDir) await sweepOrphanedServers();
   const port = await freePort();
-  const dataDir = opts.dataDir ?? join(defaultDataRoot(), `aeci-pg-test-${process.pid}-${port}`);
+  const dataDir =
+    opts.dataDir ?? join(defaultDataRoot(), `${DATA_DIR_PREFIX}${process.pid}-${port}`);
   rmSync(dataDir, { recursive: true, force: true });
   mkdirSync(join(dataDir, '..'), { recursive: true });
   const server = new EmbeddedPostgres({
@@ -198,13 +303,45 @@ export async function startEmbeddedPg(opts: { dataDir?: string } = {}): Promise<
     onLog: () => {},
     onError: () => {},
   });
-  await server.initialise();
-  await server.start();
+  let watchdog: ChildProcess | null = null;
+  let stopping: Promise<void> | null = null;
+  const stop = (): Promise<void> =>
+    (stopping ??= (async () => {
+      if (watchdog?.pid && isAlive(watchdog.pid)) {
+        try {
+          watchdog.kill('SIGKILL');
+        } catch {
+          // Already gone.
+        }
+      }
+      // The library's stop waits for the process to exit with no time limit. Give it a
+      // grace period, then kill the postmaster by the pid in its data directory.
+      let timer: NodeJS.Timeout | undefined;
+      const timedOut = new Promise<'timeout'>((r) => {
+        timer = setTimeout(() => r('timeout'), 10_000);
+        timer.unref();
+      });
+      const outcome = await Promise.race([
+        server.stop().then(
+          () => 'stopped' as const,
+          () => 'failed' as const,
+        ),
+        timedOut,
+      ]);
+      clearTimeout(timer);
+      if (outcome !== 'stopped') await killPostmaster(dataDir, 2000);
+      rmSync(dataDir, { recursive: true, force: true });
+    })());
+  try {
+    await server.initialise();
+    watchdog = spawnWatchdog(dataDir);
+    await server.start();
+  } catch (error) {
+    await stop();
+    throw error;
+  }
   return {
     url: `postgres://postgres:postgres@127.0.0.1:${port}/postgres`,
-    stop: async () => {
-      await server.stop();
-      rmSync(dataDir, { recursive: true, force: true });
-    },
+    stop,
   };
 }
