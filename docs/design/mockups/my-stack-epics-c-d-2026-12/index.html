@@ -1,0 +1,818 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>My stack epics C and D: mock-ups for sign-off</title>
+    <style>
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-weight: 400 700;
+        src:
+          url('../../../../apps/web/public/fonts/atkinson-hyperlegible-next-v7-latin.woff2')
+            format('woff2'),
+          url('../../../apps/web/public/fonts/atkinson-hyperlegible-next-v7-latin.woff2')
+            format('woff2');
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-weight: 400 700;
+        src:
+          url('../../../../apps/web/public/fonts/source-serif-4-v15-latin.woff2') format('woff2'),
+          url('../../../apps/web/public/fonts/source-serif-4-v15-latin.woff2') format('woff2');
+      }
+      :root {
+        color-scheme: light;
+        --base: #fff;
+        --raised: #fafafa;
+        --sunken: #f4f4f5;
+        --line: #e4e4e7;
+        --line2: #d4d4d8;
+        --field: #84848d;
+        --ink: #0a0a0a;
+        --ink2: #52525b;
+        --forest: #1e3a2f;
+        --forest2: #2e5c45;
+        --soft: #ecf1ee;
+        --claydeep: #a14d22;
+        --bone: #f5f2ea;
+        --panel: #26473a;
+        --foot: #15291f;
+        --err: #b3261e;
+        --onb2: #c5d3ca;
+        --sh: 0 1px 3px rgb(0 0 0/0.06), 0 16px 36px -16px rgb(0 0 0/0.24);
+        --serif: 'Source Serif 4', Georgia, serif;
+        --sans: 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #fff;
+        color: var(--ink);
+        font: 400 16px/1.6 var(--sans);
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        font-family: var(--serif);
+        font-weight: 600;
+        line-height: 1.2;
+        margin: 0;
+        letter-spacing: -0.01em;
+      }
+      h1 {
+        font-size: 40px;
+      }
+      h2 {
+        font-size: 24px;
+      }
+      h3 {
+        font-size: 20px;
+      }
+      h4 {
+        font: 700 16px/1.4 var(--sans);
+        letter-spacing: 0;
+      }
+      p {
+        margin: 0;
+      }
+      ul {
+        margin: 0;
+        padding-left: 20px;
+      }
+      a {
+        color: var(--forest);
+        text-underline-offset: 3px;
+      }
+      svg.i {
+        width: 20px;
+        height: 20px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .wrap {
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+      .mk {
+        background: repeating-linear-gradient(135deg, #fdf6dd 0 12px, #faefc8 12px 24px);
+        border-bottom: 1px dashed var(--claydeep);
+        font-size: 13px;
+        padding: 10px 24px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 16px;
+      }
+      .mk a {
+        color: var(--ink);
+        font-weight: 700;
+      }
+      .tag {
+        display: inline-block;
+        border: 1px dashed var(--claydeep);
+        background: #fdf3d8;
+        border-radius: 99px;
+        padding: 2px 10px;
+        font: 700 12px/1.5 var(--sans);
+        color: var(--ink);
+      }
+      .tag.rec {
+        background: var(--soft);
+        border: 1px solid var(--forest);
+        color: var(--forest);
+      }
+      .why {
+        font-size: 14px;
+        color: var(--ink2);
+        margin: 8px 0 16px;
+        max-width: 62ch;
+      }
+      header.top {
+        background: var(--forest);
+        color: var(--bone);
+      }
+      header.top .wrap {
+        display: flex;
+        align-items: center;
+        gap: 32px;
+        height: 76px;
+      }
+      header.top svg {
+        display: block;
+      }
+      .search {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex: 0 1 460px;
+        height: 44px;
+        border: 1px solid rgb(245 242 234/0.5);
+        border-radius: 99px;
+        background: rgb(245 242 234/0.1);
+        padding: 0 16px;
+        color: var(--onb2);
+      }
+      .nav {
+        margin-left: auto;
+        display: flex;
+        gap: 32px;
+        align-items: center;
+      }
+      .nav span {
+        white-space: nowrap;
+      }
+      .ava {
+        width: 44px;
+        height: 44px;
+        border-radius: 99px;
+        border: 1px solid rgb(245 242 234/0.5);
+        background: rgb(245 242 234/0.1);
+        display: grid;
+        place-items: center;
+      }
+      .burger {
+        display: none;
+      }
+      footer {
+        background: var(--foot);
+        color: #b9c7bf;
+        margin-top: 72px;
+        font-size: 14px;
+        padding: 40px 0;
+      }
+      .crumb {
+        font-size: 14px;
+        color: var(--ink2);
+        padding-top: 40px;
+      }
+      .crumb b {
+        color: var(--ink);
+        font-weight: 500;
+      }
+      .lead {
+        color: var(--ink2);
+        margin-top: 12px;
+        max-width: 70ch;
+      }
+      .s {
+        font-size: 14px;
+      }
+      .m {
+        color: var(--ink2);
+      }
+      .card {
+        background: #fff;
+        border-radius: 24px;
+        box-shadow: var(--sh);
+        padding: 32px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 20px;
+        border-radius: 12px;
+        font: 600 14px/1 var(--sans);
+        border: 1px solid var(--line2);
+        background: var(--raised);
+        color: var(--ink);
+        text-decoration: none;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .btn.p {
+        background: var(--forest);
+        border-color: var(--forest);
+        color: #fff;
+      }
+      .btn.b {
+        background: rgb(245 242 234/0.12);
+        border-color: rgb(245 242 234/0.5);
+        color: var(--bone);
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+      .sp {
+        justify-content: space-between;
+      }
+      .hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+        margin: 20px 0;
+      }
+      .g2 {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 32px;
+        align-items: start;
+      }
+      .stack {
+        display: grid;
+        grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+        gap: 40px;
+        margin-top: 40px;
+        align-items: start;
+      }
+      .chk {
+        display: grid;
+        grid-template-columns: 24px 1fr;
+        gap: 12px;
+        font-weight: 600;
+        line-height: 1.45;
+        align-items: start;
+        cursor: pointer;
+      }
+      .chk input {
+        width: 22px;
+        height: 22px;
+        margin: 1px 0 0;
+        accent-color: var(--forest);
+      }
+      .disc {
+        font-size: 14px;
+        color: var(--ink2);
+        line-height: 1.6;
+        margin-top: 12px;
+      }
+      .disc p + p {
+        margin-top: 8px;
+      }
+      .disc a {
+        font-weight: 600;
+      }
+      .ok {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        font-weight: 600;
+      }
+      .ok svg {
+        color: var(--forest);
+        margin-top: 2px;
+      }
+      .note {
+        background: var(--bone);
+        border-radius: 12px;
+        padding: 16px 20px;
+        font-size: 14px;
+      }
+      .tabs {
+        display: flex;
+        gap: 8px;
+        border-bottom: 1px solid var(--line);
+        margin-top: 28px;
+        overflow: auto;
+        font-size: 15px;
+        color: var(--ink2);
+      }
+      .tabs span {
+        padding: 12px;
+        white-space: nowrap;
+      }
+      .tabs .on {
+        color: var(--forest);
+        font-weight: 700;
+        border-bottom: 2px solid var(--forest);
+      }
+      .vh {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+        margin-top: 16px;
+      }
+      .tile {
+        width: 36px;
+        height: 36px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--raised);
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 14px;
+        flex: none;
+      }
+      .tile.big {
+        width: 48px;
+        height: 48px;
+        font-family: var(--serif);
+        font-size: 20px;
+      }
+      .ghost {
+        border: 1px dashed var(--line2);
+        border-radius: 12px;
+        padding: 16px 20px;
+        color: var(--ink2);
+        font-size: 14px;
+        margin: 24px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 15px;
+      }
+      th {
+        text-align: left;
+        font-weight: 600;
+        color: var(--ink2);
+        font-size: 14px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line2);
+      }
+      td {
+        padding: 16px 0;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      td + td,
+      th + th {
+        padding-left: 24px;
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      td b {
+        font-weight: 600;
+      }
+      .li {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+        font-size: 15px;
+      }
+      .li b {
+        display: block;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+      .li small {
+        color: var(--ink2);
+        font-size: 13px;
+      }
+      .hero {
+        background:
+          radial-gradient(circle at 80% 40%, rgb(46 92 69/0.75), transparent 60%), var(--forest);
+        color: var(--bone);
+        border-radius: 24px;
+        padding: 32px;
+      }
+      .hero .panel {
+        background: var(--panel);
+        border: 1px solid rgb(245 242 234/0.2);
+        border-radius: 16px;
+        padding: 18px;
+        font-size: 14px;
+        margin-top: 16px;
+      }
+      .hero .ok svg {
+        color: var(--bone);
+      }
+      .hero a {
+        color: var(--bone);
+        font-weight: 600;
+      }
+      .hero .hr {
+        border-color: rgb(245 242 234/0.2);
+        margin: 14px 0;
+      }
+      .hero .disc {
+        color: var(--onb2);
+      }
+      .narrow {
+        max-width: 672px;
+        margin: 0 auto;
+        padding: 48px 24px 0;
+      }
+      .over {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink2);
+        margin-bottom: 12px;
+      }
+      .side {
+        display: grid;
+        grid-template-columns: 200px 1fr;
+        gap: 56px;
+        margin-top: 32px;
+      }
+      .side nav {
+        border-left: 1px solid var(--line);
+        font-size: 14px;
+        color: var(--ink2);
+        display: grid;
+        gap: 14px;
+        padding-left: 16px;
+        align-content: start;
+      }
+      .side nav b {
+        color: var(--forest);
+      }
+      .mail {
+        background: #f4f4f5;
+        padding: 0 0 24px;
+        border: 1px solid var(--line2);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .mhead {
+        background: #fff;
+        border-bottom: 1px solid var(--line2);
+        padding: 16px 20px;
+        font-size: 14px;
+      }
+      .mhead b {
+        font-size: 16px;
+        display: block;
+      }
+      .inbox {
+        border: 1px solid var(--line2);
+        border-radius: 12px;
+        overflow: hidden;
+        font-size: 14px;
+      }
+      .inbox div {
+        display: grid;
+        grid-template-columns: 170px 1fr 60px;
+        gap: 16px;
+        padding: 14px 18px;
+        border-top: 1px solid var(--line);
+      }
+      .inbox div:first-child {
+        border-top: 0;
+      }
+      .inbox .new {
+        background: var(--soft);
+      }
+      .inbox span:last-child {
+        text-align: right;
+        color: var(--ink2);
+      }
+      .blk {
+        margin-top: 40px;
+      }
+      .blk > .tag {
+        margin-bottom: 14px;
+      }
+      .em td {
+        border: 0;
+      }
+      @media (max-width: 760px) {
+        h1 {
+          font-size: 32px;
+        }
+        h2 {
+          font-size: 22px;
+        }
+        .wrap {
+          padding: 0 20px;
+        }
+        header.top .wrap {
+          height: 64px;
+          justify-content: space-between;
+        }
+        .search,
+        .nav {
+          display: none;
+        }
+        .burger {
+          display: grid;
+        }
+        .g2,
+        .stack,
+        .side {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 32px;
+        }
+        .side nav {
+          display: none;
+        }
+        .card {
+          padding: 22px;
+        }
+        .hero {
+          padding: 22px;
+        }
+        .mk {
+          padding: 10px 20px;
+        }
+        td + td,
+        th + th {
+          padding-left: 14px;
+        }
+        .inbox div {
+          grid-template-columns: 1fr auto;
+          gap: 2px 12px;
+        }
+        .inbox div span:nth-child(2) {
+          grid-row: 2;
+          grid-column: 1/-1;
+        }
+        .vh h1 {
+          font-size: 28px;
+        }
+        .narrow {
+          padding: 32px 20px 0;
+        }
+      }
+      .sh {
+        display: grid;
+        grid-template-columns: 3fr 1fr;
+        gap: 20px;
+        align-items: start;
+      }
+      .sh img {
+        width: 100%;
+        max-height: 640px;
+        object-fit: cover;
+        object-position: top;
+        border: 1px solid var(--line2);
+        border-radius: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap" style="padding-top: 40px; padding-bottom: 80px">
+      <h1>My stack epics C and D</h1>
+      <p class="lead">
+        Mock-ups for sign-off. Epic C shows a vendor how many accounts list its products. Epic D
+        emails a reader when software on their list changes. Nothing here is built. Start with
+        <a href="RULINGS.md">RULINGS.md</a>, then <a href="PLAN.md">PLAN.md</a>.
+      </p>
+      <p class="why">
+        A dashed yellow label is a note for you, not part of the page. A green label marks the
+        recommended option.
+      </p>
+      <h2 style="margin-top: 48px">Epic C: vendor totals</h2>
+      <section class="blk">
+        <h3><a href="c1-totals.html">C1. Performance page, monthly totals</a></h3>
+        <p class="why">
+          One product well above the floor, one just above it, one with no range. The new section
+          sits after Integrations.
+        </p>
+        <div class="sh">
+          <a href="shots/c1-totals-1440.png"
+            ><img src="shots/c1-totals-1440.png" alt="C1 at 1440" loading="lazy" /></a
+          ><a href="shots/c1-totals-390.png"
+            ><img src="shots/c1-totals-390.png" alt="C1 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3>
+          <a href="c2-below-floor-options.html">C2. A product with no range: three options</a>
+        </h3>
+        <p class="why">
+          What a vendor sees when a product is below the floor.
+          <b>Options: A, B, C. A recommended.</b>
+        </p>
+        <div class="sh">
+          <a href="shots/c2-below-floor-options-1440.png"
+            ><img src="shots/c2-below-floor-options-1440.png" alt="C2 at 1440" loading="lazy" /></a
+          ><a href="shots/c2-below-floor-options-390.png"
+            ><img src="shots/c2-below-floor-options-390.png" alt="C2 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="c3-first-month.html">C3. The first month, before any range</a></h3>
+        <p class="why">Shown after the switch goes on, until a second monthly count exists.</p>
+        <div class="sh">
+          <a href="shots/c3-first-month-1440.png"
+            ><img src="shots/c3-first-month-1440.png" alt="C3 at 1440" loading="lazy" /></a
+          ><a href="shots/c3-first-month-390.png"
+            ><img src="shots/c3-first-month-390.png" alt="C3 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="c4-how-ranges-work.html">C4. What a range means, and the promise</a></h3>
+        <p class="why">
+          Opens from “How these ranges work”. It joins the definitions at the foot of the page. The
+          ranges above 49 are a proposal.
+        </p>
+        <div class="sh">
+          <a href="shots/c4-how-ranges-work-1440.png"
+            ><img src="shots/c4-how-ranges-work-1440.png" alt="C4 at 1440" loading="lazy" /></a
+          ><a href="shots/c4-how-ranges-work-390.png"
+            ><img src="shots/c4-how-ranges-work-390.png" alt="C4 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="c5-no-plan.html">C5. Performance for a vendor not on the plan</a></h3>
+        <p class="why">
+          The existing “not part of your plan” card with one phrase added. It never hints whether a
+          range exists. AECI-2499 owns the final wording.
+        </p>
+        <div class="sh">
+          <a href="shots/c5-no-plan-1440.png"
+            ><img src="shots/c5-no-plan-1440.png" alt="C5 at 1440" loading="lazy" /></a
+          ><a href="shots/c5-no-plan-390.png"
+            ><img src="shots/c5-no-plan-390.png" alt="C5 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="c6-history-options.html">C6. This month only, or past months too</a></h3>
+        <p class="why">
+          Whether a vendor can see how a range moved. <b>Options: A, B. A recommended.</b>
+        </p>
+        <div class="sh">
+          <a href="shots/c6-history-options-1440.png"
+            ><img src="shots/c6-history-options-1440.png" alt="C6 at 1440" loading="lazy" /></a
+          ><a href="shots/c6-history-options-390.png"
+            ><img src="shots/c6-history-options-390.png" alt="C6 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <h2 style="margin-top: 64px">Epic D: emails to the reader</h2>
+      <section class="blk">
+        <h3><a href="d1-stack-page.html">D1. Opt-in on the stack page</a></h3>
+        <p class="why">The box, unticked, in its own card under Privacy. This is its home.</p>
+        <div class="sh">
+          <a href="shots/d1-stack-page-1440.png"
+            ><img src="shots/d1-stack-page-1440.png" alt="D1 at 1440" loading="lazy" /></a
+          ><a href="shots/d1-stack-page-390.png"
+            ><img src="shots/d1-stack-page-390.png" alt="D1 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d2-wording-options.html">D2. The consent wording, two options</a></h3>
+        <p class="why">
+          The only difference is a promise about how often we write.
+          <b>Options: A, B. A recommended.</b>
+        </p>
+        <div class="sh">
+          <a href="shots/d2-wording-options-1440.png"
+            ><img src="shots/d2-wording-options-1440.png" alt="D2 at 1440" loading="lazy" /></a
+          ><a href="shots/d2-wording-options-390.png"
+            ><img src="shots/d2-wording-options-390.png" alt="D2 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d3-first-save-options.html">D3. The first-save notice, two options</a></h3>
+        <p class="why">
+          How a reader hears about the emails when they save their first product.
+          <b>Options: A, B. A recommended.</b>
+        </p>
+        <div class="sh">
+          <a href="shots/d3-first-save-options-1440.png"
+            ><img src="shots/d3-first-save-options-1440.png" alt="D3 at 1440" loading="lazy" /></a
+          ><a href="shots/d3-first-save-options-390.png"
+            ><img src="shots/d3-first-save-options-390.png" alt="D3 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d4-card-states.html">D4. Every state of the emails card</a></h3>
+        <p class="why">The same card appears on the stack page and the account page.</p>
+        <div class="sh">
+          <a href="shots/d4-card-states-1440.png"
+            ><img src="shots/d4-card-states-1440.png" alt="D4 at 1440" loading="lazy" /></a
+          ><a href="shots/d4-card-states-390.png"
+            ><img src="shots/d4-card-states-390.png" alt="D4 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d5-account-page.html">D5. Email setting on the account page</a></h3>
+        <p class="why">
+          The Privacy Policy promises a way to stop “on your account page”, so the card is here too.
+        </p>
+        <div class="sh">
+          <a href="shots/d5-account-page-1440.png"
+            ><img src="shots/d5-account-page-1440.png" alt="D5 at 1440" loading="lazy" /></a
+          ><a href="shots/d5-account-page-390.png"
+            ><img src="shots/d5-account-page-390.png" alt="D5 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d6-email-confirm.html">D6. The confirmation email</a></h3>
+        <p class="why">
+          One email, one button, sent only when the reader ticks the box. It names no product.
+        </p>
+        <div class="sh">
+          <a href="shots/d6-email-confirm-1440.png"
+            ><img src="shots/d6-email-confirm-1440.png" alt="D6 at 1440" loading="lazy" /></a
+          ><a href="shots/d6-email-confirm-390.png"
+            ><img src="shots/d6-email-confirm-390.png" alt="D6 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d7-email-digest.html">D7. The change email</a></h3>
+        <p class="why">
+          Every change since the last one, by product, A to Z. Sent only when something changed.
+        </p>
+        <div class="sh">
+          <a href="shots/d7-email-digest-1440.png"
+            ><img src="shots/d7-email-digest-1440.png" alt="D7 at 1440" loading="lazy" /></a
+          ><a href="shots/d7-email-digest-390.png"
+            ><img src="shots/d7-email-digest-390.png" alt="D7 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d8-inbox-options.html">D8. The subject and preview line, two options</a></h3>
+        <p class="why">
+          What shows in an inbox, on a lock screen, or over a shoulder.
+          <b>Options: A, B. A recommended.</b>
+        </p>
+        <div class="sh">
+          <a href="shots/d8-inbox-options-1440.png"
+            ><img src="shots/d8-inbox-options-1440.png" alt="D8 at 1440" loading="lazy" /></a
+          ><a href="shots/d8-inbox-options-390.png"
+            ><img src="shots/d8-inbox-options-390.png" alt="D8 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d9-confirm-page.html">D9. The page behind the confirm button</a></h3>
+        <p class="why">
+          Opening the link changes nothing. The button does, so a mail scanner cannot confirm for
+          the reader.
+        </p>
+        <div class="sh">
+          <a href="shots/d9-confirm-page-1440.png"
+            ><img src="shots/d9-confirm-page-1440.png" alt="D9 at 1440" loading="lazy" /></a
+          ><a href="shots/d9-confirm-page-390.png"
+            ><img src="shots/d9-confirm-page-390.png" alt="D9 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+      <section class="blk">
+        <h3><a href="d10-unsubscribe-page.html">D10. The unsubscribe page</a></h3>
+        <p class="why">
+          No sign-in. It names no person, address or product, because a forwarded email carries this
+          link too.
+        </p>
+        <div class="sh">
+          <a href="shots/d10-unsubscribe-page-1440.png"
+            ><img src="shots/d10-unsubscribe-page-1440.png" alt="D10 at 1440" loading="lazy" /></a
+          ><a href="shots/d10-unsubscribe-page-390.png"
+            ><img src="shots/d10-unsubscribe-page-390.png" alt="D10 at 390" loading="lazy"
+          /></a>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
