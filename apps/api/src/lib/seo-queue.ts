@@ -262,17 +262,15 @@ export async function readLastFetchByPath(db: Db, toIso: string): Promise<LastFe
  * the partial index stays usable.
  */
 export function crawledPathsQuery(db: Db, toIso: string) {
-  return (
-    db
-      .select({
-        path: pageViews.concretePath,
-        bot: pageViews.botName,
-        last: sql<string>`max(${pageViews.createdAt})`,
-      })
-      .from(pageViews)
-      .where(and(searchCrawlerWhere(CONCRETE_PATH_SINCE, toIso), isNotNull(pageViews.concretePath)))
-      .groupBy(pageViews.botName, pageViews.concretePath)
-  );
+  return db
+    .select({
+      path: pageViews.concretePath,
+      bot: pageViews.botName,
+      last: sql<string>`max(${pageViews.createdAt})`,
+    })
+    .from(pageViews)
+    .where(and(searchCrawlerWhere(CONCRETE_PATH_SINCE, toIso), isNotNull(pageViews.concretePath)))
+    .groupBy(pageViews.botName, pageViews.concretePath);
 }
 
 /** The newest fetch of a catalog URL. Since AECI-340 each orientation of a pair is

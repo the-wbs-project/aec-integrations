@@ -97,14 +97,16 @@ export function compositionWalkQuery(
   const ownerVisit = sql<number>`case when ${NOT_OWNER_VISIT} then 0 else 1 end`;
   // NULL-safe: a row from before AECI-585 has no flag and is an arrival.
   const spa = sql<number>`case when "page_views"."navigation" = 'spa' then 1 else 0 end`;
-  return db
-    .select({ day: VIEW_DAY, internal, ownerVisit, cls, spa, rows: sql<number>`count(*)` })
-    .from(vendorEntityRows({ ...scope, fromDay, toDay }))
-    .crossJoin(pageViews)
-    .where(and(entityRowsJoin, HUMAN))
-    // By position: the bound parameters in these flags number differently in GROUP BY
-    // than in the select list, so Postgres would not see them as the same expressions.
-    .groupBy(sql.raw('1, 2, 3, 4, 5'));
+  return (
+    db
+      .select({ day: VIEW_DAY, internal, ownerVisit, cls, spa, rows: sql<number>`count(*)` })
+      .from(vendorEntityRows({ ...scope, fromDay, toDay }))
+      .crossJoin(pageViews)
+      .where(and(entityRowsJoin, HUMAN))
+      // By position: the bound parameters in these flags number differently in GROUP BY
+      // than in the select list, so Postgres would not see them as the same expressions.
+      .groupBy(sql.raw('1, 2, 3, 4, 5'))
+  );
 }
 
 /** The first §2.3 rule 1 test a row fails, or `counted`. */

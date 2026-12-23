@@ -37,7 +37,7 @@ import {
 } from '../db/schema';
 import type { BatchStmt } from './audit';
 import { runBatch } from '../db/batch';
-import { dbAll, dbRun } from '../db/raw';
+import { dbAll } from '../db/raw';
 
 const TERM_TABLES = {
   category: taxonomyCategories,
@@ -47,9 +47,8 @@ const TERM_TABLES = {
 } as const;
 
 /**
- * One facet's whole-table recompute, as a Drizzle UPDATE builder so it is lazy on every
- * driver and joins a caller's `db.batch` (a `dbRun(db, sql)` executes at once on the test
- * driver). The SET expressions are the shared ones, so the text matches
+ * One facet's whole-table recompute, as a Drizzle UPDATE builder so it stays lazy and
+ * joins a caller's `runBatch` (a `dbRun(db, sql)` would execute at once). The SET expressions are the shared ones, so the text matches
  * `TAXONOMY_COUNT_RECOMPUTE_SQL` up to Drizzle's quoting. `updated_at` is pinned to
  * itself: a count is not an edit, and the column's `$onUpdate` would otherwise restamp
  * every term on every catalog write.

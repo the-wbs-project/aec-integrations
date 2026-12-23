@@ -32,7 +32,9 @@ export const PG_LOCALE_ENV = 'AECI_PG_LOCALE';
 const PROVISIONAL_TEST_ONLY_DEFAULT: PgLocale = 'C';
 
 /** The locale named by `AECI_PG_LOCALE`. Throws on any other value, so a typo is loud. */
-export function pgLocale(env: Readonly<Record<string, string | undefined>> = process.env): PgLocale {
+export function pgLocale(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): PgLocale {
   const raw = env[PG_LOCALE_ENV]?.trim();
   if (!raw) return PROVISIONAL_TEST_ONLY_DEFAULT;
   if ((PG_LOCALES as readonly string[]).includes(raw)) return raw as PgLocale;

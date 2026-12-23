@@ -226,7 +226,10 @@ async function countDay(db: Db, day: string): Promise<{ views: number; classific
  *  the bucket reads with one schema whichever database wrote it. */
 export function toNdjson(rows: Record<string, unknown>[]): string {
   return rows
-    .map((row) => `${JSON.stringify(row, (_key, v: unknown) => (typeof v === 'boolean' ? Number(v) : v))}\n`)
+    .map(
+      (row) =>
+        `${JSON.stringify(row, (_key, v: unknown) => (typeof v === 'boolean' ? Number(v) : v))}\n`,
+    )
     .join('');
 }
 

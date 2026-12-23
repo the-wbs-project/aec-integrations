@@ -47,7 +47,9 @@ export const CAPTION_COLUMNS = {
  *  arm is jsonb and the read parses it back to the column's own JS type. */
 function liveValue(table: PgTable, columns: Readonly<Record<string, string>>): SQL {
   const byKey = table as unknown as Record<string, PgColumn>;
-  const arms = Object.entries(columns).map(([field, key]) => sql`WHEN ${field} THEN to_jsonb(${byKey[key]})`);
+  const arms = Object.entries(columns).map(
+    ([field, key]) => sql`WHEN ${field} THEN to_jsonb(${byKey[key]})`,
+  );
   return sql`CASE ${fieldOverrides.field} ${sql.join(arms, sql` `)} END`;
 }
 
